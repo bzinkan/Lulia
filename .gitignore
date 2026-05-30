@@ -65,3 +65,6 @@ scripts/align_batch_*.jsonl
 scripts/align_sync_part_*.jsonl
 scripts/align_batch_meta.json
 gemini_worksheet_*.html
+
+# Large DB backups (state standards etc.) — durable copies live in Azure Blob
+data/backups/
