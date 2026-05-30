@@ -23,9 +23,10 @@ CREATE TABLE teachers (
     auto_plan_enabled BOOLEAN DEFAULT false,
     auto_plan_days JSONB DEFAULT '["mon","tue","wed","thu","fri"]',
     freshness_window_months INT DEFAULT 6,
-    -- Auth (Phase: email/password signup)
+    -- Auth + onboarding (Phase: email/password signup + onboarding wizard)
     password_hash TEXT,
     onboarding_complete BOOLEAN DEFAULT false,
+    school_name VARCHAR,          -- captured in the onboarding "School info" step
     -- Billing / credits (Phase 15: Stripe). These were added to the app code in
     -- Phase 15 but never to the schema; consolidated here so fresh installs work.
     -- tier: 'free' | 'plus' | 'pro' | 'max' | 'custom'

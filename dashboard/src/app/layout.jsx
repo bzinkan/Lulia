@@ -1,9 +1,7 @@
 import './globals.css';
-import Sidebar from '@/components/Sidebar';
-import ChatSidebar from '@/components/ChatSidebar';
-import AppShell from '@/components/AppShell';
-import MainContentShell from '@/components/MainContentShell';
 import QueryProvider from '@/components/QueryProvider';
+import { AuthProvider } from '@/components/AuthContext';
+import ChromeGate from '@/components/ChromeGate';
 
 export const metadata = {
   title: 'Lulia Class Plan — AI-Powered LMS',
@@ -16,17 +14,16 @@ export default function RootLayout({ children }) {
       <body className="font-sans bg-warm-bg text-text-dark">
         {/* Retro dot-grid texture overlay */}
         <div className="retro-pattern" />
-        {/* QueryProvider wraps everything so any descendant that opts into
-            TanStack Query (starting with the dashboard home page) shares
-            one client + cache. Pages that don't use Query are unaffected. */}
+        {/* QueryProvider at the top so any descendant can use TanStack Query.
+            AuthProvider hydrates the current teacher from /me. ChromeGate then
+            decides chrome (bare landing/login/onboarding vs full app shell) and
+            gates access (auth + onboarding-complete). */}
         <QueryProvider>
-          <Sidebar />
-          <MainContentShell>
-            <AppShell>
+          <AuthProvider>
+            <ChromeGate>
               {children}
-            </AppShell>
-          </MainContentShell>
-          <ChatSidebar />
+            </ChromeGate>
+          </AuthProvider>
         </QueryProvider>
       </body>
     </html>

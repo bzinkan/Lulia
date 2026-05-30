@@ -1,28 +1,26 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch, setAuthToken } from '@/lib/api';
+import { useAuth } from '@/components/AuthContext';
+import { US_STATES } from '@/lib/usStates';
+import StateStandardsNote from '@/components/StateStandardsNote';
 
-// US states + DC. The teacher's state sets the default standards framework
-// (state standards) for their classes, overridable to custom or national later.
-const US_STATES = [
-  ['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],
-  ['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],
-  ['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],
-  ['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],
-  ['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],
-  ['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],
-  ['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],
-  ['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],
-  ['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],
-  ['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],
-  ['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming'],
-];
-
+// useSearchParams() requires a Suspense boundary under Next.js 14 static export.
 export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginInner />
+    </Suspense>
+  );
+}
+
+function LoginInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const { refresh } = useAuth();
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -30,6 +28,11 @@ export default function LoginPage() {
   const [stateCode, setStateCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+
+  // Open directly in register mode when arriving from the landing CTA (?mode=register).
+  useEffect(() => {
+    if (searchParams.get('mode') === 'register') setMode('register');
+  }, [searchParams]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -42,7 +45,10 @@ export default function LoginPage() {
       const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
       if (!res?.access_token) throw new Error('No token in response');
       setAuthToken(res.access_token);
-      router.push('/');
+      // Hydrate the auth context and route by onboarding status:
+      // new/unfinished accounts go to onboarding, completed ones to the dashboard.
+      const me = await refresh();
+      router.push(me?.onboarding_complete ? '/dashboard' : '/onboarding');
     } catch (err) {
       const msg = String(err?.message || 'Authentication failed');
       // Pull a friendlier message out of the FastAPI error body when we can.
@@ -83,9 +89,7 @@ export default function LoginPage() {
                   <option key={code} value={code}>{label}</option>
                 ))}
               </select>
-              <span className="text-[11px] mt-1" style={{ color: 'var(--text-light, #A8A29E)' }}>
-                Sets your default standards. You can switch any class to custom or national later.
-              </span>
+              <StateStandardsNote stateCode={stateCode} />
             </Field>
           )}
           <Field label="Email">

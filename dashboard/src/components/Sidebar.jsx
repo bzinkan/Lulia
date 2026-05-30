@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Menu, X, Printer, NotebookPen } from 'lucide-react';
 
 const navItems = [
-  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/' },
+  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Planner',     icon: 'planner.png',    href: '/planner' },
   { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
@@ -33,7 +33,7 @@ export default function Sidebar() {
         className="md:hidden fixed top-0 left-0 right-0 h-14 flex items-center justify-between px-4 z-30"
         style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
       >
-        <Link href="/" className="flex items-center gap-2">
+        <Link href="/dashboard" className="flex items-center gap-2">
           <div
             className="w-8 h-8 rounded-[10px] flex items-center justify-center font-serif font-bold text-white text-sm"
             style={{ background: 'linear-gradient(135deg, var(--coral), var(--coral-light))' }}
@@ -68,7 +68,7 @@ export default function Sidebar() {
       >
         {/* Logo */}
         <div className="px-5 pt-6 pb-5">
-          <Link href="/" className="flex items-center gap-3">
+          <Link href="/dashboard" className="flex items-center gap-3">
             <div
               className="w-[42px] h-[42px] rounded-[12px] flex items-center justify-center font-serif font-extrabold text-white text-[22px]"
               style={{

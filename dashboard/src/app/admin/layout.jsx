@@ -30,7 +30,7 @@ export default function AdminLayout({ children }) {
           <span className="text-white font-semibold">Lulia Admin</span>
           <span className="text-[10px] px-2 py-0.5 rounded bg-orange-500 text-white font-bold uppercase">Super Admin</span>
         </div>
-        <Link href="/" className="text-xs text-gray-400 hover:text-white transition-colors">
+        <Link href="/dashboard" className="text-xs text-gray-400 hover:text-white transition-colors">
           Exit to Dashboard ›
         </Link>
       </div>
