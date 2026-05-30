@@ -5,12 +5,29 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch, setAuthToken } from '@/lib/api';
 
+// US states + DC. The teacher's state sets the default standards framework
+// (state standards) for their classes, overridable to custom or national later.
+const US_STATES = [
+  ['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],
+  ['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],
+  ['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],
+  ['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],
+  ['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],
+  ['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],
+  ['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],
+  ['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],
+  ['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],
+  ['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],
+  ['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming'],
+];
+
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [stateCode, setStateCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -21,7 +38,7 @@ export default function LoginPage() {
       const path = mode === 'login' ? '/api/v1/auth/login' : '/api/v1/auth/register';
       const body = mode === 'login'
         ? { email: email.trim(), password }
-        : { email: email.trim(), password, name: name.trim() };
+        : { email: email.trim(), password, name: name.trim(), state_code: stateCode || null };
       const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
       if (!res?.access_token) throw new Error('No token in response');
       setAuthToken(res.access_token);
@@ -55,6 +72,20 @@ export default function LoginPage() {
               <input className="auth-input" type="text" required minLength={1} maxLength={120}
                 value={name} onChange={e => setName(e.target.value)}
                 placeholder="e.g. Sarah Johnson" autoComplete="name" />
+            </Field>
+          )}
+          {mode === 'register' && (
+            <Field label="State you teach in">
+              <select className="auth-input" required
+                value={stateCode} onChange={e => setStateCode(e.target.value)}>
+                <option value="" disabled>Select your state…</option>
+                {US_STATES.map(([code, label]) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+              <span className="text-[11px] mt-1" style={{ color: 'var(--text-light, #A8A29E)' }}>
+                Sets your default standards. You can switch any class to custom or national later.
+              </span>
             </Field>
           )}
           <Field label="Email">

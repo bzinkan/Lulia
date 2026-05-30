@@ -34,6 +34,11 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     name: str = Field(min_length=1, max_length=120)
+    # Two-letter state code (e.g. "OH"). Drives the default standards framework:
+    # a teacher's state standards become the automatic default for their classes
+    # unless they switch to custom or national. Optional so Google-OAuth signups
+    # and existing rows aren't blocked; the onboarding/settings UI can set it later.
+    state_code: str | None = Field(None, min_length=2, max_length=2)
 
 
 class LoginRequest(BaseModel):
@@ -54,6 +59,7 @@ class MeResponse(BaseModel):
     email: str
     name: str
     tier: str | None = None
+    state_code: str | None = None
     onboarding_complete: bool | None = None
 
 
@@ -82,12 +88,13 @@ async def register(req: RegisterRequest):
             raise HTTPException(status_code=409, detail="Email already registered")
 
         teacher_id = str(uuid4())
+        state_code = (req.state_code or "").strip().upper() or None
         cur.execute(
             """INSERT INTO teachers
                  (teacher_id, email, name, password_hash, auth_provider,
-                  credits_purchased, clip_previews_used_this_month)
-               VALUES (%s::uuid, %s, %s, %s, 'email', 0, 0)""",
-            (teacher_id, email, req.name.strip(), hash_password(req.password)),
+                  state_code, credits_purchased, clip_previews_used_this_month)
+               VALUES (%s::uuid, %s, %s, %s, 'email', %s, 0, 0)""",
+            (teacher_id, email, req.name.strip(), hash_password(req.password), state_code),
         )
         conn.commit()
     finally:
@@ -137,7 +144,7 @@ async def me(teacher_id: str = Depends(require_teacher)):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT teacher_id, email, name, tier, onboarding_complete
+            """SELECT teacher_id, email, name, tier, state_code, onboarding_complete
                FROM teachers WHERE teacher_id = %s::uuid""",
             (teacher_id,),
         )
@@ -152,6 +159,7 @@ async def me(teacher_id: str = Depends(require_teacher)):
         email=row["email"],
         name=row["name"],
         tier=row.get("tier"),
+        state_code=row.get("state_code"),
         onboarding_complete=row.get("onboarding_complete"),
     )
 
