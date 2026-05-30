@@ -6,7 +6,7 @@ import MainContentShell from '@/components/MainContentShell';
 import QueryProvider from '@/components/QueryProvider';
 
 export const metadata = {
-  title: 'Lulia Lesson Lab — AI-Powered LMS',
+  title: 'Lulia Class Plan — AI-Powered LMS',
   description: 'AI teaching partner that generates standards-aligned content',
 };
 

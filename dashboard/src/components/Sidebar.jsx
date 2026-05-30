@@ -83,7 +83,7 @@ export default function Sidebar() {
                 Lulia
               </span>
               <div className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: 'var(--text-light)', marginTop: '-2px' }}>
-                Lesson Lab
+                Class Plan
               </div>
             </div>
           </Link>

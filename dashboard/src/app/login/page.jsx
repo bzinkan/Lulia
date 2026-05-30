@@ -43,7 +43,7 @@ export default function LoginPage() {
         style={{ background: 'var(--warm-card, white)', border: '1px solid var(--border, #E7E5E4)',
                  boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
         <h1 className="font-serif text-3xl mb-2" style={{ color: 'var(--coral, #D86C52)' }}>
-          Lulia Lesson Lab
+          Lulia Class Plan
         </h1>
         <p className="text-sm mb-6" style={{ color: 'var(--text-mid, #78716C)' }}>
           {mode === 'login' ? 'Sign in to continue.' : 'Create your teacher account.'}

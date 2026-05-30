@@ -49,7 +49,7 @@ function AppShellInner({ children }) {
         }}>
           <Image src="/icons/graduation.png" alt="" width={48} height={48} style={{ margin: '0 auto 8px' }} />
           <h2 className="font-serif" style={{ fontSize: 18, color: 'var(--text-dark)', marginBottom: 4 }}>
-            Welcome to Lulia Lesson Lab
+            Welcome to Lulia Class Plan
           </h2>
           <p style={{ fontSize: 13, color: 'var(--text-mid)', maxWidth: 480, margin: '0 auto 16px', lineHeight: 1.5 }}>
             Create your first class to get started. Each class keeps its own standards, curriculum, and materials separate so Lulia&apos;s AI stays focused on the right grade and subject.
