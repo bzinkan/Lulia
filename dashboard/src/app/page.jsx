@@ -13,7 +13,7 @@ const FEATURES = [
   {
     icon: Sparkles,
     title: 'Generates everything',
-    body: 'Lesson plans, worksheets, slides, task cards, interactive activities, live games, and videos — from one weekly plan you approve.',
+    body: 'Lesson plans, worksheets, slides, task cards, interactive activities, and videos — from one weekly plan you approve.',
   },
   {
     icon: BookOpen,
