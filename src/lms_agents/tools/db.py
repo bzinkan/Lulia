@@ -102,6 +102,19 @@ class _PooledConnection:
         # Called only if the attribute is NOT on _PooledConnection itself.
         return getattr(self._conn, name)
 
+    def __setattr__(self, name: str, value) -> None:
+        # The wrapper's own slots (_pool, _conn, _released) must be set on the
+        # wrapper itself. Everything else — autocommit, isolation_level,
+        # cursor_factory, etc. — is forwarded to the underlying psycopg2
+        # connection so the caller contract in the module docstring (which
+        # explicitly lists `autocommit`) actually holds. Without this, a plain
+        # `conn.autocommit = False` raises AttributeError because __slots__
+        # forbids setting unknown attributes on the wrapper.
+        if name in _PooledConnection.__slots__:
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._conn, name, value)
+
     def close(self) -> None:
         if self._released:
             return

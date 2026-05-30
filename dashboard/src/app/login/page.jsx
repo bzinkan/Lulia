@@ -1,18 +1,38 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch, setAuthToken } from '@/lib/api';
+import { useAuth } from '@/components/AuthContext';
+import { US_STATES } from '@/lib/usStates';
+import StateStandardsNote from '@/components/StateStandardsNote';
 
+// useSearchParams() requires a Suspense boundary under Next.js 14 static export.
 export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginInner />
+    </Suspense>
+  );
+}
+
+function LoginInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const { refresh } = useAuth();
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [stateCode, setStateCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+
+  // Open directly in register mode when arriving from the landing CTA (?mode=register).
+  useEffect(() => {
+    if (searchParams.get('mode') === 'register') setMode('register');
+  }, [searchParams]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -21,11 +41,14 @@ export default function LoginPage() {
       const path = mode === 'login' ? '/api/v1/auth/login' : '/api/v1/auth/register';
       const body = mode === 'login'
         ? { email: email.trim(), password }
-        : { email: email.trim(), password, name: name.trim() };
+        : { email: email.trim(), password, name: name.trim(), state_code: stateCode || null };
       const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
       if (!res?.access_token) throw new Error('No token in response');
       setAuthToken(res.access_token);
-      router.push('/');
+      // Hydrate the auth context and route by onboarding status:
+      // new/unfinished accounts go to onboarding, completed ones to the dashboard.
+      const me = await refresh();
+      router.push(me?.onboarding_complete ? '/dashboard' : '/onboarding');
     } catch (err) {
       const msg = String(err?.message || 'Authentication failed');
       // Pull a friendlier message out of the FastAPI error body when we can.
@@ -43,7 +66,7 @@ export default function LoginPage() {
         style={{ background: 'var(--warm-card, white)', border: '1px solid var(--border, #E7E5E4)',
                  boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
         <h1 className="font-serif text-3xl mb-2" style={{ color: 'var(--coral, #D86C52)' }}>
-          Lulia Lesson Lab
+          Lulia Class Plan
         </h1>
         <p className="text-sm mb-6" style={{ color: 'var(--text-mid, #78716C)' }}>
           {mode === 'login' ? 'Sign in to continue.' : 'Create your teacher account.'}
@@ -55,6 +78,18 @@ export default function LoginPage() {
               <input className="auth-input" type="text" required minLength={1} maxLength={120}
                 value={name} onChange={e => setName(e.target.value)}
                 placeholder="e.g. Sarah Johnson" autoComplete="name" />
+            </Field>
+          )}
+          {mode === 'register' && (
+            <Field label="State you teach in">
+              <select className="auth-input" required
+                value={stateCode} onChange={e => setStateCode(e.target.value)}>
+                <option value="" disabled>Select your state…</option>
+                {US_STATES.map(([code, label]) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+              <StateStandardsNote stateCode={stateCode} />
             </Field>
           )}
           <Field label="Email">

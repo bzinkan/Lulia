@@ -23,6 +23,20 @@ CREATE TABLE teachers (
     auto_plan_enabled BOOLEAN DEFAULT false,
     auto_plan_days JSONB DEFAULT '["mon","tue","wed","thu","fri"]',
     freshness_window_months INT DEFAULT 6,
+    -- Auth + onboarding (Phase: email/password signup + onboarding wizard)
+    password_hash TEXT,
+    onboarding_complete BOOLEAN DEFAULT false,
+    school_name VARCHAR,          -- captured in the onboarding "School info" step
+    -- Billing / credits (Phase 15: Stripe). These were added to the app code in
+    -- Phase 15 but never to the schema; consolidated here so fresh installs work.
+    -- tier: 'free' | 'plus' | 'pro' | 'max' | 'custom'
+    tier VARCHAR DEFAULT 'free',
+    credit_balance INT NOT NULL DEFAULT 25,          -- monthly allotment, resets each cycle
+    credits_purchased INT NOT NULL DEFAULT 0,        -- one-time packs, never expire
+    clip_previews_used_this_month INT NOT NULL DEFAULT 0,
+    subscription_status VARCHAR,                     -- 'active' | 'canceled' | 'past_due' | NULL
+    stripe_customer_id VARCHAR,
+    stripe_subscription_id VARCHAR,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -217,11 +231,23 @@ CREATE TABLE generation_history (
 -- ============================================
 -- INTERACTIVE ACTIVITIES & GAMES
 -- ============================================
+-- interactive_activities serves TWO subsystems that share this table:
+--   1. Live games  (games.py, game_server.py, game_session_manager.py) →
+--      activity_type, game_shell_id, game_pin, s3_path, cloudfront_url, questions
+--   2. Interactive assessments (activities.py, interactive_generator.py,
+--      gemini_interactive_generator.py) → interactive_template_id, content_json,
+--      access_code, access_url, status, expires_at, class_id, etc.
+-- These were historically two separate (conflicting) CREATE TABLE blocks in
+-- this file; the second silently errored out so assessment columns never
+-- existed on fresh installs. Merged here into one superset. Subsystem-specific
+-- columns are nullable so each INSERT path only sets the columns it owns.
 CREATE TABLE interactive_activities (
     activity_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     teacher_id UUID REFERENCES teachers,
     assignment_id UUID REFERENCES assignments,
-    activity_type VARCHAR NOT NULL,  -- 'assessment' or 'live_game'
+    class_id UUID,
+    -- Live-game columns
+    activity_type VARCHAR,           -- 'assessment' or 'live_game' (game path sets this)
     interaction_types JSONB,
     game_shell_id VARCHAR,
     questions JSONB,
@@ -231,6 +257,16 @@ CREATE TABLE interactive_activities (
     cloudfront_url VARCHAR,
     game_pin VARCHAR,
     is_active BOOLEAN DEFAULT true,
+    -- Interactive-assessment columns
+    interactive_template_id VARCHAR, -- assessment path sets this
+    content_json JSONB,
+    access_code VARCHAR(8) UNIQUE,
+    access_url VARCHAR,
+    max_attempts INTEGER DEFAULT 3,
+    time_limit_seconds INTEGER,
+    show_answers_after BOOLEAN DEFAULT true,
+    status VARCHAR DEFAULT 'building',
+    expires_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -496,6 +532,30 @@ CREATE TABLE video_standards (
 CREATE INDEX idx_video_standards_std    ON video_standards(standard_id);
 CREATE INDEX idx_video_standards_strong ON video_standards(video_id, strength) WHERE strength = 'strong';
 
+-- Teacher image library: uploads + AI-generated images (Replicate Flux),
+-- with Haiku-generated descriptions/captions for searchable retrieval.
+-- Referenced by routers/images.py, tools/image_captioner.py, tools/image_library.py.
+-- migrate_teacher_images_captions.py adds description + GIN search indexes on top.
+CREATE TABLE teacher_images (
+    image_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    filename VARCHAR(500),
+    storage_url TEXT,
+    thumbnail_url TEXT,
+    source VARCHAR(50) DEFAULT 'upload',  -- 'upload' | 'generated'
+    file_size INTEGER,
+    width INTEGER,
+    height INTEGER,
+    generation_prompt TEXT,
+    tags TEXT[] DEFAULT '{}',
+    description TEXT,
+    caption_generated_at TIMESTAMPTZ,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_teacher_images_teacher_id ON teacher_images(teacher_id);
+CREATE INDEX idx_teacher_images_created_at ON teacher_images(created_at DESC);
+
 CREATE TABLE tts_usage (
     usage_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     teacher_id UUID REFERENCES teachers(teacher_id),
@@ -508,22 +568,9 @@ CREATE TABLE tts_usage (
 -- ============================================
 -- INTERACTIVE ACTIVITIES
 -- ============================================
-CREATE TABLE interactive_activities (
-    activity_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    assignment_id UUID REFERENCES assignments(assignment_id),
-    teacher_id UUID REFERENCES teachers(teacher_id),
-    class_id UUID,
-    interactive_template_id VARCHAR NOT NULL,
-    content_json JSONB NOT NULL,
-    access_code VARCHAR(8) UNIQUE,
-    access_url VARCHAR,
-    max_attempts INTEGER DEFAULT 3,
-    time_limit_seconds INTEGER,
-    show_answers_after BOOLEAN DEFAULT true,
-    status VARCHAR DEFAULT 'building',
-    created_at TIMESTAMP DEFAULT NOW(),
-    expires_at TIMESTAMP
-);
+-- (interactive_activities is defined once, above, as a merged superset of the
+--  live-game and interactive-assessment column sets. The duplicate definition
+--  that used to live here has been removed.)
 
 CREATE TABLE interactive_submissions (
     submission_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -538,6 +585,53 @@ CREATE TABLE interactive_submissions (
     standards_mastery_json JSONB,
     submitted_at TIMESTAMP DEFAULT NOW()
 );
+
+-- ============================================
+-- PREBUILT ACTIVITY LIBRARY
+-- ============================================
+CREATE TABLE IF NOT EXISTS prebuilt_activities (
+    activity_id TEXT PRIMARY KEY,
+    grade_level TEXT,
+    grade_band TEXT,
+    subject TEXT NOT NULL,
+    course TEXT,
+    unit_number INT,
+    unit_title TEXT,
+    lesson_number INT,
+    lesson_title TEXT,
+    activity_type TEXT NOT NULL,
+    standards JSONB DEFAULT '[]'::jsonb,
+    visual_surface JSONB DEFAULT '{}'::jsonb,
+    content JSONB DEFAULT '{}'::jsonb,
+    checks JSONB DEFAULT '[]'::jsonb,
+    reflection_prompt JSONB DEFAULT '{}'::jsonb,
+    tags TEXT[] DEFAULT ARRAY[]::TEXT[],
+    difficulty TEXT DEFAULT 'core',
+    estimated_minutes INT DEFAULT 10,
+    status TEXT DEFAULT 'draft',
+    source TEXT DEFAULT 'lulia_prebuilt',
+    version INT DEFAULT 1,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_grade_subject
+ON prebuilt_activities (grade_level, subject);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_course
+ON prebuilt_activities (course);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_unit
+ON prebuilt_activities (course, unit_number, lesson_number);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_type
+ON prebuilt_activities (activity_type);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_tags
+ON prebuilt_activities USING GIN (tags);
+
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_standards
+ON prebuilt_activities USING GIN (standards);
 
 -- ============================================
 -- LIVE GAME SESSIONS

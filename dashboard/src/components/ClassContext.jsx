@@ -1,14 +1,8 @@
 'use client';
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from './AuthContext';
 
-// Teacher identity: read from env var so dev/staging/prod can differ.
-// When real auth arrives, this will be replaced by a value derived from the
-// session cookie / JWT claim. Consumers should prefer `useClassContext().teacherId`
-// rather than importing this constant directly.
-const TEACHER_ID =
-  process.env.NEXT_PUBLIC_DEV_TEACHER_ID ||
-  '00000000-0000-0000-0000-000000000001';
 const STORAGE_KEY = 'lulia_active_class_id';
 
 const ClassContext = createContext(null);
@@ -20,13 +14,19 @@ export function useClassContext() {
 }
 
 export function ClassProvider({ children }) {
+  // Real teacher identity from /me (replaces the old hardcoded dev TEACHER_ID).
+  const { teacher } = useAuth();
+  const teacherId = teacher?.teacher_id || null;
+  const stateCode = teacher?.state_code || null;
+
   const [classes, setClasses] = useState([]);
   const [activeClassId, setActiveClassIdState] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const refreshClasses = useCallback(async () => {
+    if (!teacherId) return [];
     try {
-      const res = await apiFetch(`/api/v1/classes/?teacher_id=${TEACHER_ID}`);
+      const res = await apiFetch(`/api/v1/classes/?teacher_id=${teacherId}`);
       const active = (res.classes || []).filter(c => !c.archived_at);
       setClasses(active);
       return active;
@@ -34,7 +34,7 @@ export function ClassProvider({ children }) {
       console.error('Failed to load classes:', e);
       return [];
     }
-  }, []);
+  }, [teacherId]);
 
   // Set active class and persist to localStorage
   const setActiveClassId = useCallback((id) => {
@@ -45,8 +45,9 @@ export function ClassProvider({ children }) {
     }
   }, []);
 
-  // Load classes on mount, restore active from localStorage
+  // Load classes once the teacher identity is known; restore active from localStorage.
   useEffect(() => {
+    if (!teacherId) return;
     (async () => {
       const active = await refreshClasses();
       const stored = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
@@ -57,7 +58,7 @@ export function ClassProvider({ children }) {
       }
       setLoading(false);
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [teacherId, refreshClasses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeClass = classes.find(c => c.class_id === activeClassId) || null;
 
@@ -65,12 +66,12 @@ export function ClassProvider({ children }) {
   const createClass = useCallback(async (payload) => {
     const res = await apiFetch('/api/v1/classes/', {
       method: 'POST',
-      body: JSON.stringify({ ...payload, teacher_id: TEACHER_ID }),
+      body: JSON.stringify({ ...payload, teacher_id: teacherId }),
     });
     const updated = await refreshClasses();
     if (res.class_id) setActiveClassId(res.class_id);
     return res;
-  }, [refreshClasses, setActiveClassId]);
+  }, [teacherId, refreshClasses, setActiveClassId]);
 
   const updateClass = useCallback(async (classId, payload) => {
     const res = await apiFetch(`/api/v1/classes/${classId}`, {
@@ -109,7 +110,8 @@ export function ClassProvider({ children }) {
       archiveClass,
       unarchiveClass,
       loading,
-      teacherId: TEACHER_ID,
+      teacherId,
+      stateCode,
     }}>
       {children}
     </ClassContext.Provider>

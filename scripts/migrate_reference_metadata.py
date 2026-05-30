@@ -68,9 +68,10 @@ def main() -> None:
             "SELECT COUNT(*), COUNT(reference_metadata) FROM knowledge_chunks"
         )
         total, analyzed = cur.fetchone()
+        pct = (analyzed / total * 100) if total else 0.0
         print(
             f"\n  Current state: {total:,} total chunks, "
-            f"{analyzed:,} with reference_metadata ({analyzed/total*100:.1f}% coverage)"
+            f"{analyzed:,} with reference_metadata ({pct:.1f}% coverage)"
         )
     except Exception as e:
         conn.rollback()
