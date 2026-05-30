@@ -22,27 +22,23 @@ def migrate():
     conn = get_connection()
     cur = conn.cursor()
 
-    # Add credits_purchased if not present
+    # Ensure the full billing column set exists. Phase 15 added the billing
+    # *code* but not the schema, so on a fresh DB these columns may be absent.
+    # We add every column this migration (and the credit/Stripe code) depends
+    # on, all IF NOT EXISTS, so the script is self-contained and idempotent.
     cur.execute("""
-        SELECT column_name FROM information_schema.columns
-        WHERE table_name = 'teachers' AND column_name = 'credits_purchased'
+        ALTER TABLE teachers
+          ADD COLUMN IF NOT EXISTS tier VARCHAR DEFAULT 'free',
+          ADD COLUMN IF NOT EXISTS credit_balance INT NOT NULL DEFAULT 25,
+          ADD COLUMN IF NOT EXISTS credits_purchased INT NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS clip_previews_used_this_month INT NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS subscription_status VARCHAR,
+          ADD COLUMN IF NOT EXISTS stripe_customer_id VARCHAR,
+          ADD COLUMN IF NOT EXISTS stripe_subscription_id VARCHAR;
     """)
-    if cur.fetchone():
-        log.info("teachers.credits_purchased already exists — skipping add")
-    else:
-        cur.execute("ALTER TABLE teachers ADD COLUMN credits_purchased INT NOT NULL DEFAULT 0")
-        log.info("Added teachers.credits_purchased (default 0)")
-
-    # Add clip_previews_used_this_month (6 free per month for Plus+ tiers, resets monthly)
-    cur.execute("""
-        SELECT column_name FROM information_schema.columns
-        WHERE table_name = 'teachers' AND column_name = 'clip_previews_used_this_month'
-    """)
-    if cur.fetchone():
-        log.info("teachers.clip_previews_used_this_month already exists — skipping add")
-    else:
-        cur.execute("ALTER TABLE teachers ADD COLUMN clip_previews_used_this_month INT NOT NULL DEFAULT 0")
-        log.info("Added teachers.clip_previews_used_this_month (default 0)")
+    log.info("Ensured billing columns on teachers (tier, credit_balance, "
+             "credits_purchased, clip_previews_used_this_month, subscription_status, "
+             "stripe_customer_id, stripe_subscription_id)")
 
     # Backfill: any existing Max tier teachers had "unlimited" (-1) credits.
     # Reset their monthly balance to the new 1500 cap so billing behaves consistently.
