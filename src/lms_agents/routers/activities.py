@@ -16,6 +16,7 @@ from src.lms_agents.tools.interactive_generator import (
     INTERACTIVE_TEMPLATES,
 )
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
+from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="/interactive", tags=["Interactive"])
 
@@ -259,7 +260,6 @@ async def update_activity_data(
     use the Refine flow.
     """
     import json
-    import boto3
     from psycopg2.extras import Json
     from src.lms_agents.tools.structured_common import get_builder
 
@@ -300,15 +300,10 @@ async def update_activity_data(
 
     # Re-upload to MinIO at the same key (access_url stays stable)
     try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         bucket = os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities")
         key = f"activities/{activity_id}/index.html"
-        s3.put_object(Bucket=bucket, Key=key, Body=html.encode("utf-8"),
-                      ContentType="text/html; charset=utf-8")
+        storage.put_bytes(bucket, key, html.encode("utf-8"),
+                          content_type="text/html; charset=utf-8")
     except Exception as e:
         cur.close()
         return JSONResponse({"error": f"Upload failed: {e}"}, status_code=500)

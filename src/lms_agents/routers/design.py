@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.ai_fill_engine import ai_fill_template, render_custom_template
 from src.lms_agents.tools.rag_search import search_kb
+from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 log = logging.getLogger(__name__)
@@ -385,17 +386,18 @@ def _suggest_standards_for_topic(
         matched.extend([dict(r) for r in cur.fetchall()])
 
     if len(matched) < 3:
+        _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
         for term in search_terms:
             cur.execute(
-                """SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
+                f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
                           s.domain, f.name AS framework_name, f.tier, f.priority
                    FROM standards s
                    JOIN standards_frameworks f ON s.framework_id = f.framework_id
                    WHERE f.is_active = true
                      AND s.description ILIKE %s
-                     AND s.grade_level = %s
+                     AND {_gsql}
                    ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", grade),
+                (f"%{term}%", *_gparams),
             )
             matched.extend([dict(r) for r in cur.fetchall()])
 
@@ -412,6 +414,67 @@ def _suggest_standards_for_topic(
 
     code_list = codes if codes else [s["code"] for s in unique[:6]]
     return code_list, unique[:10]
+
+
+def _resolve_codes_for_teacher(codes: list[str], teacher_id: str, conn) -> list[dict]:
+    """Resolve standard codes to full (code, description, ...) rows scoped to
+    THIS teacher's framework set: custom (their uploads) > their state > national.
+
+    The same code (e.g. "6.RP.1") exists in ~20 state frameworks with DIFFERENT
+    descriptions, so resolving a bare code cross-framework can align content to
+    the wrong state's standard. Returning the resolved DESCRIPTION (not just the
+    code) also lets the generator align to the standard's actual text instead of
+    guessing what the code means.
+    """
+    if not codes:
+        return []
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    teacher_state = None
+    if teacher_id:
+        try:
+            cur.execute("SELECT state_code FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
+            trow = cur.fetchone()
+            teacher_state = ((trow or {}).get("state_code") or "").strip().upper() or None
+        except Exception:
+            teacher_state = None
+    cols = ("s.code, s.description, s.grade_level, s.subject, s.domain, "
+            "f.name AS framework_name, f.tier, f.state_code")
+    scope = ("((f.tier='custom' AND f.uploaded_by=%(tid)s::uuid) "
+             "OR (f.tier='state' AND f.state_code=%(state)s) OR f.tier='national')")
+    order = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
+             "ELSE 2 END), f.priority ASC")
+    out, seen = [], set()
+    for code in codes:
+        row = None
+        if teacher_id:
+            cur.execute(
+                f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
+                f"ON s.framework_id=f.framework_id WHERE s.code=%(code)s AND "
+                f"f.is_active=true AND {scope} ORDER BY {order} LIMIT 1",
+                {"code": code, "tid": teacher_id, "state": teacher_state},
+            )
+            row = cur.fetchone()
+            if not row:
+                cur.execute(
+                    f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
+                    f"ON s.framework_id=f.framework_id WHERE s.code ILIKE %(like)s AND "
+                    f"f.is_active=true AND {scope} ORDER BY {order}, length(s.code) LIMIT 1",
+                    {"like": f"%{code}%", "tid": teacher_id, "state": teacher_state},
+                )
+                row = cur.fetchone()
+        if not row:
+            cur.execute(
+                f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
+                f"ON s.framework_id=f.framework_id WHERE s.code ILIKE %s AND "
+                f"f.is_active=true ORDER BY f.priority ASC LIMIT 1",
+                (f"%{code}%",),
+            )
+            row = cur.fetchone()
+        if row and row["code"] not in seen:
+            seen.add(row["code"])
+            out.append(dict(row))
+    cur.close()
+    return out
 
 
 @router.post("/generate-content")
@@ -444,6 +507,13 @@ async def generate_content(
         standards_used, matched_standards = _suggest_standards_for_topic(
             req.topic, req.grade, req.subject, conn,
         )
+    # Resolve the codes to their full descriptions, scoped to THIS teacher's
+    # framework (custom > their state > national), so the prompt aligns to the
+    # teacher's actual standard text rather than a same-coded standard from a
+    # different state or a bare code Claude has to guess at.
+    resolved_standards = _resolve_codes_for_teacher(standards_used, teacher_id, conn)
+    if resolved_standards:
+        matched_standards = matched_standards or resolved_standards
 
     # Step 2: RAG search for relevant content
     rag_query = f"{req.subject} Grade {req.grade}: {req.topic}"
@@ -474,13 +544,20 @@ async def generate_content(
         for r in rag_results
     ]
 
-    standards_text = ", ".join(standards_used[:8]) if standards_used else "grade-appropriate"
+    # Prefer the resolved code: description text (accurate alignment); fall back
+    # to bare codes only if resolution found nothing.
+    if resolved_standards:
+        standards_text = "\n" + "\n".join(
+            f"- {r['code']}: {r['description']}" for r in resolved_standards[:8]
+        )
+    else:
+        standards_text = ", ".join(standards_used[:8]) if standards_used else "grade-appropriate"
 
     # Step 3: Call Claude Sonnet
     prompt = f"""You are an expert K-12 curriculum designer. Generate a {req.output_type} for Grade {req.grade} {req.subject}.
 
 Topic: {req.topic}
-Standards: {standards_text}
+Standards (align content precisely to each standard's description): {standards_text}
 Difficulty: {req.difficulty}
 Question count: {req.question_count}
 
