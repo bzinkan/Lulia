@@ -3,20 +3,22 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Menu, X, Printer, NotebookPen } from 'lucide-react';
+import { Menu, X, Printer, NotebookPen, Users, Upload, ChevronLeft } from 'lucide-react';
+import AccountMenu from './AccountMenu';
 
 const navItems = [
-  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
+  { label: 'Overview',    icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Planner',     icon: 'planner.png',    href: '/planner' },
   { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
   { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
   { label: 'Interactive', icon: 'interactive.png', href: '/interactive' },
   { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt' },
+  { label: 'Community',   iconComponent: Users,  href: '/community' },
+  { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads' },
   { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library' },
   { label: 'Analytics',   icon: 'chart.png',      href: '/analytics' },
   { label: 'Grades',      icon: 'check.png',      href: '/grades' },
-  { label: 'Settings',    icon: 'settings.png',   href: '/settings' },
 ];
 
 export default function Sidebar() {
@@ -91,6 +93,16 @@ export default function Sidebar() {
 
         {/* Navigation */}
         <nav className="px-3 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 130px - 80px)' }}>
+          <Link
+            href="/environments"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 px-3 py-2 mb-1 rounded-xl text-[13px] font-semibold"
+            style={{ color: 'var(--text-light)' }}
+            onMouseEnter={e => e.currentTarget.style.color = 'var(--coral)'}
+            onMouseLeave={e => e.currentTarget.style.color = 'var(--text-light)'}
+          >
+            <ChevronLeft className="w-4 h-4" /> All environments
+          </Link>
           <div className="space-y-1">
             {navItems.map((item) => {
               const isActive = item.href === '/'
@@ -162,35 +174,12 @@ export default function Sidebar() {
           </div>
         </nav>
 
-        {/* User profile footer */}
+        {/* Account menu footer (global items + logout) */}
         <div
-          className="absolute bottom-0 left-0 right-0 px-4 py-4"
+          className="absolute bottom-0 left-0 right-0 px-3 py-3"
           style={{ borderTop: '1px solid var(--border)' }}
         >
-          <Link
-            href="/settings"
-            className="flex items-center gap-3 px-2 py-2 rounded-xl transition-colors"
-            style={{ color: 'var(--text-dark)' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-          >
-            <Image
-              src="/icons/avatar.png"
-              alt="Profile"
-              width={40}
-              height={40}
-              className="rounded-full"
-              style={{ border: '2px solid var(--border)' }}
-            />
-            <div>
-              <div className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>
-                Teacher
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--text-light)' }}>
-                Pro Plan
-              </div>
-            </div>
-          </Link>
+          <AccountMenu variant="sidebar" />
         </div>
       </aside>
     </>

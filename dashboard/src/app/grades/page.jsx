@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle, AlertTriangle, Camera, FileText, Clock } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useClassContext } from '@/components/ClassContext';
 
 const TABS = [
   { id: 'review', label: 'Needs Review', status: 'needs_review' },
@@ -14,24 +15,29 @@ const TABS = [
 
 function GradesInner() {
   const params = useSearchParams();
+  const { activeClassId } = useClassContext();
   const initialTab = params.get('filter') || 'review';
   const [tab, setTab] = useState(initialTab);
   const [submissions, setSubmissions] = useState([]);
   const [counts, setCounts] = useState({ review: 0, pending: 0, graded: 0 });
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { load(); }, [tab]);
+  useEffect(() => { load(); }, [tab, activeClassId]);
 
   async function load() {
     setLoading(true);
     try {
       const t = TABS.find(x => x.id === tab);
-      const q = t?.status ? `?status=${t.status}` : '';
+      // Scope to the active environment (class). /grades is class-scoped, so
+      // activeClassId is set; guard anyway.
+      const clsParam = activeClassId ? `class_id=${activeClassId}` : '';
+      const qs = [t?.status ? `status=${t.status}` : '', clsParam].filter(Boolean).join('&');
+      const q = qs ? `?${qs}` : '';
       const data = await apiFetch(`/api/v1/submissions${q}`);
       setSubmissions(data.submissions || []);
       // Lightweight count update from current page only — good enough for v1
       if (tab === 'all' || tab === 'review') {
-        const all = await apiFetch('/api/v1/submissions');
+        const all = await apiFetch(`/api/v1/submissions${clsParam ? `?${clsParam}` : ''}`);
         const items = all.submissions || [];
         setCounts({
           review: items.filter(s => s.status === 'needs_review').length,

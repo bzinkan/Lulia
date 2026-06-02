@@ -2,10 +2,9 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { useAuth } from './AuthContext';
-import Sidebar from './Sidebar';
-import ChatSidebar from './ChatSidebar';
-import AppShell from './AppShell';
-import MainContentShell from './MainContentShell';
+import { ClassProvider } from './ClassContext';
+import AppChrome from './AppChrome';
+import { isStandaloneRoute } from '@/lib/routeModes';
 
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
@@ -21,12 +20,6 @@ import MainContentShell from './MainContentShell';
  */
 const PUBLIC_ROUTES = new Set(['/', '/login']);
 
-function isStandalone(pathname) {
-  return pathname === '/join'
-    || pathname.startsWith('/join/')
-    || pathname.startsWith('/play/');
-}
-
 export default function ChromeGate({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
@@ -34,7 +27,7 @@ export default function ChromeGate({ children }) {
 
   const isPublic = PUBLIC_ROUTES.has(pathname);
   const isOnboarding = pathname === '/onboarding';
-  const standalone = isStandalone(pathname);
+  const standalone = isStandaloneRoute(pathname);
 
   useEffect(() => {
     if (loading) return; // wait for /me
@@ -69,14 +62,11 @@ export default function ChromeGate({ children }) {
     return <>{children}</>;
   }
 
-  // Full app chrome for authenticated app routes.
+  // Authenticated app routes: hoist the single ClassProvider above the chrome so
+  // both the Sidebar and AppChrome's decider can read the active environment.
   return (
-    <>
-      <Sidebar />
-      <MainContentShell>
-        <AppShell>{children}</AppShell>
-      </MainContentShell>
-      <ChatSidebar />
-    </>
+    <ClassProvider>
+      <AppChrome>{children}</AppChrome>
+    </ClassProvider>
   );
 }

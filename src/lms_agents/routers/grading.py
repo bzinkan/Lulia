@@ -3,8 +3,6 @@ import os
 from typing import Optional
 from uuid import UUID, uuid4
 
-import boto3
-from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 import psycopg2
@@ -16,6 +14,7 @@ from src.lms_agents.crews.grading_crew import (
     grade_scan_submission, grade_digital_submission, grade_manual_submission,
 )
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
+from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="", tags=["Grading"])
 
@@ -89,15 +88,10 @@ async def upload_submission(
     # Save to MinIO
     file_url = None
     try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         key = f"scans/{uuid4()}/{file.filename}"
-        s3.put_object(Bucket=os.environ.get("S3_BUCKET_SCANS", "lulia-scans"), Key=key, Body=content)
+        storage.put_bytes(os.environ.get("S3_BUCKET_SCANS", "lulia-scans"), key, content)
         file_url = key
-    except ClientError:
+    except Exception:
         pass  # Non-critical — file just won't be stored
 
     result = grade_scan_submission(
@@ -189,26 +183,31 @@ async def get_submission(
 async def list_submissions(
     assignment_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    class_id: Optional[str] = Query(None),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """List submissions, optionally filtered by assignment."""
+    """List the teacher's submissions, optionally filtered by assignment, status,
+    and class/environment. Submissions link to a class via assignments.class_id,
+    so we JOIN assignments (also gives teacher-scoping)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    conditions = [
-        "assignment_id IN (SELECT assignment_id FROM assignments WHERE teacher_id = %s::uuid)"
-    ]
+    conditions = ["a.teacher_id = %s::uuid"]
     params = [teacher_id]
     if assignment_id:
         _assert_assignment_owner(assignment_id, teacher_id, conn)
-        conditions.append("assignment_id = %s::uuid")
+        conditions.append("s.assignment_id = %s::uuid")
         params.append(assignment_id)
     if status:
-        conditions.append("status = %s")
+        conditions.append("s.status = %s")
         params.append(status)
-    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    if class_id:
+        conditions.append("a.class_id = %s::uuid")
+        params.append(class_id)
+    where = f"WHERE {' AND '.join(conditions)}"
     params.append(50)
     cur.execute(
-        f"SELECT * FROM submissions {where} ORDER BY created_at DESC LIMIT %s",
+        f"SELECT s.* FROM submissions s JOIN assignments a ON s.assignment_id = a.assignment_id "
+        f"{where} ORDER BY s.created_at DESC LIMIT %s",
         params,
     )
     subs = [dict(r) for r in cur.fetchall()]

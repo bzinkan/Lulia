@@ -1,26 +1,22 @@
 'use client';
 import { usePathname } from 'next/navigation';
+import { isStandaloneRoute } from '@/lib/routeModes';
 
 /**
- * Wraps <main> and toggles the sidebar-offset margin based on route.
- * Pages like /join (student-facing) and /play/{pin} (teacher game control)
- * render full-bleed without the 240px sidebar gutter.
+ * Wraps <main> and sets the page gutter by chrome mode (passed from AppChrome):
+ *   - environment (default): 240px sidebar gutter + mobile top padding.
+ *   - home: no sidebar gutter; top padding for the fixed HomeTopBar (h-16).
+ * Standalone routes (/join, /play/*) always render full-bleed.
  */
-export default function MainContentShell({ children }) {
+export default function MainContentShell({ children, mode }) {
   const pathname = usePathname() || '';
-  const isStandalone = pathname === '/join'
-    || pathname.startsWith('/join/')
-    || pathname.startsWith('/play/');
-
-  return (
-    <main
-      className={
-        isStandalone
-          ? 'min-h-screen relative z-10'
-          : 'md:ml-[240px] pt-14 md:pt-0 min-h-screen relative z-10'
-      }
-    >
-      {children}
-    </main>
-  );
+  let cls;
+  if (isStandaloneRoute(pathname)) {
+    cls = 'min-h-screen relative z-10';
+  } else if (mode === 'home') {
+    cls = 'pt-16 min-h-screen relative z-10';
+  } else {
+    cls = 'md:ml-[240px] pt-14 md:pt-0 min-h-screen relative z-10';
+  }
+  return <main className={cls}>{children}</main>;
 }

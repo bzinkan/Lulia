@@ -1,28 +1,8 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { Beaker, Globe, BookOpen, Calculator, GraduationCap, Music, Paintbrush, Heart, Plus, ChevronDown, MoreVertical } from 'lucide-react';
+import { GraduationCap, Plus, ChevronDown } from 'lucide-react';
 import { useClassContext } from './ClassContext';
-
-// Subject → icon mapping
-const SUBJECT_ICONS = {
-  Science: Beaker,
-  'Social Studies': Globe,
-  History: Globe,
-  ELA: BookOpen,
-  'English Language Arts': BookOpen,
-  English: BookOpen,
-  Math: Calculator,
-  Mathematics: Calculator,
-  Music: Music,
-  Art: Paintbrush,
-  'Fine Arts': Paintbrush,
-  PE: Heart,
-  'Health & PE': Heart,
-};
-
-function getSubjectIcon(subject) {
-  return SUBJECT_ICONS[subject] || GraduationCap;
-}
+import { getSubjectIcon } from '@/lib/subjectIcons';
 
 export default function ClassTabBar({ onCreateClick, onEditClick }) {
   const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
