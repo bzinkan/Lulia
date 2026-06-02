@@ -8,7 +8,6 @@ import json
 import logging
 import os
 
-from src.lms_agents.tools.google_auth import get_credentials
 from src.lms_agents.tools.gemini_client import generate_json_with_fallback
 
 log = logging.getLogger(__name__)
@@ -80,6 +79,9 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     Create a Google Slides presentation using the Slides API.
     Returns {presentation_id, url}.
     """
+    # Lazy import: the teacher-OAuth path pulls in the DB; the library image-deck
+    # path (create_google_slides_from_images) must stay importable without it.
+    from src.lms_agents.tools.google_auth import get_credentials
     credentials = get_credentials(teacher_id)
     if not credentials:
         raise ValueError("Teacher not connected to Google")
