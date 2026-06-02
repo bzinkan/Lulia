@@ -43,6 +43,35 @@ async def billing_credits(session=Depends(require_admin)):
     return {"credit_accounts": rows}
 
 
+class GrantCreditsRequest(BaseModel):
+    teacher_id: str
+    amount: int
+    bucket: str = "purchased"   # "monthly" (resets on billing cycle) | "purchased" (never expires)
+    reason: str = "admin grant"
+
+
+@router.post("/billing/grant")
+async def admin_grant_credits(req: GrantCreditsRequest, session=Depends(require_admin)):
+    """Grant credits to a teacher — dev/test top-up, comps, and support.
+
+    Uses the ACTIVE dual-bucket wallet (`teachers.credit_balance` /
+    `credits_purchased`), not the legacy `credit_accounts` table. Default
+    bucket='purchased' never expires, which is what you want to keep a dev/test
+    teacher topped up while CREDITS_ENFORCED is on.
+    """
+    from src.lms_agents.tools.credit_manager import grant_credits, get_balance_breakdown
+    res = grant_credits(
+        req.teacher_id, req.amount, reason=req.reason,
+        granted_by=session.get("email", "admin"), bucket=req.bucket,
+    )
+    log_admin_action(
+        session["email"], "grant_credits", "teacher", req.teacher_id,
+        {"amount": req.amount, "bucket": req.bucket},
+    )
+    return {"granted": req.amount, "bucket": req.bucket, "result": res,
+            "balance": get_balance_breakdown(req.teacher_id)}
+
+
 # ========== MODERATION ==========
 
 @router.get("/moderation/queue")

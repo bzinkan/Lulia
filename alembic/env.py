@@ -47,12 +47,24 @@ def _db_url_from_env() -> str:
     assembling the URL at runtime we reuse the same env-driven config the
     rest of the app uses (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD).
     """
+    from urllib.parse import quote_plus
+
     host = os.environ.get("DB_HOST", "db")
     port = os.environ.get("DB_PORT", "5432")
     name = os.environ.get("DB_NAME", "lulia")
     user = os.environ.get("DB_USER", "lulia")
     pwd = os.environ.get("DB_PASSWORD", "devpassword")
-    return f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{name}"
+    # quote_plus the credentials so a password with URL-special chars (@:/?#)
+    # doesn't corrupt the DSN.
+    url = f"postgresql+psycopg2://{quote_plus(user)}:{quote_plus(pwd)}@{host}:{port}/{name}"
+    # Azure Postgres Flexible Server REQUIRES SSL. The app's psycopg2 pool sets
+    # DB_SSLMODE=require, but the SQLAlchemy URL must carry sslmode too or
+    # alembic's boot connection is rejected (the cause of "alembic upgrade
+    # failed" on Azure while the rest of the app connected fine).
+    sslmode = os.environ.get("DB_SSLMODE")
+    if sslmode:
+        url += f"?sslmode={sslmode}"
+    return url
 
 
 def run_migrations_offline() -> None:
