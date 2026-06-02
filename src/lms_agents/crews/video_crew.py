@@ -10,9 +10,9 @@ import re
 from uuid import uuid4
 
 import anthropic
-import boto3
 from psycopg2.extras import Json
 
+from src.lms_agents.tools import storage
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
@@ -141,7 +141,7 @@ def _fallback_script(content: dict, standards: list[str]) -> dict:
     return {"title": title, "estimated_duration_seconds": sum(s["duration_seconds"] for s in scenes), "scenes": scenes}
 
 
-def generate_video(
+def prepare_video(
     assignment_id: str,
     teacher_id: str,
     voice_id: str | None = None,
@@ -153,10 +153,13 @@ def generate_video(
     topic_override: str | None = None,
 ) -> dict:
     """
-    Full video generation pipeline.
-    Script → TTS → Slides → Assemble → Store
+    Phase 1 of video generation: load content, resolve voice/provider, build the
+    pedagogy brief, and generate the script. Returns a JSON-serializable dict the
+    render step consumes (or {"error": ...} on failure). Split from render+store
+    so video generation runs as two sub-240s Inngest steps instead of one that
+    trips the Azure ingress timeout.
     """
-    log.info(f"[Video] Generating for assignment {assignment_id}")
+    log.info(f"[Video] Preparing script for assignment {assignment_id}")
 
     # Get assignment content + class info for grade/subject
     conn = get_connection()
@@ -240,6 +243,36 @@ def generate_video(
     # 2. Generate script with brief constraints
     log.info(f"[Video] Script agent: grade={grade}, subject={subject}")
     script = run_video_script_agent(content, standards, grade, subject, target_duration, pedagogy_brief)
+
+    return {
+        "script": script,
+        "voice_id": voice_id,
+        "tts_provider": tts_provider,
+        "theme": theme,
+        "custom_voice": custom_voice,
+        "error": None,
+    }
+
+
+def render_and_store_video(
+    assignment_id: str,
+    teacher_id: str,
+    script: dict,
+    voice_id: str,
+    tts_provider: str,
+    theme: str = "modern_clean",
+    custom_voice: str | None = None,
+) -> dict:
+    """
+    Phase 2 of video generation: per-scene TTS + slide render, ffmpeg assembly,
+    thumbnail, upload, and DB persistence (videos row → status='complete').
+
+    Kept as one unit because the per-scene audio/image artifacts are local temp
+    files that wouldn't survive between separate Inngest step invocations. With
+    the script already built upstream, this stays under the 240s ingress limit
+    for typical-length videos.
+    """
+    log.info(f"[Video] Rendering + assembling for assignment {assignment_id}")
     scenes = script.get("scenes", [])
 
     # 2. TTS + Slides for each scene
@@ -275,20 +308,13 @@ def generate_video(
     video_url = None
     thumb_url = None
     try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         vid_key = f"videos/{uuid4()}.mp4"
-        with open(video_path, "rb") as f:
-            s3.put_object(Bucket="lulia-generated", Key=vid_key, Body=f, ContentType="video/mp4")
+        storage.put_file("lulia-generated", vid_key, video_path, content_type="video/mp4")
         video_url = vid_key
 
         if thumb_path:
             thumb_key = f"thumbnails/{uuid4()}.jpg"
-            with open(thumb_path, "rb") as f:
-                s3.put_object(Bucket="lulia-generated", Key=thumb_key, Body=f, ContentType="image/jpeg")
+            storage.put_file("lulia-generated", thumb_key, thumb_path, content_type="image/jpeg")
             thumb_url = thumb_key
     except Exception as e:
         log.warning(f"Video upload failed: {e}")
@@ -347,3 +373,29 @@ def generate_video(
         "thumbnail_url": thumb_url,
         "status": "complete",
     }
+
+
+def generate_video(
+    assignment_id: str,
+    teacher_id: str,
+    voice_id: str | None = None,
+    use_my_voice: bool = False,
+    target_duration: int = 240,
+    theme: str = "modern_clean",
+    subject_override: str | None = None,
+    grade_override: str | None = None,
+    topic_override: str | None = None,
+) -> dict:
+    """Full synchronous pipeline (prepare → render+store). Inngest runs the two
+    phases as separate steps; this wrapper preserves the single-call API for any
+    direct/sync callers."""
+    prep = prepare_video(
+        assignment_id, teacher_id, voice_id, use_my_voice, target_duration,
+        theme, subject_override, grade_override, topic_override,
+    )
+    if prep.get("error"):
+        return prep
+    return render_and_store_video(
+        assignment_id, teacher_id, prep["script"], prep["voice_id"],
+        prep["tts_provider"], prep["theme"], prep.get("custom_voice"),
+    )

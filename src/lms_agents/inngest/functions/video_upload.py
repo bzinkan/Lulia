@@ -30,6 +30,7 @@ from datetime import timedelta
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.tools import storage
 
 log = logging.getLogger(__name__)
 
@@ -51,17 +52,10 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         import json
         import subprocess
         import tempfile
-        import boto3
 
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             tmp_path = tmp.name
-        s3.download_file(_BUCKET, s3_key, tmp_path)
+        storage.get_to_path(_BUCKET, s3_key, tmp_path)
         try:
             out = subprocess.check_output([
                 "ffprobe", "-v", "error", "-show_entries",
@@ -107,20 +101,13 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
     async def _thumbnail():
         import subprocess
         import tempfile
-        import boto3
 
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             video_path = tmp.name
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as thumb:
             thumb_path = thumb.name
         try:
-            s3.download_file(_BUCKET, s3_key, video_path)
+            storage.get_to_path(_BUCKET, s3_key, video_path)
             # Grab a frame at 1 second (or halfway if shorter)
             grab_at = max(0.5, min(1.0, (probe["duration_seconds"] or 2) / 2))
             subprocess.run([
@@ -129,7 +116,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             ], check=True, capture_output=True, timeout=60)
 
             thumb_key = f"thumbnails/{video_id}.jpg"
-            s3.upload_file(thumb_path, _BUCKET, thumb_key, ExtraArgs={"ContentType": "image/jpeg"})
+            storage.put_file(_BUCKET, thumb_key, thumb_path, content_type="image/jpeg")
 
             from src.lms_agents.tools.db import get_connection
             conn = get_connection()
@@ -164,12 +151,17 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"),
             aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"),
         )
-        # AWS Transcribe needs a full s3:// URI, not a MinIO one — this step is
-        # a no-op in local dev (returns a stub). In prod, S3_ENDPOINT is unset
-        # so boto3 hits real S3 and Transcribe can read the same bucket.
+        # AWS Transcribe can ONLY read from real AWS S3 via an s3:// URI. Skip it
+        # whenever the media isn't on AWS S3 — MinIO in local dev, OR Azure Blob
+        # in prod (the storage backend was migrated off S3). Otherwise the job
+        # points at a nonexistent S3 object, fails, and strands the video at
+        # 'processing'. (Auto-transcription on Azure would need Azure Speech.)
         s3_endpoint = os.environ.get("S3_ENDPOINT", "")
-        if "minio" in s3_endpoint or "localhost" in s3_endpoint:
-            log.info("Skipping AWS Transcribe in local dev — S3 endpoint is MinIO")
+        if storage.backend_name() != "s3" or "minio" in s3_endpoint or "localhost" in s3_endpoint:
+            log.info(
+                "Skipping AWS Transcribe — media is not on AWS S3 (storage backend=%s)",
+                storage.backend_name(),
+            )
             return {"job_name": None, "skipped": True}
 
         job_name = f"lulia-video-{video_id}"

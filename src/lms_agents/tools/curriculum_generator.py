@@ -24,6 +24,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
 log = logging.getLogger(__name__)
 
@@ -47,35 +48,36 @@ def _fetch_state_standards(
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
+        _gsql, _gparams = grade_overlap_sql("s.grade_level", grade_level)
         cur.execute(
-            """SELECT s.code, s.description, s.grade_level, s.subject,
+            f"""SELECT s.code, s.description, s.grade_level, s.subject,
                       s.domain, s.cluster, f.name AS framework_name
                FROM standards s
                JOIN standards_frameworks f ON s.framework_id = f.framework_id
                WHERE f.is_active = true
                  AND f.state_code = %s
-                 AND s.grade_level = %s
+                 AND {_gsql}
                  AND s.subject ILIKE %s
                ORDER BY s.domain, s.code
                LIMIT %s""",
-            (state_code, grade_level, f"%{subject}%", limit),
+            (state_code, *_gparams, f"%{subject}%", limit),
         )
         rows = [dict(r) for r in cur.fetchall()]
 
         # If no state-specific results, fall back to Common Core
         if not rows:
             cur.execute(
-                """SELECT s.code, s.description, s.grade_level, s.subject,
+                f"""SELECT s.code, s.description, s.grade_level, s.subject,
                           s.domain, s.cluster, f.name AS framework_name
                    FROM standards s
                    JOIN standards_frameworks f ON s.framework_id = f.framework_id
                    WHERE f.is_active = true
                      AND f.tier = 'national'
-                     AND s.grade_level = %s
+                     AND {_gsql}
                      AND s.subject ILIKE %s
                    ORDER BY s.domain, s.code
                    LIMIT %s""",
-                (grade_level, f"%{subject}%", limit),
+                (*_gparams, f"%{subject}%", limit),
             )
             rows = [dict(r) for r in cur.fetchall()]
             if rows:

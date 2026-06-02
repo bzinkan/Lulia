@@ -10,6 +10,7 @@ Subject-aware template selection:
   - Science: lab activity, graphic organizer, study guide, escape room
   - Social Studies: escape room, scavenger hunt, board game, study guide
 """
+import hashlib
 import json
 import logging
 import os
@@ -243,8 +244,9 @@ def run_planner(
             f"- {s['code']}: {s['description']}" for s in standards
         ) if standards else "No specific standards scheduled. Use grade-appropriate standards for the subject."
 
-    # Get generation history for exclusion
-    history = query_history(teacher_id, standards_from_calendar, freshness_months=6)
+    # Get generation history for exclusion (scoped to THIS class so no-repeat
+    # doesn't pool across the teacher's other grade/subject classes).
+    history = query_history(teacher_id, standards_from_calendar, freshness_months=6, class_id=class_id)
     exclusion = build_exclusion_prompt(history)
 
     # Get analytics feedback for adaptive planning
@@ -698,6 +700,265 @@ def _update_plan_progress(plan_id: str, assignments: list[dict], total_work_orde
     finally:
         cur.close()
         conn.close()
+
+
+# ── Durable fan-out helpers ──
+# plan_approval used to call approve_plan inside ONE Inngest step, which loops
+# run_assignment_crew sequentially over every work_order — far past the ~240s
+# Azure ingress limit. These helpers instead let plan_approval create one pending
+# assignment per material and fan out one durable `assignment-generation` run per
+# material (each with its own sub-240s steps), then poll until all are terminal.
+
+# Templates the Assignment Crew produces directly. Secondary types
+# (video/interactive/game/slides/forms) fall back to their base worksheet here —
+# the fan-out generates the base content; the secondary conversion is a separate
+# follow-up (those generators have their own long-running pipelines).
+_ASSIGNMENT_ONLY_TEMPLATES = {
+    "worksheet", "task_cards", "exit_ticket", "quiz_test", "morning_work",
+    "homework_packet", "flashcards", "bingo", "word_search", "crossword",
+    "board_game", "scavenger_hunt", "escape_room", "vocab_cards",
+    "anchor_chart", "study_guide", "reading_comprehension",
+    "graphic_organizer", "lab_activity", "lab_report", "writing_prompts",
+    "sub_plans", "parent_newsletter",
+    "lab_procedure", "observation_journal", "data_table", "cer_writing_frame",
+    "vocabulary_cards",
+}
+
+# Frontend accommodation ids → accommodation_engine DEFAULT_PROFILES keys.
+_ACCOMMODATION_PROFILE_MAP = {
+    "iep_reduced": "iep_reading_reduced",
+    "504_extended": "504_extended_time",
+    "ell_beginner": "ell_beginner",
+    "gifted_enriched": "gifted_enriched",
+}
+
+
+def _build_plan_work_orders(
+    plan_id: str, plan_data: dict, class_id: str, teacher_id: str,
+    plan_subject: str, plan_grade: str,
+) -> list[dict]:
+    """Build one work_order per planned material (mirrors approve_plan's
+    dispatcher). Deterministic from plan_data — same plan always yields the same
+    ordered list, which is what makes the prepare step safely re-runnable.
+    accommodation_versions is mapped to engine profile ids so the durable
+    finalize step regenerates accommodation copies."""
+    materials = []
+    for dp in plan_data.get("daily_plans", []):
+        day = dp.get("day", "")
+        for i, wo in enumerate(dp.get("work_orders", [])):
+            template = wo.get("output_template_id", "worksheet")
+            variant = wo.get("variant")
+            wo_config = wo.get("config") or {}
+            wo_accommodations = wo.get("accommodations") or []
+            effective_template = variant if (variant and variant in _ASSIGNMENT_ONLY_TEMPLATES) else (
+                template if template in _ASSIGNMENT_ONLY_TEMPLATES else "worksheet"
+            )
+            accommodation_profiles = [
+                _ACCOMMODATION_PROFILE_MAP.get(a, a) for a in wo_accommodations
+            ]
+            work_order = {
+                "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
+                "class_id": class_id,
+                "teacher_id": teacher_id,
+                "output_template_id": effective_template,
+                "output_format": wo.get("output_format", "html"),
+                "design_theme": wo.get("design_theme", "modern_clean"),
+                "subject": plan_subject,
+                "grade_level": plan_grade,
+                "standards_ids": wo.get("standards_ids", []),
+                "question_count": wo_config.get("question_count", wo.get("question_count", 10)),
+                "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
+                "has_kb_coverage": True,
+                "variant": variant,
+                "refinement_config": wo_config,
+                "accommodation_versions": accommodation_profiles,
+            }
+            materials.append({"day": day, "template": template, "work_order": work_order})
+    return materials
+
+
+def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dict:
+    """Set a plan up for durable fan-out generation: create one 'generating'
+    assignment row per planned material, flip the plan to 'generating', and seed
+    generation_progress. Returns {materials: [{assignment_id, work_order, ...}], total}.
+
+    Safe to re-run (Inngest may retry the step): if the plan already records the
+    same number of materials, the stored assignment_ids are re-zipped with freshly
+    (deterministically) rebuilt work_orders instead of creating duplicate rows."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT * FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        plan = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    if not plan:
+        return {"materials": [], "total": 0, "error": "Plan not found"}
+
+    plan_data = plan["plan_data"] or {}
+    teacher_id = str(plan["teacher_id"])
+    class_id = str(plan["class_id"])
+    plan_grade = plan_data.get("grade_level")
+    plan_subject = plan_data.get("subject")
+    if not plan_grade or not plan_subject:
+        class_info = _get_class_info(class_id)
+        plan_grade = plan_grade or class_info.get("grade_level") or "4"
+        plan_subject = plan_subject or class_info.get("subject") or "Mathematics"
+
+    built = _build_plan_work_orders(plan_id, plan_data, class_id, teacher_id, plan_subject, plan_grade)
+
+    # Stable signature of the built work_orders. Used to detect a true retry of
+    # an UNCHANGED plan (vs. a plan edited mid-generation, which must NOT reuse
+    # stale assignment_ids — a length-only check would silently mis-pair a
+    # swapped work_order with an existing row).
+    build_sig = hashlib.sha256(
+        json.dumps([b["work_order"] for b in built], sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+    # Idempotent retry: only reuse already-created rows when the plan is byte-for-
+    # byte the same build, so an Inngest step retry never double-creates rows.
+    prev = plan_data.get("generation_progress") or {}
+    existing = prev.get("materials")
+    if existing and prev.get("build_sig") == build_sig and len(existing) == len(built):
+        materials = [
+            {
+                "assignment_id": slim["assignment_id"],
+                "day": b["day"],
+                "template": b["template"],
+                "work_order": b["work_order"],
+            }
+            for slim, b in zip(existing, built)
+        ]
+        return {"materials": materials, "total": len(materials)}
+
+    from src.lms_agents.crews.assignment_crew import create_pending_assignment
+
+    materials, slim = [], []
+    for b in built:
+        aid = create_pending_assignment(b["work_order"])
+        materials.append({
+            "assignment_id": aid, "day": b["day"],
+            "template": b["template"], "work_order": b["work_order"],
+        })
+        slim.append({"assignment_id": aid, "day": b["day"], "template": b["template"]})
+
+    total = len(materials)
+    progress = {
+        "completed": 0,
+        "total": total,
+        "assignments": [
+            {"day": s["day"], "assignment_id": s["assignment_id"], "title": "Generating…",
+             "template": s["template"], "status": "generating"}
+            for s in slim
+        ],
+        "materials": slim,
+        "build_sig": build_sig,
+    }
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """UPDATE lesson_plans
+               SET status = 'generating', approved_at = NOW(),
+                   plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
+               WHERE plan_id = %s""",
+            (json.dumps(progress), plan_id),
+        )
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    return {"materials": materials, "total": total}
+
+
+def count_plan_terminal(plan_id: str) -> dict:
+    """Read the plan's materials, look up each assignment's live status/title, and
+    rewrite generation_progress so the frontend poll reflects reality. Returns
+    {done, total, complete, failed} where done counts complete+failed."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        row = cur.fetchone()
+        if not row:
+            return {"done": 0, "total": 0, "complete": 0, "failed": 0}
+        progress = (row["plan_data"] or {}).get("generation_progress") or {}
+        materials = progress.get("materials") or []
+        ids = [m["assignment_id"] for m in materials]
+        total = len(ids)
+        if not ids:
+            return {"done": 0, "total": 0, "complete": 0, "failed": 0}
+
+        cur.execute(
+            "SELECT assignment_id, status, title FROM assignments WHERE assignment_id::text = ANY(%s)",
+            (ids,),
+        )
+        live = {str(r["assignment_id"]): r for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+    complete = failed = done = 0
+    assignments = []
+    for m in materials:
+        aid = m["assignment_id"]
+        r = live.get(str(aid))
+        status = r["status"] if r else "generating"
+        title = m.get("title", "Generating…")
+        if r and r.get("title") and r["title"] != "Generating…":
+            title = r["title"]
+        if status == "complete":
+            complete += 1; done += 1
+        elif status == "failed":
+            failed += 1; done += 1
+        assignments.append({
+            "day": m.get("day", ""), "assignment_id": aid,
+            "title": title, "template": m.get("template"), "status": status,
+        })
+
+    new_progress = {
+        "completed": done, "total": total,
+        "assignments": assignments, "materials": materials,
+        "build_sig": progress.get("build_sig"),
+    }
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute(
+            """UPDATE lesson_plans
+               SET plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
+               WHERE plan_id = %s""",
+            (json.dumps(new_progress), plan_id),
+        )
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return {"done": done, "total": total, "complete": complete, "failed": failed}
+
+
+def finalize_plan(plan_id: str) -> dict:
+    """Refresh progress one last time and flip the plan's status. Marks
+    'complete' only when every material reached a terminal state; if the poll
+    loop timed out (or an event never executed) with materials still
+    generating, marks 'partial' so the plan isn't falsely reported done
+    (per-assignment statuses still surface the individual details)."""
+    res = count_plan_terminal(plan_id)
+    status = "complete" if res.get("done", 0) >= res.get("total", 0) else "partial"
+    if status != "complete":
+        log.warning(
+            f"[Planner] Plan {plan_id} finalized as '{status}' — "
+            f"{res.get('done', 0)}/{res.get('total', 0)} materials terminal"
+        )
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("UPDATE lesson_plans SET status = %s WHERE plan_id = %s", (status, plan_id))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return {"plan_id": plan_id, "status": status, **res}
 
 
 def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:

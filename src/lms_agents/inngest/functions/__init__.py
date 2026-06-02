@@ -1,5 +1,6 @@
 from src.lms_agents.inngest.functions.smoke_test import smoke_test
 from src.lms_agents.inngest.functions.plan_approval import plan_approval
+from src.lms_agents.inngest.functions.assignment_generation import assignment_generation
 from src.lms_agents.inngest.functions.clip_generation import clip_generation
 from src.lms_agents.inngest.functions.video_generation import video_generation
 from src.lms_agents.inngest.functions.video_upload import video_upload_processing
@@ -10,6 +11,7 @@ from src.lms_agents.inngest.functions.cron_analytics_rollup import analytics_rol
 all_functions = [
     smoke_test,
     plan_approval,
+    assignment_generation,
     clip_generation,
     video_generation,
     video_upload_processing,

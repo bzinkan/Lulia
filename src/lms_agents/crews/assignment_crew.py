@@ -23,6 +23,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_overlap_named
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -166,38 +167,100 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     standards_ids = work_order.get("standards_ids", [])
     subject = work_order.get("subject", "")
     grade = work_order.get("grade_level", "")
+    teacher_id = work_order.get("teacher_id") or None
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
+    # Resolve each selected standard within THIS teacher's framework set —
+    # custom (their own uploads) > their state > national — instead of matching
+    # the bare code across every framework. The same code (e.g. "6.RP.1") exists
+    # in ~20 state frameworks with DIFFERENT descriptions, so a cross-framework
+    # match would align generated content to the WRONG state's standard.
+    teacher_state = None
+    if teacher_id:
+        try:
+            cur.execute("SELECT state_code FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
+            trow = cur.fetchone()
+            teacher_state = ((trow or {}).get("state_code") or "").strip().upper() or None
+        except Exception:
+            teacher_state = None
+
+    _COLS = ("s.code, s.description, s.grade_level, s.subject, "
+             "s.domain, f.name AS framework_name, f.tier, f.state_code")
+    # The teacher's three-tier scope + an ordering that prefers custom, then
+    # their state, then national.
+    _SCOPE = ("((f.tier = 'custom' AND f.uploaded_by = %(tid)s::uuid) "
+              "OR (f.tier = 'state' AND f.state_code = %(state)s) "
+              "OR f.tier = 'national')")
+    _ORDER = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
+              "ELSE 2 END), f.priority ASC")
+
+    def _resolve_code(code: str) -> list[dict]:
+        if teacher_id:
+            # 1) Exact code inside the teacher's framework set — most accurate.
+            cur.execute(
+                f"SELECT {_COLS} FROM standards s "
+                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
+                f"WHERE s.code = %(code)s AND f.is_active = true AND {_SCOPE} "
+                f"ORDER BY {_ORDER} LIMIT 1",
+                {"code": code, "tid": teacher_id, "state": teacher_state},
+            )
+            hit = cur.fetchone()
+            if hit:
+                return [dict(hit)]
+            # 2) Substring inside the teacher's framework set (parent-code pick).
+            cur.execute(
+                f"SELECT {_COLS} FROM standards s "
+                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
+                f"WHERE s.code ILIKE %(like)s AND f.is_active = true AND {_SCOPE} "
+                f"ORDER BY {_ORDER}, length(s.code) LIMIT 3",
+                {"like": f"%{code}%", "tid": teacher_id, "state": teacher_state},
+            )
+            rows = cur.fetchall()
+            if rows:
+                return [dict(r) for r in rows]
+        # 3) Legacy cross-framework fallback — never return empty if the code
+        #    matches somewhere (e.g. the teacher has no state set).
+        cur.execute(
+            "SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
+            "f.name AS framework_name, f.tier, f.state_code "
+            "FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
+            "WHERE s.code ILIKE %s AND f.is_active = true ORDER BY f.priority ASC LIMIT 3",
+            (f"%{code}%",),
+        )
+        return [dict(r) for r in cur.fetchall()]
+
     standards = []
     if standards_ids:
-        # Search by code
         for code in standards_ids:
-            cur.execute(
-                """SELECT s.code, s.description, s.grade_level, s.subject,
-                          s.domain, f.name AS framework_name, f.tier
-                   FROM standards s
-                   JOIN standards_frameworks f ON s.framework_id = f.framework_id
-                   WHERE s.code ILIKE %s AND f.is_active = true
-                   ORDER BY f.priority ASC
-                   LIMIT 3""",
-                (f"%{code}%",),
-            )
-            standards.extend([dict(r) for r in cur.fetchall()])
+            standards.extend(_resolve_code(code))
     else:
-        # Fallback: search by subject + grade
-        cur.execute(
-            """SELECT s.code, s.description, s.grade_level, s.subject,
-                      s.domain, f.name AS framework_name, f.tier
-               FROM standards s
-               JOIN standards_frameworks f ON s.framework_id = f.framework_id
-               WHERE f.is_active = true AND s.subject ILIKE %s AND s.grade_level = %s
-               ORDER BY f.priority ASC
-               LIMIT 20""",
-            (f"%{subject}%", grade),
-        )
-        standards = [dict(r) for r in cur.fetchall()]
+        # No explicit standards — pull the teacher's framework standards for the
+        # subject+grade (scoped so we don't blend 50 states' versions). Grade
+        # matching is band-aware: HS standards are labelled '9-12' etc., not '11'.
+        if teacher_id and teacher_state:
+            _gns, _gnd = grade_overlap_named("s.grade_level", grade)
+            cur.execute(
+                f"SELECT {_COLS} FROM standards s "
+                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
+                f"WHERE s.subject ILIKE %(subj)s AND {_gns} "
+                f"AND f.is_active = true AND {_SCOPE} "
+                f"ORDER BY {_ORDER} LIMIT 20",
+                {"subj": f"%{subject}%", **_gnd, "tid": teacher_id, "state": teacher_state},
+            )
+            standards = [dict(r) for r in cur.fetchall()]
+        if not standards:
+            _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
+            cur.execute(
+                f"SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
+                f"f.name AS framework_name, f.tier, f.state_code "
+                f"FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
+                f"WHERE f.is_active = true AND s.subject ILIKE %s AND {_gsql} "
+                f"ORDER BY f.priority ASC LIMIT 20",
+                (f"%{subject}%", *_gparams),
+            )
+            standards = [dict(r) for r in cur.fetchall()]
 
     cur.close()
     conn.close()
@@ -231,6 +294,7 @@ def run_content_agent(
     pedagogy_brief: dict | None = None,
     revision_notes: str | None = None,
     teacher_style: dict | None = None,
+    prior_content: dict | None = None,
 ) -> dict:
     """
     Generate educational content shaped for the selected template.
@@ -285,7 +349,10 @@ def run_content_agent(
     history_exclusion = ""
     if teacher_id:
         standards_codes = [s["code"] for s in curriculum_output.get("standards", [])]
-        history = query_history(teacher_id, standards_codes, freshness_months=6, output_template_id=template_id)
+        history = query_history(
+            teacher_id, standards_codes, freshness_months=6,
+            output_template_id=template_id, class_id=work_order.get("class_id"),
+        )
         history_exclusion = build_exclusion_prompt(history)
 
     # RAG search if KB coverage available.
@@ -334,6 +401,22 @@ def run_content_agent(
     revision_section = ""
     if revision_notes:
         revision_section = f"\n\nREVISION REQUIRED — QA Agent feedback:\n{revision_notes}\nAddress ALL issues listed above.\n"
+        # Surgical patch: hand back the previous attempt so the agent fixes ONLY
+        # the flagged questions and copies every correct one through unchanged.
+        # (Re-rolling the whole worksheet used to regress already-correct items.)
+        if prior_content and prior_content.get("questions"):
+            revision_section += (
+                "\nThis is your PREVIOUS output for this assignment. Return the SAME "
+                "assignment, fixing ONLY the specific questions named in the QA feedback "
+                "above. Copy every other question through BYTE-FOR-BYTE unchanged — do NOT "
+                "re-roll, re-number, or rephrase questions that were already correct.\n"
+                "PREVIOUS OUTPUT:\n"
+                + json.dumps(
+                    {"title": prior_content.get("title", ""), "questions": prior_content.get("questions", [])},
+                    indent=2,
+                )
+                + "\n"
+            )
 
     # Inject the Pedagogy Brief as authoritative constraints
     brief_section = ""
@@ -423,6 +506,7 @@ Generate a JSON object with this structure:
     {{
       "question_number": 1,
       "question_text": "the question (NEVER include bracketed image refs)",
+      "solution_work": "step-by-step derivation for quantitative items; the answer below MUST equal this result (omit/empty for non-quantitative)",
       "answer": "the correct answer",
       "difficulty": "easy|medium|hard",
       "standard_code": "the standard this aligns to",
@@ -558,7 +642,14 @@ Rules for hotspot diagrams:
 
 IMPORTANT:
 - Generate exactly {question_count} questions
-- Follow the difficulty distribution: {json.dumps(difficulty)}
+- Follow the difficulty distribution: {json.dumps(difficulty)} — count the questions
+  at each level and make them actually match this split
+- ACCURACY IS NON-NEGOTIABLE: for EVERY quantitative question, first solve it
+  step-by-step in a `solution_work` field, then make `answer` EXACTLY equal the
+  result of that worked solution. Re-check every unit-conversion factor, numeric
+  constant, formula, and final arithmetic. Verify each domain fact (e.g.
+  concentrations/ppm, physical constants, dates) against the curriculum materials
+  before emitting. Never assert an answer you have not actually derived.
 - Every question MUST align to one of the provided standards
 - Questions must be grade-appropriate for grade {grade}
 - For {template_id} format, ensure content fits the template structure
@@ -572,12 +663,21 @@ IMPORTANT:
 
 Respond with ONLY the JSON object."""
 
-    response = _call_claude(client, SONNET, system, user, max_tokens=4096)
+    # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
+    # HS questions need headroom, or later questions truncate (and get silently
+    # dropped by the fallback).
+    response = _call_claude(client, SONNET, system, user, max_tokens=8192)
     result = _extract_json(response)
 
+    _fallback_title = f"Grade {grade} {subject} {template_id.replace('_', ' ').title()}"
     if result is None:
         log.warning("[Content Agent] Failed to parse JSON, using raw response")
-        result = {"title": f"Grade {grade} {subject} {template_id.replace('_', ' ').title()}", "raw_content": response}
+        result = {"title": _fallback_title, "raw_content": response}
+    elif isinstance(result, list):
+        # LLM returned just the questions array instead of the wrapping object.
+        result = {"title": _fallback_title, "questions": result}
+    elif not isinstance(result, dict):
+        result = {"title": _fallback_title, "raw_content": str(response)}
 
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
     return result
@@ -615,11 +715,22 @@ Generate a JSON object with:
 
 Respond with ONLY the JSON object."""
 
-    response = _call_claude(client, HAIKU, system, user, max_tokens=2048)
+    # 4096 (not 2048): HS answer keys with 8+ complex questions and detailed
+    # scoring notes were truncating mid-key, which the QA agent then rejected
+    # ("answer key cuts off in question 7"), forcing wasteful retries.
+    response = _call_claude(client, HAIKU, system, user, max_tokens=4096)
     result = _extract_json(response)
 
     if result is None:
         result = {"answer_key": [], "total_points": 0, "raw_response": response}
+    elif isinstance(result, list):
+        # Haiku sometimes returns ONLY the answer_key array instead of the
+        # wrapping object — coerce it into the expected shape so downstream
+        # `.get()` calls never see a bare list.
+        total = sum((item.get("points", 0) or 0) for item in result if isinstance(item, dict))
+        result = {"answer_key": result, "total_points": total, "grading_notes": ""}
+    elif not isinstance(result, dict):
+        result = {"answer_key": [], "total_points": 0, "raw_response": str(response)}
 
     log.info(f"[Rubric Agent] Answer key: {len(result.get('answer_key', []))} items, {result.get('total_points', 0)} points")
     return result
@@ -656,10 +767,14 @@ def run_qa_agent(
     if pedagogy_brief:
         brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
         brief_check_line = (
-            "\n8. PEDAGOGY COMPLIANCE: Does the content honor EVERY rule in the "
-            "Pedagogy Brief above? Check vocab tier caps, banned terms, word "
+            "\n8. PEDAGOGY COMPLIANCE: Does the content honor the Pedagogy Brief "
+            "above? HARD-fail only if a banned term appears. Otherwise check word-"
             "problem contexts, scaffolds, assessment modes, and layout directives. "
-            "If ANY brief rule is violated, fail this check and reject."
+            "VOCABULARY TIER: the tier-3 percentage in the brief is a TARGET, not a "
+            "ceiling — heavy domain-specific vocabulary is EXPECTED at this grade. Do "
+            "NOT fail merely for exceeding the tier-3 target; only flag vocabulary if "
+            "a term is clearly above the grade band or banned. Reject on real "
+            "violations, not on stylistic preference."
         )
         brief_check_schema_entry = (
             ',\n    "pedagogy_compliance": {"pass": true/false, "notes": "..."}'
@@ -721,11 +836,20 @@ Generate a JSON object:
 Be strict on accuracy AND pedagogy compliance. Be reasonable on other criteria.
 Respond with ONLY the JSON object."""
 
-    response = _call_claude(client, SONNET, system, user, max_tokens=2048)
+    # 4096 (was 2048): an 8-check audit over 8–10 HS questions + answer-key notes
+    # overran 2048, truncating the verdict so it failed to parse and silently passed.
+    response = _call_claude(client, SONNET, system, user, max_tokens=4096)
     result = _extract_json(response)
 
-    if result is None:
-        result = {"approved": True, "score": 70, "issues": [], "revision_notes": None}
+    if result is None or not isinstance(result, dict):
+        # A non-dict / unparseable verdict must NOT silently ship unaudited content
+        # at a fake passing score. Fail CLOSED so the loop retries; the best-attempt
+        # logic in run_assignment_crew still keeps the highest real score generated.
+        result = {
+            "approved": False, "score": 0,
+            "issues": ["QA verdict could not be parsed"],
+            "revision_notes": "QA verdict could not be parsed; regenerate.",
+        }
 
     # Deterministic post-check 1: bracketed image references in question_text
     # are an automatic rejection. The visual_renderer expects structured
@@ -1012,7 +1136,256 @@ def _fetch_textbook_grounding(work_order: dict, curriculum_output: dict) -> list
         return None
 
 
-def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
+# ---------------------------------------------------------------------------
+# Phase helpers — the generation pipeline split into bounded phases so the
+# durable Inngest orchestrator (inngest/functions/assignment_generation.py) can
+# run each as its own step (<240s) and resume mid-generation across restarts.
+# These MIRROR the phases inside run_assignment_crew below; keep them in sync.
+# run_assignment_crew itself is intentionally left unchanged (it's the proven
+# synchronous path used by ?sync=true, planning_crew, assistant, and tests).
+# ---------------------------------------------------------------------------
+
+def prepare_generation(work_order: dict) -> dict:
+    """Phase 1: curriculum lookup + pre-fetch (KB/exemplars/style/textbook/
+    context) + pedagogy brief. Returns a JSON-serializable context for the loop."""
+    is_interactive = bool(work_order.get("interactive_template_id"))
+    max_qa_retries = 0 if is_interactive else QA_MAX_RETRIES
+    client = _get_client()
+
+    curriculum_output = run_curriculum_agent(client, work_order)
+
+    kb_chunks = _fetch_kb_chunks_for_brief(work_order, curriculum_output)
+    class_intel_prompt = _fetch_class_intel_prompt(work_order)
+    reference_exemplars = _fetch_reference_exemplars(work_order, curriculum_output)
+
+    teacher_style = None
+    try:
+        from src.lms_agents.tools.teacher_style_analyzer import get_teacher_style_profile
+        tid = work_order.get("teacher_id")
+        if tid:
+            teacher_style = get_teacher_style_profile(tid)
+    except Exception as e:
+        log.warning(f"[AssignmentCrew] Teacher style lookup failed (non-fatal): {e}")
+
+    textbook_grounding = _fetch_textbook_grounding(work_order, curriculum_output)
+    if textbook_grounding:
+        if kb_chunks is None:
+            kb_chunks = []
+        for tg in textbook_grounding:
+            kb_chunks.append({
+                "source_name": f"[TEXTBOOK] {tg.get('source_name', '')}",
+                "content": tg.get("excerpt", ""),
+                "_is_textbook": True,
+            })
+
+    curriculum_context = None
+    try:
+        from src.lms_agents.tools.class_intelligence import get_current_curriculum_context
+        class_id = work_order.get("class_id")
+        if class_id:
+            curriculum_context = get_current_curriculum_context(class_id)
+    except Exception as e:
+        log.warning(f"[AssignmentCrew] Curriculum context lookup failed (non-fatal): {e}")
+
+    if is_interactive:
+        pedagogy_brief = None
+    else:
+        pedagogy_brief = generate_brief(
+            work_order=work_order,
+            curriculum_output=curriculum_output,
+            kb_chunks=kb_chunks,
+            class_intel_prompt=class_intel_prompt,
+            reference_exemplars=reference_exemplars,
+            curriculum_context=curriculum_context,
+            client=client,
+        )
+
+    return {
+        "curriculum_output": curriculum_output,
+        "pedagogy_brief": pedagogy_brief,
+        "teacher_style": teacher_style,
+        "max_qa_retries": max_qa_retries,
+    }
+
+
+def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style,
+                    prior_content=None, revision_notes=None) -> dict:
+    """Phase 2: one Content → Rubric → QA cycle. Returns {content, rubric, qa}."""
+    client = _get_client()
+    content_output = run_content_agent(
+        client, work_order, curriculum_output, pedagogy_brief, revision_notes,
+        teacher_style=teacher_style, prior_content=prior_content,
+    )
+    rubric_output = run_rubric_agent(client, work_order, content_output)
+    qa_output = run_qa_agent(
+        client, work_order, curriculum_output, content_output, rubric_output, pedagogy_brief
+    )
+    # Return work_order too: the content agent may have mutated output_template_id
+    # / question_count (brief-driven), and the Inngest orchestrator runs format +
+    # store in SEPARATE step invocations that wouldn't otherwise see the mutation.
+    return {"content": content_output, "rubric": rubric_output, "qa": qa_output, "work_order": work_order}
+
+
+def render_format(work_order, content_output, rubric_output, pedagogy_brief, skip_format=False) -> dict:
+    """Phase 3: render the worksheet HTML (or skip)."""
+    if skip_format:
+        return {"student_html": "", "answer_key_html": "", "skipped": True}
+    client = _get_client()
+    brief_text = format_brief_for_prompt(pedagogy_brief) if pedagogy_brief else None
+    return run_format_agent(client, work_order, content_output, rubric_output, pedagogy_brief=brief_text)
+
+
+def render_format_view(work_order, content_output, rubric_output, pedagogy_brief,
+                       answer_key: bool, skip_format: bool = False) -> dict:
+    """Render ONE worksheet view — student (answer_key=False) or answer key
+    (answer_key=True) — to HTML.
+
+    Split out from render_format so the durable Inngest path can run each Gemini
+    render as its OWN sub-240s step: the two large renders chained inside one step
+    can exceed the ~240s Azure ingress limit. Mirrors run_format_agent's
+    gemini-then-Python-fallback, but for a single view, so a slow/timed-out Gemini
+    call degrades to the deterministic template instead of stranding the step.
+    """
+    out_key = "answer_key_html" if answer_key else "student_html"
+    if skip_format:
+        return {out_key: "", "skipped": True}
+
+    template_id = work_order.get("output_template_id", "worksheet")
+    theme = work_order.get("design_theme", "modern_clean")
+    brief_text = format_brief_for_prompt(pedagogy_brief) if pedagogy_brief else None
+    renderer = os.environ.get("WORKSHEET_RENDERER", "gemini").lower()
+
+    if renderer == "gemini":
+        try:
+            from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
+            html = render_worksheet_html(
+                template_id, content_output, rubric_output,
+                pedagogy_brief=brief_text, work_order=work_order,
+                answer_key=answer_key, theme=theme,
+            )
+            log.info(f"[Format Agent] Gemini rendered {template_id} ({out_key}): {len(html)} chars")
+            return {out_key: html}
+        except Exception as e:
+            log.warning(
+                f"[Format Agent] Gemini {out_key} render failed ({e}), "
+                f"falling back to Python template"
+            )
+
+    # Python fallback (or explicitly selected via WORKSHEET_RENDERER=python).
+    from src.lms_agents.tools.template_renderer import render_template
+    render_content = content_output
+    if answer_key and rubric_output and rubric_output.get("answer_key"):
+        render_content = dict(content_output)
+        for ak_item in rubric_output["answer_key"]:
+            qnum = ak_item.get("question_number")
+            for q in render_content.get("questions", []):
+                if q.get("question_number") == qnum:
+                    q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
+                    q["points"] = ak_item.get("points", 1)
+    html = render_template(template_id, render_content, answer_key=answer_key, theme=theme)
+    log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")
+    return {out_key: html}
+
+
+def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
+                        qa_output, format_output, assignment_id=None) -> dict:
+    """Phase 4: persist + non-fatal post-hooks (class intel, generation history)
+    + assemble the result dict (incl. accommodation versions). Mirrors the tail
+    of run_assignment_crew."""
+    assignment_id = _store_assignment(
+        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id
+    )
+
+    try:
+        from src.lms_agents.tools.class_intelligence import (
+            auto_extract_from_assignment, log_standards_batch, auto_advance_position,
+        )
+        class_id = work_order.get("class_id")
+        teacher_id = work_order.get("teacher_id", "")
+        if class_id and assignment_id:
+            auto_extract_from_assignment(class_id, assignment_id)
+        standard_codes = [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")]
+        if standard_codes and (class_id or teacher_id):
+            log_standards_batch(
+                class_id=class_id or "no_class", teacher_id=teacher_id,
+                standard_codes=standard_codes, activity_type="assignment_generated",
+                source_id=assignment_id,
+            )
+        if class_id:
+            auto_advance_position(class_id)
+    except Exception as e:
+        log.warning(f"[ClassIntel] Auto-extraction hook failed (non-fatal): {e}")
+
+    try:
+        from src.lms_agents.tools.generation_history import store_generation
+        store_generation(
+            teacher_id=work_order.get("teacher_id", ""), assignment_id=assignment_id,
+            standard_codes=[s["code"] for s in curriculum_output.get("standards", [])],
+            output_template_id=work_order.get("output_template_id", ""), content=content_output,
+            class_id=work_order.get("class_id"),
+        )
+    except Exception as e:
+        log.warning(f"Failed to store generation history: {e}")
+
+    result = {
+        "assignment_id": assignment_id,
+        "work_order_id": work_order.get("work_order_id"),
+        "title": content_output.get("title", ""),
+        "template": work_order.get("output_template_id"),
+        "standards_used": [s["code"] for s in curriculum_output.get("standards", [])],
+        "question_count": len(content_output.get("questions", [])),
+        "qa_score": qa_output.get("score", 0),
+        "qa_approved": qa_output.get("approved", False),
+        "pedagogy_brief": None,
+        "pedagogy_pack_id": None,
+        "content": content_output,
+        "rubric": rubric_output,
+        "qa_report": qa_output,
+        "student_html": format_output.get("student_html", ""),
+        "answer_key_html": format_output.get("answer_key_html", ""),
+        "status": "complete",
+        "accommodation_versions": [],
+    }
+
+    # Accommodation versions (parity with run_assignment_crew) — only when the
+    # work order requests them; each becomes its own stored assignment row.
+    accommodation_profiles = work_order.get("accommodation_versions", [])
+    if accommodation_profiles:
+        from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
+        from src.lms_agents.tools.template_renderer import render_template
+
+        template_id = work_order.get("output_template_id", "worksheet")
+        theme = work_order.get("design_theme", "modern_clean")
+        subject = work_order.get("subject", "")
+        grade = work_order.get("grade_level", "")
+        for profile_id in accommodation_profiles:
+            # Pass teacher_id so teacher-custom accommodation profiles resolve
+            # (get_profile only queries the custom DB table when teacher_id is given).
+            profile = get_profile(profile_id, work_order.get("teacher_id"))
+            if not profile:
+                log.warning(f"[Accommodation] Profile not found: {profile_id}")
+                continue
+            modified = apply_modifications(content_output, profile, subject, grade)
+            mod_student = render_template(template_id, modified, answer_key=False, theme=theme)
+            mod_key = render_template(template_id, modified, answer_key=True, theme=theme)
+            mod_id = _store_assignment(
+                {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
+                modified, rubric_output, qa_output,
+                {"student_html": mod_student, "answer_key_html": mod_key},
+            )
+            result["accommodation_versions"].append({
+                "profile_id": profile_id,
+                "profile_name": profile.get("name", profile_id),
+                "assignment_id": mod_id,
+                "question_count": len(modified.get("questions", [])),
+                "student_html": mod_student,
+                "answer_key_html": mod_key,
+            })
+
+    return result
+
+
+def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_id: str | None = None) -> dict:
     """
     Run the full 6-step assignment generation crew.
 
@@ -1115,14 +1488,19 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
     rubric_output = None
     qa_output = None
     revision_notes = None
+    prior_content = None        # the previous attempt, fed back for a SURGICAL fix
+    best = None                 # highest-scoring attempt so far {content, rubric, qa}
 
     for attempt in range(1, max_qa_retries + 2):  # 1 initial + up to N retries
         log.info(f"--- Generation attempt {attempt} ---")
 
-        # Step 3: Content Agent (constrained by brief + teacher style)
+        # Step 3: Content Agent (constrained by brief + teacher style). On a
+        # retry we hand it the PRIOR attempt so it patches ONLY the QA-flagged
+        # questions instead of re-rolling everything (which used to regress
+        # previously-correct items and produce a 72→75→65 random walk).
         content_output = run_content_agent(
             client, work_order, curriculum_output, pedagogy_brief, revision_notes,
-            teacher_style=teacher_style,
+            teacher_style=teacher_style, prior_content=prior_content,
         )
 
         # Step 4: Rubric Agent
@@ -1133,14 +1511,28 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
             client, work_order, curriculum_output, content_output, rubric_output, pedagogy_brief
         )
 
-        if qa_output.get("approved", False):
-            log.info(f"[QA Agent] APPROVED on attempt {attempt}")
+        score = qa_output.get("score", 0) or 0
+        if best is None or score > (best["qa"].get("score", 0) or 0):
+            best = {"content": content_output, "rubric": rubric_output, "qa": qa_output}
+
+        # Ship only when QA both approves AND clears a numeric quality bar — a bare
+        # `approved` boolean gave no upward pressure (a 70 "passed" the same as a 95).
+        if qa_output.get("approved", False) and score >= 80:
+            log.info(f"[QA Agent] APPROVED on attempt {attempt} (score {score})")
             break
-        else:
-            revision_notes = qa_output.get("revision_notes", "Please fix the identified issues.")
-            log.info(f"[QA Agent] REJECTED on attempt {attempt}: {revision_notes[:100]}...")
-            if attempt > max_qa_retries:
-                log.warning("[QA Agent] Max retries reached — proceeding with best attempt")
+
+        revision_notes = qa_output.get("revision_notes", "Please fix the identified issues.")
+        prior_content = content_output   # feed this attempt back for a surgical patch
+        log.info(f"[QA Agent] REJECTED on attempt {attempt} (score {score}): {str(revision_notes)[:100]}...")
+        if attempt > max_qa_retries:
+            log.warning("[QA Agent] Max retries reached — shipping the best attempt")
+
+    # Always ship the highest-scoring attempt, never just whatever the last
+    # retry happened to produce.
+    if best is not None:
+        content_output = best["content"]
+        rubric_output = best["rubric"]
+        qa_output = best["qa"]
 
     # Agent 5: Format — pass the pedagogy brief so the renderer (Gemini or
     # Python) can honor developmental visual constraints (font size, whitespace,
@@ -1157,8 +1549,11 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
             pedagogy_brief=brief_text,
         )
 
-    # Store in database
-    assignment_id = _store_assignment(work_order, content_output, rubric_output, qa_output, format_output)
+    # Store in database. When assignment_id was passed (async path), this UPDATEs
+    # the pre-created 'generating' row to 'complete'; otherwise it INSERTs a new row.
+    assignment_id = _store_assignment(
+        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id
+    )
 
     # Auto-extract class intelligence (non-fatal)
     try:
@@ -1198,6 +1593,7 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
             standard_codes=[s["code"] for s in curriculum_output.get("standards", [])],
             output_template_id=work_order.get("output_template_id", ""),
             content=content_output,
+            class_id=work_order.get("class_id"),
         )
     except Exception as e:
         log.warning(f"Failed to store generation history: {e}")
@@ -1234,7 +1630,9 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
         grade = work_order.get("grade_level", "")
 
         for profile_id in accommodation_profiles:
-            profile = get_profile(profile_id)
+            # Pass teacher_id so teacher-custom accommodation profiles resolve
+            # (get_profile only queries the custom DB table when teacher_id is given).
+            profile = get_profile(profile_id, work_order.get("teacher_id"))
             if not profile:
                 log.warning(f"[Accommodation] Profile not found: {profile_id}")
                 continue
@@ -1261,47 +1659,129 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False) -> dict:
     return result
 
 
+def create_pending_assignment(work_order: dict) -> str:
+    """Insert a placeholder 'generating' row up front so the client can poll
+    GET /assignments/{id} while the crew runs in a background thread."""
+    conn = get_connection()
+    cur = conn.cursor()
+    assignment_id = str(uuid4())
+    try:
+        cur.execute(
+            """INSERT INTO assignments
+               (assignment_id, class_id, teacher_id, work_order_id, title,
+                output_template_id, output_format, design_theme,
+                standards_ids, status)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, 'generating')""",
+            (
+                assignment_id,
+                work_order.get("class_id"),
+                work_order.get("teacher_id", "00000000-0000-0000-0000-000000000001"),
+                work_order.get("work_order_id"),
+                "Generating…",
+                work_order.get("output_template_id", "worksheet"),
+                work_order.get("output_format", "html"),
+                work_order.get("design_theme", "modern_clean"),
+                Json(work_order.get("standards_ids", [])),
+            ),
+        )
+        conn.commit()
+        log.info(f"[Database] Created pending assignment {assignment_id}")
+    finally:
+        cur.close()
+        conn.close()
+    return assignment_id
+
+
+def mark_assignment_failed(assignment_id: str, error: str = "") -> None:
+    """Flip a pending assignment to 'failed' when the background crew raises,
+    so the polling client terminates instead of waiting out the timeout."""
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE assignments SET status='failed', file_paths=%s WHERE assignment_id=%s",
+            (Json({"error": (error or "")[:500]}), assignment_id),
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        log.error(f"[Database] Could not mark assignment {assignment_id} failed: {e}")
+
+
 def _store_assignment(
     work_order: dict,
     content_output: dict,
     rubric_output: dict,
     qa_output: dict,
     format_output: dict,
+    assignment_id: str | None = None,
 ) -> str:
-    """Store the completed assignment in the database."""
+    """Persist the completed assignment.
+
+    When ``assignment_id`` is provided (the async path pre-created a 'generating'
+    row), UPDATE that row to 'complete'; otherwise INSERT a fresh 'complete' row
+    (the synchronous path, plan-approval, and accommodation versions). The
+    rendered HTML is persisted in ``file_paths`` so the polling GET can return it.
+    """
     conn = get_connection()
     cur = conn.cursor()
-    assignment_id = str(uuid4())
+    is_update = assignment_id is not None
+    if not is_update:
+        assignment_id = str(uuid4())
+    file_paths = Json({
+        "student_html": format_output.get("student_html", ""),
+        "answer_key_html": format_output.get("answer_key_html", ""),
+    })
 
     try:
-        cur.execute(
-            """INSERT INTO assignments
-               (assignment_id, class_id, teacher_id, work_order_id, title,
-                output_template_id, output_format, design_theme,
-                standards_ids, questions, answer_key, qa_report,
-                status, file_paths)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s,
-                       %s, %s, %s,
-                       %s, %s, %s, %s,
-                       'complete', %s)""",
-            (
-                assignment_id,
-                work_order.get("class_id"),
-                work_order.get("teacher_id", "00000000-0000-0000-0000-000000000001"),
-                work_order.get("work_order_id"),
-                content_output.get("title", "Untitled"),
-                work_order.get("output_template_id", "worksheet"),
-                work_order.get("output_format", "html"),
-                work_order.get("design_theme", "modern_clean"),
-                Json(work_order.get("standards_ids", [])),
-                Json(content_output.get("questions", [])),
-                Json(rubric_output),
-                Json(qa_output),
-                Json({"student_html": "generated", "answer_key_html": "generated"}),
-            ),
-        )
+        if is_update:
+            cur.execute(
+                """UPDATE assignments
+                   SET title=%s, output_template_id=%s, standards_ids=%s,
+                       questions=%s, answer_key=%s, qa_report=%s,
+                       file_paths=%s, status='complete'
+                   WHERE assignment_id=%s""",
+                (
+                    content_output.get("title", "Untitled"),
+                    work_order.get("output_template_id", "worksheet"),
+                    Json(work_order.get("standards_ids", [])),
+                    Json(content_output.get("questions", [])),
+                    Json(rubric_output),
+                    Json(qa_output),
+                    file_paths,
+                    assignment_id,
+                ),
+            )
+        else:
+            cur.execute(
+                """INSERT INTO assignments
+                   (assignment_id, class_id, teacher_id, work_order_id, title,
+                    output_template_id, output_format, design_theme,
+                    standards_ids, questions, answer_key, qa_report,
+                    status, file_paths)
+                   VALUES (%s, %s::uuid, %s::uuid, %s, %s,
+                           %s, %s, %s,
+                           %s, %s, %s, %s,
+                           'complete', %s)""",
+                (
+                    assignment_id,
+                    work_order.get("class_id"),
+                    work_order.get("teacher_id", "00000000-0000-0000-0000-000000000001"),
+                    work_order.get("work_order_id"),
+                    content_output.get("title", "Untitled"),
+                    work_order.get("output_template_id", "worksheet"),
+                    work_order.get("output_format", "html"),
+                    work_order.get("design_theme", "modern_clean"),
+                    Json(work_order.get("standards_ids", [])),
+                    Json(content_output.get("questions", [])),
+                    Json(rubric_output),
+                    Json(qa_output),
+                    file_paths,
+                ),
+            )
         conn.commit()
-        log.info(f"[Database] Stored assignment {assignment_id}")
+        log.info(f"[Database] {'Updated' if is_update else 'Stored'} assignment {assignment_id}")
     except Exception as e:
         conn.rollback()
         log.error(f"[Database] Failed to store assignment: {e}")
