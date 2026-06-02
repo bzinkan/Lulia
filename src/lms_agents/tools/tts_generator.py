@@ -15,8 +15,8 @@ import tempfile
 from uuid import uuid4
 
 import boto3
-from botocore.exceptions import ClientError
 
+from src.lms_agents.tools import storage
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -99,39 +99,22 @@ def _get_cache_key(text: str, voice_id: str, provider: str) -> str:
 
 
 def _check_cache(cache_key: str) -> str | None:
-    try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
-        key = f"tts-cache/{cache_key}.mp3"
-        s3.head_object(Bucket="lulia-generated", Key=key)
+    key = f"tts-cache/{cache_key}.mp3"
+    if storage.exists("lulia-generated", key):
         return key
-    except ClientError:
-        return None
+    return None
 
 
 def _store_cache(cache_key: str, audio_bytes: bytes) -> str:
-    s3 = boto3.client(
-        "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
     key = f"tts-cache/{cache_key}.mp3"
-    s3.put_object(Bucket="lulia-generated", Key=key, Body=audio_bytes, ContentType="audio/mpeg")
+    storage.put_bytes("lulia-generated", key, audio_bytes, content_type="audio/mpeg")
     return key
 
 
 def _download_cached(cache_key: str) -> str:
     """Download cached audio to a temp file."""
-    s3 = boto3.client(
-        "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
     tmp = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
-    s3.download_fileobj("lulia-generated", f"tts-cache/{cache_key}.mp3", tmp)
+    storage.get_to_fileobj("lulia-generated", f"tts-cache/{cache_key}.mp3", tmp)
     tmp.close()
     return tmp.name
 

@@ -3,7 +3,6 @@ import logging
 import os
 from uuid import uuid4
 
-import boto3
 import httpx
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import JSONResponse
@@ -13,6 +12,7 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools import storage
 
 # Upload guards (Phase 28)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard cap
@@ -44,11 +44,6 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/images", tags=["Images"])
 
 
-def _public_endpoint():
-    """Return the S3 endpoint reachable from the browser (not the Docker-internal one)."""
-    return os.environ.get("S3_PUBLIC_ENDPOINT", "http://localhost:9000")
-
-
 def get_db():
     # Borrowed from the shared pool (tools/db.py). `conn.close()` below
     # releases the connection back rather than tearing the socket down.
@@ -57,14 +52,6 @@ def get_db():
         yield conn
     finally:
         conn.close()
-
-
-def _get_s3():
-    return boto3.client(
-        "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
 
 
 @router.post("/upload")
@@ -113,8 +100,7 @@ async def upload_image(
     thumb_key = f"images/{teacher_id}/{image_id}/thumb_{safe_name}"
 
     try:
-        s3 = _get_s3()
-        s3.put_object(Bucket="lulia-uploads", Key=key, Body=content, ContentType=sniffed)
+        storage.put_bytes("lulia-uploads", key, content, content_type=sniffed)
         # Generate thumbnail using Pillow (skip for SVG)
         if sniffed != "image/svg+xml":
             try:
@@ -125,7 +111,7 @@ async def upload_image(
                 img.thumbnail((256, 256))
                 buf = io.BytesIO()
                 img.save(buf, format="PNG")
-                s3.put_object(Bucket="lulia-uploads", Key=thumb_key, Body=buf.getvalue(), ContentType="image/png")
+                storage.put_bytes("lulia-uploads", thumb_key, buf.getvalue(), content_type="image/png")
             except Exception:
                 thumb_key = key
                 w, h = 0, 0
@@ -135,9 +121,8 @@ async def upload_image(
     except Exception as e:
         return JSONResponse({"error": f"Upload failed: {e}"}, status_code=500)
 
-    pub = _public_endpoint()
-    storage_url = f"{pub}/lulia-uploads/{key}"
-    thumbnail_url = f"{pub}/lulia-uploads/{thumb_key}"
+    storage_url = storage.public_url("lulia-uploads", key)
+    thumbnail_url = storage.public_url("lulia-uploads", thumb_key)
 
     cur = conn.cursor()
     cur.execute(
@@ -466,13 +451,11 @@ async def generate_image_endpoint(
     key = f"images/{req.teacher_id}/{image_id}/{filename}"
 
     try:
-        s3 = _get_s3()
-        s3.put_object(Bucket="lulia-uploads", Key=key, Body=image_data, ContentType="image/png")
+        storage.put_bytes("lulia-uploads", key, image_data, content_type="image/png")
     except Exception as e:
         return JSONResponse({"error": f"Storage failed: {e}"}, status_code=500)
 
-    pub = _public_endpoint()
-    storage_url = f"{pub}/lulia-uploads/{key}"
+    storage_url = storage.public_url("lulia-uploads", key)
 
     # Save to teacher's library automatically
     cur = conn.cursor()
@@ -548,14 +531,9 @@ async def inpaint_image(
                     image_id = str(uuid4())
                     filename = f"inpaint_{image_id}.png"
                     key = f"images/{teacher_id}/{image_id}/{filename}"
-                    s3 = _get_s3()
-                    s3.put_object(
-                        Bucket=os.environ.get("S3_BUCKET_GENERATED", "lulia-generated"),
-                        Key=key,
-                        Body=r.content,
-                        ContentType="image/png",
-                    )
-                    storage_url = f"{_public_endpoint()}/{os.environ.get('S3_BUCKET_GENERATED', 'lulia-generated')}/{key}"
+                    bucket = os.environ.get("S3_BUCKET_GENERATED", "lulia-generated")
+                    storage.put_bytes(bucket, key, r.content, content_type="image/png")
+                    storage_url = storage.public_url(bucket, key)
                     cur = conn.cursor()
                     cur.execute(
                         """INSERT INTO teacher_images (image_id, teacher_id, filename, storage_url, thumbnail_url, source, generation_prompt)

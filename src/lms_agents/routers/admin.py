@@ -16,6 +16,7 @@ from src.lms_agents.tools.admin_auth import (
     log_admin_action, create_impersonation_token, end_impersonation,
 )
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -323,13 +324,7 @@ async def system_health(session=Depends(require_admin)):
 
     # MinIO
     try:
-        import boto3
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
-        buckets = s3.list_buckets()["Buckets"]
+        buckets = storage.list_containers()
         health["storage"] = {"status": "healthy", "buckets": len(buckets)}
     except Exception as e:
         health["storage"] = {"status": "error", "error": str(e)}

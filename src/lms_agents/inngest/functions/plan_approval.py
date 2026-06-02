@@ -1,5 +1,28 @@
+"""
+Durable, fan-out plan approval.
+
+Approving a plan generates a whole week of materials. Running them sequentially
+inside one Inngest step (the old `approve_plan` call) blew past the ~240s Azure
+Container Apps ingress limit. Instead this function:
+
+  1. prepare-and-dispatch — create one pending assignment per planned material
+     and fire one `assignment/generation.requested` event per material. Each
+     material then generates as its own durable `assignment-generation` run
+     (its own sub-240s steps, resumable across restarts, independently retried).
+  2. poll — tick every 20s, refreshing plan progress, until every material's
+     assignment row is terminal (complete/failed). Capped so a stuck material
+     can't pin the workflow open forever.
+  3. finalize — flip the plan to 'complete'.
+
+The fan-out send is made idempotent via a deterministic Event.id, and the
+prepare step re-zips existing assignment rows on retry, so an Inngest step retry
+never double-creates rows or double-dispatches.
+"""
 import logging
+from datetime import timedelta
+
 import inngest
+
 from src.lms_agents.inngest.client import inngest_client
 
 log = logging.getLogger(__name__)
@@ -11,19 +34,18 @@ async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
         return
 
     async def mark_failed():
-        # Pooled connection — Inngest workers share the API's pool when
-        # running in-process, or get their own pool when running as the
-        # standalone worker service. Either way, `.close()` releases.
         from src.lms_agents.tools.db import get_connection
         conn = get_connection()
         cur = conn.cursor()
-        cur.execute(
-            "UPDATE lesson_plans SET status = 'failed' WHERE plan_id = %s",
-            (plan_id,),
-        )
-        conn.commit()
-        cur.close()
-        conn.close()
+        try:
+            cur.execute(
+                "UPDATE lesson_plans SET status = 'failed' WHERE plan_id = %s",
+                (plan_id,),
+            )
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
 
     await step.run("mark-failed", mark_failed)
     log.error(f"[Inngest] Plan approval permanently failed: plan_id={plan_id}")
@@ -39,9 +61,44 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     plan_id = ctx.event.data["plan_id"]
     sync_to_classroom = ctx.event.data.get("sync_to_classroom", False)
 
-    async def run_generation():
-        from src.lms_agents.crews.planning_crew import approve_plan
-        approve_plan(plan_id, sync_to_classroom=sync_to_classroom)
+    # Step 1: create pending rows + fan out one durable generation per material.
+    async def _prepare_and_dispatch():
+        from src.lms_agents.crews.planning_crew import prepare_plan_materials
+        prep = prepare_plan_materials(plan_id, sync_to_classroom)
+        materials = prep.get("materials", [])
+        for m in materials:
+            # Deterministic id → Inngest dedupes if this step ever re-runs.
+            await inngest_client.send(
+                inngest.Event(
+                    name="assignment/generation.requested",
+                    data={
+                        "assignment_id": m["assignment_id"],
+                        "work_order": m["work_order"],
+                    },
+                    id=f"plan-{plan_id}-gen-{m['assignment_id']}",
+                )
+            )
+        return {"total": len(materials)}
 
-    await step.run("generate-materials", run_generation)
-    return {"plan_id": plan_id, "status": "complete"}
+    prep = await step.run("prepare-and-dispatch", _prepare_and_dispatch)
+    total = prep.get("total", 0)
+
+    # Step 2..N: poll until every material is terminal, refreshing progress.
+    if total:
+        for attempt in range(80):  # ~40 min ceiling (80 × 30s)
+            async def _check():
+                from src.lms_agents.crews.planning_crew import count_plan_terminal
+                return count_plan_terminal(plan_id)
+
+            prog = await step.run(f"check-{attempt}", _check)
+            if prog.get("done", 0) >= prog.get("total", 0):
+                break
+            await step.sleep(f"wait-{attempt}", timedelta(seconds=30))
+
+    # Final: refresh progress + flip the plan to complete.
+    async def _finalize():
+        from src.lms_agents.crews.planning_crew import finalize_plan
+        return finalize_plan(plan_id)
+
+    final = await step.run("finalize-plan", _finalize)
+    return {"plan_id": plan_id, "status": "complete", "final": final}

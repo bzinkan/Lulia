@@ -182,7 +182,7 @@ def main() -> None:
     crew_module.run_curriculum_agent = lambda client, wo: CURRICULUM_OUTPUT
     # Also patch the database store so we don't write test data to prod tables
     crew_module._store_assignment = (
-        lambda wo, content_output, rubric_output, qa_output, format_output: "TEST-NO-STORE"
+        lambda *a, **k: "TEST-NO-STORE"
     )
 
     try:

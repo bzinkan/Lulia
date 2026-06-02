@@ -12,9 +12,9 @@ import random
 import string
 from uuid import uuid4
 
-import boto3
 from psycopg2.extras import Json
 
+from src.lms_agents.tools import storage
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -915,23 +915,13 @@ def generate_interactive_activity(
     # Deploy to MinIO
     access_url = None
     try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
+        bucket = os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities")
         key = f"activities/{activity_id}/index.html"
-        s3.put_object(
-            Bucket=os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities"),
-            Key=key,
-            Body=html.encode(),
-            ContentType="text/html",
-        )
+        storage.put_bytes(bucket, key, html.encode(), content_type="text/html")
         # Browser-facing URL MUST use the public endpoint (localhost:9000 in
         # dev, CloudFront/S3 domain in prod). S3_ENDPOINT is the Docker-internal
         # hostname that only boto3 inside the api container can resolve.
-        endpoint = os.environ.get("S3_PUBLIC_ENDPOINT") or os.environ.get("S3_ENDPOINT", "http://localhost:9000")
-        access_url = f"{endpoint}/lulia-activities/{key}"
+        access_url = storage.public_url(bucket, key)
         log.info(f"[Interactive] Deployed to {access_url}")
     except Exception as e:
         log.error(f"[Interactive] Deploy failed: {e}")
@@ -1074,20 +1064,10 @@ def refine_activity(
 
     access_url = None
     try:
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
+        bucket = os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities")
         key = f"activities/{new_activity_id}/index.html"
-        s3.put_object(
-            Bucket=os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities"),
-            Key=key,
-            Body=html.encode(),
-            ContentType="text/html",
-        )
-        endpoint = os.environ.get("S3_PUBLIC_ENDPOINT") or os.environ.get("S3_ENDPOINT", "http://localhost:9000")
-        access_url = f"{endpoint}/lulia-activities/{key}"
+        storage.put_bytes(bucket, key, html.encode(), content_type="text/html")
+        access_url = storage.public_url(bucket, key)
     except Exception as e:
         log.error(f"[Refine] Deploy failed: {e}")
         access_url = f"/activities/{new_activity_id}"

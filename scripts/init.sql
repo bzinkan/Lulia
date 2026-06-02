@@ -37,6 +37,9 @@ CREATE TABLE teachers (
     subscription_status VARCHAR,                     -- 'active' | 'canceled' | 'past_due' | NULL
     stripe_customer_id VARCHAR,
     stripe_subscription_id VARCHAR,
+    tier_started_at TIMESTAMP,                       -- when the current tier began
+    lifetime_credits_purchased INT NOT NULL DEFAULT 0,  -- cumulative purchased credits
+    lifetime_revenue_cents INT NOT NULL DEFAULT 0,   -- cumulative revenue from this teacher
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -208,6 +211,10 @@ CREATE TABLE assignments (
     google_classroom_id VARCHAR,
     day_of_week VARCHAR,
     assigned_date DATE,
+    visibility VARCHAR NOT NULL DEFAULT 'private',  -- 'private' | 'class' | 'public' (community share)
+    shared_at TIMESTAMP,                            -- when made public
+    use_count INT NOT NULL DEFAULT 0,               -- community popularity + credit-reward signal
+    source_assignment_id UUID,                      -- provenance when copied from a community item
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -217,6 +224,7 @@ CREATE TABLE assignments (
 CREATE TABLE generation_history (
     history_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     teacher_id UUID REFERENCES teachers ON DELETE CASCADE,
+    class_id UUID,                       -- per-class scoping for the no-repeat dedup
     assignment_id UUID REFERENCES assignments,
     standard_codes JSONB,
     output_template_id VARCHAR,
@@ -335,6 +343,25 @@ CREATE TABLE credit_transactions (
     refunded BOOLEAN DEFAULT false,
     created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Active credit ledger (the dual-bucket wallet in tools/credit_manager.py writes
+-- here; the legacy credit_transactions/credit_accounts above are unused).
+CREATE TABLE credit_transactions_v2 (
+    transaction_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id     UUID NOT NULL REFERENCES teachers ON DELETE CASCADE,
+    type           VARCHAR NOT NULL,   -- 'generation_charge' | 'refund' | 'pack_purchase' | 'manual_grant'
+    amount         INT NOT NULL,       -- negative = spend, positive = grant/refund
+    balance_after  INT,
+    reference_type VARCHAR,
+    reference_id   VARCHAR,            -- assignment_id for charges; original txn id for refunds
+    description    TEXT,
+    metadata       JSONB,
+    created_at     TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_credit_txns_v2_teacher ON credit_transactions_v2 (teacher_id, created_at DESC);
+CREATE INDEX idx_credit_txns_v2_reference ON credit_transactions_v2 (reference_id);
+-- One share-use reward per (content, adopter): reference_id = '{source}:{adopter}'.
+CREATE UNIQUE INDEX uq_share_reward_ref ON credit_transactions_v2 (reference_id) WHERE type = 'share_reward';
 
 -- ============================================
 -- ACCOMMODATIONS

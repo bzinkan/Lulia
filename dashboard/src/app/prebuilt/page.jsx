@@ -40,6 +40,20 @@ export default function PrebuiltActivitiesPage() {
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
 
+  // Seed the catalog filters from the active class (tab) so each environment
+  // opens on its own slice of the global library (grade + subject). Re-seeds on
+  // tab switch; the teacher can still widen the filters manually. The library
+  // itself stays ONE global catalog — this is a filtered view, not a copy.
+  useEffect(() => {
+    if (activeClass) {
+      setFilters(f => ({
+        ...f,
+        grade_level: activeClass.grade_level != null ? String(activeClass.grade_level) : f.grade_level,
+        subject: activeClass.subject || f.subject,
+      }));
+    }
+  }, [activeClass?.class_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const query = useMemo(() => {
     const params = new URLSearchParams({ status: 'published', limit: '60' });
     ['grade_level', 'subject', 'course', 'activity_type'].forEach(key => {

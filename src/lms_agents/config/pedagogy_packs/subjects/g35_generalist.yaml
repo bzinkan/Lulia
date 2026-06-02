@@ -1,0 +1,58 @@
+# Grade 3-5 Generalist Overlay — subjects WITHOUT a dedicated pedagogy pack
+#
+# Lulia ships deep, vetted packs for the four core subjects (ELA, math, science,
+# social studies). Any other subject — Art, Music, Physical Education, Health,
+# World Languages, Computer Science / Coding, Drama, Library/Media, Financial
+# Literacy, CTE, STEM electives — routes here. This overlay keeps every 3-5
+# developmental rail from the base pack and DIRECTS the brief author to
+# synthesize genuinely subject-appropriate pedagogy for the exact subject named
+# in the work order, pitched at this grade band.
+
+id: g35_generalist
+subject_track: generalist
+
+generalist_directive: >
+  There is no dedicated pedagogy pack for the requested subject, so YOU are the
+  subject expert. Treat yourself as a veteran grades 3-5 teacher of the EXACT
+  subject named in the work order. In the brief you MUST:
+    1. Name the real content strands of THIS subject for upper elementary
+       (examples: Music = staff/notation basics, rhythm values, recorder or
+       xylophone, simple form; Art = elements & principles, media techniques,
+       artist study; Physical Education = mature motor patterns, fitness
+       components, rules & strategy of lead-up games, teamwork; Health =
+       nutrition, body systems basics, safety & decision-making; World Language =
+       core vocabulary, present-tense phrases, listening & speaking, culture;
+       Computer Science = block coding, loops, sequence/debug, algorithms).
+    2. Put those grade-appropriate strands in content_scope.in_scope_domains and
+       older-grade / other-subject material in out_of_scope_domains.
+    3. Set content_rules.subject_specific_requirements to the AUTHENTIC tasks and
+       representations of THIS subject (perform, create, code-and-trace, label a
+       diagram, practice a skill), not generic recall questions.
+    4. Choose assessment modes authentic to THIS subject — performance,
+       portfolio/artifact with a short reflection, skills checklist, project —
+       over paper-and-pencil recall when the subject warrants it.
+    5. Keep ALL 3-5 base-pack rules: reading level, layout density, vocabulary
+       tiers, scaffolds, hard bans, and diversity requirements.
+
+quality_floor:
+  authentic_to_discipline: true
+  prefer_application_and_creation_over_recall: true
+  clear_directions_and_visible_success_criteria: true
+  one_skill_or_concept_per_task_unless_review: true
+  udl_multiple_means_of_representation: true
+
+non_core_subject_examples:
+  - art
+  - music
+  - physical_education
+  - health
+  - world_language
+  - computer_science_or_coding
+  - drama
+  - library_media
+  - stem_elective
+
+assessment_authenticity_note: >
+  Many non-core subjects are performance or maker subjects. Prefer demonstration,
+  artifact-with-reflection, and applied tasks over recall worksheets; recommend
+  the authentic format for the subject rather than forcing a generic worksheet.

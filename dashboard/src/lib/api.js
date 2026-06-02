@@ -53,6 +53,30 @@ export async function apiFetch(path, options = {}) {
 // NO Content-Type (browser sets it with the boundary).
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// pollAssignmentUntilDone — assignment generation is async: POST /assignments/
+// generate returns { assignment_id, status:'generating' } immediately and the
+// crew runs in the background. Poll GET /assignments/{id} until it finishes.
+// Resolves with the full assignment object on 'complete'; throws on 'failed'
+// or timeout. (Mirrors the Planner's pollProgress.)
+// ---------------------------------------------------------------------------
+
+export async function pollAssignmentUntilDone(assignmentId, { intervalMs = 3000, maxPolls = 140, onTick } = {}) {
+  for (let i = 0; i < maxPolls; i++) {
+    await new Promise(r => setTimeout(r, intervalMs));
+    let data;
+    try {
+      data = await apiFetch(`/api/v1/assignments/${assignmentId}`);
+    } catch {
+      continue; // transient poll error — keep trying
+    }
+    onTick?.(data, i);
+    if (data.status === 'complete') return data;
+    if (data.status === 'failed') throw new Error(data.error || 'Generation failed.');
+  }
+  throw new Error('Generation timed out. Check the Assignments page — it may still finish.');
+}
+
 export async function apiUpload(path, formData) {
   const headers = {};
   const token = getAuthToken();

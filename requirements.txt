@@ -18,8 +18,13 @@ python-dotenv==1.0.*
 pyyaml==6.0.*
 httpx==0.28.*
 
-# AWS (S3/MinIO via boto3, Bedrock for embedding)
+# AWS (S3/MinIO via boto3, Bedrock for embedding, Polly TTS, Transcribe)
 boto3==1.35.*
+
+# Azure Blob Storage — object-storage backend on Azure (selected at runtime by
+# AZURE_STORAGE_CONNECTION_STRING; see tools/storage.py). boto3 stays for the
+# non-storage AWS services above.
+azure-storage-blob>=12.19,<13
 
 # === Phase 2a: RAG Knowledge Base ===
 
@@ -42,13 +47,21 @@ google-api-python-client==2.157.*
 google-generativeai==0.8.*
 google-genai>=1.0
 
+# Catalog slide-deck pipeline (grade-appropriate Google Slides backfill)
+playwright==1.49.*
+python-pptx==1.0.*
+openpyxl==3.1.*
+
 # Auth + Encryption
 python-jose[cryptography]==3.3.*
 cryptography==44.*
 passlib[bcrypt]==1.7.*
-# bcrypt 5.x changed default behavior to raise on >72-byte passwords;
-# passlib 1.7.x doesn't handle that. Pin <5 until passlib 2 ships.
-bcrypt>=4,<5
+# Pin to 4.0.1 (not >=4,<5): bcrypt 4.1+ removed the `__about__` module that
+# passlib 1.7.x reads to detect the version, which spams a "(trapped) error
+# reading bcrypt version" AttributeError warning on every boot. 4.0.1 still has
+# `__about__` (no warning) AND stays <5 (5.x raises on >72-byte passwords, which
+# passlib 1.7.x can't handle). Revisit when passlib 2 ships.
+bcrypt==4.0.1
 python-magic==0.4.*
 
 # === Phase 11: Live Game Mode ===

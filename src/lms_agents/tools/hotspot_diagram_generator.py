@@ -38,6 +38,8 @@ import re
 from typing import Optional
 from uuid import uuid4
 
+from src.lms_agents.tools import storage
+
 log = logging.getLogger(__name__)
 
 
@@ -138,16 +140,9 @@ def generate_hotspot_diagram(subject: str, parts: list[str]) -> dict:
     key = f"hotspots/{image_id}.png"
     image_url = ""
     try:
-        import boto3
-        s3 = boto3.client(
-            "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-        )
         bucket = os.environ.get("S3_BUCKET_GENERATED", "lulia-generated")
-        s3.put_object(Bucket=bucket, Key=key, Body=image_bytes, ContentType="image/png")
-        endpoint = os.environ.get("S3_PUBLIC_ENDPOINT") or os.environ.get("S3_ENDPOINT", "http://localhost:9000")
-        image_url = f"{endpoint}/{bucket}/{key}"
+        storage.put_bytes(bucket, key, image_bytes, content_type="image/png")
+        image_url = storage.public_url(bucket, key)
     except Exception as e:
         log.error(f"[HotspotDiagram] MinIO upload failed: {e}")
         return {"error": f"Upload failed: {e}"}

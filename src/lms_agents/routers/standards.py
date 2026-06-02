@@ -14,6 +14,8 @@ import psycopg2
 import psycopg2.extras
 import os
 
+from src.lms_agents.tools.grade_levels import grade_overlap_sql
+
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
 
@@ -85,8 +87,9 @@ async def query_standards(
         conditions.append("s.subject ILIKE %s")
         params.append(f"%{subject}%")
     if grade:
-        conditions.append("s.grade_level = %s")
-        params.append(grade)
+        gsql, gparams = grade_overlap_sql("s.grade_level", grade)
+        conditions.append(gsql)
+        params.extend(gparams)
     if framework_id:
         conditions.append("s.framework_id = %s::uuid")
         params.append(framework_id)
@@ -164,8 +167,9 @@ async def match_standards(
         conditions.append("s.subject ILIKE %s")
         params.append(f"%{subject}%")
     if grade:
-        conditions.append("s.grade_level = %s")
-        params.append(grade)
+        gsql, gparams = grade_overlap_sql("s.grade_level", grade)
+        conditions.append(gsql)
+        params.extend(gparams)
     if state_code:
         conditions.append("f.state_code = %s")
         params.append(state_code.upper())
@@ -396,17 +400,18 @@ Return ONLY the JSON object."""
 
     # Then: keyword search if we need more results
     if len(matched) < 3:
+        _gsql, _gparams = grade_overlap_sql("s.grade_level", req.grade)
         for term in search_terms:
             cur.execute(
-                """SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
+                f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
                           s.domain, f.name AS framework_name, f.tier, f.priority
                    FROM standards s
                    JOIN standards_frameworks f ON s.framework_id = f.framework_id
                    WHERE f.is_active = true
                      AND s.description ILIKE %s
-                     AND s.grade_level = %s
+                     AND {_gsql}
                    ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", req.grade),
+                (f"%{term}%", *_gparams),
             )
             matched.extend([dict(r) for r in cur.fetchall()])
 

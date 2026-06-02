@@ -24,6 +24,8 @@ import os
 import re
 from uuid import uuid4
 
+from src.lms_agents.tools import storage
+
 log = logging.getLogger(__name__)
 
 CONTENT_MODEL = "gemini-3.1-pro-preview"
@@ -782,18 +784,11 @@ def generate_interactive_artifact(
         conn.close()
 
     # 4. Deploy HTML to MinIO
-    import boto3
     activity_id = str(uuid4())
-    s3 = boto3.client(
-        "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
     bucket = os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities")
     key = f"activities/{activity_id}/index.html"
-    s3.put_object(Bucket=bucket, Key=key, Body=html.encode("utf-8"), ContentType="text/html; charset=utf-8")
-    endpoint = os.environ.get("S3_PUBLIC_ENDPOINT") or os.environ.get("S3_ENDPOINT", "http://localhost:9000")
-    access_url = f"{endpoint}/{bucket}/{key}"
+    storage.put_bytes(bucket, key, html.encode("utf-8"), content_type="text/html; charset=utf-8")
+    access_url = storage.public_url(bucket, key)
 
     # 5. Persist interactive_activities row so the activity shows up in the
     #    teacher's list. The access_code pattern matches the other generator.

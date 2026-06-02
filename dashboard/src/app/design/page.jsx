@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { Sparkles, FileText, Download, ExternalLink, Loader2, ChevronDown, Wand2, BookOpen, X, Search, Palette } from 'lucide-react';
-import { apiFetch, API_BASE } from '@/lib/api';
+import { apiFetch, API_BASE, getAuthToken } from '@/lib/api';
 
 const GRADES = ['K','1','2','3','4','5','6','7','8','9','10','11','12'];
 const SUBJECTS = ['Mathematics', 'English Language Arts', 'Science', 'Social Studies', 'World Languages', 'Fine Arts', 'Health & PE', 'General'];
@@ -106,9 +106,16 @@ export default function DesignStudio() {
   async function exportPDF() {
     setExporting('pdf');
     try {
+      // Raw fetch (not apiFetch) because the success path is a binary PDF blob,
+      // not JSON. Attach the bearer token manually so this works with auth on
+      // (DEV_AUTH_BYPASS=0). The backend derives teacher_id from the JWT.
+      const token = getAuthToken();
       const res = await fetch(`${API_BASE}/api/v1/design/download-pdf`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ content: generatedContent, theme: selectedTheme }),
       });
       if (res.ok && res.headers.get('content-type')?.includes('application/pdf')) {

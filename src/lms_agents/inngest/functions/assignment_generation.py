@@ -1,0 +1,175 @@
+"""
+Durable, resumable assignment generation.
+
+The 6-agent crew takes 5–9 min for HS-with-retries — far past the ~240s Azure
+Container Apps ingress limit — so it can't run as one Inngest step (a step runs
+inside the POST /api/inngest request). Instead each PHASE is its own step
+(<240s): prepare → one step per QA attempt → format → store. Inngest memoizes
+completed steps, so a container restart RESUMES from the last completed step
+instead of losing the work, and each step gets automatic retries.
+
+This mirrors run_assignment_crew's flow using its phase helpers
+(prepare_generation / run_one_attempt / render_format / finalize_assignment);
+keep them in sync.
+"""
+import logging
+
+import inngest
+
+from src.lms_agents.inngest.client import inngest_client
+
+log = logging.getLogger(__name__)
+
+QA_SCORE_GATE = 80
+
+
+async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> None:
+    """After retries are exhausted, flip the pending row to 'failed' so the
+    polling client stops waiting instead of spinning forever — and refund the
+    reserve charge so a failed generation never costs the teacher credits."""
+    aid = ctx.event.data.get("assignment_id")
+    if not aid:
+        return
+    wo = ctx.event.data.get("work_order") or {}
+    teacher_id = wo.get("teacher_id")
+
+    async def _mark():
+        from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+        mark_assignment_failed(aid, "background generation failed after retries")
+
+    await step.run("mark-failed", _mark)
+
+    # Refund the reserve charge. No-op if credits weren't enforced, nothing was
+    # charged, or it was already refunded — so this is safe even if on_failure
+    # re-runs.
+    if teacher_id:
+        async def _refund():
+            from src.lms_agents.tools.credit_manager import refund_for_reference
+            return refund_for_reference(teacher_id, aid, "assignment generation failed")
+
+        await step.run("refund-credits", _refund)
+
+    log.error(f"[Inngest] Assignment generation permanently failed: assignment_id={aid}")
+
+
+@inngest_client.create_function(
+    fn_id="assignment-generation",
+    trigger=inngest.TriggerEvent(event="assignment/generation.requested"),
+    retries=1,
+    # Cap parallelism: a week-plan fan-out can request 10-20 of these at once,
+    # and each step opens DB connections — keep well under the B2ms pool (50).
+    concurrency=[inngest.Concurrency(limit=5)],
+    on_failure=_on_assignment_failure,
+)
+async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+    wo = ctx.event.data["work_order"]
+    aid = ctx.event.data["assignment_id"]
+    skip_format = ctx.event.data.get("skip_format", False)
+
+    # Phase 0: reserve credits (gated by CREDITS_ENFORCED, default OFF). This is
+    # the single choke point for BOTH the direct POST /assignments/generate path
+    # AND the plan fan-out — every material runs through here — so charging here
+    # covers both with no double-charge. If the teacher can't afford it, abort
+    # before doing any LLM work. Refunded by _on_assignment_failure on failure.
+    async def _charge():
+        from src.lms_agents.tools.credit_manager import (
+            credits_enforced, charge_credits, estimate_cost,
+        )
+        if not credits_enforced():
+            return {"enforced": False, "charged": False}
+        teacher_id = wo.get("teacher_id")
+        cost = estimate_cost(
+            wo.get("output_template_id", "worksheet"),
+            len(wo.get("accommodation_versions") or []),
+        )
+        if not teacher_id or cost <= 0:
+            return {"enforced": True, "charged": False, "cost": cost}
+        res = charge_credits(
+            teacher_id, cost, reference_type="assignment", reference_id=aid,
+            description=f"Assignment generation ({wo.get('output_template_id', 'worksheet')})",
+        )
+        return {"enforced": True, "charged": bool(res.get("success")),
+                "cost": cost, "error": res.get("error")}
+
+    charge = await step.run("charge-credits", _charge)
+    if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
+        async def _mark_broke():
+            from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+            mark_assignment_failed(aid, "insufficient credits")
+
+        await step.run("mark-insufficient-credits", _mark_broke)
+        log.warning(f"[Inngest] Assignment {aid} aborted — insufficient credits")
+        return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
+
+    # Phase 1: prepare (curriculum + pre-fetch + pedagogy brief).
+    async def _prepare():
+        from src.lms_agents.crews.assignment_crew import prepare_generation
+        return prepare_generation(wo)
+
+    prep = await step.run("prepare", _prepare)
+    curriculum_output = prep["curriculum_output"]
+    pedagogy_brief = prep.get("pedagogy_brief")
+    teacher_style = prep.get("teacher_style")
+    max_qa_retries = prep.get("max_qa_retries", 0) or 0
+
+    # Phase 2: Content → Rubric → QA loop, one durable step per attempt, with the
+    # same best-attempt + score-gate + surgical-patch logic as the sync crew.
+    best = None
+    prior_content = None
+    revision_notes = None
+    for attempt in range(1, max_qa_retries + 2):
+        # Bind the loop vars as defaults so the step body captures THIS attempt's
+        # values (not the final ones).
+        async def _attempt(_pc=prior_content, _rn=revision_notes):
+            from src.lms_agents.crews.assignment_crew import run_one_attempt
+            return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn)
+
+        result = await step.run(f"attempt-{attempt}", _attempt)
+        score = (result.get("qa") or {}).get("score", 0) or 0
+        if best is None or score > ((best.get("qa") or {}).get("score", 0) or 0):
+            best = result
+        if (result.get("qa") or {}).get("approved", False) and score >= QA_SCORE_GATE:
+            log.info(f"[Inngest] Assignment APPROVED on attempt {attempt} (score {score})")
+            break
+        prior_content = result.get("content")
+        revision_notes = (result.get("qa") or {}).get("revision_notes")
+
+    # Use the best attempt's work_order (it carries any content-agent template /
+    # question-count mutations) for the remaining steps.
+    eff_wo = best.get("work_order") or wo
+
+    # Phase 3: render the worksheet HTML. The student view and the answer key are
+    # rendered as SEPARATE steps — each is a large Gemini call, and the two
+    # chained inside one step can exceed the ~240s Azure ingress limit (which
+    # silently strands the step and makes Inngest retry it forever).
+    async def _format_student():
+        from src.lms_agents.crews.assignment_crew import render_format_view
+        return render_format_view(
+            eff_wo, best["content"], best["rubric"], pedagogy_brief,
+            answer_key=False, skip_format=skip_format,
+        )
+
+    async def _format_key():
+        from src.lms_agents.crews.assignment_crew import render_format_view
+        return render_format_view(
+            eff_wo, best["content"], best["rubric"], pedagogy_brief,
+            answer_key=True, skip_format=skip_format,
+        )
+
+    fmt_student = await step.run("format-student", _format_student)
+    fmt_key = await step.run("format-key", _format_key)
+    format_output = {
+        "student_html": fmt_student.get("student_html", ""),
+        "answer_key_html": fmt_key.get("answer_key_html", ""),
+        "skipped": fmt_student.get("skipped", False),
+    }
+
+    # Phase 4: persist (UPDATE the pending row to 'complete') + post-hooks.
+    async def _finalize():
+        from src.lms_agents.crews.assignment_crew import finalize_assignment
+        return finalize_assignment(
+            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid
+        )
+
+    await step.run("store", _finalize)
+    return {"assignment_id": aid, "status": "complete"}

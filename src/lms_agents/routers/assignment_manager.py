@@ -110,7 +110,7 @@ async def class_week_view(
             """SELECT assignment_id, title, output_template_id, status, assigned_date,
                       (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.assignment_id) as submissions
                FROM assignments a
-               WHERE class_id = %s AND assigned_date = %s
+               WHERE class_id = %s AND assigned_date = %s AND a.status = 'complete'
                ORDER BY created_at""",
             (str(class_id), day_date),
         )
@@ -153,7 +153,7 @@ async def class_calendar(
         """SELECT assignment_id, title, output_template_id, status, assigned_date,
                   (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.assignment_id) as submissions
            FROM assignments a
-           WHERE class_id = %s AND assigned_date >= %s AND assigned_date < %s
+           WHERE class_id = %s AND assigned_date >= %s AND assigned_date < %s AND a.status = 'complete'
            ORDER BY assigned_date, created_at""",
         (str(class_id), start, end),
     )

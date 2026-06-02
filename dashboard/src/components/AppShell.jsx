@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { ClassProvider, useClassContext } from './ClassContext';
+import { useClassContext } from './ClassContext';
+import { isStandaloneRoute } from '@/lib/routeModes';
 import ClassTabBar from './ClassTabBar';
 import ClassFormModal from './ClassFormModal';
 import Image from 'next/image';
@@ -119,15 +120,10 @@ function AppShellInner({ children }) {
 export default function AppShell({ children }) {
   const pathname = usePathname() || '';
   // Student-facing / live-game routes get no dashboard chrome (no ClassTabBar, no wrappers).
-  const isStandalone = pathname === '/join'
-    || pathname.startsWith('/join/')
-    || pathname.startsWith('/play/');
-  if (isStandalone) {
+  if (isStandaloneRoute(pathname)) {
     return <>{children}</>;
   }
-  return (
-    <ClassProvider>
-      <AppShellInner>{children}</AppShellInner>
-    </ClassProvider>
-  );
+  // ClassProvider is now hoisted above the chrome (ChromeGate), so this just
+  // renders the environment-mode inner shell (tab bar + content + modals).
+  return <AppShellInner>{children}</AppShellInner>;
 }

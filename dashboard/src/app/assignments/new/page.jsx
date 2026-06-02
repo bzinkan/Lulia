@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sparkles, ChevronDown } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, pollAssignmentUntilDone } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 
 const TEMPLATES = [
@@ -42,7 +42,7 @@ const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '1
 
 export default function NewAssignment() {
   const router = useRouter();
-  const { teacherId, activeClassId } = useClassContext();
+  const { teacherId, activeClassId, activeClass } = useClassContext();
   const [form, setForm] = useState({
     subject: 'Mathematics',
     grade_level: '4',
@@ -58,6 +58,23 @@ export default function NewAssignment() {
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [shareState, setShareState] = useState('idle'); // idle | confirming | sharing | shared
+  const [ownsRights, setOwnsRights] = useState(false);
+
+  async function handleShare() {
+    if (!ownsRights || !result?.assignment_id) return;
+    setShareState('sharing');
+    try {
+      const res = await apiFetch(`/api/v1/assignments/${result.assignment_id}/share`, {
+        method: 'POST',
+        body: JSON.stringify({ make_public: true, owns_rights: true }),
+      });
+      setShareState(res?.status === 'pending_review' ? 'review' : 'shared');
+    } catch (e) {
+      setError(e.message);
+      setShareState('confirming');
+    }
+  }
 
   // Load standards when subject/grade changes
   useEffect(() => {
@@ -74,6 +91,19 @@ export default function NewAssignment() {
     loadStandards();
   }, [form.subject, form.grade_level]);
 
+  // Drive subject + grade from the active class (tab), so "New Assignment" in
+  // the "6th Grade Science" tab defaults to 6th + Science instead of 4th Math.
+  // Re-syncs on tab switch; manual changes within a class still stick.
+  useEffect(() => {
+    if (activeClass) {
+      setForm(f => ({
+        ...f,
+        subject: activeClass.subject || f.subject,
+        grade_level: activeClass.grade_level != null ? String(activeClass.grade_level) : f.grade_level,
+      }));
+    }
+  }, [activeClass?.class_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function toggleStandard(code) {
     setForm(f => ({
       ...f,
@@ -88,7 +118,7 @@ export default function NewAssignment() {
     setError(null);
     setResult(null);
     try {
-      const data = await apiFetch('/api/v1/assignments/generate', {
+      const started = await apiFetch('/api/v1/assignments/generate', {
         method: 'POST',
         body: JSON.stringify({
           ...form,
@@ -97,6 +127,11 @@ export default function NewAssignment() {
           teacher_id: teacherId,
         }),
       });
+      // Generation is async: POST returns { assignment_id, status:'generating' }
+      // immediately; poll until the background crew completes.
+      const data = (started?.assignment_id && started?.status === 'generating')
+        ? await pollAssignmentUntilDone(started.assignment_id)
+        : started;
       setResult(data);
     } catch (e) {
       setError(e.message);
@@ -110,7 +145,11 @@ export default function NewAssignment() {
       {/* Header */}
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-gray-900">New Assignment</h1>
-        <p className="text-sm text-gray-500 mt-1">Configure and generate a standards-aligned assignment</p>
+        <p className="text-sm text-gray-500 mt-1">
+          {activeClass
+            ? <>Creating for <span className="font-medium text-gray-700">{activeClass.name || `Grade ${activeClass.grade_level} ${activeClass.subject}`}</span> — defaults follow this class</>
+            : 'Configure and generate a standards-aligned assignment'}
+        </p>
       </div>
 
       {!result ? (
@@ -315,7 +354,7 @@ export default function NewAssignment() {
               {generating ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Generating... (15-30 seconds)
+                  Generating… (this can take a few minutes)
                 </>
               ) : (
                 <>
@@ -349,11 +388,39 @@ export default function NewAssignment() {
               View Full Assignment
             </button>
             <button
-              onClick={() => { setResult(null); setError(null); }}
+              onClick={() => { setResult(null); setError(null); setShareState('idle'); setOwnsRights(false); }}
               className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-lg font-medium text-sm transition-colors"
             >
               Generate Another
             </button>
+
+            {/* Share to community */}
+            {shareState === 'shared' ? (
+              <span className="inline-flex items-center gap-1 text-sm text-emerald-700 px-3 py-2 font-medium">✓ Shared to community</span>
+            ) : shareState === 'review' ? (
+              <span className="inline-flex items-center gap-1 text-sm text-amber-700 px-3 py-2 font-medium">⏳ Submitted for review</span>
+            ) : (shareState === 'confirming' || shareState === 'sharing') ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                  <input type="checkbox" checked={ownsRights} onChange={e => setOwnsRights(e.target.checked)} className="accent-orange-500" />
+                  I created this / have the right to share it
+                </label>
+                <button
+                  onClick={handleShare}
+                  disabled={!ownsRights || shareState === 'sharing'}
+                  className="bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white px-3 py-2 rounded-lg font-medium text-sm transition-colors"
+                >
+                  {shareState === 'sharing' ? 'Sharing…' : 'Confirm share'}
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setShareState('confirming')}
+                className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-lg font-medium text-sm transition-colors"
+              >
+                Share to community
+              </button>
+            )}
           </div>
 
           {/* Student version preview */}

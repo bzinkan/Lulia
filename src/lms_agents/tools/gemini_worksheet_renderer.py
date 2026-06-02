@@ -223,7 +223,12 @@ def _call_gemini(user_prompt: str, model: Optional[str]) -> str:
         system_instruction=_CANVAS_SYSTEM,
         generation_config=gen_config,
     )
-    resp = m.generate_content(user_prompt)
+    # Bound a single render so it can't blow the ~240s Azure ingress limit. The
+    # durable format step renders student/key as SEPARATE steps, so each step
+    # makes ONE call; on timeout this raises → the caller falls back to the
+    # deterministic Python template (a plain worksheet beats a stuck one).
+    timeout_s = int(os.environ.get("GEMINI_RENDER_TIMEOUT", "190"))
+    resp = m.generate_content(user_prompt, request_options={"timeout": timeout_s})
     text = resp.text or ""
     if not text.strip():
         raise RuntimeError("Gemini returned empty worksheet HTML")

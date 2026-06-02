@@ -12,6 +12,8 @@ import os
 import re
 from typing import Optional
 
+from src.lms_agents.tools import storage
+
 log = logging.getLogger(__name__)
 
 
@@ -27,20 +29,7 @@ def _fetch_image_bytes(storage_url: str) -> Optional[bytes]:
     """Download image bytes. Handles MinIO internal (`http://minio:9000/...`)
     and public (`http://localhost:9000/...`) URLs — the caption step runs
     server-side so we rewrite localhost → minio when needed."""
-    import httpx
-    url = storage_url
-    pub = os.environ.get("S3_PUBLIC_ENDPOINT", "http://localhost:9000")
-    internal = os.environ.get("S3_ENDPOINT", "http://minio:9000")
-    if url.startswith(pub):
-        url = internal + url[len(pub):]
-    try:
-        with httpx.Client(timeout=20.0) as c:
-            r = c.get(url)
-            r.raise_for_status()
-            return r.content
-    except Exception as e:
-        log.warning(f"[ImageCaptioner] Fetch failed for {url}: {e}")
-        return None
+    return storage.read_public_bytes(storage_url)
 
 
 def _detect_media_type(b: bytes) -> str:

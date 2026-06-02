@@ -4,14 +4,28 @@ Credit Manager — atomic credit operations with transaction logging.
 CRITICAL: charge_credits uses database transactions to prevent race conditions.
 """
 import logging
+import os
 from uuid import uuid4
 
+import psycopg2
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.config.pricing import get_credit_cost, TIERS
 
 log = logging.getLogger(__name__)
+
+
+def credits_enforced() -> bool:
+    """Master switch for charging credits on assignment generation.
+
+    Default OFF so deploying the wiring can never 402 teachers who don't yet have
+    a provisioned balance. Flip CREDITS_ENFORCED=1 only AFTER (a) free-tier
+    grant-on-signup and (b) a one-time balance backfill for existing teachers are
+    in place. clips/videos/games already enforce unconditionally; this gate is
+    specific to the high-volume assignment path being turned on safely.
+    """
+    return os.environ.get("CREDITS_ENFORCED", "0") == "1"
 
 
 def get_balance(teacher_id: str) -> int:
@@ -239,7 +253,130 @@ def grant_credits(
     }
 
 
+def reward_share_use(
+    creator_id: str,
+    source_assignment_id: str,
+    using_teacher_id: str,
+    amount: int = 1,
+) -> dict:
+    """Reward a CREATOR with credits when another teacher adopts (copies/uses) their
+    shared community content. Earned credits land in the never-expire 'purchased'
+    bucket.
+
+    Idempotent + farm-resistant:
+      - No reward when a teacher uses their OWN content (creator == user).
+      - At most ONE reward per (source content, adopting teacher) pair — re-using
+        the same content again never pays again.
+      - Race-safe: locks the creator's teacher row (SELECT FOR UPDATE) so two
+        concurrent uses for the same creator serialize and can't both slip past
+        the dedupe check.
+
+    Best-effort: callers must not let a reward failure break the /use flow.
+    Returns {rewarded: bool, ...}.
+    """
+    if not creator_id or not using_teacher_id or not source_assignment_id:
+        return {"rewarded": False, "skipped": "missing ids"}
+    if str(creator_id) == str(using_teacher_id):
+        return {"rewarded": False, "skipped": "self-use"}
+    if amount <= 0:
+        return {"rewarded": False, "skipped": "non-positive amount"}
+
+    ref = f"{source_assignment_id}:{using_teacher_id}"  # one reward per (content, adopter)
+    conn = get_connection()
+    conn.autocommit = False
+    cur = conn.cursor()
+    try:
+        # Lock the creator row so concurrent rewards for the same creator serialize.
+        cur.execute(
+            "SELECT COALESCE(credit_balance, 0), COALESCE(credits_purchased, 0) "
+            "FROM teachers WHERE teacher_id = %s FOR UPDATE",
+            (creator_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            return {"rewarded": False, "skipped": "creator not found"}
+        # Already rewarded for this (content, adopter)? Then no-op.
+        cur.execute(
+            "SELECT 1 FROM credit_transactions_v2 "
+            "WHERE type = 'share_reward' AND reference_id = %s LIMIT 1",
+            (ref,),
+        )
+        if cur.fetchone():
+            conn.rollback()
+            return {"rewarded": False, "skipped": "already rewarded"}
+
+        monthly, purchased = (row[0] or 0), (row[1] or 0)
+        new_purchased = purchased + amount
+        new_total = monthly + new_purchased
+        cur.execute(
+            "UPDATE teachers SET credits_purchased = %s WHERE teacher_id = %s",
+            (new_purchased, creator_id),
+        )
+        cur.execute(
+            """INSERT INTO credit_transactions_v2
+               (transaction_id, teacher_id, type, amount, balance_after,
+                reference_type, reference_id, description, metadata)
+               VALUES (%s, %s, 'share_reward', %s, %s, 'share_reward', %s, %s, %s)""",
+            (str(uuid4()), creator_id, amount, new_total, ref,
+             "Community share used by another teacher",
+             Json({"source_assignment_id": str(source_assignment_id),
+                   "using_teacher_id": str(using_teacher_id), "bucket": "purchased"})),
+        )
+        conn.commit()
+        log.info(
+            f"[Credits] Share reward +{amount} to creator {str(creator_id)[:8]} "
+            f"for {str(source_assignment_id)[:8]} adopted by {str(using_teacher_id)[:8]}"
+        )
+        return {"rewarded": True, "amount": amount, "balance_after": new_total}
+    except psycopg2.errors.UniqueViolation:
+        # A concurrent reward for this exact (content, adopter) won the race and the
+        # partial unique index (uq_share_reward_ref) caught the duplicate. Safe no-op.
+        conn.rollback()
+        return {"rewarded": False, "skipped": "already rewarded (race)"}
+    except Exception as e:
+        conn.rollback()
+        log.error(f"[Credits] Share reward failed: {e}")
+        return {"rewarded": False, "error": str(e)}
+    finally:
+        cur.close()
+        conn.close()
+
+
 def estimate_cost(template_id: str, accommodation_count: int = 0) -> int:
     """Estimate credit cost for a generation."""
     base = get_credit_cost(template_id)
     return base + (accommodation_count * get_credit_cost("accommodation_version"))
+
+
+def refund_for_reference(teacher_id: str, reference_id: str, reason: str = "") -> dict:
+    """Idempotently refund the generation charge recorded for a reference
+    (e.g. an assignment_id). Looks up the most recent generation_charge for the
+    reference and refunds it once; a no-op if there was no charge or it was
+    already refunded. Safe to call from an Inngest on_failure handler (which may
+    re-run)."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """SELECT transaction_id FROM credit_transactions_v2
+               WHERE teacher_id = %s AND reference_id = %s
+                 AND type = 'generation_charge' AND amount < 0
+               ORDER BY created_at DESC LIMIT 1""",
+            (teacher_id, reference_id),
+        )
+        charge = cur.fetchone()
+        if not charge:
+            return {"success": False, "skipped": "no charge found"}
+        charge_txn_id = str(charge["transaction_id"])
+        # Already refunded? A refund row references the original charge txn id.
+        cur.execute(
+            "SELECT 1 FROM credit_transactions_v2 WHERE type = 'refund' AND reference_id = %s LIMIT 1",
+            (charge_txn_id,),
+        )
+        if cur.fetchone():
+            return {"success": False, "skipped": "already refunded"}
+    finally:
+        cur.close()
+        conn.close()
+    return refund_credits(teacher_id, charge_txn_id, reason)

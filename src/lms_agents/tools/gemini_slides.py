@@ -8,7 +8,6 @@ import json
 import logging
 import os
 
-from src.lms_agents.tools.google_auth import get_credentials
 from src.lms_agents.tools.gemini_client import generate_json_with_fallback
 
 log = logging.getLogger(__name__)
@@ -80,6 +79,9 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     Create a Google Slides presentation using the Slides API.
     Returns {presentation_id, url}.
     """
+    # Lazy import: the teacher-OAuth path pulls in the DB; the library image-deck
+    # path (create_google_slides_from_images) must stay importable without it.
+    from src.lms_agents.tools.google_auth import get_credentials
     credentials = get_credentials(teacher_id)
     if not credentials:
         raise ValueError("Teacher not connected to Google")
@@ -123,3 +125,70 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     url = f"https://docs.google.com/presentation/d/{pres_id}/edit"
     log.info(f"[Slides] Created: {url}")
     return {"presentation_id": pres_id, "url": url}
+
+
+# 16:9 default Google Slides page, in EMU.
+_PAGE_W_EMU = 9144000
+_PAGE_H_EMU = 5143500
+
+
+def _chunks(seq, n):
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+def create_google_slides_from_images(image_urls: list[str], title: str,
+                                     drive_id: str | None = None) -> dict:
+    """Create a Google Slides deck where each slide is a single full-bleed image,
+    owned by the LIBRARY service account inside the shared library drive, and
+    link-shared "anyone with link: viewer".
+
+    Used by the catalog deck pipeline: slides are pre-rendered to grade-appropriate
+    PNGs (public blob URLs), then inserted here. Returns {presentation_id, url}.
+    """
+    from src.lms_agents.tools.google_library_auth import get_library_services, library_drive_id
+
+    if not image_urls:
+        raise ValueError("no slide images to build a deck")
+    drive_id = drive_id or library_drive_id()
+    drive, slides = get_library_services()
+
+    # Create an empty presentation INSIDE the shared drive (Slides .create() would
+    # land it in My Drive; the Drive API lets us target the Shared Drive).
+    f = drive.files().create(
+        body={"name": title, "mimeType": "application/vnd.google-apps.presentation",
+              "parents": [drive_id]},
+        supportsAllDrives=True, fields="id").execute()
+    pid = f["id"]
+
+    pres = slides.presentations().get(presentationId=pid).execute()
+    default_slide_id = pres["slides"][0]["objectId"] if pres.get("slides") else None
+
+    reqs = []
+    for i, img in enumerate(image_urls):
+        sid = f"imgslide_{i:04d}"
+        reqs.append({"createSlide": {"objectId": sid,
+                                     "slideLayoutReference": {"predefinedLayout": "BLANK"}}})
+        reqs.append({"createImage": {
+            "url": img,
+            "elementProperties": {
+                "pageObjectId": sid,
+                "size": {"width": {"magnitude": _PAGE_W_EMU, "unit": "EMU"},
+                         "height": {"magnitude": _PAGE_H_EMU, "unit": "EMU"}},
+                "transform": {"scaleX": 1, "scaleY": 1, "translateX": 0, "translateY": 0, "unit": "EMU"}},
+        }})
+    # Drop the default blank slide once real slides exist (a deck needs >=1 slide).
+    if default_slide_id:
+        reqs.append({"deleteObject": {"objectId": default_slide_id}})
+
+    # Slides API caps requests per batchUpdate; chunk to be safe.
+    for chunk in _chunks(reqs, 50):
+        slides.presentations().batchUpdate(presentationId=pid, body={"requests": chunk}).execute()
+
+    # Public link-share so any teacher can open + "Make a copy".
+    drive.permissions().create(fileId=pid, supportsAllDrives=True,
+                               body={"type": "anyone", "role": "reader"}).execute()
+
+    url = f"https://docs.google.com/presentation/d/{pid}/edit"
+    log.info(f"[Slides] Library deck created ({len(image_urls)} slides): {url}")
+    return {"presentation_id": pid, "url": url, "image_slides": len(image_urls)}

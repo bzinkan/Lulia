@@ -2,6 +2,7 @@
 
 import { useScrollReveal } from '@/lib/useScrollReveal';
 import { useDashboardHome } from '@/lib/useDashboardHome';
+import { useClassContext } from '@/components/ClassContext';
 import HeroBanner from '@/components/dashboard/HeroBanner';
 import StatsGrid from '@/components/dashboard/StatsGrid';
 import TodaySchedule from '@/components/dashboard/TodaySchedule';
@@ -14,9 +15,23 @@ import UpcomingCard from '@/components/dashboard/UpcomingCard';
 export default function DashboardPage() {
   useScrollReveal();
   const { data, loading } = useDashboardHome();
+  const { activeClass } = useClassContext();
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto">
+      {/* Active environment header */}
+      {activeClass && (
+        <div className="reveal">
+          <h1 className="text-xl font-semibold" style={{ color: 'var(--text-dark)' }}>
+            {activeClass.name}{' '}
+            <span style={{ color: 'var(--text-light)', fontWeight: 400 }}>— Overview</span>
+          </h1>
+          <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+            Grade {activeClass.grade_level} · {activeClass.subject}
+          </p>
+        </div>
+      )}
+
       {/* Hero banner */}
       <div className="reveal">
         <HeroBanner data={data} loading={loading} />

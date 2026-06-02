@@ -77,13 +77,16 @@ export default function VideoUploadModal({ teacherId, classId, isAdmin = false, 
         const xhr = new XMLHttpRequest();
         xhrRef.current = xhr;
         xhr.open('PUT', presign.upload_url);
-        xhr.setRequestHeader('Content-Type', file.type);
+        // Send exactly the headers the backend says this storage provider needs.
+        // S3 → { Content-Type }; Azure Block Blob → { Content-Type, x-ms-blob-type }.
+        const headers = presign.upload_headers || { 'Content-Type': file.type };
+        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
         xhr.upload.addEventListener('progress', (ev) => {
           if (ev.lengthComputable) {
             setProgress(Math.round((ev.loaded / ev.total) * 100));
           }
         });
-        xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`S3 PUT ${xhr.status}`)));
+        xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload PUT ${xhr.status}`)));
         xhr.onerror = () => reject(new Error('Network error during upload'));
         xhr.send(file);
       });

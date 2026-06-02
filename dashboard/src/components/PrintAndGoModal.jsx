@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, Loader2, Printer, Sparkles, CheckCircle, ExternalLink } from 'lucide-react';
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, pollAssignmentUntilDone } from '@/lib/api';
 import { worksheetVariantsFor } from '@/lib/plannerVariants';
 
 /**
@@ -63,7 +63,7 @@ export default function PrintAndGoModal({ activeClass, onClose, onCreated }) {
     setGenerating(true); setError(null);
     try {
       const standards_ids = matched.filter(m => !m._excluded).map(m => m.code);
-      const data = await apiFetch('/api/v1/assignments/generate', {
+      const started = await apiFetch('/api/v1/assignments/generate', {
         method: 'POST',
         body: JSON.stringify({
           work_order_id: `PG-${Date.now()}`,
@@ -81,6 +81,9 @@ export default function PrintAndGoModal({ activeClass, onClose, onCreated }) {
           topic_hint: topic,
         }),
       });
+      const data = (started?.assignment_id && started?.status === 'generating')
+        ? await pollAssignmentUntilDone(started.assignment_id)
+        : started;
       setResult(data);
       onCreated?.(data);
     } catch (e) {

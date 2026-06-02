@@ -583,9 +583,9 @@ def _deploy_activity(
     grade: str,
 ) -> dict:
     """Upload HTML to MinIO and persist assignment + activity rows."""
-    import boto3
     from psycopg2.extras import Json
     from src.lms_agents.tools.db import get_connection
+    from src.lms_agents.tools import storage
 
     assignment_id = str(uuid4())
     activity_id = str(uuid4())
@@ -622,17 +622,11 @@ def _deploy_activity(
         conn.close()
 
     # 2. Upload HTML to MinIO
-    s3 = boto3.client(
-        "s3", endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
     bucket = os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities")
     key = f"activities/{activity_id}/index.html"
-    s3.put_object(Bucket=bucket, Key=key, Body=html.encode("utf-8"),
-                  ContentType="text/html; charset=utf-8")
-    endpoint = os.environ.get("S3_PUBLIC_ENDPOINT") or os.environ.get("S3_ENDPOINT", "http://localhost:9000")
-    access_url = f"{endpoint}/{bucket}/{key}"
+    storage.put_bytes(bucket, key, html.encode("utf-8"),
+                      content_type="text/html; charset=utf-8")
+    access_url = storage.public_url(bucket, key)
 
     # 3. interactive_activities row
     conn = get_connection()
