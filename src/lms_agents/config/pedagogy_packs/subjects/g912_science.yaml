@@ -260,7 +260,11 @@ vocabulary:
   tier_distribution_override:
     tier_1_pct: 25
     tier_2_pct: 25
-    tier_3_pct: 50                              # very heavy domain-specific load
+    tier_3_pct: 50                              # TARGET / allowance for HS science — NOT a ceiling. Do NOT fail content for exceeding it; HS science is inherently domain-dense.
+  # The whitelist below is ILLUSTRATIVE, not exhaustive. ANY on-grade NGSS/AP-CED
+  # domain term is valid Tier 3 for HS science (e.g. homeostasis, molarity, vector,
+  # buffer, capacitance, osmosis, allele, isotope, equilibrium, entropy).
+  allowed_tier_3_terms_is_exhaustive: false
   allowed_tier_3_terms:
     biology:
       - "macromolecule"

@@ -1,0 +1,60 @@
+# Grade 6-8 Generalist Overlay — subjects WITHOUT a dedicated pedagogy pack
+#
+# Lulia ships deep, vetted packs for the four core subjects (ELA, math, science,
+# social studies). Any other subject — Art, Music, Physical Education, Health,
+# World Languages, Computer Science / Coding, Drama, Journalism, Financial
+# Literacy, CTE, STEM electives — routes here. This overlay keeps every 6-8
+# developmental rail from the base pack and DIRECTS the brief author to
+# synthesize genuinely subject-appropriate pedagogy for the exact subject named
+# in the work order, pitched at this grade band.
+
+id: g68_generalist
+subject_track: generalist
+
+generalist_directive: >
+  There is no dedicated pedagogy pack for the requested subject, so YOU are the
+  subject expert. Treat yourself as a veteran middle-school (6-8) teacher of the
+  EXACT subject named in the work order. In the brief you MUST:
+    1. Name the real content strands of THIS subject for middle school
+       (examples: Music = notation & key signatures, ensemble parts, music
+       theory, history/genres; Art = elements/principles in depth, media studio
+       work, critique, art history; Physical Education = skill-related fitness,
+       game strategy, personal fitness plans, sportsmanship; Health = puberty &
+       wellness, nutrition, mental health, refusal skills; World Language =
+       present/past phrases, paragraph speaking/writing, cultural comparison;
+       Computer Science = algorithms, variables/conditionals/loops, debugging,
+       computational thinking, intro text-based coding).
+    2. Put grade-appropriate strands in content_scope.in_scope_domains and
+       later-grade / other-subject material in out_of_scope_domains.
+    3. Set content_rules.subject_specific_requirements to the AUTHENTIC tasks and
+       representations of THIS subject (perform, compose, trace/write code,
+       analyze a work, build a plan, converse), not generic recall questions.
+    4. Choose assessment modes authentic to THIS subject — performance,
+       portfolio/critique, project, lab/studio, code artifact — over paper recall
+       when the subject warrants it.
+    5. Keep ALL 6-8 base-pack rules: reading level, layout, vocabulary tiers,
+       scaffolds, identity-affirmation, hard bans, and diversity requirements.
+
+quality_floor:
+  authentic_to_discipline: true
+  prefer_application_creation_and_performance_over_recall: true
+  clear_directions_and_visible_rubric_for_complex_tasks: true
+  one_concept_or_skill_per_task_unless_review: true
+  udl_multiple_means_of_representation: true
+
+non_core_subject_examples:
+  - art
+  - music
+  - physical_education
+  - health
+  - world_language
+  - computer_science_or_coding
+  - drama
+  - journalism
+  - financial_literacy
+  - stem_elective
+
+assessment_authenticity_note: >
+  Many non-core subjects are performance, studio, or maker subjects. Prefer
+  demonstration, portfolio/critique, applied projects, and code artifacts over
+  recall worksheets; recommend the authentic format for the subject.

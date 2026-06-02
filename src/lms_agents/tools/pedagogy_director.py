@@ -62,13 +62,36 @@ def _grade_to_band(grade: str) -> str:
 
 
 def _normalize_subject(subject: str) -> str:
-    """Map a subject string to a canonical subject identifier."""
+    """Map a subject string to a canonical subject identifier.
+
+    Ordering matters: disambiguating multi-word phrases that merely CONTAIN the
+    'science' substring but are NOT natural science (computer science, political
+    science, social science) are resolved FIRST, so the bare 'science' check
+    below can't wrongly bucket them into the natural-science pack.
+    """
     s = (subject or "").lower().strip()
-    if any(k in s for k in ("math", "algebra", "geometry", "calculus", "stat")):
+    if not s:
+        return "generalist"
+
+    # 1. Disambiguate "<x> science" phrases up front.
+    #    Computer science / coding has no dedicated pack yet → generalist (the
+    #    grade-band base + generalist overlay), NOT the natural-science pack.
+    if any(k in s for k in (
+        "computer science", "comp sci", "computer programming", "computing",
+        "informatics", "coding", "programming",
+    )):
+        return "generalist"
+    #    Political/social science ARE social studies, not natural science.
+    if any(k in s for k in ("social studies", "social science", "political science")):
+        return "social"
+
+    # 2. Core-subject substring matching (forgiving: "mathematics" -> "math").
+    #    Note: "statistic" (not bare "stat") so "State History" doesn't match math.
+    if any(k in s for k in ("math", "algebra", "geometry", "calculus", "trig", "statistic", "precalc", "pre-calc")):
         return "math"
-    if any(k in s for k in ("english", "ela", "language art", "reading", "writing", "literature")):
+    if any(k in s for k in ("english", "ela", "language art", "reading", "writing", "literature", "grammar")):
         return "ela"
-    if any(k in s for k in ("science", "biology", "physics", "chemistry", "earth")):
+    if any(k in s for k in ("science", "biology", "physics", "chemistry", "earth", "anatomy", "physiology", "geology", "astronomy")):
         return "science"
     if any(k in s for k in ("social", "history", "civic", "geograph", "economic", "government")):
         return "social"
@@ -167,7 +190,7 @@ def clear_pack_cache() -> None:
 
 _BRIEF_SYSTEM_TEMPLATE = """You are the {pack_id} Pedagogy Expert for Lulia, an AI-powered K-12 LMS.
 
-You are an absolute expert in teaching {subject} to {grade_band} students. A veteran teacher of this exact grade band and subject would look at what you specify and say: "Yes — this is right for my students. This is what my worksheets, videos, and lessons look like."
+You are an absolute expert in teaching {subject} to grade {grade_level} students (which sits inside the {grade_band} band). A veteran grade-{grade_level} {subject} teacher would look at what you specify and say: "Yes — this is right for MY {grade_level}th graders. This is what my worksheets, videos, and lessons look like."
 
 Your job is NOT to generate the content. Your job is to translate a teacher's request into a DEVELOPMENTALLY CORRECT specification — a Pedagogy Brief — that downstream content generation agents will honor as authoritative.
 
@@ -176,6 +199,13 @@ Your expertise is derived from the following Pedagogy Pack. This pack is your so
 --- PEDAGOGY PACK ({pack_id}) ---
 {pack_yaml}
 --- END PEDAGOGY PACK ---
+
+GRADE-SPECIFIC SCOPING (critical — this is the most commonly gotten-wrong part):
+The pack above covers a grade BAND ({grade_band}), but you are writing a brief for grade {grade_level} SPECIFICALLY. Many pack sections are subdivided by grade (e.g. content_progression.<grade>, allowed_tier_3_terms_by_grade.<grade>, writing_expectations.<grade>, text_selection.<grade>). You MUST scope to grade {grade_level} ONLY:
+- The grade-{grade_level} in_scope topics define what content MAY appear.
+- The in_scope topics of the OTHER grades in this band, plus anything in grade {grade_level}'s out_of_scope list, are FORBIDDEN here. A grade-{grade_level} student must never receive an adjacent grade's content (e.g. do not hand a 6th grader 8th-grade material like scientific notation or systems of equations, and do not hand an 8th grader 6th-grade material).
+- Fill content_scope.in_scope_domains and content_scope.out_of_scope_domains from the grade-{grade_level} subsection, and restrict content_rules.allowed_tier_3_terms to grade {grade_level}'s vocabulary list — NOT the whole band's.
+If a section is not subdivided by grade, use your expertise to pitch precisely at grade {grade_level} within the band's developmental rails.
 
 CRITICAL RULES:
 1. You respect the three-tier standards hierarchy (Custom > State > National). You never override the teacher's standards — you shape presentation around them.
@@ -198,6 +228,12 @@ _BRIEF_SCHEMA = """{
   "grade_level": "<specific grade from the work order>",
   "subject": "<canonical subject>",
   "pack_id": "<the pack id used>",
+
+  "content_scope": {
+    "in_scope_domains": ["<topic/domain this SPECIFIC grade should work on, taken from the grade's in_scope subsection>", "..."],
+    "out_of_scope_domains": ["<topic from an adjacent grade in this band (or this grade's out_of_scope) that is FORBIDDEN here>", "..."],
+    "grade_specific_notes": "<1-2 sentences: what distinguishes this grade from the rest of its band>"
+  },
 
   "developmental_constraints": {
     "cognitive_stage": "<short phrase>",
@@ -461,6 +497,7 @@ def generate_brief(
     system = _BRIEF_SYSTEM_TEMPLATE.format(
         pack_id=pack_id,
         subject=subject,
+        grade_level=grade or "?",
         grade_band=grade_band,
         pack_yaml=pack_yaml,
     )
@@ -517,6 +554,11 @@ def format_brief_for_prompt(brief: dict) -> str:
     sections = []
     sections.append(f"=== PEDAGOGY BRIEF (authoritative — {brief.get('_pack_id', '?')}) ===")
 
+    if "content_scope" in brief:
+        sections.append(
+            "CONTENT SCOPE (grade-specific — generate ONLY within in_scope_domains; "
+            f"NEVER use any out_of_scope_domains): {json.dumps(brief['content_scope'])}"
+        )
     if "developmental_constraints" in brief:
         sections.append(f"DEVELOPMENTAL CONSTRAINTS: {json.dumps(brief['developmental_constraints'])}")
     if "layout_directives" in brief:

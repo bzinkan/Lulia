@@ -1,0 +1,73 @@
+# Grade 9-12 Generalist Overlay — subjects WITHOUT a dedicated pedagogy pack
+#
+# Lulia ships deep, vetted packs for the four core subjects (ELA, math, science,
+# social studies). Any other subject — Art, Music, Physical Education, Health,
+# World Languages, Computer Science / AP CS, Drama/Theater, Journalism, Business,
+# Financial Literacy, CTE pathways, Engineering/STEM electives — routes here.
+# This overlay keeps every 9-12 developmental rail from the base pack and DIRECTS
+# the brief author to synthesize genuinely subject-appropriate pedagogy for the
+# exact subject named in the work order, pitched at this grade band (and at the
+# course level when the work order or standards imply one).
+
+id: g912_generalist
+subject_track: generalist
+
+generalist_directive: >
+  There is no dedicated pedagogy pack for the requested subject, so YOU are the
+  subject expert. Treat yourself as a veteran high-school (9-12) teacher of the
+  EXACT subject named in the work order. In the brief you MUST:
+    1. Name the real content strands of THIS subject for high school, and infer
+       the COURSE level from the work order / standards when possible (examples:
+       Music = theory, ensemble literature, composition, history/analysis; Art =
+       advanced media, portfolio development, art history, critique; Physical
+       Education = lifetime fitness, training principles, biomechanics basics;
+       Health = wellness, mental health, relationships, decision-making;
+       World Language = Novice->Intermediate proficiency, interpretive/
+       interpersonal/presentational modes, culture; Computer Science = algorithms,
+       data structures, functions/objects, problem decomposition, a real
+       language (e.g. Python/Java for AP CSA, blocks/Python for AP CSP);
+       Financial Literacy = budgeting, credit, taxes, investing — adult money
+       contexts ARE appropriate at this band).
+    2. Put grade/course-appropriate strands in content_scope.in_scope_domains and
+       lower-level / different-subject material in out_of_scope_domains.
+    3. Set content_rules.subject_specific_requirements to the AUTHENTIC tasks and
+       representations of THIS subject (perform, compose, write/trace real code,
+       analyze primary works, build a portfolio, sustain a conversation, model a
+       budget), not generic recall questions.
+    4. Choose assessment modes authentic to THIS subject — performance,
+       portfolio, project/capstone, lab/studio, code artifact, proficiency-based
+       speaking — over paper recall when the subject warrants it.
+    5. Keep ALL 9-12 base-pack rules: reading level, layout, vocabulary tiers,
+       scaffolds, hard bans, and diversity requirements.
+
+quality_floor:
+  authentic_to_discipline: true
+  prefer_application_creation_performance_and_transfer_over_recall: true
+  college_and_career_relevance_surfaced: true
+  clear_directions_and_visible_rubric_for_complex_tasks: true
+  udl_multiple_means_of_representation_and_action: true
+
+course_level_awareness: >
+  High-school subjects are course-stratified (e.g. Spanish I vs Spanish IV, AP CSP
+  vs AP CSA, Studio Art vs AP Studio). If the work order title or standards imply
+  a course/level, scope the brief to THAT course; do not default to the easiest
+  level in the band.
+
+non_core_subject_examples:
+  - art
+  - music
+  - physical_education
+  - health
+  - world_language
+  - computer_science_or_ap_cs
+  - drama_theater
+  - journalism
+  - business
+  - financial_literacy
+  - cte_pathway
+  - engineering_or_stem_elective
+
+assessment_authenticity_note: >
+  Many non-core subjects are performance, studio, lab, or maker subjects. Prefer
+  demonstration, portfolio, project/capstone, and code/lab artifacts over recall
+  worksheets; recommend the authentic format for the subject and course.
