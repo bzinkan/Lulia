@@ -47,6 +47,11 @@ google-api-python-client==2.157.*
 google-generativeai==0.8.*
 google-genai>=1.0
 
+# Catalog slide-deck pipeline (grade-appropriate Google Slides backfill)
+playwright==1.49.*
+python-pptx==1.0.*
+openpyxl==3.1.*
+
 # Auth + Encryption
 python-jose[cryptography]==3.3.*
 cryptography==44.*

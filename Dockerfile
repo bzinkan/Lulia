@@ -82,6 +82,15 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
+# Playwright Chromium for the catalog slide-deck pipeline (HTML+SVG -> PNG).
+# Install the browser + its OS libs into a shared path readable by appuser
+# (the default per-user cache wouldn't be reachable by the non-root user).
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN playwright install-deps chromium \
+    && playwright install chromium \
+    && chmod -R a+rX /opt/ms-playwright \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Copy source. Chown at copy-time so we don't need a separate RUN chown
