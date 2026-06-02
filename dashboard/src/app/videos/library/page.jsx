@@ -75,6 +75,10 @@ export default function VideoLibraryPage() {
         teacher_id: teacherId,
         limit: '48',
       });
+      // Scope to the active class (tab) so class-scoped videos surface and the
+      // pool narrows per environment. Backend already gates scope='class' videos
+      // to teachers of that class (videos.py).
+      if (activeClass?.class_id) params.set('class_id', activeClass.class_id);
       if (videoKind) params.set('video_kind', videoKind);
       if (gradeBand) params.set('grade_band', gradeBand);
       if (subject) params.set('subject', subject);
@@ -90,7 +94,7 @@ export default function VideoLibraryPage() {
     }
   }
 
-  useEffect(() => { load(); }, [videoKind, gradeBand, subject, sourceLane, standardCode]);
+  useEffect(() => { load(); }, [videoKind, gradeBand, subject, sourceLane, standardCode, activeClass?.class_id]);
 
   const hasFilters = gradeBand || subject || sourceLane || standardCode;
 
@@ -288,6 +292,22 @@ function PreviewModal({ video, onClose }) {
         : `${process.env.NEXT_PUBLIC_S3_PUBLIC_URL || 'http://localhost:9000/lulia-generated'}/${video.file_url}`)
     : null;
 
+  const [shareState, setShareState] = useState('idle'); // idle | confirming | sharing | shared
+  const [owns, setOwns] = useState(false);
+  async function handleShareVideo() {
+    if (!owns) return;
+    setShareState('sharing');
+    try {
+      const res = await apiFetch(`/api/v1/videos/${video.video_id}/share`, {
+        method: 'POST',
+        body: JSON.stringify({ scope: 'public', owns_rights: true }),
+      });
+      setShareState(res?.status === 'pending_review' ? 'review' : 'shared');
+    } catch (e) {
+      setShareState('confirming');
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6"
       style={{ background: 'rgba(60,40,20,0.6)', backdropFilter: 'blur(4px)' }}
@@ -336,7 +356,32 @@ function PreviewModal({ video, onClose }) {
               Source: {video.attribution}{video.license ? ` · ${video.license}` : ''}
             </div>
           )}
-          <div className="flex justify-end mt-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap mt-4">
+            <div>
+              {(video.scope === 'public' || shareState === 'shared') ? (
+                <span className="text-[13px] font-bold" style={{ color: '#059669' }}>✓ Shared to community</span>
+              ) : shareState === 'review' ? (
+                <span className="text-[13px] font-bold" style={{ color: '#B45309' }}>⏳ Submitted for review</span>
+              ) : (shareState === 'confirming' || shareState === 'sharing') ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label className="flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--text-mid)' }}>
+                    <input type="checkbox" checked={owns} onChange={e => setOwns(e.target.checked)} />
+                    I created this / have the right to share it
+                  </label>
+                  <button onClick={handleShareVideo} disabled={!owns || shareState === 'sharing'}
+                    className="px-3 py-1.5 rounded-lg text-[13px] font-bold"
+                    style={{ background: '#F97316', color: 'white', border: 'none', cursor: 'pointer', opacity: (!owns || shareState === 'sharing') ? 0.5 : 1 }}>
+                    {shareState === 'sharing' ? 'Sharing…' : 'Confirm share'}
+                  </button>
+                </div>
+              ) : (
+                <button onClick={() => setShareState('confirming')}
+                  className="px-3 py-1.5 rounded-lg text-[13px] font-bold"
+                  style={{ background: 'white', color: 'var(--text-dark)', border: '1px solid var(--border)', cursor: 'pointer' }}>
+                  Share to community
+                </button>
+              )}
+            </div>
             <button onClick={onClose}
               className="px-4 py-2 rounded-xl text-[14px] font-bold"
               style={{ background: 'var(--coral)', color: 'white', border: 'none', cursor: 'pointer' }}>

@@ -9,14 +9,13 @@ from uuid import uuid4
 
 import anthropic
 from pydantic import BaseModel
-import boto3
-from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Form, Query, UploadFile, File
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import Json
 
+from src.lms_agents.tools import storage
 from src.lms_agents.tools.knowledge_ingestion import ingest_file, ingest_url
 from src.lms_agents.tools.curriculum_importer import import_curriculum
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
@@ -41,18 +40,6 @@ def get_db():
         yield conn
     finally:
         conn.close()
-
-
-def get_s3_client():
-    """Return a boto3 S3 client configured for MinIO (dev) or S3 (prod)."""
-    endpoint = os.environ.get("S3_ENDPOINT")
-    return boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY", os.environ.get("AWS_ACCESS_KEY_ID")),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY", os.environ.get("AWS_SECRET_ACCESS_KEY")),
-        region_name=os.environ.get("AWS_REGION", "us-east-1"),
-    )
 
 
 def _assert_class_owner(class_id: str | None, teacher_id: str) -> JSONResponse | None:
@@ -381,11 +368,10 @@ async def upload_materials(
     content = await file.read()
 
     try:
-        s3 = get_s3_client()
         bucket = os.environ.get("S3_BUCKET_UPLOADS", "lulia-uploads")
-        s3.put_object(Bucket=bucket, Key=s3_key, Body=content)
+        storage.put_bytes(bucket, s3_key, content)
         log.info(f"Saved to MinIO: {bucket}/{s3_key}")
-    except ClientError as e:
+    except Exception as e:
         log.error(f"MinIO upload failed: {e}")
         return JSONResponse({"error": "File storage failed"}, status_code=500)
 
@@ -466,10 +452,9 @@ async def upload_curriculum(
     content = await file.read()
 
     try:
-        s3 = get_s3_client()
         bucket = os.environ.get("S3_BUCKET_UPLOADS", "lulia-uploads")
-        s3.put_object(Bucket=bucket, Key=s3_key, Body=content)
-    except ClientError as e:
+        storage.put_bytes(bucket, s3_key, content)
+    except Exception as e:
         log.error(f"MinIO upload failed: {e}")
         return JSONResponse({"error": "File storage failed"}, status_code=500)
 

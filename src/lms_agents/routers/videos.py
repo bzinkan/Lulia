@@ -4,7 +4,6 @@ import tempfile
 from typing import Optional
 from uuid import UUID, uuid4
 
-import boto3
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 import psycopg2
@@ -16,6 +15,7 @@ from src.lms_agents.crews.video_crew import generate_video
 from src.lms_agents.tools.tts_generator import list_voices
 from src.lms_agents.tools.voice_cloning import clone_voice_from_sample, delete_cloned_voice, get_teacher_voice
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
+from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="/videos", tags=["Videos"])
 
@@ -104,15 +104,6 @@ async def available_voices(teacher_id: str = Depends(require_teacher)):
 # declared BEFORE /{video_id} so FastAPI matches the literal paths first.
 # Otherwise "/library" is interpreted as a video_id UUID and fails validation.
 # ---------------------------------------------------------------------------
-
-def _get_s3():
-    return boto3.client(
-        "s3",
-        endpoint_url=os.environ.get("S3_ENDPOINT"),
-        aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-        aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-    )
-
 
 _LIBRARY_BUCKET = "lulia-generated"
 
@@ -276,13 +267,8 @@ async def upload_presign(
 
     video_id = str(uuid4())
     s3_key = f"library/uploads/{video_id}.mp4"
-    s3 = _get_s3()
     try:
-        presigned_url = s3.generate_presigned_url(
-            "put_object",
-            Params={"Bucket": _LIBRARY_BUCKET, "Key": s3_key, "ContentType": req.content_type},
-            ExpiresIn=3600,
-        )
+        presigned = storage.presigned_put(_LIBRARY_BUCKET, s3_key, content_type=req.content_type, expires=3600)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to presign: {e}")
 
@@ -302,7 +288,10 @@ async def upload_presign(
     return {
         "video_id": video_id,
         "s3_key": s3_key,
-        "upload_url": presigned_url,
+        "upload_url": presigned["url"],
+        # Headers the browser MUST send verbatim on its PUT. For S3 this is just
+        # Content-Type; for Azure Block Blob it also includes x-ms-blob-type.
+        "upload_headers": presigned["headers"],
         "content_type": req.content_type,
         "expires_in": 3600,
     }
@@ -330,12 +319,9 @@ async def upload_complete(
         raise HTTPException(status_code=404, detail="video not found")
     assert_owner_or_403(teacher_id, row["teacher_id"])
 
-    s3 = _get_s3()
-    try:
-        s3.head_object(Bucket=_LIBRARY_BUCKET, Key=row["file_url"])
-    except Exception:
+    if not storage.exists(_LIBRARY_BUCKET, row["file_url"]):
         cur.close()
-        raise HTTPException(status_code=400, detail="S3 object not found — upload incomplete")
+        raise HTTPException(status_code=400, detail="Uploaded object not found — upload incomplete")
 
     cur.execute(
         "UPDATE videos SET status = 'processing' WHERE video_id = %s::uuid",
@@ -495,6 +481,7 @@ async def patch_video(
 
 class ShareVideoRequest(BaseModel):
     scope: str  # 'teacher' | 'class' | 'public'
+    owns_rights: bool = False
 
 
 @router.post("/{video_id}/share")
@@ -504,19 +491,58 @@ async def share_video(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Change a video's visibility scope."""
+    """Change a video's visibility scope. Owner-only. Going public (community)
+    requires the rights affirmation (esp. important for uploaded videos) and a
+    finished video; moderation is post-hoc via content_flags — consistent with
+    assignment community sharing."""
     if req.scope not in {"teacher", "class", "public"}:
         raise HTTPException(status_code=400, detail="scope must be teacher|class|public")
-    if req.scope == "public":
-        raise HTTPException(status_code=403, detail="public video sharing requires admin review")
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "UPDATE videos SET scope = %s WHERE video_id = %s::uuid AND teacher_id = %s::uuid",
-        (req.scope, str(video_id), teacher_id),
+        "SELECT teacher_id, status, title, transcript_text FROM videos WHERE video_id = %s::uuid",
+        (str(video_id),),
     )
-    if cur.rowcount == 0:
+    row = cur.fetchone()
+    if not row:
         cur.close()
         return JSONResponse({"error": "Video not found"}, status_code=404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        cur.close()
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    if req.scope == "public":
+        if not req.owns_rights:
+            cur.close()
+            return JSONResponse(
+                {"error": "You must affirm you created this or have the right to share it."},
+                status_code=400,
+            )
+        if row.get("status") not in ("ready", "complete"):
+            cur.close()
+            return JSONResponse({"error": "Only a finished video can be shared."}, status_code=400)
+        # Safety gate on the transcript before it reaches the community.
+        from src.lms_agents.tools.content_moderation import moderate_content, flag_for_review
+        verdict = moderate_content(
+            row.get("title", ""),
+            f"{row.get('title', '')}\n{row.get('transcript_text') or ''}",
+            content_type="video",
+        )
+        if verdict["action"] == "block":
+            cur.close()
+            return JSONResponse(
+                {"error": f"This video can't be shared to the community: {verdict['reason']}", "moderation": verdict},
+                status_code=400,
+            )
+        if verdict["action"] == "review":
+            flag_for_review(conn, "video", str(video_id), teacher_id, verdict["reason"])
+            conn.commit()
+            cur.close()
+            return JSONResponse(
+                {"status": "pending_review",
+                 "message": "Submitted for review — it appears in the community once approved.",
+                 "moderation": verdict},
+                status_code=202,
+            )
+    cur.execute("UPDATE videos SET scope = %s WHERE video_id = %s::uuid", (req.scope, str(video_id)))
     conn.commit()
     cur.close()
     return {"video_id": str(video_id), "scope": req.scope}

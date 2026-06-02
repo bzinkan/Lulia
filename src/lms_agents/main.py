@@ -167,7 +167,7 @@ async def readiness_check():
 from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
     grading, analytics, classroom, calendar, credits,
-    accommodations, sharing, settings, chat, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
+    accommodations, settings, chat, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities,
 )
 
@@ -185,7 +185,6 @@ app.include_router(classroom.router, prefix="/api/v1")
 app.include_router(calendar.router, prefix="/api/v1")
 app.include_router(credits.router, prefix="/api/v1")
 app.include_router(accommodations.router, prefix="/api/v1")
-app.include_router(sharing.router, prefix="/api/v1")
 app.include_router(settings.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
 app.include_router(standards.router, prefix="/api/v1")

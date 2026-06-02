@@ -24,6 +24,7 @@ def store_generation(
     standard_codes: list[str],
     output_template_id: str,
     content: dict,
+    class_id: str | None = None,
 ) -> str:
     """
     Store a generation record after successful content creation.
@@ -58,12 +59,12 @@ def store_generation(
     try:
         cur.execute(
             """INSERT INTO generation_history
-               (history_id, teacher_id, assignment_id, standard_codes,
+               (history_id, teacher_id, class_id, assignment_id, standard_codes,
                 output_template_id, content_fingerprint, content_summary,
                 question_texts, vocabulary_used)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s)""",
+               VALUES (%s, %s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s)""",
             (
-                history_id, teacher_id, assignment_id,
+                history_id, teacher_id, class_id, assignment_id,
                 Json(standard_codes), output_template_id,
                 fingerprint, summary,
                 Json(question_texts), Json(vocabulary),
@@ -86,12 +87,16 @@ def query_history(
     standard_codes: list[str],
     freshness_months: int = 6,
     output_template_id: str | None = None,
+    class_id: str | None = None,
 ) -> list[dict]:
     """
-    Query generation history for a teacher + standards within the freshness window.
+    Query generation history within the freshness window for the no-repeat
+    exclusion list.
 
-    Returns list of previous generations with summaries and question texts
-    for use as an exclusion list.
+    When ``class_id`` is provided the history is scoped to THAT class, so a
+    teacher's 6th-grade Science generations don't suppress new 5th-grade Math
+    content (per-class isolation). When omitted, it falls back to teacher-wide
+    (legacy behavior, used by the history view).
     """
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -103,6 +108,10 @@ def query_history(
         "created_at > %s",
     ]
     params = [teacher_id, cutoff]
+
+    if class_id:
+        conditions.append("class_id = %s::uuid")
+        params.append(class_id)
 
     if standard_codes:
         # Match any overlap between stored codes and query codes

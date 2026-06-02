@@ -1,18 +1,26 @@
 """Assignment routes — generate and retrieve."""
+import logging
 import os
-from uuid import UUID
+import re
+from typing import Optional
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor, Json
 from pydantic import BaseModel
 
-from src.lms_agents.crews.assignment_crew import run_assignment_crew
+from src.lms_agents.crews.assignment_crew import (
+    run_assignment_crew,
+    create_pending_assignment,
+    mark_assignment_failed,
+)
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/assignments", tags=["Assignments"])
 
 
@@ -51,17 +59,297 @@ class WorkOrder(BaseModel):
 async def generate_assignment(
     request: Request,
     work_order: WorkOrder,
+    sync: bool = False,
     teacher_id: str = Depends(require_teacher),
 ):
     """
-    Generate an assignment using the 5-agent crew chain.
+    Generate an assignment via the 6-agent crew (Curriculum → Pedagogy → Content
+    → Rubric → QA → Format).
 
-    Curriculum Agent → Content Agent → Rubric Agent → QA Agent → Format Agent
+    ASYNC by default: the crew can take 2–5 min (and with Gemini rendering can
+    exceed the platform's ~240s request timeout), so we create a 'generating'
+    row, run the crew on a background thread, and return ``{assignment_id,
+    status:'generating'}`` immediately. The client polls ``GET /assignments/{id}``
+    until ``status`` is 'complete' (or 'failed').
+
+    Pass ``?sync=true`` to block and return the full result inline — used by
+    scripts and internal callers that consume the result directly.
     """
     payload = work_order.model_dump()
     payload["teacher_id"] = teacher_id
-    result = run_assignment_crew(payload)
-    return result
+
+    # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
+    # client gets immediate feedback; for the ASYNC path the actual reserve
+    # happens inside the durable assignment-generation function (which also
+    # covers the plan fan-out), so we only CHECK here, not charge.
+    from src.lms_agents.tools.credit_manager import (
+        credits_enforced, check_credits, charge_credits, estimate_cost,
+    )
+    cost = estimate_cost(
+        payload.get("output_template_id", "worksheet"),
+        len(payload.get("accommodation_versions") or []),
+    )
+    if credits_enforced():
+        bal = check_credits(teacher_id, cost)
+        if not bal["sufficient"]:
+            return JSONResponse(
+                {"error": "Insufficient credits", "cost": cost,
+                 "balance": bal["balance"], "needed": cost},
+                status_code=402,
+            )
+
+    if sync:
+        # Synchronous path does NOT run the durable function — charge on success here.
+        result = run_assignment_crew(payload)
+        if credits_enforced() and result.get("status") != "failed" and result.get("assignment_id"):
+            charge_credits(
+                teacher_id, cost, reference_type="assignment",
+                reference_id=result.get("assignment_id"),
+                description=f"Assignment generation ({payload.get('output_template_id', 'worksheet')})",
+            )
+        return result
+
+    assignment_id = create_pending_assignment(payload)
+
+    # Hand off to the DURABLE Inngest function (assignment/generation.requested).
+    # It runs each phase as its own step (<240s) and resumes across restarts, so
+    # a deploy/crash mid-generation no longer loses the work. If the event can't
+    # be enqueued, fail the row now so the client's poll terminates cleanly.
+    try:
+        import inngest
+        from src.lms_agents.inngest.client import inngest_client
+        await inngest_client.send(
+            inngest.Event(
+                name="assignment/generation.requested",
+                data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
+            )
+        )
+    except Exception as e:
+        log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
+        mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")
+
+    return {"assignment_id": assignment_id, "status": "generating"}
+
+
+def _google_export_url(url: str) -> Optional[str]:
+    """Best-effort PDF-export URL for a Google Docs/Slides/Sheets link. Works when
+    the doc is link-viewable/published; otherwise the teacher exports to PDF and
+    uploads the file directly."""
+    if not url:
+        return None
+    m = re.search(r"/document/d/([\w-]+)", url)
+    if m:
+        return f"https://docs.google.com/document/d/{m.group(1)}/export?format=pdf"
+    m = re.search(r"/presentation/d/([\w-]+)", url)
+    if m:
+        return f"https://docs.google.com/presentation/d/{m.group(1)}/export/pdf"
+    m = re.search(r"/spreadsheets/d/([\w-]+)", url)
+    if m:
+        return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=pdf"
+    return None
+
+
+@router.post("/upload")
+async def upload_resource(
+    file: Optional[UploadFile] = File(None),
+    google_url: Optional[str] = Form(None),
+    title: Optional[str] = Form(None),
+    grade_level: Optional[str] = Form(None),
+    subject: Optional[str] = Form(None),
+    class_id: Optional[str] = Form(None),
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Upload a teacher's OWN material — a worksheet (PDF/DOCX/TXT) or a Google
+    Docs/Slides link — and store it as a completed, shareable resource in their
+    library. The teacher then POSTs /{id}/share to publish it, which runs the same
+    safety gate (on the extracted text) that AI-generated content goes through —
+    so an inappropriate uploaded worksheet or slide deck can't reach the community."""
+    from src.lms_agents.routers.upload import _extract_text_from_file
+    from src.lms_agents.tools import storage
+
+    filename = None
+    content = None
+    ctype = "application/octet-stream"
+    if file is not None:
+        filename = file.filename or "upload"
+        content = await file.read()
+        ctype = file.content_type or ctype
+    elif google_url:
+        export = _google_export_url(google_url)
+        if not export:
+            return JSONResponse(
+                {"error": "That doesn't look like a Google Docs/Slides/Sheets link. "
+                          "Paste a Google link, or export to PDF and upload the file."},
+                status_code=400,
+            )
+        try:
+            import requests
+            r = requests.get(export, timeout=30)
+            r.raise_for_status()
+            content = r.content
+            ctype = "application/pdf"
+            filename = ((title or "google-file").strip() or "google-file") + ".pdf"
+        except Exception as e:
+            log.warning(f"[Upload] Google export fetch failed: {e}")
+            return JSONResponse(
+                {"error": "Couldn't fetch that Google file. Make sure it's viewable by "
+                          "'anyone with the link', or export to PDF and upload it."},
+                status_code=400,
+            )
+    else:
+        return JSONResponse({"error": "Attach a file or paste a Google Docs/Slides link."}, status_code=400)
+
+    if not content:
+        return JSONResponse({"error": "The file was empty."}, status_code=400)
+    if len(content) > 25 * 1024 * 1024:
+        return JSONResponse({"error": "File too large (max 25 MB)."}, status_code=400)
+
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
+    key = f"uploads/{uuid4()}.{ext}"
+    try:
+        storage.put_bytes("lulia-generated", key, content, ctype)
+        file_url = storage.public_url("lulia-generated", key)
+    except Exception as e:
+        log.error(f"[Upload] storage failed: {e}")
+        return JSONResponse({"error": "Could not store the file. Try again."}, status_code=500)
+
+    extracted = ""
+    try:
+        extracted = _extract_text_from_file(content, filename) or ""
+    except Exception as e:
+        log.warning(f"[Upload] text extraction failed: {e}")
+
+    disp_title = (title or filename.rsplit(".", 1)[0]).strip() or "Uploaded resource"
+
+    if ext == "pdf":
+        preview_html = (
+            f'<div style="height:100%;margin:0">'
+            f'<iframe src="{file_url}" style="width:100%;height:78vh;border:0"></iframe>'
+            f'<p style="padding:8px;font-family:system-ui">'
+            f'<a href="{file_url}" target="_blank" rel="noopener">Open / download original</a></p></div>'
+        )
+    else:
+        safe = (extracted or "(No preview text could be extracted from this file.)") \
+            .replace("&", "&amp;").replace("<", "&lt;")
+        preview_html = (
+            f'<div style="padding:1rem;font-family:system-ui;line-height:1.5">'
+            f'<p><a href="{file_url}" target="_blank" rel="noopener">Open / download {ext.upper()}</a></p>'
+            f'<pre style="white-space:pre-wrap;font-family:inherit">{safe[:6000]}</pre></div>'
+        )
+
+    aid = str(uuid4())
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO assignments
+               (assignment_id, class_id, teacher_id, title, output_template_id,
+                output_format, standards_ids, questions, status, file_paths,
+                visibility, created_at)
+           VALUES (%s, %s::uuid, %s::uuid, %s, 'uploaded_resource', 'file',
+                   %s, %s, 'complete', %s, 'private', NOW())""",
+        (
+            aid,
+            class_id if class_id else None,
+            teacher_id,
+            disp_title,
+            Json([]),
+            Json([]),
+            Json({
+                "original_file": key,
+                "original_url": file_url,
+                "filename": filename,
+                "content_type": ctype,
+                "extracted_text": extracted[:15000],
+                "student_html": preview_html,
+            }),
+        ),
+    )
+    conn.commit()
+    cur.close()
+    return {
+        "assignment_id": aid,
+        "status": "complete",
+        "title": disp_title,
+        "extracted_chars": len(extracted),
+        "preview_url": file_url,
+        "is_upload": True,
+    }
+
+
+@router.get("/community")
+async def community_library(
+    grade_level: Optional[str] = None,
+    subject: Optional[str] = None,
+    standard_code: Optional[str] = None,
+    output_template_id: Optional[str] = None,
+    limit: int = 48,
+    offset: int = 0,
+    _teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Browse the COMMUNITY library — AI-generated assignments other teachers
+    shared public (visibility='public', status complete). Grade/subject come from
+    the originating class; returns owner attribution + use_count so good content
+    floats up. Full content is fetched via GET /{id} (public-readable)."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    wheres = ["a.visibility = 'public'", "a.status = 'complete'"]
+    params: list = []
+    if grade_level:
+        wheres.append("c.grade_level = %s"); params.append(grade_level)
+    if subject:
+        wheres.append("LOWER(c.subject) = LOWER(%s)"); params.append(subject)
+    if output_template_id:
+        wheres.append("a.output_template_id = %s"); params.append(output_template_id)
+    if standard_code:
+        wheres.append("a.standards_ids::text ILIKE %s"); params.append(f"%{standard_code}%")
+    where_sql = " AND ".join(wheres)
+    cur.execute(
+        f"""SELECT a.assignment_id, a.title, a.output_template_id, a.standards_ids,
+                   a.use_count, a.shared_at, a.created_at,
+                   c.grade_level, c.subject, t.name AS author_name
+            FROM assignments a
+            LEFT JOIN classes c ON a.class_id = c.class_id
+            LEFT JOIN teachers t ON a.teacher_id = t.teacher_id
+            WHERE {where_sql}
+            ORDER BY a.use_count DESC, a.shared_at DESC NULLS LAST
+            LIMIT %s OFFSET %s""",
+        [*params, limit, offset],
+    )
+    items = [dict(r) for r in cur.fetchall()]
+    cur.close()
+    return {"items": items, "count": len(items)}
+
+
+@router.get("/mine")
+async def my_assignments(
+    output_template_id: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 100,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """List the caller's OWN assignments (powers a 'My Library / My Uploads' view).
+    Filter by output_template_id (e.g. 'uploaded_resource') or status. Declared
+    before /{assignment_id} so the literal 'mine' path wins over the UUID route."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    wheres = ["teacher_id = %s::uuid"]
+    params: list = [teacher_id]
+    if output_template_id:
+        wheres.append("output_template_id = %s"); params.append(output_template_id)
+    if status:
+        wheres.append("status = %s"); params.append(status)
+    cur.execute(
+        f"""SELECT assignment_id, title, output_template_id, status, visibility,
+                   class_id, created_at, use_count
+            FROM assignments
+            WHERE {' AND '.join(wheres)}
+            ORDER BY created_at DESC
+            LIMIT %s""",
+        [*params, min(limit, 500)],
+    )
+    items = [dict(r) for r in cur.fetchall()]
+    cur.close()
+    return {"items": items, "count": len(items)}
 
 
 @router.get("/{assignment_id}")
@@ -70,13 +358,14 @@ async def get_assignment(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Get assignment detail with all content."""
+    """Get assignment detail with all content. Readable by the owner OR by anyone
+    when the assignment is shared public (community)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT assignment_id, class_id, teacher_id, work_order_id, title,
                   output_template_id, output_format, design_theme,
                   standards_ids, questions, answer_key, qa_report,
-                  status, file_paths, created_at
+                  status, file_paths, visibility, use_count, created_at
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),
@@ -85,8 +374,30 @@ async def get_assignment(
     cur.close()
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    assert_owner_or_403(teacher_id, row["teacher_id"])
-    return dict(row)
+    if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    d = dict(row)
+    # Community reader (viewing someone else's PUBLIC assignment): don't expose
+    # the owner's internal identifiers.
+    if str(teacher_id) != str(row["teacher_id"]):
+        for _k in ("teacher_id", "class_id", "work_order_id"):
+            d.pop(_k, None)
+    # Surface the fields the (polling) client expects at the top level, mirroring
+    # the old synchronous response shape: rendered HTML lives in file_paths, and
+    # qa_score/qa_approved/question_count are derived from the stored columns.
+    fp = d.get("file_paths") or {}
+    if isinstance(fp, dict):
+        d["student_html"] = fp.get("student_html", "")
+        d["answer_key_html"] = fp.get("answer_key_html", "")
+        if fp.get("error"):
+            d["error"] = fp["error"]
+    qr = d.get("qa_report") or {}
+    if isinstance(qr, dict):
+        d["qa_score"] = qr.get("score", 0)
+        d["qa_approved"] = qr.get("approved", False)
+    qs = d.get("questions") or []
+    d["question_count"] = len(qs) if isinstance(qs, list) else 0
+    return d
 
 
 @router.get("/{assignment_id}/preview")
@@ -96,15 +407,228 @@ async def preview_assignment(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Preview the rendered HTML for an assignment."""
+    """Preview the rendered HTML for an assignment (owner or public)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, questions, answer_key FROM assignments WHERE assignment_id = %s",
+        "SELECT teacher_id, visibility FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
     cur.close()
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    assert_owner_or_403(teacher_id, row["teacher_id"])
+    if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     return {"assignment_id": str(assignment_id), "version": version, "status": "preview available"}
+
+
+class ShareRequest(BaseModel):
+    make_public: bool = True
+    owns_rights: bool = False
+
+
+@router.post("/{assignment_id}/share")
+async def share_assignment(
+    assignment_id: UUID,
+    req: ShareRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Share an AI-generated assignment to the community (or unshare). Owner-only.
+    Going public requires the rights affirmation and a completed assignment.
+    Unsharing flips it back to private (copies others already made are unaffected)."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, status, title, questions, file_paths FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    if req.make_public:
+        if not req.owns_rights:
+            cur.close()
+            return JSONResponse(
+                {"error": "You must affirm you created this or have the right to share it."},
+                status_code=400,
+            )
+        if row["status"] != "complete":
+            cur.close()
+            return JSONResponse({"error": "Only completed assignments can be shared."}, status_code=400)
+        # Safety gate — nothing reaches the community without passing it.
+        # Covers both AI-generated worksheets (questions) and teacher-uploaded
+        # files (worksheets / Google Slides-or-Docs → extracted_text).
+        from src.lms_agents.tools.content_moderation import moderate_content, flag_for_review
+        qs = row.get("questions") or []
+        qtext = "\n".join(
+            (q.get("question_text") or q.get("prompt") or q.get("text") or "")
+            for q in qs if isinstance(q, dict)
+        )
+        fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+        extracted = (fp or {}).get("extracted_text", "") or ""
+        is_upload = bool((fp or {}).get("original_file"))
+        gate_text = "\n".join(t for t in (row.get("title", ""), qtext, extracted) if t).strip()
+        if is_upload and not extracted.strip():
+            # An upload we couldn't read any text from can't be auto-cleared — hold it.
+            flag_for_review(conn, "assignment", str(assignment_id), teacher_id,
+                            "Uploaded file produced no extractable text for safety review.")
+            conn.commit()
+            cur.close()
+            return JSONResponse(
+                {"status": "pending_review",
+                 "message": "Submitted for review — it appears in the community once approved.",
+                 "moderation": {"action": "review", "reason": "no extractable text"}},
+                status_code=202,
+            )
+        verdict = moderate_content(
+            row.get("title", ""), gate_text,
+            content_type="uploaded_resource" if is_upload else "worksheet",
+        )
+        if verdict["action"] == "block":
+            cur.close()
+            return JSONResponse(
+                {"error": f"This can't be shared to the community: {verdict['reason']}", "moderation": verdict},
+                status_code=400,
+            )
+        if verdict["action"] == "review":
+            flag_for_review(conn, "assignment", str(assignment_id), teacher_id, verdict["reason"])
+            conn.commit()
+            cur.close()
+            return JSONResponse(
+                {"status": "pending_review",
+                 "message": "Submitted for review — it appears in the community once approved.",
+                 "moderation": verdict},
+                status_code=202,
+            )
+        cur.execute(
+            "UPDATE assignments SET visibility='public', shared_at=NOW() WHERE assignment_id=%s",
+            (str(assignment_id),),
+        )
+        new_vis = "public"
+    else:
+        cur.execute(
+            "UPDATE assignments SET visibility='private', shared_at=NULL WHERE assignment_id=%s",
+            (str(assignment_id),),
+        )
+        new_vis = "private"
+    conn.commit()
+    cur.close()
+    return {"assignment_id": str(assignment_id), "visibility": new_vis}
+
+
+class UseRequest(BaseModel):
+    class_id: Optional[str] = None
+
+
+@router.post("/{assignment_id}/use")
+async def use_community_assignment(
+    assignment_id: UUID,
+    req: UseRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Copy a community (public) assignment into the caller's own library so they
+    can assign/print/customize it. Increments the source's use_count (popularity +
+    the future credit-reward signal)."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT teacher_id, visibility, title, output_template_id, output_format,
+                  design_theme, standards_ids, standards_tier, questions, answer_key,
+                  rubric, qa_report, file_paths
+           FROM assignments WHERE assignment_id = %s""",
+        (str(assignment_id),),
+    )
+    src = cur.fetchone()
+    if not src:
+        cur.close()
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    # Only a public community item (or the caller's own) may be copied.
+    if src["visibility"] != "public" and str(src["teacher_id"]) != str(teacher_id):
+        cur.close()
+        return JSONResponse({"error": "Not a community assignment."}, status_code=403)
+    new_id = str(uuid4())
+    cur.execute(
+        """INSERT INTO assignments
+           (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
+            design_theme, standards_ids, standards_tier, questions, answer_key, rubric,
+            qa_report, status, file_paths, visibility, source_assignment_id)
+           VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, 'private', %s::uuid)""",
+        (new_id, req.class_id, teacher_id, src["title"], src["output_template_id"],
+         src["output_format"], src["design_theme"], Json(src["standards_ids"]), src["standards_tier"],
+         Json(src["questions"]), Json(src["answer_key"]), Json(src["rubric"]),
+         Json(src["qa_report"]), Json(src["file_paths"]), str(assignment_id)),
+    )
+    cur.execute("UPDATE assignments SET use_count = use_count + 1 WHERE assignment_id = %s", (str(assignment_id),))
+    conn.commit()
+    cur.close()
+
+    # Reward the original creator with a credit when ANOTHER teacher adopts their
+    # shared content. Best-effort + idempotent + no self-reward (handled inside).
+    reward = None
+    try:
+        from src.lms_agents.tools.credit_manager import reward_share_use
+        reward = reward_share_use(
+            creator_id=str(src["teacher_id"]),
+            source_assignment_id=str(assignment_id),
+            using_teacher_id=str(teacher_id),
+            amount=1,
+        )
+    except Exception as e:
+        log.warning(f"[Assignments] share reward failed for {assignment_id}: {e}")
+
+    return {
+        "assignment_id": new_id,
+        "source_assignment_id": str(assignment_id),
+        "status": "complete",
+        "creator_rewarded": bool(reward and reward.get("rewarded")),
+    }
+
+
+@router.delete("/{assignment_id}")
+async def delete_assignment(
+    assignment_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Hard-delete an assignment the caller OWNS (generated or uploaded). Removes
+    the row, any moderation flag, and — for an uploaded resource — the stored file
+    (only if no copy another teacher made still references the same blob). Copies
+    others already made are independent rows and are unaffected."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, file_paths FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+
+    # Delete the stored upload file, but only if no other assignment row (a copy)
+    # still points at the same blob — otherwise we'd break their preview/download.
+    fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+    key = (fp or {}).get("original_file")
+    if key:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM assignments "
+            "WHERE assignment_id <> %s AND file_paths->>'original_file' = %s",
+            (str(assignment_id), key),
+        )
+        if (cur.fetchone() or {}).get("n", 0) == 0:
+            try:
+                from src.lms_agents.tools import storage
+                storage.delete("lulia-generated", key)
+            except Exception as e:
+                log.warning(f"[Assignments] upload blob delete failed for {key}: {e}")
+
+    cur.execute(
+        "DELETE FROM content_flags WHERE content_type='assignment' AND content_id = %s::uuid",
+        (str(assignment_id),),
+    )
+    cur.execute("DELETE FROM assignments WHERE assignment_id = %s", (str(assignment_id),))
+    conn.commit()
+    cur.close()
+    return {"deleted": True, "assignment_id": str(assignment_id)}
