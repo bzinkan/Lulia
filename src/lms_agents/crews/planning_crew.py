@@ -161,6 +161,7 @@ def run_planner(
     content_source: str | None = None,
     custom_prompt: str | None = None,
     standards_input: str | None = None,
+    period_length_minutes: int | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -332,14 +333,26 @@ def run_planner(
     if pedagogy_brief:
         brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
 
+    # Class period length: teacher-set wins, else the brief's lesson_plan_spec, else a default.
+    spec_min = ((pedagogy_brief or {}).get("lesson_plan_spec", {}) or {}).get("total_duration_min")
+    try:
+        period_len = int(period_length_minutes or spec_min or 50)
+    except (TypeError, ValueError):
+        period_len = 50
+
     system = (
         f"You are an expert lesson planner for grade {grade} {subject}. "
         f"You create engaging, standards-aligned weekly plans that vary templates across days. "
         f"Never use the same template two days in a row. "
         f"Include per-procedure standard citations for every lesson phase. "
-        f"When a Pedagogy Brief is provided, the lesson_plan_spec section is AUTHORITATIVE — "
-        f"your daily procedures must match its phase structure, durations, transition cadence, "
-        f"and manipulatives requirement. Do not exceed total_duration_min."
+        f"Teach at the EXACT rigor of grade {grade}: honor the specific cognitive demand, verbs, and "
+        f"nuances in each standard's wording — where a standard calls for evaluating effectiveness, weighing "
+        f"ambiguity/uncertainty, developing counterclaims, or analyzing how parts build a complex whole, the "
+        f"lesson must actually do that, never a grade below. "
+        f"Ground every lesson in SPECIFIC, NAMED content: a real named text/poem/primary source for ELA, or "
+        f"concrete named problem types/scenarios for math/science — never a vague 'their text' or 'a complex excerpt'. "
+        f"When a Pedagogy Brief is provided, the lesson_plan_spec section is AUTHORITATIVE — your daily procedures "
+        f"must match its phase structure, transition cadence, and manipulatives requirement."
     )
 
     user = f"""Create a {duration_type} lesson plan for:
@@ -349,6 +362,7 @@ SUBJECT: {subject}
 GRADE: {grade}
 WEEK START: {week_start.isoformat()}
 SELECTED DAYS: {json.dumps(days)}
+CLASS PERIOD LENGTH: {period_len} minutes per day (procedures must fill this exactly)
 
 CURRICULUM CALENDAR:{calendar_context}
 
@@ -443,6 +457,34 @@ IMPORTANT:
 - If a Pedagogy Brief was provided above, every constraint is mandatory:
   template choice, phase durations, transition cadence, scaffolds, vocabulary
   caps, and assessment modes must ALL be honored
+
+NON-NEGOTIABLE QUALITY REQUIREMENTS (a plan that violates any of these is rejected):
+- TIME: each day's procedure duration_minutes MUST sum to exactly {period_len} minutes. Build a brief
+  transition/settle allowance into the phase times so the period is realistic, not packed to the second.
+- NAMED CONTENT: every day must name the SPECIFIC text/work/problem set it uses (a real, grade-appropriate,
+  and where relevant culturally diverse selection). For ELA name the actual reading (title + author); for
+  math/science name the concrete problem types or scenario. Never reference an unnamed "their text" or "excerpt".
+- RIGOR (grade-level DOK): procedures must require ANALYSIS and EVALUATION, not identification or recall.
+  Replace "identify/list/find" with "analyze how/why", "evaluate the effectiveness of", "construct an argument
+  that", "weigh competing interpretations". Hit the exact cognitive demand in each standard's wording.
+- TEACHER MODELING: every lesson's Direct Instruction must include an explicit MODELED example (worked example,
+  think-aloud, or exemplar of the target skill) BEFORE students practice it — e.g., model moving from a textual
+  technique to a thematic claim, or from a word problem to an equation.
+- ARGUMENT WRITING: when an argument/opinion-writing standard (e.g., W.*.1) is in scope, students must develop a
+  CLAIM and a COUNTERCLAIM with rebuttal, support reasoning with cited evidence, and the week MUST include a
+  revision/peer-feedback step — never a single timed draft with no revision.
+- READING/PREP SCHEDULE: if a lesson assumes students have read a text or done prior work, the plan MUST state
+  explicitly when/how it happens (in-class minutes budgeted, or assigned as homework with a due day). No invisible
+  reading load.
+- CONCRETE WORK ORDERS: every work_order config MUST specify concrete scope — question_count for worksheets/
+  quizzes, an outline of 5-7 titles for slides, a term list for vocab, or the actual prompt for writing. Never
+  leave a work_order's scope unspecified.
+- SCOPE FITS TIME: each work_order's scope must be completable within that day's student work time. A 12-question
+  quiz plus an essay does NOT fit a 10-minute block.
+- FULL COVERAGE: across the week, address ALL listed standards at grade-level depth; do not silently drop a
+  standard on any day. Spiral/re-teach where it helps.
+- SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
+  argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards.
 
 Respond with ONLY the JSON object."""
 
