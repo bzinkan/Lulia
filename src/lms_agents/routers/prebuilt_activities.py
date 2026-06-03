@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.auth import require_teacher
@@ -25,6 +25,66 @@ def get_db():
         yield conn
     finally:
         conn.close()
+
+
+import re as _re
+import uuid as _uuid
+
+
+class ImportMaterialRequest(BaseModel):
+    """Register a hand-built material (e.g. a Google Slides deck) into the library so
+    the planner can PULL it (library-first; see config.feature_flags)."""
+    title: str
+    activity_type: str = "slide_deck"        # slide_deck | worksheet | quiz_test | review | test | ...
+    drive_url: Optional[str] = None          # a Google Slides/Docs share URL
+    drive_file_id: Optional[str] = None
+    subject: str
+    grade_level: Optional[str] = None
+    grade_band: Optional[str] = None
+    course: Optional[str] = None
+    unit_title: Optional[str] = None
+    lesson_title: Optional[str] = None
+    standards: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    estimated_minutes: int = 15
+    status: str = "published"
+
+
+@router.post("/import")
+async def import_material(req: ImportMaterialRequest, _teacher_id: str = Depends(require_teacher),
+                         conn=Depends(get_db)):
+    """Import a manually-built material into the prebuilt library. The Drive link is
+    stored in content so the planner can attach it to a lesson by standard/grade/subject/type."""
+    drive_id = req.drive_file_id
+    url = req.drive_url
+    if not drive_id and url:
+        m = _re.search(r"/d/([A-Za-z0-9_-]+)", url)
+        drive_id = m.group(1) if m else None
+    if not url and drive_id:
+        url = f"https://docs.google.com/presentation/d/{drive_id}/edit"
+    if not url:
+        raise HTTPException(status_code=400, detail="drive_url or drive_file_id is required")
+
+    content = {"title": req.title, "drive_file_id": drive_id, "asset_url": url}
+    if req.activity_type == "slide_deck":
+        content["slides_url"] = url
+
+    activity_id = f"lib-{_uuid.uuid4().hex[:12]}"
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """INSERT INTO prebuilt_activities
+               (activity_id, grade_level, grade_band, subject, course, unit_title, lesson_title,
+                activity_type, standards, content, tags, estimated_minutes, status, source)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'manual')""",
+            (activity_id, req.grade_level, req.grade_band, req.subject, req.course, req.unit_title,
+             req.lesson_title or req.title, req.activity_type, Json(req.standards), Json(content),
+             req.tags, req.estimated_minutes, req.status),
+        )
+        conn.commit()
+    finally:
+        cur.close()
+    return {"activity_id": activity_id, "url": url, "activity_type": req.activity_type, "status": req.status}
 
 
 class UsePrebuiltActivityRequest(BaseModel):

@@ -27,6 +27,7 @@ from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
 )
+from src.lms_agents.config.feature_flags import generation_enabled
 
 log = logging.getLogger(__name__)
 
@@ -1003,6 +1004,85 @@ def finalize_plan(plan_id: str) -> dict:
     return {"plan_id": plan_id, "status": status, **res}
 
 
+# Map a plan work_order's output_template_id to the library activity_type(s) it can pull.
+_TEMPLATE_TO_LIBRARY_TYPES = {
+    "slides": ["slide_deck"],
+    "worksheet": ["worksheet"], "morning_work": ["worksheet"], "homework_packet": ["worksheet"],
+    "quiz_test": ["quiz_test", "test", "quiz", "review"], "exit_ticket": ["exit_ticket", "quiz_test"],
+    "video": ["video"], "forms": ["forms", "quiz_test"], "interactive": ["interactive"],
+    "reading_comprehension": ["reading_comprehension", "worksheet"],
+}
+
+
+def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
+    """LIBRARY-FIRST (default). Find a hand-built material in the prebuilt_activities
+    library that matches this work_order (type + grade + subject + standards) and attach
+    it as a completed assignment — instead of AI-generating. Returns a progress entry;
+    if nothing matches, returns a 'no_material' entry (never raises)."""
+    template = work_order.get("output_template_id", "worksheet")
+    types = _TEMPLATE_TO_LIBRARY_TYPES.get(template, [template])
+    grade = work_order.get("grade_level")
+    subject = work_order.get("subject")
+    std_ids = work_order.get("standards_ids") or []
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """SELECT activity_id, content, lesson_title
+               FROM prebuilt_activities
+               WHERE status = 'published'
+                 AND activity_type = ANY(%s)
+                 AND (grade_level IS NULL OR grade_level = %s)
+                 AND (subject IS NULL OR subject = %s)
+                 AND (%s::text[] = '{}'::text[] OR standards ?| %s::text[])
+               ORDER BY version DESC, updated_at DESC
+               LIMIT 1""",
+            (types, grade, subject, std_ids, std_ids),
+        )
+        match = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+
+    if not match:
+        log.info(f"[Planner/library] no library match: {template} g{grade} {subject} {std_ids}")
+        return {"day": day, "assignment_id": None, "title": None, "template": template,
+                "status": "no_material", "source": "library"}
+
+    content = match.get("content") or {}
+    url = content.get("asset_url") or content.get("slides_url")
+    title = content.get("title") or match.get("lesson_title") or "Library material"
+    activity_id = match["activity_id"]
+
+    assignment_id = str(uuid4())
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """INSERT INTO assignments
+               (assignment_id, class_id, teacher_id, work_order_id, title,
+                output_template_id, output_format, design_theme, standards_ids, status)
+               VALUES (%s,%s::uuid,%s::uuid,%s,%s,%s,'html','modern_clean',%s,'complete')""",
+            (assignment_id, work_order.get("class_id"), work_order.get("teacher_id"),
+             work_order.get("work_order_id"), title, template, Json(std_ids)),
+        )
+        cur.execute(
+            "UPDATE assignments SET file_paths = %s WHERE assignment_id = %s",
+            (Json({"asset_url": url, "slides_url": url if template == "slides" else None,
+                   "source": "library", "prebuilt_activity_id": activity_id}), assignment_id),
+        )
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    log.info(f"[Planner/library] attached {activity_id} -> assignment {assignment_id} ({template})")
+    return {"day": day, "assignment_id": assignment_id, "title": title, "template": template,
+            "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
+            "asset_url": url}
+
+
 def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
     """
     Approve a plan and generate all work_orders.
@@ -1148,6 +1228,14 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                 "variant": variant,
                 "refinement_config": wo_config,
             }
+
+            # ── LIBRARY-FIRST (default) ──────────────────────────────────────
+            # Pull a hand-built material from the library instead of generating.
+            # The full AI-generate path below is preserved but gated; flip
+            # LULIA_MATERIAL_SOURCE=generate to turn it back on. See feature_flags.
+            if not generation_enabled():
+                assignment_ids.append(_attach_library_material(work_order, day, plan_id))
+                continue
 
             try:
                 # Phase 1: Always generate base assignment (content + questions)
