@@ -5,11 +5,18 @@ import os
 
 TIERS = {
     "free": {"price_cents": 0, "credits_per_month": 25, "max_classes": 1, "max_students": 30},
+    # "pro" is the single paid plan for the planning-only product ($4.99/mo): unlimited
+    # classes/plans/unit-planning/export. The credit tiers below stay for "full" mode.
+    "pro": {"price_cents": 499, "credits_per_month": 0, "max_classes": -1, "max_students": -1, "stripe_price_env": "STRIPE_PRICE_PRO"},
     "basic": {"price_cents": 1499, "credits_per_month": 75, "max_classes": 3, "max_students": 100, "stripe_price_env": "STRIPE_PRICE_BASIC"},
     "plus": {"price_cents": 2999, "credits_per_month": 200, "max_classes": 6, "max_students": 200, "stripe_price_env": "STRIPE_PRICE_PLUS"},
     "premium": {"price_cents": 4999, "credits_per_month": 400, "max_classes": 12, "max_students": 500, "stripe_price_env": "STRIPE_PRICE_PREMIUM"},
     "max": {"price_cents": 9999, "credits_per_month": 1500, "max_classes": -1, "max_students": -1, "stripe_price_env": "STRIPE_PRICE_MAX"},
 }
+
+# Tiers offered in the planning-only product (the billing UI shows just these in
+# planning mode). Full mode exposes all TIERS.
+PLANNING_TIERS = ["free", "pro"]
 
 CREDIT_COSTS = {
     "worksheet": 1, "task_cards": 1, "exit_ticket": 1, "quiz_test": 2, "flashcards": 1,
