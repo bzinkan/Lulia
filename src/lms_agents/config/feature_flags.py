@@ -1,5 +1,23 @@
 """Feature flags.
 
+PRODUCT MODE SWITCH
+-------------------
+Lulia ships first as a focused, cheap LESSON-PLANNING product. Everything else
+(AI content generation, the prebuilt library, the credit/wallet billing, and the
+content surfaces — slides/worksheets/videos/clips/community/etc.) stays fully in
+the codebase but DORMANT, surfaced only in "full" mode.
+
+  * "planning" (DEFAULT) — the planning-only product: only the planning surfaces
+    show, simple Free/Pro billing, no generation, no credits.
+  * "full" — the complete product: content surfaces + credit billing + generation
+    all come back. NOTHING was deleted to get to planning mode; it's gated.
+
+Flip with:  LULIA_PRODUCT_MODE=full   (or =planning).  Frontend reads
+NEXT_PUBLIC_LULIA_MODE. Turning the full product back on (when AI content quality
+clears the bar) is a config change, not a rebuild:
+    LULIA_PRODUCT_MODE=full  +  LULIA_MATERIAL_SOURCE=generate
+
+
 MATERIAL SOURCE SWITCH
 ----------------------
 When a teacher approves a lesson plan, the planner needs materials (slide decks,
@@ -22,6 +40,23 @@ turning it back on is a one-line config change, not a rebuild.
 import os
 
 _VALID = ("library", "generate")
+_MODES = ("planning", "full")
+
+
+def product_mode() -> str:
+    """The product mode: 'planning' (default, focused planning tool) or 'full'."""
+    v = (os.environ.get("LULIA_PRODUCT_MODE") or "planning").strip().lower()
+    return v if v in _MODES else "planning"
+
+
+def full_product_enabled() -> bool:
+    """True when the complete product (content surfaces + credit billing) is on."""
+    return product_mode() == "full"
+
+
+def planning_only() -> bool:
+    """True when running as the focused planning-only product (the default)."""
+    return product_mode() == "planning"
 
 
 def material_source() -> str:

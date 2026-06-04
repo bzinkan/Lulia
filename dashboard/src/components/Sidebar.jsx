@@ -5,28 +5,36 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { Menu, X, Printer, NotebookPen, Users, Upload, ChevronLeft } from 'lucide-react';
 import AccountMenu from './AccountMenu';
+import { useProductMode, isFullProduct } from '../lib/productMode';
 
+// `full: true` marks content/generation surfaces that only appear in "full" product
+// mode. In planning mode (default) they are hidden — NOT removed. Flip the backend
+// LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
   { label: 'Overview',    icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Planner',     icon: 'planner.png',    href: '/planner' },
-  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
+  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go', full: true },
   { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
-  { label: 'Interactive', icon: 'interactive.png', href: '/interactive' },
-  { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt' },
-  { label: 'Community',   iconComponent: Users,  href: '/community' },
-  { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads' },
-  { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library' },
-  { label: 'Analytics',   icon: 'chart.png',      href: '/analytics' },
+  { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
+  { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt', full: true },
+  { label: 'Community',   iconComponent: Users,  href: '/community', full: true },
+  { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads', full: true },
+  { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library', full: true },
+  { label: 'Analytics',   icon: 'chart.png',      href: '/analytics', full: true },
   { label: 'Grades',      icon: 'check.png',      href: '/grades' },
 ];
 
 export default function Sidebar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const mode = useProductMode();
 
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
+
+  // In planning mode, hide the content/generation surfaces (kept, just not linked).
+  const items = isFullProduct(mode) ? navItems : navItems.filter((it) => !it.full);
 
   return (
     <>
@@ -104,7 +112,7 @@ export default function Sidebar() {
             <ChevronLeft className="w-4 h-4" /> All environments
           </Link>
           <div className="space-y-1">
-            {navItems.map((item) => {
+            {items.map((item) => {
               const isActive = item.href === '/'
                 ? pathname === '/'
                 : pathname?.startsWith(item.href);

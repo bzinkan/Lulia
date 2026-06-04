@@ -134,6 +134,15 @@ async def health_check():
     return {"status": "healthy", "version": "0.1.0"}
 
 
+@app.get("/api/v1/config")
+async def public_config():
+    """Public runtime config the frontend reads on load — drives which surfaces +
+    billing UI show. Lets the product mode be flipped via backend env with no
+    frontend rebuild. See config.feature_flags."""
+    from src.lms_agents.config.feature_flags import material_source, product_mode
+    return {"product_mode": product_mode(), "material_source": material_source()}
+
+
 @app.get("/ready")
 async def readiness_check():
     """Readiness probe: verifies the app can serve traffic (DB reachable).
