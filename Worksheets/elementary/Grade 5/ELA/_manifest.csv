@@ -1,0 +1,49 @@
+file,title,standard_code,type
+RF.5.4.B__lesson.html,Reading with Accuracy & Expression,RF.5.4.B,lesson
+RF.5.4.B__review.html,Reading with Expression Review,RF.5.4.B,review
+RF.5.4.B__quiz.html,Fluency Quick Check,RF.5.4.B,quiz
+L.5.1.A__lesson.html,"Conjunctions, Prepositions & Interjections",L.5.1.A,lesson
+L.5.1.A__review.html,Parts of Speech Review,L.5.1.A,review
+L.5.1.A__quiz.html,Parts of Speech Quick Check,L.5.1.A,quiz
+L.5.4.B__lesson.html,Context Clues & Greek/Latin Roots,L.5.4.B,lesson
+L.5.4.B__review.html,Context & Roots Review,L.5.4.B,review
+L.5.4.B__quiz.html,Context & Roots Quick Check,L.5.4.B,quiz
+RI.5.1__lesson.html,Quoting Accurately & Inferring,RI.5.1,lesson
+RI.5.1__review.html,Quoting Accurately Review,RI.5.1,review
+RI.5.1__quiz.html,Quoting Accurately Quick Check,RI.5.1,quiz
+RI.5.2__lesson.html,Two Main Ideas & Summary,RI.5.2,lesson
+RI.5.2__review.html,Two Main Ideas Review,RI.5.2,review
+RI.5.2__quiz.html,Two Main Ideas Quick Check,RI.5.2,quiz
+RI.5.3__lesson.html,Explaining Relationships,RI.5.3,lesson
+RI.5.3__review.html,Explaining Relationships Review,RI.5.3,review
+RI.5.3__quiz.html,Explaining Relationships Quick Check,RI.5.3,quiz
+RI.5.8__lesson.html,Author&rsquo;s Reasons & Evidence,RI.5.8,lesson
+RI.5.8__review.html,Reasons & Evidence Review,RI.5.8,review
+RI.5.8__quiz.html,Reasons & Evidence Quick Check,RI.5.8,quiz
+RL.5.1__lesson.html,Quoting from a Story,RL.5.1,lesson
+RL.5.1__review.html,Quoting from a Story Review,RL.5.1,review
+RL.5.1__quiz.html,Quoting from a Story Quick Check,RL.5.1,quiz
+RL.5.2__lesson.html,Theme from Characters&rsquo; Responses,RL.5.2,lesson
+RL.5.2__review.html,Theme & Summary Review,RL.5.2,review
+RL.5.2__quiz.html,Theme & Summary Quick Check,RL.5.2,quiz
+RL.5.3__lesson.html,Comparing Characters & Events,RL.5.3,lesson
+RL.5.3__review.html,Compare & Contrast Review,RL.5.3,review
+RL.5.3__quiz.html,Compare & Contrast Quick Check,RL.5.3,quiz
+W.5.1__lesson.html,Opinion Essay,W.5.1,lesson
+W.5.1__review.html,Opinion Essay Review,W.5.1,review
+W.5.1__quiz.html,Opinion Essay Check,W.5.1,quiz
+W.5.2__lesson.html,Informative / Explanatory Essay,W.5.2,lesson
+W.5.2__review.html,Informative Essay Review,W.5.2,review
+W.5.2__quiz.html,Informative Essay Check,W.5.2,quiz
+W.5.3__lesson.html,Narrative Writing,W.5.3,lesson
+W.5.3__review.html,Narrative Writing Review,W.5.3,review
+W.5.3__quiz.html,Narrative Writing Check,W.5.3,quiz
+W.5.9__lesson.html,Writing from Evidence,W.5.9,lesson
+W.5.9__review.html,Writing from Evidence Review,W.5.9,review
+W.5.9__quiz.html,Writing from Evidence Check,W.5.9,quiz
+_unit-tests/language__test.html,Language Unit Test,L.5.1.A,test
+_unit-tests/vocabulary__test.html,Vocabulary Unit Test,L.5.4.B,test
+_unit-tests/fluency__test.html,Fluency Unit Test,RF.5.4.B,test
+_unit-tests/reading-informational__test.html,Reading: Informational Unit Test,"RI.5.1, RI.5.2, RI.5.3, RI.5.8",test
+_unit-tests/reading-literature__test.html,Reading: Literature Unit Test,"RL.5.1, RL.5.2, RL.5.3",test
+_unit-tests/writing__test.html,Writing Unit Test,"W.5.1, W.5.2, W.5.3, W.5.9",test

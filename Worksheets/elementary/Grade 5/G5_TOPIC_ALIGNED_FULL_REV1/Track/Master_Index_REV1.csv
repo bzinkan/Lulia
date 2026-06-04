@@ -1,0 +1,130 @@
+ID,Subject,Domain,DomainCode,StandardCode,Topic,AssetType,Path
+161,ELA,Foundational: Fluency,FLU,RF.5.4.B,"Read with accuracy, appropriate rate, and expression (prosody)",Standard Packet,ELA/FLU/E161_PKT.docx
+162,ELA,Foundational: Fluency,FLU,RF.5.4.C,Use context to confirm and self-correct word recognition,Standard Packet,ELA/FLU/E162_PKT.docx
+163,ELA,Foundational: Phonics & Word Recognition,PHN,RF.5.3.A,Decode multisyllabic words using morphology and syllabication,Standard Packet,ELA/PHN/E163_PKT.docx
+164,ELA,Language: Conventions,LC,L.5.1.A,"Conjunctions, prepositions, and interjections; verb tenses",Standard Packet,ELA/LC/E164_PKT.docx
+165,ELA,Language: Conventions,LC,L.5.1.D,Correct inappropriate shifts in verb tense,Standard Packet,ELA/LC/E165_PKT.docx
+166,ELA,Language: Conventions,LC,L.5.2.B,"Use commas in a series, after introductory elements, and to set off tags",Standard Packet,ELA/LC/E166_PKT.docx
+167,ELA,Language: Vocabulary,LV,L.5.5.A,Interpret figurative language including similes and metaphors,Standard Packet,ELA/LV/E167_PKT.docx
+168,ELA,Language: Vocabulary,LV,L.5.4.B,Use context clues and Greek/Latin roots to determine word meaning,Standard Packet,ELA/LV/E168_PKT.docx
+169,ELA,Language: Vocabulary,LV,L.5.5.C,"Use synonyms, antonyms, and homographs to understand words",Standard Packet,ELA/LV/E169_PKT.docx
+170,ELA,Reading: Informational,RI,RI.5.4,Academic and domain-specific vocabulary in grade 5 content texts,Standard Packet,ELA/RI/E170_PKT.docx
+171,ELA,Reading: Informational,RI,RI.5.6,Analyze multiple accounts of an event noting differences in point of view,Standard Packet,ELA/RI/E171_PKT.docx
+172,ELA,Reading: Informational,RI,RI.5.5,Compare overall structure of events/ideas across two or more texts,Standard Packet,ELA/RI/E172_PKT.docx
+173,ELA,Reading: Informational,RI,RI.5.2,Determine two or more main ideas and supporting details; summarize,Standard Packet,ELA/RI/E173_PKT.docx
+174,ELA,Reading: Informational,RI,RI.5.8,Explain how an author uses reasons and evidence to support points,Standard Packet,ELA/RI/E174_PKT.docx
+175,ELA,Reading: Informational,RI,RI.5.3,"Explain relationships between individuals, events, ideas, or concepts",Standard Packet,ELA/RI/E175_PKT.docx
+176,ELA,Reading: Informational,RI,RI.5.9,Integrate information from several texts to write/speak knowledgeably,Standard Packet,ELA/RI/E176_PKT.docx
+177,ELA,Reading: Informational,RI,RI.5.7,Locate and combine information from multiple print/digital sources,Standard Packet,ELA/RI/E177_PKT.docx
+178,ELA,Reading: Informational,RI,RI.5.1,Quote accurately from informational text when explaining and inferring,Standard Packet,ELA/RI/E178_PKT.docx
+179,ELA,Reading: Literature,RL,RL.5.3,"Compare and contrast characters, settings, or events using details",Standard Packet,ELA/RL/E179_PKT.docx
+180,ELA,Reading: Literature,RL,RL.5.9,Compare stories in the same genre on their approaches to themes/topics,Standard Packet,ELA/RL/E180_PKT.docx
+181,ELA,Reading: Literature,RL,RL.5.2,Determine theme from characters' responses or speaker reflection; summarize,Standard Packet,ELA/RL/E181_PKT.docx
+182,ELA,Reading: Literature,RL,RL.5.4,Figurative language including metaphors and similes,Standard Packet,ELA/RL/E182_PKT.docx
+183,ELA,Reading: Literature,RL,RL.5.6,How a narrator's or speaker's point of view influences events,Standard Packet,ELA/RL/E183_PKT.docx
+184,ELA,Reading: Literature,RL,RL.5.5,How chapters/scenes/stanzas fit together to form the overall structure,Standard Packet,ELA/RL/E184_PKT.docx
+185,ELA,Reading: Literature,RL,RL.5.7,How visual/multimedia elements contribute to meaning and tone,Standard Packet,ELA/RL/E185_PKT.docx
+186,ELA,Reading: Literature,RL,RL.5.1,Quote accurately from a text when explaining and inferring,Standard Packet,ELA/RL/E186_PKT.docx
+187,ELA,Speaking & Listening,SL,SL.5.1,"Engage in collaborative discussions, posing and responding to questions",Standard Packet,ELA/SL/E187_PKT.docx
+188,ELA,Speaking & Listening,SL,SL.5.4,Report on a topic using a logical sequence and multimedia,Standard Packet,ELA/SL/E188_PKT.docx
+189,ELA,Writing,WRT,W.5.7,Conduct a research project; summarize and paraphrase from sources,Standard Packet,ELA/WRT/E189_PKT.docx
+190,ELA,Writing,WRT,W.5.9,Draw evidence from texts to support analysis and reflection,Standard Packet,ELA/WRT/E190_PKT.docx
+191,ELA,Writing,WRT,W.5.5,"Plan, revise, edit, and try a new approach to strengthen writing",Standard Packet,ELA/WRT/E191_PKT.docx
+192,ELA,Writing,WRT,W.5.3,"Write a narrative with pacing, dialogue, and concrete sensory detail",Standard Packet,ELA/WRT/E192_PKT.docx
+193,ELA,Writing,WRT,W.5.2,"Write informative/explanatory text with formatting, facts, and domain vocab",Standard Packet,ELA/WRT/E193_PKT.docx
+194,ELA,Writing,WRT,W.5.1,Write opinion piece with logically ordered reasons and evidence,Standard Packet,ELA/WRT/E194_PKT.docx
+360,Mathematics,Geometry,GEO,5.G.B.4,Classify two-dimensional figures in a hierarchy,Standard Packet,Math/GEO/M360_PKT.docx
+361,Mathematics,Geometry,GEO,5.G.A.1,Graph points on the coordinate plane (first quadrant),Standard Packet,Math/GEO/M361_PKT.docx
+362,Mathematics,Geometry,GEO,5.G.A.2,Represent real-world problems by graphing in the first quadrant,Standard Packet,Math/GEO/M362_PKT.docx
+363,Mathematics,Geometry,GEO,5.G.B.3,Understand attributes belonging to categories of 2D figures,Standard Packet,Math/GEO/M363_PKT.docx
+364,Mathematics,Measurement & Data,MD,5.MD.A.1,Convert among different-sized standard measurement units,Standard Packet,Math/MD/M364_PKT.docx
+365,Mathematics,Measurement & Data,MD,5.MD.C.5,Find volume using formulas V=l×w×h and additive volume,Standard Packet,Math/MD/M365_PKT.docx
+366,Mathematics,Measurement & Data,MD,5.MD.B.2,Make line plots with fractions; solve problems using data,Standard Packet,Math/MD/M366_PKT.docx
+367,Mathematics,Measurement & Data,MD,"5.MD.C.3, 5.MD.C.4",Understand volume concepts and unit cubes,Standard Packet,Math/MD/M367_PKT.docx
+368,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.B.7,"Add, subtract, multiply & divide decimals to hundredths",Standard Packet,Math/NBT/M368_PKT.docx
+369,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.B.6,Divide with two-digit divisors,Standard Packet,Math/NBT/M369_PKT.docx
+370,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.A.2,Explain patterns of zeros and powers of 10,Standard Packet,Math/NBT/M370_PKT.docx
+371,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.B.5,Multiply multi-digit whole numbers with standard algorithm,Standard Packet,Math/NBT/M371_PKT.docx
+372,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.A.3,"Read, write & compare decimals to thousandths",Standard Packet,Math/NBT/M372_PKT.docx
+373,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.A.4,Round decimals to any place,Standard Packet,Math/NBT/M373_PKT.docx
+374,Mathematics,Number & Operations in Base Ten,NBT,5.NBT.A.1,Understand place value: 10x and 1/10 relationships,Standard Packet,Math/NBT/M374_PKT.docx
+375,Mathematics,Number & Operations—Fractions,NF,5.NF.A.1,Add & subtract fractions with unlike denominators,Standard Packet,Math/NF/M375_PKT.docx
+376,Mathematics,Number & Operations—Fractions,NF,5.NF.B.7,Divide unit fractions by whole numbers and vice versa,Standard Packet,Math/NF/M376_PKT.docx
+377,Mathematics,Number & Operations—Fractions,NF,5.NF.B.3,Interpret a fraction as division of numerator by denominator,Standard Packet,Math/NF/M377_PKT.docx
+378,Mathematics,Number & Operations—Fractions,NF,5.NF.B.5,Interpret multiplication as scaling (resizing),Standard Packet,Math/NF/M378_PKT.docx
+379,Mathematics,Number & Operations—Fractions,NF,5.NF.B.4,Multiply a fraction by a fraction or whole number,Standard Packet,Math/NF/M379_PKT.docx
+380,Mathematics,Number & Operations—Fractions,NF,5.NF.B.6,Solve real-world problems multiplying fractions & mixed numbers,Standard Packet,Math/NF/M380_PKT.docx
+381,Mathematics,Number & Operations—Fractions,NF,5.NF.A.2,Solve word problems adding/subtracting fractions; estimate,Standard Packet,Math/NF/M381_PKT.docx
+382,Mathematics,Operations & Algebraic Thinking,OA,5.OA.B.3,Generate two numerical patterns and graph ordered pairs,Standard Packet,Math/OA/M382_PKT.docx
+383,Mathematics,Operations & Algebraic Thinking,OA,5.OA.A.1,Write & evaluate numerical expressions with grouping symbols,Standard Packet,Math/OA/M383_PKT.docx
+384,Mathematics,Operations & Algebraic Thinking,OA,5.OA.A.2,Write and interpret numerical expressions from words,Standard Packet,Math/OA/M384_PKT.docx
+437,Science,Earth & Space Science — Earth's Systems Interactions,ESI,5-ESS2-1,"How the geosphere, biosphere, hydrosphere, and atmosphere interact",Standard Packet,Sci/ESI/S437_PKT.docx
+438,Science,Earth & Space Science — Human Impact & Resources,EHR,5-ESS3-1,Ways communities protect Earth's resources and environment,Standard Packet,Sci/EHR/S438_PKT.docx
+439,Science,Earth & Space Science — Patterns in the Sky,EPS,5-ESS1-2,"Daily/seasonal patterns: shadows, day length, star positions",Standard Packet,Sci/EPS/S439_PKT.docx
+440,Science,Earth & Space Science — Stars & the Sun,ESS,5-ESS1-1,Why the Sun appears brighter than other stars (relative distance),Standard Packet,Sci/ESS/S440_PKT.docx
+441,Science,Earth & Space Science — Water Distribution,EWD,5-ESS2-2,Graph amounts of salt water and fresh water on Earth,Standard Packet,Sci/EWD/S441_PKT.docx
+442,Science,Engineering Design,ETS,3-5-ETS1-3,Plan and carry out fair tests to improve a design solution,Standard Packet,Sci/ETS/S442_PKT.docx
+443,Science,Life Science — Ecosystems: Matter & Energy,LSE,5-LS2-1,"Model the movement of matter among plants, animals, decomposers, and environment",Standard Packet,Sci/LSE/S443_PKT.docx
+444,Science,Life Science — Plant Growth & Matter,LSG,5-LS1-1,Plants get materials for growth chiefly from air and water,Standard Packet,Sci/LSG/S444_PKT.docx
+445,Science,Physical Science — Energy in Ecosystems,PSECO,5-PS3-1,Energy in animal food traces back to the Sun,Standard Packet,Sci/PSECO/S445_PKT.docx
+446,Science,Physical Science — Gravity & Forces,PSGF,5-PS2-1,Gravitational force is directed down toward Earth's center,Standard Packet,Sci/PSGF/S446_PKT.docx
+447,Science,Physical Science — Matter & Its Interactions,PSMI,5-PS1-2,Conservation of matter (mass) when substances mix or change,Standard Packet,Sci/PSMI/S447_PKT.docx
+448,Science,Physical Science — Matter & Its Interactions,PSMI,5-PS1-3,Identify materials based on their measurable properties,Standard Packet,Sci/PSMI/S448_PKT.docx
+449,Science,Physical Science — Matter & Its Interactions,PSMI,5-PS1-4,Mixing substances to form a new substance (chemical change),Standard Packet,Sci/PSMI/S449_PKT.docx
+450,Science,Physical Science — Matter & Its Interactions,PSMI,5-PS1-1,Model that matter is made of particles too small to see,Standard Packet,Sci/PSMI/S450_PKT.docx
+548,Social Studies,Civics & Government,CIV,D2.Civ.4.3-5,Checks and balances and separation of powers,Standard Packet,SS/CIV/SS548_PKT.docx
+549,Social Studies,Civics & Government,CIV,D2.Civ.8.3-5,Founding documents and democratic principles,Standard Packet,SS/CIV/SS549_PKT.docx
+550,Social Studies,Civics & Government,CIV,D2.Civ.6.3-5,How citizens influence government and elections,Standard Packet,SS/CIV/SS550_PKT.docx
+551,Social Studies,Civics & Government,CIV,D2.Civ.2.3-5,Rights and responsibilities of US citizens,Standard Packet,SS/CIV/SS551_PKT.docx
+552,Social Studies,Civics & Government,CIV,D2.Civ.5.3-5,The Bill of Rights and individual freedoms,Standard Packet,SS/CIV/SS552_PKT.docx
+553,Social Studies,Civics & Government,CIV,D2.Civ.4.3-5,Three branches of the federal government,Standard Packet,SS/CIV/SS553_PKT.docx
+554,Social Studies,Civics & Government,CIV,D2.Civ.8.3-5,Writing the Constitution and the Constitutional Convention,Standard Packet,SS/CIV/SS554_PKT.docx
+555,Social Studies,Economics,ECO,D2.Eco.5.3-5,Colonial economies: cash crops and mercantilism,Standard Packet,SS/ECO/SS555_PKT.docx
+556,Social Studies,Economics,ECO,D2.Eco.12.3-5,Government's role in the economy (intro),Standard Packet,SS/ECO/SS556_PKT.docx
+557,Social Studies,Economics,ECO,D2.Eco.7.3-5,"How markets, money, and prices work",Standard Packet,SS/ECO/SS557_PKT.docx
+558,Social Studies,Economics,ECO,D2.Eco.1.3-5,Taxation and economic causes of the Revolution,Standard Packet,SS/ECO/SS558_PKT.docx
+559,Social Studies,Economics,ECO,D2.Eco.14.3-5,"Trade routes between colonies, Europe, and Africa",Standard Packet,SS/ECO/SS559_PKT.docx
+560,Social Studies,Geography,GEO,D2.Geo.4.3-5,How geography shaped the 13 colonies' economies,Standard Packet,SS/GEO/SS560_PKT.docx
+561,Social Studies,Geography,GEO,D2.Geo.2.3-5,Mapping the early Americas and colonial settlements,Standard Packet,SS/GEO/SS561_PKT.docx
+562,Social Studies,Geography,GEO,D2.Geo.7.3-5,Westward expansion and changing US borders,Standard Packet,SS/GEO/SS562_PKT.docx
+563,Social Studies,History,HIS,D2.His.3.3-5,Age of Exploration and European explorers,Standard Packet,SS/HIS/SS563_PKT.docx
+564,Social Studies,History,HIS,D2.His.14.3-5,"Causes of the American Revolution (taxes, protests)",Standard Packet,SS/HIS/SS564_PKT.docx
+565,Social Studies,History,HIS,D2.His.6.3-5,Comparing multiple perspectives on a historical event,Standard Packet,SS/HIS/SS565_PKT.docx
+566,Social Studies,History,HIS,D2.His.2.3-5,Indigenous peoples of North America before contact,Standard Packet,SS/HIS/SS566_PKT.docx
+567,Social Studies,History,HIS,D2.His.3.3-5,Key events and people of the Revolutionary War,Standard Packet,SS/HIS/SS567_PKT.docx
+568,Social Studies,History,HIS,D2.His.4.3-5,Slavery and the transatlantic trade in the colonies,Standard Packet,SS/HIS/SS568_PKT.docx
+569,Social Studies,History,HIS,D2.His.2.3-5,"The 13 colonies: regions, daily life, and economy",Standard Packet,SS/HIS/SS569_PKT.docx
+570,Social Studies,History,HIS,D2.His.14.3-5,The Columbian Exchange and its effects,Standard Packet,SS/HIS/SS570_PKT.docx
+571,Social Studies,History,HIS,D2.His.12.3-5,The Declaration of Independence,Standard Packet,SS/HIS/SS571_PKT.docx
+572,Social Studies,History,HIS,D2.His.1.3-5,Westward expansion and pioneer life,Standard Packet,SS/HIS/SS572_PKT.docx
+573,Social Studies,Inquiry & Civic Action,INQ,D4.2.3-5,Communicating conclusions and taking informed action,Standard Packet,SS/INQ/SS573_PKT.docx
+574,Social Studies,Inquiry & Civic Action,INQ,D3.2.3-5,Developing claims and counterclaims with sources,Standard Packet,SS/INQ/SS574_PKT.docx
+UNIT,ELA,Foundational: Fluency,FLU,UNIT,Foundational: Fluency,Unit Test Packet,ELA/FLU/FLU_UNIT.docx
+UNIT,ELA,Foundational: Phonics & Word Recognition,PHN,UNIT,Foundational: Phonics & Word Recognition,Unit Test Packet,ELA/PHN/PHN_UNIT.docx
+UNIT,ELA,Language: Conventions,LC,UNIT,Language: Conventions,Unit Test Packet,ELA/LC/LC_UNIT.docx
+UNIT,ELA,Language: Vocabulary,LV,UNIT,Language: Vocabulary,Unit Test Packet,ELA/LV/LV_UNIT.docx
+UNIT,ELA,Reading: Informational,RI,UNIT,Reading: Informational,Unit Test Packet,ELA/RI/RI_UNIT.docx
+UNIT,ELA,Reading: Literature,RL,UNIT,Reading: Literature,Unit Test Packet,ELA/RL/RL_UNIT.docx
+UNIT,ELA,Speaking & Listening,SL,UNIT,Speaking & Listening,Unit Test Packet,ELA/SL/SL_UNIT.docx
+UNIT,ELA,Writing,WRT,UNIT,Writing,Unit Test Packet,ELA/WRT/WRT_UNIT.docx
+UNIT,Mathematics,Geometry,GEO,UNIT,Geometry,Unit Test Packet,Math/GEO/GEO_UNIT.docx
+UNIT,Mathematics,Measurement & Data,MD,UNIT,Measurement & Data,Unit Test Packet,Math/MD/MD_UNIT.docx
+UNIT,Mathematics,Number & Operations in Base Ten,NBT,UNIT,Number & Operations in Base Ten,Unit Test Packet,Math/NBT/NBT_UNIT.docx
+UNIT,Mathematics,Number & Operations—Fractions,NF,UNIT,Number & Operations—Fractions,Unit Test Packet,Math/NF/NF_UNIT.docx
+UNIT,Mathematics,Operations & Algebraic Thinking,OA,UNIT,Operations & Algebraic Thinking,Unit Test Packet,Math/OA/OA_UNIT.docx
+UNIT,Science,Earth & Space Science — Earth's Systems Interactions,ESI,UNIT,Earth & Space Science — Earth's Systems Interactions,Unit Test Packet,Sci/ESI/ESI_UNIT.docx
+UNIT,Science,Earth & Space Science — Human Impact & Resources,EHR,UNIT,Earth & Space Science — Human Impact & Resources,Unit Test Packet,Sci/EHR/EHR_UNIT.docx
+UNIT,Science,Earth & Space Science — Patterns in the Sky,EPS,UNIT,Earth & Space Science — Patterns in the Sky,Unit Test Packet,Sci/EPS/EPS_UNIT.docx
+UNIT,Science,Earth & Space Science — Stars & the Sun,ESS,UNIT,Earth & Space Science — Stars & the Sun,Unit Test Packet,Sci/ESS/ESS_UNIT.docx
+UNIT,Science,Earth & Space Science — Water Distribution,EWD,UNIT,Earth & Space Science — Water Distribution,Unit Test Packet,Sci/EWD/EWD_UNIT.docx
+UNIT,Science,Engineering Design,ETS,UNIT,Engineering Design,Unit Test Packet,Sci/ETS/ETS_UNIT.docx
+UNIT,Science,Life Science — Ecosystems: Matter & Energy,LSE,UNIT,Life Science — Ecosystems: Matter & Energy,Unit Test Packet,Sci/LSE/LSE_UNIT.docx
+UNIT,Science,Life Science — Plant Growth & Matter,LSG,UNIT,Life Science — Plant Growth & Matter,Unit Test Packet,Sci/LSG/LSG_UNIT.docx
+UNIT,Science,Physical Science — Energy in Ecosystems,PSECO,UNIT,Physical Science — Energy in Ecosystems,Unit Test Packet,Sci/PSECO/PSECO_UNIT.docx
+UNIT,Science,Physical Science — Gravity & Forces,PSGF,UNIT,Physical Science — Gravity & Forces,Unit Test Packet,Sci/PSGF/PSGF_UNIT.docx
+UNIT,Science,Physical Science — Matter & Its Interactions,PSMI,UNIT,Physical Science — Matter & Its Interactions,Unit Test Packet,Sci/PSMI/PSMI_UNIT.docx
+UNIT,Social Studies,Civics & Government,CIV,UNIT,Civics & Government,Unit Test Packet,SS/CIV/CIV_UNIT.docx
+UNIT,Social Studies,Economics,ECO,UNIT,Economics,Unit Test Packet,SS/ECO/ECO_UNIT.docx
+UNIT,Social Studies,Geography,GEO,UNIT,Geography,Unit Test Packet,SS/GEO/GEO_UNIT.docx
+UNIT,Social Studies,History,HIS,UNIT,History,Unit Test Packet,SS/HIS/HIS_UNIT.docx
+UNIT,Social Studies,Inquiry & Civic Action,INQ,UNIT,Inquiry & Civic Action,Unit Test Packet,SS/INQ/INQ_UNIT.docx

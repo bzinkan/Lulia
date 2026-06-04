@@ -55,6 +55,7 @@ class SuggestPlanRequest(BaseModel):
 
 class ModifyPlanRequest(BaseModel):
     daily_plans: list[dict] | None = None
+    weeks: list[dict] | None = None       # multi-week (unit) edits — keeps the stored weeks[] in sync
 
 
 @router.post("/suggest")
@@ -170,15 +171,29 @@ async def modify_plan(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Update specific days/work_orders in a plan."""
+    """Update specific days/work_orders in a plan. Accepts daily_plans (single
+    week) and/or weeks[] (multi-week unit) — both are written so the UI and the
+    PDF export (which renders from weeks[]) stay consistent."""
     cur = conn.cursor()
-    if req.daily_plans:
+    # Build a nested jsonb_set so a unit edit updates both keys in one write.
+    expr = "plan_data"
+    params: list = []
+    if req.daily_plans is not None:
+        expr = f"jsonb_set({expr}, '{{daily_plans}}', %s)"
+        params.append(Json(req.daily_plans))
+    if req.weeks is not None:
+        expr = f"jsonb_set({expr}, '{{weeks}}', %s)"
+        params.append(Json(req.weeks))
+    if not params:
+        cur.close()
+        return JSONResponse({"error": "Nothing to modify"}, status_code=400)
+    if params:
+        params.extend([str(plan_id), teacher_id])
         cur.execute(
-            """UPDATE lesson_plans
-               SET plan_data = jsonb_set(plan_data, '{daily_plans}', %s),
-                   status = 'suggested'
-               WHERE plan_id = %s AND teacher_id = %s::uuid""",
-            (Json(req.daily_plans), str(plan_id), teacher_id),
+            f"""UPDATE lesson_plans
+                SET plan_data = {expr}, status = 'suggested'
+                WHERE plan_id = %s AND teacher_id = %s::uuid""",
+            params,
         )
         if cur.rowcount == 0:
             cur.close()
@@ -239,6 +254,7 @@ async def list_plans(
     """List plans for a class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cols = ("plan_id, class_id, duration_type, week_start_date, status, created_at, pdf_path, "
+            "plan_data->>'title' AS title, "
             "plan_data->>'subject' AS subject, plan_data->>'grade_level' AS grade_level")
     # Hide soft-discarded plans from the My Plans list.
     if class_id:

@@ -1,0 +1,96 @@
+ID,Subject,DomainCode,StandardCode,Topic,TopicTermsChecked,TermHits,TermTotal,TopicAlignmentPass,Path
+94,ELA,FLU,RF.3.4.B,"Read with accuracy, rate, and expression (prosody)","accuracy,rate,expression,prosody",3,4,YES,ELA/FLU/E94_PKT.docx
+95,ELA,FLU,RF.3.4.C,Use context to confirm/self-correct word recognition,"context,confirm,self-correct,word,recognition",3,5,YES,ELA/FLU/E95_PKT.docx
+96,ELA,PHN,RF.3.3.A,Common prefixes and suffixes (Latin/Greek roots),"Common,prefixes,suffixes,Latin,Greek",0,5,CHECK,ELA/PHN/E96_PKT.docx
+97,ELA,PHN,RF.3.3.C,Decode multisyllable words using syllable patterns,"Decode,multisyllable,words,syllable,patterns",2,5,YES,ELA/PHN/E97_PKT.docx
+98,ELA,PHN,RF.3.3.D,Read grade-appropriate irregularly spelled words,"grade-appropriate,irregularly,spelled,words",1,4,CHECK,ELA/PHN/E98_PKT.docx
+99,ELA,LC,L.3.2.C,Capitalize titles; use commas and quotation marks in dialogue,"Capitalize,titles,commas,quotation,marks",4,5,YES,ELA/LC/E99_PKT.docx
+100,ELA,LC,L.3.1.A,"Nouns, pronouns, verbs, adjectives, and adverbs in sentences","Nouns,pronouns,verbs,adjectives,adverbs",0,5,CHECK,ELA/LC/E100_PKT.docx
+101,ELA,LC,L.3.1.I,"Simple, compound, and complex sentences","Simple,compound,complex,sentences",4,4,YES,ELA/LC/E101_PKT.docx
+102,ELA,LV,L.3.5.A,Distinguish literal and nonliteral meanings; real-life word connections,"Distinguish,literal,nonliteral,meanings,real-life",4,5,YES,ELA/LV/E102_PKT.docx
+103,ELA,LV,L.3.4.A,Use context clues to determine word meaning,"context,clues,word,meaning",4,4,YES,ELA/LV/E103_PKT.docx
+104,ELA,RI,RI.3.4,Academic and domain-specific vocabulary in nonfiction,"Academic,domain-specific,vocabulary,nonfiction",3,4,YES,ELA/RI/E104_PKT.docx
+105,ELA,RI,RI.3.1,Ask and answer questions about informational text with evidence,informational,0,1,CHECK,ELA/RI/E105_PKT.docx
+106,ELA,RI,RI.3.9,Compare and contrast two texts on the same topic,two,1,1,YES,ELA/RI/E106_PKT.docx
+107,ELA,RI,RI.3.3,Describe relationships between events/ideas using sequence and cause-effect,"relationships,events,ideas,sequence,cause-effect",1,5,CHECK,ELA/RI/E107_PKT.docx
+108,ELA,RI,RI.3.2,Determine the main idea and key supporting details,"main,idea,key,supporting",3,4,YES,ELA/RI/E108_PKT.docx
+109,ELA,RI,RI.3.6,Distinguish your point of view from the author's,"Distinguish,point,view,author's",3,4,YES,ELA/RI/E109_PKT.docx
+110,ELA,RI,RI.3.8,"Identify logical connections in a text (comparison, sequence, cause/effect)","logical,connections,comparison,sequence,cause",4,5,YES,ELA/RI/E110_PKT.docx
+111,ELA,RI,RI.3.7,Use illustrations and words together to understand a text,"illustrations,words,together",1,3,CHECK,ELA/RI/E111_PKT.docx
+112,ELA,RI,RI.3.5,Use text features and search tools to locate information,"features,search,tools,locate,information",1,5,CHECK,ELA/RI/E112_PKT.docx
+113,ELA,RL,RL.3.1,Ask and answer questions to show understanding of a story (text evidence),"show,understanding",0,2,CHECK,ELA/RL/E113_PKT.docx
+114,ELA,RL,RL.3.9,Compare and contrast themes/settings/plots of stories by the same author,"themes,settings,plots,author",2,4,YES,ELA/RL/E114_PKT.docx
+115,ELA,RL,RL.3.3,Describe characters and how their actions affect the plot,"characters,actions,affect,plot",3,4,YES,ELA/RL/E115_PKT.docx
+116,ELA,RL,RL.3.4,Determine the meaning of words and phrases (literal vs. nonliteral),"meaning,words,phrases,literal,nonliteral",3,5,YES,ELA/RL/E116_PKT.docx
+117,ELA,RL,RL.3.6,Distinguish your point of view from the narrator's or characters',"Distinguish,point,view,narrator's,characters",4,5,YES,ELA/RL/E117_PKT.docx
+118,ELA,RL,RL.3.7,How illustrations contribute to a story's mood and meaning,"illustrations,contribute,story's,mood,meaning",1,5,CHECK,ELA/RL/E118_PKT.docx
+119,ELA,RL,RL.3.2,Identify the central message/lesson/moral of fables and folktales,"central,message,lesson,moral,fables",3,5,YES,ELA/RL/E119_PKT.docx
+120,ELA,RL,RL.3.5,"Parts of a story: chapters, scenes, stanzas","Parts,chapters,scenes,stanzas",1,4,CHECK,ELA/RL/E120_PKT.docx
+121,ELA,SL,SL.3.1,Participate in collaborative discussions with clear rules,"Participate,collaborative,discussions,clear,rules",1,5,CHECK,ELA/SL/E121_PKT.docx
+122,ELA,SL,SL.3.4,Report on a topic with facts and relevant details,"Report,facts,relevant",3,3,YES,ELA/SL/E122_PKT.docx
+123,ELA,WRT,W.3.5,"Plan, revise, and edit writing with guidance","Plan,revise,edit,writing,guidance",4,5,YES,ELA/WRT/E123_PKT.docx
+124,ELA,WRT,W.3.7,Short research project gathering information from sources,"Short,research,project,gathering,information",3,5,YES,ELA/WRT/E124_PKT.docx
+125,ELA,WRT,W.3.3,"Write a narrative with sequence, dialogue, and descriptive detail","narrative,sequence,dialogue,descriptive,detail",5,5,YES,ELA/WRT/E125_PKT.docx
+126,ELA,WRT,W.3.2,Write an informative/explanatory text with facts and definitions,"informative,explanatory,facts,definitions",3,4,YES,ELA/WRT/E126_PKT.docx
+127,ELA,WRT,W.3.1,Write an opinion piece with reasons and linking words,"opinion,piece,reasons,linking,words",4,5,YES,ELA/WRT/E127_PKT.docx
+308,Math,GEO,3.G.A.1,Classify shapes by shared attributes (quadrilaterals),"Classify,shapes,shared,attributes,quadrilaterals",3,5,YES,Math/GEO/M308_PKT.docx
+309,Math,GEO,3.G.A.2,Partition shapes into equal areas and express as unit fractions,"Partition,shapes,equal,areas,express",2,5,YES,Math/GEO/M309_PKT.docx
+310,Math,MD,3.MD.B.3,Draw scaled picture graphs and bar graphs,"Draw,scaled,picture,graphs,bar",5,5,YES,Math/MD/M310_PKT.docx
+311,Math,MD,3.MD.B.4,Generate measurement data and make a line plot (halves/fourths),"measurement,data,line,plot,halves",4,5,YES,Math/MD/M311_PKT.docx
+312,Math,MD,3.MD.A.2,Measure and estimate liquid volumes and masses,"liquid,volumes,masses",1,3,CHECK,Math/MD/M312_PKT.docx
+313,Math,MD,3.MD.C.7,Relate area to multiplication and addition,"Relate,area,multiplication,addition",2,4,YES,Math/MD/M313_PKT.docx
+314,Math,MD,3.MD.D.8,Solve perimeter problems for polygons,"perimeter,problems,polygons",2,3,YES,Math/MD/M314_PKT.docx
+315,Math,MD,3.MD.A.1,Tell and write time to the nearest minute; elapsed time,"Tell,time,nearest,minute,elapsed",4,5,YES,Math/MD/M315_PKT.docx
+316,Math,MD,"3.MD.C.5, 3.MD.C.6",Understand area and measure by counting unit squares,"area,counting,unit,squares",4,4,YES,Math/MD/M316_PKT.docx
+317,Math,NBT,3.NBT.A.2,Add & subtract within 1000 fluently,"Add,subtract,fluently",2,3,YES,Math/NBT/M317_PKT.docx
+318,Math,NBT,3.NBT.A.3,Multiply one-digit numbers by multiples of 10,"Multiply,one-digit,numbers,multiples",4,4,YES,Math/NBT/M318_PKT.docx
+319,Math,NBT,3.NBT.A.1,Round whole numbers to nearest 10 and 100,"Round,whole,numbers,nearest",2,4,YES,Math/NBT/M319_PKT.docx
+320,Math,NF,3.NF.A.3,Recognize and generate equivalent fractions,"equivalent,fractions",2,2,YES,Math/NF/M320_PKT.docx
+321,Math,NF,3.NF.A.2,Represent fractions on a number line,"fractions,number,line",3,3,YES,Math/NF/M321_PKT.docx
+322,Math,NF,3.NF.A.1,Understand a fraction 1/b as a unit part of a whole,"fraction,unit,part,whole",4,4,YES,Math/NF/M322_PKT.docx
+323,Math,OA,3.OA.B.5,"Apply commutative, associative & distributive properties","commutative,associative,distributive,properties",4,4,YES,Math/OA/M323_PKT.docx
+324,Math,OA,3.OA.A.4,Find the unknown in a multiplication/division equation,"Find,unknown,multiplication,division,equation",3,5,YES,Math/OA/M324_PKT.docx
+325,Math,OA,3.OA.C.7,Fluently multiply & divide within 100,"Fluently,multiply,divide",0,3,CHECK,Math/OA/M325_PKT.docx
+326,Math,OA,3.OA.D.9,Identify arithmetic patterns in tables & addition/multiplication,"arithmetic,patterns,tables,addition,multiplication",2,5,YES,Math/OA/M326_PKT.docx
+327,Math,OA,3.OA.A.1,Interpret products of whole numbers as equal groups,"Interpret,products,whole,numbers,equal",3,5,YES,Math/OA/M327_PKT.docx
+328,Math,OA,3.OA.A.2,Interpret whole-number quotients as sharing/grouping,"Interpret,whole-number,quotients,sharing,grouping",2,5,YES,Math/OA/M328_PKT.docx
+329,Math,OA,3.OA.A.3,Solve multiplication & division word problems within 100,"multiplication,division,word,problems",4,4,YES,Math/OA/M329_PKT.docx
+330,Math,OA,3.OA.D.8,Solve two-step word problems with all four operations,"two-step,word,problems,all,four",2,5,YES,Math/OA/M330_PKT.docx
+331,Math,OA,3.OA.B.6,Understand division as an unknown-factor problem,"division,unknown-factor,problem",2,3,YES,Math/OA/M331_PKT.docx
+407,Sci,ESC,3-ESS2-2,Describe climates in different regions of the world,"climates,regions,world",0,3,CHECK,Sci/ESC/S407_PKT.docx
+408,Sci,ESC,3-ESS2-1,Represent typical weather conditions across seasons with data,"typical,weather,conditions,seasons,data",3,5,YES,Sci/ESC/S408_PKT.docx
+409,Sci,ESH,3-ESS3-1,Design solutions to reduce impacts of weather hazards,"Design,solutions,reduce,impacts,weather",4,5,YES,Sci/ESH/S409_PKT.docx
+410,Sci,ETS,3-5-ETS1-1,Define a design problem with criteria and constraints,"Define,design,problem,criteria,constraints",5,5,YES,Sci/ETS/S410_PKT.docx
+411,Sci,LSA,3-LS4-2,How traits provide advantages in surviving and reproducing,"traits,provide,advantages,surviving,reproducing",2,5,YES,Sci/LSA/S411_PKT.docx
+412,Sci,LSA,3-LS4-3,How well organisms survive when their environment changes,"well,organisms,survive,environment,changes",3,5,YES,Sci/LSA/S412_PKT.docx
+413,Sci,LSE,3-LS4-4,Effects of habitat change on the organisms that live there,"Effects,habitat,change,organisms,live",4,5,YES,Sci/LSE/S413_PKT.docx
+414,Sci,LSF,3-LS4-1,Use fossil evidence to describe organisms and ancient environments,"fossil,organisms,ancient,environments",4,4,YES,Sci/LSF/S414_PKT.docx
+415,Sci,LSL,3-LS1-1,"Develop a model of life cycles: birth, growth, reproduction, death","Develop,model,life,cycles,birth",4,5,YES,Sci/LSL/S415_PKT.docx
+416,Sci,LST,3-LS3-2,Environmental influence on the traits of an organism,"Environmental,influence,traits,organism",3,4,YES,Sci/LST/S416_PKT.docx
+417,Sci,LST,3-LS3-1,Traits inherited from parents and influenced by environment,"Traits,inherited,parents,influenced,environment",5,5,YES,Sci/LST/S417_PKT.docx
+418,Sci,PS,3-PS2-4,Design a problem solution using magnetic interactions,"Design,problem,solution,magnetic,interactions",3,5,YES,Sci/PS/S418_PKT.docx
+419,Sci,PS,3-PS2-1,Investigate balanced and unbalanced forces on an object's motion,"Investigate,balanced,unbalanced,forces,object's",3,5,YES,Sci/PS/S419_PKT.docx
+420,Sci,PS,3-PS2-3,Magnetic and electric forces between objects not in contact,"Magnetic,electric,forces,objects,not",5,5,YES,Sci/PS/S420_PKT.docx
+421,Sci,PS,3-PS2-2,Predict future motion from observing a repeating pattern of motion,"Predict,future,motion,observing,repeating",3,5,YES,Sci/PS/S421_PKT.docx
+502,SS,CIV,D2.Civ.7.3-5,How groups make decisions and resolve conflicts,"groups,decisions,resolve,conflicts",2,4,YES,SS/CIV/SS502_PKT.docx
+503,SS,CIV,D2.Civ.14.3-5,"Identifying community symbols (flag, seal, landmarks)","Identifying,symbols,flag,seal,landmarks",3,5,YES,SS/CIV/SS503_PKT.docx
+504,SS,CIV,D2.Civ.2.3-5,Rights and responsibilities of citizens in a community,"Rights,responsibilities,citizens",3,3,YES,SS/CIV/SS504_PKT.docx
+505,SS,CIV,D2.Civ.1.3-5,"Roles of local government leaders (mayor, council)","Roles,local,government,leaders,mayor",4,5,YES,SS/CIV/SS505_PKT.docx
+506,SS,CIV,D2.Civ.3.3-5,Why communities create rules and laws,"rules,laws",2,2,YES,SS/CIV/SS506_PKT.docx
+507,SS,ECO,D2.Eco.1.3-5,Goods and services in my community,"Goods,services",2,2,YES,SS/ECO/SS507_PKT.docx
+508,SS,ECO,D2.Eco.6.3-5,Jobs and careers in the community,"Jobs,careers",1,2,CHECK,SS/ECO/SS508_PKT.docx
+509,SS,ECO,D2.Eco.1.3-5,"Needs, wants, and making choices (scarcity)","Needs,wants,making,choices,scarcity",4,5,YES,SS/ECO/SS509_PKT.docx
+510,SS,ECO,D2.Eco.2.3-5,Producers and consumers,"Producers,consumers",2,2,YES,SS/ECO/SS510_PKT.docx
+511,SS,ECO,D2.Eco.3.3-5,"Spending, saving, and using money wisely","Spending,saving,money,wisely",3,4,YES,SS/ECO/SS511_PKT.docx
+512,SS,GEO,D2.Geo.4.3-5,How geography shapes where people settle and work,"geography,shapes,people,settle,work",4,5,YES,SS/GEO/SS512_PKT.docx
+513,SS,GEO,D2.Geo.3.3-5,Physical vs. human features of a community,"Physical,human,features",3,3,YES,SS/GEO/SS513_PKT.docx
+514,SS,GEO,D2.Geo.2.3-5,Reading map grids and absolute/relative location,"Reading,map,grids,absolute,relative",4,5,YES,SS/GEO/SS514_PKT.docx
+515,SS,GEO,D2.Geo.5.3-5,"Urban, suburban, and rural communities compared","Urban,suburban,rural,compared",3,4,YES,SS/GEO/SS515_PKT.docx
+516,SS,GEO,D2.Geo.1.3-5,"Using maps: cardinal directions, key, and compass rose","maps,cardinal,directions,key,compass",5,5,YES,SS/GEO/SS516_PKT.docx
+517,SS,HIS,D2.His.3.3-5,Community founders and local historical figures,"founders,local,historical,figures",2,4,YES,SS/HIS/SS517_PKT.docx
+518,SS,HIS,D2.His.1.3-5,Creating and reading a timeline of community events,"Creating,reading,timeline,events",2,4,YES,SS/HIS/SS518_PKT.docx
+519,SS,HIS,D2.His.4.3-5,Cultural traditions and celebrations in communities,"Cultural,traditions,celebrations",1,3,CHECK,SS/HIS/SS519_PKT.docx
+520,SS,HIS,D2.His.2.3-5,How my community changed over time (then and now),"changed,time,then,now",3,4,YES,SS/HIS/SS520_PKT.docx
+521,SS,HIS,D2.His.10.3-5,Primary vs. secondary sources about the past,"Primary,secondary,sources,past",4,4,YES,SS/HIS/SS521_PKT.docx
+522,SS,INQ,D1.1.3-5,Asking compelling and supporting questions,"Asking,compelling,supporting",2,3,YES,SS/INQ/SS522_PKT.docx
+523,SS,INQ,D4.7.3-5,Taking informed action in my community,"Taking,informed,action",2,3,YES,SS/INQ/SS523_PKT.docx
