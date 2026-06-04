@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
   ChevronLeft, ChevronRight, Clock, CheckCircle, Loader2,
-  RotateCcw, Sparkles, Upload, X, Pencil, Trash2, Plus,
+  RotateCcw, Sparkles, Upload, X, Pencil, Trash2, Plus, Download,
 } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -14,6 +14,7 @@ import RefineDayModal from '@/components/RefineDayModal';
 const DURATIONS = [
   { id: 'day', label: '1 Day' },
   { id: 'week', label: 'Full Week' },
+  { id: 'unit', label: 'Unit (3 weeks)' },
   { id: 'custom', label: 'Custom Days' },
 ];
 
@@ -58,6 +59,11 @@ export default function PlannerPage() {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
   const [duration, setDuration] = useState('week');
   const [selectedDays, setSelectedDays] = useState(['mon', 'tue', 'wed', 'thu', 'fri']);
+  const [periodLength, setPeriodLength] = useState(50);  // class length in minutes
+  const [exporting, setExporting] = useState(false);
+  useEffect(() => {
+    if (activeClass?.period_length_minutes) setPeriodLength(activeClass.period_length_minutes);
+  }, [activeClass?.period_length_minutes]);
 
   // Pre-planning configuration
   const [selectedMaterials, setSelectedMaterials] = useState(['worksheet']);
@@ -121,6 +127,7 @@ export default function PlannerPage() {
           duration_type: duration === 'custom' ? 'week' : duration,
           selected_days: duration === 'day' ? [selectedDays[0] || 'mon'] : selectedDays,
           week_start_date: formatDate(weekStart),
+          period_length_minutes: periodLength,
           // Teacher preferences
           material_types: selectedMaterials,
           content_source: contentSource,
@@ -200,6 +207,20 @@ export default function PlannerPage() {
     setPlan(null);
     setApproved(null);
     handleSuggest();
+  }
+
+  async function handleExportPdf() {
+    if (!plan?.plan_id) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/v1/plans/${plan.plan_id}/export-pdf`, { method: 'POST' });
+      if (res?.pdf_url) window.open(res.pdf_url, '_blank');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function handleSaveEdit(dayIndex, updatedDay) {
@@ -300,6 +321,16 @@ export default function PlannerPage() {
             ))}
           </div>
         )}
+
+        <div className="flex items-center gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+          <Clock className="w-4 h-4" style={{ color: 'var(--text-light)' }} />
+          <span className="text-[13px] font-semibold" style={{ color: 'var(--text-mid)' }}>Class length</span>
+          <input type="number" min="20" max="180" step="5" value={periodLength}
+            onChange={e => setPeriodLength(parseInt(e.target.value) || 50)}
+            className="w-20 px-2 py-1 rounded-lg text-[13px] text-center"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }} />
+          <span className="text-[13px]" style={{ color: 'var(--text-light)' }}>min per day</span>
+        </div>
       </div>
 
       {/* ── PRE-PLANNING CONFIGURATION ── */}
@@ -626,6 +657,11 @@ export default function PlannerPage() {
                   : allConfirmed
                     ? <><CheckCircle className="w-4 h-4" /> Accept &amp; Generate</>
                     : <>Confirm all {pendingCount > 0 ? `(${pendingCount} remaining)` : ''}</>}
+              </button>
+              <button onClick={handleExportPdf} disabled={exporting}
+                className="px-4 py-3 rounded-xl font-semibold text-[14px] flex items-center gap-2 disabled:opacity-50"
+                style={{ color: 'var(--text-mid)', background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+                {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export PDF
               </button>
               <button onClick={handleStartOver}
                 className="px-4 py-3 rounded-xl font-semibold text-[14px] flex items-center gap-2"

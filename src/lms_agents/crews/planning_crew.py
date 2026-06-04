@@ -489,12 +489,33 @@ NON-NEGOTIABLE QUALITY REQUIREMENTS (a plan that violates any of these is reject
 
 Respond with ONLY the JSON object."""
 
-    response = _call_claude(client, SONNET, system, user, max_tokens=8192)
+    # UNIT (multi-week): ask for a top-level "weeks" array instead of one daily_plans.
+    is_unit = duration_type == "unit"
+    num_weeks = max(2, DURATION_DAY_COUNTS.get("unit", 15) // max(1, len(days))) if is_unit else 1
+    if is_unit:
+        user += (
+            f"\n\nUNIT MODE — this plan spans {num_weeks} WEEKS. Instead of a single \"daily_plans\", "
+            f'return a top-level "weeks" array of {num_weeks} objects, each '
+            f'{{"week_number": N, "daily_plans": [ ...the same day objects... ]}} covering '
+            f"{json.dumps(days)} for that week. Week 1 starts {week_start.isoformat()}; each later week "
+            f"starts 7 days after the previous — date every day correctly. SPIRAL the standards across the "
+            f"unit: introduce in week 1, develop in the middle, apply + assess by the final week (the unit's "
+            f"last day is the summative capstone). Keep each procedure description to one concise sentence."
+        )
+
+    response = _call_claude(client, SONNET, system, user, max_tokens=(16000 if is_unit else 8192))
     plan_data = _extract_json(response)
 
     if not plan_data:
         log.warning("[Planner] Failed to parse plan JSON")
         plan_data = {"rationale": "Plan generation incomplete", "daily_plans": []}
+
+    # Unit: normalize the weeks array + keep daily_plans = week 1 for backward compat
+    # (approve_plan + the existing UI read plan_data.daily_plans).
+    if is_unit and isinstance(plan_data.get("weeks"), list) and plan_data["weeks"]:
+        for i, wk in enumerate(plan_data["weeks"], 1):
+            wk.setdefault("week_number", i)
+        plan_data["daily_plans"] = plan_data["weeks"][0].get("daily_plans", [])
 
     # Persist grade, subject, and the pedagogy brief on the plan so downstream
     # assignment generation can use them (fixes hardcoded grade=4 bug).
