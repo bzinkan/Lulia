@@ -64,8 +64,9 @@ async def create_class(
     trow = cur.fetchone()
     tier = (trow or {}).get("tier") or "free"
     from src.lms_agents.config.pricing import TIERS
+    from src.lms_agents.config.feature_flags import billing_enabled
     max_classes = (TIERS.get(tier) or TIERS["free"]).get("max_classes", 1)
-    if isinstance(max_classes, int) and max_classes >= 0:
+    if billing_enabled() and isinstance(max_classes, int) and max_classes >= 0:
         cur.execute(
             "SELECT COUNT(*) AS n FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL",
             (teacher_id,),

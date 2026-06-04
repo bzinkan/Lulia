@@ -139,8 +139,9 @@ async def public_config():
     """Public runtime config the frontend reads on load — drives which surfaces +
     billing UI show. Lets the product mode be flipped via backend env with no
     frontend rebuild. See config.feature_flags."""
-    from src.lms_agents.config.feature_flags import material_source, product_mode
-    return {"product_mode": product_mode(), "material_source": material_source()}
+    from src.lms_agents.config.feature_flags import billing_enabled, material_source, product_mode
+    return {"product_mode": product_mode(), "material_source": material_source(),
+            "billing_enabled": billing_enabled()}
 
 
 @app.get("/ready")

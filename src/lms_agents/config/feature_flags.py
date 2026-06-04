@@ -59,6 +59,14 @@ def planning_only() -> bool:
     return product_mode() == "planning"
 
 
+def billing_enabled() -> bool:
+    """Whether paid plans are active. DEFAULT OFF — the planning product is FREE for
+    now (no Pro upsell, no class/tier limits enforced). Flip LULIA_BILLING_ENABLED=1
+    to turn on the $4.99 Pro tier + tier limits. The billing infra stays fully built
+    either way (nothing removed)."""
+    return (os.environ.get("LULIA_BILLING_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def material_source() -> str:
     """Where the planner gets a lesson's materials: 'library' (default) or 'generate'."""
     v = (os.environ.get("LULIA_MATERIAL_SOURCE") or "library").strip().lower()
