@@ -66,7 +66,7 @@ export default function PrintAndGoPage() {
         if (activeClass?.grade_level) params.set('grade', activeClass.grade_level);
         if (activeClass?.state_code) params.set('state_code', activeClass.state_code);
         const data = await apiFetch(`/api/v1/standards/match?${params.toString()}`);
-        // The matcher returns the same code once per framework; keep the first of each.
+        // The matcher dedupes by code server-side; this guard only keeps the chips unique if that regresses.
         const seenCodes = new Set();
         setMatched((data.matches || []).filter(m => m?.code && !seenCodes.has(m.code) && seenCodes.add(m.code)));
         setMatchMethod(data.method);
