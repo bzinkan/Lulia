@@ -19,6 +19,15 @@ Services will be available at:
 - Teacher ID: 00000000-0000-0000-0000-000000000001
 - Admin: admin@lulia.com / admin
 
+## Auth in Local Dev
+
+- The dashboard signs in through `POST /api/v1/auth/login` and sends `Authorization: Bearer <jwt>` on every request (`dashboard/src/lib/api.js`).
+- The legacy `?teacher_id=<uuid>` fallback (query/form/json, then the seed teacher) only works when `DEV_AUTH_BYPASS=1`. Since 2026-11 the code treats an **unset** variable as OFF, so a cloud deploy that forgets it fails closed. `docker-compose.yml` sets `DEV_AUTH_BYPASS=${DEV_AUTH_BYPASS:-1}` on the `api` service so local scripts keep working; set `DEV_AUTH_BYPASS=0` in your shell to exercise the strict path.
+- `JWT_SECRET` unset: tokens are signed with a key derived from `DB_PASSWORD` and the API logs `auth_config_warning` at boot. With `ENVIRONMENT=production` or `staging` the API refuses to start without it, or with the bypass on (`validate_auth_config()` in `tools/auth.py`).
+- 500 responses include the exception message only when `ENVIRONMENT` (or `ENV`) is `dev`, `development`, `local`, or `test`. Unset means production: no detail.
+- Routes that call Claude Haiku require a signed-in teacher: `POST /upload/validate` (also rate-limited 30/min), `GET /standards/match` (120/min), `POST /standards/suggest` (30/min).
+- `/api/v1/student/*` answers 501: the student sign-in flow is planned, not built.
+
 ## Seed Demo Data
 
 ```bash

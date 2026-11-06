@@ -16,7 +16,9 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_CHAT_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 TOOLS = [
     {

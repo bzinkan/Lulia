@@ -13,7 +13,7 @@ const LINKS = [
   { label: 'All environments', href: '/environments', icon: Grid3x3 },
   { label: 'Manage classes', href: '/classes', icon: GraduationCap },
   { label: 'Accommodations', href: '/accommodations', icon: Accessibility },
-  { label: 'Billing & credits', href: '/billing', icon: CreditCard },
+  { label: 'Billing', href: '/billing', icon: CreditCard },
   { label: 'Settings', href: '/settings', icon: Settings },
 ];
 

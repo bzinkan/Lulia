@@ -32,7 +32,9 @@ from src.lms_agents.tools.rag_search import search_kb
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_ASSIGNMENT_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 HAIKU = "claude-haiku-4-5-20251001"
 
 QA_MAX_RETRIES = 2
@@ -429,6 +431,8 @@ def run_content_agent(
         from src.lms_agents.tools.teacher_style_analyzer import format_style_for_prompt
         style_section = "\n\n" + format_style_for_prompt(teacher_style) + "\n"
 
+    teacher_revision_section = _teacher_revision_section(work_order)
+
     # Build an activity-type directive that overrides the generic template
     # guidance when the downstream output is a specialized interactive type.
     activity_directive = ""
@@ -495,6 +499,7 @@ ALIGNED STANDARDS:
 {kb_context}
 {brief_section}
 {style_section}
+{teacher_revision_section}
 {revision_section}
 {history_exclusion}
 
@@ -1659,6 +1664,63 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
     return result
 
 
+def _teacher_revision_section(work_order: dict) -> str:
+    """Prompt block for teacher-requested artifact revisions."""
+    action = work_order.get("revision_action")
+    instructions = work_order.get("revision_instructions")
+    if not action and not instructions:
+        return ""
+
+    labels = {
+        "regenerate": "Regenerate",
+        "make_easier": "Make easier",
+        "make_shorter": "Make shorter",
+        "add_visuals": "Add visuals",
+        "add_word_bank": "Add word bank",
+        "add_ell_support": "Add ELL support",
+    }
+    source = work_order.get("source_assignment_content") or {}
+    source_block = ""
+    if source:
+        source_block = (
+            "\nSOURCE ARTIFACT TO REVISE:\n"
+            + json.dumps(
+                {
+                    "title": source.get("title"),
+                    "questions": source.get("questions") or [],
+                    "answer_key": source.get("answer_key") or {},
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+
+    notes = (work_order.get("revision_notes") or "").strip()
+    notes_block = f"\nTEACHER NOTES:\n{notes}\n" if notes else ""
+    return (
+        "\n\nTEACHER REQUESTED REVISION — this is authoritative:\n"
+        f"ACTION: {labels.get(action, action or 'Revision')}\n"
+        f"REQUIREMENTS:\n{instructions or 'Create a fresh improved version for the same standards.'}\n"
+        f"{notes_block}"
+        f"{source_block}"
+        "Return a complete replacement artifact with fresh wording. Preserve the same "
+        "standards, topic, grade fit, answer-key consistency, and template family.\n"
+    )
+
+
+def _require_teacher_id(work_order: dict) -> str:
+    """Every assignment row must belong to the teacher who asked for it.
+
+    This used to default to the seed teacher, which silently mis-attributed any
+    work order that forgot teacher_id. Every caller (routers, planner, scripts)
+    sets it, so a missing value is a bug worth failing loudly on.
+    """
+    teacher_id = work_order.get("teacher_id")
+    if not teacher_id:
+        raise ValueError("work_order.teacher_id is required")
+    return str(teacher_id)
+
+
 def create_pending_assignment(work_order: dict) -> str:
     """Insert a placeholder 'generating' row up front so the client can poll
     GET /assignments/{id} while the crew runs in a background thread."""
@@ -1669,19 +1731,21 @@ def create_pending_assignment(work_order: dict) -> str:
         cur.execute(
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
-                output_template_id, output_format, design_theme,
-                standards_ids, status)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, 'generating')""",
+                plan_id, output_template_id, output_format, design_theme,
+                standards_ids, status, source_assignment_id)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid)""",
             (
                 assignment_id,
                 work_order.get("class_id"),
-                work_order.get("teacher_id", "00000000-0000-0000-0000-000000000001"),
+                _require_teacher_id(work_order),
                 work_order.get("work_order_id"),
                 "Generating…",
+                work_order.get("plan_id"),
                 work_order.get("output_template_id", "worksheet"),
                 work_order.get("output_format", "html"),
                 work_order.get("design_theme", "modern_clean"),
                 Json(work_order.get("standards_ids", [])),
+                work_order.get("source_assignment_id"),
             ),
         )
         conn.commit()
@@ -1740,7 +1804,8 @@ def _store_assignment(
                 """UPDATE assignments
                    SET title=%s, output_template_id=%s, standards_ids=%s,
                        questions=%s, answer_key=%s, qa_report=%s,
-                       file_paths=%s, status='complete'
+                       file_paths=%s, status='complete',
+                       plan_id=COALESCE(plan_id, %s::uuid)
                    WHERE assignment_id=%s""",
                 (
                     content_output.get("title", "Untitled"),
@@ -1750,6 +1815,7 @@ def _store_assignment(
                     Json(rubric_output),
                     Json(qa_output),
                     file_paths,
+                    work_order.get("plan_id"),
                     assignment_id,
                 ),
             )
@@ -1757,19 +1823,20 @@ def _store_assignment(
             cur.execute(
                 """INSERT INTO assignments
                    (assignment_id, class_id, teacher_id, work_order_id, title,
-                    output_template_id, output_format, design_theme,
+                    plan_id, output_template_id, output_format, design_theme,
                     standards_ids, questions, answer_key, qa_report,
                     status, file_paths)
                    VALUES (%s, %s::uuid, %s::uuid, %s, %s,
-                           %s, %s, %s,
+                           %s::uuid, %s, %s, %s,
                            %s, %s, %s, %s,
                            'complete', %s)""",
                 (
                     assignment_id,
                     work_order.get("class_id"),
-                    work_order.get("teacher_id", "00000000-0000-0000-0000-000000000001"),
+                    _require_teacher_id(work_order),
                     work_order.get("work_order_id"),
                     content_output.get("title", "Untitled"),
+                    work_order.get("plan_id"),
                     work_order.get("output_template_id", "worksheet"),
                     work_order.get("output_format", "html"),
                     work_order.get("design_theme", "modern_clean"),

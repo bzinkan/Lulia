@@ -15,6 +15,13 @@ services:
       - S3_PUBLIC_ENDPOINT=http://localhost:9000
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
+      # Local dev only: keep the legacy `?teacher_id=` fallback working.
+      # tools/auth.py now fails CLOSED when DEV_AUTH_BYPASS is unset, so the
+      # cloud deploy (which never sets it) rejects anonymous requests while
+      # compose keeps dev scripts working. Override with DEV_AUTH_BYPASS=0 in
+      # your shell (or the root .env, which compose reads for interpolation);
+      # note `environment:` wins over .env.development for this key.
+      - DEV_AUTH_BYPASS=${DEV_AUTH_BYPASS:-1}
     depends_on:
       db:
         condition: service_healthy

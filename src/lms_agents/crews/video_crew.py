@@ -24,7 +24,9 @@ from src.lms_agents.tools.video_slide_renderer import render_slide
 from src.lms_agents.tools.video_assembler import assemble_video, generate_thumbnail
 
 log = logging.getLogger(__name__)
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_VIDEO_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 
 def run_video_script_agent(

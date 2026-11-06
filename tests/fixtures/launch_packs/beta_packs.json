@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-07-01",
+  "description": "Sanitized launch-pack fixtures for beta regression coverage. These are compact pack summaries, not student PII or full rendered HTML.",
+  "packs": [
+    {
+      "segment": "k2_math",
+      "grade_band": "K-2",
+      "subject": "Math",
+      "standard": "CCSS.Math.Content.1.OA.A.1",
+      "pack_title": "Addition Stories With Ten-Frames",
+      "artifacts": ["weekly_overview", "daily_lesson_plan", "worksheet", "answer_key", "exit_ticket", "basic_accommodations"],
+      "quality": {"status": "passed", "overall_score": 90},
+      "checks": ["visual_supports", "answer_key_consistency", "grade_fit", "render_valid"]
+    },
+    {
+      "segment": "g35_ela",
+      "grade_band": "3-5",
+      "subject": "ELA",
+      "standard": "CCSS.ELA-LITERACY.RI.4.2",
+      "pack_title": "Finding Main Idea And Key Details",
+      "artifacts": ["weekly_overview", "daily_lesson_plan", "worksheet", "answer_key", "exit_ticket", "basic_accommodations"],
+      "quality": {"status": "passed", "overall_score": 88},
+      "checks": ["text_evidence", "answer_key_consistency", "readability", "teacher_style_match"]
+    },
+    {
+      "segment": "g68_science",
+      "grade_band": "6-8",
+      "subject": "Science",
+      "standard": "MS-LS1-2",
+      "pack_title": "Plant And Animal Cell Structures",
+      "artifacts": ["weekly_overview", "daily_lesson_plan", "worksheet", "answer_key", "exit_ticket", "basic_accommodations"],
+      "quality": {"status": "passed", "overall_score": 91},
+      "checks": ["labeled_diagram", "standards_alignment", "vocabulary_support", "render_valid"]
+    },
+    {
+      "segment": "social_studies",
+      "grade_band": "3-5",
+      "subject": "Social Studies",
+      "standard": "D2.His.2.3-5",
+      "pack_title": "Primary Sources And Community History",
+      "artifacts": ["weekly_overview", "daily_lesson_plan", "worksheet", "answer_key", "exit_ticket", "basic_accommodations"],
+      "quality": {"status": "passed", "overall_score": 89},
+      "checks": ["source_analysis", "grade_fit", "freshness", "answer_key_consistency"]
+    }
+  ]
+}

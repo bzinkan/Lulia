@@ -11,7 +11,7 @@ export default function ClassEmptyState({ onCreate }) {
     }}>
       <Image src="/icons/graduation.png" alt="" width={56} height={56} style={{ margin: '0 auto 12px' }} />
       <h2 className="font-serif" style={{ fontSize: 20, color: 'var(--text-dark)', marginBottom: 6 }}>
-        Welcome to Lulia Class Plan
+        Welcome to Lulia Lesson Lab
       </h2>
       <p style={{ fontSize: 14, color: 'var(--text-mid)', maxWidth: 460, margin: '0 auto 20px', lineHeight: 1.5 }}>
         Create your first environment to get started. Each grade/subject keeps its own standards,

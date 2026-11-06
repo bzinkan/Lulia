@@ -1042,7 +1042,8 @@ def refine_activity(
     try:
         client = anthropic.Anthropic(api_key=api_key)
         resp = client.messages.create(
-            model="claude-sonnet-4-20250514",
+            model=os.environ.get("ANTHROPIC_INTERACTIVE_MODEL")
+            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"),
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )

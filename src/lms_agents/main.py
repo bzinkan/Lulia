@@ -1,7 +1,4 @@
-"""
-Lulia — AI-Powered Learning Management System
-FastAPI Application Entry Point
-"""
+"""Lulia Lesson Lab FastAPI application entry point."""
 import logging
 import os
 
@@ -14,6 +11,7 @@ from src.lms_agents.tools.observability import (
     register_exception_handlers,
 )
 from src.lms_agents.tools.rate_limit import limiter, RateLimitExceeded
+from src.lms_agents.tools.auth import validate_auth_config
 from slowapi import _rate_limit_exceeded_handler
 
 # Configure structured logging BEFORE creating the FastAPI app so imports that
@@ -22,12 +20,24 @@ configure_logging()
 log = logging.getLogger(__name__)
 
 app = FastAPI(
-    title="Lulia API",
-    description="AI-Powered LMS — 16 agents, 20+ templates, interactive activities, live games",
+    title="Lulia Lesson Lab API",
+    description="Personal curriculum engine for individual teachers",
     version="0.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+
+@app.on_event("startup")
+async def check_auth_config():
+    """Fail closed on auth misconfiguration before anything else runs.
+
+    In production/staging (ENVIRONMENT or ENV) the process refuses to boot when
+    JWT_SECRET is unset or DEV_AUTH_BYPASS is on. Elsewhere each condition is
+    logged as a warning. Registered first so a misconfigured prod replica never
+    gets as far as running migrations.
+    """
+    validate_auth_config()
 
 
 @app.on_event("startup")
@@ -148,8 +158,8 @@ async def public_config():
 async def readiness_check():
     """Readiness probe: verifies the app can serve traffic (DB reachable).
 
-    Used by ECS target-group health checks in prod so a task with a broken DB
-    connection is pulled out of rotation even if the process is alive.
+    Used by cloud health probes so an app instance with a broken DB connection
+    is pulled out of rotation even if the process is alive.
     """
     try:
         from src.lms_agents.tools.db import get_connection
@@ -178,7 +188,7 @@ from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
     grading, analytics, classroom, calendar, credits,
     accommodations, settings, chat, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
-    canva, clips, dashboard, prebuilt_activities,
+    canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -216,6 +226,10 @@ app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
 app.include_router(classes.router, prefix="/api/v1")
 app.include_router(class_intelligence.router, prefix="/api/v1")
+app.include_router(teacher_dna.router, prefix="/api/v1")
+app.include_router(next_week.router, prefix="/api/v1")
+app.include_router(quality.router, prefix="/api/v1")
+app.include_router(evidence_loop.router, prefix="/api/v1")
 app.include_router(google_generate.router, prefix="/api/v1")
 app.include_router(canva.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")

@@ -16,6 +16,7 @@ import os
 
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
+from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
 
@@ -139,10 +140,13 @@ async def query_standards(
 @router.get("/standards/match")
 # Debounced on the client but called as the teacher types — still cheap in
 # the hot path (stage 1) but stage 2 calls Haiku. 120/min absorbs normal
-# typing bursts and keeps a loop from running away.
+# typing bursts and keeps a loop from running away. Stage 2 is a paid call,
+# so the route also requires a signed-in teacher — resolved before the DB
+# dependency so an anonymous caller is rejected without touching the pool.
 @limiter.limit("120/minute")
 async def match_standards(
     request: Request,
+    teacher_id: str = Depends(require_teacher),
     topic: str = Query(..., min_length=2, description="Free-text topic to match"),
     subject: Optional[str] = Query(None),
     grade: Optional[str] = Query(None),
@@ -314,9 +318,15 @@ class SuggestStandardsRequest(BaseModel):
 
 @router.post("/standards/suggest")
 # Always hits Haiku — no local fallback — so cap more aggressively than
-# /match. 30/min is a comfortable headroom for interactive use.
+# /match. 30/min is a comfortable headroom for interactive use. Requires a
+# signed-in teacher for the same reason: every call costs money.
 @limiter.limit("30/minute")
-async def suggest_standards(request: Request, req: SuggestStandardsRequest, conn=Depends(get_db)):
+async def suggest_standards(
+    request: Request,
+    req: SuggestStandardsRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
     """
     AI-powered standards suggestion. Accepts either:
     - A text description of what the teacher is teaching

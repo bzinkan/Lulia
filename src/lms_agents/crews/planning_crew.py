@@ -27,11 +27,13 @@ from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
 )
-from src.lms_agents.config.feature_flags import generation_enabled
+from src.lms_agents.config.feature_flags import generation_enabled, material_source
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 SUBJECT_TEMPLATES = {
     "Mathematics": ["worksheet", "task_cards", "bingo", "word_search", "board_game", "exit_ticket", "flashcards", "morning_work", "quiz_test"],
@@ -755,7 +757,7 @@ def _update_plan_progress(plan_id: str, assignments: list[dict], total_work_orde
                    %s::jsonb
                )
                WHERE plan_id = %s""",
-            (json.dumps(progress), plan_id),
+            (json.dumps(progress, default=str), plan_id),
         )
         conn.commit()
     except Exception as e:
@@ -764,6 +766,38 @@ def _update_plan_progress(plan_id: str, assignments: list[dict], total_work_orde
     finally:
         cur.close()
         conn.close()
+
+
+def _run_quality_safely(assignment_id: str | None, teacher_id: str | None) -> dict | None:
+    """Run the launch quality gate without letting scoring break generation."""
+    if not assignment_id or not teacher_id:
+        return None
+    try:
+        from src.lms_agents.tools.content_quality_gate import (
+            latest_quality_for_assignment,
+            run_quality_for_assignment,
+        )
+        existing = latest_quality_for_assignment(str(assignment_id), str(teacher_id))
+        return existing or run_quality_for_assignment(str(assignment_id), str(teacher_id))
+    except Exception as e:
+        log.warning(f"[QualityGate] skipped for assignment {assignment_id}: {e}")
+        return None
+
+
+def _quality_progress_summary(score: dict | None) -> dict | None:
+    """Keep plan progress JSON compact and JSON-serializable."""
+    if not score:
+        return None
+    checked_at = score.get("updated_at") or score.get("created_at")
+    if hasattr(checked_at, "isoformat"):
+        checked_at = checked_at.isoformat()
+    return {
+        "score_id": str(score.get("score_id")) if score.get("score_id") else None,
+        "overall_score": score.get("overall_score"),
+        "status": score.get("status"),
+        "issues": score.get("issues_json") or score.get("issues") or [],
+        "checked_at": checked_at,
+    }
 
 
 # ── Durable fan-out helpers ──
@@ -822,6 +856,7 @@ def _build_plan_work_orders(
             ]
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
+                "plan_id": plan_id,
                 "class_id": class_id,
                 "teacher_id": teacher_id,
                 "output_template_id": effective_template,
@@ -900,20 +935,55 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
 
     materials, slim = [], []
     for b in built:
+        attached = None
+        if material_source() == "library":
+            attached = _attach_library_material(b["work_order"], b["day"], plan_id)
+
+        if attached and attached.get("assignment_id"):
+            aid = attached["assignment_id"]
+            # _attach_library_material already scored the material; reuse it.
+            quality = attached.get("quality")
+            material = {
+                "assignment_id": aid,
+                "day": b["day"],
+                "template": b["template"],
+                "work_order": b["work_order"],
+                "dispatch": False,
+                "source": "library",
+                "quality": quality,
+            }
+            materials.append(material)
+            slim.append({
+                "assignment_id": aid,
+                "day": b["day"],
+                "template": b["template"],
+                "source": "library",
+            })
+            continue
+
         aid = create_pending_assignment(b["work_order"])
         materials.append({
             "assignment_id": aid, "day": b["day"],
             "template": b["template"], "work_order": b["work_order"],
+            "dispatch": True, "source": "generate_fallback" if material_source() == "library" else "generate",
         })
-        slim.append({"assignment_id": aid, "day": b["day"], "template": b["template"]})
+        slim.append({
+            "assignment_id": aid,
+            "day": b["day"],
+            "template": b["template"],
+            "source": "generate_fallback" if material_source() == "library" else "generate",
+        })
 
     total = len(materials)
     progress = {
         "completed": 0,
         "total": total,
         "assignments": [
-            {"day": s["day"], "assignment_id": s["assignment_id"], "title": "Generating…",
-             "template": s["template"], "status": "generating"}
+            {"day": s["day"], "assignment_id": s["assignment_id"],
+             "title": "Library material attached" if s.get("source") == "library" else "Generating…",
+             "template": s["template"],
+             "status": "complete" if s.get("source") == "library" else "generating",
+             "source": s.get("source")}
             for s in slim
         ],
         "materials": slim,
@@ -927,7 +997,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
                SET status = 'generating', approved_at = NOW(),
                    plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
                WHERE plan_id = %s""",
-            (json.dumps(progress), plan_id),
+            (json.dumps(progress, default=str), plan_id),
         )
         conn.commit()
     finally:
@@ -944,10 +1014,13 @@ def count_plan_terminal(plan_id: str) -> dict:
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        cur.execute("SELECT plan_data, teacher_id FROM lesson_plans WHERE plan_id = %s", (plan_id,))
         row = cur.fetchone()
         if not row:
             return {"done": 0, "total": 0, "complete": 0, "failed": 0}
+        # Every material in a plan belongs to the plan's teacher; carrying it
+        # from this row avoids one assignments lookup per material per poll.
+        plan_teacher_id = str(row["teacher_id"]) if row.get("teacher_id") else None
         progress = (row["plan_data"] or {}).get("generation_progress") or {}
         materials = progress.get("materials") or []
         ids = [m["assignment_id"] for m in materials]
@@ -966,6 +1039,7 @@ def count_plan_terminal(plan_id: str) -> dict:
 
     complete = failed = done = 0
     assignments = []
+    updated_materials = []
     for m in materials:
         aid = m["assignment_id"]
         r = live.get(str(aid))
@@ -973,18 +1047,28 @@ def count_plan_terminal(plan_id: str) -> dict:
         title = m.get("title", "Generating…")
         if r and r.get("title") and r["title"] != "Generating…":
             title = r["title"]
+        quality = None
         if status == "complete":
+            # Scores are computed once per assignment; reuse the summary stored
+            # on a previous poll instead of re-querying content_quality_scores.
+            quality = m.get("quality") or _quality_progress_summary(
+                _run_quality_safely(aid, plan_teacher_id)
+            )
             complete += 1; done += 1
         elif status == "failed":
             failed += 1; done += 1
-        assignments.append({
+        entry = {
+            **m,
             "day": m.get("day", ""), "assignment_id": aid,
             "title": title, "template": m.get("template"), "status": status,
-        })
+            "source": m.get("source"), "quality": quality,
+        }
+        assignments.append(entry)
+        updated_materials.append(entry)
 
     new_progress = {
         "completed": done, "total": total,
-        "assignments": assignments, "materials": materials,
+        "assignments": assignments, "materials": updated_materials,
         "build_sig": progress.get("build_sig"),
     }
     conn = get_connection(); cur = conn.cursor()
@@ -993,12 +1077,66 @@ def count_plan_terminal(plan_id: str) -> dict:
             """UPDATE lesson_plans
                SET plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
                WHERE plan_id = %s""",
-            (json.dumps(new_progress), plan_id),
+            (json.dumps(new_progress, default=str), plan_id),
         )
         conn.commit()
     finally:
         cur.close(); conn.close()
     return {"done": done, "total": total, "complete": complete, "failed": failed}
+
+
+def replace_plan_progress_assignment(
+    plan_id: str,
+    old_assignment_id: str,
+    new_assignment_id: str,
+    action: str,
+) -> bool:
+    """Point an in-progress/completed plan material at a revised assignment."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s::uuid", (plan_id,))
+        row = cur.fetchone()
+        if not row:
+            return False
+        plan_data = row["plan_data"] or {}
+        progress = plan_data.get("generation_progress") or {}
+        changed = False
+
+        for key in ("materials", "assignments"):
+            entries = progress.get(key) or []
+            for entry in entries:
+                if str(entry.get("assignment_id")) == str(old_assignment_id):
+                    entry["assignment_id"] = str(new_assignment_id)
+                    entry["source_assignment_id"] = str(old_assignment_id)
+                    entry["revision_action"] = action
+                    entry["source"] = "revision"
+                    entry["status"] = "generating"
+                    entry["title"] = "Revising..."
+                    entry["quality"] = None
+                    changed = True
+
+        if not changed:
+            conn.rollback()
+            return False
+
+        progress["completed"] = max(0, int(progress.get("completed") or 0) - 1)
+        plan_data["generation_progress"] = progress
+        cur.execute(
+            """UPDATE lesson_plans
+               SET status = 'generating',
+                   plan_data = %s::jsonb
+               WHERE plan_id = %s::uuid""",
+            (json.dumps(plan_data, default=str), plan_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
 
 
 def finalize_plan(plan_id: str) -> dict:
@@ -1083,10 +1221,10 @@ def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
         cur.execute(
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
-                output_template_id, output_format, design_theme, standards_ids, status)
-               VALUES (%s,%s::uuid,%s::uuid,%s,%s,%s,'html','modern_clean',%s,'complete')""",
+                plan_id, output_template_id, output_format, design_theme, standards_ids, status)
+               VALUES (%s,%s::uuid,%s::uuid,%s,%s,%s::uuid,%s,'html','modern_clean',%s,'complete')""",
             (assignment_id, work_order.get("class_id"), work_order.get("teacher_id"),
-             work_order.get("work_order_id"), title, template, Json(std_ids)),
+             work_order.get("work_order_id"), title, plan_id, template, Json(std_ids)),
         )
         cur.execute(
             "UPDATE assignments SET file_paths = %s WHERE assignment_id = %s",
@@ -1099,9 +1237,10 @@ def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
         conn.close()
 
     log.info(f"[Planner/library] attached {activity_id} -> assignment {assignment_id} ({template})")
+    quality = _quality_progress_summary(_run_quality_safely(assignment_id, work_order.get("teacher_id")))
     return {"day": day, "assignment_id": assignment_id, "title": title, "template": template,
             "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
-            "asset_url": url}
+            "asset_url": url, "quality": quality}
 
 
 def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
@@ -1234,6 +1373,7 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             )
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
+                "plan_id": plan_id,
                 "class_id": class_id,
                 "teacher_id": teacher_id,
                 "output_template_id": effective_template,
@@ -1255,8 +1395,12 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             # The full AI-generate path below is preserved but gated; flip
             # LULIA_MATERIAL_SOURCE=generate to turn it back on. See feature_flags.
             if not generation_enabled():
-                assignment_ids.append(_attach_library_material(work_order, day, plan_id))
-                continue
+                library_entry = _attach_library_material(work_order, day, plan_id)
+                if library_entry.get("assignment_id"):
+                    assignment_ids.append(library_entry)
+                    _update_plan_progress(plan_id, assignment_ids, total_work_orders)
+                    continue
+                log.info("[Planner/library] no match; falling back to AI generation")
 
             try:
                 # Phase 1: Always generate base assignment (content + questions)
@@ -1362,6 +1506,10 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                             })
                     if accommodation_versions:
                         a_entry["accommodation_versions"] = accommodation_versions
+
+                q = _run_quality_safely(assignment_id, teacher_id)
+                if q:
+                    a_entry["quality"] = q
 
                 # Google Classroom sync (if requested and connected)
                 if sync_to_classroom and classroom_course_id and assignment_id:

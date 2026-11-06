@@ -20,8 +20,11 @@ import re
 import tempfile
 
 import anthropic
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
+
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.rate_limit import limiter
 
 log = logging.getLogger(__name__)
 
@@ -179,9 +182,15 @@ def _extract_json_from_response(text: str) -> dict | None:
 
 
 @router.post("/validate")
+# Layer 2 sends the file to Haiku, so this is a paid call: it needs a signed-in
+# teacher (or the dev bypass) and a per-client cap so an anonymous script can't
+# burn credits by looping uploads. 30/min is far above real teacher usage.
+@limiter.limit("30/minute")
 async def validate_upload(
+    request: Request,
     file: UploadFile = File(...),
     upload_type: str = Form(...),
+    teacher_id: str = Depends(require_teacher),
 ):
     """
     Two-layer validation before upload.

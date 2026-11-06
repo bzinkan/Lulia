@@ -51,7 +51,8 @@ def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dic
 
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-20250514",
+            model=os.environ.get("ANTHROPIC_OCR_MODEL")
+            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"),
             max_tokens=2048,
             messages=[{
                 "role": "user",

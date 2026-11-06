@@ -306,7 +306,9 @@ async def list_components():
 # Content Generation + Export endpoints (Design Studio v2)
 # ---------------------------------------------------------------------------
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_DESIGN_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 
 class GenerateContentRequest(BaseModel):

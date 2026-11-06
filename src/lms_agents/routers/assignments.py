@@ -50,6 +50,57 @@ class WorkOrder(BaseModel):
     accommodation_versions: list[str] = []
 
 
+REVISION_ACTIONS = {
+    "regenerate": "Create a fresh version for the same standards and topic. Do not reuse the same question wording or examples.",
+    "make_easier": "Make the artifact easier while preserving the same standards. Use simpler language, more scaffolding, easier numbers or examples, and more worked support.",
+    "make_shorter": "Make the artifact shorter while preserving the key standard coverage. Keep only the highest-value questions and keep the answer key complete.",
+    "add_visuals": "Add structured visual objects where they help students reason. Prefer diagrams, fraction bars, number lines, arrays, tables, or labeled diagrams as appropriate.",
+    "add_word_bank": "Add a clear student-facing word bank or vocabulary support. Use the provided terms in the questions where helpful.",
+    "add_ell_support": "Add ELL beginner support: simpler directions, vocabulary glossary, sentence frames, visual support, and fewer idioms.",
+}
+
+
+def build_revision_work_order(source: dict, action: str, notes: str | None = None) -> dict:
+    """Build a replacement work order from an existing assignment row."""
+    if action not in REVISION_ACTIONS:
+        raise ValueError("Invalid revision action")
+
+    questions = source.get("questions") or []
+    question_count = len(questions) if isinstance(questions, list) and questions else 10
+    if action == "make_shorter":
+        question_count = max(3, round(question_count * 0.6))
+
+    difficulty = {"easy": 3, "medium": 4, "hard": 3}
+    if action in {"make_easier", "add_ell_support"}:
+        difficulty = {"easy": 6, "medium": 3, "hard": 1}
+
+    return {
+        "work_order_id": f"REV-{str(source['assignment_id'])[:8]}-{action}-{str(uuid4())[:8]}",
+        "class_id": str(source["class_id"]) if source.get("class_id") else None,
+        "teacher_id": str(source["teacher_id"]),
+        "plan_id": str(source["plan_id"]) if source.get("plan_id") else None,
+        "source_assignment_id": str(source["assignment_id"]),
+        "output_template_id": source.get("output_template_id") or "worksheet",
+        "output_format": source.get("output_format") or "html",
+        "design_theme": source.get("design_theme") or "modern_clean",
+        "standards_ids": source.get("standards_ids") or [],
+        "subject": source.get("class_subject") or source.get("subject") or "Mathematics",
+        "grade_level": source.get("class_grade") or source.get("grade_level") or "4",
+        "question_count": question_count,
+        "difficulty_distribution": difficulty,
+        "has_kb_coverage": True,
+        "topic": source.get("title") or "",
+        "revision_action": action,
+        "revision_notes": notes or "",
+        "revision_instructions": REVISION_ACTIONS[action],
+        "source_assignment_content": {
+            "title": source.get("title"),
+            "questions": questions[:20] if isinstance(questions, list) else [],
+            "answer_key": source.get("answer_key") or {},
+        },
+    }
+
+
 @router.post("/generate")
 # Each full generate call fans out 5 agent turns across Claude/Gemini/Bedrock,
 # so a single abusive client could rack up serious LLM cost. Cap per-IP. A
@@ -365,7 +416,8 @@ async def get_assignment(
         """SELECT assignment_id, class_id, teacher_id, work_order_id, title,
                   output_template_id, output_format, design_theme,
                   standards_ids, questions, answer_key, qa_report,
-                  status, file_paths, visibility, use_count, created_at
+                  status, file_paths, visibility, use_count, approval_status,
+                  approved_at, created_at, plan_id, source_assignment_id
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),
@@ -398,6 +450,82 @@ async def get_assignment(
     qs = d.get("questions") or []
     d["question_count"] = len(qs) if isinstance(qs, list) else 0
     return d
+
+
+class RevisionRequest(BaseModel):
+    action: str
+    notes: Optional[str] = None
+    replace_in_plan: bool = True
+
+
+@router.post("/{assignment_id}/revise")
+async def revise_assignment(
+    assignment_id: UUID,
+    req: RevisionRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Create a revised replacement artifact using the durable generation flow."""
+    action = req.action.strip().lower()
+    if action not in REVISION_ACTIONS:
+        return JSONResponse({"error": "Invalid revision action"}, status_code=400)
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id,
+                  a.work_order_id, a.title, a.output_template_id, a.output_format,
+                  a.design_theme, a.standards_ids, a.questions, a.answer_key,
+                  a.status, a.file_paths, a.source_assignment_id,
+                  c.subject AS class_subject, c.grade_level AS class_grade
+           FROM assignments a
+           LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s::uuid""",
+        (str(assignment_id),),
+    )
+    source = cur.fetchone()
+    cur.close()
+    if not source:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, source["teacher_id"])
+    if source["status"] != "complete":
+        return JSONResponse({"error": "Only completed assignments can be revised."}, status_code=400)
+
+    work_order = build_revision_work_order(dict(source), action, req.notes)
+    new_assignment_id = create_pending_assignment(work_order)
+    plan_replaced = False
+
+    if req.replace_in_plan and source.get("plan_id"):
+        from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
+        plan_replaced = replace_plan_progress_assignment(
+            str(source["plan_id"]),
+            str(source["assignment_id"]),
+            new_assignment_id,
+            action,
+        )
+
+    try:
+        import inngest
+        from src.lms_agents.inngest.client import inngest_client
+        await inngest_client.send(
+            inngest.Event(
+                name="assignment/generation.requested",
+                data={"assignment_id": new_assignment_id, "work_order": work_order, "skip_format": False},
+                id=f"revision-{assignment_id}-{action}-{new_assignment_id}",
+            )
+        )
+    except Exception as e:
+        mark_assignment_failed(new_assignment_id, f"could not enqueue revision: {e}")
+        log.error(f"[Assignments] Failed to enqueue revision for {new_assignment_id}: {e}")
+        return JSONResponse({"error": "Could not enqueue revision"}, status_code=500)
+
+    return {
+        "assignment_id": new_assignment_id,
+        "source_assignment_id": str(assignment_id),
+        "plan_id": str(source["plan_id"]) if source.get("plan_id") else None,
+        "status": "generating",
+        "action": action,
+        "plan_replaced": plan_replaced,
+    }
 
 
 @router.get("/{assignment_id}/preview")

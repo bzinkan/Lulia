@@ -21,6 +21,12 @@ data/state_standards
 # Host-only reference material (bind-mounted, never in the image).
 refs
 
+# Locally-authored content library + generated samples — served from DB/blob
+# at runtime, never read from the image filesystem. Keeps the context lean.
+Worksheets
+samples
+sample_pdfs
+
 # Local dev envs + virtualenvs
 .env
 .env.*

@@ -1,4 +1,25 @@
-# Pre-AWS Deployment Checklist
+# Legacy AWS Deployment Checklist
+
+Azure is the current Lulia deployment target. The live dev environment runs on
+Azure Container Apps, PostgreSQL Flexible Server + pgvector, Azure Blob Storage,
+Key Vault, Container Registry, and App Insights.
+
+This file is retained only for legacy AWS readiness notes and for service paths
+that still call AWS APIs directly: Bedrock Titan embeddings, Polly TTS,
+Transcribe, and any remaining boto3-compatible fallback work. Do not treat this
+as the launch deployment checklist unless the deployment target explicitly
+changes back to AWS.
+
+Before touching any Azure resources, use the isolated Azure CLI config:
+
+```powershell
+$env:AZURE_CONFIG_DIR = "C:\Users\zinka\.azure-lulia"; az containerapp list -g rg-lulia-dev -o table
+```
+
+For current launch verification, run the local Docker Compose checks plus Azure
+Container Apps revision checks, not the AWS/ECS items below.
+
+## Legacy AWS checklist
 
 Before deploying Lulia to AWS (ECS/Fargate, RDS, S3, CloudFront), verify all of these work locally.
 

@@ -7,22 +7,25 @@ import { Menu, X, Printer, NotebookPen, Users, Upload, ChevronLeft } from 'lucid
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 
-// `full: true` marks content/generation surfaces that only appear in "full" product
-// mode. In planning mode (default) they are hidden — NOT removed. Flip the backend
+// `full: true` marks non-launch surfaces that only appear in "full" product
+// mode. In launch mode (default) they are hidden, not removed. Flip the backend
 // LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
-  { label: 'Overview',    icon: 'dashboard.png',  href: '/dashboard' },
+  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
-  { label: 'Planner',     icon: 'planner.png',    href: '/planner' },
-  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go', full: true },
-  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
+  { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
+  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
+  { label: 'Grades',      icon: 'check.png',      href: '/grades' },
+  { label: 'Reteach',     icon: 'lightbulb.png',  href: '/reteach' },
+  { label: 'Library',     iconComponent: Upload,  href: '/library' },
+  { label: 'Billing',     icon: 'calculator.png', href: '/billing' },
+  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar', full: true },
   { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
   { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt', full: true },
   { label: 'Community',   iconComponent: Users,  href: '/community', full: true },
   { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads', full: true },
   { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library', full: true },
   { label: 'Analytics',   icon: 'chart.png',      href: '/analytics', full: true },
-  { label: 'Grades',      icon: 'check.png',      href: '/grades' },
 ];
 
 export default function Sidebar() {
@@ -33,7 +36,7 @@ export default function Sidebar() {
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
 
-  // In planning mode, hide the content/generation surfaces (kept, just not linked).
+  // In launch mode, hide experimental/non-core surfaces (kept, just not linked).
   const items = isFullProduct(mode) ? navItems : navItems.filter((it) => !it.full);
 
   return (
@@ -93,7 +96,7 @@ export default function Sidebar() {
                 Lulia
               </span>
               <div className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: 'var(--text-light)', marginTop: '-2px' }}>
-                Class Plan
+                Lesson Lab
               </div>
             </div>
           </Link>
@@ -113,9 +116,10 @@ export default function Sidebar() {
           </Link>
           <div className="space-y-1">
             {items.map((item) => {
-              const isActive = item.href === '/'
+              const matches = item.match || [item.href];
+              const isActive = matches.some((href) => href === '/'
                 ? pathname === '/'
-                : pathname?.startsWith(item.href);
+                : pathname?.startsWith(href));
 
               return (
                 <Link

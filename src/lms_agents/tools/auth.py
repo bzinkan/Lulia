@@ -10,9 +10,15 @@ Public:
                                               -> teacher_id (str)
 
 Dev bypass:
-  Set DEV_AUTH_BYPASS=1 (the default in dev) to allow legacy
-  `?teacher_id=<uuid>` query/form/json fallback when no Authorization
-  header is present. Production MUST set DEV_AUTH_BYPASS=0.
+  Set DEV_AUTH_BYPASS=1 to allow the legacy `?teacher_id=<uuid>`
+  query/form/json fallback when no Authorization header is present.
+  OFF when unset — a deploy that forgets the variable fails closed.
+  docker-compose.yml turns it on for the local api service.
+
+Boot guard:
+  validate_auth_config() (called from main.py startup) refuses to start a
+  production/staging process when JWT_SECRET is unset or the bypass is on,
+  and logs a warning for the same conditions everywhere else.
 """
 import logging
 import os
@@ -39,13 +45,60 @@ def _jwt_secret() -> str:
     if secret:
         return secret
     # Dev fallback — DERIVE from DB password so it's stable per dev box.
-    # NEVER ship without JWT_SECRET set in prod (verified in main.py).
+    # Production never reaches this line: validate_auth_config() refuses to
+    # boot a prod/staging process without JWT_SECRET.
     fallback = os.environ.get("DB_PASSWORD", "devpassword") + "_lulia_jwt_dev"
     return fallback
 
 
+_TRUTHY = ("1", "true", "yes", "on")
+
+
 def _dev_bypass_enabled() -> bool:
-    return os.environ.get("DEV_AUTH_BYPASS", "1") == "1"
+    """Legacy `?teacher_id=` fallback. OFF unless DEV_AUTH_BYPASS is explicitly
+    truthy. An unset variable (a cloud deploy that forgot it) must fail closed,
+    never open — before 2026-11 unset meant ON and every anonymous request
+    resolved to the seed teacher."""
+    return (os.environ.get("DEV_AUTH_BYPASS") or "0").strip().lower() in _TRUTHY
+
+
+def _deployment_env() -> str:
+    """Normalized deployment name: ENVIRONMENT (what the .env files set) first,
+    then ENV (what the exception handler historically read)."""
+    return (os.environ.get("ENVIRONMENT") or os.environ.get("ENV") or "").strip().lower()
+
+
+_PROD_LIKE = ("production", "prod", "staging", "stage")
+
+
+def is_prod_like_env() -> bool:
+    return _deployment_env() in _PROD_LIKE
+
+
+def validate_auth_config() -> list[str]:
+    """Boot-time guard against the two fail-open misconfigurations.
+
+    Returns the list of problems found. In a prod-like environment any problem
+    raises RuntimeError so the process never serves traffic misconfigured;
+    elsewhere each problem is logged as a warning and startup continues.
+    """
+    problems: list[str] = []
+    if not os.environ.get("JWT_SECRET"):
+        problems.append(
+            "JWT_SECRET is unset; session tokens are signed with a key derived from DB_PASSWORD"
+        )
+    if _dev_bypass_enabled():
+        problems.append(
+            "DEV_AUTH_BYPASS is on; requests without a bearer token resolve to a "
+            "teacher_id from the query string, or to the seed teacher"
+        )
+    if problems and is_prod_like_env():
+        raise RuntimeError(
+            f"Refusing to start with ENVIRONMENT={_deployment_env()!r}: " + "; ".join(problems)
+        )
+    for problem in problems:
+        log.warning("auth_config_warning", extra={"problem": problem})
+    return problems
 
 
 # ---------------------------------------------------------------------------

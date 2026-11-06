@@ -30,6 +30,36 @@ def get_db():
         conn.close()
 
 
+async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False) -> None:
+    """Flip a plan to 'generating' and hand it to the durable plan_approval
+    workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
+    so the two product surfaces cannot drift. Ownership is the caller's job;
+    this only performs the state change and the enqueue."""
+    import inngest as _inngest
+    from src.lms_agents.inngest.client import inngest_client
+
+    conn = _pool_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
+            (plan_id,),
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+    # Fire Inngest event — the plan_approval function picks it up with
+    # automatic retries and observability via the Inngest dashboard.
+    await inngest_client.send(
+        _inngest.Event(
+            name="plan/approval.requested",
+            data={"plan_id": plan_id, "sync_to_classroom": sync_to_classroom},
+        )
+    )
+
+
 def get_db_conn():
     """Direct (non-generator) pooled connection — used from background threads
     and other call sites that can't `yield`. Caller still invokes `.close()`,
@@ -124,9 +154,6 @@ async def approve(
 
     When all materials are done, plan status changes to 'complete'.
     """
-    import inngest as _inngest
-    from src.lms_agents.inngest.client import inngest_client
-
     plan_id_str = str(plan_id)
     conn_check = get_db_conn()
     cur_check = conn_check.cursor(cursor_factory=RealDictCursor)
@@ -138,28 +165,7 @@ async def approve(
         return JSONResponse({"error": "Plan not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
 
-    # Update status to generating immediately
-    conn_pre = get_db_conn()
-    cur_pre = conn_pre.cursor()
-    cur_pre.execute(
-        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
-        (plan_id_str,),
-    )
-    conn_pre.commit()
-    cur_pre.close()
-    conn_pre.close()
-
-    # Fire Inngest event — the plan_approval function picks it up with
-    # automatic retries and observability via the Inngest dashboard.
-    await inngest_client.send(
-        _inngest.Event(
-            name="plan/approval.requested",
-            data={
-                "plan_id": plan_id_str,
-                "sync_to_classroom": req.sync_to_classroom,
-            },
-        )
-    )
+    await start_plan_generation(plan_id_str, req.sync_to_classroom)
 
     return {"plan_id": plan_id_str, "status": "generating"}
 
@@ -283,7 +289,7 @@ async def export_plan_pdf(
     conn=Depends(get_db),
 ):
     """Render the lesson plan as a clean printable PDF, store it in blob, and return
-    a shareable URL. The plan is the deliverable in planning mode."""
+    a shareable URL. The plan is a launch-mode deliverable."""
     import asyncio
 
     from src.lms_agents.tools import storage

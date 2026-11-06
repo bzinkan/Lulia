@@ -20,11 +20,25 @@ export function isAdminRoute(pathname = '') {
   return pathname === '/admin' || pathname.startsWith('/admin/');
 }
 
+// Retained product surfaces that should not be reachable in launch mode.
+// They stay in the repo and come back when LULIA_PRODUCT_MODE=full.
+// Deliberately NOT listed: '/admin' (the super-admin console has its own auth
+// and must stay reachable in every mode) and '/accommodations' (a launch
+// surface, linked from AccountMenu and listed in the README).
+const FULL_ONLY_PREFIXES = [
+  '/analytics', '/calendar', '/clips', '/community', '/design',
+  '/forms', '/interactive', '/my-uploads', '/prebuilt', '/slides', '/videos',
+];
+
+export function isFullOnlyRoute(pathname = '') {
+  return FULL_ONLY_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
+}
+
 // Prefixes that put the teacher "inside an environment" (feature sidebar shown).
 const CLASS_SCOPED_PREFIXES = [
-  '/dashboard', '/curriculum', '/planner', '/print-go', '/calendar',
+  '/dashboard', '/curriculum', '/next-week', '/planner', '/print-go', '/calendar',
   '/interactive', '/prebuilt', '/community', '/my-uploads', '/videos',
-  '/analytics', '/grades', '/assignments', '/library', '/clips',
+  '/analytics', '/grades', '/reteach', '/assignments', '/library', '/clips',
   '/grading', '/slides', '/forms', '/design',
 ];
 

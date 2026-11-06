@@ -13,7 +13,9 @@ import anthropic
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_AI_FILL_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 # Component types and what AI needs to generate for each
 FILLABLE_TYPES = {

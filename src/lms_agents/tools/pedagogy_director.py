@@ -34,7 +34,9 @@ import yaml
 log = logging.getLogger(__name__)
 
 # Match the model IDs used elsewhere in the assignment crew for consistency.
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_PEDAGOGY_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+)
 
 PACKS_DIR = Path(__file__).parent.parent / "config" / "pedagogy_packs"
 GRADE_BANDS_DIR = PACKS_DIR / "grade_bands"

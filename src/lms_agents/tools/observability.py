@@ -157,6 +157,21 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         return response
 
 
+_DEV_LIKE_ENVS = ("dev", "development", "local", "test")
+
+
+def _show_error_detail() -> bool:
+    """Whether 500 bodies may carry the exception message.
+
+    Reads ENVIRONMENT (what the .env files set) and falls back to ENV (what
+    this handler historically read). An UNSET value is treated as production:
+    a deploy that forgot the variable must not leak internals. Before 2026-11
+    unset meant "dev" and leaked.
+    """
+    env = (os.environ.get("ENVIRONMENT") or os.environ.get("ENV") or "").strip().lower()
+    return env in _DEV_LIKE_ENVS
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Install a global handler so unexpected exceptions return safe JSON.
 
@@ -178,8 +193,9 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "stack": traceback.format_exc(),
             },
         )
-        # Only include the message in non-prod so devs can see the cause.
-        show_detail = os.environ.get("ENV", "dev").lower() in ("dev", "local", "test")
+        # Only include the message in dev-like environments so devs can see
+        # the cause. Unset means production — see _show_error_detail().
+        show_detail = _show_error_detail()
         body: dict[str, Any] = {
             "error": "internal_error",
             "request_id": rid,

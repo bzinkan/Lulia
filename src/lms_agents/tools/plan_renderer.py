@@ -1,6 +1,6 @@
 """Render a lesson_plans row as a clean, printable teacher document (HTML + PDF).
 
-The plan IS the product in planning mode, so a teacher needs to print/share it.
+The plan is a launch-mode deliverable, so a teacher needs to print/share it.
 Reuses the styled weekly-plan layout proven in scripts/sample_week_plan.py. Handles
 both a single week (plan_data.daily_plans) and a multi-week unit (plan_data.weeks[]).
 PDF is produced via the Chromium already in the API image (Playwright).
