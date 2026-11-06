@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ExternalLink, FileDown, FileText, Plus, Loader2, KeyRound, Printer } from 'lucide-react';
 import { TYPE_COLORS } from '@/lib/worksheetLibrary';
 import { whatsInsideLine } from './WorksheetCard';
@@ -24,7 +25,7 @@ export default function WorksheetPreviewModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  if (!worksheet) return null;
+  if (!worksheet || typeof document === 'undefined') return null;
   const accent = TYPE_COLORS[worksheet.activity_type] || 'var(--teal)';
   const studentPdf = hasFormat(worksheet, 'student_pdf');
   const teacherPdf = hasFormat(worksheet, 'teacher_pdf');
@@ -34,7 +35,9 @@ export default function WorksheetPreviewModal({
     background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)', ...extra,
   });
 
-  return (
+  // Portal to <body>: the app shell's main area is its own stacking context, so a
+  // fixed overlay rendered inside it would still sit under the fixed sidebar.
+  return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 md:p-6" style={{ background: 'rgba(61,43,31,0.45)' }} onClick={onClose}>
       <div
         role="dialog"
@@ -124,6 +127,7 @@ export default function WorksheetPreviewModal({
           </div>
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
