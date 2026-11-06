@@ -1,7 +1,7 @@
 # Worksheet Library — Implementation Plan
 
 **Goal:** teachers across K-12 can find, preview, print, assign, and adapt Lulia's prebuilt worksheets inside the app, in their own language, without spending credits.
-**Written:** 2026-11-06. **Status:** proposed, nothing built yet. Companion docs: `docs/WORKSHEET_PRODUCTION_PLAN.md` (how the content is produced), `Worksheets/README.md` (where it lives, how to sync).
+**Written:** 2026-11-06. **Status:** Phases 0 and 1 implemented 2026-11-06 (catalog + seed, student/teacher split, `/api/v1/prebuilt-worksheets`, `/library/worksheets` page, flag `worksheet_library`); Phases 2-6 open. Companion docs: `docs/WORKSHEET_PRODUCTION_PLAN.md` (how the content is produced), `Worksheets/README.md` (where it lives, how to sync).
 
 ---
 

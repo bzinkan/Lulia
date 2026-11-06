@@ -4,6 +4,8 @@
 Usage (from Worksheets/_tools/):
     python3 wsgen.py [--img-art] mod1 mod2 ...
 --img-art swaps scene SVG helpers for AI-generated illustrations (img_overrides.py)
+--emit-json writes <CODE>__<type>.json (structured source: items, answers, notes) next to
+where the HTML would go and writes NO HTML; HTML output is untouched by this flag.
 before content modules load. Diagram helpers always stay SVG.
 
 Each content module defines: GRADE, GRADE_LABEL, SUBJECT, OUT_DIR (relative to Worksheets/),
@@ -13,6 +15,7 @@ Any item may also carry art=<svg>, img=<asset name>, imgw=<px>, hint, pts, ans.
 """
 import html as _html
 import importlib
+import json
 import os
 import sys
 
@@ -200,7 +203,35 @@ def build_sheet(mod, ws, wtype, items, codes=None):
     return "".join(out)
 
 
-def run(modnames, img_art=False):
+def _jsonable(v):
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    return str(v)
+
+
+def sheet_json(mod, ws, wtype, items, codes=None, slug=None):
+    """Structured source for one sheet: what build_sheet renders, minus layout."""
+    total = sum(i.get("pts", 1) for i in items)
+    intro = ws.get("intro") if wtype == "lesson" else (ws.get("intro_review") if wtype == "review" else None)
+    return {
+        "code": ws["code"], "codes": list(codes or [ws["code"]]), "slug": slug,
+        "title": ws["title"], "domain": ws.get("domain"),
+        "grade": mod.GRADE, "grade_label": mod.GRADE_LABEL, "subject": mod.SUBJECT,
+        "type": wtype, "pts": total, "intro": intro, "notes": ws.get("notes"),
+        "items": [{
+            "n": n, "q": it.get("q"), "type": it.get("type"), "pts": it.get("pts", 1),
+            "opts": _jsonable(it.get("opts")), "left": _jsonable(it.get("left")),
+            "right": _jsonable(it.get("right")), "ans": it.get("ans"), "hint": it.get("hint"),
+            "art_svg": it.get("art"), "img": it.get("img"), "html": it.get("html"),
+        } for n, it in enumerate(items, 1)],
+    }
+
+
+def run(modnames, img_art=False, emit_json=False):
     sys.path.insert(0, TOOLS)
     if img_art:
         import img_overrides
@@ -214,6 +245,12 @@ def run(modnames, img_art=False):
         for ws in mod.W:
             for wtype in ("lesson", "review", "quiz"):
                 items = ws[f"items_{wtype}"]
+                if emit_json:
+                    path = os.path.join(outdir, f'{ws["code"]}__{wtype}.json')
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump(sheet_json(mod, ws, wtype, items), f, indent=1, ensure_ascii=False)
+                    written += 1
+                    continue
                 html = build_sheet(mod, ws, wtype, items)
                 path = os.path.join(outdir, f'{ws["code"]}__{wtype}.html')
                 with open(path, "w", encoding="utf-8") as f:
@@ -223,6 +260,12 @@ def run(modnames, img_art=False):
             tdir = os.path.join(outdir, "_unit-tests")
             os.makedirs(tdir, exist_ok=True)
             ws = {"code": t["codes"][0], "domain": t["domain"], "title": t["title"], "notes": t.get("notes")}
+            if emit_json:
+                path = os.path.join(tdir, f'{t["slug"]}__test.json')
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(sheet_json(mod, ws, "test", t["items"], codes=t["codes"], slug=t["slug"]), f, indent=1, ensure_ascii=False)
+                written += 1
+                continue
             html = build_sheet(mod, ws, "test", t["items"], codes=t["codes"])
             path = os.path.join(tdir, f'{t["slug"]}__test.html')
             with open(path, "w", encoding="utf-8") as f:
@@ -235,8 +278,9 @@ def run(modnames, img_art=False):
 if __name__ == "__main__":
     args = sys.argv[1:]
     img_art = "--img-art" in args
+    emit_json = "--emit-json" in args
     mods = [a for a in args if not a.startswith("--")]
     if not mods:
         print(__doc__)
         sys.exit(1)
-    run(mods, img_art=img_art)
+    run(mods, img_art=img_art, emit_json=emit_json)

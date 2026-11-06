@@ -2,15 +2,20 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { useWorksheetLibraryEnabled } from '@/lib/worksheetLibrary';
 
 const actions = [
   { label: 'Next Week',        icon: 'planner.png',   href: '/next-week', accent: 'var(--coral)' },
   { label: 'Upload Materials', icon: 'document.png',  href: '/library',   accent: 'var(--sage)' },
   { label: 'Print & Go',       icon: 'printer.png',   href: '/print-go',  accent: 'var(--teal)' },
   { label: 'Reteach',          icon: 'lightbulb.png', href: '/reteach',   accent: 'var(--mustard)' },
+  // Shown only when the worksheet_library feature flag is on for this teacher.
+  { label: 'Worksheets',       icon: 'document.png',  href: '/library/worksheets', accent: 'var(--teal)', flag: 'worksheet_library' },
 ];
 
 export default function QuickActions() {
+  const worksheetLibraryOn = useWorksheetLibraryEnabled();
+  const visible = actions.filter(a => !a.flag || (a.flag === 'worksheet_library' && worksheetLibraryOn));
   return (
     <div
       className="rounded-card p-6"
@@ -24,7 +29,7 @@ export default function QuickActions() {
         Quick Actions
       </h2>
       <div className="grid grid-cols-2 gap-3">
-        {actions.map(action => (
+        {visible.map(action => (
           <Link
             key={action.label}
             href={action.href}

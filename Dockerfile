@@ -103,6 +103,7 @@ WORKDIR /app
 COPY --chown=appuser:appuser src/ ./src/
 COPY --chown=appuser:appuser scripts/ ./scripts/
 COPY --chown=appuser:appuser data/prebuilt_activities/ ./data/prebuilt_activities/
+COPY --chown=appuser:appuser data/prebuilt_worksheets/ ./data/prebuilt_worksheets/
 COPY --chown=appuser:appuser alembic.ini ./alembic.ini
 COPY --chown=appuser:appuser alembic/ ./alembic/
 

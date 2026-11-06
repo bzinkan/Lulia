@@ -87,6 +87,27 @@ cd .. && python build_index.py                # rebuild INDEX.html from the tree
 After a batch: `python Worksheets/sync_worksheets.py push`, then commit the
 changed `_tools/*.py`, `image_manifest.json` and `INDEX.html`.
 
+## Batch sequence for the in-app library
+
+The app serves this library through the Worksheet Library page
+(`docs/WORKSHEET_LIBRARY_PLAN.md`). After generating or changing content, run
+these in order so the catalog and S3 stay in step (all from the repo root):
+
+```bash
+python Worksheets/_tools/split_student.py          # student copies (answer key removed) -> derived/student/
+python Worksheets/_tools/make_pdfs.py --student    # student PDFs next to them (local Chrome)
+cd Worksheets/_tools && python wsgen.py --emit-json <modules> && cd ../..   # structured source JSON (wsgen batches only)
+python Worksheets/_tools/export_catalog_csv.py     # only when Lulia_Content_Catalog.xlsx changed
+python Worksheets/build_catalog.py                 # -> data/prebuilt_worksheets/catalog.json
+python Worksheets/sync_worksheets.py push          # mirror everything incl. derived/ to S3
+docker compose exec api python scripts/seed_prebuilt_worksheets.py --dry-run   # validate, then without --dry-run
+```
+
+Commit `data/prebuilt_worksheets/catalog.json` and `standards_catalog.csv` with
+the generator changes. `derived/` is gitignored like the rest of the output.
+The library is behind the `worksheet_library` feature flag:
+`docker compose exec api python scripts/migrate_prebuilt_worksheets.py --enable`.
+
 ## Repo-size note
 
 Editor tools (Codex) write `refs/codex/turn-diffs/checkpoints/*` refs that

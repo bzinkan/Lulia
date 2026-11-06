@@ -10,6 +10,7 @@ RUN (PowerShell):
     python make_pdfs.py                 # convert all worksheet HTML -> PDF (skips existing)
     python make_pdfs.py --force         # rebuild every PDF
     python make_pdfs.py --only "Grade 5/Science"   # limit to a subfolder substring
+    python make_pdfs.py --student       # render derived/student/** (student copies, no answer key)
 
 Each worksheet keeps the same name: K-PS2-1__lesson.html -> K-PS2-1__lesson.pdf, in place.
 The .docx (editable) and .pdf (print-ready, matches the HTML) sit side by side so teachers
@@ -40,6 +41,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--only", help="only convert HTML whose path contains this substring")
+    ap.add_argument("--student", action="store_true",
+                    help="render derived/student/**/*.html (student copies produced by split_student.py)")
     args = ap.parse_args()
 
     browser = find_browser()
@@ -47,8 +50,10 @@ def main():
         sys.exit("Could not find Chrome or Edge. Install Chrome, or edit CHROME_CANDIDATES.")
     print(f"Using: {browser}")
 
-    htmls = [f for f in glob.glob(os.path.join(ROOT, "**", "*.html"), recursive=True)
-             if os.path.basename(f).lower() not in ("index.html",)]
+    scan_root = os.path.join(ROOT, "derived", "student") if args.student else ROOT
+    htmls = [f for f in glob.glob(os.path.join(scan_root, "**", "*.html"), recursive=True)
+             if os.path.basename(f).lower() not in ("index.html",)
+             and (args.student or (os.sep + "derived" + os.sep) not in f)]
     if args.only:
         sub = args.only.replace("/", os.sep)
         htmls = [f for f in htmls if sub in f]

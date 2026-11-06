@@ -727,6 +727,7 @@ CREATE TABLE IF NOT EXISTS prebuilt_activities (
     lesson_title TEXT,
     activity_type TEXT NOT NULL,
     standards JSONB DEFAULT '[]'::jsonb,
+    standard_description TEXT,                     -- worksheet library: plain-language standard text
     visual_surface JSONB DEFAULT '{}'::jsonb,
     content JSONB DEFAULT '{}'::jsonb,
     checks JSONB DEFAULT '[]'::jsonb,
@@ -758,6 +759,13 @@ ON prebuilt_activities USING GIN (tags);
 
 CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_standards
 ON prebuilt_activities USING GIN (standards);
+
+-- Worksheet library: teacher-language search over title + unit + standard text (pg_trgm)
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_search_trgm
+ON prebuilt_activities USING GIN (
+    (COALESCE(lesson_title, '') || ' ' || COALESCE(unit_title, '') || ' ' || COALESCE(standard_description, '')) gin_trgm_ops
+);
 
 -- ============================================
 -- LIVE GAME SESSIONS
@@ -896,6 +904,13 @@ CREATE TABLE teacher_feature_overrides (
     enabled BOOLEAN NOT NULL,
     PRIMARY KEY (teacher_id, flag_key)
 );
+
+-- Worksheet library flag (docs/WORKSHEET_LIBRARY_PLAN.md); off by default, enable per teacher or via
+-- scripts/migrate_prebuilt_worksheets.py --enable
+INSERT INTO feature_flags (key, name, description, default_enabled)
+VALUES ('worksheet_library', 'Worksheet Library',
+        'Browse, preview, download and use the prebuilt worksheet library (s3://lulia-worksheets).', false)
+ON CONFLICT (key) DO NOTHING;
 
 -- ============================================
 -- ANNOUNCEMENTS

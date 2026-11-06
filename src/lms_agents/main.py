@@ -189,6 +189,7 @@ from src.lms_agents.routers import (
     grading, analytics, classroom, calendar, credits,
     accommodations, settings, chat, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop,
+    prebuilt_worksheets,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -198,6 +199,7 @@ app.include_router(upload_validate.router, prefix="/api/v1")
 app.include_router(assignments.router, prefix="/api/v1")
 app.include_router(activities.router, prefix="/api/v1")
 app.include_router(prebuilt_activities.router, prefix="/api/v1")
+app.include_router(prebuilt_worksheets.router, prefix="/api/v1")
 app.include_router(student_auth.router, prefix="/api/v1")
 app.include_router(grading.router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
