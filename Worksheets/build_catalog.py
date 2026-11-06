@@ -14,6 +14,7 @@ Usage (from anywhere; run after split_student.py, make_pdfs.py --student and
 wsgen.py --emit-json so the format flags are accurate):
     python Worksheets/build_catalog.py
     python Worksheets/build_catalog.py --out /tmp/catalog.json --csv path.csv
+    python Worksheets/build_catalog.py --root C:/GitHub/lulia/Worksheets   # content lives elsewhere (worktrees)
 """
 from __future__ import annotations
 
@@ -72,31 +73,66 @@ def strip_tags(fragment: str) -> str:
     return htmlmod.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
 
 
+def split_codes(cell: str) -> list[str]:
+    """'3.MD.C.5, 3.MD.C.6' -> ['3.MD.C.5', '3.MD.C.6'] (the catalog groups some standards in one row)."""
+    return [c.strip() for c in re.split(r"[,;]", cell or "") if c.strip()]
+
+
 def load_standards_csv(path: Path) -> dict[str, dict]:
-    """Map Standard Code -> catalog row (first occurrence wins)."""
+    """Map Standard Code -> catalog row (first occurrence wins; multi-code cells index every code)."""
     if not path.exists():
         print(f"warning: {path} missing; run _tools/export_catalog_csv.py (descriptions will be empty)")
         return {}
     out: dict[str, dict] = {}
     with path.open(encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
-            code = (row.get("Standard Code") or "").strip()
-            if code and code not in out:
-                out[code] = row
+            for code in split_codes(row.get("Standard Code") or ""):
+                if code not in out:
+                    out[code] = row
+    return out
+
+
+def code_variants(code: str) -> list[str]:
+    """Spellings a worksheet filename may use for a catalog code, most exact first:
+    3.MD.C.5-6 -> 3.MD.C.5 (range of codes), D2.Eco.1b.3-5 -> D2.Eco.1.3-5 (sub-item letter)."""
+    out: list[str] = []
+
+    def add(c: str) -> None:
+        if c and c not in out:
+            out.append(c)
+
+    add(code)
+    add(re.split(r"-(?=\d+$)", code)[0])
+    for c in list(out):
+        add(re.sub(r"(?<=\d)[a-z](?=\.|$)", "", c))
     return out
 
 
 def lookup_standard(index: dict[str, dict], code: str) -> dict | None:
-    if code in index:
-        return index[code]
-    # hyphenated multi-code filenames such as 3.MD.C.5-6 -> try the first code
-    base = re.split(r"-(?=\d+$)", code)[0]
-    if base in index:
-        return index[base]
-    for key in index:
-        if key.startswith(code) or code.startswith(key):
-            return index[key]
+    variants = code_variants(code)
+    for c in variants:
+        if c in index:
+            return index[c]
+    # parent/child at a dot boundary only: RF.K.1 <-> RF.K.1.A, never L.K.1 -> L.K.10
+    for c in variants:
+        for key in index:
+            if key.startswith(c + ".") or c.startswith(key + "."):
+                return index[key]
     return None
+
+
+def codes_from_header(html: str) -> list[str]:
+    """Standard codes printed in the header chips (one chip may hold 'A, B'); grade,
+    subject and type chips carry no digit+letter mix and fall out."""
+    head = re.sub(r"<style>.*?</style>", "", html, flags=re.S).split('<div class="namebar">')[0]
+    found: list[str] = []
+    for chip in re.findall(r'<span class="chip">(.*?)</span>', head, re.S):
+        for token in re.split(r"[·,;]|&middot;|\s{2,}", strip_tags(chip)):
+            token = token.strip()
+            if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{2,}", token) and re.search(r"\d", token)
+                    and re.search(r"[A-Za-z]", token) and token not in found):
+                found.append(token)
+    return found
 
 
 def inspect_html(path: Path) -> dict:
@@ -108,6 +144,11 @@ def inspect_html(path: Path) -> dict:
     # Total points live in the footer ("Standard: X · 30 pts"); per-item labels also say "pts".
     foot = re.search(r'class="foot">(.*?)</div>', student, re.S)
     pts = re.search(r"(\d+)\s*pts", foot.group(1) if foot else "")
+    points = int(pts.group(1)) if pts else None
+    if points is None:
+        # Sheets from the ELA/Math generators label each item but print no total.
+        per_item = [int(n) for n in re.findall(r'class="pts">\s*(\d+)\s*pts?', student)]
+        points = sum(per_item) if per_item else None
     svg = student.count("<svg")
     img = student.count("data:image/")
     visual_types = []
@@ -122,7 +163,7 @@ def inspect_html(path: Path) -> dict:
     return {
         "title": title,
         "question_count": student.count('class="qnum"'),
-        "points": int(pts.group(1)) if pts else None,
+        "points": points,
         "visual_types": visual_types,
         "art": "ai_scenes" if img else ("svg" if svg else "none"),
         "has_key": idx >= 0,
@@ -246,17 +287,9 @@ def _test_item(csv_index, path: Path, grade_folder: str, subject: str, slug: str
         except (OSError, ValueError):
             pass
     if not codes:
-        # fall back to the codes printed in the header chips; one chip may hold
-        # several codes separated by " · ", and grade/subject chips carry no digits.
-        head = path.read_text(encoding="utf-8")[:6000]
-        found: list[str] = []
-        for chip in re.findall(r'<span class="chip">(.*?)</span>', head, re.S):
-            for token in re.split(r"[·,;]|&middot;|\s{2,}", strip_tags(chip)):
-                token = token.strip()
-                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{2,}", token) and re.search(r"\d", token) and re.search(r"[A-Za-z]", token):
-                    if token not in found:
-                        found.append(token)
-        codes = found
+        codes = codes_from_header(path.read_text(encoding="utf-8"))
+    if not codes:
+        warnings.append(f"no standard codes for unit test {rel}")
     std = next((lookup_standard(csv_index, c) for c in codes if lookup_standard(csv_index, c)), None)
     unit_title = (std or {}).get("Domain / Strand") or unit_title_from_slug(slug)
     if "student_html" not in keys:
@@ -318,7 +351,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--csv", type=Path, default=DEFAULT_CSV)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--quiet", action="store_true", help="suppress per-file warnings")
+    ap.add_argument("--root", type=Path, default=None,
+                    help="Worksheets/ content tree to walk (default: this script's folder)")
     args = ap.parse_args(argv)
+
+    if args.root:
+        global ROOT, SOURCE_DIR, STUDENT_DIR
+        ROOT = args.root.resolve()
+        SOURCE_DIR = ROOT / "elementary"
+        STUDENT_DIR = ROOT / "derived" / "student"
+    if not SOURCE_DIR.exists():
+        print(f"error: {SOURCE_DIR} not found; pass --root to the Worksheets/ tree that holds the content")
+        return 2
 
     csv_index = load_standards_csv(args.csv)
     items, warnings = build_items(csv_index)
