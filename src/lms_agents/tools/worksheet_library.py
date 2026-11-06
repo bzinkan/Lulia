@@ -36,6 +36,9 @@ WORKSHEET_TYPES = ("worksheet_lesson", "worksheet_review", "worksheet_quiz", "un
 # ("CCSS.Math.Content.3.NF.A.2") or a sub-standard ("3.NF.A.2a", "3.NF.A.2.a").
 _CODE_PREFIXES = ("CCSS.Math.Content.", "CCSS.ELA-Literacy.", "CCSS.Math.", "CCSS.ELA.", "CCSS.")
 _SUB_STANDARD_RE = re.compile(r"^(.*\d)\.?([a-z])$")
+# NGSS performance expectations: the catalog spells them 3-ESS3-1 / MS-LS1-4 / K-PS2-1,
+# some state frameworks use dots (3.ESS3.1). Both spellings should find the same sheet.
+_NGSS_RE = re.compile(r"^(K|\d{1,2}|MS|HS|\d-\d)[.-]([A-Z]{2,4}\d)[.-](\d+)$", re.IGNORECASE)
 
 # Class subjects as teachers type them -> the four shelf names in the catalog.
 SUBJECT_ALIASES = {
@@ -71,6 +74,11 @@ def candidate_codes(codes) -> list[str]:
             m = _SUB_STANDARD_RE.match(variant)
             if m and m.group(1) not in out:
                 out.append(m.group(1))
+            ngss = _NGSS_RE.match(variant)
+            if ngss:
+                dashed = f"{ngss.group(1).upper()}-{ngss.group(2).upper()}-{ngss.group(3)}"
+                if dashed not in out:
+                    out.append(dashed)
     return out
 
 

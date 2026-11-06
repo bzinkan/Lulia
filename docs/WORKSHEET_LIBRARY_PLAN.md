@@ -1,7 +1,7 @@
 # Worksheet Library — Implementation Plan
 
 **Goal:** teachers across K-12 can find, preview, print, assign, and adapt Lulia's prebuilt worksheets inside the app, in their own language, without spending credits.
-**Written:** 2026-11-06. **Status:** Phases 0 and 1 implemented 2026-11-06 (catalog + seed, student/teacher split, `/api/v1/prebuilt-worksheets`, `/library/worksheets` page, flag `worksheet_library`); Phases 2-6 open. Companion docs: `docs/WORKSHEET_PRODUCTION_PLAN.md` (how the content is produced), `Worksheets/README.md` (where it lives, how to sync).
+**Written:** 2026-11-06. **Status:** Phases 0, 1 and 2 implemented 2026-11-06 (catalog + seed, student/teacher split, `/api/v1/prebuilt-worksheets`, `/library/worksheets` page, flag `worksheet_library`; Phase 2: Print & Go "Ready-made for {code}" strip, Planner library-first worksheets via the shared `attach_worksheet_as_assignment` helper, dashboard "Ready-made this week" card backed by `GET /prebuilt-worksheets/week`); Phases 3-6 open. Companion docs: `docs/WORKSHEET_PRODUCTION_PLAN.md` (how the content is produced), `Worksheets/README.md` (where it lives, how to sync).
 
 ---
 
@@ -114,6 +114,7 @@ Parallel: content production for 6-12 (production plan waves), steered by Phase 
 - **Planner**: extend `_TEMPLATE_TO_LIBRARY_TYPES` so `worksheet` → `[worksheet_lesson, worksheet_review]`, `quiz` → `[worksheet_quiz]`, `test` → `[unit_test]`; make `_attach_library_material()` handle worksheet rows by calling the same copy logic as `/use` (shared helper in `tools/worksheet_library.py`) so plan materials point at the teacher's own copy. Prefer standard-code match over grade/subject only; respect `confirmed` work orders.
 - **Dashboard widget**: "Ready-made this week" listing library matches for the current plan's standards.
 - **Done when:** approving a plan whose standards exist in the library produces library-sourced assignments with `source='library'` and zero generation calls (assert in a test with the LLM client mocked).
+- **As built (2026-11-06):** `tools/worksheet_library.attach_worksheet_as_assignment(conn, row, teacher_id, class_id, *, plan_id, work_order_id, day, assigned_date, title)` is the one copy-and-insert path for `/use` and the Planner; it also stores the sheet's items as `assignments.questions` when source JSON exists and suffixes review/quiz titles. `candidate_codes()` matches every spelling of a code (`CCSS.Math.Content.3.NF.A.2a` → `3.NF.A.2`, `3.ESS3.1` → `3-ESS3-1`). Planner mapping: `worksheet` → lesson, review; `quiz` → quiz; `test` → unit test; `quiz_test` → quiz first, unit test when it covers more of the work order's codes. Rows already attached to the plan are skipped (a week gets lesson → review → generate, never the same sheet twice); Worksheet Library rows need a code match and the teacher's flag, otherwise the work order generates. Plan progress logs `source='library'`; `file_paths.source='worksheet_library'` on the assignment. The quality gate treats library artifacts as complete files. Tests: `tests/test_worksheet_library_phase2.py`.
 
 ### Phase 3 — Teacher workflow
 

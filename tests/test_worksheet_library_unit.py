@@ -198,6 +198,9 @@ def test_candidate_codes_cover_prefixes_and_sub_standards():
     out = lib.candidate_codes(["CCSS.Math.Content.3.NF.A.2a", "3-ESS3-1", None, ""])
     assert out == ["CCSS.Math.Content.3.NF.A.2a", "CCSS.Math.Content.3.NF.A.2", "3.NF.A.2a", "3.NF.A.2", "3-ESS3-1"]
     assert lib.candidate_codes(["3.NF.A.2.b"]) == ["3.NF.A.2.b", "3.NF.A.2"]
+    # NGSS dot spelling finds the dashed catalog code; dashed stays as-is
+    assert lib.candidate_codes(["3.ESS3.1"]) == ["3.ESS3.1", "3-ESS3-1"]
+    assert lib.candidate_codes(["MS.LS1.4", "3-5-ETS1-1"]) == ["MS.LS1.4", "MS-LS1-4", "3-5-ETS1-1"]
     assert lib.candidate_codes([]) == []
 
 
