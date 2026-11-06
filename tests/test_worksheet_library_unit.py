@@ -8,12 +8,30 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+# The attach helper wraps JSON columns in psycopg2's Json adapter. The host that
+# runs these unit tests may not have psycopg2 (the api image does), so provide a
+# stand-in with the same `.adapted` attribute when it is missing.
+try:  # pragma: no cover - exercised only on hosts without psycopg2
+    import psycopg2.extras  # noqa: F401
+except ImportError:  # pragma: no cover
+    class _JsonStub:
+        def __init__(self, adapted):
+            self.adapted = adapted
+
+    _extras = types.ModuleType("psycopg2.extras")
+    _extras.Json = _JsonStub
+    _pkg = types.ModuleType("psycopg2")
+    _pkg.extras = _extras
+    sys.modules.setdefault("psycopg2", _pkg)
+    sys.modules.setdefault("psycopg2.extras", _extras)
 
 from src.lms_agents.tools import worksheet_library as lib  # noqa: E402
 from src.lms_agents.tools.worksheet_catalog_schema import (  # noqa: E402
@@ -213,7 +231,11 @@ def test_presign_and_copy_with_stubbed_client(monkeypatch):
         def public_url(bucket, key):
             return f"http://minio/{bucket}/{key}"
 
+    # `from src.lms_agents.tools import storage` reads the package attribute when the
+    # real module was already imported by another test, so stub both places.
     monkeypatch.setitem(sys.modules, "src.lms_agents.tools.storage", _Storage)
+    import src.lms_agents.tools as _tools_pkg
+    monkeypatch.setattr(_tools_pkg, "storage", _Storage, raising=False)
     monkeypatch.setenv("S3_BUCKET_GENERATED", "lulia-generated")
     out = lib.copy_to_generated("derived/student/x.html", "worksheets/abc/x.html")
     assert out == "http://minio/lulia-generated/worksheets/abc/x.html"
@@ -225,3 +247,135 @@ def test_presign_and_copy_with_stubbed_client(monkeypatch):
 def test_disabled_when_bucket_empty(monkeypatch):
     monkeypatch.setenv("WORKSHEET_LIBRARY_BUCKET", "")
     assert not lib.is_configured()
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: code spellings, subject aliases, and the shared attach helper
+# ---------------------------------------------------------------------------
+
+def test_candidate_codes_cover_prefixes_and_sub_standards():
+    assert lib.normalize_standard_code("CCSS.Math.Content.3.NF.A.2") == "3.NF.A.2"
+    assert lib.normalize_standard_code("CCSS.ELA-Literacy.RL.3.1") == "RL.3.1"
+    assert lib.normalize_standard_code("3-ESS3-1") == "3-ESS3-1"
+    out = lib.candidate_codes(["CCSS.Math.Content.3.NF.A.2a", "3-ESS3-1", None, ""])
+    assert out == ["CCSS.Math.Content.3.NF.A.2a", "CCSS.Math.Content.3.NF.A.2", "3.NF.A.2a", "3.NF.A.2", "3-ESS3-1"]
+    assert lib.candidate_codes(["3.NF.A.2.b"]) == ["3.NF.A.2.b", "3.NF.A.2"]
+    # NGSS dot spelling finds the dashed catalog code; dashed stays as-is
+    assert lib.candidate_codes(["3.ESS3.1"]) == ["3.ESS3.1", "3-ESS3-1"]
+    assert lib.candidate_codes(["MS.LS1.4", "3-5-ETS1-1"]) == ["MS.LS1.4", "MS-LS1-4", "3-5-ETS1-1"]
+    assert lib.candidate_codes([]) == []
+
+
+def test_library_subjects_alias_class_subjects():
+    assert lib.library_subjects("Mathematics") == ["Mathematics", "Math"]
+    assert lib.library_subjects("English Language Arts") == ["English Language Arts", "ELA"]
+    assert lib.library_subjects("Science") == ["Science"]
+    assert lib.library_subjects("Art") == ["Art"]
+    assert lib.library_subjects(None) == []
+
+
+class _FakeCursor:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, params=None):
+        self.conn.executed.append((sql, params))
+
+    def close(self):
+        pass
+
+
+class _FakeConn:
+    def __init__(self):
+        self.executed = []
+        self.committed = 0
+        self.rolled_back = 0
+
+    def cursor(self, *args, **kwargs):
+        return _FakeCursor(self)
+
+    def commit(self):
+        self.committed += 1
+
+    def rollback(self):
+        self.rolled_back += 1
+
+
+_ROW = {
+    "activity_id": "ws-3-science-3-ess3-1-quiz",
+    "activity_type": "worksheet_quiz",
+    "lesson_title": "Designs That Beat the Weather",
+    "standards": ["3-ESS3-1"],
+    "content": {
+        "title": "Designs That Beat the Weather",
+        "s3": {
+            "student_html": "derived/student/x.html",
+            "student_pdf": "derived/student/x.pdf",
+            "teacher_pdf": "elementary/x.pdf",
+            "teacher_html": "elementary/x.html",
+            "source_json": "elementary/x.json",
+        },
+    },
+}
+
+
+def test_attach_worksheet_as_assignment_builds_the_teacher_copy(monkeypatch):
+    import datetime as _dt
+
+    copies = []
+    monkeypatch.setattr(lib, "copy_to_generated", lambda key, dest, content_type=None: copies.append((key, dest)) or f"http://minio/lulia-generated/{dest}")
+    monkeypatch.setattr(lib, "source_items", lambda row: [
+        {"n": 1, "q": "Which design blocks wind?", "type": "mc", "opts": ["A", "B"], "ans": "A", "pts": 1},
+        {"n": 2, "q": "Explain.", "type": "short", "ans": "roof straps", "pts": 2},
+    ])
+    conn = _FakeConn()
+
+    out = lib.attach_worksheet_as_assignment(
+        conn, _ROW, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+        plan_id="33333333-3333-3333-3333-333333333333", work_order_id="WO-1-fri-01", day="fri",
+        assigned_date=_dt.date(2026, 11, 13),
+    )
+
+    assert out["credits_charged"] == 0
+    assert out["title"] == "Designs That Beat the Weather — Quiz"   # quiz sheets get a suffix
+    assert out["answer_key_items"] == 2 and out["teacher_pdf_available"] is True
+    assert out["source_prebuilt_activity_id"] == _ROW["activity_id"]
+    aid = out["assignment_id"]
+    assert copies == [
+        ("derived/student/x.html", f"worksheets/{aid}/Designs_That_Beat_the_Weather_Quiz.html"),
+        ("derived/student/x.pdf", f"worksheets/{aid}/Designs_That_Beat_the_Weather_Quiz.pdf"),
+    ]
+    assert out["asset_url"].endswith(".html") and out["pdf_url"].endswith(".pdf")
+    assert conn.committed == 1 and conn.rolled_back == 0
+
+    sql, params = conn.executed[-1]
+    assert "INSERT INTO assignments" in sql and "'worksheet'" in sql and "'complete'" in sql
+    assert params[0] == aid
+    assert params[3] == "33333333-3333-3333-3333-333333333333"   # plan_id
+    assert params[4] == "WO-1-fri-01"
+    assert params[5] == "Designs That Beat the Weather — Quiz"
+    assert params[6].adapted == ["3-ESS3-1"]                      # standards_ids (psycopg2 Json)
+    assert [q["question_text"] for q in params[7].adapted] == ["Which design blocks wind?", "Explain."]
+    assert params[7].adapted[0]["options"] == ["A", "B"]
+    assert [a["answer"] for a in params[8].adapted] == ["A", "roof straps"]
+    file_paths = params[9].adapted
+    assert file_paths["source"] == "worksheet_library"
+    assert file_paths["prebuilt_activity_id"] == _ROW["activity_id"]
+    assert file_paths["teacher_pdf_key"] == "elementary/x.pdf"
+    assert file_paths["plan_id"] == "33333333-3333-3333-3333-333333333333"
+    assert params[10] == "fri" and params[11] == _dt.date(2026, 11, 13)
+
+
+def test_attach_worksheet_as_assignment_refuses_without_student_copy_and_wraps_copy_errors(monkeypatch):
+    row = {**_ROW, "content": {"title": "X", "s3": {"teacher_html": "a.html"}}}
+    with pytest.raises(ValueError):
+        lib.attach_worksheet_as_assignment(_FakeConn(), row, "t", None)
+
+    def _boom(*args, **kwargs):
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr(lib, "copy_to_generated", _boom)
+    conn = _FakeConn()
+    with pytest.raises(lib.LibraryCopyError):
+        lib.attach_worksheet_as_assignment(conn, _ROW, "t", None)
+    assert conn.executed == [] and conn.committed == 0

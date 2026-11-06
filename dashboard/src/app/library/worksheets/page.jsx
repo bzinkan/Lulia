@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { BookOpen, Loader2, Sparkles } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { BookOpen, Loader2, Sparkles, X } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import WorksheetFilters from '@/components/worksheets/WorksheetFilters';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
@@ -20,17 +21,25 @@ import {
   useWorksheetInClass,
 } from '@/lib/worksheetLibrary';
 
-const EMPTY_FILTERS = { grade_band: '', grade_level: '', subject: '', unit_title: '', activity_type: '', q: '' };
+const EMPTY_FILTERS = { grade_band: '', grade_level: '', subject: '', unit_title: '', activity_type: '', standard_code: '', q: '' };
 const PAGE_SIZE = 60;
 
-export default function WorksheetLibraryPage() {
+function WorksheetLibraryPageInner() {
   const { classes, activeClassId } = useClassContext();
   const activeClass = useMemo(() => (classes || []).find(c => c.class_id === activeClassId) || null, [classes, activeClassId]);
 
+  // `?standard_code=3-ESS3-1` (from the dashboard card / Print & Go strip) opens the
+  // library on that standard; optional `grade_level` / `subject` narrow the shelf.
+  const params = useSearchParams();
+  const urlCode = params.get('standard_code') || '';
+  const urlGrade = normalizeGrade(params.get('grade_level') || '');
+  const urlSubject = params.get('subject') || '';
+  const urlQuery = (params.get('q') || '').trim();
+
   const [enabled, setEnabled] = useState(null); // null = probing
   const [facets, setFacets] = useState(null);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [searchDraft, setSearchDraft] = useState('');
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, standard_code: urlCode, grade_level: urlGrade, subject: urlSubject, q: urlQuery }));
+  const [searchDraft, setSearchDraft] = useState(urlQuery);
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -52,16 +61,18 @@ export default function WorksheetLibraryPage() {
   }, [enabled]);
 
   // Open on the active class's shelf (grade + subject) once; the teacher can widen it.
+  // A standard code in the URL is already precise, so it is not narrowed further.
   useEffect(() => {
     if (seededFromClass.current || !activeClass) return;
     seededFromClass.current = true;
     setClassId(activeClass.class_id);
+    if (urlCode || urlQuery) return;
     setFilters(f => ({
       ...f,
-      grade_level: normalizeGrade(activeClass.grade_level),
-      subject: activeClass.subject || '',
+      grade_level: f.grade_level || normalizeGrade(activeClass.grade_level),
+      subject: f.subject || activeClass.subject || '',
     }));
-  }, [activeClass]);
+  }, [activeClass, urlCode, urlQuery]);
 
   // Debounced teacher-language search.
   useEffect(() => {
@@ -190,6 +201,27 @@ export default function WorksheetLibraryPage() {
         />
 
         <section>
+          {filters.standard_code && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
+              <span>Aligned to</span>
+              <span
+                className="px-2 py-0.5 rounded-md text-[12px] font-extrabold"
+                style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+                title="Standard code"
+              >
+                {filters.standard_code}
+              </span>
+              <button
+                type="button"
+                onClick={() => setFilters(f => ({ ...f, standard_code: '' }))}
+                className="flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-bold"
+                style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
+                aria-label="Clear the standard filter"
+              >
+                <X className="w-3.5 h-3.5" /> Show the whole shelf
+              </button>
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-24 gap-2 text-[14px] font-bold" style={{ color: 'var(--text-mid)' }}>
               <Loader2 className="w-5 h-5 animate-spin" /> Finding worksheets…
@@ -199,6 +231,7 @@ export default function WorksheetLibraryPage() {
               <h2 className="font-serif text-[20px] mb-2" style={{ color: 'var(--text-dark)' }}>Nothing on this shelf yet</h2>
               <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
                 {filters.q ? `No worksheets match “${filters.q}”. ` : ''}
+                {filters.standard_code ? `Nothing is aligned to ${filters.standard_code} yet. ` : ''}
                 Today the library covers {availableGrades.length ? availableGrades.join(', ') : 'elementary grades'}. Middle and high school shelves are being built.
               </p>
               <button
@@ -261,5 +294,19 @@ export default function WorksheetLibraryPage() {
         />
       )}
     </div>
+  );
+}
+
+export default function WorksheetLibraryPage() {
+  return (
+    <Suspense
+      fallback={(
+        <div className="flex items-center justify-center py-24 gap-2 text-[14px] font-bold" style={{ color: 'var(--text-mid)' }}>
+          <Loader2 className="w-5 h-5 animate-spin" /> Opening the library…
+        </div>
+      )}
+    >
+      <WorksheetLibraryPageInner />
+    </Suspense>
   );
 }

@@ -44,6 +44,25 @@ export function normalizeGrade(grade) {
   return g.toUpperCase() === 'K' || g === '0' ? 'K' : g;
 }
 
+const CODE_PREFIXES = ['CCSS.Math.Content.', 'CCSS.ELA-Literacy.', 'CCSS.Math.', 'CCSS.ELA.', 'CCSS.'];
+
+/** "CCSS.Math.Content.3.NF.A.2" → "3.NF.A.2" (the short form teachers and the catalog use). */
+export function normalizeStandardCode(code) {
+  const c = String(code || '').trim();
+  const lower = c.toLowerCase();
+  for (const prefix of CODE_PREFIXES) {
+    if (lower.startsWith(prefix.toLowerCase())) return c.slice(prefix.length);
+  }
+  return c;
+}
+
+/** Library page URL preselecting one standard (Phase 2: Print & Go strip, dashboard card). */
+export function libraryHrefForStandard(code, { gradeLevel = '' } = {}) {
+  const qs = new URLSearchParams({ standard_code: code });
+  if (gradeLevel) qs.set('grade_level', normalizeGrade(gradeLevel));
+  return `/library/worksheets?${qs.toString()}`;
+}
+
 /** Turn `API 403: {"detail": "..."}` into something a teacher can read. */
 export function friendlyError(err, fallback = 'Something went wrong.') {
   const text = String(err?.message || err || '');
@@ -96,6 +115,16 @@ export function listWorksheets(params = {}) {
 
 export function getFacets() {
   return apiFetch(`${BASE}/facets`);
+}
+
+/**
+ * Library matches for the standards of the current week's plan (or the next
+ * upcoming one): `{ plan, standards: [{ code, short_code, description, matches }], total_matches }`.
+ * `plan` is null when there is no plan this week.
+ */
+export function getWeekMatches(classId) {
+  const qs = classId ? `?class_id=${encodeURIComponent(classId)}` : '';
+  return apiFetch(`${BASE}/week${qs}`);
 }
 
 export function getWorksheet(activityId) {
