@@ -11,6 +11,7 @@ import WeeklyActivityChart from '@/components/dashboard/WeeklyActivityChart';
 import ClassMastery from '@/components/dashboard/ClassMastery';
 import RecentActivity from '@/components/dashboard/RecentActivity';
 import UpcomingCard from '@/components/dashboard/UpcomingCard';
+import ReadyMadeThisWeek from '@/components/dashboard/ReadyMadeThisWeek';
 
 export default function DashboardPage() {
   useScrollReveal();
@@ -59,6 +60,8 @@ export default function DashboardPage() {
           <div className="reveal">
             <WeeklyActivityChart data={data} loading={loading} />
           </div>
+          {/* Flag-gated; renders nothing when there is no plan this week. */}
+          <ReadyMadeThisWeek />
         </div>
       </div>
 

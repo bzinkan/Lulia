@@ -1,15 +1,37 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { Loader2, Printer, Sparkles, CheckCircle, ExternalLink, Plus } from 'lucide-react';
 import { apiFetch, pollAssignmentUntilDone } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { worksheetVariantsFor } from '@/lib/plannerVariants';
+import WorksheetCard from '@/components/worksheets/WorksheetCard';
+import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
+import {
+  TYPE_ORDER,
+  downloadWorksheet,
+  friendlyError,
+  libraryHrefForStandard,
+  listWorksheets,
+  normalizeGrade,
+  normalizeStandardCode,
+  openInNewTab,
+  previewWorksheet,
+  useWorksheetInClass,
+  useWorksheetLibraryEnabled,
+} from '@/lib/worksheetLibrary';
+
+// Library first, generation second (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 2):
+// once the topic resolves to standard codes, the matching ready-made sheets are
+// offered above the Generate button. Generate stays one click away.
+const READY_MADE_LIMIT = 6;
+const READY_MADE_MAX_CODES = 3;
 
 export default function PrintAndGoPage() {
   const { activeClassId, classes } = useClassContext();
   const activeClass = classes.find(c => c.class_id === activeClassId);
   const groups = worksheetVariantsFor(activeClass?.subject || '');
+  const libraryOn = useWorksheetLibraryEnabled();
 
   const [template, setTemplate] = useState('worksheet');
   const [topic, setTopic] = useState('');
@@ -21,6 +43,15 @@ export default function PrintAndGoPage() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const debounceRef = useRef(null);
+
+  // Ready-made strip state
+  const [readyMade, setReadyMade] = useState({ loading: false, groups: [] }); // groups: [{ code, items }]
+  const [preview, setPreview] = useState(null); // { worksheet, variant, url, loading, error }
+  const [libClassId, setLibClassId] = useState('');
+  const [using, setUsing] = useState(null);
+  const [libMessage, setLibMessage] = useState(null); // { text, assignmentId }
+  const [libError, setLibError] = useState(null);
+  const readyReq = useRef(0);
 
   useEffect(() => {
     if (!topic.trim() || topic.trim().length < 3) {
@@ -35,13 +66,73 @@ export default function PrintAndGoPage() {
         if (activeClass?.grade_level) params.set('grade', activeClass.grade_level);
         if (activeClass?.state_code) params.set('state_code', activeClass.state_code);
         const data = await apiFetch(`/api/v1/standards/match?${params.toString()}`);
-        setMatched(data.matches || []);
+        // The matcher returns the same code once per framework; keep the first of each.
+        const seenCodes = new Set();
+        setMatched((data.matches || []).filter(m => m?.code && !seenCodes.has(m.code) && seenCodes.add(m.code)));
         setMatchMethod(data.method);
       } catch (e) { setMatched([]); }
       finally { setMatching(false); }
     }, 350);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [topic, activeClass?.subject, activeClass?.grade_level, activeClass?.state_code]);
+
+  useEffect(() => {
+    if (activeClassId) setLibClassId(activeClassId);
+  }, [activeClassId]);
+
+  // Codes the teacher kept (not struck through), in match order.
+  const includedCodes = useMemo(() => matched.filter(m => !m._excluded).map(m => m.code), [matched]);
+  const codesKey = includedCodes.join('|');
+  const topicRef = useRef('');
+  topicRef.current = topic;
+
+  // Library lookup, run once the standards match has settled (and again when the
+  // teacher strikes a code): one request per kept code plus one teacher-language
+  // search on the topic itself, deduped. The topic search is the safety net — the
+  // code matcher ranks ties across 50 state frameworks and does not always surface
+  // the code the library uses.
+  useEffect(() => {
+    const currentTopic = topicRef.current.trim();
+    if (!libraryOn || matching || currentTopic.length < 3) {
+      if (!matching) setReadyMade({ loading: false, groups: [] });
+      return undefined;
+    }
+    const req = ++readyReq.current;
+    setReadyMade(r => ({ ...r, loading: true }));
+    const grade = normalizeGrade(activeClass?.grade_level);
+    const subject = activeClass?.subject || '';
+    const lookups = includedCodes.slice(0, READY_MADE_MAX_CODES).map(code =>
+      listWorksheets({ standard_code: code, grade_level: grade, limit: READY_MADE_LIMIT })
+        .then(res => ({ code, label: normalizeStandardCode(code), items: res?.worksheets || [] }))
+        .catch(() => ({ code, label: normalizeStandardCode(code), items: [] }))
+    );
+    lookups.push(
+      listWorksheets({ q: currentTopic, grade_level: grade, subject, limit: READY_MADE_LIMIT })
+        .then(res => ({ code: null, label: `“${currentTopic}”`, items: res?.worksheets || [] }))
+        .catch(() => ({ code: null, label: `“${currentTopic}”`, items: [] }))
+    );
+    Promise.all(lookups).then(found => {
+      if (req !== readyReq.current) return; // a newer topic superseded this lookup
+      const seen = new Set();
+      const typeRank = w => { const i = TYPE_ORDER.indexOf(w.activity_type); return i < 0 ? TYPE_ORDER.length : i; };
+      const deduped = found
+        .map(g => ({
+          ...g,
+          // lesson -> review -> quiz -> unit test, so the quick single-sheet picks lead
+          items: g.items
+            .filter(w => {
+              if (seen.has(w.activity_id)) return false;
+              seen.add(w.activity_id);
+              return true;
+            })
+            .sort((a, b) => typeRank(a) - typeRank(b)),
+        }))
+        .filter(g => g.items.length > 0);
+      setReadyMade({ loading: false, groups: deduped });
+    });
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryOn, matching, codesKey, activeClass?.grade_level, activeClass?.subject]);
 
   function toggleMatched(code) {
     setMatched(prev => prev.map(m => m.code === code ? { ...m, _excluded: !m._excluded } : m));
@@ -79,7 +170,54 @@ export default function PrintAndGoPage() {
 
   function reset() {
     setResult(null); setTopic(''); setMatched([]); setError(null);
+    setLibMessage(null); setLibError(null); setPreview(null);
   }
+
+  // --- Ready-made actions (same behaviour as the library page) ---
+  async function openPreview(worksheet, variant = 'student') {
+    setLibMessage(null);
+    setPreview({ worksheet, variant, url: null, loading: true, error: null });
+    try {
+      const res = await previewWorksheet(worksheet.activity_id, variant);
+      setPreview(p => (p && p.worksheet.activity_id === worksheet.activity_id ? { ...p, url: res.url, loading: false } : p));
+    } catch (e) {
+      setPreview(p => (p ? { ...p, loading: false, error: friendlyError(e, 'Could not load the preview.') } : p));
+    }
+  }
+
+  async function download(worksheet, format) {
+    setLibError(null);
+    try {
+      await openInNewTab(async () => (await downloadWorksheet(worksheet.activity_id, format)).url);
+    } catch (e) {
+      setLibError(friendlyError(e, 'Could not prepare the download.'));
+    }
+  }
+
+  async function useSheet(worksheet) {
+    setUsing(worksheet.activity_id);
+    setLibMessage(null);
+    setLibError(null);
+    try {
+      const res = await useWorksheetInClass(worksheet.activity_id, { classId: libClassId || null });
+      const target = libClassId ? (classes.find(c => c.class_id === libClassId)?.name || 'the class') : 'your assignments';
+      setLibMessage({ text: `Added "${res.title}" to ${target}. No credits used.`, assignmentId: res.assignment_id });
+    } catch (e) {
+      setLibError(friendlyError(e, 'Could not add the worksheet.'));
+    } finally {
+      setUsing(null);
+    }
+  }
+
+  const readyCodes = readyMade.groups.filter(g => g.code).map(g => g.code);
+  const readyTitle = readyMade.groups.length
+    ? readyMade.groups.map(g => g.label).join(', ')
+    : (includedCodes.length ? includedCodes.slice(0, READY_MADE_MAX_CODES).map(normalizeStandardCode).join(', ') : `“${topic.trim()}”`);
+  const readyCount = readyMade.groups.reduce((n, g) => n + g.items.length, 0);
+  const showReadyMade = libraryOn && !matching && topic.trim().length >= 3 && (readyMade.loading || readyMade.groups.length > 0);
+  const browseHref = readyCodes[0]
+    ? libraryHrefForStandard(readyCodes[0], { gradeLevel: activeClass?.grade_level })
+    : `/library/worksheets?${new URLSearchParams({ q: topic.trim(), ...(activeClass?.grade_level ? { grade_level: normalizeGrade(activeClass.grade_level) } : {}) }).toString()}`;
 
   return (
     <div className="max-w-[720px] mx-auto">
@@ -191,6 +329,90 @@ export default function PrintAndGoPage() {
               style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
           </div>
 
+          {/* Ready-made for {code} — library first, generation second */}
+          {showReadyMade && (
+            <section
+              className="rounded-xl p-4"
+              style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}
+              aria-label={`Ready-made worksheets for ${readyTitle}`}
+            >
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                  <h2 className="font-serif text-[18px] leading-tight flex items-center gap-2" style={{ color: 'var(--text-dark)' }}>
+                    <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--mustard)' }} />
+                    <span className="truncate">Ready-made for {readyTitle}</span>
+                  </h2>
+                  <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
+                    {readyMade.loading
+                      ? 'Checking the library…'
+                      : `${readyCount} hand-built sheet${readyCount === 1 ? '' : 's'} ${readyCodes.length ? 'aligned to this standard' : 'on this topic'}. Preview or add one to your class — no credits. Or generate a fresh one below.`}
+                  </p>
+                </div>
+                <Link
+                  href={browseHref}
+                  className="text-[11.5px] font-bold whitespace-nowrap"
+                  style={{ color: 'var(--teal)' }}
+                >
+                  Browse library →
+                </Link>
+              </div>
+
+              {readyMade.loading ? (
+                <div className="flex items-center gap-2 py-3 text-[12.5px] font-bold" style={{ color: 'var(--text-light)' }}>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Finding ready-made worksheets…
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {readyMade.groups.map(group => (
+                    <div key={group.code || 'topic'}>
+                      {readyMade.groups.length > 1 && (
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider mb-1.5" style={{ color: 'var(--text-light)' }}>
+                          {group.code ? group.label : `Also matching ${group.label}`}
+                        </p>
+                      )}
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {group.items.map(ws => (
+                          <WorksheetCard
+                            key={ws.activity_id}
+                            compact
+                            worksheet={ws}
+                            onPreview={w => openPreview(w, 'student')}
+                            onDownload={download}
+                            onUse={useSheet}
+                            busy={using === ws.activity_id}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(libMessage || libError) && (
+                <div
+                  className="mt-3 rounded-xl px-3 py-2 text-[12.5px] font-bold flex flex-wrap items-center gap-2"
+                  style={{
+                    background: libError ? 'var(--red-bg)' : 'var(--green-bg)',
+                    color: libError ? 'var(--red)' : 'var(--green-text)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  {libError ? libError : (
+                    <>
+                      <CheckCircle className="w-4 h-4 shrink-0" />
+                      <span>{libMessage.text}</span>
+                      {libMessage.assignmentId && (
+                        <Link href={`/assignments/${libMessage.assignmentId}`} className="ml-auto flex items-center gap-1 underline">
+                          <ExternalLink className="w-3.5 h-3.5" /> Open assignment
+                        </Link>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl text-[13px]"
               style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid #EF4444', color: '#EF4444' }}>
@@ -234,6 +456,25 @@ export default function PrintAndGoPage() {
             </button>
           </div>
         </div>
+      )}
+
+      {preview && (
+        <WorksheetPreviewModal
+          worksheet={preview.worksheet}
+          url={preview.url}
+          variant={preview.variant}
+          loading={preview.loading}
+          error={preview.error}
+          onVariantChange={v => openPreview(preview.worksheet, v)}
+          onClose={() => setPreview(null)}
+          onDownload={download}
+          onUse={useSheet}
+          classes={classes}
+          classId={libClassId}
+          onClassChange={setLibClassId}
+          using={using === preview.worksheet.activity_id}
+          message={libMessage?.text}
+        />
       )}
     </div>
   );

@@ -53,7 +53,7 @@ TYPE_ORDER_SQL = (
 SEARCH_TEXT_SQL = (
     "COALESCE(lesson_title, '') || ' ' || COALESCE(unit_title, '') || ' ' "
     "|| COALESCE(standard_description, '') || ' ' || COALESCE(standards::text, '') || ' ' "
-    "|| COALESCE(content->>'topic', '')"
+    "|| COALESCE(content->>'topic', '') || ' ' || COALESCE(array_to_string(tags, ' '), '')"
 )
 
 
