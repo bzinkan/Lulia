@@ -24,7 +24,9 @@ GitHub's 10 GiB/month LFS bandwidth allows only about a dozen full clones.
 
 Needs the Lulia AWS keys (IAM user `lulia-dev`) in the repo `.env` as
 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (already there in dev). The helper
-reads them itself; no AWS CLI profile is required.
+reads them itself; no AWS CLI profile is required. It needs `boto3` and
+`python-dotenv`, which the api container already has; on the host run
+`pip install boto3 python-dotenv` once.
 
 ```bash
 python Worksheets/sync_worksheets.py status            # what differs, copies nothing

@@ -50,7 +50,13 @@ def load_env() -> None:
 
 
 def make_client(region: str | None):
-    import boto3
+    try:
+        import boto3
+    except ImportError:  # pragma: no cover - dependency is in requirements.txt
+        sys.exit(
+            "boto3 is required. Inside the api container it is installed; on the host run: "
+            "pip install boto3 python-dotenv"
+        )
 
     key = os.environ.get("AWS_ACCESS_KEY_ID")
     secret = os.environ.get("AWS_SECRET_ACCESS_KEY")
