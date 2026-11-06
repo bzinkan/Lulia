@@ -348,8 +348,10 @@ def test_attach_worksheet_as_assignment_builds_the_teacher_copy(monkeypatch):
     assert out["asset_url"].endswith(".html") and out["pdf_url"].endswith(".pdf")
     assert conn.committed == 1 and conn.rolled_back == 0
 
-    sql, params = conn.executed[-1]
-    assert "INSERT INTO assignments" in sql and "'worksheet'" in sql and "'complete'" in sql
+    # The helper runs the INSERT and then bumps prebuilt_activities.use_count.
+    sql, params = next(e for e in conn.executed if "INSERT INTO assignments" in e[0])
+    assert "'worksheet'" in sql and "'complete'" in sql
+    assert any("use_count = COALESCE(use_count, 0) + 1" in e[0] for e in conn.executed)
     assert params[0] == aid
     assert params[3] == "33333333-3333-3333-3333-333333333333"   # plan_id
     assert params[4] == "WO-1-fri-01"
