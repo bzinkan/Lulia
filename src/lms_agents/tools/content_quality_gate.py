@@ -93,6 +93,10 @@ def _completeness_score(assignment: dict, questions: list, issues: list[dict]) -
         return 35
     if assignment.get("output_template_id") == "uploaded_resource":
         return 90
+    if not questions and _is_library_artifact(assignment):
+        # Hand-built library materials (slide decks, Worksheet Library sheets without
+        # structured source JSON) are complete files, not question lists.
+        return 90
     if not questions:
         issues.append(_issue("questions_missing", "blocker", "No questions or student-facing items were found."))
         return 30
@@ -133,6 +137,11 @@ def _freshness_score(questions: list, history: list[dict], issues: list[dict]) -
     return 95
 
 
+def _is_library_artifact(assignment: dict) -> bool:
+    file_paths = assignment.get("file_paths")
+    return isinstance(file_paths, dict) and file_paths.get("source") in ("library", "worksheet_library")
+
+
 def _render_score(assignment: dict, file_paths: Any, issues: list[dict]) -> int:
     if assignment.get("output_format") == "file":
         if isinstance(file_paths, dict) and file_paths.get("original_url"):
@@ -142,7 +151,10 @@ def _render_score(assignment: dict, file_paths: Any, issues: list[dict]) -> int:
     if isinstance(file_paths, dict) and file_paths.get("error"):
         issues.append(_issue("render_error", "blocker", f"Renderer reported: {file_paths.get('error')}"))
         return 25
-    if isinstance(file_paths, dict) and (file_paths.get("student_html") or file_paths.get("html") or file_paths.get("url")):
+    if isinstance(file_paths, dict) and (
+        file_paths.get("student_html") or file_paths.get("html") or file_paths.get("url")
+        or file_paths.get("asset_url") or file_paths.get("slides_url")
+    ):
         return 95
     issues.append(_issue("render_unverified", "warning", "No rendered preview was found."))
     return 72

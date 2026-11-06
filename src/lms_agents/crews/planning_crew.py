@@ -28,6 +28,8 @@ from src.lms_agents.tools.pedagogy_director import (
     generate_brief,
 )
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
+from src.lms_agents.tools import worksheet_library as _wslib
+from src.lms_agents.tools.feature_flags import is_feature_enabled
 
 log = logging.getLogger(__name__)
 
@@ -926,6 +928,10 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
                 "day": b["day"],
                 "template": b["template"],
                 "work_order": b["work_order"],
+                # A library material is already complete; re-dispatching generation
+                # on a step retry would overwrite the attached sheet.
+                "dispatch": slim.get("source") != "library",
+                "source": slim.get("source"),
             }
             for slim, b in zip(existing, built)
         ]
@@ -1164,40 +1170,116 @@ def finalize_plan(plan_id: str) -> dict:
 
 
 # Map a plan work_order's output_template_id to the library activity_type(s) it can pull.
+# Order matters: when several rows match, the type listed first wins (a weekly
+# "worksheet" prefers the lesson sheet, then the review; a "quiz_test" prefers the
+# quiz sheet and only takes the unit test when it covers more of the work order's
+# standards). The worksheet_* / unit_test types are the Worksheet Library
+# (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 2) and are gated by the
+# `worksheet_library` feature flag per teacher.
 _TEMPLATE_TO_LIBRARY_TYPES = {
     "slides": ["slide_deck"],
-    "worksheet": ["worksheet"], "morning_work": ["worksheet"], "homework_packet": ["worksheet"],
-    "quiz_test": ["quiz_test", "test", "quiz", "review"], "exit_ticket": ["exit_ticket", "quiz_test"],
+    "worksheet": ["worksheet", "worksheet_lesson", "worksheet_review"],
+    "morning_work": ["worksheet"], "homework_packet": ["worksheet"],
+    "quiz": ["quiz", "worksheet_quiz"],
+    "test": ["test", "unit_test"],
+    "quiz_test": ["quiz_test", "test", "quiz", "review", "worksheet_quiz", "unit_test"],
+    "exit_ticket": ["exit_ticket", "quiz_test"],
     "video": ["video"], "forms": ["forms", "quiz_test"], "interactive": ["interactive"],
     "reading_comprehension": ["reading_comprehension", "worksheet"],
 }
+
+_WORKSHEET_LIBRARY_FLAG = "worksheet_library"
+
+
+def _worksheet_library_on(teacher_id: str | None) -> bool:
+    """Whether this teacher may receive Worksheet Library sheets (flag + bucket config)."""
+    if not teacher_id:
+        return False
+    try:
+        return _wslib.is_configured() and is_feature_enabled(str(teacher_id), _WORKSHEET_LIBRARY_FLAG)
+    except Exception as e:  # flag table missing in an old DB, etc. — never break approval
+        log.warning(f"[Planner/library] worksheet_library flag check failed: {e}")
+        return False
+
+
+def _normalize_grade(grade) -> str | None:
+    if grade is None or grade == "":
+        return None
+    g = str(grade).strip()
+    g = re.sub(r"^grade\s*", "", g, flags=re.IGNORECASE)
+    return "K" if g.lower() in ("k", "0", "kindergarten") else g
+
+
+def _plan_week_start(plan_id: str):
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT week_start_date FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    return row[0] if row else None
 
 
 def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
     """LIBRARY-FIRST (default). Find a hand-built material in the prebuilt_activities
     library that matches this work_order (type + grade + subject + standards) and attach
     it as a completed assignment — instead of AI-generating. Returns a progress entry;
-    if nothing matches, returns a 'no_material' entry (never raises)."""
+    if nothing matches, returns a 'no_material' entry (never raises).
+
+    Matching rules:
+      * rows matching more of the work order's standard codes rank first; codes are
+        tried in every spelling (``CCSS.Math.Content.3.NF.A.2`` → ``3.NF.A.2``);
+      * ties break on the template's preferred activity_type order, then version;
+      * Worksheet Library rows (``source = 'lulia_worksheet_library'``) need a standard
+        code match and the teacher's ``worksheet_library`` flag; grade/subject-only
+        matches never attach a worksheet, the work order generates instead;
+      * a prebuilt row already attached to this plan is skipped so a week with
+        three worksheet slots gets lesson → review → (generate), never the same sheet
+        twice (decision 4).
+    Worksheet rows go through ``worksheet_library.attach_worksheet_as_assignment`` —
+    the same copy-and-insert as ``POST /prebuilt-worksheets/{id}/use`` — so the
+    plan material points at the teacher's own copy, not the private library bucket.
+    """
     template = work_order.get("output_template_id", "worksheet")
     types = _TEMPLATE_TO_LIBRARY_TYPES.get(template, [template])
-    grade = work_order.get("grade_level")
-    subject = work_order.get("subject")
+    grade = _normalize_grade(work_order.get("grade_level"))
+    subjects = _wslib.library_subjects(work_order.get("subject"))
     std_ids = work_order.get("standards_ids") or []
+    codes = _wslib.candidate_codes(std_ids)
+    teacher_id = work_order.get("teacher_id")
+    worksheets_on = _worksheet_library_on(teacher_id)
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT activity_id, content, lesson_title
+            """SELECT COALESCE(file_paths->>'prebuilt_activity_id', '') AS pid
+               FROM assignments WHERE plan_id = %s::uuid AND file_paths ? 'prebuilt_activity_id'""",
+            (plan_id,),
+        )
+        already = [r["pid"] for r in cur.fetchall() if r["pid"]]
+        cur.execute(
+            """SELECT *,
+                      (SELECT COUNT(*) FROM jsonb_array_elements_text(COALESCE(standards, '[]'::jsonb)) e
+                        WHERE e = ANY(%(codes)s::text[])) AS code_hits
                FROM prebuilt_activities
                WHERE status = 'published'
-                 AND activity_type = ANY(%s)
-                 AND (grade_level IS NULL OR grade_level = %s)
-                 AND (subject IS NULL OR subject = %s)
-                 AND (%s::text[] = '{}'::text[] OR standards ?| %s::text[])
-               ORDER BY version DESC, updated_at DESC
+                 AND activity_type = ANY(%(types)s::text[])
+                 AND (grade_level IS NULL OR %(grade)s::text IS NULL OR grade_level = %(grade)s)
+                 AND (subject IS NULL OR %(subjects)s::text[] = '{}'::text[] OR subject = ANY(%(subjects)s::text[]))
+                 AND (%(codes)s::text[] = '{}'::text[] OR standards ?| %(codes)s::text[])
+                 AND (source <> %(ws_source)s OR (%(ws_on)s AND standards ?| %(codes)s::text[]))
+                 AND NOT (activity_id = ANY(%(already)s::text[]))
+               ORDER BY code_hits DESC,
+                        array_position(%(types)s::text[], activity_type) NULLS LAST,
+                        version DESC, updated_at DESC
                LIMIT 1""",
-            (types, grade, subject, std_ids, std_ids),
+            {
+                "codes": codes, "types": list(types), "grade": grade, "subjects": subjects,
+                "ws_source": _wslib.SOURCE, "ws_on": bool(worksheets_on), "already": already,
+            },
         )
         match = cur.fetchone()
     finally:
@@ -1205,14 +1287,48 @@ def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
         conn.close()
 
     if not match:
-        log.info(f"[Planner/library] no library match: {template} g{grade} {subject} {std_ids}")
+        log.info(f"[Planner/library] no library match: {template} g{grade} {subjects} {codes}"
+                 f"{'' if worksheets_on else ' (worksheet_library off)'}")
         return {"day": day, "assignment_id": None, "title": None, "template": template,
                 "status": "no_material", "source": "library"}
 
+    match = dict(match)
+    activity_id = match["activity_id"]
     content = match.get("content") or {}
+    class_id = work_order.get("class_id")
+
+    if match.get("source") == _wslib.SOURCE:
+        # Worksheet Library row: copy the student-safe files into the teacher's own
+        # assignment (identical to /use) and date it to the plan day.
+        assigned_date = None
+        if day in DAY_NAMES:
+            week_start = _plan_week_start(plan_id)
+            if week_start:
+                assigned_date = week_start + timedelta(days=DAY_NAMES.index(day))
+        conn = get_connection()
+        try:
+            used = _wslib.attach_worksheet_as_assignment(
+                conn, match, str(teacher_id), class_id,
+                plan_id=plan_id, work_order_id=work_order.get("work_order_id"),
+                day=day if day in DAY_NAMES else None, assigned_date=assigned_date,
+            )
+        except Exception as e:
+            log.warning(f"[Planner/library] worksheet attach failed for {activity_id}: {e}; falling back to generation")
+            return {"day": day, "assignment_id": None, "title": None, "template": template,
+                    "status": "no_material", "source": "library", "error": str(e)}
+        finally:
+            conn.close()
+        assignment_id = used["assignment_id"]
+        log.info(f"[Planner/library] attached worksheet {activity_id} ({match.get('activity_type')}) "
+                 f"-> assignment {assignment_id} ({template}) source=library")
+        quality = _quality_progress_summary(_run_quality_safely(assignment_id, teacher_id))
+        return {"day": day, "assignment_id": assignment_id, "title": used["title"], "template": template,
+                "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
+                "library_type": match.get("activity_type"), "asset_url": used["asset_url"],
+                "pdf_url": used.get("pdf_url"), "quality": quality}
+
     url = content.get("asset_url") or content.get("slides_url")
     title = content.get("title") or match.get("lesson_title") or "Library material"
-    activity_id = match["activity_id"]
 
     assignment_id = str(uuid4())
     conn = get_connection()
@@ -1223,7 +1339,7 @@ def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 plan_id, output_template_id, output_format, design_theme, standards_ids, status)
                VALUES (%s,%s::uuid,%s::uuid,%s,%s,%s::uuid,%s,'html','modern_clean',%s,'complete')""",
-            (assignment_id, work_order.get("class_id"), work_order.get("teacher_id"),
+            (assignment_id, class_id, teacher_id,
              work_order.get("work_order_id"), title, plan_id, template, Json(std_ids)),
         )
         cur.execute(
@@ -1236,8 +1352,8 @@ def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
         cur.close()
         conn.close()
 
-    log.info(f"[Planner/library] attached {activity_id} -> assignment {assignment_id} ({template})")
-    quality = _quality_progress_summary(_run_quality_safely(assignment_id, work_order.get("teacher_id")))
+    log.info(f"[Planner/library] attached {activity_id} -> assignment {assignment_id} ({template}) source=library")
+    quality = _quality_progress_summary(_run_quality_safely(assignment_id, teacher_id))
     return {"day": day, "assignment_id": assignment_id, "title": title, "template": template,
             "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
             "asset_url": url, "quality": quality}
