@@ -6,7 +6,7 @@ Lulia (user-facing brand: **Lulia Lesson Lab**) is an AI-powered LMS that replac
 ## Who It's For (and Who It's NOT For)
 Lulia sells to **individual teachers** who pay out of pocket — the same audience that pays for TpT. It is **not** sold to schools or districts. When making product, pricing, or roadmap decisions, optimize for individual-teacher acquisition, retention, and value. Skip district-only features (admin dashboards, district-level usage reporting, signed state DPAs, SOC 2 Type II / ISTE Seal pursuit) unless explicitly directed otherwise. Compliance posture: the "student PII never goes to LLMs" rule (architecture decision #10) plus a clear plain-language privacy page is sufficient for the individual-teacher market.
 
-**Current status**: Phases 1-30 complete. All core services run via Docker Compose locally AND are deployed to a live **Azure** dev environment (Container Apps + Postgres Flexible Server + Blob Storage + Key Vault). The full entry flow is live: public landing page → email/password signup (with state capture) → onboarding wizard → dashboard, with real `/me`-based teacher identity replacing the old hardcoded dev teacher. JWT tenant isolation enforced across protected teacher routes; first prebuilt activity library slice in place. Cloud target switched from AWS (planned) to **Azure** (actual) — see "Cloud Deployment (Azure)" below.
+**Current status**: Phases 1-30 complete. All core services run via Docker Compose locally. The Azure dev environment they were deployed to in Phase 30 has been dropped (2026-11-06); the cloud target is now **AWS**, where only the worksheet library bucket exists so far. The full entry flow is live: public landing page → email/password signup (with state capture) → onboarding wizard → dashboard, with real `/me`-based teacher identity replacing the old hardcoded dev teacher. JWT tenant isolation enforced across protected teacher routes; first prebuilt activity library slice in place. See "Cloud Deployment (AWS)" below.
 
 > **Shelved feature: Live Games / Arcade (2026-04-20, reaffirmed 2026-04-29).** The Arcade tab, the 16 game shells, and all `/games` / `/play` / `/join` UI have been removed from the dashboard for the initial launch. Backend remains intentionally intact: `routers/games.py`, `websocket/game_server.py`, `tools/game_session_manager.py`, the `arcade_*` and `game_*` tables, the `/api/v1/games/*` endpoints, and the `game` work-order type all stay because the feature may be reused later. Re-enabling is a frontend-first effort: restore the Arcade nav entry in `Sidebar.jsx`, the Quick Action tile, the Planner material type + `GAME_FORMATS`, the `GameRefiner`, the `outputType === 'game'` branch in `GenerationTabs.jsx`, and the `/games` / `/play/[pin]` / `/join` pages plus `components/games/`. Don't add new launch-critical code paths that depend on the games UI being present.
 
@@ -20,6 +20,8 @@ Additional docs:
 - `docs/STRIPE_SETUP.md` — Stripe products, webhook setup, test cards
 - `docs/PRE_AWS_CHECKLIST.md` — Pre-deployment verification checklist
 - `docs/PREBUILT_ACTIVITIES_DISCOVERY.md` - Current interactive flow and prebuilt activity storage decision
+- `docs/WORKSHEET_LIBRARY_PLAN.md` — In-app worksheet library plan (Phases 0-2 implemented, 3-6 open)
+- `Worksheets/README.md` — Generated worksheet library: S3 storage layout, `lulia` AWS CLI profile setup, regeneration + sync pipeline
 - `CHANGELOG.md` — All phases documented
 
 ## Tech Stack
@@ -33,38 +35,26 @@ Additional docs:
 - **Storage**: MinIO (dev) / S3 (prod) — 6 buckets
 - **Payments**: Stripe (subscriptions + credit packs)
 - **Dev Environment**: Docker Compose (7 services: api, dashboard, db, minio, redis, worker, createbuckets)
-- **Cloud Environment**: **Azure** dev environment live (Container Apps for api + web, PostgreSQL Flexible Server + pgvector, Blob Storage, Key Vault, Container Registry, App Insights). Some services still call AWS via API keys (Bedrock embeddings, Polly TTS, Transcribe) until migrated to Azure equivalents. See "Cloud Deployment (Azure)".
+- **Cloud Environment**: **AWS** (target, decided 2026-11-06; same account as SchoolPilot, own `lulia` CLI profile). Live today: S3 bucket `lulia-worksheets`. API/dashboard compute, Postgres, Redis, and the app buckets are not yet deployed; Bedrock embeddings, Polly TTS, and Transcribe already run against AWS. See "Cloud Deployment (AWS)". (An Azure dev environment ran 2026-05-30 → 2026-11-06 and was dropped.)
 
-## Cloud Deployment (Azure)
+## Cloud Deployment (AWS)
 
-Lulia's cloud target switched from AWS (originally planned) to **Azure** (2026-05-30). A live **dev** environment runs on Azure; AWS is no longer the deployment path, though several runtime calls still hit AWS APIs via keys (see "still on AWS" below) until migrated.
+Lulia's cloud target is **AWS** (decided 2026-11-06). Lulia shares AWS account **135775632425** with SchoolPilot and other products, but it is **its own project** inside that account, the same way SchoolPilot is: its own IAM user, its own CLI profile, `lulia-*` resource names, and `Project=Lulia` cost-allocation tags. The application itself is not deployed to AWS yet (see "What exists today").
 
-**Subscription / identity:** account `brian@luliaclassplan.com`, subscription `6b793163-40bd-41f1-8ceb-2fe1cdd20a30`, tenant `4bee6906…`. Resource group **`rg-lulia-dev`** (most resources in `eastus2`; Postgres in `centralus` due to a new-subscription capacity restriction).
+**Identity / CLI:**
+- IAM user `lulia-dev`. Its access keys live in the repo `.env` as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; the API's boto3 clients read them from there.
+- CLI profile **`lulia`**, defined in `~/.aws/config` with a `credential_process` that reads those same keys from `.env` (script `C:\Users\zinka\.aws\lulia-credential-process.ps1`; no secrets are copied anywhere). Setup steps: `Worksheets/README.md`, section "The `lulia` AWS CLI profile".
+- **Every Lulia `aws` command must pass `--profile lulia`.** The machine's default profile is the Gordi deployer (a different product in the same account); never create, inspect, or delete Lulia resources through it. Sanity check: `aws sts get-caller-identity --profile lulia` must report `user/lulia-dev`.
+- Region `us-east-1`. Tag every resource `Project=Lulia` and `Environment=<dev|prod>`.
 
-**Resources (all in `rg-lulia-dev`):**
+**What exists today:**
 | Resource | Name | Purpose |
 |---|---|---|
-| Container App — API | `ca-lulia-api-dev` | FastAPI backend (public ingress, port 8000) |
-| Container App — Web | `ca-lulia-web-dev` | Next.js dashboard (public ingress, port 3000) |
-| Container Apps Env | `cae-lulia-dev` | shared runtime |
-| Container Registry | `crluliadev4936` | Docker images `lulia-api`, `lulia-web` |
-| PostgreSQL Flexible | `psql-lulia-dev-4936` | DB (pgvector + pg_trgm + uuid-ossp enabled) |
-| Storage Account | `stluliadev4936` | Blob containers mirroring the S3 bucket names |
-| Key Vault | `kv-lulia-dev-4936` | all secrets (API keys, DB password, ACR creds) |
-| Log Analytics / App Insights | `log-lulia-dev` / `appi-lulia-dev` | logs + telemetry |
+| S3 bucket | `lulia-worksheets` | Private, versioned. Holds the generated worksheet library (~1 GB of HTML/PDF/DOCX/art) that was moved out of git on 2026-11-06. Mirrored by `Worksheets/sync_worksheets.py` (`status` / `push` / `pull`); served to the in-app library through presigned URLs by `tools/worksheet_library.py` (`WORKSHEET_LIBRARY_BUCKET`, `WORKSHEET_LIBRARY_PRESIGN_TTL`). |
 
-**Live URLs (dev):**
-- Frontend: `https://ca-lulia-web-dev.wonderfulcoast-85f5ee3e.eastus2.azurecontainerapps.io`
-- API: `https://ca-lulia-api-dev.wonderfulcoast-85f5ee3e.eastus2.azurecontainerapps.io`
+Compute (API + dashboard), PostgreSQL, Redis, the app buckets (`lulia-uploads`, `lulia-generated`, `lulia-scans`, `lulia-templates`, `lulia-activities`), and secrets management are **not yet deployed** to AWS; locally they run under Docker Compose with MinIO standing in for S3. Bedrock Titan v2 embeddings, Polly TTS, and Transcribe already call AWS through boto3 with the keys in `.env` and stay as they are. `docs/PRE_AWS_CHECKLIST.md` is the pre-deployment checklist.
 
-**Deploy cycle:** `docker build` → `az acr login` + `docker push` to `crluliadev4936.azurecr.io` → `az containerapp update --image … --revision-suffix …` (use a unique tag/suffix; updating `:latest` alone does NOT roll a new revision). The web image bakes `NEXT_PUBLIC_API_URL` at **build time** (Next.js inlines `NEXT_PUBLIC_*`), so it must be passed as a `--build-arg`. API CORS is env-driven (`CORS_ORIGINS`) and includes the web app's origin.
-
-**CRITICAL — isolated Azure CLI config dir:** Brian runs Lulia and **Gordi** (a different Azure tenant) concurrently. Azure CLI keeps one global "active subscription" per config dir and the default `~/.azure` is shared, so a Gordi agent's `az account set`/`az login` would clobber Lulia's context. Lulia therefore uses an **isolated** config dir at `C:\Users\zinka\.azure-lulia` (contains only the Lulia identity). **Every Lulia `az` command must be prefixed** (PowerShell env vars don't persist between calls):
-```powershell
-$env:AZURE_CONFIG_DIR = "C:\Users\zinka\.azure-lulia"; az containerapp list -g rg-lulia-dev -o table
-```
-
-**Still on AWS (via keys, pending Azure migration):** Bedrock Titan v2 embeddings, Polly TTS, Transcribe, and boto3 S3 calls (15 call-sites). The storage layer (boto3 → Azure Blob SDK) and embeddings (Bedrock → Azure OpenAI `text-embedding-3-small`, 1024→1536 dims) are the main migration tracks. Until then these fall back to the AWS account.
+**Azure history (do not act on):** the full stack was deployed to an Azure dev environment on 2026-05-30 (Phase 30: resource group `rg-lulia-dev`, Container Apps `ca-lulia-api-dev` / `ca-lulia-web-dev`, PostgreSQL Flexible Server, Blob Storage, Key Vault, Container Registry, App Insights, with an isolated `az` config dir at `C:\Users\zinka\.azure-lulia`). Brian dropped Azure on 2026-11-06. Those resources and that config dir may still exist; agents must not deploy to, modify, or delete them, and any Azure-named scripts, env vars, or secrets still in the repo are leftovers, not the target. The reason for the isolated config dir (Gordi and Lulia agents run concurrently on the same machine) carries over to AWS as the `--profile lulia` rule above.
 
 ## Key Architectural Decisions (Do Not Change)
 1. Three LLM providers: Claude (reasoning), Gemini 2.5 Flash (Google Slides/Forms, with Claude Haiku fallback), Bedrock (embedding). Zero overlap.
@@ -73,7 +63,7 @@ $env:AZURE_CONFIG_DIR = "C:\Users\zinka\.azure-lulia"; az containerapp list -g r
 4. Generation History prevents content from ever repeating (SHA-256 fingerprinting).
 5. Format Agent renders via template library (22 templates + 5 puzzles), not LLM-generated HTML.
 6. IEP/504/ELL/Gifted accommodation versions use the SAME template design (dignity principle).
-7. Docker Desktop for local dev; **Azure** for the live cloud env (was planned as AWS — switched 2026-05-30, see "Cloud Deployment (Azure)"). Same code, different config via env vars + Key Vault secrets.
+7. Docker Desktop for local dev; **AWS** for the cloud env (target; see "Cloud Deployment (AWS)"). An Azure dev deployment ran 2026-05-30 → 2026-11-06 and was dropped. Same code, different config via env vars + secrets.
 8. MinIO stands in for S3 locally. Same boto3 calls, different endpoint.
 9. API versioned at /api/v1/ from day one.
 10. Student PII never sent to LLMs.
@@ -219,7 +209,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 
 | 28 | Tenant/auth hardening and launch-memory cleanup: protected teacher routes now resolve the authenticated teacher through `Depends(require_teacher)` and check row ownership before read/write. Dev bypass still supports legacy `teacher_id` query/form/json only when no bearer token is present. Tests updated for 12 retained game shells and Stripe credit transaction cleanup. Games backend remains preserved while Arcade UI stays shelved; video remains undecided with library, generated-video, upload, and short-clip paths all retained. |
 | 29 | Prebuilt interactive activity library MVP slice: added canonical `prebuilt_activities` table, Git-backed JSON source under `data/prebuilt_activities/`, Pydantic validation, idempotent seed script with `--dry-run`/`--course`/`--status`, and discovery note at `docs/PREBUILT_ACTIVITIES_DISCOVERY.md`. Added `/api/v1/prebuilt-activities` browse/get/course-map/preview/use endpoints; use/copy deploys standalone HTML into the existing `assignments` + `interactive_activities` flow. Added `visual_study` renderer plus document/model starter renderers, five seed activities across Science, Algebra I, English 9, and U.S. History, `/prebuilt` teacher browser/preview/use UI, Docker data mount/image include for prebuilt JSON, and prebuilt smoke tests. |
-| 30 | **Azure deployment + entry flow + real auth identity** (2026-05-30). **Cloud move**: deployed the full stack to Azure dev (`rg-lulia-dev`): Container Apps `ca-lulia-api-dev` + `ca-lulia-web-dev`, PostgreSQL Flexible Server (pgvector enabled), Blob Storage, Key Vault (all secrets), Container Registry, App Insights. Dashboard Dockerfile rewritten for `output: 'standalone'` + build-arg `NEXT_PUBLIC_API_URL`. Lulia `az` CLI isolated to `C:\Users\zinka\.azure-lulia` so concurrent Gordi (other-tenant) agents can't clobber the active subscription. **Entry flow**: new public landing page at `/`; authenticated dashboard home moved to `/dashboard`; new `/onboarding` 4-step wizard (Welcome → School info → First class [skippable] → Done). **Real identity**: `AuthContext`/`useAuth()` hydrates the teacher from `/me` (replaces hardcoded dev `TEACHER_ID` in `ClassContext`); `ChromeGate` decides chrome + gates access (auth + onboarding redirects). **State capture**: signup now collects `state_code` (→ default standards framework) with the shared `StateStandardsNote` message reused in onboarding; `/me` returns `state_code` + `onboarding_complete`. **Schema fixes surfaced by the fresh Azure DB** (all pre-existing, added to `init.sql` + idempotent migrations + applied to live Azure): `teacher_images` table was missing entirely; `teachers` was missing billing columns (`credit_balance`, `tier`, `stripe_*`, etc.), `onboarding_complete`, and `school_name`; `_PooledConnection` lacked `__setattr__` so `conn.autocommit=False` raised; `interactive_activities` was defined twice with conflicting schemas (merged into one superset so the assessment subsystem works); `migrate_reference_metadata.py` div-by-zero on empty DB. `init.sql` now runs clean under `psql ON_ERROR_STOP=1`. |
+| 30 | **Azure deployment + entry flow + real auth identity** (2026-05-30; the Azure env was dropped 2026-11-06 — see "Cloud Deployment (AWS)"). **Cloud move**: deployed the full stack to Azure dev (`rg-lulia-dev`): Container Apps `ca-lulia-api-dev` + `ca-lulia-web-dev`, PostgreSQL Flexible Server (pgvector enabled), Blob Storage, Key Vault (all secrets), Container Registry, App Insights. Dashboard Dockerfile rewritten for `output: 'standalone'` + build-arg `NEXT_PUBLIC_API_URL`. Lulia `az` CLI isolated to `C:\Users\zinka\.azure-lulia` so concurrent Gordi (other-tenant) agents can't clobber the active subscription. **Entry flow**: new public landing page at `/`; authenticated dashboard home moved to `/dashboard`; new `/onboarding` 4-step wizard (Welcome → School info → First class [skippable] → Done). **Real identity**: `AuthContext`/`useAuth()` hydrates the teacher from `/me` (replaces hardcoded dev `TEACHER_ID` in `ClassContext`); `ChromeGate` decides chrome + gates access (auth + onboarding redirects). **State capture**: signup now collects `state_code` (→ default standards framework) with the shared `StateStandardsNote` message reused in onboarding; `/me` returns `state_code` + `onboarding_complete`. **Schema fixes surfaced by the fresh Azure DB** (all pre-existing, added to `init.sql` + idempotent migrations + applied to live Azure): `teacher_images` table was missing entirely; `teachers` was missing billing columns (`credit_balance`, `tier`, `stripe_*`, etc.), `onboarding_complete`, and `school_name`; `_PooledConnection` lacked `__setattr__` so `conn.autocommit=False` raised; `interactive_activities` was defined twice with conflicting schemas (merged into one superset so the assessment subsystem works); `migrate_reference_metadata.py` div-by-zero on empty DB. `init.sql` now runs clean under `psql ON_ERROR_STOP=1`. |
 
 ## Local Development
 
