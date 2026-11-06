@@ -1,0 +1,578 @@
+{
+ "style": "Warm flat children's book illustration, soft rounded shapes, gentle dark-brown outlines, warm earthy palette of coral terracotta #D86C52, sage green #6BA08A, muted teal #4E8C96 and mustard gold #DAB04E on a cream paper background #F5EDE0, simple uncluttered composition, friendly and cheerful, educational worksheet illustration for young children, single clear subject with a soft ground shadow, absolutely no text, no words, no letters, no numbers, no watermark",
+ "negative": "text, words, letters, numbers, watermark, signature, photorealistic, 3d render, dark, scary, cluttered background",
+ "default_size": 768,
+ "images": [
+  {
+   "name": "dog_friendly",
+   "prompt": "a friendly brown dog sitting and wagging its tail, tongue out, happy expression"
+  },
+  {
+   "name": "dog_mother_puppy",
+   "prompt": "a mother dog standing beside her small puppy, the puppy looks just like her but has one white spot on its side"
+  },
+  {
+   "name": "plant_healthy_pot",
+   "prompt": "a healthy potted flowering plant with bright green leaves and one coral flower, standing tall in a terracotta pot"
+  },
+  {
+   "name": "plant_wilted_pot",
+   "prompt": "a sad wilted droopy plant with yellowing leaves bending over in a terracotta pot, dry soil"
+  },
+  {
+   "name": "bee_pollinating",
+   "prompt": "a cute fuzzy bumblebee flying toward a large coral flower, tiny golden pollen dust trailing behind it"
+  },
+  {
+   "name": "habitat_forest",
+   "prompt": "a simple forest scene with three pine trees, a small red mushroom, a bush and a little hedgehog on green grass"
+  },
+  {
+   "name": "habitat_desert",
+   "prompt": "a simple desert scene with a tall saguaro cactus, a small lizard on warm sand, and the sun in the sky"
+  },
+  {
+   "name": "habitat_pond",
+   "prompt": "a simple pond scene with cattail reeds, a lily pad, a small green frog and a fish visible in the blue water"
+  },
+  {
+   "name": "kid_pushing_box",
+   "prompt": "a child happily pushing a large cardboard box across the floor, leaning forward with both hands"
+  },
+  {
+   "name": "kid_pulling_wagon",
+   "prompt": "a child pulling a red toy wagon behind them with a rope handle"
+  },
+  {
+   "name": "kid_observing_magnifier",
+   "prompt": "a curious child kneeling and looking closely at a small plant through a magnifying glass"
+  },
+  {
+   "name": "kids_string_phone",
+   "prompt": "two children talking through a string telephone made of two paper cups connected by a taut string"
+  },
+  {
+   "name": "turtle_shell",
+   "prompt": "a friendly green turtle with a beautifully patterned hard round shell, smiling"
+  },
+  {
+   "name": "chick_nest_chirping",
+   "prompt": "a fluffy yellow baby chick in a twig nest with its beak open chirping, tiny music notes in the air"
+  },
+  {
+   "name": "volcano_erupting",
+   "prompt": "a small erupting volcano with orange lava flowing down its sides and puffy gray smoke clouds above"
+  },
+  {
+   "name": "canyon_river",
+   "prompt": "a deep layered rock canyon with a thin blue river winding along the bottom"
+  },
+  {
+   "name": "glacier_ice",
+   "prompt": "a big jagged blue-white glacier of solid ice by cold water"
+  },
+  {
+   "name": "ocean_waves",
+   "prompt": "cheerful ocean waves with white foam caps under a clear sky"
+  },
+  {
+   "name": "sandbox_canopy",
+   "prompt": "a sandbox in a playground shaded by a cheerful striped canopy on wooden posts, bright sun in the sky"
+  },
+  {
+   "name": "recycling_kid",
+   "prompt": "a child placing an empty bottle into a green recycling bin with a white recycling arrows symbol shape"
+  },
+  {
+   "name": "litter_cleanup",
+   "prompt": "a child with a small bag picking up litter from green grass, one crumpled can on the ground"
+  },
+  {
+   "name": "ice_cube_melting",
+   "prompt": "a large blue ice cube melting into a small puddle of water, a few drips"
+  },
+  {
+   "name": "baked_cake",
+   "prompt": "a freshly baked round cake with cream frosting drips and one lit candle on top"
+  },
+  {
+   "name": "weather_storm",
+   "prompt": "a dark puffy storm cloud with one yellow lightning bolt and rain drops"
+  },
+  {
+   "name": "night_sky_moon",
+   "prompt": "a peaceful night sky with a smiling crescent moon and scattered twinkling stars"
+  },
+  {
+   "name": "sunrise_horizon",
+   "prompt": "a golden sun rising over a green hilly horizon with warm rays"
+  },
+  {
+   "name": "shade_tree",
+   "prompt": "a big leafy tree casting a cool blue-green shadow on the grass beneath it, sun in the sky"
+  },
+  {
+   "name": "umbrella_red",
+   "prompt": "a cheerful open coral-red umbrella standing on the ground"
+  },
+  {
+   "name": "fish_bowl",
+   "prompt": "a happy orange fish swimming in clear blue water with little bubbles"
+  },
+  {
+   "name": "water_glass",
+   "prompt": "a clear glass of fresh blue water"
+  },
+  {
+   "name": "food_bowl",
+   "prompt": "a yellow pet food bowl filled with kibble"
+  },
+  {
+   "name": "kid_thinking_question",
+   "prompt": "a child scratching their head and thinking hard, one hand raised, puzzled cheerful expression"
+  },
+  {
+   "name": "puddle_sunshine",
+   "prompt": "warm sun shining down on a small blue puddle on the sidewalk, light rays visible"
+  },
+  {
+   "name": "tv_weather_forecast",
+   "prompt": "a television screen showing a simple weather scene with a sun and a cloud, a small map shape behind them"
+  },
+  {
+   "name": "faucet_running",
+   "prompt": "a silver bathroom faucet with water running down from it"
+  },
+  {
+   "name": "animal_burrow",
+   "prompt": "a cute groundhog peeking out of its dirt burrow hole in green grass, small dirt pile beside it"
+  },
+  {
+   "name": "garden_sprouts",
+   "prompt": "a neat garden row of small green sprouts growing out of fresh brown soil"
+  },
+  {
+   "name": "kid_playing_drum",
+   "prompt": "a happy child beating a coral-red drum with two wooden drumsticks"
+  },
+  {
+   "name": "bike_helmet",
+   "prompt": "a sturdy round coral-red bicycle helmet with a chin strap"
+  },
+  {
+   "name": "rose_thorns",
+   "prompt": "a single coral rose on a green stem with visible sharp thorns"
+  },
+  {
+   "name": "burr_seed",
+   "prompt": "a round spiky brown burr seed pod with tiny hooked spines, close up"
+  },
+  {
+   "name": "swim_flippers",
+   "prompt": "a pair of teal swim flippers side by side"
+  },
+  {
+   "name": "school_bell",
+   "prompt": "a golden hand bell with a wooden handle, little motion lines showing it ringing"
+  },
+  {
+   "name": "kid_sketching",
+   "prompt": "a child at a table drawing a simple invention plan on big paper with a pencil"
+  },
+  {
+   "name": "sand_shovel",
+   "prompt": "a sturdy toy shovel with a wide scoop standing in sand"
+  },
+  {
+   "name": "fried_egg_pan",
+   "prompt": "a fried egg with a golden yolk in a small black frying pan"
+  },
+  {
+   "name": "sponge_yellow",
+   "prompt": "a soft squishy yellow rectangular sponge with little holes"
+  },
+  {
+   "name": "metal_spoon",
+   "prompt": "a shiny silver metal spoon"
+  },
+  {
+   "name": "block_tower",
+   "prompt": "a tall tower built from colorful wooden toy blocks, one block being added on top by a small hand"
+  },
+  {
+   "name": "earthquake_crack",
+   "prompt": "a zigzag crack running through the ground in a grassy field"
+  },
+  {
+   "name": "hillside_eroding",
+   "prompt": "rain washing brown soil down a bare muddy hillside in little streams"
+  },
+  {
+   "name": "hillside_planted",
+   "prompt": "a green hillside covered in grass and small bushes holding the soil firmly under light rain"
+  },
+  {
+   "name": "sandbag_wall",
+   "prompt": "a stacked wall of tan sandbags holding back rising blue water"
+  },
+  {
+   "name": "tug_of_war_kids",
+   "prompt": "two teams of children pulling hard on opposite ends of a thick rope in a tug of war, the rope taut in the middle"
+  },
+  {
+   "name": "kid_on_swing",
+   "prompt": "an empty wooden playground swing seat hanging from chains, mid-swing with gentle motion lines showing it moving back and forth, no people"
+  },
+  {
+   "name": "horseshoe_magnet_clips",
+   "prompt": "a large coral-red horseshoe magnet attracting a cluster of silver paperclips that float toward its poles"
+  },
+  {
+   "name": "monarch_butterfly",
+   "prompt": "a monarch butterfly with detailed orange and black wings resting on a flower"
+  },
+  {
+   "name": "caterpillar_leaf",
+   "prompt": "a striped caterpillar munching the edge of a big green leaf"
+  },
+  {
+   "name": "chrysalis_branch",
+   "prompt": "a jade-green chrysalis hanging from a twig"
+  },
+  {
+   "name": "tomato_plants_two",
+   "prompt": "two tomato plants of the same kind side by side in pots, one tall and full, one shorter and thinner"
+  },
+  {
+   "name": "moth_bark_camouflage",
+   "prompt": "a speckled gray moth almost invisible against matching tree bark, camouflage"
+  },
+  {
+   "name": "arctic_fox_snow",
+   "prompt": "a white arctic fox with thick fur standing in a snowy landscape"
+  },
+  {
+   "name": "fossil_fish_stone",
+   "prompt": "a detailed fish fossil pressed into a split flat stone"
+  },
+  {
+   "name": "seashell_fossil_desert",
+   "prompt": "a spiral seashell fossil embedded in dry desert rock far from any ocean"
+  },
+  {
+   "name": "kid_paleontologist",
+   "prompt": "a child carefully brushing dirt off a large fossil with a brush, like a paleontologist at a dig"
+  },
+  {
+   "name": "lightning_rod_house",
+   "prompt": "a house with a tall metal lightning rod on its roof during a storm, lightning striking the rod safely"
+  },
+  {
+   "name": "tornado_distant",
+   "prompt": "a tornado funnel cloud touching down in a distant open field under a dark sky"
+  },
+  {
+   "name": "flood_street",
+   "prompt": "shallow flood water covering a neighborhood street, a stop-sign-less corner with water up to the curb"
+  },
+  {
+   "name": "penguin_ice",
+   "prompt": "a penguin standing on a chunk of sea ice in a cold polar landscape"
+  },
+  {
+   "name": "plant_sun_shade_pair",
+   "prompt": "two potted plants of the same kind, one in bright sunlight standing tall and green, one in shade looking pale and leggy"
+  },
+  {
+   "name": "roller_coaster_hill",
+   "prompt": "a colorful roller coaster car cresting the top of a steep track hill, about to plunge down"
+  },
+  {
+   "name": "bowling_ball_pins",
+   "prompt": "a bowling ball rolling fast toward a set of white pins, one pin already toppling"
+  },
+  {
+   "name": "solar_panel_house",
+   "prompt": "a house roof covered with shiny blue solar panels under a bright sun"
+  },
+  {
+   "name": "wind_turbines_field",
+   "prompt": "three tall white wind turbines spinning on a green grassy hill under a blue sky"
+  },
+  {
+   "name": "coal_power_plant",
+   "prompt": "a coal power plant with cooling towers releasing white steam, a pile of black coal nearby"
+  },
+  {
+   "name": "campfire_warm",
+   "prompt": "a cozy orange campfire with logs, warm glow and rising sparks"
+  },
+  {
+   "name": "hand_warming_fire",
+   "prompt": "two hands held out toward a small fire, feeling the warmth radiate"
+  },
+  {
+   "name": "eye_seeing_apple",
+   "prompt": "a simple cutaway of a human eye with light rays bouncing off a red apple into the eye"
+  },
+  {
+   "name": "flashlight_beam_mirror",
+   "prompt": "a flashlight beam hitting a mirror and bouncing off at an angle in a dim room"
+  },
+  {
+   "name": "water_ripples_pond",
+   "prompt": "concentric circular ripples spreading out from a single drop hitting calm pond water"
+  },
+  {
+   "name": "guitar_strings_vibrating",
+   "prompt": "a close-up of guitar strings mid-vibration, the strings slightly blurred"
+  },
+  {
+   "name": "canyon_rock_layers",
+   "prompt": "a wide canyon wall showing many colorful horizontal rock layers stacked over time"
+  },
+  {
+   "name": "weathered_rock_arch",
+   "prompt": "a natural stone arch in the desert, smoothed and carved by wind and water over ages"
+  },
+  {
+   "name": "river_delta_aerial",
+   "prompt": "an aerial view of a branching river delta spreading into the sea, seen from above like a map"
+  },
+  {
+   "name": "mountain_range_map",
+   "prompt": "a relief map view of a mountain range with ridges, rivers, and valleys from above"
+  },
+  {
+   "name": "antenna_signal",
+   "prompt": "a radio tower antenna broadcasting curved signal waves outward into the sky"
+  },
+  {
+   "name": "morse_flashlight",
+   "prompt": "a flashlight flashing a coded light signal in the dark, short and long beams"
+  },
+  {
+   "name": "animal_eyes_night",
+   "prompt": "a nocturnal owl with large round eyes facing forward, perched at dusk"
+  },
+  {
+   "name": "deer_ears_alert",
+   "prompt": "a deer with big ears turned alertly to the side, head raised, listening"
+  },
+  {
+   "name": "tree_cross_section",
+   "prompt": "a cross-section of a tree trunk showing growth rings, bark, and inner wood"
+  },
+  {
+   "name": "plant_roots_stem",
+   "prompt": "a plant shown with its full structure: roots below the soil, stem, and leaves above"
+  },
+  {
+   "name": "us_capitol_building",
+   "prompt": "the United States Capitol building with its white dome, on a sunny day"
+  },
+  {
+   "name": "voting_ballot_box",
+   "prompt": "a person's hand placing a folded paper ballot into a ballot box at a polling place"
+  },
+  {
+   "name": "statue_of_liberty",
+   "prompt": "the Statue of Liberty holding her torch against a clear sky"
+  },
+  {
+   "name": "community_helpers",
+   "prompt": "a friendly firefighter, a mail carrier, and a doctor standing together waving"
+  },
+  {
+   "name": "town_main_street",
+   "prompt": "a cheerful small-town main street with a few shops, a library, and a striped awning"
+  },
+  {
+   "name": "world_map_continents",
+   "prompt": "a simple flat world map showing the seven continents in soft earthy colors, no labels"
+  },
+  {
+   "name": "us_regions_map",
+   "prompt": "a simple map of the United States divided into colored regions, no labels"
+  },
+  {
+   "name": "landform_mountains_plains",
+   "prompt": "a landscape showing tall mountains on one side sloping down to flat grassy plains"
+  },
+  {
+   "name": "river_valley_town",
+   "prompt": "a river winding through a green valley with a small settlement on its banks, seen from a gentle hill"
+  },
+  {
+   "name": "compass_globe",
+   "prompt": "a globe on a wooden stand beside an old brass compass"
+  },
+  {
+   "name": "farmers_market_goods",
+   "prompt": "a colorful farmers market stall with baskets of fruit and vegetables for sale"
+  },
+  {
+   "name": "factory_producer",
+   "prompt": "a friendly small factory building with a smokestack making products, boxes on a conveyor"
+  },
+  {
+   "name": "piggy_bank_coins",
+   "prompt": "a happy ceramic coral piggy bank with a few gold coins beside it"
+  },
+  {
+   "name": "native_village_longhouse",
+   "prompt": "a peaceful Native American village scene with a longhouse and woven baskets, respectful and dignified"
+  },
+  {
+   "name": "pioneer_covered_wagon",
+   "prompt": "a covered wagon pulled by oxen on a prairie trail heading west at dawn"
+  },
+  {
+   "name": "explorer_sailing_ship",
+   "prompt": "an old wooden sailing ship with billowing sails on the open ocean"
+  },
+  {
+   "name": "kids_reading_together",
+   "prompt": "two children sitting on a rug happily reading an open picture book together"
+  },
+  {
+   "name": "lighthouse_storm",
+   "prompt": "a tall striped lighthouse shining its beam over choppy waves on a stormy night"
+  },
+  {
+   "name": "treehouse_adventure",
+   "prompt": "a cozy wooden treehouse up in a big leafy tree with a rope ladder"
+  },
+  {
+   "name": "letter_in_mailbox",
+   "prompt": "a hand-written envelope tucked into an open red mailbox with the flag up"
+  },
+  {
+   "name": "campsite_tent_night",
+   "prompt": "a small tent beside a glowing campfire under a starry night sky in the woods"
+  },
+  {
+   "name": "girl_writing_journal",
+   "prompt": "a child at a desk writing in a journal with a pencil, thinking happily"
+  },
+  {
+   "name": "food_web_meadow",
+   "prompt": "a simple food web of a meadow: grass, a grasshopper, a mouse, a hawk, with arrows showing who eats whom"
+  },
+  {
+   "name": "water_cycle_scene",
+   "prompt": "a landscape showing the water cycle: sun, ocean, clouds, rain over mountains, a river returning to the sea"
+  },
+  {
+   "name": "solar_system_planets",
+   "prompt": "the sun with eight planets in a row at different sizes, simple and colorful, not to scale"
+  },
+  {
+   "name": "earth_sun_shadow",
+   "prompt": "the round Earth with the sun on one side, the far side in shadow showing day and night"
+  },
+  {
+   "name": "decomposers_log",
+   "prompt": "mushrooms and a worm breaking down a fallen log on a forest floor"
+  },
+  {
+   "name": "plant_from_air_water",
+   "prompt": "a green plant in soil with arrows showing sunlight, air, and water going in as it grows"
+  },
+  {
+   "name": "mixing_beakers",
+   "prompt": "two science beakers, one pouring colored liquid into the other, on a lab bench"
+  },
+  {
+   "name": "falling_apple_gravity",
+   "prompt": "a red apple falling from a tree branch toward the ground, motion lines showing it drop"
+  },
+  {
+   "name": "star_brightness_night",
+   "prompt": "a night sky with stars of different brightness and sizes, one large bright star and many tiny ones"
+  },
+  {
+   "name": "recycle_earth_care",
+   "prompt": "hands holding a small green Earth with a recycling symbol, caring for the planet"
+  },
+  {
+   "name": "family_generations",
+   "prompt": "a happy family of three generations together: grandparent, parent, and child"
+  },
+  {
+   "name": "classroom_rules_chart",
+   "prompt": "a friendly classroom with children raising hands and a teacher, orderly and cheerful"
+  },
+  {
+   "name": "us_flag_waving",
+   "prompt": "the United States flag waving on a flagpole against a blue sky"
+  },
+  {
+   "name": "globe_continents",
+   "prompt": "a colorful globe on a stand showing continents and oceans"
+  },
+  {
+   "name": "needs_wants_basket",
+   "prompt": "a basket holding food, water, and a warm coat beside a toy and candy, needs versus wants"
+  },
+  {
+   "name": "neighborhood_aerial",
+   "prompt": "a friendly neighborhood seen from above with houses, streets, a park, and a school"
+  },
+  {
+   "name": "calendar_seasons",
+   "prompt": "a round diagram of the four seasons around a tree: spring, summer, fall, winter"
+  },
+  {
+   "name": "branches_government",
+   "prompt": "three simple buildings side by side representing three branches of government"
+  },
+  {
+   "name": "colonial_village",
+   "prompt": "a small colonial American village with wooden houses and a dirt road"
+  },
+  {
+   "name": "us_regions_colored",
+   "prompt": "a map of the United States with regions shaded in different soft colors, no labels"
+  },
+  {
+   "name": "trade_ship_goods",
+   "prompt": "a cargo ship loaded with crates and barrels at a busy port, trade goods"
+  },
+  {
+   "name": "dragon_storybook",
+   "prompt": "a friendly cartoon dragon perched on a castle tower, storybook style"
+  },
+  {
+   "name": "garden_butterfly_kids",
+   "prompt": "children watching butterflies in a flower garden on a sunny day"
+  },
+  {
+   "name": "snowy_cabin_woods",
+   "prompt": "a cozy log cabin with smoke from the chimney in snowy woods"
+  }
+ ],
+ "styles": {
+  "k5": "Warm flat children's book illustration, soft rounded shapes, gentle dark-brown outlines, warm earthy palette of coral terracotta #D86C52, sage green #6BA08A, muted teal #4E8C96 and mustard gold #DAB04E on a cream paper background #F5EDE0, simple uncluttered composition, friendly and cheerful, educational worksheet illustration for young children, single clear subject with a soft ground shadow, absolutely no text, no words, no letters, no numbers, no watermark",
+  "ms": "Modern science textbook illustration, semi-realistic with accurate proportions and naturalistic detail, clean contemporary editorial finish with subtle gradients and shading, muted warm palette of terracotta #D86C52, sage green #6BA08A, deep teal #4E8C96 and mustard gold #DAB04E accents on a cream background #F5EDE0, professional educational illustration for middle school students, clear uncluttered composition, scientifically plausible, no cartoon faces, no childish style, absolutely no text, no words, no letters, no numbers, no labels, no watermark",
+  "hs": "Detailed editorial scientific illustration, realistic rendering with naturalistic textures and careful lighting, the refined look of a high-quality science journal or natural history museum print, restrained professional palette with warm earth-tone accents of terracotta and deep teal, sophisticated composition for high school students, scientifically plausible, no people, no cartoon style, absolutely no text, no words, no letters, no numbers, no labels, no watermark"
+ },
+ "styletest_subjects": [
+  {
+   "name": "volcano_strata",
+   "prompt": "an erupting stratovolcano seen from a distance, lava flows down its flanks, ash plume rising, layered rock visible at its base"
+  },
+  {
+   "name": "animal_cell",
+   "prompt": "a cross-section view of an animal cell showing the nucleus, mitochondria and other organelles as distinct three-dimensional structures"
+  },
+  {
+   "name": "lab_microscope",
+   "prompt": "a modern compound light microscope on a laboratory bench beside glass slides and a petri dish"
+  },
+  {
+   "name": "roman_colosseum",
+   "prompt": "the ancient Roman Colosseum under warm afternoon light, partially ruined outer wall showing its arched tiers"
+  }
+ ]
+}
