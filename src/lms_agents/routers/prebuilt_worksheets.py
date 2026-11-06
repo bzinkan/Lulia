@@ -1,19 +1,20 @@
-"""Prebuilt worksheet library routes (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 1).
+"""Prebuilt worksheet library routes (docs/WORKSHEET_LIBRARY_PLAN.md, Phases 1-2).
 
 Worksheets are rows in ``prebuilt_activities`` with ``source = 'lulia_worksheet_library'``
 and one of the worksheet activity types. Files live in the private library
 bucket (tools/worksheet_library.py); teachers get short-lived presigned URLs for
 preview and download, and "Use" copies the student-safe objects into the app's
-generated bucket as a normal assignment. The whole router is gated by the
-``worksheet_library`` feature flag.
+generated bucket as a normal assignment (shared helper
+``worksheet_library.attach_worksheet_as_assignment``, also used by the Planner's
+library-first path). ``GET /week`` feeds the dashboard's "Ready-made this week"
+card. The whole router is gated by the ``worksheet_library`` feature flag.
 """
 from __future__ import annotations
 
-import json
 import logging
 import re
+from datetime import date, timedelta
 from typing import Any, Literal, Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2.extras import Json, RealDictCursor
@@ -136,8 +137,7 @@ def _s3_key(row: dict[str, Any], fmt: str) -> str:
 
 
 def _safe_filename(title: str, suffix: str) -> str:
-    base = re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("_") or "worksheet"
-    return f"{base[:80]}{suffix}"
+    return lib.safe_filename(title, suffix)
 
 
 # ---------------------------------------------------------------------------
@@ -220,8 +220,10 @@ async def list_worksheets(
         wheres.append("unit_title = %s")
         params.append(unit_title)
     if standard_code:
-        wheres.append("standards::text ILIKE %s")
-        params.append(f"%{standard_code}%")
+        # "CCSS.Math.Content.3.NF.A.2" and "3.NF.A.2a" both find the 3.NF.A.2 sheets.
+        codes = lib.candidate_codes([standard_code])
+        wheres.append("(" + " OR ".join("standards::text ILIKE %s" for _ in codes) + ")")
+        params.extend(f"%{c}%" for c in codes)
     if activity_type:
         if activity_type not in WORKSHEET_ACTIVITY_TYPES:
             raise HTTPException(status_code=400, detail=f"Unsupported activity_type '{activity_type}'")
@@ -256,6 +258,116 @@ async def list_worksheets(
     finally:
         cur.close()
     return {"worksheets": items, "total": total, "limit": limit, "offset": offset}
+
+
+# ---------------------------------------------------------------------------
+# Dashboard: ready-made sheets for this week's plan
+# ---------------------------------------------------------------------------
+
+MAX_WEEK_STANDARDS = 8
+MAX_WEEK_MATCHES_PER_STANDARD = 6
+
+
+def _plan_standard_codes(plan_data: dict[str, Any]) -> list[str]:
+    """Distinct standard codes across the plan's work orders, in plan order."""
+    codes: list[str] = []
+    for dp in (plan_data or {}).get("daily_plans") or []:
+        for wo in dp.get("work_orders") or []:
+            for code in wo.get("standards_ids") or []:
+                if code and code not in codes:
+                    codes.append(code)
+    return codes
+
+
+def find_current_week_plan(conn, teacher_id: str, class_id: Optional[str], today: Optional[date] = None) -> Optional[dict[str, Any]]:
+    """The plan whose week contains ``today``; otherwise the nearest plan that
+    starts within the next 14 days; otherwise None. Discarded plans are ignored."""
+    today = today or date.today()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        wheres = ["teacher_id = %s::uuid", "status <> 'discarded'", "week_start_date IS NOT NULL",
+                  "week_start_date BETWEEN %s AND %s"]
+        params: list[Any] = [teacher_id, today - timedelta(days=6), today + timedelta(days=14)]
+        if class_id:
+            wheres.append("class_id = %s::uuid")
+            params.append(class_id)
+        cur.execute(
+            f"""SELECT plan_id, class_id, duration_type, week_start_date, status, created_at,
+                       plan_data->>'title' AS title, plan_data->>'subject' AS subject,
+                       plan_data->>'grade_level' AS grade_level, plan_data
+                FROM lesson_plans WHERE {' AND '.join(wheres)}
+                ORDER BY (week_start_date <= %s AND week_start_date + 6 >= %s) DESC,
+                         ABS(week_start_date - %s) ASC, created_at DESC
+                LIMIT 1""",
+            [*params, today, today, today],
+        )
+        row = cur.fetchone()
+    finally:
+        cur.close()
+    return dict(row) if row else None
+
+
+@router.get("/week")
+async def ready_made_this_week(
+    class_id: Optional[str] = Query(None),
+    teacher_id: str = Depends(require_library),
+    conn=Depends(get_db),
+):
+    """Library matches for the standards of the current week's plan (or the next
+    upcoming one). ``plan`` is null when the teacher has no plan this week."""
+    plan = find_current_week_plan(conn, teacher_id, class_id)
+    if not plan:
+        return {"plan": None, "standards": [], "total_matches": 0}
+
+    plan_data = plan.pop("plan_data") or {}
+    grade = plan.get("grade_level")
+    if not grade and plan.get("class_id"):
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT grade_level FROM classes WHERE class_id = %s::uuid", (str(plan["class_id"]),))
+            found = cur.fetchone()
+            grade = found[0] if found else None
+        finally:
+            cur.close()
+
+    codes = _plan_standard_codes(plan_data)[:MAX_WEEK_STANDARDS]
+    standards_out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    total = 0
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        for code in codes:
+            variants = lib.candidate_codes([code])
+            wheres = ["source = %s", "status = 'published'", "activity_type = ANY(%s)", "standards ?| %s::text[]"]
+            params: list[Any] = [WORKSHEET_SOURCE, list(WORKSHEET_ACTIVITY_TYPES), variants]
+            if grade:
+                wheres.append("grade_level = %s")
+                params.append(str(grade))
+            cur.execute(
+                f"""SELECT * FROM prebuilt_activities WHERE {' AND '.join(wheres)}
+                    ORDER BY {TYPE_ORDER_SQL}, version DESC LIMIT %s""",
+                [*params, MAX_WEEK_MATCHES_PER_STANDARD],
+            )
+            rows = [dict(r) for r in cur.fetchall() if r["activity_id"] not in seen]
+            seen.update(r["activity_id"] for r in rows)
+            if not rows:
+                continue
+            total += len(rows)
+            standards_out.append({
+                "code": code,
+                "short_code": lib.normalize_standard_code(code),
+                "description": next((r.get("standard_description") for r in rows if r.get("standard_description")), None),
+                "matches": [_card(r) for r in rows],
+            })
+    finally:
+        cur.close()
+
+    plan["plan_id"] = str(plan["plan_id"])
+    plan["class_id"] = str(plan["class_id"]) if plan.get("class_id") else None
+    plan["week_start_date"] = plan["week_start_date"].isoformat() if plan.get("week_start_date") else None
+    plan["created_at"] = plan["created_at"].isoformat() if plan.get("created_at") else None
+    return {"plan": plan, "standards": standards_out, "total_matches": total,
+            "standards_checked": len(codes)}
 
 
 @router.get("/{activity_id}")
@@ -321,21 +433,6 @@ class UseRequest(BaseModel):
     title: Optional[str] = None
 
 
-def _answer_key_from_source(row: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
-    key = ((row.get("content") or {}).get("s3") or {}).get("source_json")
-    if not key:
-        return None
-    try:
-        data = json.loads(lib.get_bytes(key).decode("utf-8"))
-    except Exception as exc:
-        log.warning("source json unavailable for %s: %s", key, exc)
-        return None
-    return [
-        {"n": item.get("n"), "question": item.get("q"), "answer": item.get("ans"), "points": item.get("pts", 1)}
-        for item in data.get("items") or []
-    ]
-
-
 @router.post("/{activity_id}/use")
 async def use_worksheet(
     activity_id: str,
@@ -360,64 +457,12 @@ async def use_worksheet(
         finally:
             cur.close()
 
-    assignment_id = str(uuid4())
-    title = (req.title or content.get("title") or row.get("lesson_title") or "Worksheet").strip()[:200]
-    base_name = _safe_filename(title, "")
     try:
-        asset_url = lib.copy_to_generated(s3["student_html"], f"worksheets/{assignment_id}/{base_name}.html", content_type="text/html")
-        pdf_url = None
-        if "student_pdf" in s3:
-            pdf_url = lib.copy_to_generated(s3["student_pdf"], f"worksheets/{assignment_id}/{base_name}.pdf", content_type="application/pdf")
+        return lib.attach_worksheet_as_assignment(conn, row, teacher_id, req.class_id, title=req.title)
+    except lib.LibraryCopyError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
-        log.exception("copy_to_generated failed for %s", activity_id)
-        raise HTTPException(status_code=502, detail=f"Could not copy the worksheet files: {exc}")
-
-    answer_key = _answer_key_from_source(row)
-    file_paths = {
-        "asset_url": asset_url,
-        "pdf_url": pdf_url,
-        "teacher_pdf_key": s3.get("teacher_pdf"),
-        "teacher_html_key": s3.get("teacher_html"),
-        "docx_key": s3.get("docx"),
-        "source": "worksheet_library",
-        "prebuilt_activity_id": activity_id,
-    }
-    cur = conn.cursor()
-    try:
-        cur.execute(
-            """INSERT INTO assignments
-               (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
-                design_theme, standards_ids, answer_key, status, file_paths, assigned_date)
-               VALUES (%s::uuid, %s::uuid, %s::uuid, %s, 'worksheet', 'html',
-                       'retro_earth', %s, %s, 'complete', %s, CURRENT_DATE)""",
-            (
-                assignment_id,
-                req.class_id,
-                teacher_id,
-                title,
-                Json(row.get("standards") or []),
-                Json(answer_key) if answer_key is not None else None,
-                Json(file_paths),
-            ),
-        )
-        conn.commit()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        conn.rollback()
         log.exception("assignment insert failed")
         raise HTTPException(status_code=500, detail=f"Could not create the assignment: {exc}")
-    finally:
-        cur.close()
-
-    return {
-        "assignment_id": assignment_id,
-        "title": title,
-        "class_id": req.class_id,
-        "asset_url": asset_url,
-        "pdf_url": pdf_url,
-        "answer_key_items": len(answer_key or []),
-        "teacher_pdf_available": "teacher_pdf" in s3,
-        "source_prebuilt_activity_id": activity_id,
-        "credits_charged": 0,
-    }
