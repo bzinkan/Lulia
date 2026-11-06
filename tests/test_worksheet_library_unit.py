@@ -26,16 +26,21 @@ from src.lms_agents.tools.worksheet_catalog_schema import (  # noqa: E402
 
 CATALOG = ROOT / "data" / "prebuilt_worksheets" / "catalog.json"
 SPLIT_TOOL = ROOT / "Worksheets" / "_tools" / "split_student.py"
-# Worksheets/ is a host-only tree (excluded from the api image), so the split tests run on the host.
+BUILD_CATALOG = ROOT / "Worksheets" / "build_catalog.py"
+# Worksheets/ is a host-only tree (excluded from the api image), so the build-side tests run on the host.
 needs_split_tool = pytest.mark.skipif(not SPLIT_TOOL.exists(), reason="Worksheets/_tools not present (api image)")
+needs_build_catalog = pytest.mark.skipif(not BUILD_CATALOG.exists(), reason="Worksheets/build_catalog.py not present (api image)")
 
 
-def _load_split_module():
-    path = SPLIT_TOOL
-    spec = importlib.util.spec_from_file_location("split_student", path)
+def _load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_split_module():
+    return _load_module(SPLIT_TOOL, "split_student")
 
 
 SAMPLE_HTML = (
@@ -87,6 +92,63 @@ def test_catalog_validates_and_has_student_copies():
     assert sample["lesson_title"] == "Designs That Beat the Weather"
     assert sample["content"]["s3"]["student_html"].startswith("derived/student/")
     assert sample["standard_description"]
+    assert stats["student_pdf"] == stats["items"], "every worksheet needs a student PDF"
+    # every student key mirrors its teacher key under derived/student/
+    for r in rows:
+        s3 = r["content"]["s3"]
+        assert s3["student_html"] == "derived/student/" + s3["teacher_html"], r["activity_id"]
+    # unit tests carry every code in the unit; worksheets carry a plain-language description + unit
+    tests = [r for r in rows if r["activity_type"] == "unit_test"]
+    assert tests and all(r["standards"] for r in tests), [r["activity_id"] for r in tests if not r["standards"]]
+    sheets = [r for r in rows if r["activity_type"] != "unit_test"]
+    missing = [r["activity_id"] for r in sheets if not (r["standard_description"] and r["unit_title"])]
+    assert not missing, missing
+
+
+SAMPLE_TEST_HTML = (
+    '<!doctype html><html><head><title>K ELA &middot; Unit Test</title>'
+    "<style>.chip{color:#fff}.keypage{page-break-before:always}</style></head><body>"
+    '<div class="sheet testsheet"><div class="band test"><p class="kicker">Unit Test</p><h1>Fluency Unit Test</h1>'
+    '<div class="meta"><span class="chip">K</span><span class="chip">ELA</span><span class="chip">Reading: Fluency</span>'
+    '<span class="chip">Unit Test</span><span class="chip">RF.K.4, RF.K.3.A</span></div></div>'
+    '<div class="namebar"><span>Name</span></div><div class="body">'
+    '<div class="q"><span class="pts">2 pts</span><span class="qnum">1</span><span class="qtext">Where?</span></div>'
+    '<div class="q"><span class="pts">1 pt</span><span class="qnum">2</span><span class="qtext">What?</span></div>'
+    '<div class="foot">Standards: RF.K.4 &nbsp;&middot;&nbsp; Accommodation: On-level (default)</div></div>'
+    '<div class="sheet keypage"><h1>Answer Key</h1></div></body></html>'
+)
+
+
+@needs_build_catalog
+def test_build_catalog_reads_header_codes_points_and_standards(tmp_path):
+    bc = _load_module(BUILD_CATALOG, "build_catalog")
+    html_path = tmp_path / "fluency__test.html"
+    html_path.write_text(SAMPLE_TEST_HTML, encoding="utf-8")
+
+    info = bc.inspect_html(html_path)
+    assert info["title"] == "Fluency Unit Test"
+    assert info["question_count"] == 2
+    assert info["points"] == 3, "no footer total -> sum the per-item labels"
+    assert info["has_key"]
+    # codes sit in the header chips after the (long) <style> block; grade/subject chips drop out
+    assert bc.codes_from_header(SAMPLE_TEST_HTML) == ["RF.K.4", "RF.K.3.A"]
+
+    csv_path = tmp_path / "standards.csv"
+    csv_path.write_text(
+        "Standard Code,Standard Description,Domain / Strand\n"
+        '"3.MD.C.5, 3.MD.C.6",Recognize area as an attribute,Measurement & Data\n'
+        "D2.Eco.1.3-5,Compare the benefits and costs of individual choices,Economics\n"
+        "RF.K.4,Read emergent-reader texts with purpose,Reading: Foundational Skills\n"
+        "L.K.1,Demonstrate command of grammar,Language\n",
+        encoding="utf-8",
+    )
+    index = bc.load_standards_csv(csv_path)
+    assert bc.lookup_standard(index, "3.MD.C.5-6")["Standard Description"].startswith("Recognize area")
+    assert bc.lookup_standard(index, "3.MD.C.6")["Standard Description"].startswith("Recognize area")
+    assert bc.lookup_standard(index, "D2.Eco.1b.3-5")["Domain / Strand"] == "Economics"
+    assert bc.lookup_standard(index, "L.K.1.A")["Domain / Strand"] == "Language"  # child of a catalog code
+    assert bc.lookup_standard(index, "RF.K.40") is None  # no loose prefix matches
+    assert bc.grade_band("K") == "K-2" and bc.grade_band("5") == "3-5" and bc.grade_band("9") == "9-12"
 
 
 def test_catalog_schema_rejects_bad_rows():
