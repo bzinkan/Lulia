@@ -728,6 +728,7 @@ CREATE TABLE IF NOT EXISTS prebuilt_activities (
     activity_type TEXT NOT NULL,
     standards JSONB DEFAULT '[]'::jsonb,
     standard_description TEXT,                     -- worksheet library: plain-language standard text
+    use_count INT NOT NULL DEFAULT 0,              -- worksheet library: times a teacher clicked Use
     visual_surface JSONB DEFAULT '{}'::jsonb,
     content JSONB DEFAULT '{}'::jsonb,
     checks JSONB DEFAULT '[]'::jsonb,

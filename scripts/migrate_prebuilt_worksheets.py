@@ -2,7 +2,8 @@
 Migration — prebuilt worksheet library (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 0).
 
 Worksheets share the ``prebuilt_activities`` table with interactive activities.
-This adds the one column they need, a trigram index for teacher-language search,
+This adds the two columns they need (standard_description, use_count), a trigram
+index for teacher-language search,
 and the ``worksheet_library`` feature flag (off by default; ship dark).
 
 Non-destructive, idempotent.
@@ -53,6 +54,11 @@ def main() -> None:
         cur.execute("ALTER TABLE prebuilt_activities ADD COLUMN IF NOT EXISTS standard_description TEXT;")
         conn.commit()
         print("prebuilt_activities.standard_description: ready")
+
+        # Phase 1 "Use" bumps this; the seed upsert never touches it, so counts survive re-seeds.
+        cur.execute("ALTER TABLE prebuilt_activities ADD COLUMN IF NOT EXISTS use_count INT NOT NULL DEFAULT 0;")
+        conn.commit()
+        print("prebuilt_activities.use_count: ready")
 
         try:
             cur.execute(
