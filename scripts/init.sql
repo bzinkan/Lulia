@@ -4,6 +4,7 @@
 -- Enable pgvector extension
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- ============================================
 -- TEACHERS & CLASSES
@@ -85,6 +86,12 @@ CREATE TABLE standards (
     cluster VARCHAR,
     cognitive_level VARCHAR
 );
+
+-- /standards/match filters 1.2M rows by subject (ILIKE) and, per class, by
+-- framework; without these it is a full heap scan on every keystroke.
+-- Mirrors alembic revision 0008_standards_match_indexes.
+CREATE INDEX IF NOT EXISTS idx_standards_subject_trgm ON standards USING gin (subject gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_standards_framework_id ON standards (framework_id);
 
 CREATE TABLE standards_crosswalks (
     crosswalk_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
