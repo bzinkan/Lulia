@@ -99,6 +99,7 @@ python Worksheets/_tools/make_pdfs.py --student    # student PDFs next to them (
 cd Worksheets/_tools && python wsgen.py --emit-json <modules> && cd ../..   # structured source JSON (wsgen batches only)
 python Worksheets/_tools/export_catalog_csv.py     # only when Lulia_Content_Catalog.xlsx changed
 python Worksheets/build_catalog.py                 # -> data/prebuilt_worksheets/catalog.json
+#   from a worktree without the content tree: python Worksheets/build_catalog.py --root C:/GitHub/lulia/Worksheets
 python Worksheets/sync_worksheets.py push          # mirror everything incl. derived/ to S3
 docker compose exec api python scripts/seed_prebuilt_worksheets.py --dry-run   # validate, then without --dry-run
 ```

@@ -107,6 +107,7 @@ def _card(row: dict[str, Any]) -> dict[str, Any]:
             "has_source": "source_json" in (content.get("s3") or {}),
         },
         "tags": row.get("tags") or [],
+        "use_count": row.get("use_count") or 0,
         "status": row.get("status"),
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
@@ -399,6 +400,10 @@ async def use_worksheet(
                 Json(answer_key) if answer_key is not None else None,
                 Json(file_paths),
             ),
+        )
+        cur.execute(
+            "UPDATE prebuilt_activities SET use_count = COALESCE(use_count, 0) + 1 WHERE activity_id = %s",
+            (activity_id,),
         )
         conn.commit()
     except HTTPException:

@@ -1,50 +1,8 @@
 {
  "source": "lulia_worksheet_library",
  "bucket": "lulia-worksheets",
- "generated_at": "2026-11-06T18:18:28+00:00",
+ "generated_at": "2026-11-06T19:00:50+00:00",
  "items": [
-  {
-   "activity_id": "ws-k-ela-unit-fluency-test",
-   "grade_level": "K",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fluency",
-   "lesson_number": null,
-   "lesson_title": "Fluency Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fluency Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fluency",
-    "s3": {
-     "teacher_html": "elementary/K/ELA/_unit-tests/fluency__test.html",
-     "teacher_pdf": "elementary/K/ELA/_unit-tests/fluency__test.pdf",
-     "student_html": "derived/student/elementary/K/ELA/_unit-tests/fluency__test.html",
-     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/fluency__test.pdf"
-    },
-    "question_count": 10,
-    "points": null,
-    "visual_types": [
-     "inline_svg",
-     "drawing"
-    ],
-    "art": "svg",
-    "size_bytes": 10519
-   },
-   "tags": [
-    "fluency"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
   {
    "activity_id": "ws-k-ela-l-k-1-a-lesson",
    "grade_level": "K",
@@ -656,7 +614,12 @@
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.K.1.A",
+    "L.K.1.B",
+    "L.K.2.A",
+    "L.K.2.D"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -670,7 +633,7 @@
      "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 17,
     "visual_types": [
      "inline_svg"
     ],
@@ -679,131 +642,6 @@
    },
    "tags": [
     "language"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-k-ela-unit-phonics-word-recognition-test",
-   "grade_level": "K",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Phonics Word Recognition",
-   "lesson_number": null,
-   "lesson_title": "Phonics & Word Recognition Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Phonics & Word Recognition Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "phonics-word-recognition",
-    "s3": {
-     "teacher_html": "elementary/K/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "teacher_pdf": "elementary/K/ELA/_unit-tests/phonics-word-recognition__test.pdf",
-     "student_html": "derived/student/elementary/K/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/phonics-word-recognition__test.pdf"
-    },
-    "question_count": 11,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 13706
-   },
-   "tags": [
-    "phonics",
-    "word",
-    "recognition"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-k-ela-unit-phonological-awareness-test",
-   "grade_level": "K",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Phonological Awareness",
-   "lesson_number": null,
-   "lesson_title": "Phonological Awareness Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Phonological Awareness Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "phonological-awareness",
-    "s3": {
-     "teacher_html": "elementary/K/ELA/_unit-tests/phonological-awareness__test.html",
-     "teacher_pdf": "elementary/K/ELA/_unit-tests/phonological-awareness__test.pdf",
-     "student_html": "derived/student/elementary/K/ELA/_unit-tests/phonological-awareness__test.html",
-     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/phonological-awareness__test.pdf"
-    },
-    "question_count": 13,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 13170
-   },
-   "tags": [
-    "phonological",
-    "awareness"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-k-ela-unit-print-concepts-test",
-   "grade_level": "K",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Print Concepts",
-   "lesson_number": null,
-   "lesson_title": "Print Concepts Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Print Concepts Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "print-concepts",
-    "s3": {
-     "teacher_html": "elementary/K/ELA/_unit-tests/print-concepts__test.html",
-     "teacher_pdf": "elementary/K/ELA/_unit-tests/print-concepts__test.pdf",
-     "student_html": "derived/student/elementary/K/ELA/_unit-tests/print-concepts__test.html",
-     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/print-concepts__test.pdf"
-    },
-    "question_count": 13,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 10688
-   },
-   "tags": [
-    "print",
-    "concepts"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -3224,6 +3062,203 @@
    "version": 1
   },
   {
+   "activity_id": "ws-k-ela-unit-fluency-test",
+   "grade_level": "K",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Fluency",
+   "lesson_number": null,
+   "lesson_title": "Fluency Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.K.4"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fluency Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fluency",
+    "s3": {
+     "teacher_html": "elementary/K/ELA/_unit-tests/fluency__test.html",
+     "teacher_pdf": "elementary/K/ELA/_unit-tests/fluency__test.pdf",
+     "student_html": "derived/student/elementary/K/ELA/_unit-tests/fluency__test.html",
+     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/fluency__test.pdf"
+    },
+    "question_count": 10,
+    "points": 10,
+    "visual_types": [
+     "inline_svg",
+     "drawing"
+    ],
+    "art": "svg",
+    "size_bytes": 10519
+   },
+   "tags": [
+    "fluency",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-k-ela-unit-phonics-word-recognition-test",
+   "grade_level": "K",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Phonics & Word Recognition",
+   "lesson_number": null,
+   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.K.3.A",
+    "RF.K.3.B",
+    "RF.K.3.C",
+    "RF.K.3.D"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonics & Word Recognition Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonics-word-recognition",
+    "s3": {
+     "teacher_html": "elementary/K/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "teacher_pdf": "elementary/K/ELA/_unit-tests/phonics-word-recognition__test.pdf",
+     "student_html": "derived/student/elementary/K/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+    },
+    "question_count": 11,
+    "points": 11,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 13706
+   },
+   "tags": [
+    "phonics",
+    "word",
+    "recognition",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-k-ela-unit-phonological-awareness-test",
+   "grade_level": "K",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Phonological Awareness",
+   "lesson_number": null,
+   "lesson_title": "Phonological Awareness Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.K.2.A",
+    "RF.K.2.B",
+    "RF.K.2.C",
+    "RF.K.2.D",
+    "RF.K.2.E"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonological Awareness Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonological-awareness",
+    "s3": {
+     "teacher_html": "elementary/K/ELA/_unit-tests/phonological-awareness__test.html",
+     "teacher_pdf": "elementary/K/ELA/_unit-tests/phonological-awareness__test.pdf",
+     "student_html": "derived/student/elementary/K/ELA/_unit-tests/phonological-awareness__test.html",
+     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/phonological-awareness__test.pdf"
+    },
+    "question_count": 13,
+    "points": 15,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 13170
+   },
+   "tags": [
+    "phonological",
+    "awareness",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-k-ela-unit-print-concepts-test",
+   "grade_level": "K",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Print Concepts",
+   "lesson_number": null,
+   "lesson_title": "Print Concepts Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.K.1.A",
+    "RF.K.1.B",
+    "RF.K.1.C",
+    "RF.K.1.D"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Print Concepts Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "print-concepts",
+    "s3": {
+     "teacher_html": "elementary/K/ELA/_unit-tests/print-concepts__test.html",
+     "teacher_pdf": "elementary/K/ELA/_unit-tests/print-concepts__test.pdf",
+     "student_html": "derived/student/elementary/K/ELA/_unit-tests/print-concepts__test.html",
+     "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/print-concepts__test.pdf"
+    },
+    "question_count": 13,
+    "points": 12,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 10688
+   },
+   "tags": [
+    "print",
+    "concepts",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-k-ela-unit-reading-informational-test",
    "grade_level": "K",
    "grade_band": "K-2",
@@ -3234,7 +3269,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.K.1",
+    "RI.K.2",
+    "RI.K.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -3248,7 +3287,7 @@
      "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 10,
-    "points": null,
+    "points": 13,
     "visual_types": [
      "inline_svg",
      "drawing"
@@ -3277,7 +3316,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.K.1",
+    "RL.K.2",
+    "RL.K.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -3291,7 +3334,7 @@
      "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 10,
-    "points": null,
+    "points": 13,
     "visual_types": [
      "inline_svg",
      "drawing"
@@ -3626,11 +3669,15 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Speaking Listening",
+   "unit_title": "Speaking & Listening",
    "lesson_number": null,
    "lesson_title": "Speaking & Listening Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "SL.K.1",
+    "SL.K.2",
+    "SL.K.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Speaking & Listening Unit Test",
@@ -3644,7 +3691,7 @@
      "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/speaking-listening__test.pdf"
     },
     "question_count": 11,
-    "points": null,
+    "points": 14,
     "visual_types": [
      "inline_svg"
     ],
@@ -4135,7 +4182,11 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.K.1",
+    "W.K.2",
+    "W.K.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -4149,7 +4200,7 @@
      "student_pdf": "derived/student/elementary/K/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 4,
-    "points": null,
+    "points": 4,
     "visual_types": [
      "inline_svg",
      "drawing"
@@ -4167,58 +4218,25 @@
    "version": 1
   },
   {
-   "activity_id": "ws-k-math-unit-base-ten-test",
-   "grade_level": "K",
-   "grade_band": "K-2",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Base Ten",
-   "lesson_number": null,
-   "lesson_title": "Base Ten Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Base Ten Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "base-ten",
-    "s3": {
-     "teacher_html": "elementary/K/Math/_unit-tests/base-ten__test.html",
-     "teacher_pdf": "elementary/K/Math/_unit-tests/base-ten__test.pdf",
-     "student_html": "derived/student/elementary/K/Math/_unit-tests/base-ten__test.html",
-     "student_pdf": "derived/student/elementary/K/Math/_unit-tests/base-ten__test.pdf"
-    },
-    "question_count": 15,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 13591
-   },
-   "tags": [
-    "base"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-k-math-unit-counting-cardinality-test",
    "grade_level": "K",
    "grade_band": "K-2",
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Counting Cardinality",
+   "unit_title": "Counting & Cardinality",
    "lesson_number": null,
    "lesson_title": "Counting & Cardinality Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "K.CC.A.1",
+    "K.CC.A.2",
+    "K.CC.A.3",
+    "K.CC.B.4",
+    "K.CC.B.5",
+    "K.CC.C.6",
+    "K.CC.C.7"
+   ],
    "standard_description": null,
    "content": {
     "title": "Counting & Cardinality Unit Test",
@@ -4232,7 +4250,7 @@
      "student_pdf": "derived/student/elementary/K/Math/_unit-tests/counting-cardinality__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -6318,17 +6336,68 @@
    "version": 1
   },
   {
+   "activity_id": "ws-k-math-unit-base-ten-test",
+   "grade_level": "K",
+   "grade_band": "K-2",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations in Base Ten",
+   "lesson_number": null,
+   "lesson_title": "Base Ten Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "K.NBT.A.1"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Base Ten Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "base-ten",
+    "s3": {
+     "teacher_html": "elementary/K/Math/_unit-tests/base-ten__test.html",
+     "teacher_pdf": "elementary/K/Math/_unit-tests/base-ten__test.pdf",
+     "student_html": "derived/student/elementary/K/Math/_unit-tests/base-ten__test.html",
+     "student_pdf": "derived/student/elementary/K/Math/_unit-tests/base-ten__test.pdf"
+    },
+    "question_count": 15,
+    "points": 18,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 13591
+   },
+   "tags": [
+    "base",
+    "number",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-k-math-unit-operations-algebraic-test",
    "grade_level": "K",
    "grade_band": "K-2",
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "K.OA.A.1",
+    "K.OA.A.2",
+    "K.OA.A.3",
+    "K.OA.A.4",
+    "K.OA.A.5"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -6342,7 +6411,7 @@
      "student_pdf": "derived/student/elementary/K/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 19,
     "visual_types": [
      "inline_svg"
     ],
@@ -8503,47 +8572,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-1-ela-unit-fluency-test",
-   "grade_level": "1",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fluency",
-   "lesson_number": null,
-   "lesson_title": "Fluency Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fluency Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fluency",
-    "s3": {
-     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/fluency__test.html",
-     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/fluency__test.pdf",
-     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/fluency__test.html",
-     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/fluency__test.pdf"
-    },
-    "question_count": 5,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 9017
-   },
-   "tags": [
-    "fluency"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-1-ela-l-1-1-a-lesson",
    "grade_level": "1",
    "grade_band": "K-2",
@@ -9588,7 +9616,15 @@
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.1.1.A",
+    "L.1.1.B",
+    "L.1.1.C",
+    "L.1.1.E",
+    "L.1.1.J",
+    "L.1.2.B",
+    "L.1.2.E"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -9602,7 +9638,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 9,
-    "points": null,
+    "points": 12,
     "visual_types": [
      "inline_svg"
     ],
@@ -9611,129 +9647,6 @@
    },
    "tags": [
     "language"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-1-ela-unit-phonics-word-recognition-test",
-   "grade_level": "1",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Phonics Word Recognition",
-   "lesson_number": null,
-   "lesson_title": "Phonics & Word Recognition Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Phonics & Word Recognition Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "phonics-word-recognition",
-    "s3": {
-     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.pdf",
-     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.pdf"
-    },
-    "question_count": 8,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 8884
-   },
-   "tags": [
-    "phonics",
-    "word",
-    "recognition"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-1-ela-unit-phonological-awareness-test",
-   "grade_level": "1",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Phonological Awareness",
-   "lesson_number": null,
-   "lesson_title": "Phonological Awareness Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Phonological Awareness Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "phonological-awareness",
-    "s3": {
-     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.html",
-     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.pdf",
-     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.html",
-     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.pdf"
-    },
-    "question_count": 7,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 10539
-   },
-   "tags": [
-    "phonological",
-    "awareness"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-1-ela-unit-print-concepts-test",
-   "grade_level": "1",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Print Concepts",
-   "lesson_number": null,
-   "lesson_title": "Print Concepts Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Print Concepts Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "print-concepts",
-    "s3": {
-     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/print-concepts__test.html",
-     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/print-concepts__test.pdf",
-     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/print-concepts__test.html",
-     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/print-concepts__test.pdf"
-    },
-    "question_count": 6,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 8375
-   },
-   "tags": [
-    "print",
-    "concepts"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -12309,6 +12222,197 @@
    "version": 1
   },
   {
+   "activity_id": "ws-1-ela-unit-fluency-test",
+   "grade_level": "1",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Fluency",
+   "lesson_number": null,
+   "lesson_title": "Fluency Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.1.4.B"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fluency Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fluency",
+    "s3": {
+     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/fluency__test.html",
+     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/fluency__test.pdf",
+     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/fluency__test.html",
+     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/fluency__test.pdf"
+    },
+    "question_count": 5,
+    "points": 5,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 9017
+   },
+   "tags": [
+    "fluency",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-1-ela-unit-phonics-word-recognition-test",
+   "grade_level": "1",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Phonics & Word Recognition",
+   "lesson_number": null,
+   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.1.3.A",
+    "RF.1.3.B",
+    "RF.1.3.C",
+    "RF.1.3.F",
+    "RF.1.3.G"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonics & Word Recognition Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonics-word-recognition",
+    "s3": {
+     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.pdf",
+     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+    },
+    "question_count": 8,
+    "points": 8,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 8884
+   },
+   "tags": [
+    "phonics",
+    "word",
+    "recognition",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-1-ela-unit-phonological-awareness-test",
+   "grade_level": "1",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Phonological Awareness",
+   "lesson_number": null,
+   "lesson_title": "Phonological Awareness Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.1.2.A",
+    "RF.1.2.B",
+    "RF.1.2.C",
+    "RF.1.2.D"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonological Awareness Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonological-awareness",
+    "s3": {
+     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.html",
+     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.pdf",
+     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.html",
+     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/phonological-awareness__test.pdf"
+    },
+    "question_count": 7,
+    "points": 8,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 10539
+   },
+   "tags": [
+    "phonological",
+    "awareness",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-1-ela-unit-print-concepts-test",
+   "grade_level": "1",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Print Concepts",
+   "lesson_number": null,
+   "lesson_title": "Print Concepts Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.1.1.A"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Print Concepts Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "print-concepts",
+    "s3": {
+     "teacher_html": "elementary/Grade 1/ELA/_unit-tests/print-concepts__test.html",
+     "teacher_pdf": "elementary/Grade 1/ELA/_unit-tests/print-concepts__test.pdf",
+     "student_html": "derived/student/elementary/Grade 1/ELA/_unit-tests/print-concepts__test.html",
+     "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/print-concepts__test.pdf"
+    },
+    "question_count": 6,
+    "points": 7,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 8375
+   },
+   "tags": [
+    "print",
+    "concepts",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-1-ela-unit-reading-informational-test",
    "grade_level": "1",
    "grade_band": "K-2",
@@ -12319,7 +12423,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.1.1",
+    "RI.1.2",
+    "RI.1.5"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -12333,7 +12441,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -12361,7 +12469,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.1.1",
+    "RL.1.2",
+    "RL.1.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -12375,7 +12487,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 7,
     "visual_types": [
      "inline_svg"
     ],
@@ -12711,11 +12823,14 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Speaking Listening",
+   "unit_title": "Speaking & Listening",
    "lesson_number": null,
    "lesson_title": "Speaking & Listening Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "SL.1.1",
+    "SL.1.2"
+   ],
    "standard_description": null,
    "content": {
     "title": "Speaking & Listening Unit Test",
@@ -12729,7 +12844,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/speaking-listening__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -13219,7 +13334,11 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.1.1",
+    "W.1.2",
+    "W.1.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -13233,7 +13352,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 1,
-    "points": null,
+    "points": 1,
     "visual_types": [
      "drawing"
     ],
@@ -15609,47 +15728,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-1-math-unit-base-ten-test",
-   "grade_level": "1",
-   "grade_band": "K-2",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Base Ten",
-   "lesson_number": null,
-   "lesson_title": "Base Ten Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Base Ten Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "base-ten",
-    "s3": {
-     "teacher_html": "elementary/Grade 1/Math/_unit-tests/base-ten__test.html",
-     "teacher_pdf": "elementary/Grade 1/Math/_unit-tests/base-ten__test.pdf",
-     "student_html": "derived/student/elementary/Grade 1/Math/_unit-tests/base-ten__test.html",
-     "student_pdf": "derived/student/elementary/Grade 1/Math/_unit-tests/base-ten__test.pdf"
-    },
-    "question_count": 15,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 12348
-   },
-   "tags": [
-    "base"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-1-math-unit-geometry-test",
    "grade_level": "1",
    "grade_band": "K-2",
@@ -15660,7 +15738,11 @@
    "lesson_number": null,
    "lesson_title": "Geometry Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "1.G.A.1",
+    "1.G.A.2",
+    "1.G.A.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Geometry Unit Test",
@@ -15674,7 +15756,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/Math/_unit-tests/geometry__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 17,
     "visual_types": [
      "inline_svg"
     ],
@@ -15697,11 +15779,15 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Measurement Data",
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measurement & Data Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "1.MD.A.1",
+    "1.MD.A.2",
+    "1.MD.B.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Measurement & Data Unit Test",
@@ -15715,7 +15801,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/Math/_unit-tests/measurement-data__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -15733,17 +15819,76 @@
    "version": 1
   },
   {
+   "activity_id": "ws-1-math-unit-base-ten-test",
+   "grade_level": "1",
+   "grade_band": "K-2",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations in Base Ten",
+   "lesson_number": null,
+   "lesson_title": "Base Ten Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "1.NBT.A.1",
+    "1.NBT.B.2",
+    "1.NBT.B.3",
+    "1.NBT.C.4",
+    "1.NBT.C.5",
+    "1.NBT.C.6"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Base Ten Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "base-ten",
+    "s3": {
+     "teacher_html": "elementary/Grade 1/Math/_unit-tests/base-ten__test.html",
+     "teacher_pdf": "elementary/Grade 1/Math/_unit-tests/base-ten__test.pdf",
+     "student_html": "derived/student/elementary/Grade 1/Math/_unit-tests/base-ten__test.html",
+     "student_pdf": "derived/student/elementary/Grade 1/Math/_unit-tests/base-ten__test.pdf"
+    },
+    "question_count": 15,
+    "points": 19,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 12348
+   },
+   "tags": [
+    "base",
+    "number",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-1-math-unit-operations-algebraic-test",
    "grade_level": "1",
    "grade_band": "K-2",
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "1.OA.A.1",
+    "1.OA.A.2",
+    "1.OA.B.3",
+    "1.OA.B.4",
+    "1.OA.C.5",
+    "1.OA.C.6",
+    "1.OA.D.7",
+    "1.OA.D.8"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -15757,7 +15902,7 @@
      "student_pdf": "derived/student/elementary/Grade 1/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 20,
     "visual_types": [],
     "art": "none",
     "size_bytes": 10497
@@ -17787,47 +17932,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-2-ela-unit-fluency-test",
-   "grade_level": "2",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fluency",
-   "lesson_number": null,
-   "lesson_title": "Fluency Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fluency Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fluency",
-    "s3": {
-     "teacher_html": "elementary/Grade 2/ELA/_unit-tests/fluency__test.html",
-     "teacher_pdf": "elementary/Grade 2/ELA/_unit-tests/fluency__test.pdf",
-     "student_html": "derived/student/elementary/Grade 2/ELA/_unit-tests/fluency__test.html",
-     "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/fluency__test.pdf"
-    },
-    "question_count": 5,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 9075
-   },
-   "tags": [
-    "fluency"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-2-ela-l-2-1-b-lesson",
    "grade_level": "2",
    "grade_band": "K-2",
@@ -18711,7 +18815,14 @@
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.2.1.B",
+    "L.2.1.D",
+    "L.2.1.E",
+    "L.2.1.F",
+    "L.2.2.C",
+    "L.2.2.D"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -18725,54 +18836,13 @@
      "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 8,
-    "points": null,
+    "points": 9,
     "visual_types": [],
     "art": "none",
     "size_bytes": 8822
    },
    "tags": [
     "language"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-2-ela-unit-phonics-word-recognition-test",
-   "grade_level": "2",
-   "grade_band": "K-2",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Phonics Word Recognition",
-   "lesson_number": null,
-   "lesson_title": "Phonics & Word Recognition Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Phonics & Word Recognition Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "phonics-word-recognition",
-    "s3": {
-     "teacher_html": "elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "teacher_pdf": "elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.pdf",
-     "student_html": "derived/student/elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.pdf"
-    },
-    "question_count": 7,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 8637
-   },
-   "tags": [
-    "phonics",
-    "word",
-    "recognition"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -20591,6 +20661,102 @@
    "version": 1
   },
   {
+   "activity_id": "ws-2-ela-unit-fluency-test",
+   "grade_level": "2",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Fluency",
+   "lesson_number": null,
+   "lesson_title": "Fluency Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.2.4.B"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fluency Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fluency",
+    "s3": {
+     "teacher_html": "elementary/Grade 2/ELA/_unit-tests/fluency__test.html",
+     "teacher_pdf": "elementary/Grade 2/ELA/_unit-tests/fluency__test.pdf",
+     "student_html": "derived/student/elementary/Grade 2/ELA/_unit-tests/fluency__test.html",
+     "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/fluency__test.pdf"
+    },
+    "question_count": 5,
+    "points": 5,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 9075
+   },
+   "tags": [
+    "fluency",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-2-ela-unit-phonics-word-recognition-test",
+   "grade_level": "2",
+   "grade_band": "K-2",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Reading Foundational Skills - Phonics & Word Recognition",
+   "lesson_number": null,
+   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.2.3.A",
+    "RF.2.3.B",
+    "RF.2.3.C",
+    "RF.2.3.D",
+    "RF.2.3.F"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonics & Word Recognition Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonics-word-recognition",
+    "s3": {
+     "teacher_html": "elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "teacher_pdf": "elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.pdf",
+     "student_html": "derived/student/elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+    },
+    "question_count": 7,
+    "points": 7,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 8637
+   },
+   "tags": [
+    "phonics",
+    "word",
+    "recognition",
+    "reading",
+    "foundational",
+    "skills"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-2-ela-unit-reading-informational-test",
    "grade_level": "2",
    "grade_band": "K-2",
@@ -20601,7 +20767,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.2.1",
+    "RI.2.2",
+    "RI.2.5"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -20615,7 +20785,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -20643,7 +20813,11 @@
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.2.1",
+    "RL.2.2",
+    "RL.2.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -20657,7 +20831,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 7,
     "visual_types": [
      "inline_svg"
     ],
@@ -20990,11 +21164,14 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Speaking Listening",
+   "unit_title": "Speaking & Listening",
    "lesson_number": null,
    "lesson_title": "Speaking & Listening Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "SL.2.1",
+    "SL.2.2"
+   ],
    "standard_description": null,
    "content": {
     "title": "Speaking & Listening Unit Test",
@@ -21008,7 +21185,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/speaking-listening__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -21500,7 +21677,11 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.2.1",
+    "W.2.2",
+    "W.2.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -21514,7 +21695,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 1,
-    "points": null,
+    "points": 1,
     "visual_types": [
      "drawing"
     ],
@@ -24360,47 +24541,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-2-math-unit-base-ten-test",
-   "grade_level": "2",
-   "grade_band": "K-2",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Base Ten",
-   "lesson_number": null,
-   "lesson_title": "Base Ten Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Base Ten Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "base-ten",
-    "s3": {
-     "teacher_html": "elementary/Grade 2/Math/_unit-tests/base-ten__test.html",
-     "teacher_pdf": "elementary/Grade 2/Math/_unit-tests/base-ten__test.pdf",
-     "student_html": "derived/student/elementary/Grade 2/Math/_unit-tests/base-ten__test.html",
-     "student_pdf": "derived/student/elementary/Grade 2/Math/_unit-tests/base-ten__test.pdf"
-    },
-    "question_count": 15,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 13464
-   },
-   "tags": [
-    "base"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-2-math-unit-geometry-test",
    "grade_level": "2",
    "grade_band": "K-2",
@@ -24411,7 +24551,11 @@
    "lesson_number": null,
    "lesson_title": "Geometry Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "2.G.A.1",
+    "2.G.A.2",
+    "2.G.A.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Geometry Unit Test",
@@ -24425,7 +24569,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/Math/_unit-tests/geometry__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -24448,11 +24592,17 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Measurement Data",
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measurement & Data Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "2.MD.A.1",
+    "2.MD.B.5",
+    "2.MD.C.7",
+    "2.MD.C.8",
+    "2.MD.D.10"
+   ],
    "standard_description": null,
    "content": {
     "title": "Measurement & Data Unit Test",
@@ -24466,7 +24616,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/Math/_unit-tests/measurement-data__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -24484,17 +24634,73 @@
    "version": 1
   },
   {
+   "activity_id": "ws-2-math-unit-base-ten-test",
+   "grade_level": "2",
+   "grade_band": "K-2",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations in Base Ten",
+   "lesson_number": null,
+   "lesson_title": "Base Ten Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "2.NBT.A.1",
+    "2.NBT.A.2",
+    "2.NBT.A.3",
+    "2.NBT.A.4",
+    "2.NBT.B.5",
+    "2.NBT.B.7",
+    "2.NBT.B.8"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Base Ten Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "base-ten",
+    "s3": {
+     "teacher_html": "elementary/Grade 2/Math/_unit-tests/base-ten__test.html",
+     "teacher_pdf": "elementary/Grade 2/Math/_unit-tests/base-ten__test.pdf",
+     "student_html": "derived/student/elementary/Grade 2/Math/_unit-tests/base-ten__test.html",
+     "student_pdf": "derived/student/elementary/Grade 2/Math/_unit-tests/base-ten__test.pdf"
+    },
+    "question_count": 15,
+    "points": 19,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 13464
+   },
+   "tags": [
+    "base",
+    "number",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-2-math-unit-operations-algebraic-test",
    "grade_level": "2",
    "grade_band": "K-2",
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "2.OA.A.1",
+    "2.OA.B.2",
+    "2.OA.C.3",
+    "2.OA.C.4"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -24508,7 +24714,7 @@
      "student_pdf": "derived/student/elementary/Grade 2/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 19,
     "visual_types": [
      "inline_svg"
     ],
@@ -26926,11 +27132,13 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Fluency",
+   "unit_title": "Foundational: Fluency",
    "lesson_number": null,
    "lesson_title": "Fluency Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RF.3.4.B"
+   ],
    "standard_description": null,
    "content": {
     "title": "Fluency Unit Test",
@@ -26944,7 +27152,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/fluency__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 5,
     "visual_types": [
      "inline_svg"
     ],
@@ -26952,7 +27160,53 @@
     "size_bytes": 9126
    },
    "tags": [
-    "fluency"
+    "fluency",
+    "foundational"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-3-ela-unit-phonics-word-recognition-test",
+   "grade_level": "3",
+   "grade_band": "3-5",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Foundational: Phonics & Word Recognition",
+   "lesson_number": null,
+   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.3.3.A",
+    "RF.3.3.C"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonics & Word Recognition Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonics-word-recognition",
+    "s3": {
+     "teacher_html": "elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "teacher_pdf": "elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.pdf",
+     "student_html": "derived/student/elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+    },
+    "question_count": 6,
+    "points": 6,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 8362
+   },
+   "tags": [
+    "phonics",
+    "word",
+    "recognition",
+    "foundational"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -27265,11 +27519,13 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Language",
+   "unit_title": "Language: Conventions",
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.3.1.A"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -27283,7 +27539,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 7,
-    "points": null,
+    "points": 8,
     "visual_types": [
      "inline_svg"
     ],
@@ -27291,7 +27547,8 @@
     "size_bytes": 8983
    },
    "tags": [
-    "language"
+    "language",
+    "conventions"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -27300,39 +27557,42 @@
    "version": 1
   },
   {
-   "activity_id": "ws-3-ela-unit-phonics-word-recognition-test",
+   "activity_id": "ws-3-ela-unit-vocabulary-test",
    "grade_level": "3",
    "grade_band": "3-5",
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Phonics Word Recognition",
+   "unit_title": "Language: Vocabulary",
    "lesson_number": null,
-   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "lesson_title": "Vocabulary Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.3.4.A"
+   ],
    "standard_description": null,
    "content": {
-    "title": "Phonics & Word Recognition Unit Test",
+    "title": "Vocabulary Unit Test",
     "type": "test",
     "standard_code": null,
-    "unit_slug": "phonics-word-recognition",
+    "unit_slug": "vocabulary",
     "s3": {
-     "teacher_html": "elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "teacher_pdf": "elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.pdf",
-     "student_html": "derived/student/elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+     "teacher_html": "elementary/Grade 3/ELA/_unit-tests/vocabulary__test.html",
+     "teacher_pdf": "elementary/Grade 3/ELA/_unit-tests/vocabulary__test.pdf",
+     "student_html": "derived/student/elementary/Grade 3/ELA/_unit-tests/vocabulary__test.html",
+     "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/vocabulary__test.pdf"
     },
-    "question_count": 6,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 8362
+    "question_count": 5,
+    "points": 6,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 9131
    },
    "tags": [
-    "phonics",
-    "word",
-    "recognition"
+    "vocabulary",
+    "language"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -28706,11 +28966,15 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Informational",
+   "unit_title": "Reading: Informational",
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.3.1",
+    "RI.3.2",
+    "RI.3.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -28724,7 +28988,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -28748,11 +29012,15 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Literature",
+   "unit_title": "Reading: Literature",
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.3.1",
+    "RL.3.2",
+    "RL.3.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -28766,7 +29034,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 7,
     "visual_types": [
      "inline_svg"
     ],
@@ -28776,47 +29044,6 @@
    "tags": [
     "reading",
     "literature"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-3-ela-unit-vocabulary-test",
-   "grade_level": "3",
-   "grade_band": "3-5",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Vocabulary",
-   "lesson_number": null,
-   "lesson_title": "Vocabulary Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Vocabulary Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "vocabulary",
-    "s3": {
-     "teacher_html": "elementary/Grade 3/ELA/_unit-tests/vocabulary__test.html",
-     "teacher_pdf": "elementary/Grade 3/ELA/_unit-tests/vocabulary__test.pdf",
-     "student_html": "derived/student/elementary/Grade 3/ELA/_unit-tests/vocabulary__test.html",
-     "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/vocabulary__test.pdf"
-    },
-    "question_count": 5,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 9131
-   },
-   "tags": [
-    "vocabulary"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -29288,7 +29515,11 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.3.1",
+    "W.3.2",
+    "W.3.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -29302,7 +29533,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 2,
-    "points": null,
+    "points": 2,
     "visual_types": [
      "inline_svg",
      "drawing"
@@ -29774,20 +30005,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Area by Counting Squares",
    "activity_type": "worksheet_lesson",
    "standards": [
     "3.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize area as an attribute and measure area by counting unit squares",
    "content": {
     "title": "Area by Counting Squares",
     "type": "lesson",
     "standard_code": "3.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand area and measure by counting unit squares",
+    "description": "Recognize area as an attribute and measure area by counting unit squares",
     "s3": {
      "teacher_html": "elementary/Grade 3/Math/3.MD.C.5-6__lesson.html",
      "teacher_pdf": "elementary/Grade 3/Math/3.MD.C.5-6__lesson.pdf",
@@ -29805,7 +30036,11 @@
    "tags": [
     "area",
     "counting",
-    "squares"
+    "squares",
+    "understand",
+    "measure",
+    "measurement",
+    "data"
    ],
    "difficulty": "core",
    "estimated_minutes": 25,
@@ -29820,20 +30055,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Area Review",
    "activity_type": "worksheet_review",
    "standards": [
     "3.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize area as an attribute and measure area by counting unit squares",
    "content": {
     "title": "Area Review",
     "type": "review",
     "standard_code": "3.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand area and measure by counting unit squares",
+    "description": "Recognize area as an attribute and measure area by counting unit squares",
     "s3": {
      "teacher_html": "elementary/Grade 3/Math/3.MD.C.5-6__review.html",
      "teacher_pdf": "elementary/Grade 3/Math/3.MD.C.5-6__review.pdf",
@@ -29849,7 +30084,13 @@
     "size_bytes": 11082
    },
    "tags": [
-    "area"
+    "area",
+    "understand",
+    "measure",
+    "counting",
+    "squares",
+    "measurement",
+    "data"
    ],
    "difficulty": "core",
    "estimated_minutes": 20,
@@ -29864,20 +30105,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Area Quick Check",
    "activity_type": "worksheet_quiz",
    "standards": [
     "3.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize area as an attribute and measure area by counting unit squares",
    "content": {
     "title": "Area Quick Check",
     "type": "quiz",
     "standard_code": "3.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand area and measure by counting unit squares",
+    "description": "Recognize area as an attribute and measure area by counting unit squares",
     "s3": {
      "teacher_html": "elementary/Grade 3/Math/3.MD.C.5-6__quiz.html",
      "teacher_pdf": "elementary/Grade 3/Math/3.MD.C.5-6__quiz.pdf",
@@ -29895,7 +30136,12 @@
    "tags": [
     "area",
     "quick",
-    "check"
+    "check",
+    "understand",
+    "measure",
+    "counting",
+    "squares",
+    "measurement"
    ],
    "difficulty": "core",
    "estimated_minutes": 15,
@@ -31972,86 +32218,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-3-math-unit-base-ten-test",
-   "grade_level": "3",
-   "grade_band": "3-5",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Base Ten",
-   "lesson_number": null,
-   "lesson_title": "Base Ten Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Base Ten Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "base-ten",
-    "s3": {
-     "teacher_html": "elementary/Grade 3/Math/_unit-tests/base-ten__test.html",
-     "teacher_pdf": "elementary/Grade 3/Math/_unit-tests/base-ten__test.pdf",
-     "student_html": "derived/student/elementary/Grade 3/Math/_unit-tests/base-ten__test.html",
-     "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/base-ten__test.pdf"
-    },
-    "question_count": 14,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 10064
-   },
-   "tags": [
-    "base"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-3-math-unit-fractions-test",
-   "grade_level": "3",
-   "grade_band": "3-5",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fractions",
-   "lesson_number": null,
-   "lesson_title": "Fractions Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fractions Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fractions",
-    "s3": {
-     "teacher_html": "elementary/Grade 3/Math/_unit-tests/fractions__test.html",
-     "teacher_pdf": "elementary/Grade 3/Math/_unit-tests/fractions__test.pdf",
-     "student_html": "derived/student/elementary/Grade 3/Math/_unit-tests/fractions__test.html",
-     "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/fractions__test.pdf"
-    },
-    "question_count": 14,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 13234
-   },
-   "tags": [
-    "fractions"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-3-math-unit-geometry-test",
    "grade_level": "3",
    "grade_band": "3-5",
@@ -32062,7 +32228,10 @@
    "lesson_number": null,
    "lesson_title": "Geometry Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "3.G.A.1",
+    "3.G.A.2"
+   ],
    "standard_description": null,
    "content": {
     "title": "Geometry Unit Test",
@@ -32076,7 +32245,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/geometry__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 16,
     "visual_types": [
      "inline_svg"
     ],
@@ -32099,11 +32268,16 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Measurement Data",
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measurement & Data Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "3.MD.A.1",
+    "3.MD.B.3",
+    "3.MD.C.5-7",
+    "3.MD.D.8"
+   ],
    "standard_description": null,
    "content": {
     "title": "Measurement & Data Unit Test",
@@ -32117,7 +32291,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/measurement-data__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 17,
     "visual_types": [
      "inline_svg"
     ],
@@ -32135,17 +32309,116 @@
    "version": 1
   },
   {
+   "activity_id": "ws-3-math-unit-base-ten-test",
+   "grade_level": "3",
+   "grade_band": "3-5",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations in Base Ten",
+   "lesson_number": null,
+   "lesson_title": "Base Ten Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "3.NBT.A.1",
+    "3.NBT.A.2"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Base Ten Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "base-ten",
+    "s3": {
+     "teacher_html": "elementary/Grade 3/Math/_unit-tests/base-ten__test.html",
+     "teacher_pdf": "elementary/Grade 3/Math/_unit-tests/base-ten__test.pdf",
+     "student_html": "derived/student/elementary/Grade 3/Math/_unit-tests/base-ten__test.html",
+     "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/base-ten__test.pdf"
+    },
+    "question_count": 14,
+    "points": 17,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 10064
+   },
+   "tags": [
+    "base",
+    "number",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-3-math-unit-fractions-test",
+   "grade_level": "3",
+   "grade_band": "3-5",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations—Fractions",
+   "lesson_number": null,
+   "lesson_title": "Fractions Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "3.NF.A.1",
+    "3.NF.A.2",
+    "3.NF.A.3"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fractions Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fractions",
+    "s3": {
+     "teacher_html": "elementary/Grade 3/Math/_unit-tests/fractions__test.html",
+     "teacher_pdf": "elementary/Grade 3/Math/_unit-tests/fractions__test.pdf",
+     "student_html": "derived/student/elementary/Grade 3/Math/_unit-tests/fractions__test.html",
+     "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/fractions__test.pdf"
+    },
+    "question_count": 14,
+    "points": 17,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 13234
+   },
+   "tags": [
+    "fractions",
+    "number",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
    "activity_id": "ws-3-math-unit-operations-algebraic-test",
    "grade_level": "3",
    "grade_band": "3-5",
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "3.OA.A.1",
+    "3.OA.A.2",
+    "3.OA.A.3",
+    "3.OA.A.4",
+    "3.OA.B.5",
+    "3.OA.C.7",
+    "3.OA.D.8"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -32159,7 +32432,7 @@
      "student_pdf": "derived/student/elementary/Grade 3/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 13,
-    "points": null,
+    "points": 17,
     "visual_types": [
      "inline_svg"
     ],
@@ -36275,20 +36548,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Economics",
    "lesson_number": null,
    "lesson_title": "Limited Resources, Tough Choices",
    "activity_type": "worksheet_lesson",
    "standards": [
     "D2.Eco.1b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare the benefits and costs of individual choices about goods and services.",
    "content": {
     "title": "Limited Resources, Tough Choices",
     "type": "lesson",
     "standard_code": "D2.Eco.1b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "Goods and services in my community",
+    "description": "Compare the benefits and costs of individual choices about goods and services.",
     "s3": {
      "teacher_html": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__lesson.html",
      "teacher_pdf": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__lesson.pdf",
@@ -36310,7 +36583,11 @@
     "limited",
     "resources",
     "tough",
-    "choices"
+    "choices",
+    "goods",
+    "services",
+    "community",
+    "economics"
    ],
    "difficulty": "core",
    "estimated_minutes": 25,
@@ -36325,20 +36602,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Economics",
    "lesson_number": null,
    "lesson_title": "Limited Resources, Tough Choices",
    "activity_type": "worksheet_review",
    "standards": [
     "D2.Eco.1b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare the benefits and costs of individual choices about goods and services.",
    "content": {
     "title": "Limited Resources, Tough Choices",
     "type": "review",
     "standard_code": "D2.Eco.1b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "Goods and services in my community",
+    "description": "Compare the benefits and costs of individual choices about goods and services.",
     "s3": {
      "teacher_html": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__review.html",
      "teacher_pdf": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__review.pdf",
@@ -36357,7 +36634,11 @@
     "limited",
     "resources",
     "tough",
-    "choices"
+    "choices",
+    "goods",
+    "services",
+    "community",
+    "economics"
    ],
    "difficulty": "core",
    "estimated_minutes": 20,
@@ -36372,20 +36653,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Economics",
    "lesson_number": null,
    "lesson_title": "Limited Resources, Tough Choices",
    "activity_type": "worksheet_quiz",
    "standards": [
     "D2.Eco.1b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare the benefits and costs of individual choices about goods and services.",
    "content": {
     "title": "Limited Resources, Tough Choices",
     "type": "quiz",
     "standard_code": "D2.Eco.1b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "Goods and services in my community",
+    "description": "Compare the benefits and costs of individual choices about goods and services.",
     "s3": {
      "teacher_html": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__quiz.html",
      "teacher_pdf": "elementary/Grade 3/Social Studies/D2.Eco.1b.3-5__quiz.pdf",
@@ -36406,7 +36687,11 @@
     "limited",
     "resources",
     "tough",
-    "choices"
+    "choices",
+    "goods",
+    "services",
+    "community",
+    "economics"
    ],
    "difficulty": "core",
    "estimated_minutes": 15,
@@ -38848,11 +39133,13 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Fluency",
+   "unit_title": "Foundational: Fluency",
    "lesson_number": null,
    "lesson_title": "Fluency Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RF.4.4.B"
+   ],
    "standard_description": null,
    "content": {
     "title": "Fluency Unit Test",
@@ -38866,7 +39153,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/fluency__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 5,
     "visual_types": [
      "inline_svg"
     ],
@@ -38874,7 +39161,52 @@
     "size_bytes": 9661
    },
    "tags": [
-    "fluency"
+    "fluency",
+    "foundational"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-4-ela-unit-phonics-word-recognition-test",
+   "grade_level": "4",
+   "grade_band": "3-5",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Foundational: Phonics & Word Recognition",
+   "lesson_number": null,
+   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "RF.4.3.A"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Phonics & Word Recognition Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "phonics-word-recognition",
+    "s3": {
+     "teacher_html": "elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "teacher_pdf": "elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.pdf",
+     "student_html": "derived/student/elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.html",
+     "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+    },
+    "question_count": 6,
+    "points": 6,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 8515
+   },
+   "tags": [
+    "phonics",
+    "word",
+    "recognition",
+    "foundational"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -39336,11 +39668,14 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Language",
+   "unit_title": "Language: Conventions",
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.4.1.A",
+    "L.4.1.F"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -39354,13 +39689,14 @@
      "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 7,
-    "points": null,
+    "points": 8,
     "visual_types": [],
     "art": "none",
     "size_bytes": 8854
    },
    "tags": [
-    "language"
+    "language",
+    "conventions"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -39369,39 +39705,42 @@
    "version": 1
   },
   {
-   "activity_id": "ws-4-ela-unit-phonics-word-recognition-test",
+   "activity_id": "ws-4-ela-unit-vocabulary-test",
    "grade_level": "4",
    "grade_band": "3-5",
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Phonics Word Recognition",
+   "unit_title": "Language: Vocabulary",
    "lesson_number": null,
-   "lesson_title": "Phonics & Word Recognition Unit Test",
+   "lesson_title": "Vocabulary Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.4.4.B"
+   ],
    "standard_description": null,
    "content": {
-    "title": "Phonics & Word Recognition Unit Test",
+    "title": "Vocabulary Unit Test",
     "type": "test",
     "standard_code": null,
-    "unit_slug": "phonics-word-recognition",
+    "unit_slug": "vocabulary",
     "s3": {
-     "teacher_html": "elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "teacher_pdf": "elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.pdf",
-     "student_html": "derived/student/elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.html",
-     "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/phonics-word-recognition__test.pdf"
+     "teacher_html": "elementary/Grade 4/ELA/_unit-tests/vocabulary__test.html",
+     "teacher_pdf": "elementary/Grade 4/ELA/_unit-tests/vocabulary__test.pdf",
+     "student_html": "derived/student/elementary/Grade 4/ELA/_unit-tests/vocabulary__test.html",
+     "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/vocabulary__test.pdf"
     },
-    "question_count": 6,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 8515
+    "question_count": 5,
+    "points": 6,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 8711
    },
    "tags": [
-    "phonics",
-    "word",
-    "recognition"
+    "vocabulary",
+    "language"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -40787,11 +41126,16 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Informational",
+   "unit_title": "Reading: Informational",
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.4.1",
+    "RI.4.2",
+    "RI.4.3",
+    "RI.4.5"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -40805,7 +41149,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -40829,11 +41173,15 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Literature",
+   "unit_title": "Reading: Literature",
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.4.1",
+    "RL.4.2",
+    "RL.4.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -40847,7 +41195,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 7,
     "visual_types": [
      "inline_svg"
     ],
@@ -40857,47 +41205,6 @@
    "tags": [
     "reading",
     "literature"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-4-ela-unit-vocabulary-test",
-   "grade_level": "4",
-   "grade_band": "3-5",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Vocabulary",
-   "lesson_number": null,
-   "lesson_title": "Vocabulary Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Vocabulary Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "vocabulary",
-    "s3": {
-     "teacher_html": "elementary/Grade 4/ELA/_unit-tests/vocabulary__test.html",
-     "teacher_pdf": "elementary/Grade 4/ELA/_unit-tests/vocabulary__test.pdf",
-     "student_html": "derived/student/elementary/Grade 4/ELA/_unit-tests/vocabulary__test.html",
-     "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/vocabulary__test.pdf"
-    },
-    "question_count": 5,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 8711
-   },
-   "tags": [
-    "vocabulary"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -41526,7 +41833,12 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.4.1",
+    "W.4.2",
+    "W.4.3",
+    "W.4.9"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -41540,7 +41852,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 1,
-    "points": null,
+    "points": 3,
     "visual_types": [
      "inline_svg"
     ],
@@ -42314,20 +42626,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measuring Angles",
    "activity_type": "worksheet_lesson",
    "standards": [
     "4.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
    "content": {
     "title": "Measuring Angles",
     "type": "lesson",
     "standard_code": "4.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand angle concepts and measure with a protractor",
+    "description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
     "s3": {
      "teacher_html": "elementary/Grade 4/Math/4.MD.C.5-6__lesson.html",
      "teacher_pdf": "elementary/Grade 4/Math/4.MD.C.5-6__lesson.pdf",
@@ -42344,7 +42656,13 @@
    },
    "tags": [
     "measuring",
-    "angles"
+    "angles",
+    "understand",
+    "angle",
+    "concepts",
+    "measure",
+    "protractor",
+    "measurement"
    ],
    "difficulty": "core",
    "estimated_minutes": 25,
@@ -42359,20 +42677,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measuring Angles Review",
    "activity_type": "worksheet_review",
    "standards": [
     "4.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
    "content": {
     "title": "Measuring Angles Review",
     "type": "review",
     "standard_code": "4.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand angle concepts and measure with a protractor",
+    "description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
     "s3": {
      "teacher_html": "elementary/Grade 4/Math/4.MD.C.5-6__review.html",
      "teacher_pdf": "elementary/Grade 4/Math/4.MD.C.5-6__review.pdf",
@@ -42389,7 +42707,13 @@
    },
    "tags": [
     "measuring",
-    "angles"
+    "angles",
+    "understand",
+    "angle",
+    "concepts",
+    "measure",
+    "protractor",
+    "measurement"
    ],
    "difficulty": "core",
    "estimated_minutes": 20,
@@ -42404,20 +42728,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measuring Angles Quick Check",
    "activity_type": "worksheet_quiz",
    "standards": [
     "4.MD.C.5-6"
    ],
-   "standard_description": null,
+   "standard_description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
    "content": {
     "title": "Measuring Angles Quick Check",
     "type": "quiz",
     "standard_code": "4.MD.C.5-6",
-    "topic": null,
-    "description": null,
+    "topic": "Understand angle concepts and measure with a protractor",
+    "description": "Understand angles as turns through circular arcs; measure and sketch angles with a protractor",
     "s3": {
      "teacher_html": "elementary/Grade 4/Math/4.MD.C.5-6__quiz.html",
      "teacher_pdf": "elementary/Grade 4/Math/4.MD.C.5-6__quiz.pdf",
@@ -42436,7 +42760,11 @@
     "measuring",
     "angles",
     "quick",
-    "check"
+    "check",
+    "understand",
+    "angle",
+    "concepts",
+    "measure"
    ],
    "difficulty": "core",
    "estimated_minutes": 15,
@@ -44946,46 +45274,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-4-math-unit-fractions-decimals-test",
-   "grade_level": "4",
-   "grade_band": "3-5",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fractions Decimals",
-   "lesson_number": null,
-   "lesson_title": "Fractions & Decimals Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fractions & Decimals Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fractions-decimals",
-    "s3": {
-     "teacher_html": "elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.html",
-     "teacher_pdf": "elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.pdf",
-     "student_html": "derived/student/elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.html",
-     "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.pdf"
-    },
-    "question_count": 16,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 10766
-   },
-   "tags": [
-    "fractions",
-    "decimals"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-4-math-unit-geometry-test",
    "grade_level": "4",
    "grade_band": "3-5",
@@ -44996,7 +45284,10 @@
    "lesson_number": null,
    "lesson_title": "Geometry Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "4.G.A.1",
+    "4.G.A.2"
+   ],
    "standard_description": null,
    "content": {
     "title": "Geometry Unit Test",
@@ -45010,7 +45301,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/geometry__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -45033,11 +45324,16 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Measurement Data",
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measurement & Data Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "4.MD.A.1",
+    "4.MD.A.2",
+    "4.MD.A.3",
+    "4.MD.C.5-6"
+   ],
    "standard_description": null,
    "content": {
     "title": "Measurement & Data Unit Test",
@@ -45051,7 +45347,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/measurement-data__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 19,
     "visual_types": [
      "inline_svg"
     ],
@@ -45075,11 +45371,18 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Number Base Ten",
+   "unit_title": "Number & Operations in Base Ten",
    "lesson_number": null,
    "lesson_title": "Number & Base Ten Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "4.NBT.A.1",
+    "4.NBT.A.2",
+    "4.NBT.A.3",
+    "4.NBT.B.4",
+    "4.NBT.B.5",
+    "4.NBT.B.6"
+   ],
    "standard_description": null,
    "content": {
     "title": "Number & Base Ten Unit Test",
@@ -45093,14 +45396,64 @@
      "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/number-base-ten__test.pdf"
     },
     "question_count": 16,
-    "points": null,
+    "points": 20,
     "visual_types": [],
     "art": "none",
     "size_bytes": 10815
    },
    "tags": [
     "number",
-    "base"
+    "base",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-4-math-unit-fractions-decimals-test",
+   "grade_level": "4",
+   "grade_band": "3-5",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations—Fractions",
+   "lesson_number": null,
+   "lesson_title": "Fractions & Decimals Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "4.NF.A.1",
+    "4.NF.A.2",
+    "4.NF.B.3",
+    "4.NF.B.4",
+    "4.NF.C.6",
+    "4.NF.C.7"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fractions & Decimals Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fractions-decimals",
+    "s3": {
+     "teacher_html": "elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.html",
+     "teacher_pdf": "elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.pdf",
+     "student_html": "derived/student/elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.html",
+     "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/fractions-decimals__test.pdf"
+    },
+    "question_count": 16,
+    "points": 20,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 10766
+   },
+   "tags": [
+    "fractions",
+    "decimals",
+    "number",
+    "operations"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -45115,11 +45468,16 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "4.OA.A.1",
+    "4.OA.A.2",
+    "4.OA.A.3",
+    "4.OA.B.4"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -45133,7 +45491,7 @@
      "student_pdf": "derived/student/elementary/Grade 4/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 14,
-    "points": null,
+    "points": 19,
     "visual_types": [],
     "art": "none",
     "size_bytes": 10633
@@ -51117,20 +51475,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "History",
    "lesson_number": null,
    "lesson_title": "Native Nations of Your Region",
    "activity_type": "worksheet_lesson",
    "standards": [
     "D2.His.2b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare life in specific historical time periods to life today.",
    "content": {
     "title": "Native Nations of Your Region",
     "type": "lesson",
     "standard_code": "D2.His.2b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "How my community changed over time (then and now)",
+    "description": "Compare life in specific historical time periods to life today.",
     "s3": {
      "teacher_html": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__lesson.html",
      "teacher_pdf": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__lesson.pdf",
@@ -51152,7 +51510,11 @@
    "tags": [
     "native",
     "nations",
-    "region"
+    "region",
+    "community",
+    "changed",
+    "time",
+    "history"
    ],
    "difficulty": "core",
    "estimated_minutes": 25,
@@ -51167,20 +51529,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "History",
    "lesson_number": null,
    "lesson_title": "Native Nations of Your Region",
    "activity_type": "worksheet_review",
    "standards": [
     "D2.His.2b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare life in specific historical time periods to life today.",
    "content": {
     "title": "Native Nations of Your Region",
     "type": "review",
     "standard_code": "D2.His.2b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "How my community changed over time (then and now)",
+    "description": "Compare life in specific historical time periods to life today.",
     "s3": {
      "teacher_html": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__review.html",
      "teacher_pdf": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__review.pdf",
@@ -51201,7 +51563,11 @@
    "tags": [
     "native",
     "nations",
-    "region"
+    "region",
+    "community",
+    "changed",
+    "time",
+    "history"
    ],
    "difficulty": "core",
    "estimated_minutes": 20,
@@ -51216,20 +51582,20 @@
    "subject": "Social Studies",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "History",
    "lesson_number": null,
    "lesson_title": "Native Nations of Your Region",
    "activity_type": "worksheet_quiz",
    "standards": [
     "D2.His.2b.3-5"
    ],
-   "standard_description": null,
+   "standard_description": "Compare life in specific historical time periods to life today.",
    "content": {
     "title": "Native Nations of Your Region",
     "type": "quiz",
     "standard_code": "D2.His.2b.3-5",
-    "topic": null,
-    "description": null,
+    "topic": "How my community changed over time (then and now)",
+    "description": "Compare life in specific historical time periods to life today.",
     "s3": {
      "teacher_html": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__quiz.html",
      "teacher_pdf": "elementary/Grade 4/Social Studies/D2.His.2b.3-5__quiz.pdf",
@@ -51250,7 +51616,11 @@
    "tags": [
     "native",
     "nations",
-    "region"
+    "region",
+    "community",
+    "changed",
+    "time",
+    "history"
    ],
    "difficulty": "core",
    "estimated_minutes": 15,
@@ -51936,11 +52306,13 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Fluency",
+   "unit_title": "Foundational: Fluency",
    "lesson_number": null,
    "lesson_title": "Fluency Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RF.5.4.B"
+   ],
    "standard_description": null,
    "content": {
     "title": "Fluency Unit Test",
@@ -51954,7 +52326,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/fluency__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 5,
     "visual_types": [
      "inline_svg"
     ],
@@ -51962,7 +52334,8 @@
     "size_bytes": 9706
    },
    "tags": [
-    "fluency"
+    "fluency",
+    "foundational"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -52276,11 +52649,13 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Language",
+   "unit_title": "Language: Conventions",
    "lesson_number": null,
    "lesson_title": "Language Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "L.5.1.A"
+   ],
    "standard_description": null,
    "content": {
     "title": "Language Unit Test",
@@ -52294,12 +52669,57 @@
      "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/language__test.pdf"
     },
     "question_count": 6,
-    "points": null,
+    "points": 7,
     "visual_types": [],
     "art": "none",
     "size_bytes": 8507
    },
    "tags": [
+    "language",
+    "conventions"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-5-ela-unit-vocabulary-test",
+   "grade_level": "5",
+   "grade_band": "3-5",
+   "subject": "ELA",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Language: Vocabulary",
+   "lesson_number": null,
+   "lesson_title": "Vocabulary Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "L.5.4.B"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Vocabulary Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "vocabulary",
+    "s3": {
+     "teacher_html": "elementary/Grade 5/ELA/_unit-tests/vocabulary__test.html",
+     "teacher_pdf": "elementary/Grade 5/ELA/_unit-tests/vocabulary__test.pdf",
+     "student_html": "derived/student/elementary/Grade 5/ELA/_unit-tests/vocabulary__test.html",
+     "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/vocabulary__test.pdf"
+    },
+    "question_count": 5,
+    "points": 6,
+    "visual_types": [
+     "inline_svg"
+    ],
+    "art": "svg",
+    "size_bytes": 8728
+   },
+   "tags": [
+    "vocabulary",
     "language"
    ],
    "difficulty": "core",
@@ -53539,11 +53959,16 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Informational",
+   "unit_title": "Reading: Informational",
    "lesson_number": null,
    "lesson_title": "Reading: Informational Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RI.5.1",
+    "RI.5.2",
+    "RI.5.3",
+    "RI.5.8"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Informational Unit Test",
@@ -53557,7 +53982,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/reading-informational__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 6,
     "visual_types": [
      "inline_svg"
     ],
@@ -53581,11 +54006,15 @@
    "subject": "ELA",
    "course": null,
    "unit_number": null,
-   "unit_title": "Reading Literature",
+   "unit_title": "Reading: Literature",
    "lesson_number": null,
    "lesson_title": "Reading: Literature Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "RL.5.1",
+    "RL.5.2",
+    "RL.5.3"
+   ],
    "standard_description": null,
    "content": {
     "title": "Reading: Literature Unit Test",
@@ -53599,7 +54028,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/reading-literature__test.pdf"
     },
     "question_count": 5,
-    "points": null,
+    "points": 7,
     "visual_types": [
      "inline_svg"
     ],
@@ -53609,47 +54038,6 @@
    "tags": [
     "reading",
     "literature"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
-   "activity_id": "ws-5-ela-unit-vocabulary-test",
-   "grade_level": "5",
-   "grade_band": "3-5",
-   "subject": "ELA",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Vocabulary",
-   "lesson_number": null,
-   "lesson_title": "Vocabulary Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Vocabulary Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "vocabulary",
-    "s3": {
-     "teacher_html": "elementary/Grade 5/ELA/_unit-tests/vocabulary__test.html",
-     "teacher_pdf": "elementary/Grade 5/ELA/_unit-tests/vocabulary__test.pdf",
-     "student_html": "derived/student/elementary/Grade 5/ELA/_unit-tests/vocabulary__test.html",
-     "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/vocabulary__test.pdf"
-    },
-    "question_count": 5,
-    "points": null,
-    "visual_types": [
-     "inline_svg"
-    ],
-    "art": "svg",
-    "size_bytes": 8728
-   },
-   "tags": [
-    "vocabulary"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -54278,7 +54666,12 @@
    "lesson_number": null,
    "lesson_title": "Writing Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "W.5.1",
+    "W.5.2",
+    "W.5.3",
+    "W.5.9"
+   ],
    "standard_description": null,
    "content": {
     "title": "Writing Unit Test",
@@ -54292,7 +54685,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/ELA/_unit-tests/writing__test.pdf"
     },
     "question_count": 1,
-    "points": null,
+    "points": 3,
     "visual_types": [
      "inline_svg"
     ],
@@ -54913,20 +55306,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Understanding Volume",
    "activity_type": "worksheet_lesson",
    "standards": [
     "5.MD.C.3-4"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize volume as an attribute; measure volume by counting unit cubes",
    "content": {
     "title": "Understanding Volume",
     "type": "lesson",
     "standard_code": "5.MD.C.3-4",
-    "topic": null,
-    "description": null,
+    "topic": "Understand volume concepts and unit cubes",
+    "description": "Recognize volume as an attribute; measure volume by counting unit cubes",
     "s3": {
      "teacher_html": "elementary/Grade 5/Math/5.MD.C.3-4__lesson.html",
      "teacher_pdf": "elementary/Grade 5/Math/5.MD.C.3-4__lesson.pdf",
@@ -54943,7 +55336,12 @@
    },
    "tags": [
     "understanding",
-    "volume"
+    "volume",
+    "understand",
+    "concepts",
+    "cubes",
+    "measurement",
+    "data"
    ],
    "difficulty": "core",
    "estimated_minutes": 25,
@@ -54958,20 +55356,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Volume by Counting Review",
    "activity_type": "worksheet_review",
    "standards": [
     "5.MD.C.3-4"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize volume as an attribute; measure volume by counting unit cubes",
    "content": {
     "title": "Volume by Counting Review",
     "type": "review",
     "standard_code": "5.MD.C.3-4",
-    "topic": null,
-    "description": null,
+    "topic": "Understand volume concepts and unit cubes",
+    "description": "Recognize volume as an attribute; measure volume by counting unit cubes",
     "s3": {
      "teacher_html": "elementary/Grade 5/Math/5.MD.C.3-4__review.html",
      "teacher_pdf": "elementary/Grade 5/Math/5.MD.C.3-4__review.pdf",
@@ -54988,7 +55386,12 @@
    },
    "tags": [
     "volume",
-    "counting"
+    "counting",
+    "understand",
+    "concepts",
+    "cubes",
+    "measurement",
+    "data"
    ],
    "difficulty": "core",
    "estimated_minutes": 20,
@@ -55003,20 +55406,20 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": null,
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Volume by Counting Quick Check",
    "activity_type": "worksheet_quiz",
    "standards": [
     "5.MD.C.3-4"
    ],
-   "standard_description": null,
+   "standard_description": "Recognize volume as an attribute; measure volume by counting unit cubes",
    "content": {
     "title": "Volume by Counting Quick Check",
     "type": "quiz",
     "standard_code": "5.MD.C.3-4",
-    "topic": null,
-    "description": null,
+    "topic": "Understand volume concepts and unit cubes",
+    "description": "Recognize volume as an attribute; measure volume by counting unit cubes",
     "s3": {
      "teacher_html": "elementary/Grade 5/Math/5.MD.C.3-4__quiz.html",
      "teacher_pdf": "elementary/Grade 5/Math/5.MD.C.3-4__quiz.pdf",
@@ -55035,7 +55438,11 @@
     "volume",
     "counting",
     "quick",
-    "check"
+    "check",
+    "understand",
+    "concepts",
+    "cubes",
+    "measurement"
    ],
    "difficulty": "core",
    "estimated_minutes": 15,
@@ -57253,45 +57660,6 @@
    "version": 1
   },
   {
-   "activity_id": "ws-5-math-unit-fractions-test",
-   "grade_level": "5",
-   "grade_band": "3-5",
-   "subject": "Math",
-   "course": null,
-   "unit_number": null,
-   "unit_title": "Fractions",
-   "lesson_number": null,
-   "lesson_title": "Fractions Unit Test",
-   "activity_type": "unit_test",
-   "standards": [],
-   "standard_description": null,
-   "content": {
-    "title": "Fractions Unit Test",
-    "type": "test",
-    "standard_code": null,
-    "unit_slug": "fractions",
-    "s3": {
-     "teacher_html": "elementary/Grade 5/Math/_unit-tests/fractions__test.html",
-     "teacher_pdf": "elementary/Grade 5/Math/_unit-tests/fractions__test.pdf",
-     "student_html": "derived/student/elementary/Grade 5/Math/_unit-tests/fractions__test.html",
-     "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/fractions__test.pdf"
-    },
-    "question_count": 15,
-    "points": null,
-    "visual_types": [],
-    "art": "none",
-    "size_bytes": 10503
-   },
-   "tags": [
-    "fractions"
-   ],
-   "difficulty": "core",
-   "estimated_minutes": 40,
-   "status": "published",
-   "source": "lulia_worksheet_library",
-   "version": 1
-  },
-  {
    "activity_id": "ws-5-math-unit-geometry-test",
    "grade_level": "5",
    "grade_band": "3-5",
@@ -57302,7 +57670,11 @@
    "lesson_number": null,
    "lesson_title": "Geometry Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "5.G.A.1",
+    "5.G.A.2",
+    "5.G.B.4"
+   ],
    "standard_description": null,
    "content": {
     "title": "Geometry Unit Test",
@@ -57316,7 +57688,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/geometry__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 18,
     "visual_types": [
      "inline_svg"
     ],
@@ -57339,11 +57711,15 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Measurement Data",
+   "unit_title": "Measurement & Data",
    "lesson_number": null,
    "lesson_title": "Measurement & Data Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "5.MD.A.1",
+    "5.MD.C.3",
+    "5.MD.C.5"
+   ],
    "standard_description": null,
    "content": {
     "title": "Measurement & Data Unit Test",
@@ -57357,7 +57733,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/measurement-data__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 19,
     "visual_types": [
      "inline_svg"
     ],
@@ -57381,11 +57757,19 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Number Base Ten",
+   "unit_title": "Number & Operations in Base Ten",
    "lesson_number": null,
    "lesson_title": "Number & Base Ten Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "5.NBT.A.1",
+    "5.NBT.A.2",
+    "5.NBT.A.3",
+    "5.NBT.A.4",
+    "5.NBT.B.5",
+    "5.NBT.B.6",
+    "5.NBT.B.7"
+   ],
    "standard_description": null,
    "content": {
     "title": "Number & Base Ten Unit Test",
@@ -57399,14 +57783,63 @@
      "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/number-base-ten__test.pdf"
     },
     "question_count": 16,
-    "points": null,
+    "points": 20,
     "visual_types": [],
     "art": "none",
     "size_bytes": 10719
    },
    "tags": [
     "number",
-    "base"
+    "base",
+    "operations"
+   ],
+   "difficulty": "core",
+   "estimated_minutes": 40,
+   "status": "published",
+   "source": "lulia_worksheet_library",
+   "version": 1
+  },
+  {
+   "activity_id": "ws-5-math-unit-fractions-test",
+   "grade_level": "5",
+   "grade_band": "3-5",
+   "subject": "Math",
+   "course": null,
+   "unit_number": null,
+   "unit_title": "Number & Operations—Fractions",
+   "lesson_number": null,
+   "lesson_title": "Fractions Unit Test",
+   "activity_type": "unit_test",
+   "standards": [
+    "5.NF.A.1",
+    "5.NF.A.2",
+    "5.NF.B.3",
+    "5.NF.B.4",
+    "5.NF.B.6",
+    "5.NF.B.7"
+   ],
+   "standard_description": null,
+   "content": {
+    "title": "Fractions Unit Test",
+    "type": "test",
+    "standard_code": null,
+    "unit_slug": "fractions",
+    "s3": {
+     "teacher_html": "elementary/Grade 5/Math/_unit-tests/fractions__test.html",
+     "teacher_pdf": "elementary/Grade 5/Math/_unit-tests/fractions__test.pdf",
+     "student_html": "derived/student/elementary/Grade 5/Math/_unit-tests/fractions__test.html",
+     "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/fractions__test.pdf"
+    },
+    "question_count": 15,
+    "points": 20,
+    "visual_types": [],
+    "art": "none",
+    "size_bytes": 10503
+   },
+   "tags": [
+    "fractions",
+    "number",
+    "operations"
    ],
    "difficulty": "core",
    "estimated_minutes": 40,
@@ -57421,11 +57854,13 @@
    "subject": "Math",
    "course": null,
    "unit_number": null,
-   "unit_title": "Operations Algebraic",
+   "unit_title": "Operations & Algebraic Thinking",
    "lesson_number": null,
    "lesson_title": "Operations & Algebraic Thinking Unit Test",
    "activity_type": "unit_test",
-   "standards": [],
+   "standards": [
+    "5.OA.A.1"
+   ],
    "standard_description": null,
    "content": {
     "title": "Operations & Algebraic Thinking Unit Test",
@@ -57439,7 +57874,7 @@
      "student_pdf": "derived/student/elementary/Grade 5/Math/_unit-tests/operations-algebraic__test.pdf"
     },
     "question_count": 15,
-    "points": null,
+    "points": 19,
     "visual_types": [],
     "art": "none",
     "size_bytes": 10568
@@ -60013,7 +60448,7 @@
      "student_pdf": "derived/student/elementary/Grade 6/Science/MS-LS1-2__lesson.pdf"
     },
     "question_count": 10,
-    "points": null,
+    "points": 33,
     "visual_types": [
      "inline_svg"
     ],
@@ -60064,7 +60499,7 @@
      "student_pdf": "derived/student/elementary/Grade 7/Science/MS-ESS1-3__lesson.pdf"
     },
     "question_count": 10,
-    "points": null,
+    "points": 31,
     "visual_types": [
      "inline_svg"
     ],
@@ -60115,7 +60550,7 @@
      "student_pdf": "derived/student/elementary/Grade 9/Science/HS-LS1-6__lesson.pdf"
     },
     "question_count": 10,
-    "points": null,
+    "points": 31,
     "visual_types": [
      "inline_svg"
     ],
