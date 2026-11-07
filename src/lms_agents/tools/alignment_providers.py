@@ -162,7 +162,7 @@ def _anthropic_sync(prompt: str) -> dict | None:
     try:
         import anthropic
         client = anthropic.Anthropic(api_key=api_key)
-        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-4-5-20251001")
+        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-5-5")
         resp = client.messages.create(
             model=model,
             max_tokens=1024,

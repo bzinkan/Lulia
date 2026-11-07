@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 # Match the model IDs used elsewhere in the assignment crew for consistency.
 SONNET = os.environ.get("ANTHROPIC_PEDAGOGY_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 PACKS_DIR = Path(__file__).parent.parent / "config" / "pedagogy_packs"

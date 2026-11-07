@@ -68,7 +68,7 @@ content = content_agent.generate(constraints, template="interactive_assessment",
 
 # 2. Format Agent calls Claude API to generate React component
 react_code = claude_api.messages.create(
-    model="claude-sonnet-4-5",
+    model="claude-sonnet-5-5",
     system="Generate a self-contained React component for an interactive educational activity...",
     messages=[{"role": "user", "content": f"""
         Questions: {json.dumps(content.questions)}

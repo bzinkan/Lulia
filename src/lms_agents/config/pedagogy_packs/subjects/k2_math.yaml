@@ -16,7 +16,7 @@
 id: k2_math
 extends: k2
 subject: math
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

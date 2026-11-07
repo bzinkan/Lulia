@@ -28,7 +28,7 @@
 id: g912_math
 extends: g912
 subject: math
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Course Coverage

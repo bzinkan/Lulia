@@ -33,9 +33,9 @@ from src.lms_agents.tools.rag_search import search_kb
 log = logging.getLogger(__name__)
 
 SONNET = os.environ.get("ANTHROPIC_ASSIGNMENT_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 QA_MAX_RETRIES = 2
 

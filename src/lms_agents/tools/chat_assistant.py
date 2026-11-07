@@ -17,7 +17,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 SONNET = os.environ.get("ANTHROPIC_CHAT_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 TOOLS = [

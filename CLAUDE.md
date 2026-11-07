@@ -26,7 +26,7 @@ Additional docs:
 
 ## Tech Stack
 - **AI Orchestration**: 5 agent crews (Assignment, Planning, Grading, Analytics, Video)
-- **LLM Providers**: Claude API (reasoning/content), Gemini 2.5 Flash (Slides/Forms via unified gemini_client.py), AWS Bedrock (embedding), AWS Polly (TTS default), ElevenLabs (TTS premium/cloning)
+- **LLM Providers**: Claude API (reasoning/content), Gemini 3.5 Flash-Lite (Slides/Forms via unified gemini_client.py; `GEMINI_MODEL` env), AWS Bedrock (embedding), AWS Polly (TTS default), ElevenLabs (TTS premium/cloning)
 - **Image Generation**: Replicate Flux 1.1 Pro (Lulings avatars, worksheet images)
 - **Backend**: FastAPI (Python 3.12+) with 30+ API routers
 - **Database**: PostgreSQL 16 + pgvector (40+ tables)
@@ -57,7 +57,7 @@ Compute (API + dashboard), PostgreSQL, Redis, the app buckets (`lulia-uploads`, 
 **Azure history (do not act on):** the full stack was deployed to an Azure dev environment on 2026-05-30 (Phase 30: resource group `rg-lulia-dev`, Container Apps `ca-lulia-api-dev` / `ca-lulia-web-dev`, PostgreSQL Flexible Server, Blob Storage, Key Vault, Container Registry, App Insights, with an isolated `az` config dir at `C:\Users\zinka\.azure-lulia`). Brian dropped Azure on 2026-11-06. Those resources and that config dir may still exist; agents must not deploy to, modify, or delete them, and any Azure-named scripts, env vars, or secrets still in the repo are leftovers, not the target. The reason for the isolated config dir (Gordi and Lulia agents run concurrently on the same machine) carries over to AWS as the `--profile lulia` rule above.
 
 ## Key Architectural Decisions (Do Not Change)
-1. Three LLM providers: Claude (reasoning), Gemini 2.5 Flash (Google Slides/Forms, with Claude Haiku fallback), Bedrock (embedding). Zero overlap.
+1. Three LLM providers: Claude (reasoning), Gemini 3.5 Flash-Lite (Google Slides/Forms, with Claude Haiku fallback), Bedrock (embedding). Zero overlap.
 2. Three-tier standards: Custom > State (all 50 + DC, ~1.21M standards loaded from Common Standards Project API via `scripts/import_standards.py --all-states`) > National (Common Core loaded, NGSS + C3 pending). All loaded standards are embedded in pgvector via Bedrock Titan v2 for dense retrieval. Active framework joins in standards_alignment use `is_active=true` so chunks get codes from every state simultaneously.
 3. Per-procedure standard citations on every lesson plan phase.
 4. Generation History prevents content from ever repeating (SHA-256 fingerprinting).

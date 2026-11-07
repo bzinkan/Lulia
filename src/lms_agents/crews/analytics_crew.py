@@ -17,7 +17,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 
 # ---------------------------------------------------------------------------

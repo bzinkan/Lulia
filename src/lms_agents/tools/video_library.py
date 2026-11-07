@@ -43,7 +43,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 # How many transcript characters to send to Haiku for classification
 CLASSIFY_MAX_CHARS = 4000

@@ -21,7 +21,7 @@
 id: g35_social
 extends: g35
 subject: social_studies
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

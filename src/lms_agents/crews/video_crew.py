@@ -25,7 +25,7 @@ from src.lms_agents.tools.video_assembler import assemble_video, generate_thumbn
 
 log = logging.getLogger(__name__)
 SONNET = os.environ.get("ANTHROPIC_VIDEO_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 

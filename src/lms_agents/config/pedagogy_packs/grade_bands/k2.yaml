@@ -15,7 +15,7 @@
 id: k2
 grade_band: "K-2"
 grade_levels: ["K", "1", "2"]
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Developmental Profile

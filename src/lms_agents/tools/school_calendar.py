@@ -22,7 +22,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 DAY_TYPES = {
     "school_day",

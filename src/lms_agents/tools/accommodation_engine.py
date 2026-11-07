@@ -25,9 +25,9 @@ from src.lms_agents.tools.db import get_connection
 log = logging.getLogger(__name__)
 
 SONNET = os.environ.get("ANTHROPIC_ACCOMMODATION_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 # ---------------------------------------------------------------------------
 # Default profiles — teachers can customize or create their own

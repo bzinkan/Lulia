@@ -27,7 +27,7 @@
 id: g68
 grade_band: "6-8"
 grade_levels: ["6", "7", "8"]
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Developmental Profile

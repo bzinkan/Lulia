@@ -121,7 +121,7 @@ async def parse_intent(
 
     try:
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=512,
             messages=[{"role": "user", "content": (
                 f"Parse this teacher's request into generation parameters.\n\n"
@@ -192,7 +192,7 @@ async def generate_from_prompt(
     client = _a.Anthropic(api_key=api_key)
     # Quick parse
     resp = client.messages.create(
-        model="claude-haiku-4-5-20251001", max_tokens=256,
+        model="claude-haiku-5-5", max_tokens=256,
         messages=[{"role": "user", "content": (
             f'Parse: "{req.prompt}" for {req.output_type}.\n'
             f'JSON: {{"subject":"..","grade":"..","topic":"..","output_template_id":"..","question_count":10,"difficulty":"medium"}}'
@@ -420,7 +420,7 @@ async def topic_suggestions(
         import anthropic
         client = anthropic.Anthropic(api_key=api_key)
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=256,
             messages=[{"role": "user", "content": prompt}],
         )

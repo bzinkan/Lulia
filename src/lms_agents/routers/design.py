@@ -307,7 +307,7 @@ async def list_components():
 # ---------------------------------------------------------------------------
 
 SONNET = os.environ.get("ANTHROPIC_DESIGN_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 
@@ -357,7 +357,7 @@ def _suggest_standards_for_topic(
     )
     try:
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )

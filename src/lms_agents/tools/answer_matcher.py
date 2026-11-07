@@ -97,7 +97,7 @@ def match_short_answer(response: str, correct: str, key_concepts: list[str] | No
             import anthropic
             client = anthropic.Anthropic(api_key=api_key)
             resp = client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-haiku-5-5",
                 max_tokens=256,
                 messages=[{"role": "user", "content": (
                     f"Compare this student response to the correct answer. "
@@ -148,7 +148,7 @@ def match_essay(response: str, rubric: dict, max_points: int = 4) -> dict:
         import anthropic
         client = anthropic.Anthropic(api_key=api_key)
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=512,
             messages=[{"role": "user", "content": (
                 f"Score this student essay response on a {max_points}-point rubric.\n"

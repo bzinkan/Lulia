@@ -21,7 +21,7 @@
 id: g35_science
 extends: g35
 subject: science
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

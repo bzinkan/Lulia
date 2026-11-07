@@ -19,7 +19,7 @@
 id: g35_math
 extends: g35
 subject: math
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

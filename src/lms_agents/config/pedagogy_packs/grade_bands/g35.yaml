@@ -20,7 +20,7 @@
 id: g35
 grade_band: "3-5"
 grade_levels: ["3", "4", "5"]
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Developmental Profile

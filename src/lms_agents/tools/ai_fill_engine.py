@@ -14,7 +14,7 @@ import anthropic
 log = logging.getLogger(__name__)
 
 SONNET = os.environ.get("ANTHROPIC_AI_FILL_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 # Component types and what AI needs to generate for each

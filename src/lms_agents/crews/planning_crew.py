@@ -34,7 +34,7 @@ from src.lms_agents.tools.feature_flags import is_feature_enabled
 log = logging.getLogger(__name__)
 
 SONNET = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-4-5-20250929"
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 
 SUBJECT_TEMPLATES = {

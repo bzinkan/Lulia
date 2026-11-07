@@ -29,7 +29,7 @@
 id: g912
 grade_band: "9-12"
 grade_levels: ["9", "10", "11", "12"]
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Developmental Profile

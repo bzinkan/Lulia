@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/upload", tags=["Upload"])
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 # Allowed file extensions for materials
 ALLOWED_EXTENSIONS = {"pdf", "docx", "doc", "txt", "md"}

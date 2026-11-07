@@ -10,7 +10,8 @@ import re
 
 log = logging.getLogger(__name__)
 
-GEMINI_MODEL = "gemini-2.5-flash"
+# gemini-2.5-flash is deprecated; Google routes it to 3.5 Flash-Lite from 2026-12-01.
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 def get_gemini_model(model: str | None = None):
@@ -63,7 +64,7 @@ def generate_with_fallback(prompt: str, model: str | None = None) -> str:
     import anthropic
     client = anthropic.Anthropic(api_key=api_key)
     resp = client.messages.create(
-        model="claude-haiku-4-5-20251001",
+        model="claude-haiku-5-5",
         max_tokens=4096,
         messages=[{"role": "user", "content": prompt}],
     )
