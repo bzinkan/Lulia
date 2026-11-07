@@ -38,6 +38,10 @@ SONNET = os.environ.get("ANTHROPIC_ASSIGNMENT_MODEL") or os.environ.get(
     "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 HAIKU = "claude-haiku-5-5"
+# QA Agent judge. Follows the Sonnet-tier model unless pinned, so production is
+# unchanged; pin it (ANTHROPIC_QA_MODEL=claude-sonnet-5-5) when comparing content
+# models so the same judge scores every run instead of each model grading itself.
+QA_MODEL = os.environ.get("ANTHROPIC_QA_MODEL") or SONNET
 # Standards auto-matched from the topic when a work order selects none.
 _TOPIC_MATCH_LIMIT = 6
 
@@ -884,7 +888,7 @@ Respond with ONLY the JSON object."""
 
     # 4096 (was 2048): an 8-check audit over 8–10 HS questions + answer-key notes
     # overran 2048, truncating the verdict so it failed to parse and silently passed.
-    response = _call_claude(client, SONNET, system, user, max_tokens=4096)
+    response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
     result = _extract_json(response)
 
     if result is None or not isinstance(result, dict):

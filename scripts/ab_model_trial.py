@@ -6,10 +6,15 @@ Runs inside the api container (the crew needs the DB, KB, and Anthropic key):
   docker compose exec -T -e ANTHROPIC_SONNET_MODEL=claude-haiku-5-5  api python scripts/ab_model_trial.py
   docker compose exec -T -e ANTHROPIC_SONNET_MODEL=claude-sonnet-5-5 api python scripts/ab_model_trial.py
 
+Pin the QA judge so one model scores every run (otherwise each model grades
+itself): add -e ANTHROPIC_QA_MODEL=claude-sonnet-5-5 to both commands. Judge
+calls are costed apart from generation calls in the output.
+
 Prints one JSON object: elapsed seconds, per-model call/token counts with an
 estimated cost, the QA Agent verdict, the quality-gate score, and every
 question's text so topic drift is visible. Writes an assignment row for the
-trial teacher it registers (dev database only).
+trial teacher it registers (dev database only). --state gives that teacher a
+state_code so auto-matched standards come from one framework.
 """
 from __future__ import annotations
 
@@ -35,6 +40,7 @@ PRICE_PER_MTOK = {  # input, output — platform.claude.com/docs/en/about-claude
 }
 
 calls: list[dict] = []
+_in_qa = False  # True while run_qa_agent runs, so judge calls are tagged
 _orig_create = claude_client._Messages.create
 
 
@@ -48,6 +54,7 @@ def _recording_create(self, *args, **kwargs):
         "output_tokens": getattr(u, "output_tokens", 0) or 0,
         "seconds": round(time.time() - t, 2),
         "stop_reason": getattr(resp, "stop_reason", None),
+        "agent": "qa" if _in_qa else "gen",
     })
     return resp
 
@@ -55,12 +62,13 @@ def _recording_create(self, *args, **kwargs):
 claude_client._Messages.create = _recording_create
 
 
-def register_trial_teacher(api: str) -> str:
+def register_trial_teacher(api: str, state_code: str | None) -> str:
     src = open("/app/tests/test_tenant_isolation.py", encoding="utf-8").read()
     m = re.search(r'f"\{API\}(/api/v1/auth/[a-z_]+)"', src)
     reg = m.group(1) if m else "/api/v1/auth/register"
     r = httpx.post(f"{api}{reg}", timeout=30, json={
-        "email": f"ab-trial-{uuid.uuid4().hex[:8]}@example.com", "password": "TestPass123", "name": "AB Trial"})
+        "email": f"ab-trial-{uuid.uuid4().hex[:8]}@example.com", "password": "TestPass123", "name": "AB Trial",
+        "state_code": state_code})
     r.raise_for_status()
     tok = r.json()["access_token"]
     me = httpx.get(f"{api}/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"}, timeout=30)
@@ -78,13 +86,26 @@ def main() -> None:
     ap.add_argument("--template", default="worksheet")
     ap.add_argument("--api", default="http://localhost:8000")
     ap.add_argument("--render", action="store_true", help="also run the Format Agent (may call Gemini)")
+    ap.add_argument("--state", default=None, help="state_code for the trial teacher, e.g. OH")
     a = ap.parse_args()
 
     from src.lms_agents.crews import assignment_crew as ac
     from src.lms_agents.tools import pedagogy_director as pd
     from src.lms_agents.tools.content_quality_gate import score_assignment_payload
 
-    teacher_id = register_trial_teacher(a.api)
+    _orig_qa = ac.run_qa_agent
+
+    def _tagged_qa(*args, **kwargs):
+        global _in_qa
+        _in_qa = True
+        try:
+            return _orig_qa(*args, **kwargs)
+        finally:
+            _in_qa = False
+
+    ac.run_qa_agent = _tagged_qa
+
+    teacher_id = register_trial_teacher(a.api, (a.state or '').strip().upper() or None)
     prompt = f"{a.template.title()} for grade {a.grade} {a.subject} on {a.topic}: {a.count} questions"
     work_order = {
         "work_order_id": f"ABTRIAL-{os.urandom(4).hex()}",
@@ -125,6 +146,13 @@ def main() -> None:
         d["est_cost_usd"] = round(d["input_tokens"] / 1e6 * pin + d["output_tokens"] / 1e6 * pout, 4)
         total_cost += d["est_cost_usd"]
 
+    def _cost(c: dict) -> float:
+        pin, pout = PRICE_PER_MTOK.get(c["model"], (0.0, 0.0))
+        return c["input_tokens"] / 1e6 * pin + c["output_tokens"] / 1e6 * pout
+
+    judge_cost = sum(_cost(c) for c in calls if c["agent"] == "qa")
+    gen_cost = sum(_cost(c) for c in calls if c["agent"] == "gen")
+
     content = result.get("content") or {}
     questions = content.get("questions") if isinstance(content, dict) else None
     questions = questions or result.get("questions") or []
@@ -145,10 +173,15 @@ def main() -> None:
     print(json.dumps({
         "sonnet_tier_model": ac.SONNET,
         "pedagogy_model": pd.SONNET,
+        "qa_model": ac.QA_MODEL,
+        "trial_state": a.state,
         "elapsed_seconds": elapsed,
         "error": error,
         "llm_calls": by_model,
         "est_total_cost_usd": round(total_cost, 4),
+        "est_generation_cost_usd": round(gen_cost, 4),
+        "est_judge_cost_usd": round(judge_cost, 4),
+        "qa_rounds": sum(1 for c in calls if c["agent"] == "qa"),
         "qa_approved": qa.get("approved"),
         "qa_score": qa.get("score"),
         "qa_failed_checks": [k for k, v in (qa.get("checks") or {}).items() if isinstance(v, dict) and v.get("pass") is False],

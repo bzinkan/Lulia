@@ -512,11 +512,15 @@ def generate_brief(
     try:
         resp = client.messages.create(
             model=SONNET,
-            max_tokens=4096,
+            # 8192 (was 4096): Sonnet 5.5 briefs overran 4096, so the JSON truncated and
+            # the brief was silently dropped (no pedagogy constraints, no compliance check).
+            max_tokens=8192,
             system=system,
             messages=[{"role": "user", "content": user}],
         )
         text = response_text(resp)
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            log.warning("[PedagogyDirector] Brief hit max_tokens; JSON is probably truncated")
     except Exception as e:
         log.error(f"[PedagogyDirector] Sonnet call failed: {e}")
         return None
