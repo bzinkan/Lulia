@@ -338,64 +338,112 @@ def _render_base_ten_blocks(v: dict) -> str:
 # 3-5 Math visuals
 # ---------------------------------------------------------------------------
 
+
 def _render_fraction_bar(v: dict) -> str:
     """
     Fraction bar: rectangle divided into N parts with K shaded.
-    Required: denominator (int), numerator (int).
+    Single: numerator (int), denominator (int).
+    Comparison: bars (list of {numerator, denominator, label?}), stacked at
+    equal length so different denominators stay proportional on one whole.
+    (The old single-bar form sized the bar by its denominator, so a 1/2 bar was
+    half the width of a 1/4 bar; every bar is now the same length.)
     """
-    denom = max(1, min(20, int(v.get("denominator", 1))))
-    num = max(0, min(denom, int(v.get("numerator", 0))))
-    cell_w = 36
-    height = 50
+    bars = v.get("bars")
+    if not isinstance(bars, list) or not bars:
+        bars = [v]
+    bars = [b for b in bars if isinstance(b, dict)] or [v]
+    width = 360
     margin = 6
-    width = margin * 2 + cell_w * denom
+    bar_h = 40
+    gap = 10
+    label_w = 48 if any(b.get("label") for b in bars) else 0
+    height = margin * 2 + len(bars) * bar_h + (len(bars) - 1) * gap
 
-    cells = []
-    for i in range(denom):
-        x = margin + i * cell_w
-        fill = PRIMARY if i < num else BG
-        cells.append(
-            f'<rect x="{x}" y="{margin}" width="{cell_w}" height="{height - margin}" '
-            f'fill="{fill}" stroke="{TEXT}" stroke-width="2"/>'
-        )
-
-    return (
-        f'<svg width="{width}" height="{height + margin}" '
-        f'viewBox="0 0 {width} {height + margin}" xmlns="http://www.w3.org/2000/svg">'
-        + "".join(cells)
-        + "</svg>"
-    )
-
-
-def _render_fraction_circle(v: dict) -> str:
-    """
-    Fraction circle: pie chart with N slices and K shaded.
-    Required: denominator (int), numerator (int).
-    """
-    import math
-    denom = max(1, min(16, int(v.get("denominator", 1))))
-    num = max(0, min(denom, int(v.get("numerator", 0))))
-    r = 50
-    cx, cy = 60, 60
-    width = height = 120
-
-    slices = []
-    for i in range(denom):
-        a1 = -math.pi / 2 + 2 * math.pi * i / denom
-        a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
-        x1 = cx + r * math.cos(a1)
-        y1 = cy + r * math.sin(a1)
-        x2 = cx + r * math.cos(a2)
-        y2 = cy + r * math.sin(a2)
-        large = 1 if (a2 - a1) > math.pi else 0
-        path = f"M{cx},{cy} L{x1:.1f},{y1:.1f} A{r},{r} 0 {large},1 {x2:.1f},{y2:.1f} Z"
-        fill = PRIMARY if i < num else BG
-        slices.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
+    pieces = []
+    y = margin
+    for b in bars:
+        denom = max(1, min(20, int(b.get("denominator", 1))))
+        num = max(0, int(b.get("numerator", 0)))
+        # Improper fractions / mixed numbers draw whole bars side by side
+        # (19/8 -> three bars of eighths with 19 cells shaded).
+        wholes = max(1, min(4, -(-num // denom)))
+        num = min(num, denom * wholes)
+        bar_gap = 8 if wholes > 1 else 0
+        cell_w = (width - margin * 2 - label_w - bar_gap * (wholes - 1)) / (denom * wholes)
+        for i in range(denom * wholes):
+            x = margin + i * cell_w + bar_gap * (i // denom)
+            fill = PRIMARY if i < num else BG
+            pieces.append(
+                f'<rect x="{x:.1f}" y="{y}" width="{cell_w:.1f}" height="{bar_h}" '
+                f'fill="{fill}" stroke="{TEXT}" stroke-width="2"/>'
+            )
+        label = b.get("label")
+        if label:
+            pieces.append(
+                f'<text x="{width - margin - label_w + 10}" y="{y + bar_h / 2 + 5:.1f}" '
+                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
+            )
+        y += bar_h + gap
 
     return (
         f'<svg width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
-        + "".join(slices)
+        + "".join(pieces)
+        + "</svg>"
+    )
+
+
+
+def _render_fraction_circle(v: dict) -> str:
+    """
+    Fraction circle: pie with N slices and K shaded.
+    Single: numerator (int), denominator (int).
+    Comparison: circles (list of {numerator, denominator, label?}) side by side.
+    """
+    import math
+
+    circles = v.get("circles")
+    if not isinstance(circles, list) or not circles:
+        circles = [v]
+    circles = [c for c in circles if isinstance(c, dict)] or [v]
+    r = 50
+    size = 120
+    gap = 12
+    has_labels = any(c.get("label") for c in circles)
+    width = size * len(circles) + gap * (len(circles) - 1)
+    height = size + (20 if has_labels else 0)
+
+    pieces = []
+    for idx, c in enumerate(circles):
+        denom = max(1, min(16, int(c.get("denominator", 1))))
+        num = max(0, min(denom, int(c.get("numerator", 0))))
+        cx = idx * (size + gap) + size / 2
+        cy = size / 2
+        for i in range(denom):
+            a1 = -math.pi / 2 + 2 * math.pi * i / denom
+            a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
+            x1 = cx + r * math.cos(a1)
+            y1 = cy + r * math.sin(a1)
+            x2 = cx + r * math.cos(a2)
+            y2 = cy + r * math.sin(a2)
+            large = 1 if (a2 - a1) > math.pi else 0
+            if denom == 1:
+                pieces.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{PRIMARY if num else BG}" stroke="{TEXT}" stroke-width="2"/>')
+                break
+            path = f"M{cx:.1f},{cy:.1f} L{x1:.1f},{y1:.1f} A{r},{r} 0 {large},1 {x2:.1f},{y2:.1f} Z"
+            fill = PRIMARY if i < num else BG
+            pieces.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
+        label = c.get("label")
+        if label:
+            pieces.append(
+                f'<text x="{cx:.1f}" y="{size + 14}" text-anchor="middle" '
+                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
+            )
+
+    return (
+        f'<svg width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
+        + "".join(pieces)
         + "</svg>"
     )
 
@@ -441,7 +489,16 @@ def _render_bar_model(v: dict) -> str:
         return _render_placeholder({"type": "bar_model", "label": "(no parts)"})
 
     total_label = v.get("total")
-    total_size = sum(int(p.get("size", 1)) for p in parts) or len(parts)
+
+    def _size(p: dict) -> float:
+        # Proportional lengths; decimals allowed (2 3/5 cups -> 2.6). int() used
+        # to truncate them, so mixed-number bars came out mis-proportioned.
+        try:
+            return max(0.0, float(p.get("size", 1) or 0))
+        except (TypeError, ValueError):
+            return 1.0
+
+    total_size = sum(_size(p) for p in parts) or float(len(parts))
     width = 360
     bar_height = 44
     margin = 6
@@ -451,7 +508,7 @@ def _render_bar_model(v: dict) -> str:
     cursor = margin
     palette = [PRIMARY, PRIMARY_LIGHT, PRIMARY_LIGHTER, PRIMARY_LIGHTEST]
     for idx, p in enumerate(parts):
-        size = int(p.get("size", 1))
+        size = _size(p)
         seg_w = (width - margin * 2) * size / total_size
         label = str(p.get("label", ""))
         color = palette[idx % len(palette)]
@@ -479,6 +536,46 @@ def _render_bar_model(v: dict) -> str:
         f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(segs)
         + total_html
+        + "</svg>"
+    )
+
+
+def _render_hundredths_grid(v: dict) -> str:
+    """
+    10x10 grid for tenths and hundredths. `shaded` (0-100) cells in the primary
+    colour, then `shaded_more` (0-100) cells in a lighter colour, so a sum such
+    as 30/100 + 4/100 shows both parts. Cells fill row by row; each full row is
+    one tenth.
+    """
+    def _n(key: str) -> int:
+        try:
+            return max(0, min(100, int(v.get(key, 0) or 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    shaded = _n("shaded")
+    more = min(_n("shaded_more"), 100 - shaded)
+    cell = 22
+    margin = 6
+    size = margin * 2 + cell * 10
+    pieces = []
+    for i in range(100):
+        r, col = divmod(i, 10)
+        x = margin + col * cell
+        y = margin + r * cell
+        fill = PRIMARY if i < shaded else (PRIMARY_LIGHTER if i < shaded + more else BG)
+        pieces.append(
+            f'<rect x="{x}" y="{y}" width="{cell}" height="{cell}" '
+            f'fill="{fill}" stroke="{TEXT}" stroke-width="1"/>'
+        )
+    pieces.append(
+        f'<rect x="{margin}" y="{margin}" width="{cell * 10}" height="{cell * 10}" '
+        f'fill="none" stroke="{TEXT}" stroke-width="2"/>'
+    )
+    return (
+        f'<svg width="{size}" height="{size}" '
+        f'viewBox="0 0 {size} {size}" xmlns="http://www.w3.org/2000/svg">'
+        + "".join(pieces)
         + "</svg>"
     )
 
@@ -551,15 +648,54 @@ def _render_area_model(v: dict) -> str:
 # 6-12 Math visuals
 # ---------------------------------------------------------------------------
 
+
+def _parse_number(value, denominator=None):
+    """Accept 3, "3", "2/3" or "1 1/2"; return a float or None."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    whole = 0.0
+    if " " in s:
+        w, s = s.split(" ", 1)
+        try:
+            whole = float(w)
+        except ValueError:
+            return None
+    if "/" in s:
+        a, b = s.split("/", 1)
+        try:
+            a, b = float(a), float(b)
+        except ValueError:
+            return None
+        return (whole + a / b) if b else None
+    return None
+
+
 def _render_number_line(v: dict) -> str:
     """
     Number line with marks, optional highlights and arrows.
-    Required: min (number), max (number), interval (number).
-    Optional: highlights (list of numbers), label (str), show_labels (bool).
+    Whole-number line: min, max, interval (numbers); highlights (numbers).
+    Fraction line: denominator (int) ticks every 1/denominator and labels
+    them as fractions ("1/6", "2/6", ... whole numbers plain); min/max default
+    to 0..1; highlights may be fraction strings such as "2/3".
     """
+    denom = v.get("denominator")
+    try:
+        denom = int(denom) if denom is not None else None
+    except (TypeError, ValueError):
+        denom = None
+    if denom is not None and denom <= 0:
+        denom = None
+
     nmin = float(v.get("min", 0))
-    nmax = float(v.get("max", 10))
-    interval = float(v.get("interval", 1))
+    nmax = float(v.get("max", 1 if denom else 10))
+    interval = (1.0 / denom) if denom else float(v.get("interval", 1))
     highlights = v.get("highlights") or []
     show_labels = v.get("show_labels", True)
 
@@ -572,9 +708,22 @@ def _render_number_line(v: dict) -> str:
     line_y = 40
     span = nmax - nmin
     line_w = width - margin_x * 2
+    tick_count = int(round(span / interval))
+    if tick_count > 60:
+        return _render_placeholder({"type": "number_line", "label": "(too many ticks)"})
+    font_size = 12 if (denom or 1) < 10 else 10
 
     def x_for(n: float) -> float:
         return margin_x + (n - nmin) / span * line_w
+
+    def label_for(n: float) -> str:
+        if denom:
+            k = int(round(n * denom))
+            if k % denom == 0:
+                return str(k // denom)
+            whole, part = divmod(k, denom)
+            return f"{part}/{denom}" if whole == 0 else f"{whole} {part}/{denom}"
+        return str(int(round(n))) if abs(n - round(n)) < 1e-9 else f"{round(n, 4):g}"
 
     pieces = [
         f'<line x1="{margin_x}" y1="{line_y}" x2="{width - margin_x}" y2="{line_y}" '
@@ -584,27 +733,24 @@ def _render_number_line(v: dict) -> str:
         f'<polygon points="{width - margin_x + 8},{line_y} {width - margin_x},{line_y - 6} {width - margin_x},{line_y + 6}" fill="{TEXT}"/>',
     ]
 
-    # Tick marks
-    n = nmin
-    while n <= nmax + 1e-9:
+    # Tick marks (indexed, not accumulated, so 1/6 steps don't drift)
+    for i in range(tick_count + 1):
+        n = nmin + i * interval
         x = x_for(n)
         pieces.append(
             f'<line x1="{x:.1f}" y1="{line_y - 6}" x2="{x:.1f}" y2="{line_y + 6}" '
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
         if show_labels:
-            label = str(int(n)) if n == int(n) else f"{n:g}"
             pieces.append(
                 f'<text x="{x:.1f}" y="{line_y + 22}" text-anchor="middle" '
-                f'font-size="12" fill="{TEXT}">{label}</text>'
+                f'font-size="{font_size}" fill="{TEXT}">{label_for(n)}</text>'
             )
-        n += interval
 
     # Highlights
     for h in highlights:
-        try:
-            hv = float(h)
-        except (TypeError, ValueError):
+        hv = _parse_number(h, denom)
+        if hv is None or hv < nmin - 1e-9 or hv > nmax + 1e-9:
             continue
         x = x_for(hv)
         pieces.append(
@@ -1279,6 +1425,7 @@ VISUAL_HANDLERS = {
     "area_model": _render_area_model,
     # 6-12 math
     "number_line": _render_number_line,
+    "hundredths_grid": _render_hundredths_grid,
     "coordinate_grid": _render_coordinate_grid,
     "coordinate_plane": _render_coordinate_grid,  # alias
     "equation_box": _render_equation_box,
@@ -1308,7 +1455,7 @@ def supported_visual_types() -> list[str]:
     return [
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
-        "number_line", "coordinate_grid", "equation_box", "function_table",
+        "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "data_table", "labeled_diagram",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",
     ]

@@ -20,7 +20,7 @@ from src.lms_agents.inngest.client import inngest_client
 
 log = logging.getLogger(__name__)
 
-QA_SCORE_GATE = 80
+# Ship rule: assignment_crew.qa_verdict_passes (QA_APPROVE_SCORE env, default 80).
 
 
 async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> None:
@@ -128,7 +128,11 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         score = (result.get("qa") or {}).get("score", 0) or 0
         if best is None or score > ((best.get("qa") or {}).get("score", 0) or 0):
             best = result
-        if (result.get("qa") or {}).get("approved", False) and score >= QA_SCORE_GATE:
+        from src.lms_agents.crews.assignment_crew import qa_verdict_passes
+        if qa_verdict_passes(
+            result.get("qa") or {},
+            strict_standards=str(curriculum_output.get("standards_source") or "selected") == "selected",
+        ):
             log.info(f"[Inngest] Assignment APPROVED on attempt {attempt} (score {score})")
             break
         prior_content = result.get("content")

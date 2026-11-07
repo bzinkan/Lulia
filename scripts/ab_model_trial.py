@@ -19,6 +19,7 @@ state_code so auto-matched standards come from one framework.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 import re
@@ -40,6 +41,7 @@ PRICE_PER_MTOK = {  # input, output — platform.claude.com/docs/en/about-claude
 }
 
 calls: list[dict] = []
+qa_trajectory: list[dict] = []  # one entry per QA round: score / approved / failed checks
 _in_qa = False  # True while run_qa_agent runs, so judge calls are tagged
 _orig_create = claude_client._Messages.create
 
@@ -99,9 +101,15 @@ def main() -> None:
         global _in_qa
         _in_qa = True
         try:
-            return _orig_qa(*args, **kwargs)
+            out = _orig_qa(*args, **kwargs)
         finally:
             _in_qa = False
+        qa_trajectory.append({
+            "score": out.get("score"), "approved": out.get("approved"),
+            "failed": [k for k, v in (out.get("checks") or {}).items()
+                       if isinstance(v, dict) and v.get("pass") is False],
+        })
+        return out
 
     ac.run_qa_agent = _tagged_qa
 
@@ -182,6 +190,13 @@ def main() -> None:
         "est_generation_cost_usd": round(gen_cost, 4),
         "est_judge_cost_usd": round(judge_cost, 4),
         "qa_rounds": sum(1 for c in calls if c["agent"] == "qa"),
+        "qa_trajectory": qa_trajectory,
+        "difficulty_required": work_order.get("difficulty_distribution"),
+        "difficulty_labels": dict(Counter(str(q.get("difficulty")) for q in questions if isinstance(q, dict))),
+        "visual_types": dict(Counter(
+            (q.get("visual") or {}).get("type", "none") if isinstance(q, dict) and isinstance(q.get("visual"), (dict, type(None))) else "?"
+            for q in questions)),
+        "scaffolds_present": sorted((content.get("scaffolds") or {}).keys()) if isinstance(content, dict) else [],
         "qa_approved": qa.get("approved"),
         "qa_score": qa.get("score"),
         "qa_failed_checks": [k for k, v in (qa.get("checks") or {}).items() if isinstance(v, dict) and v.get("pass") is False],

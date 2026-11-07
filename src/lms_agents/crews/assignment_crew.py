@@ -42,10 +42,98 @@ HAIKU = "claude-haiku-5-5"
 # unchanged; pin it (ANTHROPIC_QA_MODEL=claude-sonnet-5-5) when comparing content
 # models so the same judge scores every run instead of each model grading itself.
 QA_MODEL = os.environ.get("ANTHROPIC_QA_MODEL") or SONNET
-# Standards auto-matched from the topic when a work order selects none.
-_TOPIC_MATCH_LIMIT = 6
+# Standards auto-matched from the topic when a work order selects none. Four,
+# not six: for "comparing fractions" the 5th and 6th keyword hits were the
+# decomposition and mixed-number standards, and half the worksheet drifted
+# into them (the QA judge flagged the dilution every run).
+_TOPIC_MATCH_LIMIT = 4
 
 QA_MAX_RETRIES = 2
+
+# Ship rule. The judge's own `approved` means "every check passed", and under a
+# full Pedagogy Brief it always finds an advisory nit (a long stem, a model that
+# "gives the comparison away"), so gating on it meant nothing ever shipped on
+# approval and every worksheet paid for all three rounds (12 pinned-judge trial
+# runs, 0 approvals, best scores 78-80). Now: the score bar plus no BLOCKING
+# check failed. Advisory checks (pedagogy_compliance, visual_consistency,
+# difficulty_balance, bias_sensitivity) still lower the score and drive the
+# revision notes; a banned term is the one pedagogy failure that blocks.
+QA_BLOCKING_CHECKS = frozenset({
+    "factual_accuracy", "answer_key_correctness", "question_count",
+    "grade_appropriateness", "standards_alignment",
+    "implied_visual_missing", "visual_format",   # deterministic post-checks
+})
+try:
+    QA_APPROVE_SCORE = int(os.environ.get("QA_APPROVE_SCORE") or 80)
+except ValueError:
+    QA_APPROVE_SCORE = 80
+# Only an explicit hard-fail marker blocks: the judge writes "No banned terms
+# found" in most passing notes, so matching on "banned term" blocked a round
+# that had cleared the bar.
+_HARD_PEDAGOGY_RE = re.compile(r"hard[- ]?fail", re.IGNORECASE)
+
+
+def qa_verdict_passes(qa: dict, strict_standards: bool = True) -> bool:
+    """True when the QA verdict clears QA_APPROVE_SCORE and no blocking check
+    failed. standards_alignment only blocks when the teacher selected the
+    standards (strict_standards); auto-matched ones may legitimately be skipped
+    when they do not fit the topic."""
+    if not isinstance(qa, dict):
+        return False
+    try:
+        score = float(qa.get("score", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    if score < QA_APPROVE_SCORE:
+        return False
+    for name, check in (qa.get("checks") or {}).items():
+        if not isinstance(check, dict) or check.get("pass") is not False:
+            continue
+        if name == "standards_alignment" and not strict_standards:
+            continue
+        if name in QA_BLOCKING_CHECKS:
+            return False
+        if name == "pedagogy_compliance" and _HARD_PEDAGOGY_RE.search(str(check.get("notes") or "")):
+            return False
+    return True
+
+_DEFAULT_DIFFICULTY = {"easy": 3, "medium": 4, "hard": 3}
+
+
+def _normalize_difficulty(distribution, question_count) -> dict:
+    """Scale a difficulty split to the real question count.
+
+    Every producer defaults to {"easy": 3, "medium": 4, "hard": 3} (ten items)
+    whatever question_count is, so an 8-question worksheet was asked for a
+    3/4/3 split the Content Agent could not satisfy and the QA Agent then
+    failed difficulty_balance on every round. Largest-remainder apportionment;
+    a split that already sums to the count is returned as-is.
+    """
+    try:
+        count = int(question_count or 0)
+    except (TypeError, ValueError):
+        count = 0
+    weights: dict[str, float] = {}
+    if isinstance(distribution, dict):
+        for k, v in distribution.items():
+            try:
+                w = float(v)
+            except (TypeError, ValueError):
+                continue
+            if w > 0:
+                weights[str(k)] = w
+    if not weights:
+        weights = {k: float(v) for k, v in _DEFAULT_DIFFICULTY.items()}
+    if count <= 0:
+        return {k: int(w) if w.is_integer() else w for k, w in weights.items()}
+    total = sum(weights.values())
+    if all(w.is_integer() for w in weights.values()) and int(total) == count:
+        return {k: int(w) for k, w in weights.items()}
+    raw = {k: w / total * count for k, w in weights.items()}
+    counts = {k: int(r) for k, r in raw.items()}
+    for k in sorted(raw, key=lambda k: raw[k] - counts[k], reverse=True)[: count - sum(counts.values())]:
+        counts[k] += 1
+    return counts
 
 # Pattern: matches bracketed image references like [Image: ten-frame], [Picture: cat], [Diagram: cell]
 _BRACKETED_IMAGE_RE = re.compile(
@@ -347,7 +435,7 @@ def run_content_agent(
     template_id = work_order.get("output_template_id", "worksheet")
     interactive_template_id = work_order.get("interactive_template_id")
     question_count = work_order.get("question_count", 10)
-    difficulty = work_order.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3})
+    difficulty = _normalize_difficulty(work_order.get("difficulty_distribution"), question_count)
     subject = work_order.get("subject", "")
     grade = work_order.get("grade_level", "")
     teacher_id = work_order.get("teacher_id", "")
@@ -379,6 +467,11 @@ def run_content_agent(
             )
             question_count = max_problems
             work_order["question_count"] = max_problems
+
+    # Keep the split consistent with the (possibly brief-capped) count and
+    # publish it so the QA Agent judges against the same numbers.
+    difficulty = _normalize_difficulty(difficulty, question_count)
+    work_order["difficulty_distribution"] = difficulty
 
     # Query Generation History for exclusion list
     history_exclusion = ""
@@ -563,8 +656,19 @@ Generate a JSON object with this structure:
       "explanation": "brief explanation of the answer",
       "visual": {{ "type": "...", ... }}
     }}
-  ]
+  ],
+  "scaffolds": {{
+    "worked_example": {{"problem": "...", "steps": ["step 1", "step 2"], "answer": "..."}},
+    "vocabulary_box": [{{"term": "...", "definition": "student-friendly definition"}}],
+    "self_check_prompt": "one or two student-facing self-check questions",
+    "graphic_organizer": {{"title": "...", "steps": ["..."]}}
+  }}
 }}
+
+`scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
+scaffolds_required asks for. They render as worksheet-level boxes (worked
+example, vocabulary and organizer before the questions, self-check after), so
+never put a worked example or vocabulary list inside a question_text.
 
 === STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
 
@@ -587,11 +691,23 @@ K-2 math (use heavily for 1st-2nd grade math):
 
 3-5 math:
   fraction_bar:     {{"type": "fraction_bar", "numerator": 3, "denominator": 8}}
+                    To COMPARE fractions, stack equal-length bars on the same whole:
+                    {{"type": "fraction_bar", "bars": [{{"numerator": 2, "denominator": 3, "label": "2/3"}},
+                                                       {{"numerator": 3, "denominator": 4, "label": "3/4"}}]}}
+                    Mixed numbers: numerator may exceed denominator (2 3/8 -> numerator 19, denominator 8 draws three whole bars).
   fraction_circle:  {{"type": "fraction_circle", "numerator": 1, "denominator": 4}}
+                    or several side by side: {{"type": "fraction_circle", "circles": [{{"numerator": 1, "denominator": 4}}, {{"numerator": 2, "denominator": 8}}]}}
   array:            {{"type": "array", "rows": 4, "cols": 5}}
   bar_model:        {{"type": "bar_model", "parts": [{{"label": "12", "size": 3}}, {{"label": "?", "size": 2}}], "total": "20"}}
+                    sizes are proportional lengths and may be decimals (2 3/5 cups -> "size": 2.6)
   area_model:       {{"type": "area_model", "row_parts": [20, 3], "col_parts": [10, 4]}}
   number_line:      {{"type": "number_line", "min": 0, "max": 10, "interval": 1, "highlights": [3]}}
+                    FRACTION number line (0 to 1 in sixths, ticks labelled 1/6, 2/6, ...):
+                    {{"type": "number_line", "min": 0, "max": 1, "denominator": 6, "highlights": ["1/2", "5/6"]}}
+                    Never fake a fraction line with decimal intervals or a 0-12 whole-number scale.
+                    Any range works: {{"type": "number_line", "min": 2, "max": 4, "denominator": 4}} labels 2, 2 1/4, 2 2/4, ...
+  hundredths_grid:  {{"type": "hundredths_grid", "shaded": 30, "shaded_more": 4}}
+                    10x10 grid for tenths and hundredths; shaded_more shades a second group in a lighter colour (30/100 + 4/100).
 
 6-12 math:
   coordinate_grid:  {{"type": "coordinate_grid", "x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5,
@@ -624,7 +740,10 @@ applies — even in grades 3-8. Visuals are not decoration; they give
 students a grounded representation to reason from:
 
   - Question mentions a specific fraction       → fraction_bar OR fraction_circle
-  - Comparing / ordering numbers                → number_line with highlights
+  - Comparing / ordering FRACTIONS              → fraction_bar with `bars` (one per fraction,
+                                                  same whole) OR number_line with `denominator`
+  - Comparing / ordering whole numbers          → number_line with highlights
+  - Tenths and hundredths (3/10 = 30/100)       → hundredths_grid
   - Multiplication or area                      → array OR area_model
   - Addition/subtraction of multi-digit         → base_ten_blocks or equation_box
   - Part-part-whole or missing addend           → number_bond OR bar_model
@@ -652,6 +771,8 @@ For ELA in K-2:
 Skip visuals for pure text questions (e.g. "Define photosynthesis",
 "Identify the theme"). If you're not sure whether a visual helps — it
 probably does. Err on the side of including one.
+A visual must show exactly what its question describes and must not give
+the answer away (leave an unknown part unshaded or labelled "?").
 
 === HOTSPOT-LABELING ACTIVITIES (special case) ===
 
@@ -708,6 +829,13 @@ IMPORTANT:
 - If a PEDAGOGY BRIEF was provided above, every constraint is mandatory:
   vocabulary tier caps, banned terms, word problem contexts, scaffolds,
   sentence length, and assessment modes must ALL be honored
+- If the brief lists scaffolds_required, supply each one in the top-level
+  `scaffolds` object (worked_example, vocabulary_box, self_check_prompt,
+  graphic_organizer), never inside a question's question_text
+- Keep every question stem to at most 3 short sentences (grade-band briefs cap
+  instruction blocks); put step-by-step guidance in the worksheet-level
+  graphic_organizer scaffold, not in the stem
+- Keep the worksheet `instructions` to one or two short sentences
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
 
@@ -736,6 +864,29 @@ Respond with ONLY the JSON object."""
 # ---------------------------------------------------------------------------
 # Agent 3: Rubric Agent
 # ---------------------------------------------------------------------------
+
+def _recompute_total_points(result: dict) -> dict:
+    """Make total_points the sum of the per-question points.
+
+    Haiku's stated total disagreed with its own items in half the trial runs
+    ("23 vs 24", "14 vs 16") and the QA Agent rejected the key every time.
+    """
+    items = result.get("answer_key")
+    if not isinstance(items, list) or not items:
+        return result
+    total = 0.0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            pts = float(item.get("points", 0) or 0)
+        except (TypeError, ValueError):
+            pts = 0.0
+        item["points"] = int(pts) if pts.is_integer() else pts
+        total += pts
+    result["total_points"] = int(total) if total.is_integer() else total
+    return result
+
 
 def run_rubric_agent(client: anthropic.Anthropic, work_order: dict, content_output: dict) -> dict:
     """Create answer key and scoring guide matching the generated content."""
@@ -782,6 +933,7 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"answer_key": [], "total_points": 0, "raw_response": str(response)}
 
+    _recompute_total_points(result)
     log.info(f"[Rubric Agent] Answer key: {len(result.get('answer_key', []))} items, {result.get('total_points', 0)} points")
     return result
 
@@ -817,14 +969,23 @@ def run_qa_agent(
     if pedagogy_brief:
         brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
         brief_check_line = (
-            "\n8. PEDAGOGY COMPLIANCE: Does the content honor the Pedagogy Brief "
-            "above? HARD-fail only if a banned term appears. Otherwise check word-"
+            "\n9. PEDAGOGY COMPLIANCE: Does the content honor the Pedagogy Brief "
+            "above? HARD-fail only if a banned term appears, and then begin the notes "
+            "with 'HARD FAIL:'. Otherwise check word-"
             "problem contexts, scaffolds, assessment modes, and layout directives. "
             "VOCABULARY TIER: the tier-3 percentage in the brief is a TARGET, not a "
             "ceiling — heavy domain-specific vocabulary is EXPECTED at this grade. Do "
             "NOT fail merely for exceeding the tier-3 target; only flag vocabulary if "
             "a term is clearly above the grade band or banned. Reject on real "
-            "violations, not on stylistic preference."
+            "violations, not on stylistic preference. SENTENCE LENGTH: figures such as "
+            "expressive_sentence_length_avg_words are AVERAGES, not per-sentence caps; fail "
+            "only for a pattern of sentences well above the figure, never for one sentence "
+            "a word or two over. SCAFFOLDS: worksheet-level scaffolds (worked example, "
+            "vocabulary box, self-check prompt, graphic organizer) live in the top-level "
+            "`scaffolds` object of the content, not inside questions; look there before "
+            "reporting one missing. TOPIC: the teacher's Topic wording is theirs; a term "
+            "taken from the Topic is never a banned-term violation when it appears in the "
+            "title or instructions."
         )
         brief_check_schema_entry = (
             ',\n    "pedagogy_compliance": {"pass": true/false, "notes": "..."}'
@@ -846,7 +1007,9 @@ WORK ORDER:
 - Subject: {work_order.get('subject')}
 - Grade: {work_order.get('grade_level')}
 - Template: {work_order.get('output_template_id')}
+- Topic (the teacher's own words): {work_order.get('topic') or work_order.get('original_prompt') or ''}
 - Question Count Required: {work_order.get('question_count')}
+- Difficulty Distribution Required: {json.dumps(work_order.get('difficulty_distribution') or {})}
 
 ALIGNED STANDARDS:
 {standards_text}
@@ -857,14 +1020,31 @@ GENERATED CONTENT:
 ANSWER KEY:
 {json.dumps(rubric_output, indent=2)}
 
-Check ALL of the following:
-1. FACTUAL ACCURACY: Are all questions and answers factually correct?
+Check ALL of the following. Each check covers ONLY what it names; file every other
+concern under `issues` instead of failing a check it does not belong to.
+1. FACTUAL ACCURACY: Are all statements, premises, answers and computations correct?
+   Fail ONLY for something actually wrong: a false statement or premise, a wrong
+   answer or computation, a rule stated too generally. Wording, scope, visuals and
+   difficulty belong to the other checks.
 2. STANDARDS ALIGNMENT: Does every question map to one of the provided standards?
 3. GRADE APPROPRIATENESS: Is vocabulary and complexity right for grade {work_order.get('grade_level')}?
-4. ANSWER KEY CORRECTNESS: Is every answer in the key actually correct?
+4. ANSWER KEY CORRECTNESS: Is every answer in the key correct and consistent with its question?
 5. QUESTION COUNT: Are there exactly {work_order.get('question_count')} questions?
-6. DIFFICULTY BALANCE: Does the mix match the requested distribution?
-7. BIAS/SENSITIVITY: Any issues with cultural sensitivity or bias?{brief_check_line}
+6. DIFFICULTY BALANCE: Count the difficulty labels. PASS when the counts match the
+   Difficulty Distribution Required above; mention any label you consider
+   miscalibrated in notes without failing the check.
+7. BIAS/SENSITIVITY: Any actual cultural-sensitivity or bias problem? A character-name
+   pool in the brief is guidance, not an allow-list: never fail this check over a name.
+8. VISUAL CONSISTENCY: Does every `visual` depict exactly what its question says
+   (both fractions of a comparison, the right denominator and range, proportional
+   sizes, nothing that gives the answer away)? Name the question numbers. By design
+   a bar model draws every part to scale, an unknown labelled '?' included; a
+   fraction_bar with plain numerator/denominator (no bars array) is valid; and a
+   highlighted fraction may sit between labelled ticks (3/4 on an eighths line is
+   at 6/8). None of those is a failure. A comparison model is meant to make the
+   comparison visible: showing both fractions is the method, not an answer leak.
+   hundredths_grid shades `shaded` cells dark and `shaded_more` cells lighter on
+   one 10x10 grid.{brief_check_line}
 
 Generate a JSON object:
 {{
@@ -877,18 +1057,24 @@ Generate a JSON object:
     "answer_key_correctness": {{"pass": true/false, "notes": "..."}},
     "question_count": {{"pass": true/false, "notes": "..."}},
     "difficulty_balance": {{"pass": true/false, "notes": "..."}},
-    "bias_sensitivity": {{"pass": true/false, "notes": "..."}}{brief_check_schema_entry}
+    "bias_sensitivity": {{"pass": true/false, "notes": "..."}},
+    "visual_consistency": {{"pass": true/false, "notes": "..."}}{brief_check_schema_entry}
   }},
   "issues": ["list of specific issues found"],
   "revision_notes": "detailed instructions for Content Agent if not approved, or null if approved"
 }}
 
 Be strict on accuracy AND pedagogy compliance. Be reasonable on other criteria.
+Keep each check's notes under 60 words; put specifics in `issues` and the fixes in
+`revision_notes`.
 Respond with ONLY the JSON object."""
 
     # 4096 (was 2048): an 8-check audit over 8–10 HS questions + answer-key notes
     # overran 2048, truncating the verdict so it failed to parse and silently passed.
-    response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
+    # 8192 (was 4096): with the brief's scaffold and visual checks the Sonnet 5.5
+    # verdict overran 4096 in a trial round, parsed as nothing and burned the
+    # round at score 0.
+    response = _call_claude(client, QA_MODEL, system, user, max_tokens=8192)
     result = _extract_json(response)
 
     if result is None or not isinstance(result, dict):
@@ -1201,6 +1387,9 @@ def prepare_generation(work_order: dict) -> dict:
     is_interactive = bool(work_order.get("interactive_template_id"))
     max_qa_retries = 0 if is_interactive else QA_MAX_RETRIES
     client = _get_client()
+    work_order["difficulty_distribution"] = _normalize_difficulty(
+        work_order.get("difficulty_distribution"), work_order.get("question_count")
+    )
 
     curriculum_output = run_curriculum_agent(client, work_order)
 
@@ -1464,6 +1653,12 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
 
     client = _get_client()
 
+    # Scale the difficulty split to the real question count before the brief,
+    # Content Agent and QA Agent read it (see _normalize_difficulty).
+    work_order["difficulty_distribution"] = _normalize_difficulty(
+        work_order.get("difficulty_distribution"), work_order.get("question_count")
+    )
+
     # Step 1: Curriculum Agent — retrieve aligned standards
     curriculum_output = run_curriculum_agent(client, work_order)
 
@@ -1541,6 +1736,7 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
     prior_content = None        # the previous attempt, fed back for a SURGICAL fix
     best = None                 # highest-scoring attempt so far {content, rubric, qa}
 
+    _strict_standards = str(curriculum_output.get("standards_source") or "selected") == "selected"
     for attempt in range(1, max_qa_retries + 2):  # 1 initial + up to N retries
         log.info(f"--- Generation attempt {attempt} ---")
 
@@ -1565,9 +1761,10 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
         if best is None or score > (best["qa"].get("score", 0) or 0):
             best = {"content": content_output, "rubric": rubric_output, "qa": qa_output}
 
-        # Ship only when QA both approves AND clears a numeric quality bar — a bare
-        # `approved` boolean gave no upward pressure (a 70 "passed" the same as a 95).
-        if qa_output.get("approved", False) and score >= 80:
+        # Ship when the verdict clears the score bar with no blocking failure
+        # (see qa_verdict_passes). The bare `approved` boolean never came true
+        # under a full brief, and a score alone gave no upward pressure.
+        if qa_verdict_passes(qa_output, strict_standards=_strict_standards):
             log.info(f"[QA Agent] APPROVED on attempt {attempt} (score {score})")
             break
 
