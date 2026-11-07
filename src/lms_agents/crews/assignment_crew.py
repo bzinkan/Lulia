@@ -13,6 +13,7 @@ crew falls back to un-constrained generation.
 
 QA rejection loop: if QA rejects, Content re-runs with revision notes (max 2 retries).
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -108,7 +109,7 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
 
 
 def _get_client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def _call_claude(client: anthropic.Anthropic, model: str, system: str, user: str, max_tokens: int = 4096) -> str:
@@ -119,7 +120,7 @@ def _call_claude(client: anthropic.Anthropic, model: str, system: str, user: str
         system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return resp.content[0].text
+    return response_text(resp)
 
 
 def _extract_json(text: str) -> dict | list | None:

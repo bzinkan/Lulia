@@ -3,6 +3,7 @@ Video Crew — generates educational videos from assignment content.
 
 Pipeline: Script Agent → TTS → Slide Renderer → Video Assembler → Storage
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -49,7 +50,7 @@ def run_video_script_agent(
     if not api_key:
         return _fallback_script(content, standards)
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     questions = content.get("questions", [])
     title = content.get("title", "Lesson")
 
@@ -108,7 +109,7 @@ def run_video_script_agent(
         )}],
     )
 
-    text = resp.content[0].text
+    text = response_text(resp)
     match = re.search(r"\{[\s\S]*\}", text)
     if match:
         try:

@@ -10,6 +10,7 @@ Subject-aware template selection:
   - Science: lab activity, graphic organizer, study guide, escape room
   - Social Studies: escape room, scavenger hunt, board game, study guide
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import hashlib
 import json
 import logging
@@ -58,7 +59,7 @@ DAY_NAMES = ["mon", "tue", "wed", "thu", "fri"]
 
 
 def _get_client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def _call_claude(client, model, system, user, max_tokens=4096):
@@ -66,7 +67,7 @@ def _call_claude(client, model, system, user, max_tokens=4096):
         model=model, max_tokens=max_tokens, system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return resp.content[0].text
+    return response_text(resp)
 
 
 def _extract_json(text):

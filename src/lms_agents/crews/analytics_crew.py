@@ -4,6 +4,7 @@ Analytics Crew — aggregates grading data, generates insights, produces reports
 Chain: Data Aggregator → Insight Agent → Report Agent
 Feeds back into Planner for adaptive lesson planning.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -135,7 +136,7 @@ def generate_insights(analytics_data: dict) -> list[dict]:
         return _fallback_insights(analytics_data)
 
     try:
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
             model=HAIKU,
             max_tokens=1024,
@@ -150,7 +151,7 @@ def generate_insights(analytics_data: dict) -> list[dict]:
                 f"Respond with ONLY the JSON array."
             )}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
         match = re.search(r"\[.*\]", text, re.DOTALL)
         if match:
             return json.loads(match.group())

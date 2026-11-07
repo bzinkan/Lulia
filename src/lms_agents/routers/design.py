@@ -1,4 +1,5 @@
 """Design Studio routes — custom templates CRUD + AI Fill + Content Generation."""
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -346,7 +347,7 @@ def _suggest_standards_for_topic(
     if not api_key:
         return [], []
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     prompt = (
         f"You are an expert curriculum standards specialist. "
         f"Suggest 3-6 standard codes for the following:\n"
@@ -361,7 +362,7 @@ def _suggest_standards_for_topic(
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         text = re.sub(r"^```(?:json)?\s*\n?", "", text)
         text = re.sub(r"\n?```\s*$", "", text)
         ai_result = json.loads(text)
@@ -598,13 +599,13 @@ Requirements:
 Return ONLY the JSON object, no markdown fences."""
 
     try:
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
             model=SONNET,
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         # Strip possible markdown fences
         text = re.sub(r"^```(?:json)?\s*\n?", "", text)
         text = re.sub(r"\n?```\s*$", "", text)

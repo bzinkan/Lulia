@@ -1,4 +1,5 @@
 """Upload routes — standards, curriculum, materials."""
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -117,7 +118,7 @@ def _haiku_extract_standards(text: str, filename: str) -> dict:
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not set — cannot extract standards from PDF/DOCX")
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     system = (
         "You are a standards extraction specialist. You read educational standards "
@@ -169,7 +170,7 @@ Rules:
         messages=[{"role": "user", "content": user}],
     )
 
-    text_resp = resp.content[0].text
+    text_resp = response_text(resp)
 
     # Extract JSON from response
     try:

@@ -3,6 +3,7 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import re
@@ -378,7 +379,7 @@ async def match_standards(
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         # Keyword hits first, then the best-ranked codes of the pool: a stable
         # candidate list, so Haiku sees the same choices for the same topic.
         candidates = [
@@ -396,7 +397,7 @@ async def match_standards(
             max_tokens=200,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = msg.content[0].text.strip()
+        text = response_text(msg).strip()
         # Extract JSON array
         match = re.search(r"\[.*?\]", text, re.DOTALL)
         if match:
@@ -512,7 +513,7 @@ async def suggest_standards(
         return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     prompt = f"""You are an expert curriculum standards specialist. Analyze the following worksheet content and identify the most relevant educational standards.
 
@@ -535,7 +536,7 @@ Return ONLY the JSON object."""
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         # Parse JSON from response
         import re
         text = re.sub(r"^```(?:json)?\s*\n?", "", text)

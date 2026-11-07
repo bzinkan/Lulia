@@ -10,6 +10,7 @@ Three layers:
   2. Profiles: reusable modification sets (built-in defaults + custom)
   3. Per-student: individual students linked to profiles with optional overrides
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -184,7 +185,7 @@ def apply_modifications(
     if not instructions:
         return content  # No modifications needed
 
-    client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
     system = (
         f"You are modifying educational content for a {profile_name} accommodation. "
@@ -232,7 +233,7 @@ Respond with ONLY the JSON object."""
         model=HAIKU, max_tokens=4096, system=system,
         messages=[{"role": "user", "content": user}],
     )
-    text = resp.content[0].text
+    text = response_text(resp)
 
     # Parse JSON from response
     try:

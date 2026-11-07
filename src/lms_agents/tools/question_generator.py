@@ -8,6 +8,7 @@ game_session_manager when question_source.type == 'custom'.
 Reusable beyond games — any feature that needs cheap, fast MCQ generation
 keyed to a topic can call generate_questions().
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -52,7 +53,7 @@ def generate_questions(
     except ImportError:
         return {"success": False, "error": "anthropic package not installed"}
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     standards_hint = ""
     if standard_codes:
@@ -100,7 +101,7 @@ Rules:
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
 
         # Parse JSON (with tolerant fallback)
         try:

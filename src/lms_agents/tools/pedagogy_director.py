@@ -20,6 +20,7 @@ layout, templates, video length, lesson pacing.
 Falls back gracefully if a pack doesn't exist — the crew still runs, just
 without developmental constraints.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -490,7 +491,7 @@ def generate_brief(
     log.info(f"[PedagogyDirector] Generating brief via {pack_id}")
 
     if client is None:
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
     # Strip internal metadata before serializing the pack into the prompt
     prompt_pack = {k: v for k, v in pack.items() if not k.startswith("_")}
@@ -515,7 +516,7 @@ def generate_brief(
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
     except Exception as e:
         log.error(f"[PedagogyDirector] Sonnet call failed: {e}")
         return None

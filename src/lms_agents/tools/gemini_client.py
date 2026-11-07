@@ -3,6 +3,7 @@ Unified Gemini Client — shared by Slides, Forms, and any future Gemini integra
 
 Uses Gemini Flash for content generation. Falls back to Claude Haiku if Gemini fails.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -62,13 +63,13 @@ def generate_with_fallback(prompt: str, model: str | None = None) -> str:
         raise ValueError("Both Gemini and Anthropic API keys are unavailable")
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     resp = client.messages.create(
         model="claude-haiku-5-5",
         max_tokens=4096,
         messages=[{"role": "user", "content": prompt}],
     )
-    return resp.content[0].text
+    return response_text(resp)
 
 
 def generate_json_with_fallback(prompt: str, model: str | None = None) -> dict | list:

@@ -4,6 +4,7 @@ OCR Processor — extracts student responses from scanned/photographed assignmen
 Uses Claude Sonnet's vision capability to read handwritten and printed text.
 Falls back to basic text extraction for digital PDFs.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import base64
 import json
 import logging
@@ -39,7 +40,7 @@ def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dic
         return {"responses": {}, "confidence": {}, "flagged": [], "student_name": None}
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     # Build question list for context
     q_list = "\n".join(
@@ -88,7 +89,7 @@ def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dic
             }],
         )
 
-        text = response.content[0].text
+        text = response_text(response)
         match = re.search(r"\{[\s\S]*\}", text)
         if match:
             result = json.loads(match.group())

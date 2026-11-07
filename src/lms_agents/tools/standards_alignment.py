@@ -5,6 +5,7 @@ Two-step alignment: dense retrieval via pgvector embeddings, then Claude Haiku
 judgment for precision. Stores alignment_scores JSONB on knowledge_chunks for
 fast retrieval by lesson planning agents.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -143,13 +144,13 @@ def _call_haiku(prompt: str) -> dict | None:
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
             model="claude-haiku-5-5",
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         # Strip markdown fences if present
         text = re.sub(r"^```(?:json)?\s*\n?", "", text)
         text = re.sub(r"\n?```\s*$", "", text)

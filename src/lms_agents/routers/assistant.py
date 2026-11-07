@@ -2,6 +2,7 @@
 Assistant routes — parse natural language prompts into generation parameters,
 and list existing assignments for the "From Existing" picker.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -109,7 +110,7 @@ async def parse_intent(
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     # Map output types to available templates
     template_map = {
@@ -139,7 +140,7 @@ async def parse_intent(
                 f"Respond with ONLY the JSON."
             )}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         match = re.search(r"\{[\s\S]*\}", text)
         if match:
             parsed = json.loads(match.group())
@@ -189,7 +190,7 @@ async def generate_from_prompt(
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
-    client = _a.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     # Quick parse
     resp = client.messages.create(
         model="claude-haiku-5-5", max_tokens=256,
@@ -198,7 +199,7 @@ async def generate_from_prompt(
             f'JSON: {{"subject":"..","grade":"..","topic":"..","output_template_id":"..","question_count":10,"difficulty":"medium"}}'
         )}],
     )
-    text = resp.content[0].text.strip()
+    text = response_text(resp).strip()
     match = re.search(r"\{[\s\S]*?\}", text)
     if not match:
         return JSONResponse({"error": "Could not understand your prompt. Try being more specific."}, status_code=400)
@@ -418,13 +419,13 @@ async def topic_suggestions(
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
             model="claude-haiku-5-5",
             max_tokens=256,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = (resp.content[0].text or "").strip()
+        text = (response_text(resp) or "").strip()
         # Tolerant JSON parsing
         match = re.search(r"\{[\s\S]*\}", text)
         data = json.loads(match.group()) if match else {}

@@ -10,6 +10,7 @@ transcript.
 FAIL-CLOSED: on any error, parse failure, or ambiguity the content is routed to
 human REVIEW (held private), never auto-approved.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -80,14 +81,14 @@ def moderate_content(
         "Review this against your rules and output the JSON verdict."
     )
     try:
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
         resp = client.messages.create(
             model=MODERATION_MODEL,
             max_tokens=300,
             system=_SYSTEM,
             messages=[{"role": "user", "content": user}],
         )
-        raw = resp.content[0].text or ""
+        raw = response_text(resp) or ""
         start, end = raw.find("{"), raw.rfind("}")
         verdict = json.loads(raw[start:end + 1]) if start >= 0 and end > start else {}
         action = verdict.get("action", "review")

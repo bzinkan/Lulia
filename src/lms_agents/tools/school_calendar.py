@@ -8,6 +8,7 @@ Teachers can upload their school calendar (PDF/CSV) or manually mark
 days. The calendar is per-teacher (different schools have different
 schedules).
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -162,7 +163,7 @@ def parse_school_calendar_with_haiku(
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not set")
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     system = (
         "You are a school calendar parser. You extract dates and their types "
@@ -211,7 +212,7 @@ Rules:
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        text_resp = resp.content[0].text
+        text_resp = response_text(resp)
 
         try:
             return json.loads(text_resp)

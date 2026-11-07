@@ -13,6 +13,7 @@ For curriculum/materials:
   - Any readable format (PDF/DOCX/TXT) → Haiku sanity-checks content
   - Unreadable → hard reject
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -164,7 +165,7 @@ def _get_haiku_client() -> anthropic.Anthropic | None:
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         return None
-    return anthropic.Anthropic(api_key=api_key)
+    return get_client(api_key=api_key)
 
 
 def _extract_json_from_response(text: str) -> dict | None:
@@ -337,7 +338,7 @@ Classify this document. Respond with ONLY a JSON object:
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        result = _extract_json_from_response(resp.content[0].text)
+        result = _extract_json_from_response(response_text(resp))
 
         if not result:
             result = {
