@@ -142,68 +142,16 @@ async def query_standards(
 # ---------------------------------------------------------------------------
 # /standards/match — deterministic keyword matcher
 # ---------------------------------------------------------------------------
-# Words teachers add to a topic that say nothing about WHICH standard it is
-# ("fractions review", "weather unit", "the water cycle").
-_MATCH_STOP_WORDS = frozenset({
-    "the", "and", "for", "with", "about", "into", "from", "that", "this", "these",
-    "those", "what", "when", "how", "why", "are", "our", "your", "their", "lesson",
-    "lessons", "unit", "units", "week", "grade", "students", "student", "intro",
-    "introduction", "review", "practice", "worksheet", "worksheets", "activity",
-    "activities", "quiz", "test",
-})
-_MATCH_WEAK_SCORE = 0.15   # below this share of words hit, the keyword pass is not trusted
-_MATCH_HAIKU_POOL = 80     # candidates handed to Haiku in stage 2
-
-# One key per standard however a framework spells the code: the Common Core
-# prefix is dropped (CCSS.Math.Content.3.NF.A.2 -> 3.NF.A.2) and NGSS
-# performance expectations are dashed (3.ESS3.1 -> 3-ESS3-1). Mirrors
-# tools.worksheet_library.candidate_codes so the matcher and the Print & Go
-# library strip agree on what "the same code" means.
-_CODE_KEY_SQL = (
-    "upper(regexp_replace("
-    r"regexp_replace(s.code, '^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA\.)?', '', 'i'), "
-    r"'^(K|\d{1,2}|MS|HS|\d-\d)[.-]([A-Za-z]{2,4}\d)[.-](\d+)$', '\1-\2-\3'))"
-)
-# List-item nodes imported alongside the state frameworks ("[2]", "a.", "1.",
-# "•") are rows in `standards` but useless as chips; they sort after real codes.
-_CODE_LOOKS_REAL_SQL = (
-    "((s.code ~ '[A-Za-z]' OR s.code ~ '[0-9][.:/-][0-9]') "
-    "AND length(regexp_replace(s.code, '[^A-Za-z0-9]', '', 'g')) >= 2)"
+# The matcher itself (stop words, stemming, SQL ranking, Haiku stage) lives in
+# tools/standards_match.py so the Assignment Crew can use the same ranking.
+from src.lms_agents.tools.standards_match import (  # noqa: E402
+    match_stems, like_param, description_key, match_topic,
 )
 
-
-def _match_stems(topic: str) -> list[str]:
-    """Search stems for a free-text topic: lower-cased words of 3+ letters, stop
-    words dropped, plurals trimmed ("hazards" -> "hazard", "boxes" -> "box",
-    "stories" -> "stor") so a substring match also catches the singular.
-    Falls back to the raw words when every word is a stop word."""
-    words = [w for w in re.split(r"[\s,;/]+", topic.lower()) if len(w) >= 3]
-    kept = [w for w in words if w not in _MATCH_STOP_WORDS] or words
-    stems: list[str] = []
-    for w in kept:
-        stem = w
-        if w.endswith("ies") and len(w) >= 7:
-            stem = w[:-3]
-        elif w.endswith("es") and len(w) >= 5 and w[-3] in "sxzh":
-            stem = w[:-2]
-        elif w.endswith("s") and not w.endswith("ss") and len(w) >= 4:
-            stem = w[:-1]
-        if stem not in stems:
-            stems.append(stem)
-    return stems
-
-
-def _like_param(stem: str) -> str:
-    """`%stem%` with LIKE metacharacters escaped (default `\\` escape)."""
-    esc = stem.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{esc}%"
-
-
-def _description_key(description: Optional[str]) -> str:
-    """Letters and digits only, so re-typed copies of one standard compare equal.
-    Short strings return "" and are never treated as duplicates."""
-    key = re.sub(r"[^a-z0-9]+", "", (description or "").lower())
-    return key if len(key) >= 20 else ""
+# Kept under the old private names: tests import them from here.
+_match_stems = match_stems
+_like_param = like_param
+_description_key = description_key
 
 
 @router.get("/standards/match")
@@ -246,117 +194,13 @@ async def match_standards(
 
     Used by Print & Go to auto-suggest standards as the teacher types a topic.
     """
-    stems = _match_stems(topic)
-    patterns = [_like_param(s) for s in stems]
-
-    conditions = ["f.is_active = true"]
-    where_params: list = []
-    if subject:
-        conditions.append("s.subject ILIKE %s")
-        where_params.append(f"%{subject}%")
-    if grade:
-        gsql, gparams = grade_overlap_sql("s.grade_level", grade)
-        conditions.append(gsql)
-        where_params.extend(gparams)
-
-    rank_params: list = []
-    if state_code:
-        sc = state_code.upper()
-        conditions.append("(f.state_code = %s OR f.tier = 'national')")
-        where_params.append(sc)
-        rank_sql = "CASE WHEN f.state_code = %s THEN 0 WHEN f.tier = 'national' THEN 1 ELSE 2 END"
-        rank_params.append(sc)
-        # The class's own framework first, then how well the words matched.
-        primary = ["framework_rank", "hits DESC"]
-    else:
-        rank_sql = "CASE WHEN f.tier = 'custom' THEN 0 WHEN f.tier = 'national' THEN 1 ELSE 2 END"
-        # Best keyword match first; national beats an arbitrary state on ties.
-        primary = ["hits DESC", "framework_rank"]
-
-    # Which row stands for a code shared by several frameworks (same primary
-    # keys, then a stable tail), and the final order of the distinct codes.
-    representative_order = ", ".join(
-        f"sc.{k}" for k in primary + ["state_code NULLS FIRST", "standard_id"]
-    )
-    final_order = ", ".join(["junk"] + primary + ["adoption DESC", "code_key", "standard_id"])
-    hits_sql = " + ".join("CASE WHEN s.hay LIKE %s THEN 1 ELSE 0 END" for _ in patterns) or "0"
-
-    def fetch(cur, *, require_hit: bool, pool_size: int) -> list[dict]:
-        """Distinct codes of the filtered pool, best first. With ``require_hit``
-        only rows containing at least one search word are considered — that
-        keeps the pool small even when subject/grade are not given."""
-        extra = list(conditions)
-        params: list = [*rank_params, *patterns, *where_params]
-        if require_hit:
-            extra.append("s.hay LIKE ANY(%s)")
-            params.append(patterns)
-        elif not subject and not grade and not state_code:
-            # Nothing matched and there are no class filters: offer the national
-            # frameworks to Haiku rather than ranking all 1.2M rows.
-            extra.append("f.tier = 'national'")
-        params.append(pool_size)
-        sql = f"""
-            WITH pool AS (
-                SELECT s.standard_id, s.code, s.description, s.domain,
-                       f.framework_id, f.name AS framework_name, f.tier, f.state_code,
-                       {_CODE_KEY_SQL} AS code_key,
-                       {rank_sql} AS framework_rank,
-                       CASE WHEN {_CODE_LOOKS_REAL_SQL} THEN 0 ELSE 1 END AS junk,
-                       ({hits_sql}) AS hits
-                FROM (
-                    SELECT st.standard_id, st.framework_id, st.code, st.description,
-                           st.domain, st.subject, st.grade_level,
-                           lower(coalesce(st.description, '') || ' ' || coalesce(st.code, '')
-                             || ' ' || coalesce(st.domain, '')) AS hay
-                    FROM standards st
-                ) s
-                JOIN standards_frameworks f ON s.framework_id = f.framework_id
-                WHERE {" AND ".join(extra)}
-            ),
-            adoption AS (
-                SELECT code_key, count(DISTINCT framework_id) AS adoption
-                FROM pool GROUP BY code_key
-            ),
-            ranked AS (
-                SELECT sc.*, a.adoption,
-                       row_number() OVER (
-                           PARTITION BY sc.code_key ORDER BY {representative_order}
-                       ) AS rn
-                FROM pool sc JOIN adoption a USING (code_key)
-            )
-            SELECT standard_id, code, description, domain, framework_name, tier, state_code, hits
-            FROM ranked
-            WHERE rn = 1
-            ORDER BY {final_order}
-            LIMIT %s
-        """
-        cur.execute(sql, params)
-        return [dict(r) for r in cur.fetchall()]
-
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     try:
-        rows = fetch(cur, require_hit=True, pool_size=max(_MATCH_HAIKU_POOL, limit * 10)) if patterns else []
-        if not rows:
-            # No word of the topic appears in the pool: stage 2 picks from the
-            # best-ranked codes of the pool instead.
-            rows = fetch(cur, require_hit=False, pool_size=_MATCH_HAIKU_POOL)
+        result = match_topic(
+            cur, topic, subject=subject, grade=grade, state_code=state_code, limit=limit,
+        )
     finally:
         cur.close()
-
-    if not rows:
-        return {"matches": [], "method": "none"}
-
-    # A framework that adopted a standard verbatim under its own code scheme
-    # would otherwise show the same sentence twice; keep the first spelling.
-    seen_desc: set[str] = set()
-    ordered: list[dict] = []
-    for r in rows:
-        dkey = _description_key(r.get("description"))
-        if dkey:
-            if dkey in seen_desc:
-                continue
-            seen_desc.add(dkey)
-        ordered.append(r)
 
     def _public(r: dict) -> dict:
         return {
@@ -365,50 +209,7 @@ async def match_standards(
                       "framework_name", "tier", "state_code")
         }
 
-    hits = [r for r in ordered if r["hits"] > 0]
-    best = max(r["hits"] for r in hits) / max(len(stems), 1) if hits else 0.0
-    if hits and best >= _MATCH_WEAK_SCORE:
-        return {"matches": [_public(r) for r in hits[:limit]], "method": "keyword"}
-
-    weak = [_public(r) for r in hits[:limit]]
-
-    # Stage 2: Haiku fallback for fuzzy matches
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        return {"matches": weak, "method": "keyword_weak"}
-
-    try:
-        import anthropic
-        client = get_client(api_key=api_key)
-        # Keyword hits first, then the best-ranked codes of the pool: a stable
-        # candidate list, so Haiku sees the same choices for the same topic.
-        candidates = [
-            {"code": r["code"], "description": (r["description"] or "")[:160]}
-            for r in ordered[:_MATCH_HAIKU_POOL]
-        ]
-        prompt = (
-            f"Topic: {topic}\n\n"
-            f"Pick the {limit} standards that best match this topic. "
-            f"Return ONLY a JSON array of codes, e.g. [\"5.NBT.B.5\"].\n\n"
-            f"Standards:\n" + "\n".join(f"- {c['code']}: {c['description']}" for c in candidates)
-        )
-        msg = client.messages.create(
-            model="claude-haiku-5-5",
-            max_tokens=200,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = response_text(msg).strip()
-        # Extract JSON array
-        match = re.search(r"\[.*?\]", text, re.DOTALL)
-        if match:
-            picked_codes = json.loads(match.group(0))
-            by_code = {r["code"]: r for r in ordered}
-            picks = [_public(by_code[c]) for c in picked_codes if c in by_code]
-            return {"matches": picks[:limit], "method": "haiku"}
-    except Exception as e:
-        log.warning(f"[Standards] Haiku match failed: {e}")
-
-    return {"matches": weak, "method": "keyword_weak"}
+    return {"matches": [_public(r) for r in result["matches"]], "method": result["method"]}
 
 
 @router.get("/standards/states")

@@ -25,6 +25,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_overlap_named
+from src.lms_agents.tools.standards_match import match_topic
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -37,6 +38,8 @@ SONNET = os.environ.get("ANTHROPIC_ASSIGNMENT_MODEL") or os.environ.get(
     "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
 )
 HAIKU = "claude-haiku-5-5"
+# Standards auto-matched from the topic when a work order selects none.
+_TOPIC_MATCH_LIMIT = 6
 
 QA_MAX_RETRIES = 2
 
@@ -235,14 +238,38 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
         return [dict(r) for r in cur.fetchall()]
 
     standards = []
+    standards_source = "selected"
     if standards_ids:
         for code in standards_ids:
             standards.extend(_resolve_code(code))
     else:
-        # No explicit standards — pull the teacher's framework standards for the
-        # subject+grade (scoped so we don't blend 50 states' versions). Grade
-        # matching is band-aware: HS standards are labelled '9-12' etc., not '11'.
-        if teacher_id and teacher_state:
+        # No explicit standards. Match the teacher's TOPIC first: the old
+        # subject+grade pull returned the first 20 grade-level standards in
+        # framework order, and the Content Agent then wrote to those instead
+        # of the topic (a grade-4 "comparing fractions" request came back as
+        # arrays, place value and angles). Same ranking as GET /standards/match.
+        standards_source = "grade_fallback"
+        topic = (work_order.get("topic") or work_order.get("original_prompt") or "").strip()
+        if topic:
+            try:
+                matched = match_topic(
+                    cur, topic, subject=subject or None, grade=grade or None,
+                    state_code=teacher_state, teacher_id=teacher_id,
+                    limit=_TOPIC_MATCH_LIMIT, use_haiku=True,
+                )
+                if matched["matches"]:
+                    standards = [dict(m) for m in matched["matches"]]
+                    standards_source = f"topic_match:{matched['method']}"
+                    log.info(
+                        f"[Curriculum Agent] Topic '{topic[:60]}' matched "
+                        f"{len(standards)} standards via {matched['method']}: "
+                        f"{[s['code'] for s in standards]}"
+                    )
+            except Exception as e:
+                log.warning(f"[Curriculum Agent] Topic match failed, using grade fallback: {e}")
+        if not standards and teacher_id and teacher_state:
+            # Grade-level pull inside the teacher's framework scope (band-aware:
+            # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
@@ -278,11 +305,12 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
 
     result = {
         "standards": unique,
+        "standards_source": standards_source,
         "subject": subject,
         "grade_level": grade,
         "standards_count": len(unique),
     }
-    log.info(f"[Curriculum Agent] Found {len(unique)} standards")
+    log.info(f"[Curriculum Agent] Found {len(unique)} standards ({standards_source})")
     return result
 
 
@@ -487,6 +515,18 @@ def run_content_agent(
         f"=== END TOPIC ===\n"
     ) if topic else ""
 
+    # Teacher-selected standards are binding. Auto-matched ones (no standards
+    # on the work order) serve the topic, never the other way round.
+    _src = str(curriculum_output.get("standards_source") or "selected")
+    if _src == "selected":
+        standards_label = "ALIGNED STANDARDS:"
+        alignment_rule = "- Every question MUST align to one of the provided standards"
+    else:
+        standards_label = ("STANDARDS (auto-matched to the topic; if one does not fit the "
+                           "TOPIC, ignore it rather than leaving the topic):")
+        alignment_rule = ("- Align each question to a provided standard where it fits the "
+                          "TOPIC; never change the topic to satisfy a standard")
+
     user = f"""Create educational content for the following assignment:
 
 TEMPLATE: {template_id}
@@ -495,7 +535,7 @@ GRADE LEVEL: {grade}
 QUESTION COUNT: {question_count}
 DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {topic_block}
-ALIGNED STANDARDS:
+{standards_label}
 {standards_text}
 {kb_context}
 {brief_section}
@@ -656,7 +696,7 @@ IMPORTANT:
   constant, formula, and final arithmetic. Verify each domain fact (e.g.
   concentrations/ppm, physical constants, dates) against the curriculum materials
   before emitting. Never assert an answer you have not actually derived.
-- Every question MUST align to one of the provided standards
+{alignment_rule}
 - Questions must be grade-appropriate for grade {grade}
 - For {template_id} format, ensure content fits the template structure
 - Ground content in the curriculum materials when provided

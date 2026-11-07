@@ -135,8 +135,12 @@ def main() -> None:
     except Exception as e:
         gate = {"error": f"{type(e).__name__}: {e}"}
 
-    topic_words = {w for w in re.findall(r"[a-z]+", a.topic.lower()) if len(w) > 3}
-    on_topic = sum(1 for q in questions if topic_words & set(re.findall(r"[a-z]+", json.dumps(q).lower())))
+    # Same stems the Curriculum Agent matches on ("comparing" -> "compar", so
+    # "Compare 3/4 and 2/3" counts); whole-word matching missed those.
+    from src.lms_agents.tools.standards_match import match_stems
+    # Five-letter prefixes so "comparing" also catches "Compare"/"comparison".
+    stems = [s[:5] if len(s) >= 6 else s for s in match_stems(a.topic)]
+    on_topic = sum(1 for q in questions if any(s in json.dumps(q).lower() for s in stems))
 
     print(json.dumps({
         "sonnet_tier_model": ac.SONNET,
@@ -152,6 +156,7 @@ def main() -> None:
         "question_count": len(questions),
         "questions_mentioning_topic": on_topic,
         "questions": [str((q.get("question_text") if isinstance(q, dict) else q))[:110] for q in questions],
+        "questions_full": [str((q.get("question_text") if isinstance(q, dict) else q)) for q in questions],
     }, indent=1, default=str))
 
 
