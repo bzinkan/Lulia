@@ -1490,15 +1490,35 @@ def prepare_generation(work_order: dict) -> dict:
     }
 
 
+def set_stage(assignment_id: str | None, stage: str | None) -> None:
+    """Record where a generating row is (brief | writing | checking | rendering;
+    None once complete or failed) so the Create page can show progress instead
+    of a spinner. Never raises: progress is a courtesy, not a step."""
+    if not assignment_id:
+        return
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute("UPDATE assignments SET stage=%s WHERE assignment_id=%s::uuid", (stage, str(assignment_id)))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:  # noqa: BLE001
+        log.warning(f"[Database] Could not set stage={stage} on {assignment_id}: {e}")
+
+
 def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style,
-                    prior_content=None, revision_notes=None) -> dict:
-    """Phase 2: one Content → Rubric → QA cycle. Returns {content, rubric, qa}."""
+                    prior_content=None, revision_notes=None, assignment_id=None) -> dict:
+    """Phase 2: one Content → Rubric → QA cycle. Returns {content, rubric, qa}.
+    ``assignment_id`` (durable path) lets the row's ``stage`` move to
+    'checking' once the questions exist."""
     client = _get_client()
     content_output = run_content_agent(
         client, work_order, curriculum_output, pedagogy_brief, revision_notes,
         teacher_style=teacher_style, prior_content=prior_content,
     )
     rubric_output = run_rubric_agent(client, work_order, content_output)
+    set_stage(assignment_id, "checking")
     qa_output = run_qa_agent(
         client, work_order, curriculum_output, content_output, rubric_output, pedagogy_brief
     )
@@ -2097,7 +2117,7 @@ def mark_assignment_failed(assignment_id: str, error: str = "") -> None:
         conn = get_connection()
         cur = conn.cursor()
         cur.execute(
-            "UPDATE assignments SET status='failed', file_paths=%s WHERE assignment_id=%s",
+            "UPDATE assignments SET status='failed', stage=NULL, file_paths=%s WHERE assignment_id=%s",
             (Json({"error": (error or "")[:500]}), assignment_id),
         )
         conn.commit()
@@ -2154,7 +2174,7 @@ def _store_assignment(
                    SET title=%s, output_template_id=%s, standards_ids=%s,
                        questions=%s, answer_key=%s, qa_report=%s,
                        file_paths=%s, content_json=%s, work_order=%s,
-                       pack_id=%s, renderer=%s, status='complete',
+                       pack_id=%s, renderer=%s, status='complete', stage=NULL,
                        plan_id=COALESCE(plan_id, %s::uuid)
                    WHERE assignment_id=%s""",
                 (

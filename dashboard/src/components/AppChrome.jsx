@@ -7,7 +7,7 @@ import ChatSidebar from './ChatSidebar';
 import AppShell from './AppShell';
 import HomeTopBar from './HomeTopBar';
 import MainContentShell from './MainContentShell';
-import { isClassScopedRoute, isAdminRoute, PICKER_ROUTE } from '@/lib/routeModes';
+import { isClassScopedRoute, isClassOptionalRoute, isAdminRoute, PICKER_ROUTE } from '@/lib/routeModes';
 
 /**
  * Decides the chrome for an authenticated+onboarded teacher:
@@ -34,7 +34,10 @@ export default function AppChrome({ children }) {
 
   const scoped = isClassScopedRoute(pathname);
   const admin = isAdminRoute(pathname);
-  const needsEnv = scoped && !admin && !activeClass;
+  // Class-optional routes (/create) get the environment chrome with or without
+  // a class; the page itself handles the class-less case.
+  const optional = isClassOptionalRoute(pathname);
+  const needsEnv = scoped && !admin && !optional && !activeClass;
 
   // Class-scoped route with no active environment → send to the picker. Gate on
   // !loading so we don't bounce a valid deep link before the stored class restores.
@@ -47,7 +50,7 @@ export default function AppChrome({ children }) {
   // environment restores (this is what delivers auto-enter-last on login).
   if (loading || needsEnv) return <Splash />;
 
-  const inEnvironment = admin || (scoped && !!activeClass);
+  const inEnvironment = admin || optional || (scoped && !!activeClass);
 
   if (inEnvironment) {
     return (
@@ -56,7 +59,8 @@ export default function AppChrome({ children }) {
         <MainContentShell mode="environment">
           <AppShell>{children}</AppShell>
         </MainContentShell>
-        <ChatSidebar />
+        {/* The Q&A bubble would sit over the Create page's artifact pane. */}
+        {!optional && <ChatSidebar />}
       </>
     );
   }

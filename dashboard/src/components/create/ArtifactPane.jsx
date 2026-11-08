@@ -1,0 +1,232 @@
+'use client';
+import { useState } from 'react';
+import Link from 'next/link';
+import {
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check,
+} from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+
+export const STAGES = [
+  { id: 'brief', label: 'Reading the standards' },
+  { id: 'writing', label: 'Writing the questions' },
+  { id: 'checking', label: 'Checking the answer key' },
+  { id: 'rendering', label: 'Laying out the sheet' },
+];
+
+// Suggestion chips under a finished sheet. Each is a plain refine message.
+export const REFINE_CHIPS = [
+  'Make it easier',
+  'Make it harder',
+  'Add 2 word problems',
+  'Exit ticket version',
+  'Spanish version',
+  'Turn this into a homework packet',
+];
+
+function StageStrip({ stage }) {
+  const idx = Math.max(0, STAGES.findIndex((s) => s.id === stage));
+  return (
+    <ol className="flex flex-col gap-2 w-full max-w-sm">
+      {STAGES.map((s, i) => {
+        const done = i < idx;
+        const now = i === idx;
+        return (
+          <li key={s.id} className="flex items-center gap-2.5 text-[13px]" style={{ color: now ? 'var(--text-dark)' : 'var(--text-light)' }}>
+            <span
+              className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+              style={{
+                background: done ? 'var(--sage)' : now ? 'var(--coral)' : 'var(--cream)',
+                border: done || now ? 'none' : '1px solid var(--border)',
+                color: 'white',
+              }}
+            >
+              {done ? <Check className="w-3 h-3" /> : now ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+            </span>
+            <span className={now ? 'font-bold' : ''}>{s.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/**
+ * The right pane: the sheet the thread is working on. Generating shows the
+ * stage, not a spinner; complete shows the stored copy (student / with key)
+ * with Print, PDF, Open, Send to class and the refine chips.
+ */
+export default function ArtifactPane({
+  artifact, assignment, classes = [], threadClassId, sending,
+  onRefine, onSend, className = '', style = {},
+}) {
+  const [tab, setTab] = useState('student');
+  const [busy, setBusy] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [sendClass, setSendClass] = useState('');
+
+  const shell = `rounded-card flex flex-col overflow-hidden ${className}`;
+  const shellStyle = { background: 'var(--warm-card)', border: '1px solid var(--border)', ...style };
+  const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-bold disabled:opacity-50';
+  const btnStyle = { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' };
+
+  async function openPdf(variant, { download = false } = {}) {
+    if (!artifact) return;
+    const action = `${variant}${download ? '-dl' : ''}`;
+    setBusy(action); setNotice(null);
+    try {
+      const qs = `variant=${variant}${download ? '&download=1' : ''}`;
+      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pdf?${qs}`);
+      if (r?.pdf_url) window.open(r.pdf_url, '_blank', 'noopener');
+      else setNotice('The PDF is not ready for this sheet yet.');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (!artifact) {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
+          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3" style={{ background: 'var(--cream)' }}>
+            <FileText className="w-7 h-7" style={{ color: 'var(--teal)' }} />
+          </div>
+          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>Your sheet appears here</h3>
+          <p className="text-[13px] mt-1 max-w-xs" style={{ color: 'var(--text-mid)' }}>
+            Say what you are teaching. You get ready-made sheets first, or a fresh one with a checked answer key.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.status === 'generating') {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 gap-5">
+          <h3 className="font-serif text-[18px] text-center" style={{ color: 'var(--text-dark)' }}>
+            Making your {artifact.template_label?.toLowerCase() || 'sheet'}
+          </h3>
+          <StageStrip stage={artifact.stage} />
+          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>About a minute. You can keep talking meanwhile.</p>
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.status === 'failed') {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2">
+          <AlertCircle className="w-7 h-7" style={{ color: 'var(--coral)' }} />
+          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>That one did not come out</h3>
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{artifact.error || 'Generation failed.'} Ask me to make it again.</p>
+        </div>
+      </section>
+    );
+  }
+
+  const html = tab === 'teacher' ? (assignment?.answer_key_html || '') : (assignment?.student_html || '');
+  const toggle = (active) => `px-2.5 py-1.5 text-[12px] font-bold flex items-center gap-1 ${active ? 'text-white' : ''}`;
+
+  return (
+    <section className={shell} style={shellStyle}>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
+          <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>
+            {artifact.template_label}{artifact.version > 1 ? ` · v${artifact.version}` : ''}{artifact.question_count ? ` · ${artifact.question_count} questions` : ''}
+          </p>
+        </div>
+        <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
+          <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
+          <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
+            <KeyRound className="w-3.5 h-3.5" /> With key
+          </button>
+        </div>
+        <button type="button" disabled={!!busy} onClick={() => openPdf('student')} className={btn} style={btnStyle}>
+          {busy === 'student' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />} Print
+        </button>
+        <button type="button" disabled={!!busy} onClick={() => openPdf(tab, { download: true })} className={btn} style={btnStyle}>
+          {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
+        </button>
+        <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
+          <ExternalLink className="w-3.5 h-3.5" /> Open
+        </Link>
+      </div>
+
+      {notice && (
+        <div className="px-3 py-1.5 text-[12px]" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>{notice}</div>
+      )}
+
+      <div className="flex-1 min-h-[320px] bg-white">
+        {assignment ? (
+          html ? (
+            <iframe
+              title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
+              srcDoc={html}
+              sandbox="allow-same-origin"
+              className="w-full h-full bg-white"
+              style={{ border: 0, minHeight: 320 }}
+            />
+          ) : (
+            <div className="h-full flex items-center justify-center text-[13px]" style={{ color: 'var(--text-light)' }}>No rendered copy for this view.</div>
+          )
+        ) : (
+          <div className="h-full flex items-center justify-center gap-2 text-[13px]" style={{ color: 'var(--text-light)' }}>
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading the sheet…
+          </div>
+        )}
+      </div>
+
+      <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+          {REFINE_CHIPS.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              disabled={sending}
+              onClick={() => onRefine(chip)}
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50"
+              style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {artifact.class_id ? (
+            <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--sage)' }}>
+              <Check className="w-3.5 h-3.5" /> On {classes.find((c) => c.class_id === artifact.class_id)?.name || 'your class'}
+            </span>
+          ) : classes.length > 0 ? (
+            <>
+              <select
+                value={sendClass || threadClassId || ''}
+                onChange={(e) => setSendClass(e.target.value)}
+                className="rounded-lg px-2 py-1.5 text-[12px]"
+                style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+              >
+                <option value="">Pick a class</option>
+                {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+              </select>
+              <button
+                type="button"
+                disabled={sending || !(sendClass || threadClassId)}
+                onClick={() => onSend(sendClass || threadClassId)}
+                className={btn}
+                style={{ ...btnStyle, background: 'var(--sage)', color: 'white', border: 'none' }}
+              >
+                <Send className="w-3.5 h-3.5" /> Send to class
+              </button>
+            </>
+          ) : (
+            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this sheet under it.</span>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

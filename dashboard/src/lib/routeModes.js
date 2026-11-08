@@ -45,3 +45,12 @@ const CLASS_SCOPED_PREFIXES = [
 export function isClassScopedRoute(pathname = '') {
   return CLASS_SCOPED_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
 }
+
+// Routes that show the feature sidebar but do NOT require an active class.
+// The Create page asks grade and subject in the chat and offers to save them
+// as a class, so a teacher who skipped the onboarding class step can still work.
+const CLASS_OPTIONAL_PREFIXES = ['/create'];
+
+export function isClassOptionalRoute(pathname = '') {
+  return CLASS_OPTIONAL_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
+}

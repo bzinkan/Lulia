@@ -3,7 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Menu, X, Printer, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
+import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
@@ -15,7 +15,8 @@ const navItems = [
   { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
-  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
+  // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.
+  { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
   { label: 'Grades',      icon: 'check.png',      href: '/grades' },
   { label: 'Reteach',     icon: 'lightbulb.png',  href: '/reteach' },
   { label: 'Library',     iconComponent: Upload,  href: '/library' },

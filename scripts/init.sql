@@ -227,6 +227,7 @@ CREATE TABLE assignments (
     pack_id VARCHAR,                                -- Phase 31: pedagogy pack that shaped the brief
     renderer VARCHAR,                               -- Phase 31: 'python' | 'gemini'
     version INT NOT NULL DEFAULT 1,                 -- Phase 31: refines bump this
+    stage VARCHAR,                                  -- Phase 33: brief|writing|checking|rendering while generating, NULL after
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -735,6 +736,20 @@ CREATE TABLE chat_sessions (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 CREATE INDEX idx_chat_sessions_teacher ON chat_sessions(teacher_id, updated_at DESC);
+
+-- Phase 33: Create page threads (chat-first Phase 2)
+CREATE TABLE create_threads (
+    thread_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(class_id) ON DELETE SET NULL,
+    title VARCHAR,
+    messages JSONB NOT NULL DEFAULT '[]',
+    context JSONB NOT NULL DEFAULT '{}',
+    artifact_ids UUID[] NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_create_threads_teacher ON create_threads(teacher_id, updated_at DESC);
 
 -- ============================================
 -- INTERACTIVE ACTIVITIES

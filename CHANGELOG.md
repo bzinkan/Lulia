@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 33 — Chat-first Phase 2: the Create page (2026-11-08)
+- `/create` replaces Print & Go as the front door (sidebar entry, dashboard Quick Action; `/print-go` redirects). Thread on the left, the sheet on the right, the last 20 threads in a rail; mobile stacks them
+- `POST /api/v1/create/turns` (`routers/create.py` + `tools/create_orchestrator.py`): each turn decides find / make / refine / use_shelf / clarify / save_class from buttons, clear patterns, or one Haiku intent call. A topic turn matches up to 4 standards (`standards_match.match_topic` with the class grade, subject, state and the teacher's frameworks) and shows up to 3 Worksheet Library sheets for those codes (Preview / Use, best code first), plus "Make a fresh worksheet" and the other formats. Nothing is generated until asked, except when the shelf is empty and the teacher asked for a sheet in so many words
+- Make goes through the existing durable generation (`routers/assignments.enqueue_generation`, now shared with `POST /assignments/generate`); the Inngest steps write `assignments.stage` (brief / writing / checking / rendering, NULL when done) and the page polls every 2 s to show the stage, not a spinner. Edits on a finished sheet go through the Phase 1 refine; shelf "Use" copies the sheet as an assignment
+- Class-less teachers: `/create` is a class-optional route (sidebar shown, no bounce to `/environments`, no "create your first class" banner); the first reply asks grade and subject and offers "Save grade N subject as a class" (creates the class and makes it active)
+- `create_threads` table + alembic 0010 (messages, derived context, artifact ids); `GET /create/threads`, `GET/DELETE /create/threads/{id}`, `POST /create/threads/{id}/send` (file a sheet under a class and a day), `GET /create/stages`
+- Fixed in passing: `standards_match` filtered `subject ILIKE '%Mathematics%'` against a table whose values are Math / ELA / Science / Social Studies, so any class or work order with a long subject name got no codes (Print & Go, the Curriculum Agent); `standards_subject()` maps to the table's vocabulary. `GET /assignments/{id}` returns `stage`
+- Tests: `tests/test_chat_first_phase2.py` (20, incl. a live topic turn through the API)
+
 ## Phase 32 — Chat-first Phase 1: refine by message (2026-11-07)
 - `POST /assignments/{id}/refine {message, target_template?, accommodation_profile?, question_count?}` patches the stored `content_json` and re-renders it as a NEW row (`source_assignment_id` = the original, `version` + 1). The original is never touched and nothing is regenerated (`tools/assignment_refiner.py`)
 - Haiku 5.5 edits by default; Sonnet when the request adds questions with visuals, rewrites everything, touches more than a third of the items, or on the one retry (`ANTHROPIC_REFINE_MODEL` / `ANTHROPIC_REFINE_ESCALATION_MODEL`)

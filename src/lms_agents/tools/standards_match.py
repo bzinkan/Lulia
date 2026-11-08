@@ -88,6 +88,22 @@ def description_key(description: Optional[str]) -> str:
     return key if len(key) >= 20 else ""
 
 
+# `standards.subject` uses four core names. Classes and work orders say
+# "Mathematics", "English Language Arts", "Social Studies"...; "Mathematics"
+# ILIKE-matched nothing, so every class with that subject got no codes.
+STANDARDS_SUBJECTS = {"math": "Math", "ela": "ELA", "science": "Science", "social": "Social Studies"}
+
+
+def standards_subject(subject: Optional[str]) -> Optional[str]:
+    """The `standards.subject` value for a class/work-order subject, or the
+    text as given when it is not one of the four core subjects."""
+    if not subject:
+        return None
+    from src.lms_agents.tools.pedagogy_director import _normalize_subject
+    canon = _normalize_subject(subject)
+    return STANDARDS_SUBJECTS.get(canon, subject)
+
+
 def rank_topic_candidates(
     cur: Any,
     topic: str,
@@ -115,6 +131,7 @@ def rank_topic_candidates(
 
     conditions = ["f.is_active = true"]
     where_params: list = []
+    subject = standards_subject(subject)
     if subject:
         conditions.append("s.subject ILIKE %s")
         where_params.append(f"%{subject}%")

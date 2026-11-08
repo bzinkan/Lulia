@@ -1,0 +1,450 @@
+"""Chat-first Phase 2 (docs/CHAT_FIRST_PLAN.md, Phase 2): the Create turn orchestrator.
+
+Unit tests swap every DB-touching helper and the intent model for fakes, so
+they run anywhere. The integration test at the bottom needs the api container
+with an Anthropic key and skips itself elsewhere.
+
+Run: docker compose exec api pytest tests/test_chat_first_phase2.py -v
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import os
+import uuid
+
+import pytest
+
+from src.lms_agents.crews import assignment_crew as crew
+from src.lms_agents.tools import create_orchestrator as orch
+
+TEACHER_ID = "22222222-2222-2222-2222-222222222222"
+CLASS_ID = "33333333-3333-3333-3333-333333333333"
+ARTIFACT_ID = "44444444-4444-4444-4444-444444444444"
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+class _Cur:
+    def __init__(self, sink=None, rows=None):
+        self.sink = sink if sink is not None else []
+        self.rows = rows or {}
+
+    def execute(self, sql, params=None):
+        self.sink.append((sql, params))
+        self._last = sql
+
+    def _match(self):
+        for key, value in self.rows.items():
+            if key in self._last:
+                return value
+        return None
+
+    def fetchone(self):
+        v = self._match()
+        return v[0] if isinstance(v, list) else v
+
+    def fetchall(self):
+        v = self._match()
+        return v if isinstance(v, list) else ([v] if v else [])
+
+    @property
+    def rowcount(self):
+        return 1
+
+    def close(self):
+        pass
+
+
+class _Conn:
+    def __init__(self, sink=None, rows=None):
+        self.sink = sink if sink is not None else []
+        self.rows = rows or {}
+
+    def cursor(self, **_kw):
+        return _Cur(self.sink, self.rows)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+def _codes():
+    return [{"code": "4.NF.A.2", "description": "Compare two fractions", "standard_id": "s1"},
+            {"code": "4.NF.A.1", "description": "Equivalent fractions", "standard_id": "s2"}]
+
+
+def _card(n=1):
+    return {"activity_id": f"ws-{n}", "title": f"Comparing Fractions {n}", "activity_type": "worksheet_lesson",
+            "standards": ["4.NF.A.2"], "whats_inside": {"question_count": 10}}
+
+
+def _artifact(status="complete", **over):
+    a = {"assignment_id": ARTIFACT_ID, "title": "Comparing Fractions", "status": status, "stage": None,
+         "output_template_id": "worksheet", "version": 1, "question_count": 10}
+    a.update(over)
+    return a
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """A class-having teacher, a stubbed standards match and shelf, a scripted
+    intent model, a recording generator and refiner, and in-memory threads."""
+    state = {
+        "saved": [], "enqueued": [], "refined": [], "used": [], "classes_saved": [],
+        "threads": {}, "artifacts": {}, "intent": [], "cards": [_card(1), _card(2)], "codes": _codes(),
+        "cls": {"class_id": CLASS_ID, "name": "Grade 4 Math", "grade_level": "4", "subject": "Mathematics"},
+    }
+
+    monkeypatch.setattr(orch, "load_class", lambda cur, tid, cid: state["cls"] if cid == CLASS_ID else None)
+    monkeypatch.setattr(orch, "load_state_code", lambda cur, tid: "OH")
+    monkeypatch.setattr(orch, "load_artifacts", lambda cur, tid, ids: {i: state["artifacts"][i] for i in ids if i in state["artifacts"]})
+    monkeypatch.setattr(orch, "match_codes", lambda cur, topic, ctx, tid, limit=4: list(state["codes"]))
+    monkeypatch.setattr(orch, "shelf_cards", lambda conn, tid, codes, grade, subject, limit=3: list(state["cards"]) if codes else [])
+
+    def _load_thread(cur, tid, thread_id):
+        t = state["threads"].get(thread_id)
+        if not t:
+            raise orch.CreateError("Thread not found")
+        return {**t, "messages": list(t["messages"]), "context": dict(t["context"]), "artifact_ids": list(t["artifact_ids"])}
+
+    def _save_thread(conn, thread):
+        thread.pop("_new", None)
+        state["threads"][thread["thread_id"]] = thread
+        state["saved"].append(thread["thread_id"])
+
+    monkeypatch.setattr(orch, "load_thread", _load_thread)
+    monkeypatch.setattr(orch, "save_thread", _save_thread)
+
+    def _intent(client, message, ctx, artifact):
+        if state["intent"]:
+            return state["intent"].pop(0)
+        return {"action": "find", "topic": orch.strip_request_words(message) or message, "template_id": None,
+                "question_count": None, "grade": None, "subject": None, "confidence": 0.9}
+
+    monkeypatch.setattr(orch, "intent_llm", _intent)
+    monkeypatch.setattr(orch, "_get_client", lambda: object())
+
+    import src.lms_agents.routers.assignments as assignments_router
+
+    async def _enqueue(payload):
+        new_id = str(uuid.uuid4())
+        state["enqueued"].append((new_id, payload))
+        state["artifacts"][new_id] = _artifact("generating", assignment_id=new_id, stage="brief",
+                                               output_template_id=payload["output_template_id"], title="Generating…")
+        return new_id
+
+    monkeypatch.setattr(assignments_router, "enqueue_generation", _enqueue)
+
+    monkeypatch.setattr(orch, "_load_assignment_row", lambda cur, tid, aid: {"assignment_id": aid, "status": "complete", "content_json": {"questions": [1]}})
+    import src.lms_agents.tools.assignment_refiner as refiner
+
+    def _refine(source, tid, message, **kw):
+        new_id = str(uuid.uuid4())
+        state["refined"].append((source["assignment_id"], message, kw))
+        state["artifacts"][new_id] = _artifact("complete", assignment_id=new_id, version=2, output_template_id=kw.get("target_template") or "worksheet")
+        return {"applied": True, "assignment_id": new_id, "version": 2, "summary": "Changed questions 2, 5.",
+                "template": kw.get("target_template") or "worksheet"}
+
+    monkeypatch.setattr(refiner, "refine_assignment", _refine)
+
+    def _use(conn, tid, activity_id, class_id):
+        new_id = str(uuid.uuid4())
+        state["used"].append((activity_id, class_id))
+        state["artifacts"][new_id] = _artifact("complete", assignment_id=new_id, title="Comparing Fractions 1")
+        return {"assignment_id": new_id, "title": "Comparing Fractions 1"}
+
+    monkeypatch.setattr(orch, "use_shelf_sheet", _use)
+
+    def _save_class(conn, tid, grade, subject):
+        cid = str(uuid.uuid4())
+        state["classes_saved"].append((grade, subject))
+        state["cls"] = {"class_id": cid, "name": f"Grade {grade} {subject}", "grade_level": grade, "subject": subject}
+        return {"class_id": cid, "name": f"Grade {grade} {subject}", "grade_level": grade, "subject": subject}
+
+    monkeypatch.setattr(orch, "save_class", _save_class)
+    return state
+
+
+def turn(**kw):
+    return asyncio.run(orch.run_turn(_Conn(), TEACHER_ID, client=object(), **kw))
+
+
+# ---------------------------------------------------------------------------
+# 1. Deterministic readers
+# ---------------------------------------------------------------------------
+def test_readers():
+    assert orch.parse_grade_subject("4th grade math") == ("4", "Mathematics")
+    assert orch.parse_grade_subject("Grade 2 ELA please") == ("2", "English Language Arts")
+    assert orch.parse_grade_subject("kindergarten science") == ("K", "Science")
+    assert orch.parse_grade_subject("comparing fractions") == (None, None)
+    assert orch.template_from_text("an exit ticket on fractions") == "exit_ticket"
+    assert orch.template_from_text("a homework packet") == "homework_packet"
+    assert orch.template_from_text("fractions") is None
+    assert orch.count_from_text("8 questions on area") == 8 and orch.count_from_text("area") is None
+    assert orch.looks_like_edit("make 2 and 5 easier") and orch.looks_like_edit("add a word bank")
+    assert orch.looks_like_edit("exit ticket version") and not orch.looks_like_edit("comparing fractions")
+    assert orch.looks_like_fresh("make a fresh one") and orch.looks_like_fresh("just make it")
+    assert orch.strip_request_words("make me a 4th grade worksheet on comparing fractions") == "comparing fractions"
+    assert orch.school_year_label(dt.date(2026, 11, 8)) == "2026-2027"
+    assert orch.school_year_label(dt.date(2027, 3, 1)) == "2026-2027"
+    assert list(orch.STAGES) == ["brief", "writing", "checking", "rendering"]
+
+
+def test_standards_subject_uses_the_table_vocabulary():
+    # Found by the live turn: classes say "Mathematics", standards.subject says "Math",
+    # and ILIKE '%Mathematics%' matched nothing.
+    from src.lms_agents.tools.standards_match import standards_subject
+    assert standards_subject("Mathematics") == "Math" and standards_subject("math") == "Math"
+    assert standards_subject("English Language Arts") == "ELA" and standards_subject("Reading") == "ELA"
+    assert standards_subject("Social Studies") == "Social Studies" and standards_subject("History") == "Social Studies"
+    assert standards_subject("Earth Science") == "Science"
+    assert standards_subject("Fine Arts") == "Fine Arts" and standards_subject(None) is None
+
+
+# ---------------------------------------------------------------------------
+# 2. A topic turn returns codes and shelf cards without generating
+# ---------------------------------------------------------------------------
+def test_topic_turn_returns_codes_and_cards_without_generating(world):
+    out = turn(message="comparing fractions", class_id=CLASS_ID)
+    msg = out["message"]
+    assert msg["kind"] == "find" and msg["codes"][0]["code"] == "4.NF.A.2"
+    assert [c["activity_id"] for c in msg["cards"]] == ["ws-1", "ws-2"]
+    assert msg["actions"][0] == {"type": "make", "template_id": "worksheet", "label": "Make a fresh worksheet", "primary": True}
+    assert "4.NF.A.2, 4.NF.A.1: comparing fractions." in msg["text"] and "2 ready-made sheets" in msg["text"]
+    assert world["enqueued"] == []
+    t = world["threads"][out["thread_id"]]
+    assert t["title"] == "comparing fractions" and t["class_id"] == CLASS_ID
+    assert t["context"]["grade"] == "4" and t["context"]["subject"] == "Mathematics" and t["context"]["state_code"] == "OH"
+    assert t["context"]["topic"] == "comparing fractions" and [c["code"] for c in t["context"]["codes"]] == ["4.NF.A.2", "4.NF.A.1"]
+    assert [m["role"] for m in t["messages"]] == ["teacher", "lulia"]
+    assert out["artifact"] is None and out["class_id"] == CLASS_ID
+
+
+def test_format_in_the_message_sets_the_primary_make_action(world):
+    out = turn(message="make me an exit ticket on comparing fractions", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "find"
+    assert out["message"]["actions"][0]["template_id"] == "exit_ticket"
+    assert out["message"]["actions"][0]["label"] == "Make a fresh exit ticket"
+    assert world["threads"][out["thread_id"]]["context"]["template_id"] == "exit_ticket"
+
+
+# ---------------------------------------------------------------------------
+# 3. "Make it" creates an assignment with the topic in its work order
+# ---------------------------------------------------------------------------
+def test_make_turn_enqueues_generation_with_topic_and_codes(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    out = turn(thread_id=first["thread_id"], action="make", template_id="exit_ticket")
+    assert len(world["enqueued"]) == 1
+    new_id, payload = world["enqueued"][0]
+    assert payload["topic"] == "comparing fractions" and payload["teacher_id"] == TEACHER_ID
+    assert payload["standards_ids"] == ["4.NF.A.2", "4.NF.A.1"] and payload["class_id"] == CLASS_ID
+    assert payload["output_template_id"] == "exit_ticket" and payload["question_count"] == 4   # the template default
+    assert payload["grade_level"] == "4" and payload["subject"] == "Mathematics" and payload["design_theme"] == "retro_earth"
+    assert payload["work_order_id"].startswith("CREATE-") and payload["create_thread_id"] == first["thread_id"]
+    msg = out["message"]
+    assert msg["kind"] == "make" and msg["artifact_id"] == new_id and "exit ticket on comparing fractions" in msg["text"]
+    assert out["artifact"]["assignment_id"] == new_id and out["artifact"]["status"] == "generating"
+    assert out["artifact"]["stage"] == "brief"
+    t = world["threads"][first["thread_id"]]
+    assert t["artifact_ids"] == [new_id] and t["context"]["artifact_id"] == new_id
+
+
+def test_make_phrased_first_message_generates_right_away_when_the_shelf_is_empty(world):
+    world["cards"] = []
+    out = turn(message="make a worksheet on comparing fractions, 8 questions", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "make" and len(world["enqueued"]) == 1
+    assert world["enqueued"][0][1]["question_count"] == 8
+    # with shelf cards the same message stops at the shelf
+    world["cards"] = [_card(1)]
+    out = turn(message="make a worksheet on comparing fractions", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "find" and len(world["enqueued"]) == 1
+
+
+def test_typed_make_after_the_shelf_generates(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    out = turn(thread_id=first["thread_id"], message="just make a fresh one")
+    assert out["message"]["kind"] == "make" and len(world["enqueued"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# 4. An edit turn on a thread with an artifact calls refine
+# ---------------------------------------------------------------------------
+def test_edit_turn_calls_refine_and_appends_the_new_version(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    tid = first["thread_id"]
+    world["artifacts"][ARTIFACT_ID] = _artifact("complete")
+    t = world["threads"][tid]
+    t["artifact_ids"].append(ARTIFACT_ID)
+    t["context"]["artifact_id"] = ARTIFACT_ID
+    out = turn(thread_id=tid, message="make 2 and 5 easier")
+    assert world["refined"] and world["refined"][0][0] == ARTIFACT_ID and world["refined"][0][1] == "make 2 and 5 easier"
+    msg = out["message"]
+    assert msg["kind"] == "refine" and "Changed questions 2, 5." in msg["text"] and "v2" in msg["text"]
+    assert out["artifact"]["assignment_id"] == msg["artifact_id"] and out["artifact"]["version"] == 2
+    assert world["threads"][tid]["artifact_ids"][-1] == msg["artifact_id"]
+    assert world["enqueued"] == []
+
+
+def test_edit_turn_while_generating_waits(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    made = turn(thread_id=first["thread_id"], action="make")
+    out = turn(thread_id=first["thread_id"], message="make it easier")
+    assert out["message"]["kind"] == "info" and "Still making" in out["message"]["text"]
+    assert world["refined"] == [] and made["artifact"]["status"] == "generating"
+
+
+def test_refine_button_with_template_switch(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    world["artifacts"][ARTIFACT_ID] = _artifact("complete")
+    world["threads"][first["thread_id"]]["artifact_ids"].append(ARTIFACT_ID)
+    world["threads"][first["thread_id"]]["context"]["artifact_id"] = ARTIFACT_ID
+    out = turn(thread_id=first["thread_id"], action="refine", message="", template_id="exit_ticket")
+    assert world["refined"][0][2]["target_template"] == "exit_ticket"
+    assert out["artifact"]["output_template_id"] == "exit_ticket"
+
+
+# ---------------------------------------------------------------------------
+# 5. Class-less first turn asks grade and subject, then offers "Save as a class"
+# ---------------------------------------------------------------------------
+def test_classless_first_turn_clarifies_then_finds_and_offers_a_class(world):
+    out = turn(message="comparing fractions")
+    msg = out["message"]
+    assert msg["kind"] == "clarify" and msg["pending"] == "grade_subject" and "What grade and subject" in msg["text"]
+    tid = out["thread_id"]
+    assert world["threads"][tid]["context"]["pending_topic"] == "comparing fractions"
+
+    out = turn(thread_id=tid, message="4th grade math")
+    msg = out["message"]
+    assert msg["kind"] == "find" and msg["codes"]
+    ctx = world["threads"][tid]["context"]
+    assert ctx["grade"] == "4" and ctx["subject"] == "Mathematics" and "pending" not in ctx and ctx["topic"] == "comparing fractions"
+    save = [a for a in msg["actions"] if a["type"] == "save_class"]
+    assert save and "grade 4 Mathematics" in save[0]["label"]
+
+    out = turn(thread_id=tid, action="save_class")
+    assert world["classes_saved"] == [("4", "Mathematics")]
+    assert out["message"]["kind"] == "save_class" and out["class_id"] == out["message"]["class_id"]
+    assert world["threads"][tid]["class_id"] == out["class_id"]
+
+
+def test_grade_in_the_first_message_skips_the_question(world):
+    out = turn(message="2nd grade ELA: short vowel sounds")
+    assert out["message"]["kind"] == "find"
+    ctx = world["threads"][out["thread_id"]]["context"]
+    assert ctx["grade"] == "2" and ctx["subject"] == "English Language Arts"
+
+
+def test_haiku_clarify_is_passed_through(world):
+    world["intent"].append({"action": "clarify", "topic": None, "question": "Which skill do you mean?", "confidence": 0.2})
+    out = turn(message="hmm", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "clarify" and out["message"]["text"] == "Which skill do you mean?"
+
+
+# ---------------------------------------------------------------------------
+# 6. Shelf use, errors, tenant scoping
+# ---------------------------------------------------------------------------
+def test_use_shelf_attaches_the_sheet(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    out = turn(thread_id=first["thread_id"], action="use_shelf", activity_id="ws-1")
+    assert world["used"] == [("ws-1", CLASS_ID)]
+    assert out["message"]["kind"] == "use_shelf" and out["artifact"]["title"] == "Comparing Fractions 1"
+
+
+def test_bad_inputs_raise_create_errors(world):
+    with pytest.raises(orch.CreateError, match="Thread not found"):
+        turn(thread_id=str(uuid.uuid4()), message="x")
+    with pytest.raises(orch.CreateError, match="Class not found"):
+        turn(message="x", class_id=str(uuid.uuid4()))
+    with pytest.raises(orch.CreateError, match="Unknown template"):
+        turn(message="x", class_id=CLASS_ID, template_id="poster")
+    with pytest.raises(orch.CreateError, match="Say what"):
+        turn(class_id=CLASS_ID)
+
+
+def test_thread_queries_are_tenant_scoped():
+    sink = []
+    cur = _Cur(sink, rows={"FROM create_threads WHERE thread_id": None})
+    with pytest.raises(orch.CreateError):
+        orch.load_thread(cur, TEACHER_ID, str(uuid.uuid4()))
+    assert "teacher_id = %s::uuid" in sink[-1][0] and sink[-1][1][1] == TEACHER_ID
+    orch.list_threads(cur, TEACHER_ID)
+    assert "WHERE teacher_id = %s::uuid" in sink[-1][0]
+    orch.load_artifacts(cur, TEACHER_ID, [ARTIFACT_ID])
+    assert "teacher_id = %s::uuid" in sink[-1][0] and "ANY(%s::uuid[])" in sink[-1][0]
+    conn = _Conn(sink)
+    thread = orch.new_thread(TEACHER_ID, None)
+    thread["title"] = "t"
+    orch.save_thread(conn, thread)
+    assert "INSERT INTO create_threads" in sink[-1][0]
+    orch.save_thread(conn, thread)
+    assert "UPDATE create_threads" in sink[-1][0] and "teacher_id = %s::uuid" in sink[-1][0]
+
+
+def test_set_stage_writes_and_never_raises(monkeypatch):
+    sink = []
+    monkeypatch.setattr(crew, "get_connection", lambda: _Conn(sink))
+    crew.set_stage(ARTIFACT_ID, "writing")
+    assert "SET stage=%s" in sink[-1][0] and sink[-1][1] == ("writing", ARTIFACT_ID)
+    crew.set_stage(None, "writing")
+    monkeypatch.setattr(crew, "get_connection", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    crew.set_stage(ARTIFACT_ID, "checking")   # swallowed
+
+
+def test_generate_and_create_share_enqueue_generation():
+    import src.lms_agents.routers.assignments as r
+    assert asyncio.iscoroutinefunction(r.enqueue_generation)
+    import src.lms_agents.routers.create as c
+    assert [rt.path for rt in c.router.routes if rt.path.endswith("/turns")] == ["/create/turns"]
+
+
+# ---------------------------------------------------------------------------
+# 7. Integration: one real topic turn through the API (api container + key only)
+# ---------------------------------------------------------------------------
+API = os.environ.get("API_BASE_FOR_TESTS", "http://api:8000")
+
+
+def _api_up() -> bool:
+    try:
+        import httpx
+        return httpx.get(f"{API}/health", timeout=3).status_code < 500
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not (_api_up() and os.environ.get("ANTHROPIC_API_KEY")), reason="needs the api container and an Anthropic key")
+def test_topic_turn_round_trips_through_the_api():
+    import httpx
+
+    def register(tag):
+        r = httpx.post(f"{API}/api/v1/auth/register",
+                       json={"email": f"phase2_{tag}_{uuid.uuid4().hex[:8]}@lulia.example",
+                             "password": "TestPass123", "name": f"Phase2 {tag}", "state_code": "OH"}, timeout=15)
+        r.raise_for_status()
+        return r.json()
+
+    owner, other = register("owner"), register("other")
+    auth = lambda t: {"Authorization": f"Bearer {t['access_token']}"}  # noqa: E731
+    thread_id = None
+    try:
+        r = httpx.post(f"{API}/api/v1/create/turns", json={"message": "4th grade math: comparing fractions"},
+                       headers=auth(owner), timeout=90)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        thread_id = body["thread_id"]
+        assert body["message"]["kind"] == "find", body["message"]
+        assert body["context"]["grade"] == "4" and body["context"]["subject"] == "Mathematics"
+        # Ohio + Common Core: codes come back as "4.NF.A.2" or "CCSS.Math.Content.4.NF.A.2"
+        assert any("4.NF" in c["code"] for c in body["message"]["codes"]), body["message"]["codes"]
+        assert body["message"]["actions"][0]["type"] == "make"
+        listed = httpx.get(f"{API}/api/v1/create/threads", headers=auth(owner), timeout=15).json()["threads"]
+        assert listed[0]["thread_id"] == thread_id
+        assert httpx.get(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(other), timeout=15).status_code == 404
+        detail = httpx.get(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(owner), timeout=15).json()
+        assert [m["role"] for m in detail["messages"]] == ["teacher", "lulia"]
+    finally:
+        if thread_id:
+            httpx.delete(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(owner), timeout=15)

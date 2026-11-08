@@ -180,12 +180,18 @@ async def generate_assignment(
             )
         return result
 
-    assignment_id = create_pending_assignment(payload)
+    assignment_id = await enqueue_generation(payload)
+    return {"assignment_id": assignment_id, "status": "generating"}
 
-    # Hand off to the DURABLE Inngest function (assignment/generation.requested).
-    # It runs each phase as its own step (<240s) and resumes across restarts, so
-    # a deploy/crash mid-generation no longer loses the work. If the event can't
-    # be enqueued, fail the row now so the client's poll terminates cleanly.
+
+async def enqueue_generation(payload: dict) -> str:
+    """Create the 'generating' row and hand it to the DURABLE Inngest function
+    (assignment/generation.requested). It runs each phase as its own step
+    (<240s) and resumes across restarts, so a deploy/crash mid-generation no
+    longer loses the work. If the event can't be enqueued, the row is failed
+    now so the client's poll terminates cleanly. Shared by POST /generate and
+    the Create page's "make" turn."""
+    assignment_id = create_pending_assignment(payload)
     try:
         import inngest
         from src.lms_agents.inngest.client import inngest_client
@@ -198,8 +204,7 @@ async def generate_assignment(
     except Exception as e:
         log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
         mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")
-
-    return {"assignment_id": assignment_id, "status": "generating"}
+    return assignment_id
 
 
 def _google_export_url(url: str) -> Optional[str]:
@@ -438,7 +443,7 @@ async def get_assignment(
                   standards_ids, questions, answer_key, qa_report,
                   status, file_paths, visibility, use_count, approval_status,
                   approved_at, created_at, plan_id, source_assignment_id,
-                  content_json, work_order, pack_id, renderer, version
+                  content_json, work_order, pack_id, renderer, version, stage
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),

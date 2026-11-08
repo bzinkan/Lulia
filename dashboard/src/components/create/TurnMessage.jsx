@@ -1,0 +1,143 @@
+'use client';
+import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
+import WorksheetCard from '@/components/worksheets/WorksheetCard';
+
+const STATUS_ICON = {
+  generating: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
+  complete: <CheckCircle2 className="w-3.5 h-3.5" />,
+  failed: <AlertCircle className="w-3.5 h-3.5" />,
+};
+
+/**
+ * One turn of the Create conversation. A teacher turn is a coral bubble; a
+ * Lulia turn is a cream bubble whose parts are things: standard codes, shelf
+ * cards (Preview / Use), action buttons ("Make a fresh worksheet"), and an
+ * artifact chip that selects the sheet in the pane.
+ */
+export default function TurnMessage({
+  message, artifacts = {}, selectedArtifactId, busy,
+  onAction, onPreview, onUse, onDownload, onShowArtifact,
+}) {
+  if (message.role === 'teacher') {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[82%] rounded-2xl rounded-br-md px-3.5 py-2 text-[13.5px] leading-relaxed text-white" style={{ background: 'var(--coral)' }}>
+          {message.text}
+        </div>
+      </div>
+    );
+  }
+
+  const artifact = message.artifact_id ? artifacts[message.artifact_id] : null;
+  const codes = message.codes || [];
+  const cards = message.cards || [];
+  const actions = message.actions || [];
+  const primary = actions.find((a) => a.primary);
+  const others = actions.filter((a) => !a.primary);
+
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[92%] min-w-0 flex flex-col gap-2.5">
+        <div
+          className="rounded-2xl rounded-bl-md px-3.5 py-2.5 text-[13.5px] leading-relaxed"
+          style={{ background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}
+        >
+          {message.kind === 'error' && <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" style={{ color: 'var(--coral)' }} />}
+          {message.text}
+        </div>
+
+        {codes.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {codes.map((c) => (
+              <span
+                key={c.code}
+                title={c.description || ''}
+                className="text-[10.5px] font-extrabold px-2 py-0.5 rounded-md"
+                style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
+              >
+                {c.short || c.code}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {cards.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+            {cards.map((ws) => (
+              <WorksheetCard
+                key={ws.activity_id}
+                compact
+                worksheet={ws}
+                busy={busy === ws.activity_id}
+                onPreview={() => onPreview(ws)}
+                onUse={() => onUse(ws)}
+                onDownload={(w, format) => onDownload?.(w, format)}
+              />
+            ))}
+          </div>
+        )}
+
+        {actions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {primary && (
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => onAction(primary)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold text-white disabled:opacity-60"
+                style={{ background: 'var(--coral)', boxShadow: '0 3px 10px rgba(216,108,82,0.3)' }}
+              >
+                <Sparkles className="w-3.5 h-3.5" /> {primary.label}
+              </button>
+            )}
+            {others.map((a) => (
+              <button
+                key={`${a.type}-${a.template_id || a.label}`}
+                type="button"
+                disabled={!!busy}
+                onClick={() => onAction(a)}
+                className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
+                style={{
+                  background: a.type === 'save_class' ? 'var(--warm-card)' : 'var(--cream)',
+                  border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : 'var(--border)'}`,
+                  color: a.type === 'save_class' ? 'var(--sage)' : 'var(--text-mid)',
+                }}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {message.artifact_id && (
+          <button
+            type="button"
+            onClick={() => onShowArtifact(message.artifact_id)}
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-colors"
+            style={{
+              background: 'var(--warm-card)',
+              border: `1px solid ${selectedArtifactId === message.artifact_id ? 'var(--teal)' : 'var(--border)'}`,
+            }}
+          >
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(78,140,150,0.12)', color: 'var(--teal)' }}>
+              <FileText className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[12.5px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>
+                {artifact?.title || 'Your sheet'}
+              </span>
+              <span className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-light)' }}>
+                {STATUS_ICON[artifact?.status] || null}
+                {artifact?.status === 'generating'
+                  ? (artifact?.stage_label || 'Starting…')
+                  : artifact?.status === 'failed'
+                    ? 'Generation failed'
+                    : `${artifact?.template_label || 'Sheet'}${artifact?.version > 1 ? ` · v${artifact.version}` : ''}${artifact?.question_count ? ` · ${artifact.question_count} questions` : ''}`}
+              </span>
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

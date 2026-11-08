@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useClassContext } from './ClassContext';
-import { isStandaloneRoute } from '@/lib/routeModes';
+import { isStandaloneRoute, isClassOptionalRoute } from '@/lib/routeModes';
 import ClassTabBar from './ClassTabBar';
 import ClassFormModal from './ClassFormModal';
 import Image from 'next/image';
@@ -10,6 +10,7 @@ import { Plus } from 'lucide-react';
 
 function AppShellInner({ children }) {
   const { classes, activeClassId, loading, createClass, updateClass, archiveClass } = useClassContext();
+  const classOptional = isClassOptionalRoute(usePathname() || '');
   const [showModal, setShowModal] = useState(false);
   const [editClass, setEditClass] = useState(null);
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(null);
@@ -42,8 +43,8 @@ function AppShellInner({ children }) {
         />
       )}
 
-      {/* Empty state when no classes */}
-      {!loading && classes.length === 0 && (
+      {/* Empty state when no classes (the Create page handles it in the chat) */}
+      {!loading && classes.length === 0 && !classOptional && (
         <div style={{
           background: 'var(--warm-card)', borderBottom: '1px solid var(--border)',
           padding: '24px 16px', textAlign: 'center',

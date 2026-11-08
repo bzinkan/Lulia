@@ -111,7 +111,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     # Phase 1: prepare (curriculum + pre-fetch + pedagogy brief).
     async def _prepare():
-        from src.lms_agents.crews.assignment_crew import prepare_generation
+        from src.lms_agents.crews.assignment_crew import prepare_generation, set_stage
+        set_stage(aid, "brief")
         with _usage(wo, aid):
             return prepare_generation(wo)
 
@@ -130,9 +131,11 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         # Bind the loop vars as defaults so the step body captures THIS attempt's
         # values (not the final ones).
         async def _attempt(_pc=prior_content, _rn=revision_notes):
-            from src.lms_agents.crews.assignment_crew import run_one_attempt
+            from src.lms_agents.crews.assignment_crew import run_one_attempt, set_stage
+            set_stage(aid, "writing")
             with _usage(wo, aid):
-                return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn)
+                return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn,
+                                       assignment_id=aid)
 
         result = await step.run(f"attempt-{attempt}", _attempt)
         score = (result.get("qa") or {}).get("score", 0) or 0
@@ -157,7 +160,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # chained inside one step can exceed the ~240s Azure ingress limit (which
     # silently strands the step and makes Inngest retry it forever).
     async def _format_student():
-        from src.lms_agents.crews.assignment_crew import render_format_view
+        from src.lms_agents.crews.assignment_crew import render_format_view, set_stage
+        set_stage(aid, "rendering")
         return render_format_view(
             eff_wo, best["content"], best["rubric"], pedagogy_brief,
             answer_key=False, skip_format=skip_format,
