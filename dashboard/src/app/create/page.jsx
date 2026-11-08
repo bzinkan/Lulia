@@ -57,7 +57,9 @@ export default function CreatePage() {
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
-  const openThread = useCallback(async (id) => {
+  // `quiet` is for the restore on load: a remembered thread that is gone (or
+  // belongs to whoever used this browser before) just starts fresh, no banner.
+  const openThread = useCallback(async (id, { quiet = false } = {}) => {
     setError(null);
     try {
       const t = await apiFetch(`/api/v1/create/threads/${id}`);
@@ -69,7 +71,7 @@ export default function CreatePage() {
       try { window.localStorage.setItem(LAST_THREAD_KEY, t.thread_id); } catch { /* ignore */ }
     } catch (e) {
       resetThread();
-      setError(friendlyError(e, 'Could not open that thread.'));
+      if (!quiet) setError(friendlyError(e, 'Could not open that thread.'));
     }
   }, [resetThread]);
 
@@ -77,7 +79,7 @@ export default function CreatePage() {
     loadThreads();
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
-    if (last) openThread(last);
+    if (last) openThread(last, { quiet: true });
   }, [loadThreads, openThread]);
 
   // Keep the newest turn in view.
@@ -135,7 +137,11 @@ export default function CreatePage() {
     try {
       const r = await apiFetch('/api/v1/create/turns', {
         method: 'POST',
-        body: JSON.stringify({ thread_id: threadId, class_id: threadClassId || activeClassId || null, ...body }),
+        body: JSON.stringify({
+          thread_id: threadId, class_id: threadClassId || activeClassId || null,
+          artifact_id: artifactId || null,   // edits apply to the sheet on screen, not just the latest
+          ...body,
+        }),
       });
       setThreadId(r.thread_id); setThreadTitle(r.title); setThreadClassId(r.class_id);
       setContext(r.context || {});

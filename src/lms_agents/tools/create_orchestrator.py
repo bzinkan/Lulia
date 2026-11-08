@@ -508,6 +508,7 @@ async def run_turn(
     activity_id: str | None = None,
     template_id: str | None = None,
     question_count: int | None = None,
+    artifact_id: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -532,7 +533,11 @@ async def run_turn(
         if not ctx.get("state_code"):
             ctx["state_code"] = load_state_code(cur, teacher_id)
         artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
-        current = artifacts.get(ctx.get("artifact_id") or "") if ctx.get("artifact_id") else None
+        # The sheet an edit applies to: the one the teacher has on screen when the
+        # page says so (and it belongs to this thread), else the thread's latest.
+        selected = artifact_id if artifact_id and str(artifact_id) in thread["artifact_ids"] else None
+        current_id = selected or ctx.get("artifact_id")
+        current = artifacts.get(str(current_id)) if current_id else None
 
         if message:
             thread["messages"].append(_message("teacher", message))

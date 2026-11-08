@@ -446,16 +446,22 @@ Generate a JSON object with this structure:
   ],
   "scaffolds": {
     "worked_example": {"problem": "...", "steps": ["step 1", "step 2"], "answer": "..."},
-    "vocabulary_box": [{"term": "...", "definition": "student-friendly definition"}],
+    "worked_examples": [{"standard_code": "...", "problem": "...", "steps": ["..."], "answer": "..."}],
+    "vocabulary_box": [{"term": "...", "definition": "student-friendly definition", "standard_code": "..."}],
     "self_check_prompt": "one or two student-facing self-check questions",
     "graphic_organizer": {"title": "...", "steps": ["..."]}
-  }
+  },
+  "standards_glossary": {"<standard_code>": "one plain sentence a parent can read (at most 20 words)"}
 }
 
 `scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
-scaffolds_required asks for. They render as worksheet-level boxes (worked
-example, vocabulary and organizer before the questions, self-check after), so
-never put a worked example or vocabulary list inside a question_text.
+scaffolds_required asks for, or that a TEMPLATE SHAPE section of the request
+asks for (a study guide wants `worked_examples`, one per standard_code, and a
+`vocabulary_box` whose entries carry a standard_code). They render as
+worksheet-level boxes (worked example, vocabulary and organizer before the
+questions, self-check after), so never put a worked example or vocabulary list
+inside a question_text. `standards_glossary` is OPTIONAL: packet and study-guide
+section headers show it next to the code, so write it for a parent, not a teacher.
 
 === STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
 
@@ -601,6 +607,24 @@ Rules for hotspot diagrams:
 
 === END VISUALS ===
 """
+
+
+def _attach_standards_glossary(content: dict, curriculum_output: dict) -> dict:
+    """Carry each matched standard's description into the content JSON as
+    `standards_glossary` so the packet and study-guide renderers can label a
+    section without a database round trip (chat-first Phase 3a). The model's
+    own plain-language wording, when it wrote one, wins over the table text."""
+    if not isinstance(content, dict):
+        return content
+    glossary = content.get("standards_glossary")
+    glossary = {str(k): str(v) for k, v in glossary.items() if k and v} if isinstance(glossary, dict) else {}
+    for s in (curriculum_output or {}).get("standards", []) or []:
+        code = s.get("code") if isinstance(s, dict) else None
+        if code and str(code) not in glossary and s.get("description"):
+            glossary[str(code)] = str(s["description"]).strip()
+    if glossary:
+        content["standards_glossary"] = glossary
+    return content
 
 
 def run_content_agent(
@@ -817,9 +841,20 @@ def run_content_agent(
         alignment_rule = ("- Align each question to a provided standard where it fits the "
                           "TOPIC; never change the topic to satisfy a standard")
 
+    # Packets and study guides need more than questions; the renderer says what
+    # (nights plan, worked examples per standard, glossary) in the same words
+    # the refine path uses, so a fresh packet and a switched-to one match.
+    shape_hint = ""
+    try:
+        from src.lms_agents.tools.template_renderer import shape_brief
+        _brief = shape_brief(template_id, question_count)
+        shape_hint = f"\n{_brief}" if _brief else ""
+    except Exception:  # noqa: BLE001 - never block generation on a prompt hint
+        shape_hint = ""
+
     user = f"""Create educational content for the following assignment:
 
-TEMPLATE: {template_id}
+TEMPLATE: {template_id}{shape_hint}
 SUBJECT: {subject}
 GRADE LEVEL: {grade}
 QUESTION COUNT: {question_count}
@@ -891,6 +926,7 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"title": _fallback_title, "raw_content": str(response)}
 
+    _attach_standards_glossary(result, curriculum_output)
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
     return result
 
@@ -1583,15 +1619,16 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
                        theme: str, answer_key: bool) -> str:
     """One view through the deterministic Python templates.
 
-    The answer-key view folds the rubric's correct answers and points into a
-    COPY of the questions (the stored content keeps the Content Agent's own
-    answers). Shared by the crew's format step and the chat-first refine path,
-    which must re-render exactly and never through Gemini.
+    The rubric's points are folded into a COPY of the questions for both views
+    (so a quiz's score box and its key agree on the total); the answer-key view
+    also takes the rubric's correct answers. The stored content keeps the
+    Content Agent's own answers. Shared by the crew's format step and the
+    chat-first refine path, which must re-render exactly and never through Gemini.
     """
     from copy import deepcopy
     from src.lms_agents.tools.template_renderer import render_template
     render_content = content_output
-    if answer_key and rubric_output and rubric_output.get("answer_key"):
+    if rubric_output and rubric_output.get("answer_key"):
         render_content = dict(content_output)
         render_content["questions"] = deepcopy(content_output.get("questions", []))
         by_num = {q.get("question_number"): q for q in render_content["questions"] if isinstance(q, dict)}
@@ -1600,7 +1637,8 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
                 continue
             q = by_num.get(ak_item.get("question_number"))
             if q is not None:
-                q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
+                if answer_key:
+                    q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
                 q["points"] = ak_item.get("points", 1)
     return render_template(template_id, render_content, answer_key=answer_key, theme=theme or "retro_earth")
 

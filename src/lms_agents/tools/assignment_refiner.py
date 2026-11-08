@@ -19,6 +19,12 @@ Supported in v1 (free text, with a little deterministic help):
   - template switch: worksheet <-> exit ticket <-> quiz <-> task cards <->
     homework packet <-> study guide (re-renders the same JSON through another
     template, trimming or extending the question list when the target needs it)
+  - packets and study guides (Phase 3a): the switch carries the renderer's
+    `shape_brief` (nights plan, worked examples per standard, vocabulary, a
+    plain-language `standards_glossary`); the glossary is completed from the
+    original sheet and the standards table so every section header has a
+    sentence, and a study guide without vocabulary or worked examples fails
+    its checks and retries.
 """
 from __future__ import annotations
 
@@ -42,7 +48,13 @@ from src.lms_agents.crews.assignment_crew import (
     _recompute_total_points,
 )
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools.template_renderer import get_template_config
+from src.lms_agents.tools.template_renderer import (
+    GLOSSARY_TEMPLATES,
+    get_template_config,
+    packet_day_plan,
+    shape_brief,
+    standards_glossary,
+)
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS
 
 log = logging.getLogger(__name__)
@@ -237,6 +249,8 @@ def choose_model(intent: RefineIntent, content: dict) -> str:
         return ESCALATION_MODEL
     if intent.scope_all or intent.profile_id:
         return ESCALATION_MODEL
+    if intent.switches_template and intent.target_template in GLOSSARY_TEMPLATES:
+        return ESCALATION_MODEL  # worked examples, a glossary and a week's shape: not a one-line edit
     if intent.question_count and abs(intent.question_count - n) * 3 > n:
         return ESCALATION_MODEL
     if len(intent.named_questions) * 3 > n:
@@ -290,7 +304,7 @@ You receive the assignment's content JSON and the request. Return the FULL conte
 
 RULES
 1. Change only what the request requires. Copy every other question through unchanged: the same question_number, question_text, solution_work, answer, difficulty, standard_code, explanation and visual, character for character. Never re-roll or rephrase a question the request did not name.
-2. Keep title, instructions, word_bank and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds.
+2. Keep title, instructions, word_bank and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds. A SHAPE section below (packet, study guide) counts as the request being about the title, instructions, scaffolds and standards_glossary it names.
 3. question_number runs 1..N in order. If you add or remove questions, renumber the rest and keep their text unchanged.
 4. Every question has question_text, answer and difficulty (easy | medium | hard) and a standard_code taken from the original. For quantitative items solution_work must lead to answer.
 5. Never write bracketed image text such as [Image: ten frame] in question_text. Attach a `visual` object from the schema above instead, or omit it. A question that tells the student to look at a model, picture, number line, array or diagram must carry a visual.
@@ -340,6 +354,14 @@ def _structural_block(intent: RefineIntent) -> str:
             )
     elif intent.question_count:
         parts.append(f"COUNT: the result must have exactly {intent.question_count} questions.")
+    # Packets and study guides need more than questions (nights, worked examples,
+    # a plain-language glossary): the renderer says what, in the same words the
+    # Content Agent gets for a fresh one.
+    count_changes = bool(intent.question_count and intent.question_count != intent.current_count)
+    if intent.template_id in GLOSSARY_TEMPLATES and (intent.switches_template or count_changes):
+        shape = shape_brief(intent.template_id, intent.question_count or intent.current_count)
+        if shape:
+            parts.append(shape)
     return "\n".join(parts)
 
 
@@ -512,6 +534,18 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
             clean[i] = restored
     content["questions"] = clean
 
+    # Packets and study guides label every section with its standard in plain
+    # language: complete the glossary (model > original sheet > standards table)
+    # and tidy the study scaffolds. A study guide switch must actually bring
+    # vocabulary and worked examples, or it retries.
+    if intent.template_id in GLOSSARY_TEMPLATES:
+        content["standards_glossary"] = complete_glossary(
+            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")],
+        )
+        _normalize_study_scaffolds(content)
+    if intent.switches_template and intent.target_template == "study_guide":
+        errors.extend(study_guide_checks(content))
+
     if intent.question_count and len(clean) != intent.question_count:
         errors.append(f"question_count must be {intent.question_count}, got {len(clean)}")
     for violation in _detect_bracketed_visuals(content):
@@ -533,6 +567,66 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
         if k in content and content[k] is not None and not isinstance(content[k], str):
             content[k] = str(content[k])
     return content, diff, errors
+
+
+def _unique(seq) -> list[str]:
+    out: list[str] = []
+    for s in seq:
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def complete_glossary(new_content: dict, old_content: dict, codes: list[str]) -> dict:
+    """{code: sentence} for every code used: the model's wording first, then the
+    original sheet's glossary, then the standards table's description. Never
+    raises: a section header without a sentence beats a failed refine."""
+    codes = _unique(codes)
+    glossary = standards_glossary(new_content)
+    previous = standards_glossary(old_content)
+    for code in codes:
+        if code not in glossary and code in previous:
+            glossary[code] = previous[code]
+    missing = [c for c in codes if c not in glossary]
+    if missing:
+        try:
+            from src.lms_agents.tools.standards_match import lookup_standard_descriptions
+            glossary.update(lookup_standard_descriptions(None, missing))
+        except Exception as exc:  # noqa: BLE001
+            log.warning(f"[Refine] standards glossary lookup failed ({exc}); headers keep the code only")
+    return {c: glossary[c] for c in codes if c in glossary}
+
+
+def _normalize_study_scaffolds(content: dict) -> None:
+    """Drop malformed worked examples / vocabulary entries; make steps a list of strings."""
+    sc = content.get("scaffolds")
+    if not isinstance(sc, dict):
+        return
+    examples = sc.get("worked_examples")
+    if isinstance(examples, list):
+        clean = []
+        for e in examples:
+            if isinstance(e, dict) and (e.get("problem") or e.get("steps")):
+                e = dict(e)
+                steps = e.get("steps")
+                e["steps"] = [str(s) for s in steps if s] if isinstance(steps, list) else ([str(steps)] if steps else [])
+                clean.append(e)
+        sc["worked_examples"] = clean
+    vocab = sc.get("vocabulary_box")
+    if isinstance(vocab, list):
+        sc["vocabulary_box"] = [e for e in vocab if (isinstance(e, dict) and e.get("term")) or (isinstance(e, str) and e)]
+
+
+def study_guide_checks(content: dict) -> list[str]:
+    """What a study guide must carry beyond questions (plan Phase 3a)."""
+    sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+    errors: list[str] = []
+    if not sc.get("vocabulary_box"):
+        errors.append("a study guide needs scaffolds.vocabulary_box: 4-8 {term, definition, standard_code} entries")
+    single = sc.get("worked_example")
+    if not sc.get("worked_examples") and not (isinstance(single, dict) and single.get("problem")):
+        errors.append("a study guide needs scaffolds.worked_examples: one {standard_code, problem, steps, answer} per standard")
+    return errors
 
 
 # ---------------------------------------------------------------------------
@@ -634,6 +728,9 @@ def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int) -> 
         name = (get_template_config(template_id) or {}).get("name") or template_id
         article = "an" if name[:1].lower() in "aeiou" else "a"
         text += f"; now {article} {name} with {count} questions"
+        if template_id == "homework_packet":
+            nights = len(packet_day_plan(count))
+            text += f" over {nights} night{'s' if nights != 1 else ''}"
     return text[0].upper() + text[1:] + "."
 
 

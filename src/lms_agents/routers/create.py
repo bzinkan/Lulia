@@ -43,6 +43,7 @@ class TurnRequest(BaseModel):
     activity_id: Optional[str] = None       # for use_shelf
     template_id: Optional[str] = None       # for make / refine
     question_count: Optional[int] = None
+    artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
 
 
 class SendRequest(BaseModel):
@@ -93,6 +94,7 @@ async def post_turn(
             conn, teacher_id,
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
+            artifact_id=req.artifact_id,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

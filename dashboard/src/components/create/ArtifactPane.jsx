@@ -13,15 +13,35 @@ export const STAGES = [
   { id: 'rendering', label: 'Laying out the sheet' },
 ];
 
-// Suggestion chips under a finished sheet. Each is a plain refine message.
-export const REFINE_CHIPS = [
-  'Make it easier',
-  'Make it harder',
-  'Add 2 word problems',
-  'Exit ticket version',
-  'Spanish version',
-  'Turn this into a homework packet',
+// Suggestion chips under a finished sheet. Each is a plain refine message; a
+// chip that switches to a template is hidden while that template is on screen.
+const CHIPS = [
+  { text: 'Make it easier' },
+  { text: 'Make it harder' },
+  { text: 'Add 2 word problems' },
+  { text: 'Exit ticket version', template: 'exit_ticket' },
+  { text: 'Spanish version' },
+  { text: 'Turn this into a homework packet', template: 'homework_packet' },
+  { text: 'Study guide version', template: 'study_guide' },
 ];
+export const REFINE_CHIPS = CHIPS.map((c) => c.text);
+
+function chipsFor(templateId) {
+  return CHIPS.filter((c) => !c.template || c.template !== templateId);
+}
+
+// What the pane says under the title: format, version, count, and for a
+// packet how many nights it covers (mirrors template_renderer.packet_day_plan).
+function artifactMeta(artifact) {
+  const bits = [artifact.template_label];
+  if (artifact.version > 1) bits.push(`v${artifact.version}`);
+  if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
+  if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
+    const nights = Math.min(5, artifact.question_count);
+    bits.push(`${nights} night${nights === 1 ? '' : 's'}`);
+  }
+  return bits.filter(Boolean).join(' · ');
+}
 
 function StageStrip({ stage }) {
   const idx = Math.max(0, STAGES.findIndex((s) => s.id === stage));
@@ -135,9 +155,7 @@ export default function ArtifactPane({
       <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
-          <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>
-            {artifact.template_label}{artifact.version > 1 ? ` · v${artifact.version}` : ''}{artifact.question_count ? ` · ${artifact.question_count} questions` : ''}
-          </p>
+          <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
         </div>
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
           <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
@@ -183,16 +201,16 @@ export default function ArtifactPane({
       <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
-          {REFINE_CHIPS.map((chip) => (
+          {chipsFor(artifact.output_template_id).map((chip) => (
             <button
-              key={chip}
+              key={chip.text}
               type="button"
               disabled={sending}
-              onClick={() => onRefine(chip)}
+              onClick={() => onRefine(chip.text)}
               className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50"
               style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
             >
-              {chip}
+              {chip.text}
             </button>
           ))}
         </div>

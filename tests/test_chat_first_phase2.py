@@ -310,6 +310,31 @@ def test_refine_button_with_template_switch(world):
 # ---------------------------------------------------------------------------
 # 5. Class-less first turn asks grade and subject, then offers "Save as a class"
 # ---------------------------------------------------------------------------
+def test_edit_applies_to_the_sheet_on_screen_not_just_the_latest(world):
+    """Phase 3a walk-through: with a worksheet and its packet in one thread, the
+    teacher selected the worksheet and asked for a study guide; the edit went to
+    the packet. The page now sends the selected artifact_id with the turn."""
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    tid = first["thread_id"]
+    packet_id = str(uuid.uuid4())
+    world["artifacts"][ARTIFACT_ID] = _artifact("complete")
+    world["artifacts"][packet_id] = _artifact("complete", assignment_id=packet_id, version=2, output_template_id="homework_packet")
+    t = world["threads"][tid]
+    t["artifact_ids"].extend([ARTIFACT_ID, packet_id])
+    t["context"]["artifact_id"] = packet_id                      # the packet is the latest
+    out = turn(thread_id=tid, message="make 2 easier", artifact_id=ARTIFACT_ID)
+    assert world["refined"][-1][0] == ARTIFACT_ID and out["message"]["kind"] == "refine"
+    # the new version is now the thread's latest; an id from another thread (or
+    # no id at all) falls back to that latest, never to the packet
+    latest = world["threads"][tid]["context"]["artifact_id"]
+    assert latest == out["message"]["artifact_id"] and latest not in (ARTIFACT_ID, packet_id)
+    turn(thread_id=tid, message="make 3 easier", artifact_id=str(uuid.uuid4()))
+    assert world["refined"][-1][0] == latest
+    latest = world["threads"][tid]["context"]["artifact_id"]
+    turn(thread_id=tid, message="make 4 easier")
+    assert world["refined"][-1][0] == latest
+
+
 def test_classless_first_turn_clarifies_then_finds_and_offers_a_class(world):
     out = turn(message="comparing fractions")
     msg = out["message"]

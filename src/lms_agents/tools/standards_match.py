@@ -33,6 +33,54 @@ MATCH_STOP_WORDS = frozenset({
 MATCH_WEAK_SCORE = 0.15   # below this share of words hit, the keyword pass is not trusted
 MATCH_HAIKU_POOL = 80     # candidates handed to Haiku in stage 2
 
+# Python twin of CODE_KEY_SQL below, so a code spelled by the content JSON
+# (4.NF.A.2) finds the row a framework spells with a prefix (CCSS.Math.Content.4.NF.A.2).
+_CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA\.)?", re.IGNORECASE)
+_NGSS_RE = re.compile(r"^(K|\d{1,2}|MS|HS|\d-\d)[.-]([A-Za-z]{2,4}\d)[.-](\d+)$")
+
+
+def code_key(code: str) -> str:
+    c = _CODE_PREFIX_RE.sub("", str(code or "").strip())
+    c = _NGSS_RE.sub(r"\1-\2-\3", c)
+    return c.upper()
+
+
+def lookup_standard_descriptions(cur: Any, codes: list[str]) -> dict[str, str]:
+    """{code as given: description} for the codes given, matched on the code key
+    so spellings with or without the Common Core prefix agree. When several
+    frameworks carry the same code the shortest description wins. Pass
+    ``cur=None`` to open (and close) a connection here."""
+    wanted = [str(c).strip() for c in codes or [] if c and str(c).strip()]
+    if not wanted:
+        return {}
+    by_key: dict[str, list[str]] = {}
+    for c in wanted:
+        by_key.setdefault(code_key(c), []).append(c)
+    sql = (
+        f"SELECT {CODE_KEY_SQL} AS code_key, s.description FROM standards s "
+        f"WHERE {CODE_KEY_SQL} = ANY(%s) AND s.description IS NOT NULL AND s.description <> '' "
+        "ORDER BY 1, length(s.description)"
+    )
+    own = cur is None
+    conn = None
+    if own:
+        from src.lms_agents.tools.db import get_connection
+        conn = get_connection()
+        cur = conn.cursor()
+    try:
+        cur.execute(sql, (list(by_key),))
+        rows = cur.fetchall()
+    finally:
+        if own:
+            cur.close()
+            conn.close()
+    out: dict[str, str] = {}
+    for row in rows:
+        key, desc = (row["code_key"], row["description"]) if isinstance(row, dict) else (row[0], row[1])
+        for spelled in by_key.get(key, []):
+            out.setdefault(spelled, str(desc).strip())
+    return out
+
 # One key per standard however a framework spells the code: the Common Core
 # prefix is dropped (CCSS.Math.Content.3.NF.A.2 -> 3.NF.A.2) and NGSS
 # performance expectations are dashed (3.ESS3.1 -> 3-ESS3-1). Mirrors
