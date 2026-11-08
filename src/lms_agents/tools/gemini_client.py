@@ -79,16 +79,19 @@ def generate_json_with_fallback(prompt: str, model: str | None = None) -> dict |
     text = re.sub(r"^```(?:json)?\s*\n?", "", text)
     text = re.sub(r"\n?```\s*$", "", text)
     text = text.strip()
-    # Find JSON in response
-    for start, end in [("{", "}"), ("[", "]")]:
-        idx = text.find(start)
-        if idx >= 0:
-            depth = 0
-            for i in range(idx, len(text)):
-                if text[i] == start:
-                    depth += 1
-                elif text[i] == end:
-                    depth -= 1
-                    if depth == 0:
-                        return json.loads(text[idx:i + 1])
+    # Find JSON in the response: whichever of `{` / `[` opens FIRST is the
+    # document. (Scanning `{` before `[` returned only the first object of an
+    # array response, which is why the Gemini Slides path served an empty
+    # skeleton; see docs/slide_generator_spec.md.)
+    starts = [(text.find(s), s, e) for s, e in (("{", "}"), ("[", "]")) if text.find(s) >= 0]
+    if starts:
+        idx, start, end = min(starts)
+        depth = 0
+        for i in range(idx, len(text)):
+            if text[i] == start:
+                depth += 1
+            elif text[i] == end:
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[idx:i + 1])
     return json.loads(text)

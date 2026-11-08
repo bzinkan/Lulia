@@ -101,6 +101,21 @@ export default function AssignmentDetail() {
     URL.revokeObjectURL(url);
   }
 
+  // Decks only (Phase 3b): the PowerPoint is built on first request and cached
+  // by version; the teacher copy carries answers and speaker notes.
+  async function openPptx(variant) {
+    setBusy('pptx'); setNotice(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${params.id}/pptx?variant=${variant}&download=1`);
+      if (r?.pptx_url) window.open(r.pptx_url, '_blank', 'noopener');
+      else setNotice('The PowerPoint is not available for this deck yet.');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // The PDF endpoint renders on first request (Playwright, server side) and
   // caches by version, so the second click is instant.
   async function openPdf(variant, { download = false } = {}) {
@@ -149,6 +164,8 @@ export default function AssignmentDetail() {
   const failed = assignment.status === 'failed';
   const topic = assignment.work_order?.topic;
   const safeTitle = (assignment.title || 'assignment').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  const isDeck = assignment.output_template_id === 'slide_deck';
+  const slideCount = assignment.content_json?.deck?.slide_count;
 
   const btn = 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3 py-2 rounded-lg font-medium text-sm transition-colors flex items-center gap-2 disabled:opacity-50';
   const toggle = (active) => `px-3 py-1.5 text-sm font-medium flex items-center gap-1 ${active ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`;
@@ -166,7 +183,7 @@ export default function AssignmentDetail() {
           <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-500">
             <span className="capitalize">{assignment.output_template_id?.replace(/_/g, ' ')}</span>
             <span>·</span>
-            <span>{questions.length} questions</span>
+            <span>{isDeck && slideCount ? `${slideCount} slides` : `${questions.length} questions`}</span>
             <span>·</span>
             <span>{new Date(assignment.created_at).toLocaleDateString()}</span>
             {assignment.version > 1 && (<><span>·</span><span>v{assignment.version}</span></>)}
@@ -185,9 +202,15 @@ export default function AssignmentDetail() {
           <div className="flex rounded-lg overflow-hidden border border-gray-300">
             <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')}>Student view</button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')}>
-              <KeyRound className="w-3.5 h-3.5" /> With key
+              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
           </div>
+          {isDeck && (
+            <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn}>
+              {busy === 'pptx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+              PowerPoint
+            </button>
+          )}
           <button type="button" disabled={!studentHtml || !!busy} onClick={() => openPdf('student')} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Print
@@ -218,7 +241,7 @@ export default function AssignmentDetail() {
 
       {/* Refine by message (Phase 1). Each refine stores a new version; the
           original stays as it was, so nothing a teacher tries is destructive. */}
-      {!generating && !failed && assignment.content_json && (
+      {!generating && !failed && assignment.content_json && !isDeck && (
         <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm p-4">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="w-4 h-4 text-indigo-600" />

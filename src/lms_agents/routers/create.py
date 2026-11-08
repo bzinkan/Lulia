@@ -35,11 +35,15 @@ def get_db():
         conn.close()
 
 
+# The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides")
+
+
 class TurnRequest(BaseModel):
     thread_id: Optional[str] = None
     message: str = ""
     class_id: Optional[str] = None
-    action: Optional[str] = None            # make | use_shelf | refine | save_class (buttons); None = read the message
+    action: Optional[str] = None            # one of TURN_ACTIONS (buttons); None = read the message
     activity_id: Optional[str] = None       # for use_shelf
     template_id: Optional[str] = None       # for make / refine
     question_count: Optional[int] = None
@@ -87,8 +91,8 @@ async def post_turn(
     conn=Depends(get_db),
 ):
     """One turn of the Create conversation. Omit thread_id to start a thread."""
-    if req.action and req.action not in ("make", "use_shelf", "refine", "save_class"):
-        return JSONResponse({"error": "action must be make, use_shelf, refine or save_class"}, status_code=400)
+    if req.action and req.action not in TURN_ACTIONS:
+        return JSONResponse({"error": f"action must be one of {', '.join(TURN_ACTIONS)}"}, status_code=400)
     try:
         return await orch.run_turn(
             conn, teacher_id,

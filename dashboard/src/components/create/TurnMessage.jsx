@@ -132,7 +132,7 @@ export default function TurnMessage({
                   ? (artifact?.stage_label || 'Starting…')
                   : artifact?.status === 'failed'
                     ? 'Generation failed'
-                    : `${artifact?.template_label || 'Sheet'}${artifact?.version > 1 ? ` · v${artifact.version}` : ''}${artifact?.question_count ? ` · ${artifact.question_count} questions` : ''}`}
+                    : `${artifact?.template_label || 'Sheet'}${artifact?.version > 1 ? ` · v${artifact.version}` : ''}${artifact?.slide_count ? ` · ${artifact.slide_count} slides` : artifact?.question_count ? ` · ${artifact.question_count} questions` : ''}`}
               </span>
             </span>
           </button>

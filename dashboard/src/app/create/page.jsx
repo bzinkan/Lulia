@@ -108,6 +108,7 @@ export default function CreatePage() {
             output_template_id: a.output_template_id,
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
             version: a.version, question_count: a.question_count, class_id: a.class_id, error: a.error,
+            slide_count: a.content_json?.deck?.slide_count || prev[artifactId]?.slide_count || null,
           },
         }));
         if (a.status === 'complete') setAssignment(a);
@@ -320,7 +321,7 @@ export default function CreatePage() {
         classes={classes}
         threadClassId={threadClassId}
         sending={sending}
-        onRefine={(chip) => sendTurn({ message: chip })}
+        onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
         onSend={onSend}
         className="lg:w-[46%] lg:shrink-0"
         style={{ height: paneHeight }}

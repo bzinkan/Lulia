@@ -1862,6 +1862,89 @@ def render_lesson_plan(plan_data: dict, preset: str = "standard", theme: str = "
 </div></body></html>"""
 
 
+def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> str:
+    """Chat-first Phase 3b. Student view: the deck as 16:9 pages (one slide per
+    PDF page; on screen the slides scale to the viewer's width). Teacher view
+    (answer_key): Letter "notes pages", each slide above its speaker notes, with
+    answers on the practice slides and the answer-key slides at the end. The
+    slides themselves come from slide_html_builder.deck_slides."""
+    from src.lms_agents.tools.slide_html_builder import band_for, deck_slides, slide_css  # lazy: that module imports THEMES from here
+
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    work_order = {
+        "grade_level": meta.get("grade") or "",
+        "subject": meta.get("subject") or "",
+        "standards_ids": meta.get("codes") or _codes_in(content.get("questions") or []),
+    }
+    theme = _current_theme
+    band = band_for(work_order["grade_level"])
+    slides = deck_slides(content, work_order, theme, teacher=answer_key)
+    title = content.get("title") or deck.get("title") or "Slides"
+    css = slide_css(theme, band, standalone=False)
+    n = len(slides)
+
+    if not answer_key:
+        pages = "".join(
+            f'<section class="slide-page" data-kind="{s["kind"]}"><div class="slide"><div class="accent"></div>{s["body"]}</div></section>'
+            for s in slides
+        )
+        doc_css = """
+      body { margin: 0; background: #F5EDE0; }
+      .deck { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 0; }
+      .slide-page { width: 1920px; height: 1080px; overflow: hidden; border-radius: 14px; box-shadow: 0 6px 26px rgba(58,50,44,.14);
+        zoom: .3; }
+      @media (min-width: 700px)  { .slide-page { zoom: .36; } }
+      @media (min-width: 900px)  { .slide-page { zoom: .45; } }
+      @media (min-width: 1200px) { .slide-page { zoom: .6; } }
+      @media print {
+        @page { size: 13.333in 7.5in; margin: 0; }
+        body { background: #fff; }
+        .deck { display: block; padding: 0; gap: 0; }
+        .slide-page { zoom: .6667; border-radius: 0; box-shadow: none; page-break-after: always; break-after: page; }
+        .slide-page:last-child { page-break-after: auto; break-after: auto; }
+      }
+        """
+        return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}</title><style>{css}{doc_css}</style></head>'
+                f'<body><div class="deck">{pages}</div></body></html>')
+
+    pages = ""
+    for i, s in enumerate(slides, 1):
+        notes = s.get("notes") or ""
+        notes_html = "".join(f"<p>{line}</p>" for line in str(notes).split("\n") if line.strip()) or '<p class="muted">No notes for this slide.</p>'
+        pages += (
+            f'<section class="notes-page" data-kind="{s["kind"]}">'
+            f'<div class="slide-frame"><div class="slide"><div class="accent"></div>{s["body"]}</div></div>'
+            f'<div class="notes"><div class="notes-head"><span class="num">{i} / {n}</span><span class="kind">{s.get("title") or s["kind"]}</span></div>{notes_html}</div>'
+            f'<div class="notes-footer">Made with Lulia Lesson Lab · {title} · teacher notes</div>'
+            "</section>"
+        )
+    doc_css = """
+      body { margin: 0; background: #F5EDE0; font-family: 'Nunito', system-ui, sans-serif; color: #3A322C; }
+      .notes-deck { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 0; }
+      .notes-page { width: 8.5in; min-height: 11in; background: #FFFCF6; border-radius: 14px; box-shadow: 0 6px 26px rgba(58,50,44,.14);
+        padding: .5in .5in .45in; display: flex; flex-direction: column; }
+      .slide-frame { width: 7.5in; height: 4.219in; overflow: hidden; border-radius: 10px; border: 1px solid #D9CDBA; }
+      .slide-frame .slide { zoom: .375; }
+      .notes { flex: 1; margin-top: .3in; font-size: 14px; line-height: 1.55; }
+      .notes-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; border-bottom: 2px solid #D9CDBA; padding-bottom: 6px; }
+      .notes-head .num { font-weight: 800; color: #D86C52; }
+      .notes-head .kind { font-family: 'DM Serif Display', Georgia, serif; font-size: 18px; color: #4E8C96; }
+      .notes p { margin: 0 0 8px; }
+      .notes .muted { color: #9C8F7C; }
+      .notes-footer { font-size: 10px; font-weight: 700; color: #9C8F7C; margin-top: 12px; }
+      @media print {
+        @page { size: letter; margin: 0; }
+        body { background: #fff; }
+        .notes-deck { display: block; padding: 0; gap: 0; }
+        .notes-page { border-radius: 0; box-shadow: none; min-height: 0; height: 11in; page-break-after: always; break-after: page; }
+        .notes-page:last-child { page-break-after: auto; break-after: auto; }
+      }
+    """
+    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title} — Teacher Notes</title><style>{css}{doc_css}</style></head>'
+            f'<body><div class="notes-deck">{pages}</div></body></html>')
+
+
 RENDERERS = {
     "worksheet": render_worksheet,
     "task_cards": render_task_cards,
@@ -1881,6 +1964,7 @@ RENDERERS = {
     "vocab_cards": render_vocab_cards,
     "anchor_chart": render_anchor_chart,
     "homework_packet": render_homework_packet,
+    "slide_deck": render_slide_deck,
     "sub_plans": render_sub_plans,
     "parent_newsletter": render_parent_newsletter,
     "lab_activity": render_lab_activity,

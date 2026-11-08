@@ -142,6 +142,15 @@ def count_from_text(text: str) -> int | None:
     return n if 1 <= n <= 50 else None
 
 
+_SLIDES_RE = re.compile(r"\b(?:slides?|slide deck|deck|presentation|powerpoint|pptx|keynote)\b", re.IGNORECASE)
+
+
+def looks_like_slides(text: str) -> bool:
+    """The teacher wants a deck of the sheet on screen ("make slides for this",
+    "turn this into a presentation", "powerpoint version")."""
+    return bool(_SLIDES_RE.search(text or ""))
+
+
 def looks_like_edit(text: str) -> bool:
     t = (text or "").strip()
     return bool(_EDIT_RE.search(t) or _EDIT_ANYWHERE_RE.search(t))
@@ -175,7 +184,8 @@ def strip_request_words(text: str) -> str:
 # ---------------------------------------------------------------------------
 _INTENT_SYSTEM = (
     "You route one message from a K-12 teacher in Lulia's Create chat, where every reply is a teaching "
-    "material (a worksheet, exit ticket, quiz, task cards, homework packet or study guide). Return JSON only."
+    "material (a worksheet, exit ticket, quiz, task cards, homework packet or study guide, or a slide deck made "
+    "from the sheet on screen). Return JSON only."
 )
 
 
@@ -191,7 +201,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
         f"- A sheet is on screen: {on_screen}\n\n"
         f"MESSAGE\n{message}\n\n"
         "Return exactly:\n"
-        '{"action": "find" | "make" | "refine" | "clarify", "topic": "<the skill in a few words or null>", '
+        '{"action": "find" | "make" | "refine" | "slides" | "clarify", "topic": "<the skill in a few words or null>", '
         f'"template_id": one of {json.dumps(list(MAKE_TEMPLATES))} or null, "question_count": <int or null>, '
         '"grade": "K".."12" or null, "subject": "Mathematics" | "English Language Arts" | "Science" | "Social Studies" | null, '
         '"question": "<one short question when action is clarify, else null>", "confidence": <0..1>}\n\n'
@@ -201,6 +211,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
         "- make: the teacher asks to go ahead and make/generate one for the topic already in this thread "
         "(\"make a fresh one\", \"just make it\", \"go ahead\").\n"
         "- refine: the message asks to change the sheet on screen (only when one is on screen).\n"
+        "- slides: the teacher wants a slide deck / presentation built from the sheet on screen (only when one is on screen).\n"
         "- clarify: no topic can be read from the message or the thread. Put ONE short question in \"question\".\n"
         "- grade and subject only when the message states them; template_id only when the message names a "
         "format; question_count only when stated."
@@ -211,7 +222,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
     if not isinstance(parsed, dict):
         return {"action": "find", "topic": message, "confidence": 0.3}
     action = str(parsed.get("action") or "find").lower()
-    if action not in ("find", "make", "refine", "clarify"):
+    if action not in ("find", "make", "refine", "slides", "clarify"):
         action = "find"
     parsed["action"] = action
     if parsed.get("template_id") not in MAKE_TEMPLATES:
@@ -246,7 +257,8 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
-    "class_id, assigned_date, created_at, questions, file_paths"
+    "class_id, assigned_date, created_at, questions, file_paths, "
+    "content_json->'deck'->>'slide_count' AS slide_count"
 )
 
 
@@ -267,6 +279,7 @@ def _artifact_summary(row: dict) -> dict:
         "class_id": str(row["class_id"]) if row.get("class_id") else None,
         "assigned_date": row["assigned_date"].isoformat() if row.get("assigned_date") else None,
         "question_count": len(qs) if isinstance(qs, list) else 0,
+        "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
         "error": error,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
     }
@@ -548,12 +561,14 @@ async def run_turn(
 
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
-        if action in ("make", "use_shelf", "save_class", "refine"):
+        if action in ("make", "use_shelf", "save_class", "refine", "slides"):
             decided = action
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
         elif ctx.get("pending") == "grade_subject":
             decided = "answer_grade_subject"
+        elif current and looks_like_slides(message):
+            decided = "slides"
         elif current and looks_like_edit(message):
             decided = "refine"   # the refine branch answers "still making it" while it generates
         elif ctx.get("topic") and looks_like_fresh(message):
@@ -571,7 +586,7 @@ async def run_turn(
             if intent.get("subject") and not ctx.get("subject"):
                 ctx["subject"] = intent["subject"]
             decided = intent["action"]
-            if decided == "refine" and not current:
+            if decided in ("refine", "slides") and not current:
                 decided = "find"
             if decided == "make" and not ctx.get("topic") and not intent.get("topic"):
                 decided = "clarify"
@@ -729,6 +744,44 @@ async def run_turn(
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
                 reply = _message("lulia", result.get("note") or "I could not make that change cleanly.", kind="info")
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
+        if decided == "slides":
+            target = current
+            if not target:
+                reply = _message("lulia", "Slides are built from a sheet. Pick or make a worksheet first, then say "
+                                          "\"make slides for this\".", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if target.get("status") != "complete":
+                reply = _message("lulia", "Still making that one. Ask for slides once it is on the right.", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if target.get("output_template_id") == "slide_deck":
+                reply = _message("lulia", "That is already a slide deck. To change it, change the sheet it came from "
+                                          "and make slides again.", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, make_deck
+            try:
+                result = await asyncio.to_thread(make_deck, source, teacher_id, client=client)
+            except (DeckUnavailable, DeckFailed, ValueError) as exc:
+                reply = _message("lulia", str(exc), kind="error")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if result.get("applied"):
+                new_id = result["assignment_id"]
+                thread["artifact_ids"].append(new_id)
+                ctx["artifact_id"] = new_id
+                ctx["template_id"] = "slide_deck"
+                reply = _message("lulia", f"Made slides from \"{target.get('title')}\": {result.get('summary')} "
+                                          f"This is v{result.get('version')}; the sheet is kept.",
+                                 kind="slides", artifact_id=new_id)
+                artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+            else:
+                reply = _message("lulia", result.get("note") or "I could not make slides for that sheet.", kind="info")
             thread["messages"].append(reply)
             return _finish(conn, thread, ctx, reply, artifacts)
 

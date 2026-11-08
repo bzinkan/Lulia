@@ -23,10 +23,13 @@ const CHIPS = [
   { text: 'Spanish version' },
   { text: 'Turn this into a homework packet', template: 'homework_packet' },
   { text: 'Study guide version', template: 'study_guide' },
+  { text: 'Make slides for this', action: 'slides', template: 'slide_deck' },
 ];
 export const REFINE_CHIPS = CHIPS.map((c) => c.text);
 
+// A deck is not edited in place: change the sheet it came from, make slides again.
 function chipsFor(templateId) {
+  if (templateId === 'slide_deck') return [];
   return CHIPS.filter((c) => !c.template || c.template !== templateId);
 }
 
@@ -35,7 +38,8 @@ function chipsFor(templateId) {
 function artifactMeta(artifact) {
   const bits = [artifact.template_label];
   if (artifact.version > 1) bits.push(`v${artifact.version}`);
-  if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
+  if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
+  else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
   if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
     const nights = Math.min(5, artifact.question_count);
     bits.push(`${nights} night${nights === 1 ? '' : 's'}`);
@@ -105,6 +109,24 @@ export default function ArtifactPane({
     }
   }
 
+  // Decks only: the PowerPoint is built server-side on first request (Playwright
+  // + python-pptx) and cached by version. The teacher copy carries speaker notes.
+  async function openPptx(variant) {
+    if (!artifact) return;
+    setBusy('pptx'); setNotice(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pptx?variant=${variant}&download=1`);
+      if (r?.pptx_url) window.open(r.pptx_url, '_blank', 'noopener');
+      else setNotice('The PowerPoint is not ready for this deck yet.');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const isDeck = artifact?.output_template_id === 'slide_deck';
+
   if (!artifact) {
     return (
       <section className={shell} style={shellStyle}>
@@ -160,7 +182,7 @@ export default function ArtifactPane({
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
           <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
           <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
-            <KeyRound className="w-3.5 h-3.5" /> With key
+            <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
           </button>
         </div>
         <button type="button" disabled={!!busy} onClick={() => openPdf('student')} className={btn} style={btnStyle}>
@@ -169,6 +191,11 @@ export default function ArtifactPane({
         <button type="button" disabled={!!busy} onClick={() => openPdf(tab, { download: true })} className={btn} style={btnStyle}>
           {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
         </button>
+        {isDeck && (
+          <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn} style={btnStyle}>
+            {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PowerPoint
+          </button>
+        )}
         <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
           <ExternalLink className="w-3.5 h-3.5" /> Open
         </Link>
@@ -201,12 +228,16 @@ export default function ArtifactPane({
       <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
-          {chipsFor(artifact.output_template_id).map((chip) => (
+          {isDeck ? (
+            <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+              To change these slides, change the sheet they came from and make slides again.
+            </span>
+          ) : chipsFor(artifact.output_template_id).map((chip) => (
             <button
               key={chip.text}
               type="button"
               disabled={sending}
-              onClick={() => onRefine(chip.text)}
+              onClick={() => onRefine(chip.text, chip.action)}
               className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50"
               style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
             >

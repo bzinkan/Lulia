@@ -667,6 +667,60 @@ async def preview_assignment(
     return HTMLResponse(html)
 
 
+@router.get("/{assignment_id}/pptx")
+async def assignment_pptx(
+    assignment_id: UUID,
+    variant: str = "student",
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """PowerPoint of a stored slide deck (chat-first Phase 3b). The slides are
+    rasterized once with Playwright and packed by deck_assembler, cached per
+    (assignment, version, variant) in the generated bucket and served through a
+    short-lived URL. The teacher variant carries the answers and speaker notes
+    and is owner-only; the student variant follows the assignment's visibility."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
+        "content_json, work_order FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.assignment_pdf import normalize_variant
+    from src.lms_agents.tools.assignment_pptx import PptxUnavailable, ensure_pptx
+    variant = normalize_variant(variant)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
+        download_name = f"{safe_title} - {'Teacher' if variant == 'teacher' else 'Student'}.pptx"
+    try:
+        info = await asyncio.to_thread(
+            ensure_pptx, str(assignment_id), dict(row), variant, download_name=download_name
+        )
+    except PptxUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
+        log.error(f"[Assignments] PPTX build failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"PowerPoint export failed: {exc}"}, status_code=502)
+    return {
+        "assignment_id": str(assignment_id),
+        "variant": info["variant"],
+        "version": info["version"],
+        "pptx_url": info["url"],
+        "cached": info["cached"],
+        "slide_count": info.get("slide_count"),
+    }
+
+
 @router.get("/{assignment_id}/pdf")
 async def assignment_pdf(
     assignment_id: UUID,

@@ -766,6 +766,8 @@ def refine_assignment(
     (the original is left as is)."""
     if str(source.get("status") or "complete") != "complete":
         raise RefineUnavailable("Only a completed assignment can be refined.")
+    if (source.get("output_template_id") or "") == "slide_deck":
+        raise RefineUnavailable("This is a slide deck. Change the sheet it came from, then make slides again.")
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise RefineUnavailable(
