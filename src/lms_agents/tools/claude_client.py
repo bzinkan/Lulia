@@ -19,10 +19,14 @@ It also raises small ``max_tokens`` budgets to ``CLAUDE_MIN_MAX_TOKENS`` (defaul
 budgets did not leave room for. Output tokens are billed only as generated, so a
 higher ceiling costs nothing when the answer is short.
 ``response_text()`` returns the concatenated text blocks whatever the SDK version.
+Every non-streaming call is also recorded in ``llm_usage`` (tokens, cache hits,
+cost, latency; see ``tools/llm_usage.py``), tagged with whatever ``usage_context()``
+the caller set.
 """
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 import anthropic
@@ -66,7 +70,17 @@ class _Messages:
             if "thinking" not in extra:
                 extra["thinking"] = thinking_off(kwargs.get("model"))
                 kwargs["extra_body"] = extra
-        return self._inner.create(*args, **kwargs)
+        t0 = time.perf_counter()
+        resp = self._inner.create(*args, **kwargs)
+        if not kwargs.get("stream"):
+            # One llm_usage row per call. Best effort: bookkeeping must never
+            # break a generation.
+            try:
+                from src.lms_agents.tools.llm_usage import record
+                record(resp, kwargs.get("model"), ms=int((time.perf_counter() - t0) * 1000))
+            except Exception:
+                pass
+        return resp
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)

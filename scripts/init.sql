@@ -222,6 +222,11 @@ CREATE TABLE assignments (
     shared_at TIMESTAMP,                            -- when made public
     use_count INT NOT NULL DEFAULT 0,               -- community popularity + credit-reward signal
     source_assignment_id UUID,                      -- provenance when copied from a community item
+    content_json JSONB,                             -- Phase 31: whole Content Agent output (re-render / refine source)
+    work_order JSONB,                               -- Phase 31: submitted work order incl. the teacher's topic
+    pack_id VARCHAR,                                -- Phase 31: pedagogy pack that shaped the brief
+    renderer VARCHAR,                               -- Phase 31: 'python' | 'gemini'
+    version INT NOT NULL DEFAULT 1,                 -- Phase 31: refines bump this
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -697,6 +702,39 @@ CREATE TABLE tts_usage (
     cache_hit BOOLEAN DEFAULT false,
     date DATE DEFAULT CURRENT_DATE
 );
+
+-- Phase 31 (chat-first Phase 0): one row per Claude call, written by
+-- tools/llm_usage.py from the shared client. Cost per artifact is a query.
+CREATE TABLE llm_usage (
+    usage_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    assignment_id UUID,
+    thread_id UUID,
+    teacher_id UUID,
+    work_order_id VARCHAR,
+    agent VARCHAR,
+    model VARCHAR NOT NULL,
+    input_tokens INT NOT NULL DEFAULT 0,
+    output_tokens INT NOT NULL DEFAULT 0,
+    cache_read_tokens INT NOT NULL DEFAULT 0,
+    cache_write_tokens INT NOT NULL DEFAULT 0,
+    cost_usd NUMERIC(10, 6) NOT NULL DEFAULT 0,
+    ms INT,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_llm_usage_assignment ON llm_usage(assignment_id);
+CREATE INDEX idx_llm_usage_teacher_created ON llm_usage(teacher_id, created_at DESC);
+
+-- Chat sidebar sessions (routers/chat.py, tools/chat_assistant.py). Phase 31
+-- added the DDL the code had assumed since Phase 14.
+CREATE TABLE chat_sessions (
+    session_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID REFERENCES teachers(teacher_id),
+    messages JSONB NOT NULL DEFAULT '[]',
+    context JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_chat_sessions_teacher ON chat_sessions(teacher_id, updated_at DESC);
 
 -- ============================================
 -- INTERACTIVE ACTIVITIES

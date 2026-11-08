@@ -17,8 +17,16 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.tools.llm_usage import usage_context
 
 log = logging.getLogger(__name__)
+
+
+def _usage(wo: dict, aid: str):
+    """llm_usage context for one assignment: every Claude call in a step gets its ids."""
+    return usage_context(
+        assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id")
+    )
 
 # Ship rule: assignment_crew.qa_verdict_passes (QA_APPROVE_SCORE env, default 80).
 
@@ -104,7 +112,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # Phase 1: prepare (curriculum + pre-fetch + pedagogy brief).
     async def _prepare():
         from src.lms_agents.crews.assignment_crew import prepare_generation
-        return prepare_generation(wo)
+        with _usage(wo, aid):
+            return prepare_generation(wo)
 
     prep = await step.run("prepare", _prepare)
     curriculum_output = prep["curriculum_output"]
@@ -122,7 +131,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         # values (not the final ones).
         async def _attempt(_pc=prior_content, _rn=revision_notes):
             from src.lms_agents.crews.assignment_crew import run_one_attempt
-            return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn)
+            with _usage(wo, aid):
+                return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn)
 
         result = await step.run(f"attempt-{attempt}", _attempt)
         score = (result.get("qa") or {}).get("score", 0) or 0
@@ -166,13 +176,15 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         "student_html": fmt_student.get("student_html", ""),
         "answer_key_html": fmt_key.get("answer_key_html", ""),
         "skipped": fmt_student.get("skipped", False),
+        "renderer": fmt_student.get("renderer"),
     }
 
     # Phase 4: persist (UPDATE the pending row to 'complete') + post-hooks.
     async def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
         return finalize_assignment(
-            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid
+            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
+            pedagogy_brief=pedagogy_brief,
         )
 
     await step.run("store", _finalize)

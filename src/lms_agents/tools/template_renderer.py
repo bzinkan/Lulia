@@ -27,7 +27,7 @@ TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 THEMES_DIR = TEMPLATES_DIR / "shared_themes"
 
 # Module-level theme state — set by render_template(), read by _base_css()
-_current_theme = "modern_clean"
+_current_theme = "retro_earth"
 
 
 def get_template_config(template_id: str) -> dict:
@@ -79,6 +79,20 @@ THEMES = {
         "text_muted": "#9CA3AF", "border": "#6EE7B7", "border_light": "#D1FAE5",
         "success": "#B45309", "success_bg": "#FEF3C7",
     },
+    # The app's own palette (dashboard-frontend skill) and the look of the
+    # worksheet shelf (Worksheets/_tools/wsgen.py): coral question circles,
+    # teal title band, mustard name bar, warm paper. Default since Phase 31.
+    "retro_earth": {
+        "name": "Retro Earth",
+        "primary": "#D86C52", "primary_light": "#E8A0A8", "primary_lighter": "#F0C4B8",
+        "primary_lightest": "#F8E3DB", "primary_bg": "#FFF6F1", "primary_dark": "#B8533C",
+        "primary_darkest": "#3A322C",
+        "heading_font": "'DM Serif Display', Georgia, serif", "body_font": "'Nunito', system-ui, sans-serif",
+        "bg": "#FFFCF6", "bg_tint": "#F5EDE0", "text": "#3A322C", "text_secondary": "#6B5E52",
+        "text_muted": "#9C8F7C", "border": "#D9CDBA", "border_light": "#EDE4D3",
+        "success": "#4E8C96", "success_bg": "#E6F0F1",
+        "band": "#4E8C96", "band2": "#DAB04E", "accent2": "#6BA08A",
+    },
 }
 
 
@@ -86,7 +100,7 @@ def _base_css(theme: str | None = None) -> str:
     """Shared CSS for all templates with theme support via CSS custom properties."""
     t = THEMES.get(theme or _current_theme, THEMES["modern_clean"])
     css_vars = (
-        f"@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600&display=swap');\n"
+        f"@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600&family=Nunito:wght@400;700;800&display=swap');\n"
         f":root {{\n"
         f"  --t-primary: {t['primary']}; --t-primary-light: {t['primary_light']};\n"
         f"  --t-primary-lighter: {t['primary_lighter']}; --t-primary-lightest: {t['primary_lightest']};\n"
@@ -98,6 +112,8 @@ def _base_css(theme: str | None = None) -> str:
         f"  --t-text-muted: {t['text_muted']}; --t-border: {t['border']};\n"
         f"  --t-border-light: {t['border_light']};\n"
         f"  --t-success: {t['success']}; --t-success-bg: {t['success_bg']};\n"
+        f"  --t-band: {t.get('band', t['primary'])}; --t-band2: {t.get('band2', t['primary_lightest'])};\n"
+        f"  --t-accent2: {t.get('accent2', t['primary_light'])};\n"
         f"}}\n"
     )
     return """
@@ -112,9 +128,10 @@ def _base_css(theme: str | None = None) -> str:
         background: var(--t-bg);
       }
       .page {
+        --pad-y: 0.6in; --pad-x: 0.7in;
         width: 8.5in;
         min-height: 11in;
-        padding: 0.6in 0.7in;
+        padding: var(--pad-y) var(--pad-x);
         margin: 0 auto;
         position: relative;
       }
@@ -258,10 +275,44 @@ def _base_css(theme: str | None = None) -> str:
         border-top: 1px solid var(--t-border-light);
         padding-top: 6px;
       }
+      /* Sheet look (render_worksheet): the shelf's band + name bar + coral
+         question circles, scoped to .sheet so other templates are untouched. */
+      body.sheet-body { background: var(--t-bg-tint); padding: 18px 0; }
+      .page.sheet { background: var(--t-bg); border-radius: 14px; overflow: hidden;
+        box-shadow: 0 6px 26px rgba(58,50,44,.14); font-size: 15px; }
+      .sheet-band { background: var(--t-band); color: #fff;
+        margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 0;
+        padding: 18px var(--pad-x) 16px; }
+      .sheet-band .kicker { font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+        opacity: .92; font-weight: 800; margin: 0 0 4px; }
+      .sheet-band h1 { color: #fff; font-weight: 400; font-size: 27px; line-height: 1.05; margin: 0 0 8px; }
+      .sheet-band .meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; font-weight: 700; }
+      .sheet-band .chip { background: rgba(255,255,255,.22); padding: 3px 10px; border-radius: 20px; }
+      .sheet-namebar { display: flex; gap: 26px; margin: 0 calc(-1 * var(--pad-x)) 18px;
+        padding: 11px var(--pad-x); background: var(--t-band2); color: var(--t-primary-darkest);
+        font-weight: 800; font-size: 14px; }
+      .sheet-namebar .fill { flex: 1; border-bottom: 2px dotted currentColor; min-width: 80px; }
+      .sheet .instructions { background: #fff; border-left: 5px solid var(--t-primary); border-radius: 6px;
+        padding: 11px 16px; font-size: 14.5px; color: var(--t-text); margin-bottom: 18px; }
+      .sheet .question { margin: 0 0 14px; padding: 0 0 12px; border-bottom: 1px dashed var(--t-border); }
+      .sheet .question:last-of-type { border-bottom: none; }
+      .sheet .qnum { display: inline-flex; align-items: center; justify-content: center;
+        width: 29px; height: 29px; border-radius: 50%; background: var(--t-primary); color: #fff;
+        font-weight: 800; font-size: 15px; margin-right: 9px; vertical-align: middle; }
+      .sheet .question-text { font-size: 14.5px; font-weight: 700; }
+      .sheet .answer-line { height: 30px; border-bottom: 2px solid var(--t-border); margin: 10px 0 0 38px; }
+      .sheet .visual { margin-left: 38px; }
+      .sheet .word-bank { background: #fff; border: 2px solid var(--t-accent2); border-radius: 12px; }
+      .sheet .word-bank-word { border: 2px solid var(--t-accent2); border-radius: 10px; font-weight: 800; }
+      .sheet .scaffold { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; font-size: 13.5px; }
+      .sheet .scaffold-title { font-family: var(--t-heading-font); font-weight: 400; font-size: 17px; color: var(--t-band); }
+      .sheet .answer-key-answer { color: var(--t-primary-dark); }
+      .sheet .footer { position: static; margin-top: 18px; text-align: left; font-weight: 700; }
       /* Print */
       @media print {
         body { background: white; }
-        .page { padding: 0.5in 0.6in; margin: 0; box-shadow: none; }
+        body.sheet-body { padding: 0; }
+        .page { --pad-y: 0.5in; --pad-x: 0.6in; padding: var(--pad-y) var(--pad-x); margin: 0; box-shadow: none; border-radius: 0; }
         .no-print { display: none; }
         @page { margin: 0; size: letter; }
       }
@@ -506,29 +557,29 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
 
         questions_html += f"""
         <div class="question">
-          <div><span class="question-number">{num}.</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
+          <div><span class="qnum">{num}</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
           {visual_html}
           {answer_html}
         </div>"""
 
     ak_label = " — Answer Key" if answer_key else ""
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header">
-    <div class="header-left"><h1>{title}{ak_label}</h1><div class="subtitle">Standards-Aligned Assessment</div></div>
-    <div class="header-right">
-      <div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div>
-      <div class="field-line"><span class="field-label">Date:</span><span class="field-blank"></span></div>
-      <div class="field-line"><span class="field-label">Class:</span><span class="field-blank"></span></div>
-    </div>
+    kicker = "Answer Key" if answer_key else (config.get("name") or "Worksheet")
+    chips = "".join(f'<span class="chip">{s}</span>' for s in sorted(standards))
+    chips += f'<span class="chip">{len(questions)} questions</span>'
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}{ak_label}</title>{_base_css()}</head>
+<body class="sheet-body"><div class="page sheet">
+  <div class="sheet-band">
+    <div class="kicker">Lulia Lesson Lab · {kicker}</div>
+    <h1>{title}{ak_label}</h1>
+    <div class="meta">{chips}</div>
   </div>
-  <div class="standards-bar">{standards_html}</div>
+  <div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span><span class="fill"></span></div>
   <div class="instructions">{instructions}</div>
   {word_bank_html}
   {scaffolds_top}
   {questions_html}
   {scaffolds_bottom}
-  <div class="footer">Generated by Lulia AI</div>
+  <div class="footer">Made with Lulia Lesson Lab · {standards_html}</div>
 </div></body></html>"""
 
 
@@ -1503,7 +1554,7 @@ def render_template(
     template_id: str,
     content: dict,
     answer_key: bool = False,
-    theme: str = "modern_clean",
+    theme: str = "retro_earth",
 ) -> str:
     """
     Render content through a template.
@@ -1512,7 +1563,8 @@ def render_template(
         template_id: one of the RENDERERS keys
         content: structured content dict from Content Agent
         answer_key: if True, render the answer key version
-        theme: design theme (currently only modern_clean)
+        theme: design theme (retro_earth default; modern_clean, playful_primary,
+               bold_bright, nature_earth)
 
     Returns:
         Complete HTML string

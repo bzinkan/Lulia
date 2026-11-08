@@ -75,7 +75,8 @@ developmental_profile:
 
   language_stage:
     receptive_vocabulary_words: "3000-6000"
-    expressive_sentence_length_avg_words: 6
+    expressive_sentence_length_avg_words: 6    # typical student output; descriptive, not a cap
+    max_sentence_length_words: 10             # ceiling for one sentence in a stem or instruction
     tier_distribution_required:
       tier_1_pct: 90      # everyday high-frequency
       tier_2_pct: 10      # cross-curricular academic (exciting, adventure, explain)
@@ -131,6 +132,16 @@ layout_rules:
 instructions:
   max_words_per_instruction: 8
   max_sentences_per_instruction_block: 2
+  # The two caps above govern the worksheet's instructions line and each
+  # question stem. Scaffold boxes and the answer key are exempt: a worked
+  # example needs its numbered steps, and that is where multi-step guidance
+  # belongs. The keys below carry this into the Pedagogy Brief (comments do not).
+  caps_apply_to:
+    - "worksheet instructions line"
+    - "question stems"
+  caps_exempt:
+    - "scaffold boxes (worked example, graphic organizer steps, vocabulary box, self-check prompt)"
+    - "answer key and teacher notes"
   pictographic_icon_required: true          # every instruction paired with an icon
   teacher_read_aloud_default: true          # assume instructions will be read aloud
   scaffolds_required:

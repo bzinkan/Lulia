@@ -60,3 +60,26 @@ def get_stripe_price_id(env_key: str) -> str:
 
 def get_credit_cost(template_id: str) -> int:
     return CREDIT_COSTS.get(template_id, 1)
+
+
+# Claude list prices in USD per million tokens (input, output), checked 2026-11-07.
+# Cache reads bill at 10% of input and cache writes at 125%; tools/llm_usage.py
+# applies those multipliers. Keys match by exact id, then by prefix (dated ids).
+LLM_PRICES_PER_MTOK = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-4-5": (1.00, 5.00),
+    "claude-sonnet-4-5": (3.00, 15.00),
+}
+
+
+def llm_price_per_mtok(model: str | None):
+    """(input, output) USD per MTok for ``model``, or None when unknown."""
+    if not model:
+        return None
+    if model in LLM_PRICES_PER_MTOK:
+        return LLM_PRICES_PER_MTOK[model]
+    for key, prices in LLM_PRICES_PER_MTOK.items():
+        if model.startswith(key):
+            return prices
+    return None

@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 31 — Chat-first Phase 0: re-renderable, printable artifacts (2026-11-07)
+- `assignments` keeps the whole Content Agent JSON (`content_json`), the submitted work order (`work_order`), the pedagogy `pack_id`, the `renderer` used and a `version` (alembic 0009 + init.sql)
+- Fixed the dropped topic: `WorkOrder` accepts `topic` / `original_prompt` (and folds Print & Go's `topic_hint`), so generation is about what the teacher typed
+- `WORKSHEET_RENDERER` defaults to the deterministic Python templates; the worksheet template now carries the shelf's Retro Earth look (title band, name bar, coral question circles); `retro_earth` is the default theme
+- `GET /assignments/{id}/pdf?variant=student|teacher` renders a real PDF with Playwright, cached per version in the generated bucket, served by presigned URL; `GET /assignments/{id}/preview` returns the stored HTML
+- Assignment detail page previews the stored copy (student / with key), prints, and downloads PDF or HTML
+- `llm_usage` table + `tools/llm_usage.py`: one row per Claude call (tokens, cache hits, cost, latency) written by the shared client; prompt caching on the Content Agent's static rules and the Pedagogy Director's pack
+- Chat sidebar: `find_assignment` is tenant-scoped, `get_class_analytics` checks ownership, `chat_sessions` finally has DDL
+- Plan: `docs/CHAT_FIRST_PLAN.md`
+
 ## Phase 16 — Local Polish (2026-04-07)
 - Added demo data seed script (scripts/seed_demo_data.py)
 - Added critical path test suite (tests/test_critical_paths.py)

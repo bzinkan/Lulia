@@ -1,4 +1,5 @@
 """Assignment routes — generate and retrieve."""
+import asyncio
 import logging
 import os
 import re
@@ -48,6 +49,21 @@ class WorkOrder(BaseModel):
     difficulty_distribution: dict = {"easy": 3, "medium": 4, "hard": 3}
     has_kb_coverage: bool = False
     accommodation_versions: list[str] = []
+    # The teacher's own words. The crew generates about THIS and matches
+    # standards to it when none are selected. Print & Go used to send
+    # `topic_hint`, which Pydantic silently dropped (chat-first Phase 0 fix).
+    topic: Optional[str] = None
+    original_prompt: Optional[str] = None
+    topic_hint: Optional[str] = None
+
+
+def normalize_topic(payload: dict) -> dict:
+    """Fold the legacy `topic_hint` into `topic` / `original_prompt` in place."""
+    topic = (payload.get("topic") or payload.get("topic_hint") or "").strip() or None
+    payload["topic"] = topic
+    payload["original_prompt"] = (payload.get("original_prompt") or "").strip() or topic
+    payload.pop("topic_hint", None)
+    return payload
 
 
 REVISION_ACTIONS = {
@@ -82,14 +98,17 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         "source_assignment_id": str(source["assignment_id"]),
         "output_template_id": source.get("output_template_id") or "worksheet",
         "output_format": source.get("output_format") or "html",
-        "design_theme": source.get("design_theme") or "modern_clean",
+        "design_theme": source.get("design_theme") or "retro_earth",
         "standards_ids": source.get("standards_ids") or [],
         "subject": source.get("class_subject") or source.get("subject") or "Mathematics",
         "grade_level": source.get("class_grade") or source.get("grade_level") or "4",
         "question_count": question_count,
         "difficulty_distribution": difficulty,
         "has_kb_coverage": True,
-        "topic": source.get("title") or "",
+        "topic": (
+            (source.get("work_order") or {}).get("topic")
+            if isinstance(source.get("work_order"), dict) else None
+        ) or source.get("title") or "",
         "revision_action": action,
         "revision_notes": notes or "",
         "revision_instructions": REVISION_ACTIONS[action],
@@ -128,6 +147,7 @@ async def generate_assignment(
     """
     payload = work_order.model_dump()
     payload["teacher_id"] = teacher_id
+    normalize_topic(payload)
 
     # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
     # client gets immediate feedback; for the ASYNC path the actual reserve
@@ -417,7 +437,8 @@ async def get_assignment(
                   output_template_id, output_format, design_theme,
                   standards_ids, questions, answer_key, qa_report,
                   status, file_paths, visibility, use_count, approval_status,
-                  approved_at, created_at, plan_id, source_assignment_id
+                  approved_at, created_at, plan_id, source_assignment_id,
+                  content_json, work_order, pack_id, renderer, version
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),
@@ -432,7 +453,7 @@ async def get_assignment(
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
     # the owner's internal identifiers.
     if str(teacher_id) != str(row["teacher_id"]):
-        for _k in ("teacher_id", "class_id", "work_order_id"):
+        for _k in ("teacher_id", "class_id", "work_order_id", "work_order"):
             d.pop(_k, None)
     # Surface the fields the (polling) client expects at the top level, mirroring
     # the old synchronous response shape: rendered HTML lives in file_paths, and
@@ -475,7 +496,7 @@ async def revise_assignment(
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id,
                   a.work_order_id, a.title, a.output_template_id, a.output_format,
                   a.design_theme, a.standards_ids, a.questions, a.answer_key,
-                  a.status, a.file_paths, a.source_assignment_id,
+                  a.status, a.file_paths, a.source_assignment_id, a.work_order,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
            LEFT JOIN classes c ON c.class_id = a.class_id
@@ -535,19 +556,83 @@ async def preview_assignment(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Preview the rendered HTML for an assignment (owner or public)."""
+    """The stored HTML of an assignment as a page: `version=student` (owner or
+    public) or `version=teacher` / `answer_key` (owner only)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, visibility FROM assignments WHERE assignment_id = %s",
+        "SELECT teacher_id, visibility, status, file_paths FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
     cur.close()
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    return {"assignment_id": str(assignment_id), "version": version, "status": "preview available"}
+    from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
+    variant = normalize_variant(version)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    html = html_for(dict(row), variant)
+    if not html.strip():
+        return JSONResponse(
+            {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
+            status_code=404,
+        )
+    return HTMLResponse(html)
+
+
+@router.get("/{assignment_id}/pdf")
+async def assignment_pdf(
+    assignment_id: UUID,
+    variant: str = "student",
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A real PDF of the stored copy (chat-first Phase 0). Rendered server-side
+    with Playwright on first request, cached per (assignment, version, variant)
+    in the generated bucket and served through a short-lived URL. The teacher
+    variant (with the answer key) is owner-only; the student variant follows
+    the assignment's visibility."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, visibility, status, title, version, file_paths "
+        "FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable, ensure_pdf, normalize_variant
+    variant = normalize_variant(variant)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
+        download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
+    try:
+        info = await asyncio.to_thread(
+            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+        )
+    except PdfUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
+        log.error(f"[Assignments] PDF render failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
+    return {
+        "assignment_id": str(assignment_id),
+        "variant": info["variant"],
+        "version": info["version"],
+        "pdf_url": info["url"],
+        "cached": info["cached"],
+    }
 
 
 class ShareRequest(BaseModel):

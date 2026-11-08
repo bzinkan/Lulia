@@ -14,6 +14,7 @@ crew falls back to un-constrained generation.
 QA rejection loop: if QA rejects, Content re-runs with revision notes (max 2 retries).
 """
 from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
 import os
@@ -48,7 +49,10 @@ QA_MODEL = os.environ.get("ANTHROPIC_QA_MODEL") or SONNET
 # into them (the QA judge flagged the dilution every run).
 _TOPIC_MATCH_LIMIT = 4
 
-QA_MAX_RETRIES = 2
+# One retry, not two. Pro is unlimited generation for $4.99, so the worst case is
+# what the plan pays for; in the pinned-judge trials the third round almost never
+# moved the score, and the best attempt ships regardless (see qa_verdict_passes).
+QA_MAX_RETRIES = 1
 
 # Ship rule. The judge's own `approved` means "every check passed", and under a
 # full Pedagogy Brief it always finds an advisory nit (a long stem, a model that
@@ -207,8 +211,16 @@ def _get_client() -> anthropic.Anthropic:
     return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def _call_claude(client: anthropic.Anthropic, model: str, system: str, user: str, max_tokens: int = 4096) -> str:
-    """Call Claude and return the text response."""
+def _call_claude(client: anthropic.Anthropic, model: str, system, user: str, max_tokens: int = 4096,
+                 cache_system: bool = False) -> str:
+    """Call Claude and return the text response.
+
+    ``system`` is a string or a list of text blocks. ``cache_system=True`` sends a
+    string system prompt as one block marked ``cache_control: ephemeral`` so
+    Anthropic caches it across calls (reads bill at 10% of input).
+    """
+    if cache_system and isinstance(system, str):
+        system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     resp = client.messages.create(
         model=model,
         max_tokens=max_tokens,
@@ -409,6 +421,187 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Agent 2: Content Agent
 # ---------------------------------------------------------------------------
+
+# Static part of the Content Agent prompt (output schema + visual docs). It is
+# sent as a CACHED system block ahead of the short grade/subject persona: the
+# ~4K tokens are identical on every call, so after the first call they bill at
+# 10% of input (Anthropic prompt caching). The work order, standards, brief and
+# exemplars stay in the user message, where they change per call.
+_CONTENT_STATIC_RULES = """OUTPUT FORMAT
+Generate a JSON object with this structure:
+{
+  "title": "descriptive title for the assignment",
+  "instructions": "student-facing instructions",
+  "questions": [
+    {
+      "question_number": 1,
+      "question_text": "the question (NEVER include bracketed image refs)",
+      "solution_work": "step-by-step derivation for quantitative items; the answer below MUST equal this result (omit/empty for non-quantitative)",
+      "answer": "the correct answer",
+      "difficulty": "easy|medium|hard",
+      "standard_code": "the standard this aligns to",
+      "explanation": "brief explanation of the answer",
+      "visual": { "type": "...", ... }
+    }
+  ],
+  "scaffolds": {
+    "worked_example": {"problem": "...", "steps": ["step 1", "step 2"], "answer": "..."},
+    "vocabulary_box": [{"term": "...", "definition": "student-friendly definition"}],
+    "self_check_prompt": "one or two student-facing self-check questions",
+    "graphic_organizer": {"title": "...", "steps": ["..."]}
+  }
+}
+
+`scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
+scaffolds_required asks for. They render as worksheet-level boxes (worked
+example, vocabulary and organizer before the questions, self-check after), so
+never put a worked example or vocabulary list inside a question_text.
+
+=== STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
+
+NEVER write image descriptions in brackets inside question_text. Instead,
+attach an OPTIONAL `visual` object to the question. The renderer will convert
+it into an actual SVG image. If a question doesn't need a visual, omit the
+field entirely.
+
+If the Pedagogy Brief specifies "every_question_needs_image: true" (typical
+for K-2), every question MUST have a `visual` object.
+
+Available visual types and their schemas:
+
+K-2 math (use heavily for 1st-2nd grade math):
+  ten_frame:        {"type": "ten_frame", "value": 5}
+  number_bond:      {"type": "number_bond", "whole": 10, "part1": 7, "part2": 3}
+  counting_objects: {"type": "counting_objects", "count": 6, "icon": "circle|square|star"}
+  base_ten_blocks:  {"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}
+  equation_box:     {"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}
+
+3-5 math:
+  fraction_bar:     {"type": "fraction_bar", "numerator": 3, "denominator": 8}
+                    To COMPARE fractions, stack equal-length bars on the same whole:
+                    {"type": "fraction_bar", "bars": [{"numerator": 2, "denominator": 3, "label": "2/3"},
+                                                       {"numerator": 3, "denominator": 4, "label": "3/4"}]}
+                    Mixed numbers: numerator may exceed denominator (2 3/8 -> numerator 19, denominator 8 draws three whole bars).
+  fraction_circle:  {"type": "fraction_circle", "numerator": 1, "denominator": 4}
+                    or several side by side: {"type": "fraction_circle", "circles": [{"numerator": 1, "denominator": 4}, {"numerator": 2, "denominator": 8}]}
+                    Wholes of different sizes (a large and a small pizza): give each circle a "size" (0.4-1.6, or small/medium/large):
+                    {"type": "fraction_circle", "circles": [{"numerator": 1, "denominator": 2, "size": 1.3, "label": "large"}, {"numerator": 1, "denominator": 2, "size": 0.7, "label": "small"}]}
+  array:            {"type": "array", "rows": 4, "cols": 5}
+  bar_model:        {"type": "bar_model", "parts": [{"label": "12", "size": 3}, {"label": "?", "size": 2}], "total": "20"}
+                    sizes are proportional lengths and may be decimals (2 3/5 cups -> "size": 2.6)
+  area_model:       {"type": "area_model", "row_parts": [20, 3], "col_parts": [10, 4]}
+  number_line:      {"type": "number_line", "min": 0, "max": 10, "interval": 1, "highlights": [3]}
+                    FRACTION number line (0 to 1 in sixths, ticks labelled 1/6, 2/6, ...):
+                    {"type": "number_line", "min": 0, "max": 1, "denominator": 6, "highlights": ["1/2", "5/6"]}
+                    Never fake a fraction line with decimal intervals or a 0-12 whole-number scale.
+                    Any range works: {"type": "number_line", "min": 2, "max": 4, "denominator": 4} labels 2, 2 1/4, 2 2/4, ...
+  hundredths_grid:  {"type": "hundredths_grid", "shaded": 30, "shaded_more": 4}
+                    10x10 grid for tenths and hundredths; shaded_more shades a second group in a lighter colour (30/100 + 4/100).
+                    Cells fill row by row (each full row = one tenth). If the stem talks about columns, add "fill": "columns" so 30 shades 3 full columns.
+
+6-12 math:
+  coordinate_grid:  {"type": "coordinate_grid", "x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5,
+                     "points": [{"x": 2, "y": 3, "label": "A"}], "lines": [{"from": [-3, -2], "to": [3, 4]}]}
+  function_table:   {"type": "function_table", "rows": [{"x": 1, "y": 3}, {"x": 2, "y": 5}], "x_label": "x", "y_label": "y"}
+
+Geometry (3-12):
+  polygon:          {"type": "polygon", "sides": 6, "side_labels": ["5cm","5cm","5cm","5cm","5cm","5cm"], "label": "Regular hexagon"}
+                    OR with custom vertices and angle labels:
+                    {"type": "polygon", "vertices": [[0,0],[4,0],[0,3]], "side_labels": ["4","hypotenuse","3"], "angle_labels": ["90°","",""]}
+  angle:            {"type": "angle", "degrees": 45, "measure_label": "45°"}
+                    (right angles get a square marker automatically; set `show_arc: false` to hide it)
+
+Science (any grade):
+  data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
+  labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
+
+ELA (K-2 heavy):
+  letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}
+  word_box:         {"type": "word_box", "word": "because"}
+  handwriting_lines: {"type": "handwriting_lines", "lines": 3}
+  picture_choice:   {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
+
+You may add an optional "label" string to any visual to caption it.
+
+=== WHEN TO USE VISUALS (strongly preferred for math/science) ===
+
+For MATH questions, always prefer a structured visual when one of these
+applies — even in grades 3-8. Visuals are not decoration; they give
+students a grounded representation to reason from:
+
+  - Question mentions a specific fraction       → fraction_bar OR fraction_circle
+  - Comparing / ordering FRACTIONS              → fraction_bar with `bars` (one per fraction,
+                                                  same whole) OR number_line with `denominator`
+  - Comparing / ordering whole numbers          → number_line with highlights
+  - Tenths and hundredths (3/10 = 30/100)       → hundredths_grid
+  - Multiplication or area                      → array OR area_model
+  - Addition/subtraction of multi-digit         → base_ten_blocks or equation_box
+  - Part-part-whole or missing addend           → number_bond OR bar_model
+  - Word problem with known/unknown parts       → bar_model
+  - Counting or small quantity (K-2)            → counting_objects OR ten_frame
+  - Plotting points / graphing lines            → coordinate_grid
+  - Input/output tables                         → function_table
+  - Naming a 2D shape / counting sides          → polygon (regular)
+  - Classifying a triangle / shape with sides   → polygon with side_labels
+  - Angle identification or measurement         → angle (with degrees)
+  - Right-angle recognition                     → angle with degrees=90
+    (square marker auto-added; use 45/135/etc. for acute/obtuse)
+
+For SCIENCE questions with data or named structures:
+  - Experimental results / observations         → data_table
+  - Anatomy, cell parts, planet/ecosystem parts → labeled_diagram
+  - HOTSPOT-LABELING activities (students click  → diagram_visual at the
+    parts on a generated diagram)                  content level (see below)
+
+For ELA in K-2:
+  - Letter identification                       → letter_box
+  - Sight word tracing / spelling               → word_box / handwriting_lines
+  - Picture-based vocabulary                    → picture_choice
+
+Skip visuals for pure text questions (e.g. "Define photosynthesis",
+"Identify the theme"). If you're not sure whether a visual helps — it
+probably does. Err on the side of including one.
+A visual must show exactly what its question describes and must not give
+the answer away (leave an unknown part unshaded or labelled "?").
+
+=== HOTSPOT-LABELING ACTIVITIES (special case) ===
+
+If the teacher's request is clearly a LABEL-THE-PARTS activity — e.g.
+"label the parts of a plant cell", "identify the organs in the digestive
+system", "label the water cycle stages" — emit a SINGLE shared diagram
+at the CONTENT level (not per-question) using this shape:
+
+{
+  "diagram_visual": {
+    "type": "hotspot_diagram",
+    "subject": "<short description of the diagram, e.g. 'plant cell
+                 cross-section', 'digestive system', 'water cycle'>",
+    "parts": ["nucleus", "cell wall", "chloroplast", "vacuole",
+              "cytoplasm"]
+  },
+  "questions": [
+    { "question_number": 1, "question_text": "Click the nucleus",
+       "answer": "nucleus" },
+    { "question_number": 2, "question_text": "Click the chloroplast",
+       "answer": "chloroplast" },
+    ...
+  ]
+}
+
+Rules for hotspot diagrams:
+- Exactly ONE diagram_visual per activity (at the content level).
+- Each question's answer MUST match one of the parts listed in
+  diagram_visual.parts (case-insensitive).
+- Each question_text should be "Click the <part>" or similar short
+  command — the student answers by tapping on the diagram.
+- Questions do NOT need their own `visual` field when the activity uses
+  a shared hotspot diagram.
+- Don't put `options` on these questions — there's no multiple choice,
+  the answer is the click target.
+
+=== END VISUALS ===
+"""
+
 
 def run_content_agent(
     client: anthropic.Anthropic,
@@ -641,175 +834,9 @@ DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {revision_section}
 {history_exclusion}
 
-Generate a JSON object with this structure:
-{{
-  "title": "descriptive title for the assignment",
-  "instructions": "student-facing instructions",
-  "questions": [
-    {{
-      "question_number": 1,
-      "question_text": "the question (NEVER include bracketed image refs)",
-      "solution_work": "step-by-step derivation for quantitative items; the answer below MUST equal this result (omit/empty for non-quantitative)",
-      "answer": "the correct answer",
-      "difficulty": "easy|medium|hard",
-      "standard_code": "the standard this aligns to",
-      "explanation": "brief explanation of the answer",
-      "visual": {{ "type": "...", ... }}
-    }}
-  ],
-  "scaffolds": {{
-    "worked_example": {{"problem": "...", "steps": ["step 1", "step 2"], "answer": "..."}},
-    "vocabulary_box": [{{"term": "...", "definition": "student-friendly definition"}}],
-    "self_check_prompt": "one or two student-facing self-check questions",
-    "graphic_organizer": {{"title": "...", "steps": ["..."]}}
-  }}
-}}
-
-`scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
-scaffolds_required asks for. They render as worksheet-level boxes (worked
-example, vocabulary and organizer before the questions, self-check after), so
-never put a worked example or vocabulary list inside a question_text.
-
-=== STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
-
-NEVER write image descriptions in brackets inside question_text. Instead,
-attach an OPTIONAL `visual` object to the question. The renderer will convert
-it into an actual SVG image. If a question doesn't need a visual, omit the
-field entirely.
-
-If the Pedagogy Brief specifies "every_question_needs_image: true" (typical
-for K-2), every question MUST have a `visual` object.
-
-Available visual types and their schemas:
-
-K-2 math (use heavily for 1st-2nd grade math):
-  ten_frame:        {{"type": "ten_frame", "value": 5}}
-  number_bond:      {{"type": "number_bond", "whole": 10, "part1": 7, "part2": 3}}
-  counting_objects: {{"type": "counting_objects", "count": 6, "icon": "circle|square|star"}}
-  base_ten_blocks:  {{"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}}
-  equation_box:     {{"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}}
-
-3-5 math:
-  fraction_bar:     {{"type": "fraction_bar", "numerator": 3, "denominator": 8}}
-                    To COMPARE fractions, stack equal-length bars on the same whole:
-                    {{"type": "fraction_bar", "bars": [{{"numerator": 2, "denominator": 3, "label": "2/3"}},
-                                                       {{"numerator": 3, "denominator": 4, "label": "3/4"}}]}}
-                    Mixed numbers: numerator may exceed denominator (2 3/8 -> numerator 19, denominator 8 draws three whole bars).
-  fraction_circle:  {{"type": "fraction_circle", "numerator": 1, "denominator": 4}}
-                    or several side by side: {{"type": "fraction_circle", "circles": [{{"numerator": 1, "denominator": 4}}, {{"numerator": 2, "denominator": 8}}]}}
-  array:            {{"type": "array", "rows": 4, "cols": 5}}
-  bar_model:        {{"type": "bar_model", "parts": [{{"label": "12", "size": 3}}, {{"label": "?", "size": 2}}], "total": "20"}}
-                    sizes are proportional lengths and may be decimals (2 3/5 cups -> "size": 2.6)
-  area_model:       {{"type": "area_model", "row_parts": [20, 3], "col_parts": [10, 4]}}
-  number_line:      {{"type": "number_line", "min": 0, "max": 10, "interval": 1, "highlights": [3]}}
-                    FRACTION number line (0 to 1 in sixths, ticks labelled 1/6, 2/6, ...):
-                    {{"type": "number_line", "min": 0, "max": 1, "denominator": 6, "highlights": ["1/2", "5/6"]}}
-                    Never fake a fraction line with decimal intervals or a 0-12 whole-number scale.
-                    Any range works: {{"type": "number_line", "min": 2, "max": 4, "denominator": 4}} labels 2, 2 1/4, 2 2/4, ...
-  hundredths_grid:  {{"type": "hundredths_grid", "shaded": 30, "shaded_more": 4}}
-                    10x10 grid for tenths and hundredths; shaded_more shades a second group in a lighter colour (30/100 + 4/100).
-
-6-12 math:
-  coordinate_grid:  {{"type": "coordinate_grid", "x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5,
-                     "points": [{{"x": 2, "y": 3, "label": "A"}}], "lines": [{{"from": [-3, -2], "to": [3, 4]}}]}}
-  function_table:   {{"type": "function_table", "rows": [{{"x": 1, "y": 3}}, {{"x": 2, "y": 5}}], "x_label": "x", "y_label": "y"}}
-
-Geometry (3-12):
-  polygon:          {{"type": "polygon", "sides": 6, "side_labels": ["5cm","5cm","5cm","5cm","5cm","5cm"], "label": "Regular hexagon"}}
-                    OR with custom vertices and angle labels:
-                    {{"type": "polygon", "vertices": [[0,0],[4,0],[0,3]], "side_labels": ["4","hypotenuse","3"], "angle_labels": ["90°","",""]}}
-  angle:            {{"type": "angle", "degrees": 45, "measure_label": "45°"}}
-                    (right angles get a square marker automatically; set `show_arc: false` to hide it)
-
-Science (any grade):
-  data_table:       {{"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}}
-  labeled_diagram:  {{"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}}
-
-ELA (K-2 heavy):
-  letter_box:       {{"type": "letter_box", "letter": "B", "case": "both"}}
-  word_box:         {{"type": "word_box", "word": "because"}}
-  handwriting_lines: {{"type": "handwriting_lines", "lines": 3}}
-  picture_choice:   {{"type": "picture_choice", "options": ["cat", "dog", "fish"]}}
-
-You may add an optional "label" string to any visual to caption it.
-
-=== WHEN TO USE VISUALS (strongly preferred for math/science) ===
-
-For MATH questions, always prefer a structured visual when one of these
-applies — even in grades 3-8. Visuals are not decoration; they give
-students a grounded representation to reason from:
-
-  - Question mentions a specific fraction       → fraction_bar OR fraction_circle
-  - Comparing / ordering FRACTIONS              → fraction_bar with `bars` (one per fraction,
-                                                  same whole) OR number_line with `denominator`
-  - Comparing / ordering whole numbers          → number_line with highlights
-  - Tenths and hundredths (3/10 = 30/100)       → hundredths_grid
-  - Multiplication or area                      → array OR area_model
-  - Addition/subtraction of multi-digit         → base_ten_blocks or equation_box
-  - Part-part-whole or missing addend           → number_bond OR bar_model
-  - Word problem with known/unknown parts       → bar_model
-  - Counting or small quantity (K-2)            → counting_objects OR ten_frame
-  - Plotting points / graphing lines            → coordinate_grid
-  - Input/output tables                         → function_table
-  - Naming a 2D shape / counting sides          → polygon (regular)
-  - Classifying a triangle / shape with sides   → polygon with side_labels
-  - Angle identification or measurement         → angle (with degrees)
-  - Right-angle recognition                     → angle with degrees=90
-    (square marker auto-added; use 45/135/etc. for acute/obtuse)
-
-For SCIENCE questions with data or named structures:
-  - Experimental results / observations         → data_table
-  - Anatomy, cell parts, planet/ecosystem parts → labeled_diagram
-  - HOTSPOT-LABELING activities (students click  → diagram_visual at the
-    parts on a generated diagram)                  content level (see below)
-
-For ELA in K-2:
-  - Letter identification                       → letter_box
-  - Sight word tracing / spelling               → word_box / handwriting_lines
-  - Picture-based vocabulary                    → picture_choice
-
-Skip visuals for pure text questions (e.g. "Define photosynthesis",
-"Identify the theme"). If you're not sure whether a visual helps — it
-probably does. Err on the side of including one.
-A visual must show exactly what its question describes and must not give
-the answer away (leave an unknown part unshaded or labelled "?").
-
-=== HOTSPOT-LABELING ACTIVITIES (special case) ===
-
-If the teacher's request is clearly a LABEL-THE-PARTS activity — e.g.
-"label the parts of a plant cell", "identify the organs in the digestive
-system", "label the water cycle stages" — emit a SINGLE shared diagram
-at the CONTENT level (not per-question) using this shape:
-
-{{
-  "diagram_visual": {{
-    "type": "hotspot_diagram",
-    "subject": "<short description of the diagram, e.g. 'plant cell
-                 cross-section', 'digestive system', 'water cycle'>",
-    "parts": ["nucleus", "cell wall", "chloroplast", "vacuole",
-              "cytoplasm"]
-  }},
-  "questions": [
-    {{ "question_number": 1, "question_text": "Click the nucleus",
-       "answer": "nucleus" }},
-    {{ "question_number": 2, "question_text": "Click the chloroplast",
-       "answer": "chloroplast" }},
-    ...
-  ]
-}}
-
-Rules for hotspot diagrams:
-- Exactly ONE diagram_visual per activity (at the content level).
-- Each question's answer MUST match one of the parts listed in
-  diagram_visual.parts (case-insensitive).
-- Each question_text should be "Click the <part>" or similar short
-  command — the student answers by tapping on the diagram.
-- Questions do NOT need their own `visual` field when the activity uses
-  a shared hotspot diagram.
-- Don't put `options` on these questions — there's no multiple choice,
-  the answer is the click target.
-
-=== END VISUALS ===
+OUTPUT FORMAT and VISUAL RULES: follow the OUTPUT FORMAT, STRUCTURED VISUALS,
+WHEN TO USE VISUALS and HOTSPOT-LABELING sections of your system instructions
+exactly.
 
 IMPORTANT:
 - Generate exactly {question_count} questions
@@ -834,7 +861,9 @@ IMPORTANT:
   graphic_organizer), never inside a question's question_text
 - Keep every question stem to at most 3 short sentences (grade-band briefs cap
   instruction blocks); put step-by-step guidance in the worksheet-level
-  graphic_organizer scaffold, not in the stem
+  graphic_organizer or worked_example scaffold, not in the stem. Scaffold
+  boxes are exempt from the sentence and instruction caps, so a worked
+  example may carry every numbered step the problem needs
 - Keep the worksheet `instructions` to one or two short sentences
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
@@ -844,7 +873,12 @@ Respond with ONLY the JSON object."""
     # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
     # HS questions need headroom, or later questions truncate (and get silently
     # dropped by the fallback).
-    response = _call_claude(client, SONNET, system, user, max_tokens=8192)
+    system_blocks = [
+        {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": system},
+    ]
+    with usage_context(agent="content"):
+        response = _call_claude(client, SONNET, system_blocks, user, max_tokens=8192)
     result = _extract_json(response)
 
     _fallback_title = f"Grade {grade} {subject} {template_id.replace('_', ' ').title()}"
@@ -919,7 +953,8 @@ Respond with ONLY the JSON object."""
     # 4096 (not 2048): HS answer keys with 8+ complex questions and detailed
     # scoring notes were truncating mid-key, which the QA agent then rejected
     # ("answer key cuts off in question 7"), forcing wasteful retries.
-    response = _call_claude(client, HAIKU, system, user, max_tokens=4096)
+    with usage_context(agent="rubric"):
+        response = _call_claude(client, HAIKU, system, user, max_tokens=4096)
     result = _extract_json(response)
 
     if result is None:
@@ -980,7 +1015,10 @@ def run_qa_agent(
             "violations, not on stylistic preference. SENTENCE LENGTH: figures such as "
             "expressive_sentence_length_avg_words are AVERAGES, not per-sentence caps; fail "
             "only for a pattern of sentences well above the figure, never for one sentence "
-            "a word or two over. SCAFFOLDS: worksheet-level scaffolds (worked example, "
+            "a word or two over. CAPS SCOPE: sentence and instruction caps govern the "
+            "instructions line and question stems only; scaffold boxes (worked example, "
+            "graphic organizer steps, vocabulary box, self-check prompt) and the answer "
+            "key are exempt. SCAFFOLDS: worksheet-level scaffolds (worked example, "
             "vocabulary box, self-check prompt, graphic organizer) live in the top-level "
             "`scaffolds` object of the content, not inside questions; look there before "
             "reporting one missing. TOPIC: the teacher's Topic wording is theirs; a term "
@@ -1044,7 +1082,9 @@ concern under `issues` instead of failing a check it does not belong to.
    at 6/8). None of those is a failure. A comparison model is meant to make the
    comparison visible: showing both fractions is the method, not an answer leak.
    hundredths_grid shades `shaded` cells dark and `shaded_more` cells lighter on
-   one 10x10 grid.{brief_check_line}
+   one 10x10 grid, row by row unless `fill` is "columns". fraction_circle draws
+   every circle the same size unless each has a `size`; flag identical circles
+   only when the stem says the wholes differ.{brief_check_line}
 
 Generate a JSON object:
 {{
@@ -1074,7 +1114,8 @@ Respond with ONLY the JSON object."""
     # 8192 (was 4096): with the brief's scaffold and visual checks the Sonnet 5.5
     # verdict overran 4096 in a trial round, parsed as nothing and burned the
     # round at score 0.
-    response = _call_claude(client, QA_MODEL, system, user, max_tokens=8192)
+    with usage_context(agent="qa"):
+        response = _call_claude(client, QA_MODEL, system, user, max_tokens=8192)
     result = _extract_json(response)
 
     if result is None or not isinstance(result, dict):
@@ -1171,16 +1212,18 @@ def run_format_agent(
     Render content through the Output Template Library.
 
     Two renderer backends:
-      - "gemini" (default): Gemini 2.5 Pro produces polished HTML in a single
+      - "gemini": Gemini 2.5 Pro produces polished HTML in a single
         API call — mirrors the gemini.google.com Canvas UI output.
-      - "python": legacy deterministic template renderer (no LLM call).
+      - "python" (default since chat-first Phase 0): deterministic template
+        renderer, no LLM call, so a stored sheet re-renders identically and a
+        refine does not reshuffle the page.
 
     Selected via WORKSHEET_RENDERER env var. Gemini failures fall back to
     Python so a generation never gets stuck without an HTML document.
     """
-    renderer = os.environ.get("WORKSHEET_RENDERER", "gemini").lower()
+    renderer = os.environ.get("WORKSHEET_RENDERER", "python").lower()
     template_id = work_order.get("output_template_id", "worksheet")
-    theme = work_order.get("design_theme", "modern_clean")
+    theme = work_order.get("design_theme", "retro_earth")
 
     log.info(f"[Format Agent] Rendering {template_id} via {renderer}...")
 
@@ -1201,7 +1244,7 @@ def run_format_agent(
                 f"[Format Agent] Gemini rendered {template_id}: "
                 f"{len(student_html)} chars student, {len(answer_key_html)} chars key"
             )
-            return {"student_html": student_html, "answer_key_html": answer_key_html}
+            return {"student_html": student_html, "answer_key_html": answer_key_html, "renderer": "gemini"}
         except Exception as e:
             log.warning(f"[Format Agent] Gemini renderer failed ({e}), falling back to Python template")
 
@@ -1224,7 +1267,7 @@ def run_format_agent(
         f"[Format Agent] Python rendered {template_id}: "
         f"{len(student_html)} chars student, {len(answer_key_html)} chars key"
     )
-    return {"student_html": student_html, "answer_key_html": answer_key_html}
+    return {"student_html": student_html, "answer_key_html": answer_key_html, "renderer": "python"}
 
 
 # ---------------------------------------------------------------------------
@@ -1490,9 +1533,9 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
         return {out_key: "", "skipped": True}
 
     template_id = work_order.get("output_template_id", "worksheet")
-    theme = work_order.get("design_theme", "modern_clean")
+    theme = work_order.get("design_theme", "retro_earth")
     brief_text = format_brief_for_prompt(pedagogy_brief) if pedagogy_brief else None
-    renderer = os.environ.get("WORKSHEET_RENDERER", "gemini").lower()
+    renderer = os.environ.get("WORKSHEET_RENDERER", "python").lower()
 
     if renderer == "gemini":
         try:
@@ -1503,7 +1546,7 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
                 answer_key=answer_key, theme=theme,
             )
             log.info(f"[Format Agent] Gemini rendered {template_id} ({out_key}): {len(html)} chars")
-            return {out_key: html}
+            return {out_key: html, "renderer": "gemini"}
         except Exception as e:
             log.warning(
                 f"[Format Agent] Gemini {out_key} render failed ({e}), "
@@ -1523,16 +1566,17 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
                     q["points"] = ak_item.get("points", 1)
     html = render_template(template_id, render_content, answer_key=answer_key, theme=theme)
     log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")
-    return {out_key: html}
+    return {out_key: html, "renderer": "python"}
 
 
 def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
-                        qa_output, format_output, assignment_id=None) -> dict:
+                        qa_output, format_output, assignment_id=None, pedagogy_brief=None) -> dict:
     """Phase 4: persist + non-fatal post-hooks (class intel, generation history)
     + assemble the result dict (incl. accommodation versions). Mirrors the tail
     of run_assignment_crew."""
     assignment_id = _store_assignment(
-        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id
+        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
+        pedagogy_brief=pedagogy_brief,
     )
 
     try:
@@ -1594,7 +1638,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
         from src.lms_agents.tools.template_renderer import render_template
 
         template_id = work_order.get("output_template_id", "worksheet")
-        theme = work_order.get("design_theme", "modern_clean")
+        theme = work_order.get("design_theme", "retro_earth")
         subject = work_order.get("subject", "")
         grade = work_order.get("grade_level", "")
         for profile_id in accommodation_profiles:
@@ -1610,7 +1654,8 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
                 modified, rubric_output, qa_output,
-                {"student_html": mod_student, "answer_key_html": mod_key},
+                {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
+                pedagogy_brief=pedagogy_brief,
             )
             result["accommodation_versions"].append({
                 "profile_id": profile_id,
@@ -1624,7 +1669,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     return result
 
 
-def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_id: str | None = None) -> dict:
+def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assignment_id: str | None = None) -> dict:
     """
     Run the full 6-step assignment generation crew.
 
@@ -1799,7 +1844,8 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
     # Store in database. When assignment_id was passed (async path), this UPDATEs
     # the pre-created 'generating' row to 'complete'; otherwise it INSERTs a new row.
     assignment_id = _store_assignment(
-        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id
+        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
+        pedagogy_brief=pedagogy_brief,
     )
 
     # Auto-extract class intelligence (non-fatal)
@@ -1872,7 +1918,7 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
         from src.lms_agents.tools.template_renderer import render_template
 
         template_id = work_order.get("output_template_id", "worksheet")
-        theme = work_order.get("design_theme", "modern_clean")
+        theme = work_order.get("design_theme", "retro_earth")
         subject = work_order.get("subject", "")
         grade = work_order.get("grade_level", "")
 
@@ -1892,7 +1938,9 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
             # Store as separate assignment
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                modified, rubric_output, qa_output, {"student_html": mod_student, "answer_key_html": mod_key},
+                modified, rubric_output, qa_output,
+                {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
+                pedagogy_brief=pedagogy_brief,
             )
             result["accommodation_versions"].append({
                 "profile_id": profile_id,
@@ -1963,6 +2011,33 @@ def _require_teacher_id(work_order: dict) -> str:
     return str(teacher_id)
 
 
+def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_id: str | None = None) -> dict:
+    """Run the crew with llm_usage context attached (assignment_id when the async
+    path pre-created the row, plus teacher and work_order ids) so every Claude
+    call made for this artifact lands in `llm_usage` with its ids."""
+    with usage_context(
+        assignment_id=assignment_id,
+        teacher_id=work_order.get("teacher_id"),
+        work_order_id=work_order.get("work_order_id"),
+    ):
+        return _run_assignment_crew_impl(work_order, skip_format=skip_format, assignment_id=assignment_id)
+
+
+def _json_dumps_safe(obj) -> str:
+    """json.dumps that never fails on a stray UUID / datetime inside a work order."""
+    return json.dumps(obj, default=str)
+
+
+def _work_order_for_storage(work_order: dict) -> dict:
+    """The work order as submitted, minus private keys and bulky carried content."""
+    if not isinstance(work_order, dict):
+        return {}
+    return {
+        k: v for k, v in work_order.items()
+        if not str(k).startswith("_") and k not in ("source_assignment_content",)
+    }
+
+
 def create_pending_assignment(work_order: dict) -> str:
     """Insert a placeholder 'generating' row up front so the client can poll
     GET /assignments/{id} while the crew runs in a background thread."""
@@ -1974,8 +2049,8 @@ def create_pending_assignment(work_order: dict) -> str:
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 plan_id, output_template_id, output_format, design_theme,
-                standards_ids, status, source_assignment_id)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid)""",
+                standards_ids, status, source_assignment_id, work_order)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid, %s)""",
             (
                 assignment_id,
                 work_order.get("class_id"),
@@ -1985,9 +2060,10 @@ def create_pending_assignment(work_order: dict) -> str:
                 work_order.get("plan_id"),
                 work_order.get("output_template_id", "worksheet"),
                 work_order.get("output_format", "html"),
-                work_order.get("design_theme", "modern_clean"),
+                work_order.get("design_theme", "retro_earth"),
                 Json(work_order.get("standards_ids", [])),
                 work_order.get("source_assignment_id"),
+                Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe),
             ),
         )
         conn.commit()
@@ -2022,6 +2098,7 @@ def _store_assignment(
     qa_output: dict,
     format_output: dict,
     assignment_id: str | None = None,
+    pedagogy_brief: dict | None = None,
 ) -> str:
     """Persist the completed assignment.
 
@@ -2039,6 +2116,13 @@ def _store_assignment(
         "student_html": format_output.get("student_html", ""),
         "answer_key_html": format_output.get("answer_key_html", ""),
     })
+    # Chat-first Phase 0: keep the WHOLE content JSON, the work order, the pack
+    # and the renderer, so a stored sheet can be re-rendered or refined without
+    # regenerating. `questions` / `answer_key` stay for the existing readers.
+    content_json = Json(content_output or {}, dumps=_json_dumps_safe)
+    work_order_json = Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe)
+    pack_id = pedagogy_brief.get("_pack_id") if isinstance(pedagogy_brief, dict) else None
+    renderer = format_output.get("renderer") if isinstance(format_output, dict) else None
 
     try:
         if is_update:
@@ -2046,7 +2130,8 @@ def _store_assignment(
                 """UPDATE assignments
                    SET title=%s, output_template_id=%s, standards_ids=%s,
                        questions=%s, answer_key=%s, qa_report=%s,
-                       file_paths=%s, status='complete',
+                       file_paths=%s, content_json=%s, work_order=%s,
+                       pack_id=%s, renderer=%s, status='complete',
                        plan_id=COALESCE(plan_id, %s::uuid)
                    WHERE assignment_id=%s""",
                 (
@@ -2057,6 +2142,10 @@ def _store_assignment(
                     Json(rubric_output),
                     Json(qa_output),
                     file_paths,
+                    content_json,
+                    work_order_json,
+                    pack_id,
+                    renderer,
                     work_order.get("plan_id"),
                     assignment_id,
                 ),
@@ -2067,11 +2156,11 @@ def _store_assignment(
                    (assignment_id, class_id, teacher_id, work_order_id, title,
                     plan_id, output_template_id, output_format, design_theme,
                     standards_ids, questions, answer_key, qa_report,
-                    status, file_paths)
+                    status, file_paths, content_json, work_order, pack_id, renderer)
                    VALUES (%s, %s::uuid, %s::uuid, %s, %s,
                            %s::uuid, %s, %s, %s,
                            %s, %s, %s, %s,
-                           'complete', %s)""",
+                           'complete', %s, %s, %s, %s, %s)""",
                 (
                     assignment_id,
                     work_order.get("class_id"),
@@ -2081,12 +2170,16 @@ def _store_assignment(
                     work_order.get("plan_id"),
                     work_order.get("output_template_id", "worksheet"),
                     work_order.get("output_format", "html"),
-                    work_order.get("design_theme", "modern_clean"),
+                    work_order.get("design_theme", "retro_earth"),
                     Json(work_order.get("standards_ids", [])),
                     Json(content_output.get("questions", [])),
                     Json(rubric_output),
                     Json(qa_output),
                     file_paths,
+                    content_json,
+                    work_order_json,
+                    pack_id,
+                    renderer,
                 ),
             )
         conn.commit()

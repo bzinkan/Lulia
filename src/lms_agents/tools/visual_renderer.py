@@ -394,11 +394,34 @@ def _render_fraction_bar(v: dict) -> str:
 
 
 
+
+_CIRCLE_SIZE_WORDS = {"small": 0.65, "medium": 1.0, "large": 1.3}
+
+
+def _circle_scale(size) -> float:
+    """Per-circle whole size: a number (clamped 0.4-1.6) or small/medium/large."""
+    if size is None:
+        return 1.0
+    if isinstance(size, str):
+        word = size.strip().lower()
+        if word in _CIRCLE_SIZE_WORDS:
+            return _CIRCLE_SIZE_WORDS[word]
+        size = word
+    try:
+        return max(0.4, min(1.6, float(size)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def _render_fraction_circle(v: dict) -> str:
     """
     Fraction circle: pie with N slices and K shaded.
     Single: numerator (int), denominator (int).
-    Comparison: circles (list of {numerator, denominator, label?}) side by side.
+    Comparison: circles (list of {numerator, denominator, label?, size?}) side
+    by side. `size` scales one circle's whole (0.4-1.6, default 1; the words
+    small / medium / large also work) so "a large pizza and a small pizza" are
+    drawn as wholes that visibly differ. The QA judge flagged two identical
+    circles for exactly that stem.
     """
     import math
 
@@ -406,43 +429,53 @@ def _render_fraction_circle(v: dict) -> str:
     if not isinstance(circles, list) or not circles:
         circles = [v]
     circles = [c for c in circles if isinstance(c, dict)] or [v]
-    r = 50
-    size = 120
+    base_r = 50
+    pad = 10
     gap = 12
+    radii = [base_r * _circle_scale(c.get("size")) for c in circles]
+    max_r = max(radii)
     has_labels = any(c.get("label") for c in circles)
-    width = size * len(circles) + gap * (len(circles) - 1)
-    height = size + (20 if has_labels else 0)
+    width = sum(2 * r + pad * 2 for r in radii) + gap * (len(circles) - 1)
+    height = 2 * max_r + pad * 2 + (20 if has_labels else 0)
+    cy = pad + max_r  # every circle sits on the same centre line
 
     pieces = []
-    for idx, c in enumerate(circles):
+    x_cursor = 0.0
+    for c, r in zip(circles, radii):
         denom = max(1, min(16, int(c.get("denominator", 1))))
         num = max(0, min(denom, int(c.get("numerator", 0))))
-        cx = idx * (size + gap) + size / 2
-        cy = size / 2
-        for i in range(denom):
-            a1 = -math.pi / 2 + 2 * math.pi * i / denom
-            a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
-            x1 = cx + r * math.cos(a1)
-            y1 = cy + r * math.sin(a1)
-            x2 = cx + r * math.cos(a2)
-            y2 = cy + r * math.sin(a2)
-            large = 1 if (a2 - a1) > math.pi else 0
-            if denom == 1:
-                pieces.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{PRIMARY if num else BG}" stroke="{TEXT}" stroke-width="2"/>')
-                break
-            path = f"M{cx:.1f},{cy:.1f} L{x1:.1f},{y1:.1f} A{r},{r} 0 {large},1 {x2:.1f},{y2:.1f} Z"
-            fill = PRIMARY if i < num else BG
-            pieces.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
+        cx = x_cursor + pad + r
+        x_cursor += 2 * r + pad * 2 + gap
+        if denom == 1:
+            pieces.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.0f}" '
+                f'fill="{PRIMARY if num else BG}" stroke="{TEXT}" stroke-width="2"/>'
+            )
+        else:
+            for i in range(denom):
+                a1 = -math.pi / 2 + 2 * math.pi * i / denom
+                a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
+                x1 = cx + r * math.cos(a1)
+                y1 = cy + r * math.sin(a1)
+                x2 = cx + r * math.cos(a2)
+                y2 = cy + r * math.sin(a2)
+                large = 1 if (a2 - a1) > math.pi else 0
+                path = (
+                    f"M{cx:.1f},{cy:.1f} L{x1:.1f},{y1:.1f} "
+                    f"A{r:.0f},{r:.0f} 0 {large},1 {x2:.1f},{y2:.1f} Z"
+                )
+                fill = PRIMARY if i < num else BG
+                pieces.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
         label = c.get("label")
         if label:
             pieces.append(
-                f'<text x="{cx:.1f}" y="{size + 14}" text-anchor="middle" '
+                f'<text x="{cx:.1f}" y="{2 * max_r + pad * 2 + 14:.0f}" text-anchor="middle" '
                 f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
             )
 
     return (
-        f'<svg width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
+        f'<svg width="{width:.0f}" height="{height:.0f}" '
+        f'viewBox="0 0 {width:.0f} {height:.0f}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(pieces)
         + "</svg>"
     )
@@ -540,12 +573,14 @@ def _render_bar_model(v: dict) -> str:
     )
 
 
+
 def _render_hundredths_grid(v: dict) -> str:
     """
     10x10 grid for tenths and hundredths. `shaded` (0-100) cells in the primary
     colour, then `shaded_more` (0-100) cells in a lighter colour, so a sum such
-    as 30/100 + 4/100 shows both parts. Cells fill row by row; each full row is
-    one tenth.
+    as 30/100 + 4/100 shows both parts. Cells fill row by row (each full row is
+    one tenth) unless `fill` is "columns", for stems that say "3 of the 10
+    columns are shaded" — the judge flagged a row-filled grid under that stem.
     """
     def _n(key: str) -> int:
         try:
@@ -555,12 +590,16 @@ def _render_hundredths_grid(v: dict) -> str:
 
     shaded = _n("shaded")
     more = min(_n("shaded_more"), 100 - shaded)
+    by_columns = str(v.get("fill") or "rows").strip().lower() in ("columns", "column", "cols", "col")
     cell = 22
     margin = 6
     size = margin * 2 + cell * 10
     pieces = []
     for i in range(100):
-        r, col = divmod(i, 10)
+        if by_columns:
+            col, r = divmod(i, 10)
+        else:
+            r, col = divmod(i, 10)
         x = margin + col * cell
         y = margin + r * cell
         fill = PRIMARY if i < shaded else (PRIMARY_LIGHTER if i < shaded + more else BG)

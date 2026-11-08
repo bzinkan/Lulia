@@ -108,3 +108,24 @@ def test_qa_verdict_blocks_on_hard_checks_only():
     assert qa_verdict_passes(auto, strict_standards=False)
     assert not qa_verdict_passes(auto, strict_standards=True)
     assert not qa_verdict_passes({"score": "n/a"}) and not qa_verdict_passes(None)
+
+
+def test_fraction_circles_can_differ_in_size():
+    svg = render_visual({"type": "fraction_circle", "circles": [
+        {"numerator": 1, "denominator": 2, "size": 1.3, "label": "large"},
+        {"numerator": 1, "denominator": 2, "size": "small", "label": "small"},
+    ]})
+    assert "A65,65" in svg and "A32,32" in svg      # 50 * 1.3 and 50 * 0.65
+    assert svg.count("<path") == 4 and "large" in svg and "small" in svg
+    plain = render_visual({"type": "fraction_circle", "numerator": 1, "denominator": 4})
+    assert "A50,50" in plain and plain.count("<path") == 4
+
+
+def test_hundredths_grid_fills_by_columns_on_request():
+    import re
+    svg = render_visual({"type": "hundredths_grid", "shaded": 30, "fill": "columns"})
+    dark = re.findall(r'<rect x="(\d+)" y="\d+" width="22" height="22" fill="var\(--t-primary, #F97316\)"', svg)
+    assert len(dark) == 30 and set(dark) == {"6", "28", "50"}   # three full columns
+    rows = render_visual({"type": "hundredths_grid", "shaded": 30})
+    dark_rows = re.findall(r'<rect x="\d+" y="(\d+)" width="22" height="22" fill="var\(--t-primary, #F97316\)"', rows)
+    assert len(dark_rows) == 30 and set(dark_rows) == {"6", "28", "50"}  # three full rows

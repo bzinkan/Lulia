@@ -152,11 +152,12 @@ export default function PrintAndGoPage() {
           subject: activeClass?.subject || 'General',
           grade_level: activeClass?.grade_level || '4',
           output_template_id: template,
-          design_theme: activeClass?.design_theme || 'modern_clean',
+          design_theme: activeClass?.design_theme || 'retro_earth',
           question_count: questionCount,
           standards_ids,
           difficulty_distribution: { easy: 3, medium: 4, hard: 3 },
           has_kb_coverage: true,
+          topic,             // the crew generates about this (topic_hint kept for older APIs)
           topic_hint: topic,
         }),
       });
