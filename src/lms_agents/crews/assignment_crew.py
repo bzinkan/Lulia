@@ -1554,19 +1554,35 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
             )
 
     # Python fallback (or explicitly selected via WORKSHEET_RENDERER=python).
+    html = render_python_view(template_id, content_output, rubric_output, theme, answer_key=answer_key)
+    log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")
+    return {out_key: html, "renderer": "python"}
+
+
+def render_python_view(template_id: str, content_output: dict, rubric_output: dict | None,
+                       theme: str, answer_key: bool) -> str:
+    """One view through the deterministic Python templates.
+
+    The answer-key view folds the rubric's correct answers and points into a
+    COPY of the questions (the stored content keeps the Content Agent's own
+    answers). Shared by the crew's format step and the chat-first refine path,
+    which must re-render exactly and never through Gemini.
+    """
+    from copy import deepcopy
     from src.lms_agents.tools.template_renderer import render_template
     render_content = content_output
     if answer_key and rubric_output and rubric_output.get("answer_key"):
         render_content = dict(content_output)
+        render_content["questions"] = deepcopy(content_output.get("questions", []))
+        by_num = {q.get("question_number"): q for q in render_content["questions"] if isinstance(q, dict)}
         for ak_item in rubric_output["answer_key"]:
-            qnum = ak_item.get("question_number")
-            for q in render_content.get("questions", []):
-                if q.get("question_number") == qnum:
-                    q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
-                    q["points"] = ak_item.get("points", 1)
-    html = render_template(template_id, render_content, answer_key=answer_key, theme=theme)
-    log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")
-    return {out_key: html, "renderer": "python"}
+            if not isinstance(ak_item, dict):
+                continue
+            q = by_num.get(ak_item.get("question_number"))
+            if q is not None:
+                q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
+                q["points"] = ak_item.get("points", 1)
+    return render_template(template_id, render_content, answer_key=answer_key, theme=theme or "retro_earth")
 
 
 def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
@@ -2099,13 +2115,18 @@ def _store_assignment(
     format_output: dict,
     assignment_id: str | None = None,
     pedagogy_brief: dict | None = None,
+    version: int = 1,
+    source_assignment_id: str | None = None,
+    pack_id: str | None = None,
 ) -> str:
     """Persist the completed assignment.
 
     When ``assignment_id`` is provided (the async path pre-created a 'generating'
     row), UPDATE that row to 'complete'; otherwise INSERT a fresh 'complete' row
-    (the synchronous path, plan-approval, and accommodation versions). The
-    rendered HTML is persisted in ``file_paths`` so the polling GET can return it.
+    (the synchronous path, plan-approval, accommodation versions, and chat-first
+    refines, which pass ``version`` + 1 and the ``source_assignment_id`` they
+    were patched from). The rendered HTML is persisted in ``file_paths`` so the
+    polling GET can return it. ``pack_id`` overrides the brief's ``_pack_id``.
     """
     conn = get_connection()
     cur = conn.cursor()
@@ -2121,8 +2142,10 @@ def _store_assignment(
     # regenerating. `questions` / `answer_key` stay for the existing readers.
     content_json = Json(content_output or {}, dumps=_json_dumps_safe)
     work_order_json = Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe)
-    pack_id = pedagogy_brief.get("_pack_id") if isinstance(pedagogy_brief, dict) else None
+    if pack_id is None:
+        pack_id = pedagogy_brief.get("_pack_id") if isinstance(pedagogy_brief, dict) else None
     renderer = format_output.get("renderer") if isinstance(format_output, dict) else None
+    source_assignment_id = source_assignment_id or work_order.get("source_assignment_id")
 
     try:
         if is_update:
@@ -2156,11 +2179,13 @@ def _store_assignment(
                    (assignment_id, class_id, teacher_id, work_order_id, title,
                     plan_id, output_template_id, output_format, design_theme,
                     standards_ids, questions, answer_key, qa_report,
-                    status, file_paths, content_json, work_order, pack_id, renderer)
+                    status, file_paths, content_json, work_order, pack_id, renderer,
+                    version, source_assignment_id)
                    VALUES (%s, %s::uuid, %s::uuid, %s, %s,
                            %s::uuid, %s, %s, %s,
                            %s, %s, %s, %s,
-                           'complete', %s, %s, %s, %s, %s)""",
+                           'complete', %s, %s, %s, %s, %s,
+                           %s, %s::uuid)""",
                 (
                     assignment_id,
                     work_order.get("class_id"),
@@ -2180,6 +2205,8 @@ def _store_assignment(
                     work_order_json,
                     pack_id,
                     renderer,
+                    int(version or 1),
+                    source_assignment_id,
                 ),
             )
         conn.commit()

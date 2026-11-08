@@ -128,24 +128,16 @@ def get_all_profiles(teacher_id: str) -> list[dict]:
     return profiles
 
 
-def apply_modifications(
-    original_content: dict,
-    profile: dict,
-    subject: str = "",
-    grade: str = "",
-) -> dict:
-    """
-    Use Claude to apply accommodation modifications to content.
+def modification_instructions(profile: dict, grade: str = "", *, structured_visuals: bool = False) -> list[str]:
+    """The plain-language edit list a profile's `modifications` ask for.
 
-    The Content Agent regenerates the content with the modifications applied.
-    This is the core of the accommodation system.
+    Shared by apply_modifications (whole-content regeneration, Haiku) and the
+    chat-first refine path (patch the stored JSON). ``structured_visuals=True``
+    asks for `visual` objects instead of the legacy [DRAWING] placeholders,
+    which the Content Agent schema forbids inside question_text.
     """
-    mods = profile.get("modifications", {})
-    profile_name = profile.get("name", "accommodation")
-    content = deepcopy(original_content)
-
-    # Build modification instructions for Claude
-    instructions = []
+    mods = profile.get("modifications", {}) or {}
+    instructions: list[str] = []
 
     if mods.get("reduce_questions_pct"):
         pct = mods["reduce_questions_pct"]
@@ -153,14 +145,21 @@ def apply_modifications(
 
     if mods.get("simplify_language"):
         adj = mods.get("grade_level_adjust", -2)
-        instructions.append(f"Simplify all language to {abs(adj)} grade levels below (grade {int(grade or 4) + adj}). Use shorter sentences, simpler vocabulary")
+        try:
+            target = int(str(grade or 4).strip().upper().replace("K", "0")) + adj
+        except ValueError:
+            target = 4 + adj
+        instructions.append(f"Simplify all language to {abs(adj)} grade levels below (grade {target}). Use shorter sentences, simpler vocabulary")
 
     if mods.get("reduce_answer_choices"):
         n = mods["reduce_answer_choices"]
         instructions.append(f"For multiple choice questions, reduce to {n} answer choices (remove the least plausible distractor)")
 
     if mods.get("visual_supports"):
-        instructions.append("Add visual cues: [DRAWING] placeholders where helpful, describe simple diagrams students could draw")
+        if structured_visuals:
+            instructions.append("Add visual support: attach a structured `visual` object (ten frame, number line, fraction bar, array, bar model, labeled diagram...) to questions where a picture helps; never write bracketed placeholders in the text")
+        else:
+            instructions.append("Add visual cues: [DRAWING] placeholders where helpful, describe simple diagrams students could draw")
 
     if mods.get("vocabulary_glossary"):
         instructions.append("Add a vocabulary glossary at the top with key terms and simple definitions")
@@ -181,6 +180,27 @@ def apply_modifications(
 
     if mods.get("real_world_application"):
         instructions.append("Frame problems in real-world contexts (money, measurement, engineering, etc.)")
+
+    return instructions
+
+
+def apply_modifications(
+    original_content: dict,
+    profile: dict,
+    subject: str = "",
+    grade: str = "",
+) -> dict:
+    """
+    Use Claude to apply accommodation modifications to content.
+
+    The Content Agent regenerates the content with the modifications applied.
+    This is the core of the accommodation system.
+    """
+    profile_name = profile.get("name", "accommodation")
+    content = deepcopy(original_content)
+
+    # Build modification instructions for Claude
+    instructions = modification_instructions(profile, grade)
 
     if not instructions:
         return content  # No modifications needed

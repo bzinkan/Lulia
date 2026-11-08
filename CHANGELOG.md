@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 32 — Chat-first Phase 1: refine by message (2026-11-07)
+- `POST /assignments/{id}/refine {message, target_template?, accommodation_profile?, question_count?}` patches the stored `content_json` and re-renders it as a NEW row (`source_assignment_id` = the original, `version` + 1). The original is never touched and nothing is regenerated (`tools/assignment_refiner.py`)
+- Haiku 5.5 edits by default; Sonnet when the request adds questions with visuals, rewrites everything, touches more than a third of the items, or on the one retry (`ANTHROPIC_REFINE_MODEL` / `ANTHROPIC_REFINE_ESCALATION_MODEL`)
+- Deterministic post-checks, no LLM: numbering, question count, visual types, difficulty labels, bracketed image text, implied visuals on changed items, and a copy-through rule that restores every untouched question byte for byte from the original (the model's copy is not trusted; in the live run Haiku added an empty `solution_work` to a question nobody asked about)
+- Haiku checks only the answers that changed; a wrong answer fails the refine. One retry with the failed checks in the prompt, then `applied: false` with a note and the sheet unchanged
+- Intents v1: easier/harder for named or all items, add/remove/replace/reword, change the count, word bank / worked example / self-check, a named context, Spanish, ELL / IEP / 504 / gifted versions (accommodation profiles through the new `accommodation_engine.modification_instructions`), template switch worksheet ↔ exit ticket ↔ quiz ↔ task cards ↔ homework packet ↔ study guide (exit ticket trims to 5, packet extends to 20)
+- Answer key rebuilt deterministically (carried for untouched items, rewritten for changed ones, total recomputed); both views re-rendered through the Python templates (`assignment_crew.render_python_view`, now shared with the crew's format step)
+- `_store_assignment` takes `version`, `source_assignment_id`, `pack_id`; a refine in a plan replaces the plan's material like a revision does
+- Detail page: "Refine this sheet" panel (one-tap chips + free text) that lands on the new version with its summary; "Refined from the previous version" link
+- Tests: `tests/test_chat_first_phase1.py` (20, including a live API round trip: Haiku edit + key check in about 7 s for about $0.0014)
+
 ## Phase 31 — Chat-first Phase 0: re-renderable, printable artifacts (2026-11-07)
 - `assignments` keeps the whole Content Agent JSON (`content_json`), the submitted work order (`work_order`), the pedagogy `pack_id`, the `renderer` used and a `version` (alembic 0009 + init.sql)
 - Fixed the dropped topic: `WorkOrder` accepts `topic` / `original_prompt` (and folds Print & Go's `topic_hint`), so generation is about what the teacher typed

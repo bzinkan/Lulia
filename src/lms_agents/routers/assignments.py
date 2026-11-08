@@ -549,6 +549,85 @@ async def revise_assignment(
     }
 
 
+class RefineRequest(BaseModel):
+    message: str = ""
+    class_id: Optional[str] = None            # accepted for parity with the chat orchestrator; unused today
+    target_template: Optional[str] = None     # worksheet | exit_ticket | quiz_test | task_cards | homework_packet | study_guide
+    accommodation_profile: Optional[str] = None  # ell_beginner | iep_reading_reduced | 504_extended_time | gifted_enriched
+    question_count: Optional[int] = None
+    replace_in_plan: bool = True
+
+
+@router.post("/{assignment_id}/refine")
+@limiter.limit("20/minute")
+async def refine_assignment_endpoint(
+    request: Request,
+    assignment_id: UUID,
+    req: RefineRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Chat-first Phase 1: patch the stored content JSON per the teacher's message
+    and re-render it as a NEW assignment row (same work order, ``version`` + 1,
+    ``source_assignment_id`` = this one). Never regenerates. Synchronous: a
+    Haiku edit plus the key check takes seconds, a Sonnet escalation under a
+    minute. Returns ``applied: false`` with a ``note`` when the deterministic
+    checks or the answer-key check could not be satisfied (nothing is stored).
+    """
+    from src.lms_agents.tools.assignment_refiner import (
+        RefineFailed, RefineUnavailable, SWITCHABLE_TEMPLATES, refine_assignment,
+    )
+    if req.target_template and req.target_template not in SWITCHABLE_TEMPLATES:
+        return JSONResponse(
+            {"error": f"target_template must be one of {sorted(SWITCHABLE_TEMPLATES)}"}, status_code=400,
+        )
+    if not (req.message or "").strip() and not req.target_template and not req.accommodation_profile and not req.question_count:
+        return JSONResponse({"error": "Say what to change."}, status_code=400)
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
+                  a.title, a.output_template_id, a.output_format, a.design_theme,
+                  a.standards_ids, a.answer_key, a.qa_report, a.status,
+                  a.content_json, a.work_order, a.pack_id, a.version,
+                  c.subject AS class_subject, c.grade_level AS class_grade
+           FROM assignments a
+           LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s::uuid""",
+        (str(assignment_id),),
+    )
+    source = cur.fetchone()
+    cur.close()
+    if not source:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, source["teacher_id"])
+
+    try:
+        result = await asyncio.to_thread(
+            refine_assignment, dict(source), str(teacher_id), req.message,
+            target_template=req.target_template, profile_id=req.accommodation_profile,
+            question_count=req.question_count,
+        )
+    except RefineUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RefineFailed as exc:
+        log.error(f"[Assignments] refine failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+    result["plan_replaced"] = False
+    if result.get("applied") and req.replace_in_plan and source.get("plan_id"):
+        try:
+            from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
+            result["plan_replaced"] = replace_plan_progress_assignment(
+                str(source["plan_id"]), str(assignment_id), result["assignment_id"], "refine",
+            )
+        except Exception as exc:  # noqa: BLE001 - the refine itself succeeded
+            log.warning(f"[Assignments] plan replacement after refine failed: {exc}")
+    return result
+
+
 @router.get("/{assignment_id}/preview")
 async def preview_assignment(
     assignment_id: UUID,

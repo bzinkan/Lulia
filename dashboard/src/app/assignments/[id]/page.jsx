@@ -1,25 +1,46 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2,
+  ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
+// One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
+// the backend reads the intent (template switch, accommodation, count) itself.
+const REFINE_CHIPS = [
+  'Make it easier',
+  'Make it harder',
+  'Add a word bank',
+  'Add a worked example',
+  'Add 2 more questions',
+  'Exit ticket version',
+  'Spanish version',
+  'ELL version',
+  'Turn this into a homework packet',
+];
+
+const REFINE_NOTICE_KEY = (id) => `lulia.refine.notice.${id}`;
+
 /**
- * Assignment detail (Phase 0 of docs/CHAT_FIRST_PLAN.md): previews the stored
+ * Assignment detail (Phases 0-1 of docs/CHAT_FIRST_PLAN.md): previews the stored
  * HTML (student view or with the answer key), prints and downloads real PDFs via
- * GET /assignments/{id}/pdf, and keeps the question table for a quick scan.
+ * GET /assignments/{id}/pdf, refines the sheet by message (a new version, the
+ * original kept), and keeps the question table for a quick scan.
  */
 export default function AssignmentDetail() {
   const params = useParams();
+  const router = useRouter();
   const [assignment, setAssignment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('student');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [refineText, setRefineText] = useState('');
+  const [refining, setRefining] = useState(false);
+  const [refineNote, setRefineNote] = useState(null);
 
   useEffect(() => {
     async function load() {
@@ -33,7 +54,42 @@ export default function AssignmentDetail() {
       }
     }
     if (params.id) load();
+    // A refine navigates here with its summary stashed for one read.
+    try {
+      const stashed = window.sessionStorage.getItem(REFINE_NOTICE_KEY(params.id));
+      if (stashed) {
+        setNotice(stashed);
+        window.sessionStorage.removeItem(REFINE_NOTICE_KEY(params.id));
+      }
+    } catch { /* storage unavailable */ }
   }, [params.id]);
+
+  // Refine = patch the stored content JSON and re-render as a NEW version. The
+  // backend runs the deterministic checks and the answer-key check; when it
+  // cannot make the change cleanly it returns applied:false and nothing changes.
+  async function refine(message) {
+    const text = (message || '').trim();
+    if (!text || refining) return;
+    setRefining(true); setRefineNote(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${params.id}/refine`, {
+        method: 'POST',
+        body: JSON.stringify({ message: text }),
+      });
+      if (r?.applied && r.assignment_id) {
+        try {
+          window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
+        } catch { /* storage unavailable */ }
+        router.push(`/assignments/${r.assignment_id}`);
+      } else {
+        setRefineNote(r?.note || 'That change could not be made cleanly, so the sheet is unchanged.');
+      }
+    } catch (e) {
+      setRefineNote(e.message);
+    } finally {
+      setRefining(false);
+    }
+  }
 
   function downloadHtml(html, filename) {
     const blob = new Blob([html], { type: 'text/html' });
@@ -114,6 +170,14 @@ export default function AssignmentDetail() {
             <span>·</span>
             <span>{new Date(assignment.created_at).toLocaleDateString()}</span>
             {assignment.version > 1 && (<><span>·</span><span>v{assignment.version}</span></>)}
+            {assignment.source_assignment_id && (
+              <>
+                <span>·</span>
+                <Link href={`/assignments/${assignment.source_assignment_id}`} className="text-indigo-600 hover:text-indigo-700">
+                  {assignment.version > 1 ? 'Refined from the previous version' : 'Based on another sheet'}
+                </Link>
+              </>
+            )}
           </div>
           {topic && <p className="text-sm text-gray-600 mt-1">Topic: {topic}</p>}
         </div>
@@ -150,6 +214,58 @@ export default function AssignmentDetail() {
 
       {notice && (
         <div className="mb-4 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{notice}</div>
+      )}
+
+      {/* Refine by message (Phase 1). Each refine stores a new version; the
+          original stays as it was, so nothing a teacher tries is destructive. */}
+      {!generating && !failed && assignment.content_json && (
+        <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Sparkles className="w-4 h-4 text-indigo-600" />
+            <span className="text-sm font-medium text-gray-800">Refine this sheet</span>
+            <span className="text-xs text-gray-500">Say what to change. You get a new version; this one is kept.</span>
+          </div>
+          <div className="flex flex-wrap gap-2 mb-3">
+            {REFINE_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={refining}
+                onClick={() => refine(chip)}
+                className="text-xs px-2.5 py-1 rounded-full border border-gray-300 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-300 text-gray-700 disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => { e.preventDefault(); refine(refineText); }}
+          >
+            <input
+              type="text"
+              value={refineText}
+              onChange={(e) => setRefineText(e.target.value)}
+              placeholder="e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions"
+              disabled={refining}
+              className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            />
+            <button
+              type="submit"
+              disabled={refining || !refineText.trim()}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 disabled:opacity-50"
+            >
+              {refining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {refining ? 'Refining…' : 'Refine'}
+            </button>
+          </form>
+          {refining && (
+            <p className="mt-2 text-xs text-gray-500">Editing the stored questions and checking the changed answers. Usually a few seconds.</p>
+          )}
+          {refineNote && (
+            <p className="mt-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{refineNote}</p>
+          )}
+        </div>
       )}
 
       {/* Preview of the stored copy. srcDoc keeps the API token out of the iframe. */}
