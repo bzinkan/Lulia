@@ -343,9 +343,17 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
 
     standards = []
     standards_source = "selected"
+    # The Create page matches codes to the topic itself and says so; they serve
+    # the topic like the crew's own match does, and an empty list there means
+    # "no standard fits this topic at this grade", not "pull the grade's list".
+    matched_upstream = work_order.get("standards_origin") == "matched"
     if standards_ids:
         for code in standards_ids:
             standards.extend(_resolve_code(code))
+        if matched_upstream:
+            standards_source = "topic_match:create"
+    elif matched_upstream:
+        standards_source = "topic_match:none"
     else:
         # No explicit standards. Match the teacher's TOPIC first: the old
         # subject+grade pull returned the first 20 grade-level standards in
@@ -369,9 +377,14 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                         f"{len(standards)} standards via {matched['method']}: "
                         f"{[s['code'] for s in standards]}"
                     )
+                else:
+                    # Nothing fits the topic here: no codes beat the grade's
+                    # first twenty, which pulled sheets off the topic.
+                    standards_source = "topic_match:none"
+                    log.info(f"[Curriculum Agent] No standard fits topic '{topic[:60]}'; none attached")
             except Exception as e:
                 log.warning(f"[Curriculum Agent] Topic match failed, using grade fallback: {e}")
-        if not standards and teacher_id and teacher_state:
+        if not standards and standards_source == "grade_fallback" and teacher_id and teacher_state:
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
@@ -384,7 +397,7 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                 {"subj": f"%{subject}%", **_gnd, "tid": teacher_id, "state": teacher_state},
             )
             standards = [dict(r) for r in cur.fetchall()]
-        if not standards:
+        if not standards and standards_source == "grade_fallback":
             _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
             cur.execute(
                 f"SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
@@ -869,11 +882,24 @@ def run_content_agent(
             "Do NOT emit `options` arrays — there's no multiple choice here."
         )
 
+    # Teacher-selected standards are binding. Matched ones (by the crew or the
+    # Create page) serve the topic, never the other way round; when none fits
+    # there are none, and the topic alone decides.
+    _src = str(curriculum_output.get("standards_source") or "selected")
+    _matched = _src != "selected"
+    _has_standards = bool(curriculum_output.get("standards"))
+    alignment_sentence = (
+        "All content must align with the provided standards and be grade-appropriate."
+        if not _matched else
+        "All content must be on the teacher's TOPIC and grade-appropriate; any standards "
+        "listed were matched to that topic and serve it, never the other way round."
+    )
+
     system = (
         f"You are an expert educational content creator for grade {grade} {subject}. "
         f"You create content for the '{template_id}' template format."
         f"{activity_directive} "
-        f"All content must align with the provided standards and be grade-appropriate. "
+        f"{alignment_sentence} "
         f"When a Pedagogy Brief is provided, every field in it is AUTHORITATIVE — "
         f"honor vocabulary caps, banned terms, layout directives, assessment modes, "
         f"and scaffolding requirements without exception. "
@@ -895,20 +921,30 @@ def run_content_agent(
         f"Every question MUST be about this topic. Do NOT drift to a different "
         f"subject matter even if reference exemplars below cover different "
         f"topics — exemplars inform STRUCTURE and SHAPE, not content.\n"
-        f"=== END TOPIC ===\n"
+        + (
+            "The TOPIC outranks the standards listed below: the title and every "
+            "question, passage and scaffold are about the TOPIC; ignore a standard "
+            "that does not fit it and never bring in a standard's other content.\n"
+            if _matched else ""
+        )
+        + "=== END TOPIC ===\n"
     ) if topic else ""
 
-    # Teacher-selected standards are binding. Auto-matched ones (no standards
-    # on the work order) serve the topic, never the other way round.
-    _src = str(curriculum_output.get("standards_source") or "selected")
-    if _src == "selected":
+    _note = str(work_order.get("standards_note") or "").strip()
+    if not _matched:
         standards_label = "ALIGNED STANDARDS:"
         alignment_rule = "- Every question MUST align to one of the provided standards"
+    elif not _has_standards:
+        standards_label = ("STANDARDS: none. No standard in the teacher's framework fits this "
+                           "TOPIC at this grade; write to the TOPIC and leave standard_code empty.")
+        alignment_rule = "- No standard applies: every question serves the TOPIC; leave standard_code empty"
     else:
         standards_label = ("STANDARDS (auto-matched to the topic; if one does not fit the "
                            "TOPIC, ignore it rather than leaving the topic):")
         alignment_rule = ("- Align each question to a provided standard where it fits the "
                           "TOPIC; never change the topic to satisfy a standard")
+    if _matched and _note:
+        standards_label += f"\n(Note shown to the teacher: {_note})"
 
     # Packets and study guides need more than questions; the renderer says what
     # (nights plan, worked examples per standard, glossary) in the same words
@@ -1106,6 +1142,20 @@ def run_qa_agent(
     standards_text = "\n".join(
         f"- {s['code']}: {s['description']}" for s in curriculum_output.get("standards", [])
     )
+    # Matched standards serve the Topic (decision: topic over codes); a sheet that
+    # skips a matched standard that does not fit the Topic is right, not a miss.
+    if str(curriculum_output.get("standards_source") or "selected") == "selected":
+        qa_standards_label = "ALIGNED STANDARDS:"
+        qa_alignment_check = "Does every question map to one of the provided standards?"
+    elif standards_text:
+        qa_standards_label = "STANDARDS (matched to the Topic; the Topic wins where one does not fit):"
+        qa_alignment_check = (
+            "Is every question on the Topic, aligned to a listed standard where one fits "
+            "it? Never ask for content from a standard that does not fit the Topic."
+        )
+    else:
+        qa_standards_label = "STANDARDS: none fits this Topic at this grade; the Topic alone decides."
+        qa_alignment_check = "Is every question on the Topic? (No standard applies; pass when they are.)"
 
     brief_section = ""
     brief_check_line = ""
@@ -1158,7 +1208,7 @@ WORK ORDER:
 - Question Count Required: {work_order.get('question_count')}
 - Difficulty Distribution Required: {json.dumps(work_order.get('difficulty_distribution') or {})}
 
-ALIGNED STANDARDS:
+{qa_standards_label}
 {standards_text}
 {brief_section}
 GENERATED CONTENT:
@@ -1173,7 +1223,7 @@ concern under `issues` instead of failing a check it does not belong to.
    Fail ONLY for something actually wrong: a false statement or premise, a wrong
    answer or computation, a rule stated too generally. Wording, scope, visuals and
    difficulty belong to the other checks.
-2. STANDARDS ALIGNMENT: Does every question map to one of the provided standards?
+2. STANDARDS ALIGNMENT: {qa_alignment_check}
 3. GRADE APPROPRIATENESS: Is vocabulary and complexity right for grade {work_order.get('grade_level')}?
 4. ANSWER KEY CORRECTNESS: Is every answer in the key correct and consistent with its question?
 5. QUESTION COUNT: Are there exactly {work_order.get('question_count')} questions?
