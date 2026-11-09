@@ -20,6 +20,8 @@ layout, templates, video length, lesson pacing.
 Falls back gracefully if a pack doesn't exist — the crew still runs, just
 without developmental constraints.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
 import os
@@ -34,7 +36,9 @@ import yaml
 log = logging.getLogger(__name__)
 
 # Match the model IDs used elsewhere in the assignment crew for consistency.
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_PEDAGOGY_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+)
 
 PACKS_DIR = Path(__file__).parent.parent / "config" / "pedagogy_packs"
 GRADE_BANDS_DIR = PACKS_DIR / "grade_bands"
@@ -213,6 +217,7 @@ CRITICAL RULES:
 3. If class intelligence is provided, you adjust pacing and vocabulary based on what's already taught to that specific class.
 4. You output a single JSON object — the Pedagogy Brief — with no prose, no markdown fences, no commentary.
 5. Your brief is the authoritative specification. The Content Agent, Format Agent, and QA Agent will all check their outputs against it.
+6. Sentence and instruction caps (instructions.max_words_per_instruction, instructions.max_sentences_per_instruction_block, language_stage.max_sentence_length_words) govern the worksheet's instructions line and question stems ONLY. Scaffold boxes (worked example, graphic organizer steps, vocabulary box, self-check prompt) and the answer key are exempt, and multi-step guidance belongs in those boxes. Copy the pack's caps_apply_to / caps_exempt into developmental_constraints so downstream agents apply the caps where they belong.
 
 SAFETY CONTRACT — banned terms and hard bans:
 The downstream Content Agent will NEVER see the raw Pedagogy Pack — only your brief. This means the brief is the ONLY safety net against the Content Agent using developmentally inappropriate vocabulary or content.
@@ -239,8 +244,10 @@ _BRIEF_SCHEMA = """{
     "cognitive_stage": "<short phrase>",
     "attention_span_min": <int>,
     "max_reading_level_lexile": <int>,
-    "max_sentence_length_words": <int>,
-    "working_memory_instruction_cap": <int>
+    "max_sentence_length_words": <int — the pack's language_stage.max_sentence_length_words ceiling, never the expressive average>,
+    "working_memory_instruction_cap": <int>,
+    "caps_apply_to": "<the pack's instructions.caps_apply_to as one short phrase>",
+    "caps_exempt": "<the pack's instructions.caps_exempt as one short phrase>"
   },
 
   "layout_directives": {
@@ -488,7 +495,7 @@ def generate_brief(
     log.info(f"[PedagogyDirector] Generating brief via {pack_id}")
 
     if client is None:
-        client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
     # Strip internal metadata before serializing the pack into the prompt
     prompt_pack = {k: v for k, v in pack.items() if not k.startswith("_")}
@@ -507,13 +514,21 @@ def generate_brief(
     )
 
     try:
-        resp = client.messages.create(
-            model=SONNET,
-            max_tokens=4096,
-            system=system,
-            messages=[{"role": "user", "content": user}],
-        )
-        text = resp.content[0].text
+        with usage_context(agent="pedagogy_brief"):
+            resp = client.messages.create(
+                model=SONNET,
+                # 8192 (was 4096): Sonnet 5.5 briefs overran 4096, so the JSON truncated and
+                # the brief was silently dropped (no pedagogy constraints, no compliance check).
+                max_tokens=8192,
+                # The system prompt embeds the whole merged pack (thousands of tokens)
+                # and is identical for every work order of the same grade and subject:
+                # cache it so repeat calls bill at 10% of input.
+                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                messages=[{"role": "user", "content": user}],
+            )
+        text = response_text(resp)
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            log.warning("[PedagogyDirector] Brief hit max_tokens; JSON is probably truncated")
     except Exception as e:
         log.error(f"[PedagogyDirector] Sonnet call failed: {e}")
         return None

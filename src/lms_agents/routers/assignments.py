@@ -1,4 +1,5 @@
 """Assignment routes — generate and retrieve."""
+import asyncio
 import logging
 import os
 import re
@@ -48,6 +49,75 @@ class WorkOrder(BaseModel):
     difficulty_distribution: dict = {"easy": 3, "medium": 4, "hard": 3}
     has_kb_coverage: bool = False
     accommodation_versions: list[str] = []
+    # The teacher's own words. The crew generates about THIS and matches
+    # standards to it when none are selected. Print & Go used to send
+    # `topic_hint`, which Pydantic silently dropped (chat-first Phase 0 fix).
+    topic: Optional[str] = None
+    original_prompt: Optional[str] = None
+    topic_hint: Optional[str] = None
+
+
+def normalize_topic(payload: dict) -> dict:
+    """Fold the legacy `topic_hint` into `topic` / `original_prompt` in place."""
+    topic = (payload.get("topic") or payload.get("topic_hint") or "").strip() or None
+    payload["topic"] = topic
+    payload["original_prompt"] = (payload.get("original_prompt") or "").strip() or topic
+    payload.pop("topic_hint", None)
+    return payload
+
+
+REVISION_ACTIONS = {
+    "regenerate": "Create a fresh version for the same standards and topic. Do not reuse the same question wording or examples.",
+    "make_easier": "Make the artifact easier while preserving the same standards. Use simpler language, more scaffolding, easier numbers or examples, and more worked support.",
+    "make_shorter": "Make the artifact shorter while preserving the key standard coverage. Keep only the highest-value questions and keep the answer key complete.",
+    "add_visuals": "Add structured visual objects where they help students reason. Prefer diagrams, fraction bars, number lines, arrays, tables, or labeled diagrams as appropriate.",
+    "add_word_bank": "Add a clear student-facing word bank or vocabulary support. Use the provided terms in the questions where helpful.",
+    "add_ell_support": "Add ELL beginner support: simpler directions, vocabulary glossary, sentence frames, visual support, and fewer idioms.",
+}
+
+
+def build_revision_work_order(source: dict, action: str, notes: str | None = None) -> dict:
+    """Build a replacement work order from an existing assignment row."""
+    if action not in REVISION_ACTIONS:
+        raise ValueError("Invalid revision action")
+
+    questions = source.get("questions") or []
+    question_count = len(questions) if isinstance(questions, list) and questions else 10
+    if action == "make_shorter":
+        question_count = max(3, round(question_count * 0.6))
+
+    difficulty = {"easy": 3, "medium": 4, "hard": 3}
+    if action in {"make_easier", "add_ell_support"}:
+        difficulty = {"easy": 6, "medium": 3, "hard": 1}
+
+    return {
+        "work_order_id": f"REV-{str(source['assignment_id'])[:8]}-{action}-{str(uuid4())[:8]}",
+        "class_id": str(source["class_id"]) if source.get("class_id") else None,
+        "teacher_id": str(source["teacher_id"]),
+        "plan_id": str(source["plan_id"]) if source.get("plan_id") else None,
+        "source_assignment_id": str(source["assignment_id"]),
+        "output_template_id": source.get("output_template_id") or "worksheet",
+        "output_format": source.get("output_format") or "html",
+        "design_theme": source.get("design_theme") or "retro_earth",
+        "standards_ids": source.get("standards_ids") or [],
+        "subject": source.get("class_subject") or source.get("subject") or "Mathematics",
+        "grade_level": source.get("class_grade") or source.get("grade_level") or "4",
+        "question_count": question_count,
+        "difficulty_distribution": difficulty,
+        "has_kb_coverage": True,
+        "topic": (
+            (source.get("work_order") or {}).get("topic")
+            if isinstance(source.get("work_order"), dict) else None
+        ) or source.get("title") or "",
+        "revision_action": action,
+        "revision_notes": notes or "",
+        "revision_instructions": REVISION_ACTIONS[action],
+        "source_assignment_content": {
+            "title": source.get("title"),
+            "questions": questions[:20] if isinstance(questions, list) else [],
+            "answer_key": source.get("answer_key") or {},
+        },
+    }
 
 
 @router.post("/generate")
@@ -77,6 +147,7 @@ async def generate_assignment(
     """
     payload = work_order.model_dump()
     payload["teacher_id"] = teacher_id
+    normalize_topic(payload)
 
     # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
     # client gets immediate feedback; for the ASYNC path the actual reserve
@@ -109,12 +180,26 @@ async def generate_assignment(
             )
         return result
 
-    assignment_id = create_pending_assignment(payload)
+    from src.lms_agents.tools.launch_limits import DailyCapReached
+    try:
+        assignment_id = await enqueue_generation(payload)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc), "cap": exc.cap, "used": exc.used}, status_code=429)
+    return {"assignment_id": assignment_id, "status": "generating"}
 
-    # Hand off to the DURABLE Inngest function (assignment/generation.requested).
-    # It runs each phase as its own step (<240s) and resumes across restarts, so
-    # a deploy/crash mid-generation no longer loses the work. If the event can't
-    # be enqueued, fail the row now so the client's poll terminates cleanly.
+
+async def enqueue_generation(payload: dict) -> str:
+    """Create the 'generating' row and hand it to the DURABLE Inngest function
+    (assignment/generation.requested). It runs each phase as its own step
+    (<240s) and resumes across restarts, so a deploy/crash mid-generation no
+    longer loses the work. If the event can't be enqueued, the row is failed
+    now so the client's poll terminates cleanly. Shared by POST /generate and
+    the Create page's "make" turn. Raises launch_limits.DailyCapReached when
+    the free-launch cap on fresh drafts is used up (chat-first plan, decision 4)."""
+    if payload.get("teacher_id"):
+        from src.lms_agents.tools.launch_limits import check_fresh_cap
+        check_fresh_cap(str(payload["teacher_id"]))
+    assignment_id = create_pending_assignment(payload)
     try:
         import inngest
         from src.lms_agents.inngest.client import inngest_client
@@ -127,8 +212,7 @@ async def generate_assignment(
     except Exception as e:
         log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
         mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")
-
-    return {"assignment_id": assignment_id, "status": "generating"}
+    return assignment_id
 
 
 def _google_export_url(url: str) -> Optional[str]:
@@ -365,7 +449,9 @@ async def get_assignment(
         """SELECT assignment_id, class_id, teacher_id, work_order_id, title,
                   output_template_id, output_format, design_theme,
                   standards_ids, questions, answer_key, qa_report,
-                  status, file_paths, visibility, use_count, created_at
+                  status, file_paths, visibility, use_count, approval_status,
+                  approved_at, created_at, plan_id, source_assignment_id,
+                  content_json, work_order, pack_id, renderer, version, stage
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),
@@ -380,7 +466,7 @@ async def get_assignment(
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
     # the owner's internal identifiers.
     if str(teacher_id) != str(row["teacher_id"]):
-        for _k in ("teacher_id", "class_id", "work_order_id"):
+        for _k in ("teacher_id", "class_id", "work_order_id", "work_order"):
             d.pop(_k, None)
     # Surface the fields the (polling) client expects at the top level, mirroring
     # the old synchronous response shape: rendered HTML lives in file_paths, and
@@ -400,6 +486,161 @@ async def get_assignment(
     return d
 
 
+class RevisionRequest(BaseModel):
+    action: str
+    notes: Optional[str] = None
+    replace_in_plan: bool = True
+
+
+@router.post("/{assignment_id}/revise")
+async def revise_assignment(
+    assignment_id: UUID,
+    req: RevisionRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Create a revised replacement artifact using the durable generation flow."""
+    action = req.action.strip().lower()
+    if action not in REVISION_ACTIONS:
+        return JSONResponse({"error": "Invalid revision action"}, status_code=400)
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id,
+                  a.work_order_id, a.title, a.output_template_id, a.output_format,
+                  a.design_theme, a.standards_ids, a.questions, a.answer_key,
+                  a.status, a.file_paths, a.source_assignment_id, a.work_order,
+                  c.subject AS class_subject, c.grade_level AS class_grade
+           FROM assignments a
+           LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s::uuid""",
+        (str(assignment_id),),
+    )
+    source = cur.fetchone()
+    cur.close()
+    if not source:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, source["teacher_id"])
+    if source["status"] != "complete":
+        return JSONResponse({"error": "Only completed assignments can be revised."}, status_code=400)
+
+    work_order = build_revision_work_order(dict(source), action, req.notes)
+    new_assignment_id = create_pending_assignment(work_order)
+    plan_replaced = False
+
+    if req.replace_in_plan and source.get("plan_id"):
+        from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
+        plan_replaced = replace_plan_progress_assignment(
+            str(source["plan_id"]),
+            str(source["assignment_id"]),
+            new_assignment_id,
+            action,
+        )
+
+    try:
+        import inngest
+        from src.lms_agents.inngest.client import inngest_client
+        await inngest_client.send(
+            inngest.Event(
+                name="assignment/generation.requested",
+                data={"assignment_id": new_assignment_id, "work_order": work_order, "skip_format": False},
+                id=f"revision-{assignment_id}-{action}-{new_assignment_id}",
+            )
+        )
+    except Exception as e:
+        mark_assignment_failed(new_assignment_id, f"could not enqueue revision: {e}")
+        log.error(f"[Assignments] Failed to enqueue revision for {new_assignment_id}: {e}")
+        return JSONResponse({"error": "Could not enqueue revision"}, status_code=500)
+
+    return {
+        "assignment_id": new_assignment_id,
+        "source_assignment_id": str(assignment_id),
+        "plan_id": str(source["plan_id"]) if source.get("plan_id") else None,
+        "status": "generating",
+        "action": action,
+        "plan_replaced": plan_replaced,
+    }
+
+
+class RefineRequest(BaseModel):
+    message: str = ""
+    class_id: Optional[str] = None            # accepted for parity with the chat orchestrator; unused today
+    target_template: Optional[str] = None     # worksheet | exit_ticket | quiz_test | task_cards | homework_packet | study_guide
+    accommodation_profile: Optional[str] = None  # ell_beginner | iep_reading_reduced | 504_extended_time | gifted_enriched
+    question_count: Optional[int] = None
+    replace_in_plan: bool = True
+
+
+@router.post("/{assignment_id}/refine")
+@limiter.limit("20/minute")
+async def refine_assignment_endpoint(
+    request: Request,
+    assignment_id: UUID,
+    req: RefineRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Chat-first Phase 1: patch the stored content JSON per the teacher's message
+    and re-render it as a NEW assignment row (same work order, ``version`` + 1,
+    ``source_assignment_id`` = this one). Never regenerates. Synchronous: a
+    Haiku edit plus the key check takes seconds, a Sonnet escalation under a
+    minute. Returns ``applied: false`` with a ``note`` when the deterministic
+    checks or the answer-key check could not be satisfied (nothing is stored).
+    """
+    from src.lms_agents.tools.assignment_refiner import (
+        RefineFailed, RefineUnavailable, SWITCHABLE_TEMPLATES, refine_assignment,
+    )
+    if req.target_template and req.target_template not in SWITCHABLE_TEMPLATES:
+        return JSONResponse(
+            {"error": f"target_template must be one of {sorted(SWITCHABLE_TEMPLATES)}"}, status_code=400,
+        )
+    if not (req.message or "").strip() and not req.target_template and not req.accommodation_profile and not req.question_count:
+        return JSONResponse({"error": "Say what to change."}, status_code=400)
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
+                  a.title, a.output_template_id, a.output_format, a.design_theme,
+                  a.standards_ids, a.answer_key, a.qa_report, a.status,
+                  a.content_json, a.work_order, a.pack_id, a.version,
+                  c.subject AS class_subject, c.grade_level AS class_grade
+           FROM assignments a
+           LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s::uuid""",
+        (str(assignment_id),),
+    )
+    source = cur.fetchone()
+    cur.close()
+    if not source:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, source["teacher_id"])
+
+    try:
+        result = await asyncio.to_thread(
+            refine_assignment, dict(source), str(teacher_id), req.message,
+            target_template=req.target_template, profile_id=req.accommodation_profile,
+            question_count=req.question_count,
+        )
+    except RefineUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RefineFailed as exc:
+        log.error(f"[Assignments] refine failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+    result["plan_replaced"] = False
+    if result.get("applied") and req.replace_in_plan and source.get("plan_id"):
+        try:
+            from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
+            result["plan_replaced"] = replace_plan_progress_assignment(
+                str(source["plan_id"]), str(assignment_id), result["assignment_id"], "refine",
+            )
+        except Exception as exc:  # noqa: BLE001 - the refine itself succeeded
+            log.warning(f"[Assignments] plan replacement after refine failed: {exc}")
+    return result
+
+
 @router.get("/{assignment_id}/preview")
 async def preview_assignment(
     assignment_id: UUID,
@@ -407,19 +648,240 @@ async def preview_assignment(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Preview the rendered HTML for an assignment (owner or public)."""
+    """The stored HTML of an assignment as a page: `version=student` (owner or
+    public) or `version=teacher` / `answer_key` (owner only)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, visibility FROM assignments WHERE assignment_id = %s",
+        "SELECT teacher_id, visibility, status, file_paths FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
     cur.close()
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    return {"assignment_id": str(assignment_id), "version": version, "status": "preview available"}
+    from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
+    variant = normalize_variant(version)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    html = html_for(dict(row), variant)
+    if not html.strip():
+        return JSONResponse(
+            {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
+            status_code=404,
+        )
+    return HTMLResponse(html)
+
+
+class ReportRequest(BaseModel):
+    message: str
+    question_number: Optional[int] = None
+
+
+@router.post("/{assignment_id}/report")
+async def report_problem(
+    assignment_id: UUID,
+    req: ReportRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Report a problem with a sheet (chat-first Phase 4): files a support ticket
+    (category `content`) carrying the sheet's identifiers and records an event.
+    Owner only."""
+    from uuid import uuid4
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, title, output_template_id, version FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        cur.close()
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    text = (req.message or "").strip()
+    if not text:
+        cur.close()
+        return JSONResponse({"error": "Say what is wrong with the sheet."}, status_code=400)
+    ticket_id = str(uuid4())
+    where = f" (question {req.question_number})" if req.question_number else ""
+    subject = f"Problem with \"{(row.get('title') or 'a sheet')[:80]}\"{where}"
+    body = (
+        f"{text}\n\n-- assignment {assignment_id} · {row.get('output_template_id')} v{row.get('version') or 1}"
+        + (f" · question {req.question_number}" if req.question_number else "")
+    )
+    cur.execute(
+        "INSERT INTO support_tickets (ticket_id, teacher_id, subject, message, category, priority) "
+        "VALUES (%s, %s::uuid, %s, %s, 'content', 'medium')",
+        (ticket_id, str(teacher_id), subject, body),
+    )
+    conn.commit()
+    cur.close()
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("report", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 ticket_id=ticket_id, question_number=req.question_number)
+    return {"ticket_id": ticket_id, "status": "open",
+            "message": "Thanks. We will look at it and fix the sheet, or the pattern behind it."}
+
+
+@router.post("/{assignment_id}/check-key")
+async def check_key(
+    assignment_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Haiku checks every answer of the stored content (chat-first Phase 4: the
+    check before a print) and the verdict is kept in qa_report.key_check.
+    Owner only; 409 when the sheet has no stored questions."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.teacher_id, a.content_json, a.work_order, a.qa_report, a.status,
+                  a.file_paths, c.grade_level AS class_grade, c.subject AS class_subject
+           FROM assignments a LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s""",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.trust import check_assignment_key, trust_summary
+    try:
+        verdict = await asyncio.to_thread(check_assignment_key, dict(row))
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except Exception as exc:  # noqa: BLE001
+        log.error(f"[Assignments] key check failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"Key check failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("key_check", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 checked=verdict.get("checked"), problems=len(verdict.get("problems") or []))
+    qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
+    qa["key_check"] = verdict
+    fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+    return {
+        "assignment_id": str(assignment_id),
+        "key_check": verdict,
+        "trust": trust_summary(qa, has_content=True, source=fp.get("source")),
+    }
+
+
+@router.get("/{assignment_id}/pptx")
+async def assignment_pptx(
+    assignment_id: UUID,
+    variant: str = "student",
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """PowerPoint of a stored slide deck (chat-first Phase 3b). The slides are
+    rasterized once with Playwright and packed by deck_assembler, cached per
+    (assignment, version, variant) in the generated bucket and served through a
+    short-lived URL. The teacher variant carries the answers and speaker notes
+    and is owner-only; the student variant follows the assignment's visibility."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
+        "content_json, work_order FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.assignment_pdf import normalize_variant
+    from src.lms_agents.tools.assignment_pptx import PptxUnavailable, ensure_pptx
+    variant = normalize_variant(variant)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
+        download_name = f"{safe_title} - {'Teacher' if variant == 'teacher' else 'Student'}.pptx"
+    try:
+        info = await asyncio.to_thread(
+            ensure_pptx, str(assignment_id), dict(row), variant, download_name=download_name
+        )
+    except PptxUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
+        log.error(f"[Assignments] PPTX build failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"PowerPoint export failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("pptx", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 variant=variant, download=bool(download), cached=info.get("cached"))
+    return {
+        "assignment_id": str(assignment_id),
+        "variant": info["variant"],
+        "version": info["version"],
+        "pptx_url": info["url"],
+        "cached": info["cached"],
+        "slide_count": info.get("slide_count"),
+    }
+
+
+@router.get("/{assignment_id}/pdf")
+async def assignment_pdf(
+    assignment_id: UUID,
+    variant: str = "student",
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A real PDF of the stored copy (chat-first Phase 0). Rendered server-side
+    with Playwright on first request, cached per (assignment, version, variant)
+    in the generated bucket and served through a short-lived URL. The teacher
+    variant (with the answer key) is owner-only; the student variant follows
+    the assignment's visibility."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, visibility, status, title, version, file_paths "
+        "FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable, ensure_pdf, normalize_variant
+    variant = normalize_variant(variant)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
+        download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
+    try:
+        info = await asyncio.to_thread(
+            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+        )
+    except PdfUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
+        log.error(f"[Assignments] PDF render failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 variant=variant, download=bool(download), cached=info.get("cached"))
+    return {
+        "assignment_id": str(assignment_id),
+        "variant": info["variant"],
+        "version": info["version"],
+        "pdf_url": info["url"],
+        "cached": info["cached"],
+    }
 
 
 class ShareRequest(BaseModel):

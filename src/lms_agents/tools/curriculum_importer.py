@@ -11,6 +11,7 @@ Uses Claude Haiku to parse document structure and extract:
 - Standards/topics per unit or week
 - Assessment weeks
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import csv
 import io
 import json
@@ -54,7 +55,7 @@ def parse_pacing_with_claude(full_text: str, subject: str | None = None) -> list
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
     except Exception as e:
         log.warning(f"Failed to init Anthropic client: {e}")
         return []
@@ -85,11 +86,11 @@ Respond ONLY with the JSON array, no other text."""
 
     try:
         response = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = response.content[0].text.strip()
+        text = response_text(response).strip()
         # Extract JSON array from response
         match = re.search(r"\[.*\]", text, re.DOTALL)
         if match:

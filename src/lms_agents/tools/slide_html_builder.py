@@ -30,7 +30,7 @@ def _fit_svg(svg_html: str) -> str:
     def fix(m: re.Match) -> str:
         tag = m.group(0)
         tag = re.sub(r'\s(width|height)="[^"]*"', "", tag)
-        add = ' width="100%" height="100%"'
+        add = ' width="100%" height="100%" style="overflow:visible"'
         if "preserveAspectRatio" not in tag:
             add += ' preserveAspectRatio="xMidYMid meet"'
         return "<svg" + add + tag[4:]
@@ -76,6 +76,87 @@ def _choice_options(visual: dict) -> list[str]:
     return []
 
 
+def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
+    """CSS for a 1920x1080 slide. `standalone` sizes html/body to the slide (one
+    document per slide, for PNG rasterizing); the deck renderer stacks many
+    .slide blocks in one document and passes False."""
+    q_full = {"k2": 76, "g35": 60, "g68": 50, "g912": 42}[band]
+    q_split = {"k2": 60, "g35": 50, "g68": 44, "g912": 38}[band]
+    chip = 28 if band == "k2" else 24
+    pad = 96 if band == "k2" else 80
+    bg = "var(--t-primary-bg)" if band == "k2" else "#FFFFFF"
+    frame = (f"html,body{{margin:0;padding:0;width:{SLIDE_W}px;height:{SLIDE_H}px;overflow:hidden;}}"
+             if standalone else "")
+    teach_title = {"k2": 84, "g35": 72, "g68": 64, "g912": 58}[band]
+    bullet = {"k2": 52, "g35": 44, "g68": 38, "g912": 34}[band]
+    return "@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;700;800&display=swap');" + _theme_vars(theme) + get_visual_css() + f"""
+    /* fonts: imported at the top of this stylesheet (a late import rule is ignored) */
+    {frame}
+    body{{font-family:'Nunito','DM Sans','Segoe UI',system-ui,sans-serif;color:var(--t-text);}}
+    *{{box-sizing:border-box;}}
+    .slide{{position:relative;width:{SLIDE_W}px;height:{SLIDE_H}px;background:{bg};
+      display:flex;flex-direction:column;overflow:hidden;font-family:'Nunito','DM Sans','Segoe UI',system-ui,sans-serif;color:var(--t-text);}}
+    .accent{{height:14px;background:linear-gradient(90deg,var(--t-primary),var(--t-primary-light));}}
+    .wrap{{flex:1;display:flex;flex-direction:column;padding:{pad - 26}px {pad}px {pad - 30}px;min-height:0;}}
+    .chip{{font-size:{chip}px;font-weight:800;color:var(--t-primary-dark);letter-spacing:.4px;
+      text-transform:uppercase;}}
+    .chip .q{{color:var(--t-primary);}}
+    .body{{flex:1;display:flex;min-height:0;align-items:stretch;gap:72px;margin-top:24px;}}
+    .body.center{{flex-direction:column;justify-content:center;align-items:center;text-align:center;}}
+    .qcol{{flex:1 1 46%;display:flex;flex-direction:column;justify-content:center;min-width:0;}}
+    .vcol{{flex:1 1 54%;min-height:0;display:flex;align-items:center;justify-content:center;}}
+    .vcol .question-visual{{width:100%;height:100%;display:flex;align-items:center;justify-content:center;margin:0;padding:0;}}
+    .vcol .question-visual svg{{width:100%;height:100%;}}
+    .prompt{{font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
+    .prompt.full{{font-size:{q_full}px;}}
+    .prompt.split{{font-size:{q_split}px;}}
+    .cards{{display:flex;gap:34px;justify-content:center;flex-wrap:wrap;margin-top:46px;}}
+    .card{{display:flex;flex-direction:column;align-items:center;gap:14px;
+      min-width:230px;padding:36px 30px;border-radius:22px;border:3px solid var(--t-primary-lighter);
+      background:var(--t-bg);box-shadow:0 6px 0 var(--t-primary-lightest);}}
+    .card .lab{{width:54px;height:54px;border-radius:50%;background:var(--t-primary);color:#fff;
+      font-weight:800;font-size:30px;display:flex;align-items:center;justify-content:center;}}
+    .card .wd{{font-size:{52 if band == 'k2' else 40}px;font-weight:700;color:var(--t-primary-darkest);}}
+    .writelines{{width:60%;max-width:1000px;margin:54px auto 0;}}
+    .writeline{{height:0;border-bottom:4px solid var(--t-text);
+      border-top:2px dashed var(--t-primary-lighter);margin:46px 0;}}
+    .answer{{font-size:{int(q_full * 0.5)}px;color:var(--t-text);margin-top:24px;}}
+    .footer{{display:flex;align-items:flex-end;}}
+    .title-main{{font-family:'DM Serif Display',Georgia,serif;font-size:{104 if band == 'k2' else 84}px;font-weight:400;color:var(--t-primary-darkest);line-height:1.08;}}
+    .title-sub{{font-size:38px;color:var(--t-primary-dark);margin-top:24px;font-weight:700;}}
+    .title-brand{{position:absolute;left:{pad}px;bottom:44px;font-size:24px;font-weight:800;letter-spacing:.14em;
+      text-transform:uppercase;color:var(--t-primary);}}
+    .mascot{{position:absolute;right:60px;bottom:40px;font-size:104px;}}
+    /* Deck slides (Phase 3b) */
+    .teach-title{{font-family:'DM Serif Display',Georgia,serif;font-size:{teach_title}px;line-height:1.08;color:var(--t-primary-darkest);margin:18px 0 28px;}}
+    .bullets{{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:26px;}}
+    .bullets li{{font-size:{bullet}px;line-height:1.25;font-weight:700;color:var(--t-text);padding-left:58px;position:relative;}}
+    .bullets li::before{{content:"";position:absolute;left:0;top:.34em;width:26px;height:26px;border-radius:50%;background:var(--t-primary);}}
+    .objective{{font-size:{q_full}px;font-weight:800;line-height:1.2;color:var(--t-primary-darkest);max-width:1500px;}}
+    .objective .lead{{display:block;font-size:{chip + 6}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:22px;}}
+    .vocab{{display:flex;flex-wrap:wrap;gap:18px;justify-content:center;margin-top:54px;}}
+    .vocab span{{font-size:{bullet - 6}px;font-weight:800;color:var(--t-primary-darkest);background:var(--t-primary-lightest);
+      border:3px solid var(--t-primary-lighter);border-radius:40px;padding:10px 30px;}}
+    .steps{{margin:0;padding:0 0 0 70px;display:flex;flex-direction:column;gap:18px;font-size:{bullet - 4}px;font-weight:700;line-height:1.3;}}
+    .steps li::marker{{color:var(--t-primary);font-weight:800;}}
+    .problem{{font-size:{q_split}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;margin-bottom:26px;}}
+    .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
+    .answerbox{{margin-top:34px;min-height:150px;border:4px dashed var(--t-primary-lighter);border-radius:24px;background:var(--t-bg-tint);
+      padding:22px 30px;font-size:{chip + 6}px;font-weight:800;color:var(--t-primary-dark);text-transform:uppercase;letter-spacing:.1em;}}
+    .answerbox.teacher{{border-style:solid;border-color:var(--t-primary);text-transform:none;letter-spacing:0;font-size:{bullet}px;color:var(--t-primary-darkest);}}
+    .answerbox.teacher .lab{{display:block;font-size:{chip}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:8px;}}
+    .key-grid{{display:grid;grid-template-columns:1fr 1fr;gap:18px 60px;margin-top:30px;}}
+    .key-row{{display:flex;gap:22px;align-items:baseline;font-size:{bullet - 4}px;font-weight:700;border-bottom:3px dashed var(--t-primary-lightest);padding-bottom:10px;}}
+    .key-row .n{{flex:none;width:72px;height:72px;border-radius:50%;background:var(--t-primary);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:{bullet - 10}px;}}
+    .key-row .a{{color:var(--t-primary-darkest);}}
+    .passage-title{{font-family:'DM Serif Display',Georgia,serif;font-size:{teach_title - 12}px;color:var(--t-primary-darkest);margin:14px 0 20px;}}
+    .passage-text{{font-size:{ {'k2': 46, 'g35': 38, 'g68': 32, 'g912': 28}[band] }px;line-height:1.5;font-weight:600;max-width:1640px;color:var(--t-text);}}
+    .passage-text p{{margin:0 0 .6em;}}
+    .passage-text .pn{{display:inline-block;min-width:1.4em;font-weight:800;color:var(--t-primary);}}
+    .closing{{font-size:{q_full}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;max-width:1500px;}}
+    """
+
+
 def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
                       theme: str = "modern_clean") -> list[str]:
     questions = content.get("questions") or []
@@ -94,43 +175,7 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
     pad = 96 if band == "k2" else 80
     bg = "var(--t-primary-bg)" if band == "k2" else "#FFFFFF"
 
-    css = _theme_vars(theme) + get_visual_css() + f"""
-    html,body{{margin:0;padding:0;width:{SLIDE_W}px;height:{SLIDE_H}px;overflow:hidden;
-      font-family:'DM Sans','Segoe UI',system-ui,sans-serif;color:var(--t-text);}}
-    *{{box-sizing:border-box;}}
-    .slide{{position:relative;width:{SLIDE_W}px;height:{SLIDE_H}px;background:{bg};
-      display:flex;flex-direction:column;}}
-    .accent{{height:14px;background:linear-gradient(90deg,var(--t-primary),var(--t-primary-light));}}
-    .wrap{{flex:1;display:flex;flex-direction:column;padding:{pad - 26}px {pad}px {pad - 30}px;min-height:0;}}
-    .chip{{font-size:{chip}px;font-weight:800;color:var(--t-primary-dark);letter-spacing:.4px;
-      text-transform:uppercase;}}
-    .chip .q{{color:var(--t-primary);}}
-    /* body fills the frame; split = prompt left + big visual right */
-    .body{{flex:1;display:flex;min-height:0;align-items:stretch;gap:72px;margin-top:24px;}}
-    .body.center{{flex-direction:column;justify-content:center;align-items:center;text-align:center;}}
-    .qcol{{flex:1 1 46%;display:flex;flex-direction:column;justify-content:center;}}
-    .vcol{{flex:1 1 54%;min-height:0;display:flex;align-items:center;justify-content:center;}}
-    .vcol .question-visual{{width:100%;height:100%;display:flex;align-items:center;justify-content:center;}}
-    .vcol .question-visual svg{{width:100%;height:100%;}}
-    .prompt{{font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
-    .prompt.full{{font-size:{q_full}px;}}
-    .prompt.split{{font-size:{q_split}px;}}
-    .cards{{display:flex;gap:34px;justify-content:center;flex-wrap:wrap;margin-top:46px;}}
-    .card{{display:flex;flex-direction:column;align-items:center;gap:14px;
-      min-width:230px;padding:36px 30px;border-radius:22px;border:3px solid var(--t-primary-lighter);
-      background:var(--t-bg);box-shadow:0 6px 0 var(--t-primary-lightest);}}
-    .card .lab{{width:54px;height:54px;border-radius:50%;background:var(--t-primary);color:#fff;
-      font-weight:800;font-size:30px;display:flex;align-items:center;justify-content:center;}}
-    .card .wd{{font-size:{52 if band == 'k2' else 40}px;font-weight:700;color:var(--t-primary-darkest);}}
-    .writelines{{width:60%;max-width:1000px;margin:54px auto 0;}}
-    .writeline{{height:0;border-bottom:4px solid var(--t-text);
-      border-top:2px dashed var(--t-primary-lighter);margin:46px 0;}}
-    .answer{{font-size:{int(q_full * 0.5)}px;color:var(--t-text);margin-top:24px;}}
-    .footer{{display:flex;align-items:flex-end;}}
-    .title-main{{font-size:{104 if band == 'k2' else 76}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.08;}}
-    .title-sub{{font-size:38px;color:var(--t-primary-dark);margin-top:24px;font-weight:600;}}
-    .mascot{{position:absolute;right:60px;bottom:40px;font-size:104px;}}
-    """
+    css = _slide_css(theme, band)
 
     def page(inner: str, with_mascot: bool = True) -> str:
         m = '<div class="mascot">🦊</div>' if (mascot and with_mascot) else ""
@@ -190,3 +235,208 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
         slides.append(page(inner))
 
     return slides
+
+
+# ---------------------------------------------------------------------------
+# Chat-first Phase 3b: a lecture + practice deck from the stored content JSON
+# ---------------------------------------------------------------------------
+ANSWERS_PER_KEY_SLIDE = 10
+_CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA\.)?", re.IGNORECASE)
+
+
+def band_for(grade) -> str:
+    return _band(str(grade or ""))
+
+
+def slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
+    return _slide_css(theme, band, standalone=standalone)
+
+
+def _short(code) -> str:
+    return _CODE_PREFIX_RE.sub("", str(code or "").strip())
+
+
+def _esc(s) -> str:
+    return _html.escape(str(s if s is not None else ""))
+
+
+def _visual_col(visual) -> str:
+    if not isinstance(visual, dict) or not visual.get("type"):
+        return ""
+    svg = render_visual(visual)
+    return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
+
+
+def _chip(label: str, meta: str) -> str:
+    return f'<div class="chip"><span class="q">{_esc(label)}</span>' + (f' &nbsp; {_esc(meta)}' if meta else "") + "</div>"
+
+
+def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
+    """The slides of a deck, in order, each {kind, title, body, notes}. `body` is
+    the inner HTML of a 1920x1080 .slide (after the accent bar).
+
+    Student deck: title, objective, 3-5 teach slides, the worked example, one
+    practice slide per question (answer box), an optional closing prompt.
+    Teacher deck: the same with answers shown on the practice slides, speaker
+    notes on every slide, and answer-key slides at the end."""
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
+    grade = str(work_order.get("grade_level") or meta.get("grade") or "")
+    subject = str(work_order.get("subject") or meta.get("subject") or "")
+    codes: list[str] = []
+    for q in questions:
+        c = _short(q.get("standard_code"))
+        if c and c not in codes:
+            codes.append(c)
+    if not codes:
+        codes = [_short(c) for c in (work_order.get("standards_ids") or meta.get("codes") or []) if c]
+    band = band_for(grade)
+    mascot = band == "k2"
+    title = deck.get("title") or content.get("title") or "Today's Lesson"
+    sub_bits = [b for b in (f"Grade {grade}" if grade else "", subject, " · ".join(codes[:3])) if b]
+    sub = " · ".join(sub_bits)
+    chip_meta = " · ".join(b for b in (f"Grade {grade}" if grade else "", subject) if b)
+    slides: list[dict] = []
+
+    def add(kind, body, *, title="", notes="", n=None):
+        slide = {"kind": kind, "title": title, "body": body, "notes": notes or ""}
+        if n is not None:
+            slide["n"] = n
+        slides.append(slide)
+
+    # Title
+    add("title",
+        '<div class="wrap" style="justify-content:center;">'
+        f'<div class="title-main">{_esc(title)}</div>'
+        f'<div class="title-sub">{_esc(sub)}</div></div>'
+        '<div class="title-brand">Lulia Lesson Lab</div>'
+        + ('<div class="mascot">🦊</div>' if mascot else ""),
+        title=title, notes=deck.get("title_notes") or "")
+
+    # Objective (+ words to know)
+    objective = str(deck.get("objective") or "").strip()
+    if objective:
+        sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+        terms = [e.get("term") if isinstance(e, dict) else e for e in (sc.get("vocabulary_box") or [])]
+        terms = [str(t) for t in terms if t][:4]
+        vocab = ('<div class="vocab">' + "".join(f"<span>{_esc(t)}</span>" for t in terms) + "</div>") if terms else ""
+        add("objective",
+            f'<div class="wrap">{_chip("Today", chip_meta)}'
+            f'<div class="body center"><div class="objective"><span class="lead">Our goal</span>{_esc(objective)}</div>{vocab}</div></div>',
+            title="Our goal", notes=deck.get("objective_notes") or "")
+
+    # Reading (chat-first Phase 4): the sheet's passage, a slide per ~110 words,
+    # at most four slides; a longer text stays on the printed sheet.
+    passage = content.get("passage") if isinstance(content.get("passage"), dict) else None
+    if passage and str(passage.get("text") or "").strip():
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(passage["text"]).strip()) if p.strip()]
+        chunks, cur, words = [], [], 0
+        for i, p in enumerate(paragraphs, 1):
+            n = len(p.split())
+            if cur and words + n > 110:
+                chunks.append(cur)
+                cur, words = [], 0
+            cur.append((i, p))
+            words += n
+        if cur:
+            chunks.append(cur)
+        total = min(len(chunks), 4)
+        for k, chunk in enumerate(chunks[:4], 1):
+            text_html = "".join(f'<p><span class="pn">{i}</span>{_esc(p)}</p>' for i, p in chunk)
+            more = ' <span style="font-size:.6em;color:var(--t-primary-dark);">(the rest is on your sheet)</span>' if k == 4 and len(chunks) > 4 else ""
+            ptitle = (f'<div class="passage-title">{_esc(passage.get("title") or "")}</div>' if k == 1 and passage.get("title") else "")
+            add("passage",
+                f'<div class="wrap">{_chip(f"Read {k} of {total}" if total > 1 else "Read", chip_meta)}'
+                f'<div class="body" style="flex-direction:column;justify-content:center;">{ptitle}<div class="passage-text">{text_html}{more}</div></div></div>',
+                title=passage.get("title") or "Read", notes=("Read aloud or have students read silently. " + str(passage.get("source") or "")).strip(), n=k)
+
+    # Teach
+    teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
+    for i, t in enumerate(teach, 1):
+        bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
+        vcol = _visual_col(t.get("visual"))
+        text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
+        body = (f'<div class="wrap">{_chip(f"Teach {i} of {len(teach)}", chip_meta)}'
+                + (f'<div class="body"><div class="qcol">{text_col}</div>{vcol}</div>' if vcol
+                   else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
+                + "</div>")
+        add("teach", body, title=t.get("title") or f"Teach {i}", notes=t.get("notes") or "", n=i)
+
+    # Worked example
+    we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
+    if we.get("problem"):
+        steps = "".join(f"<li>{_esc(s)}</li>" for s in (we.get("steps") or []) if s)
+        vcol = _visual_col(we.get("visual"))
+        text_col = (f'<div class="problem">{_esc(we.get("problem"))}</div>'
+                    + (f'<ol class="steps">{steps}</ol>' if steps else "")
+                    + (f'<div class="result">{_esc(we.get("answer"))}</div>' if we.get("answer") else ""))
+        we_title = str(we.get("title") or "").strip()
+        body = (f'<div class="wrap">{_chip("Try it together", _esc(we_title) if we_title.lower() != "try it together" else chip_meta)}'
+                + (f'<div class="body"><div class="qcol">{text_col}</div>{vcol}</div>' if vcol
+                   else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
+                + "</div>")
+        add("worked", body, title=we.get("title") or "Try it together", notes=we.get("notes") or "")
+
+    # Practice: one slide per question
+    practice_notes = deck.get("practice_notes") if isinstance(deck.get("practice_notes"), dict) else {}
+    for q in questions:
+        n = q.get("question_number")
+        prompt = _esc(q.get("question_text") or "")
+        vcol = _visual_col(q.get("visual"))
+        if teacher:
+            box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
+        else:
+            box = '<div class="answerbox">Your answer</div>'
+        if vcol:
+            body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
+                    f'<div class="body"><div class="qcol"><div class="prompt split">{prompt}</div>{box}</div>{vcol}</div></div>')
+        else:
+            body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
+                    f'<div class="body" style="flex-direction:column;justify-content:center;"><div class="prompt full" style="text-align:left;">{prompt}</div>{box}</div></div>')
+        note = practice_notes.get(str(n)) or ""
+        if teacher:
+            note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
+        add("practice", body, title=f"Practice {n}", notes=note.strip(), n=n)
+
+    # Closing
+    closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
+    prompt = closing.get("prompt") or ""
+    if not prompt:
+        sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+        sp = sc.get("self_check_prompt")
+        prompt = " ".join(sp) if isinstance(sp, list) else (sp or "")
+    if prompt:
+        add("closing",
+            f'<div class="wrap">{_chip("Before you go", chip_meta)}'
+            f'<div class="body center"><div class="closing">{_esc(prompt)}</div></div></div>',
+            title=closing.get("title") or "Before you go", notes=closing.get("notes") or "")
+
+    # Teacher-only answer key
+    if teacher and questions:
+        for start in range(0, len(questions), ANSWERS_PER_KEY_SLIDE):
+            chunk = questions[start:start + ANSWERS_PER_KEY_SLIDE]
+            rows = "".join(
+                f'<div class="key-row"><span class="n">{_esc(q.get("question_number"))}</span><span class="a">{_esc(q.get("answer") or "")}</span></div>'
+                for q in chunk
+            )
+            label = "Answer key" + (f" ({start + 1}-{start + len(chunk)})" if len(questions) > ANSWERS_PER_KEY_SLIDE else "")
+            add("answer_key",
+                f'<div class="wrap">{_chip(label, "teacher only")}<div class="key-grid">{rows}</div></div>',
+                title=label, notes="Teacher only: do not show to students.")
+    return slides
+
+
+def slide_document(slide: dict, theme: str, band: str) -> str:
+    """One standalone 1920x1080 HTML document (for PNG rasterizing)."""
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_slide_css(theme, band)}</style></head>'
+            f'<body><div class="slide"><div class="accent"></div>{slide["body"]}</div></body></html>')
+
+
+def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
+    """[{kind, title, notes, html}] with a standalone document per slide."""
+    band = band_for(work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade"))
+    out = []
+    for s in deck_slides(content, work_order, theme, teacher=teacher):
+        out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band)})
+    return out

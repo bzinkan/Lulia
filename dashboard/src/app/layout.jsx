@@ -4,8 +4,8 @@ import { AuthProvider } from '@/components/AuthContext';
 import ChromeGate from '@/components/ChromeGate';
 
 export const metadata = {
-  title: 'Lulia Class Plan — AI-Powered LMS',
-  description: 'AI teaching partner that generates standards-aligned content',
+  title: 'Lulia Lesson Lab — Personal curriculum engine for teachers',
+  description: 'A personal curriculum engine for teachers creating standards-aligned weekly teaching materials',
 };
 
 export default function RootLayout({ children }) {

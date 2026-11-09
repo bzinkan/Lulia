@@ -197,8 +197,9 @@ def test_credit_check():
 def test_pricing_config():
     """Pricing tiers and credit costs are configured."""
     from src.lms_agents.config.pricing import TIERS, CREDIT_COSTS, CREDIT_PACKS
-    assert len(TIERS) == 5
+    assert len(TIERS) == 6  # free + pro (launch plan) + 4 credit tiers
     assert "free" in TIERS
+    assert "pro" in TIERS
     assert "max" in TIERS
     assert len(CREDIT_COSTS) >= 20
     assert len(CREDIT_PACKS) == 4

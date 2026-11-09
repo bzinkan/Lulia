@@ -107,6 +107,12 @@ def presigned_put(bucket: str, key: str, content_type: str | None = None, expire
     return _get().presigned_put(bucket, key, content_type, expires)
 
 
+def presigned_get(bucket: str, key: str, expires: int = 900, download_name: str | None = None) -> str:
+    """Short-lived GET URL for one object (falls back to the public URL on backends
+    without signing). ``download_name`` forces a Content-Disposition attachment."""
+    return _get().presigned_get(bucket, key, expires=expires, download_name=download_name)
+
+
 def read_public_bytes(url: str) -> bytes | None:
     """Fetch the bytes behind a stored public object URL, server-side.
 
@@ -145,6 +151,7 @@ class _Backend:
     def exists(self, bucket, key): raise NotImplementedError
     def public_url(self, bucket, key): raise NotImplementedError
     def presigned_put(self, bucket, key, content_type=None, expires=3600): raise NotImplementedError
+    def presigned_get(self, bucket, key, expires=900, download_name=None): return self.public_url(bucket, key)
     def read_public_bytes(self, url): raise NotImplementedError
     def list_containers(self): raise NotImplementedError
     def delete(self, bucket, key): raise NotImplementedError
@@ -297,6 +304,26 @@ class _S3Backend(_Backend):
         url = self._client().generate_presigned_url("put_object", Params=params, ExpiresIn=expires)
         headers = {"Content-Type": content_type} if content_type else {}
         return {"url": url, "headers": headers}
+
+    def presigned_get(self, bucket, key, expires=900, download_name=None):
+        # Sign against the PUBLIC endpoint: the browser sends the request to that
+        # host and SigV4 includes it, so a URL signed for the in-network MinIO
+        # hostname would be rejected once rewritten. On AWS both are unset.
+        import boto3  # lazy import
+        try:
+            client = boto3.client(
+                "s3",
+                endpoint_url=self._public_endpoint() if os.environ.get("S3_ENDPOINT") else None,
+                aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
+                aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
+            )
+            params = {"Bucket": bucket, "Key": key}
+            if download_name:
+                safe = str(download_name).replace('"', "")
+                params["ResponseContentDisposition"] = f'attachment; filename="{safe}"'
+            return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
+        except Exception:  # noqa: BLE001 - a public URL beats no URL
+            return self.public_url(bucket, key)
 
     def read_public_bytes(self, url):
         try:

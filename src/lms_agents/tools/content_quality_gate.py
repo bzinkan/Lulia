@@ -1,0 +1,323 @@
+"""Content quality gate for launch artifacts."""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+PASSING_SCORE = 80
+REVIEW_SCORE = 60
+
+
+def score_assignment_payload(assignment: dict, dna: dict | None = None, history: list[dict] | None = None) -> dict:
+    """Pure scoring function used by the API and tests."""
+    issues: list[dict] = []
+    questions = assignment.get("questions") or []
+    answer_key = assignment.get("answer_key") or {}
+    standards = assignment.get("standards_ids") or []
+    file_paths = assignment.get("file_paths") or {}
+    template = assignment.get("output_template_id") or ""
+
+    standards_score = 100 if standards else 55
+    if not standards:
+        issues.append(_issue("standards_missing", "warning", "No standards are attached to this artifact."))
+
+    grade_fit_score = 85
+    if not assignment.get("class_id"):
+        grade_fit_score = 70
+        issues.append(_issue("class_missing", "warning", "Artifact is not attached to a class, so grade fit is weaker."))
+
+    style_match_score = _style_score(template, dna, issues)
+    completeness_score = _completeness_score(assignment, questions, issues)
+    answer_key_score = _answer_key_score(questions, answer_key, issues)
+    freshness_score = _freshness_score(questions, history or [], issues)
+    render_score = _render_score(assignment, file_paths, issues)
+
+    scores = [
+        standards_score,
+        grade_fit_score,
+        style_match_score,
+        completeness_score,
+        answer_key_score,
+        freshness_score,
+        render_score,
+    ]
+    overall = round(sum(scores) / len(scores))
+    blockers = [i for i in issues if i["severity"] == "blocker"]
+    if blockers:
+        status = "failed"
+    elif overall >= PASSING_SCORE:
+        status = "passed"
+    elif overall >= REVIEW_SCORE:
+        status = "needs_review"
+    else:
+        status = "failed"
+
+    return {
+        "overall_score": overall,
+        "standards_score": standards_score,
+        "grade_fit_score": grade_fit_score,
+        "style_match_score": style_match_score,
+        "completeness_score": completeness_score,
+        "answer_key_score": answer_key_score,
+        "freshness_score": freshness_score,
+        "render_score": render_score,
+        "status": status,
+        "issues": issues,
+    }
+
+
+def _issue(code: str, severity: str, message: str) -> dict:
+    return {"code": code, "severity": severity, "message": message}
+
+
+def _style_score(template: str, dna: dict | None, issues: list[dict]) -> int:
+    if not dna:
+        issues.append(_issue("dna_missing", "warning", "No classroom DNA summary is available yet."))
+        return 70
+    style = dna.get("style_json") or {}
+    source_patterns = style.get("source_patterns") or {}
+    preferred = set(style.get("preferred_formats") or [])
+    preferred.update(source_patterns.get("artifact_type_distribution") or {})
+    if not preferred:
+        return 75
+    if template in preferred or (template == "quiz_test" and "assessment" in preferred):
+        return 95
+    issues.append(_issue("style_partial", "info", "Artifact is usable, but not an obvious match to uploaded material shapes."))
+    return 78
+
+
+def _completeness_score(assignment: dict, questions: list, issues: list[dict]) -> int:
+    if assignment.get("status") not in ("complete", "ready"):
+        issues.append(_issue("not_complete", "blocker", "Artifact is not complete yet."))
+        return 35
+    if assignment.get("output_template_id") == "uploaded_resource":
+        return 90
+    if not questions and _is_library_artifact(assignment):
+        # Hand-built library materials (slide decks, Worksheet Library sheets without
+        # structured source JSON) are complete files, not question lists.
+        return 90
+    if not questions:
+        issues.append(_issue("questions_missing", "blocker", "No questions or student-facing items were found."))
+        return 30
+    if len(questions) < 3:
+        issues.append(_issue("too_short", "warning", "Artifact has fewer than three questions."))
+        return 70
+    return 95
+
+
+def _answer_key_score(questions: list, answer_key: Any, issues: list[dict]) -> int:
+    if not questions:
+        return 65
+    if not answer_key:
+        issues.append(_issue("answer_key_missing", "blocker", "No answer key is attached."))
+        return 35
+    if isinstance(answer_key, dict):
+        keys = answer_key.get("answer_key") or answer_key.get("answers") or []
+    elif isinstance(answer_key, list):
+        keys = answer_key
+    else:
+        keys = []
+    if len(keys) < len(questions):
+        issues.append(_issue("answer_key_partial", "warning", "Answer key has fewer entries than the question set."))
+        return 68
+    return 95
+
+
+def _freshness_score(questions: list, history: list[dict], issues: list[dict]) -> int:
+    texts = [str(q.get("question_text") or q.get("prompt") or q.get("text") or "") for q in questions if isinstance(q, dict)]
+    digest = hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:32]
+    for h in history:
+        if h.get("content_fingerprint") == digest:
+            issues.append(_issue("duplicate_content", "blocker", "This appears to repeat recently generated content."))
+            return 20
+    if len(texts) != len(set(texts)):
+        issues.append(_issue("duplicate_questions", "warning", "Some questions repeat inside this artifact."))
+        return 70
+    return 95
+
+
+def _is_library_artifact(assignment: dict) -> bool:
+    file_paths = assignment.get("file_paths")
+    return isinstance(file_paths, dict) and file_paths.get("source") in ("library", "worksheet_library")
+
+
+def _render_score(assignment: dict, file_paths: Any, issues: list[dict]) -> int:
+    if assignment.get("output_format") == "file":
+        if isinstance(file_paths, dict) and file_paths.get("original_url"):
+            return 95
+        issues.append(_issue("file_missing", "blocker", "Uploaded file artifact has no stored file URL."))
+        return 30
+    if isinstance(file_paths, dict) and file_paths.get("error"):
+        issues.append(_issue("render_error", "blocker", f"Renderer reported: {file_paths.get('error')}"))
+        return 25
+    if isinstance(file_paths, dict) and (
+        file_paths.get("student_html") or file_paths.get("html") or file_paths.get("url")
+        or file_paths.get("asset_url") or file_paths.get("slides_url")
+    ):
+        return 95
+    issues.append(_issue("render_unverified", "warning", "No rendered preview was found."))
+    return 72
+
+
+def run_quality_for_assignment(assignment_id: str, teacher_id: str) -> dict:
+    from src.lms_agents.tools.teacher_dna import get_class_dna
+
+    assignment = _fetch_assignment(assignment_id, teacher_id)
+    if not assignment:
+        raise ValueError("Assignment not found")
+    dna = get_class_dna(str(assignment["class_id"]), teacher_id) if assignment.get("class_id") else None
+    history = _fetch_history(assignment)
+    score = score_assignment_payload(assignment, dna=dna, history=history)
+    return _store_score(assignment, score)
+
+
+def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """SELECT assignment_id, plan_id, class_id, teacher_id, title,
+                      output_template_id, output_format, standards_ids, questions,
+                      answer_key, qa_report, status, file_paths, approval_status
+               FROM assignments
+               WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid""",
+            (assignment_id, teacher_id),
+        )
+        row = cur.fetchone()
+        cur.close()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _fetch_history(assignment: dict) -> list[dict]:
+    if not assignment.get("teacher_id"):
+        return []
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """SELECT content_fingerprint
+               FROM generation_history
+               WHERE teacher_id = %s::uuid
+                 AND (%s::uuid IS NULL OR assignment_id <> %s::uuid)
+               ORDER BY created_at DESC
+               LIMIT 50""",
+            (str(assignment["teacher_id"]), str(assignment["assignment_id"]), str(assignment["assignment_id"])),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+        return rows
+    finally:
+        conn.close()
+
+
+def _store_score(assignment: dict, score: dict) -> dict:
+    from psycopg2.extras import Json, RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """INSERT INTO content_quality_scores
+               (assignment_id, plan_id, teacher_id, class_id, overall_score,
+                standards_score, grade_fit_score, style_match_score,
+                completeness_score, answer_key_score, freshness_score,
+                render_score, status, issues_json, updated_at)
+               VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+               RETURNING *""",
+            (
+                str(assignment["assignment_id"]),
+                str(assignment["plan_id"]) if assignment.get("plan_id") else None,
+                str(assignment["teacher_id"]),
+                str(assignment["class_id"]) if assignment.get("class_id") else None,
+                score["overall_score"],
+                score["standards_score"],
+                score["grade_fit_score"],
+                score["style_match_score"],
+                score["completeness_score"],
+                score["answer_key_score"],
+                score["freshness_score"],
+                score["render_score"],
+                score["status"],
+                Json(score["issues"]),
+            ),
+        )
+        row = dict(cur.fetchone())
+        conn.commit()
+        cur.close()
+        return row
+    finally:
+        conn.close()
+
+
+def latest_quality_for_assignment(assignment_id: str, teacher_id: str) -> dict | None:
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """SELECT q.*
+               FROM content_quality_scores q
+               JOIN assignments a ON a.assignment_id = q.assignment_id
+               WHERE q.assignment_id = %s::uuid AND a.teacher_id = %s::uuid
+               ORDER BY q.created_at DESC
+               LIMIT 1""",
+            (assignment_id, teacher_id),
+        )
+        row = cur.fetchone()
+        cur.close()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def set_assignment_approval(assignment_id: str, teacher_id: str, status: str) -> dict:
+    if status not in {"approved", "needs_changes", "regenerate", "unreviewed"}:
+        raise ValueError("Invalid approval status")
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        if status == "approved":
+            cur.execute(
+                """SELECT status
+                   FROM content_quality_scores
+                   WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid
+                   ORDER BY updated_at DESC, created_at DESC
+                   LIMIT 1""",
+                (assignment_id, teacher_id),
+            )
+            quality = cur.fetchone()
+            if not quality or quality["status"] != "passed":
+                conn.rollback()
+                raise ValueError("Assignment must pass the quality gate before approval")
+        cur.execute(
+            """UPDATE assignments
+               SET approval_status = %s,
+                   approved_at = CASE WHEN %s = 'approved' THEN NOW() ELSE approved_at END
+               WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid
+               RETURNING assignment_id, approval_status, approved_at""",
+            (status, status, assignment_id, teacher_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            raise ValueError("Assignment not found")
+        conn.commit()
+        cur.close()
+        return dict(row)
+    finally:
+        conn.close()

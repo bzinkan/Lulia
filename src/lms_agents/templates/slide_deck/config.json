@@ -1,0 +1,8 @@
+{
+  "template_id": "slide_deck",
+  "name": "Slide Deck",
+  "description": "Lecture + practice slides built from a sheet: the goal, 3-5 teach slides, a worked example, one practice slide per question; the teacher copy adds answers and speaker notes",
+  "default_question_count": 10,
+  "print_layout": "slides",
+  "exports": ["pdf", "pptx"]
+}

@@ -1,0 +1,131 @@
+"""Create page routes (chat-first Phase 2): threads and turns.
+
+POST /create/turns is the conversation. Each turn returns a reply whose parts
+are things (standard codes, shelf cards, action buttons, an artifact) and the
+thread's artifacts so the page can draw the pane. The logic lives in
+tools/create_orchestrator.py; this file is auth, validation and HTTP shapes.
+
+(No `from __future__ import annotations` here: FastAPI resolves the request
+model from the live annotation, and a postponed one turns the body into a
+query parameter.)
+"""
+import logging
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel
+
+from src.lms_agents.tools import create_orchestrator as orch
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.db import get_connection as _pool_get_connection
+from src.lms_agents.tools.rate_limit import limiter
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/create", tags=["Create"])
+
+
+def get_db():
+    conn = _pool_get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+# The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides")
+
+
+class TurnRequest(BaseModel):
+    thread_id: Optional[str] = None
+    message: str = ""
+    class_id: Optional[str] = None
+    action: Optional[str] = None            # one of TURN_ACTIONS (buttons); None = read the message
+    activity_id: Optional[str] = None       # for use_shelf
+    template_id: Optional[str] = None       # for make / refine
+    question_count: Optional[int] = None
+    artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
+    shaped_like: Optional[str] = None       # make: a sheet whose structure the fresh one should match (shelf copy without source)
+
+
+class SendRequest(BaseModel):
+    assignment_id: str
+    class_id: Optional[str] = None
+    assigned_date: Optional[str] = None     # YYYY-MM-DD
+
+
+@router.get("/threads")
+async def list_threads(teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The teacher's last 20 threads, newest first (the left rail)."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        return {"threads": orch.list_threads(cur, teacher_id)}
+    finally:
+        cur.close()
+
+
+@router.get("/threads/{thread_id}")
+async def get_thread(thread_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    try:
+        return orch.thread_detail(conn, teacher_id, str(thread_id))
+    except orch.CreateError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=404)
+
+
+@router.delete("/threads/{thread_id}")
+async def remove_thread(thread_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    deleted = orch.delete_thread(conn, teacher_id, str(thread_id))
+    if not deleted:
+        return JSONResponse({"error": "Thread not found"}, status_code=404)
+    return {"deleted": True, "thread_id": str(thread_id)}
+
+
+@router.post("/turns")
+@limiter.limit("60/minute")
+async def post_turn(
+    request: Request,
+    req: TurnRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """One turn of the Create conversation. Omit thread_id to start a thread."""
+    if req.action and req.action not in TURN_ACTIONS:
+        return JSONResponse({"error": f"action must be one of {', '.join(TURN_ACTIONS)}"}, status_code=400)
+    try:
+        return await orch.run_turn(
+            conn, teacher_id,
+            thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
+            activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
+            artifact_id=req.artifact_id, shaped_like=req.shaped_like,
+        )
+    except orch.CreateError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        return JSONResponse({"error": str(exc)}, status_code=status)
+    except Exception as exc:  # noqa: BLE001 - never leave the page without a reply
+        log.exception(f"[Create] turn failed for teacher {teacher_id}: {exc}")
+        return JSONResponse({"error": f"That turn failed: {exc}"}, status_code=502)
+
+
+@router.post("/threads/{thread_id}/send")
+async def send_to_class(
+    thread_id: UUID,
+    req: SendRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Put one of the thread's artifacts on a class (and a day)."""
+    try:
+        thread = orch.thread_detail(conn, teacher_id, str(thread_id))
+        return orch.send_artifact(conn, teacher_id, thread, req.assignment_id, req.class_id, req.assigned_date)
+    except orch.CreateError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        return JSONResponse({"error": str(exc)}, status_code=status)
+
+
+@router.get("/stages")
+async def stages(_: str = Depends(require_teacher)):
+    """The generation stages in order with their labels (for the progress strip)."""
+    return {"stages": [{"id": s, "label": orch.STAGE_LABELS[s]} for s in orch.STAGES]}

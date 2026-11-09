@@ -1,4 +1,5 @@
 """Live Game routes — create sessions, manage gameplay, view results."""
+from src.lms_agents.tools.claude_client import get_client, response_text
 import logging
 import os
 from typing import Optional
@@ -168,18 +169,18 @@ async def suggest_categories(
         import anthropic
         import json as _json
         import re as _re
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         prompt = (
             f"Suggest exactly 5 Jeopardy category names (1-3 words each) for a classroom game "
             f"about {context_label}. Return ONLY a JSON array of strings. "
             f"Examples: [\"Fractions\",\"Place Value\",\"Word Problems\",\"Decimals\",\"Measurement\"]"
         )
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=200,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         match = _re.search(r"\[.*?\]", text, _re.DOTALL)
         arr = _json.loads(match.group()) if match else []
         cats = [c.strip() for c in arr if isinstance(c, str)][:5]

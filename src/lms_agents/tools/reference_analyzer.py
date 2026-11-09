@@ -20,6 +20,7 @@ Usage:
     # Backfill all unanalyzed teacher-lane sources
     stats = analyze_all_teacher_sources(limit=None)
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -34,7 +35,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 # How many representative chunks to send per source (first N by chunk_number)
 CHUNKS_PER_ANALYSIS = 3
@@ -117,7 +118,7 @@ SCAFFOLDING_FEATURES = [
 # ---------------------------------------------------------------------------
 
 def _get_client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def _extract_json(text: str) -> Optional[dict]:
@@ -269,7 +270,7 @@ def analyze_source(
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
     except Exception as e:
         log.warning(f"[RefAnalyzer] Haiku call failed for source {source_id}: {e}")
         return None

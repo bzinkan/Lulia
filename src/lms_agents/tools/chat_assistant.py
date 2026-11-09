@@ -4,6 +4,8 @@ Chat Assistant — context-aware AI chat for teachers.
 Uses Claude with function calling. Knows the current page context,
 class, and assignment. Can trigger actions across the system.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
 import os
@@ -16,7 +18,9 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_CHAT_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+)
 
 TOOLS = [
     {
@@ -47,6 +51,22 @@ TOOLS = [
 ]
 
 
+def _owns_class(teacher_id: str, class_id: str) -> bool:
+    """Tenant check for class-scoped tools: the class must belong to the caller."""
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT 1 FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+            (str(class_id), str(teacher_id)),
+        )
+        ok = cur.fetchone() is not None
+        cur.close(); conn.close()
+        return ok
+    except Exception:  # noqa: BLE001 - a bad id is simply not owned
+        return False
+
+
 def _execute_tool(name: str, args: dict, teacher_id: str) -> str:
     """Execute a tool call and return the result as a string."""
     try:
@@ -56,6 +76,8 @@ def _execute_tool(name: str, args: dict, teacher_id: str) -> str:
             return json.dumps([{"source": r["source_name"], "content": r["content"][:200]} for r in results])
 
         elif name == "get_class_analytics":
+            if not _owns_class(teacher_id, args.get("class_id", "")):
+                return json.dumps({"error": "class not found"})
             from src.lms_agents.crews.analytics_crew import aggregate_class_data
             data = aggregate_class_data(args["class_id"])
             return json.dumps({"average": data["class_average"], "struggling": [s["standard_code"] for s in data.get("struggling_standards", [])], "mastered": data["mastered_count"]})
@@ -77,8 +99,9 @@ def _execute_tool(name: str, args: dict, teacher_id: str) -> str:
             conn = get_connection()
             cur = conn.cursor(cursor_factory=RealDictCursor)
             cur.execute(
-                "SELECT assignment_id, title, output_template_id, created_at FROM assignments WHERE title ILIKE %s ORDER BY created_at DESC LIMIT 5",
-                (f"%{args['query']}%",),
+                "SELECT assignment_id, title, output_template_id, created_at FROM assignments "
+                "WHERE teacher_id = %s::uuid AND title ILIKE %s ORDER BY created_at DESC LIMIT 5",
+                (str(teacher_id), f"%{args['query']}%"),
             )
             rows = [dict(r) for r in cur.fetchall()]
             cur.close(); conn.close()
@@ -104,7 +127,7 @@ def chat_message(
     if not api_key:
         return {"response": "Chat assistant is not configured. Please set your Anthropic API key.", "tool_results": []}
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     # Load or create session
     conn = get_connection()
@@ -137,11 +160,12 @@ def chat_message(
 
     # Call Claude with tools
     try:
-        response = client.messages.create(
-            model=SONNET, max_tokens=1024, system=system,
-            messages=clean_history[-10:],  # Keep last 10 messages for context window
-            tools=TOOLS,
-        )
+        with usage_context(agent="chat", teacher_id=teacher_id):
+            response = client.messages.create(
+                model=SONNET, max_tokens=1024, system=system,
+                messages=clean_history[-10:],  # Keep last 10 messages for context window
+                tools=TOOLS,
+            )
 
         # Process response
         tool_results = []

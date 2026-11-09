@@ -13,6 +13,7 @@ For curriculum/materials:
   - Any readable format (PDF/DOCX/TXT) → Haiku sanity-checks content
   - Unreadable → hard reject
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -20,14 +21,17 @@ import re
 import tempfile
 
 import anthropic
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
+
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.rate_limit import limiter
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/upload", tags=["Upload"])
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 READABLE_EXTENSIONS = {"pdf", "docx", "doc", "txt", "md", "json", "csv"}
 
@@ -161,7 +165,7 @@ def _get_haiku_client() -> anthropic.Anthropic | None:
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         return None
-    return anthropic.Anthropic(api_key=api_key)
+    return get_client(api_key=api_key)
 
 
 def _extract_json_from_response(text: str) -> dict | None:
@@ -179,9 +183,15 @@ def _extract_json_from_response(text: str) -> dict | None:
 
 
 @router.post("/validate")
+# Layer 2 sends the file to Haiku, so this is a paid call: it needs a signed-in
+# teacher (or the dev bypass) and a per-client cap so an anonymous script can't
+# burn credits by looping uploads. 30/min is far above real teacher usage.
+@limiter.limit("30/minute")
 async def validate_upload(
+    request: Request,
     file: UploadFile = File(...),
     upload_type: str = Form(...),
+    teacher_id: str = Depends(require_teacher),
 ):
     """
     Two-layer validation before upload.
@@ -328,7 +338,7 @@ Classify this document. Respond with ONLY a JSON object:
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        result = _extract_json_from_response(resp.content[0].text)
+        result = _extract_json_from_response(response_text(resp))
 
         if not result:
             result = {

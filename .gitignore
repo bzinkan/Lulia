@@ -66,5 +66,16 @@ scripts/align_sync_part_*.jsonl
 scripts/align_batch_meta.json
 gemini_worksheet_*.html
 
-# Large DB backups (state standards etc.) — durable copies live in Azure Blob
+# Large DB backups (state standards etc.) — keep durable copies in S3 under the `lulia` AWS profile, not in git
+# (earlier copies were in Azure Blob; Azure was dropped 2026-11-06)
 data/backups/
+
+# --- Worksheets library: generated output lives in S3 (s3://lulia-worksheets), see Worksheets/README.md ---
+# Keep in git: Worksheets/_tools/*.py, image_manifest.json, generate_images.bat, build_index.py, sync_worksheets.py, INDEX.html, README.md
+Worksheets/elementary/
+Worksheets/grades 5-8/
+Worksheets/assets/
+Worksheets/_tools/demo/
+Worksheets/_tools/*.html
+Worksheets/_tools/*.pdf
+Worksheets/derived/

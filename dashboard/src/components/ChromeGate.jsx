@@ -1,10 +1,11 @@
 'use client';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ClassProvider } from './ClassContext';
 import AppChrome from './AppChrome';
-import { isStandaloneRoute } from '@/lib/routeModes';
+import { isFullOnlyRoute, isStandaloneRoute } from '@/lib/routeModes';
+import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
@@ -24,13 +25,29 @@ export default function ChromeGate({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
   const { teacher, loading, authed } = useAuth();
+  const [productMode, setProductMode] = useState(null);
 
   const isPublic = PUBLIC_ROUTES.has(pathname);
   const isOnboarding = pathname === '/onboarding';
   const standalone = isStandaloneRoute(pathname);
+  const fullOnly = isFullOnlyRoute(pathname);
+  const modeResolved = productMode !== null;
+
+  useEffect(() => {
+    let active = true;
+    fetchProductMode().then((mode) => {
+      if (active) setProductMode(mode);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (loading) return; // wait for /me
+    if (fullOnly && !modeResolved) return; // wait for /config before deciding
+    if (fullOnly && !isFullProduct(productMode)) {
+      router.replace(isPublic || standalone ? '/' : '/dashboard');
+      return;
+    }
 
     // Onboarding route: must be authed; bounce out if already done.
     if (isOnboarding) {
@@ -45,16 +62,20 @@ export default function ChromeGate({ children }) {
     // App routes: require auth, then require completed onboarding.
     if (!authed) { router.replace('/login'); return; }
     if (!teacher?.onboarding_complete) { router.replace('/onboarding'); return; }
-  }, [loading, authed, teacher, isPublic, isOnboarding, standalone, pathname, router]);
+  }, [loading, authed, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, modeResolved, productMode]);
 
   // Splash while we resolve identity on protected routes (avoid layout flash).
-  if (loading && !isPublic && !standalone) {
+  if ((loading && !isPublic && !standalone) || (fullOnly && !modeResolved)) {
     return (
       <div className="min-h-screen flex items-center justify-center"
         style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
         <div className="text-sm" style={{ color: 'var(--text-mid, #78716C)' }}>Loading…</div>
       </div>
     );
+  }
+
+  if (fullOnly && modeResolved && !isFullProduct(productMode)) {
+    return null;
   }
 
   // Bare routes (public, onboarding, standalone) render children with no chrome.

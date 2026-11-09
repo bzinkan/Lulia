@@ -4,6 +4,7 @@
 -- Enable pgvector extension
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- ============================================
 -- TEACHERS & CLASSES
@@ -85,6 +86,12 @@ CREATE TABLE standards (
     cluster VARCHAR,
     cognitive_level VARCHAR
 );
+
+-- /standards/match filters 1.2M rows by subject (ILIKE) and, per class, by
+-- framework; without these it is a full heap scan on every keystroke.
+-- Mirrors alembic revision 0008_standards_match_indexes.
+CREATE INDEX IF NOT EXISTS idx_standards_subject_trgm ON standards USING gin (subject gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_standards_framework_id ON standards (framework_id);
 
 CREATE TABLE standards_crosswalks (
     crosswalk_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -215,6 +222,12 @@ CREATE TABLE assignments (
     shared_at TIMESTAMP,                            -- when made public
     use_count INT NOT NULL DEFAULT 0,               -- community popularity + credit-reward signal
     source_assignment_id UUID,                      -- provenance when copied from a community item
+    content_json JSONB,                             -- Phase 31: whole Content Agent output (re-render / refine source)
+    work_order JSONB,                               -- Phase 31: submitted work order incl. the teacher's topic
+    pack_id VARCHAR,                                -- Phase 31: pedagogy pack that shaped the brief
+    renderer VARCHAR,                               -- Phase 31: 'python' | 'gemini'
+    version INT NOT NULL DEFAULT 1,                 -- Phase 31: refines bump this
+    stage VARCHAR,                                  -- Phase 33: brief|writing|checking|rendering while generating, NULL after
     created_at TIMESTAMP DEFAULT NOW()
 );
 
@@ -469,6 +482,105 @@ CREATE TABLE grades (
 );
 
 -- ============================================
+-- LAUNCH ROADMAP: DNA, QUALITY, RETEACH
+-- ============================================
+CREATE TABLE IF NOT EXISTS teacher_dna_summaries (
+    summary_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    sources_analyzed INTEGER NOT NULL DEFAULT 0,
+    style_json JSONB NOT NULL DEFAULT '{}',
+    pacing_json JSONB NOT NULL DEFAULT '{}',
+    standards_json JSONB NOT NULL DEFAULT '{}',
+    summary_json JSONB NOT NULL DEFAULT '{}',
+    teacher_edits_json JSONB NOT NULL DEFAULT '{}',
+    status VARCHAR NOT NULL DEFAULT 'draft',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE (class_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_teacher_dna_teacher
+    ON teacher_dna_summaries(teacher_id);
+
+ALTER TABLE assignments
+    ADD COLUMN IF NOT EXISTS approval_status VARCHAR NOT NULL DEFAULT 'unreviewed';
+ALTER TABLE assignments
+    ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP;
+
+CREATE TABLE IF NOT EXISTS content_quality_scores (
+    score_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    plan_id UUID REFERENCES lesson_plans(plan_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(class_id) ON DELETE SET NULL,
+    overall_score INTEGER NOT NULL DEFAULT 0,
+    standards_score INTEGER NOT NULL DEFAULT 0,
+    grade_fit_score INTEGER NOT NULL DEFAULT 0,
+    style_match_score INTEGER NOT NULL DEFAULT 0,
+    completeness_score INTEGER NOT NULL DEFAULT 0,
+    answer_key_score INTEGER NOT NULL DEFAULT 0,
+    freshness_score INTEGER NOT NULL DEFAULT 0,
+    render_score INTEGER NOT NULL DEFAULT 0,
+    status VARCHAR NOT NULL DEFAULT 'needs_review',
+    issues_json JSONB NOT NULL DEFAULT '[]',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_quality_assignment
+    ON content_quality_scores(assignment_id);
+CREATE INDEX IF NOT EXISTS idx_quality_plan
+    ON content_quality_scores(plan_id);
+CREATE INDEX IF NOT EXISTS idx_quality_teacher
+    ON content_quality_scores(teacher_id);
+
+CREATE TABLE IF NOT EXISTS misconception_events (
+    misconception_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    submission_id UUID REFERENCES submissions(submission_id) ON DELETE SET NULL,
+    grade_id UUID REFERENCES grades(grade_id) ON DELETE SET NULL,
+    student_id UUID,
+    question_number INTEGER,
+    standard_code VARCHAR,
+    subject VARCHAR,
+    topic VARCHAR,
+    misconception_label VARCHAR NOT NULL,
+    misconception_description TEXT,
+    evidence_text TEXT,
+    confidence REAL NOT NULL DEFAULT 0.5,
+    recommended_action TEXT,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_misconception_class
+    ON misconception_events(class_id);
+CREATE INDEX IF NOT EXISTS idx_misconception_assignment
+    ON misconception_events(assignment_id);
+
+CREATE TABLE IF NOT EXISTS reteach_recommendations (
+    recommendation_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    topic VARCHAR,
+    summary TEXT NOT NULL,
+    student_groups_json JSONB NOT NULL DEFAULT '[]',
+    recommended_artifacts_json JSONB NOT NULL DEFAULT '[]',
+    evidence_json JSONB NOT NULL DEFAULT '[]',
+    teacher_status VARCHAR NOT NULL DEFAULT 'draft',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reteach_class_created
+    ON reteach_recommendations(class_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reteach_assignment
+    ON reteach_recommendations(assignment_id);
+
+-- ============================================
 -- STUDENT MASTERY TRACKING
 -- ============================================
 CREATE TABLE student_mastery (
@@ -592,6 +704,67 @@ CREATE TABLE tts_usage (
     date DATE DEFAULT CURRENT_DATE
 );
 
+-- Phase 31 (chat-first Phase 0): one row per Claude call, written by
+-- tools/llm_usage.py from the shared client. Cost per artifact is a query.
+CREATE TABLE llm_usage (
+    usage_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    assignment_id UUID,
+    thread_id UUID,
+    teacher_id UUID,
+    work_order_id VARCHAR,
+    agent VARCHAR,
+    model VARCHAR NOT NULL,
+    input_tokens INT NOT NULL DEFAULT 0,
+    output_tokens INT NOT NULL DEFAULT 0,
+    cache_read_tokens INT NOT NULL DEFAULT 0,
+    cache_write_tokens INT NOT NULL DEFAULT 0,
+    cost_usd NUMERIC(10, 6) NOT NULL DEFAULT 0,
+    ms INT,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_llm_usage_assignment ON llm_usage(assignment_id);
+CREATE INDEX idx_llm_usage_teacher_created ON llm_usage(teacher_id, created_at DESC);
+
+-- Chat sidebar sessions (routers/chat.py, tools/chat_assistant.py). Phase 31
+-- added the DDL the code had assumed since Phase 14.
+CREATE TABLE chat_sessions (
+    session_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID REFERENCES teachers(teacher_id),
+    messages JSONB NOT NULL DEFAULT '[]',
+    context JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_chat_sessions_teacher ON chat_sessions(teacher_id, updated_at DESC);
+
+-- Phase 33: Create page threads (chat-first Phase 2)
+CREATE TABLE create_threads (
+    thread_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(class_id) ON DELETE SET NULL,
+    title VARCHAR,
+    messages JSONB NOT NULL DEFAULT '[]',
+    context JSONB NOT NULL DEFAULT '{}',
+    artifact_ids UUID[] NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_create_threads_teacher ON create_threads(teacher_id, updated_at DESC);
+
+-- Chat-first Phase 4: what happened to a sheet after it existed (shelf copy taken,
+-- PDF / PowerPoint built, filed under a class, problem reported, key checked).
+-- Mirrors alembic revision 0011_chat_first_phase4.
+CREATE TABLE assignment_events (
+    event_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    assignment_id UUID,
+    teacher_id UUID,
+    kind VARCHAR NOT NULL,
+    meta JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_assignment_events_teacher ON assignment_events(teacher_id, created_at DESC);
+CREATE INDEX idx_assignment_events_assignment ON assignment_events(assignment_id);
+
 -- ============================================
 -- INTERACTIVE ACTIVITIES
 -- ============================================
@@ -628,6 +801,8 @@ CREATE TABLE IF NOT EXISTS prebuilt_activities (
     lesson_title TEXT,
     activity_type TEXT NOT NULL,
     standards JSONB DEFAULT '[]'::jsonb,
+    standard_description TEXT,                     -- worksheet library: plain-language standard text
+    use_count INT NOT NULL DEFAULT 0,              -- worksheet library: times a teacher clicked Use
     visual_surface JSONB DEFAULT '{}'::jsonb,
     content JSONB DEFAULT '{}'::jsonb,
     checks JSONB DEFAULT '[]'::jsonb,
@@ -659,6 +834,13 @@ ON prebuilt_activities USING GIN (tags);
 
 CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_standards
 ON prebuilt_activities USING GIN (standards);
+
+-- Worksheet library: teacher-language search over title + unit + standard text (pg_trgm)
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS idx_prebuilt_activities_search_trgm
+ON prebuilt_activities USING GIN (
+    (COALESCE(lesson_title, '') || ' ' || COALESCE(unit_title, '') || ' ' || COALESCE(standard_description, '')) gin_trgm_ops
+);
 
 -- ============================================
 -- LIVE GAME SESSIONS
@@ -797,6 +979,13 @@ CREATE TABLE teacher_feature_overrides (
     enabled BOOLEAN NOT NULL,
     PRIMARY KEY (teacher_id, flag_key)
 );
+
+-- Worksheet library flag (docs/WORKSHEET_LIBRARY_PLAN.md); off by default, enable per teacher or via
+-- scripts/migrate_prebuilt_worksheets.py --enable
+INSERT INTO feature_flags (key, name, description, default_enabled)
+VALUES ('worksheet_library', 'Worksheet Library',
+        'Browse, preview, download and use the prebuilt worksheet library (s3://lulia-worksheets).', false)
+ON CONFLICT (key) DO NOTHING;
 
 -- ============================================
 -- ANNOUNCEMENTS

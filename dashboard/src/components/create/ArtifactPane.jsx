@@ -1,0 +1,375 @@
+'use client';
+import { useState } from 'react';
+import Link from 'next/link';
+import {
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck,
+} from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+
+export const STAGES = [
+  { id: 'brief', label: 'Reading the standards' },
+  { id: 'writing', label: 'Writing the questions' },
+  { id: 'checking', label: 'Checking the answer key' },
+  { id: 'rendering', label: 'Laying out the sheet' },
+];
+
+// Suggestion chips under a finished sheet. Each is a plain refine message; a
+// chip that switches to a template is hidden while that template is on screen.
+const CHIPS = [
+  { text: 'Make it easier' },
+  { text: 'Make it harder' },
+  { text: 'Add 2 word problems' },
+  { text: 'Exit ticket version', template: 'exit_ticket' },
+  { text: 'Spanish version' },
+  { text: 'Turn this into a homework packet', template: 'homework_packet' },
+  { text: 'Study guide version', template: 'study_guide' },
+  { text: 'Make slides for this', action: 'slides', template: 'slide_deck' },
+];
+export const REFINE_CHIPS = CHIPS.map((c) => c.text);
+
+// A deck is not edited in place: change the sheet it came from, make slides again.
+function chipsFor(templateId) {
+  if (templateId === 'slide_deck') return [];
+  return CHIPS.filter((c) => !c.template || c.template !== templateId);
+}
+
+// What the pane says under the title: format, version, count, and for a
+// packet how many nights it covers (mirrors template_renderer.packet_day_plan).
+function artifactMeta(artifact) {
+  const bits = [artifact.template_label];
+  if (artifact.version > 1) bits.push(`v${artifact.version}`);
+  if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
+  else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
+  if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
+    const nights = Math.min(5, artifact.question_count);
+    bits.push(`${nights} night${nights === 1 ? '' : 's'}`);
+  }
+  return bits.filter(Boolean).join(' · ');
+}
+
+function StageStrip({ stage }) {
+  const idx = Math.max(0, STAGES.findIndex((s) => s.id === stage));
+  return (
+    <ol className="flex flex-col gap-2 w-full max-w-sm">
+      {STAGES.map((s, i) => {
+        const done = i < idx;
+        const now = i === idx;
+        return (
+          <li key={s.id} className="flex items-center gap-2.5 text-[13px]" style={{ color: now ? 'var(--text-dark)' : 'var(--text-light)' }}>
+            <span
+              className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+              style={{
+                background: done ? 'var(--sage)' : now ? 'var(--coral)' : 'var(--cream)',
+                border: done || now ? 'none' : '1px solid var(--border)',
+                color: 'white',
+              }}
+            >
+              {done ? <Check className="w-3 h-3" /> : now ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+            </span>
+            <span className={now ? 'font-bold' : ''}>{s.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/**
+ * The right pane: the sheet the thread is working on. Generating shows the
+ * stage, not a spinner; complete shows the stored copy (student / with key)
+ * with Print, PDF, Open, Send to class and the refine chips.
+ */
+export default function ArtifactPane({
+  artifact, assignment, classes = [], threadClassId, sending,
+  onRefine, onSend, onCheckKey, onReport, className = '', style = {},
+}) {
+  const [tab, setTab] = useState('student');
+  const [busy, setBusy] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [sendClass, setSendClass] = useState('');
+  const [reporting, setReporting] = useState(false);
+  const [reportText, setReportText] = useState('');
+  const [reportQ, setReportQ] = useState('');
+
+  // Print (Phase 4): a sheet nobody has checked yet gets its answer key checked
+  // first, then prints either way; the verdict shows on the trust line.
+  async function printStudent() {
+    const trust = artifact?.trust;
+    if (trust && !trust.key_checked && trust.can_check && onCheckKey) {
+      setBusy('checking'); setNotice(null);
+      try {
+        const t = await onCheckKey(artifact.assignment_id);
+        if (t?.key_problems) setNotice(`${t.key_problems} answer${t.key_problems === 1 ? '' : 's'} may be wrong. Check the key before handing this out.`);
+      } catch (e) {
+        setNotice(`Could not check the key (${e.message}). Printing anyway.`);
+      } finally {
+        setBusy(null);
+      }
+    }
+    return openPdf('student');
+  }
+
+  async function submitReport() {
+    if (!artifact || !reportText.trim() || !onReport) return;
+    setBusy('report'); setNotice(null);
+    try {
+      const r = await onReport(artifact.assignment_id, reportText.trim(), reportQ ? Number(reportQ) : null);
+      setNotice(r?.message || 'Thanks, filed.');
+      setReporting(false); setReportText(''); setReportQ('');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const shell = `rounded-card flex flex-col overflow-hidden ${className}`;
+  const shellStyle = { background: 'var(--warm-card)', border: '1px solid var(--border)', ...style };
+  const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-bold disabled:opacity-50';
+  const btnStyle = { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' };
+
+  async function openPdf(variant, { download = false } = {}) {
+    if (!artifact) return;
+    const action = `${variant}${download ? '-dl' : ''}`;
+    setBusy(action); setNotice(null);
+    try {
+      const qs = `variant=${variant}${download ? '&download=1' : ''}`;
+      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pdf?${qs}`);
+      if (r?.pdf_url) window.open(r.pdf_url, '_blank', 'noopener');
+      else setNotice('The PDF is not ready for this sheet yet.');
+    } catch (e) {
+      // A shelf copy has no inline HTML to print from, but it came with its own PDF.
+      const shelfPdf = variant === 'student' ? assignment?.file_paths?.pdf_url : null;
+      if (shelfPdf) window.open(shelfPdf, '_blank', 'noopener');
+      else setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // Decks only: the PowerPoint is built server-side on first request (Playwright
+  // + python-pptx) and cached by version. The teacher copy carries speaker notes.
+  async function openPptx(variant) {
+    if (!artifact) return;
+    setBusy('pptx'); setNotice(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pptx?variant=${variant}&download=1`);
+      if (r?.pptx_url) window.open(r.pptx_url, '_blank', 'noopener');
+      else setNotice('The PowerPoint is not ready for this deck yet.');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const isDeck = artifact?.output_template_id === 'slide_deck';
+
+  if (!artifact) {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
+          <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3" style={{ background: 'var(--cream)' }}>
+            <FileText className="w-7 h-7" style={{ color: 'var(--teal)' }} />
+          </div>
+          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>Your sheet appears here</h3>
+          <p className="text-[13px] mt-1 max-w-xs" style={{ color: 'var(--text-mid)' }}>
+            Say what you are teaching. You get ready-made sheets first, or a fresh one with a checked answer key.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.status === 'generating') {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 gap-5">
+          <h3 className="font-serif text-[18px] text-center" style={{ color: 'var(--text-dark)' }}>
+            Making your {artifact.template_label?.toLowerCase() || 'sheet'}
+          </h3>
+          <StageStrip stage={artifact.stage} />
+          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>About a minute. You can keep talking meanwhile.</p>
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.status === 'failed') {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-2">
+          <AlertCircle className="w-7 h-7" style={{ color: 'var(--coral)' }} />
+          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>That one did not come out</h3>
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{artifact.error || 'Generation failed.'} Ask me to make it again.</p>
+        </div>
+      </section>
+    );
+  }
+
+  const html = tab === 'teacher' ? (assignment?.answer_key_html || '') : (assignment?.student_html || '');
+  const toggle = (active) => `px-2.5 py-1.5 text-[12px] font-bold flex items-center gap-1 ${active ? 'text-white' : ''}`;
+
+  return (
+    <section className={shell} style={shellStyle}>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
+          <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
+          {artifact.trust?.label && (
+            <p className="text-[11px] flex items-center gap-1" style={{ color: artifact.trust.key_checked && !artifact.trust.key_problems ? 'var(--sage)' : artifact.trust.key_problems ? 'var(--coral)' : 'var(--text-light)' }}>
+              {artifact.trust.key_checked ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+              {artifact.trust.label}
+            </p>
+          )}
+        </div>
+        <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
+          <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
+          <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
+            <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
+          </button>
+        </div>
+        <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
+          {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+          {busy === 'checking' ? 'Checking the key…' : 'Print'}
+        </button>
+        <button type="button" disabled={!!busy} onClick={() => openPdf(tab, { download: true })} className={btn} style={btnStyle}>
+          {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
+        </button>
+        {isDeck && (
+          <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn} style={btnStyle}>
+            {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PowerPoint
+          </button>
+        )}
+        <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
+          <ExternalLink className="w-3.5 h-3.5" /> Open
+        </Link>
+      </div>
+
+      {notice && (
+        <div className="px-3 py-1.5 text-[12px]" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>{notice}</div>
+      )}
+
+      <div className="flex-1 min-h-[320px] bg-white">
+        {assignment ? (
+          html ? (
+            <iframe
+              title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
+              srcDoc={html}
+              sandbox="allow-same-origin"
+              className="w-full h-full bg-white"
+              style={{ border: 0, minHeight: 320 }}
+            />
+          ) : tab === 'student' && assignment?.file_paths?.asset_url ? (
+            // A shelf copy keeps its designed HTML as a file, not inline (Phase 4).
+            <iframe
+              title={`${artifact.title} (student)`}
+              src={assignment.file_paths.asset_url}
+              className="w-full h-full bg-white"
+              style={{ border: 0, minHeight: 320 }}
+            />
+          ) : (
+            <div className="h-full flex items-center justify-center text-[13px] text-center px-6" style={{ color: 'var(--text-light)' }}>
+              {tab === 'teacher' && assignment?.file_paths?.source === 'worksheet_library'
+                ? 'The teacher copy of a shelf sheet opens from the Open page.'
+                : 'No rendered copy for this view.'}
+            </div>
+          )
+        ) : (
+          <div className="h-full flex items-center justify-center gap-2 text-[13px]" style={{ color: 'var(--text-light)' }}>
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading the sheet…
+          </div>
+        )}
+      </div>
+
+      <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+          {isDeck ? (
+            <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+              To change these slides, change the sheet they came from and make slides again.
+            </span>
+          ) : chipsFor(artifact.output_template_id).map((chip) => (
+            <button
+              key={chip.text}
+              type="button"
+              disabled={sending}
+              onClick={() => onRefine(chip.text, chip.action)}
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50"
+              style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
+            >
+              {chip.text}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {artifact.class_id ? (
+            <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--sage)' }}>
+              <Check className="w-3.5 h-3.5" /> On {classes.find((c) => c.class_id === artifact.class_id)?.name || 'your class'}
+            </span>
+          ) : classes.length > 0 ? (
+            <>
+              <select
+                value={sendClass || threadClassId || ''}
+                onChange={(e) => setSendClass(e.target.value)}
+                className="rounded-lg px-2 py-1.5 text-[12px]"
+                style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+              >
+                <option value="">Pick a class</option>
+                {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+              </select>
+              <button
+                type="button"
+                disabled={sending || !(sendClass || threadClassId)}
+                onClick={() => onSend(sendClass || threadClassId)}
+                className={btn}
+                style={{ ...btnStyle, background: 'var(--sage)', color: 'white', border: 'none' }}
+              >
+                <Send className="w-3.5 h-3.5" /> Send to class
+              </button>
+            </>
+          ) : (
+            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this sheet under it.</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setReporting((v) => !v)}
+            className="ml-auto flex items-center gap-1 text-[11.5px] font-bold"
+            style={{ color: 'var(--text-light)' }}
+          >
+            <Flag className="w-3 h-3" /> Report a problem
+          </button>
+        </div>
+        {reporting && (
+          <form
+            onSubmit={(e) => { e.preventDefault(); submitReport(); }}
+            className="flex flex-col gap-2 p-2.5 rounded-lg"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}
+          >
+            <textarea
+              value={reportText}
+              onChange={(e) => setReportText(e.target.value)}
+              rows={2}
+              placeholder="What is wrong? A wrong answer, an unclear question, something off for the grade…"
+              className="w-full rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+            />
+            <div className="flex items-center gap-2">
+              <input
+                value={reportQ}
+                onChange={(e) => setReportQ(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="Question #"
+                className="w-24 rounded-lg px-2 py-1.5 text-[12px]"
+                style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+              />
+              <button type="submit" disabled={!!busy || !reportText.trim()} className={btn} style={{ ...btnStyle, background: 'var(--coral)', color: 'white', border: 'none' }}>
+                {busy === 'report' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />} Send report
+              </button>
+              <button type="button" onClick={() => setReporting(false)} className="text-[12px]" style={{ color: 'var(--text-light)' }}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}

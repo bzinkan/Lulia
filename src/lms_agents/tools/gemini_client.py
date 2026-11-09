@@ -3,6 +3,7 @@ Unified Gemini Client — shared by Slides, Forms, and any future Gemini integra
 
 Uses Gemini Flash for content generation. Falls back to Claude Haiku if Gemini fails.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -10,7 +11,8 @@ import re
 
 log = logging.getLogger(__name__)
 
-GEMINI_MODEL = "gemini-2.5-flash"
+# gemini-2.5-flash is deprecated; Google routes it to 3.5 Flash-Lite from 2026-12-01.
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 def get_gemini_model(model: str | None = None):
@@ -61,13 +63,13 @@ def generate_with_fallback(prompt: str, model: str | None = None) -> str:
         raise ValueError("Both Gemini and Anthropic API keys are unavailable")
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     resp = client.messages.create(
-        model="claude-haiku-4-5-20251001",
+        model="claude-haiku-5-5",
         max_tokens=4096,
         messages=[{"role": "user", "content": prompt}],
     )
-    return resp.content[0].text
+    return response_text(resp)
 
 
 def generate_json_with_fallback(prompt: str, model: str | None = None) -> dict | list:
@@ -77,16 +79,19 @@ def generate_json_with_fallback(prompt: str, model: str | None = None) -> dict |
     text = re.sub(r"^```(?:json)?\s*\n?", "", text)
     text = re.sub(r"\n?```\s*$", "", text)
     text = text.strip()
-    # Find JSON in response
-    for start, end in [("{", "}"), ("[", "]")]:
-        idx = text.find(start)
-        if idx >= 0:
-            depth = 0
-            for i in range(idx, len(text)):
-                if text[i] == start:
-                    depth += 1
-                elif text[i] == end:
-                    depth -= 1
-                    if depth == 0:
-                        return json.loads(text[idx:i + 1])
+    # Find JSON in the response: whichever of `{` / `[` opens FIRST is the
+    # document. (Scanning `{` before `[` returned only the first object of an
+    # array response, which is why the Gemini Slides path served an empty
+    # skeleton; see docs/slide_generator_spec.md.)
+    starts = [(text.find(s), s, e) for s, e in (("{", "}"), ("[", "]")) if text.find(s) >= 0]
+    if starts:
+        idx, start, end = min(starts)
+        depth = 0
+        for i in range(idx, len(text)):
+            if text[i] == start:
+                depth += 1
+            elif text[i] == end:
+                depth -= 1
+                if depth == 0:
+                    return json.loads(text[idx:i + 1])
     return json.loads(text)

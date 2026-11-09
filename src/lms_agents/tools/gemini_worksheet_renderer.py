@@ -112,6 +112,7 @@ def render_worksheet_html(
         "questions": questions,
         "word_bank": content_output.get("word_bank"),
         "instructions": content_output.get("instructions"),
+        "scaffolds": content_output.get("scaffolds"),
         "theme": theme or wo.get("design_theme") or "modern_clean",
         "answer_key": answer_key,
     }
@@ -178,6 +179,7 @@ def _build_prompt(payload: dict, pedagogy_brief: Optional[str]) -> str:
         "title": payload["title"],
         "instructions": payload.get("instructions"),
         "word_bank": payload.get("word_bank"),
+        "scaffolds": payload.get("scaffolds"),
         "questions": payload["questions"],
     }, indent=2, default=str)[:40000])  # cap very large payloads
     parts.append("```")
@@ -186,6 +188,11 @@ def _build_prompt(payload: dict, pedagogy_brief: Optional[str]) -> str:
         "IMPORTANT: Any `visual_svg` field on a question is pre-rendered SVG — "
         "embed it verbatim in the question's answer area. Do not modify its markup."
     )
+    if payload.get("scaffolds"):
+        parts.append(
+            "Render `scaffolds` as boxed worksheet sections: worked_example, vocabulary_box "
+            "and graphic_organizer BEFORE the questions, self_check_prompt AFTER them."
+        )
     if answer_key:
         parts.append(
             "This is the ANSWER KEY. Show the correct answer beside or below each question "

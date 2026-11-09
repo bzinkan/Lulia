@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
   ChevronLeft, ChevronRight, Clock, CheckCircle, Loader2,
-  RotateCcw, Sparkles, Upload, X, Pencil, Trash2, Plus,
+  RotateCcw, Sparkles, Upload, X, Pencil, Trash2, Plus, Download, FileText,
 } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -14,6 +14,7 @@ import RefineDayModal from '@/components/RefineDayModal';
 const DURATIONS = [
   { id: 'day', label: '1 Day' },
   { id: 'week', label: 'Full Week' },
+  { id: 'unit', label: 'Unit (3 weeks)' },
   { id: 'custom', label: 'Custom Days' },
 ];
 
@@ -58,6 +59,11 @@ export default function PlannerPage() {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
   const [duration, setDuration] = useState('week');
   const [selectedDays, setSelectedDays] = useState(['mon', 'tue', 'wed', 'thu', 'fri']);
+  const [periodLength, setPeriodLength] = useState(50);  // class length in minutes
+  const [exportingId, setExportingId] = useState(null);  // plan_id currently exporting (or null)
+  useEffect(() => {
+    if (activeClass?.period_length_minutes) setPeriodLength(activeClass.period_length_minutes);
+  }, [activeClass?.period_length_minutes]);
 
   // Pre-planning configuration
   const [selectedMaterials, setSelectedMaterials] = useState(['worksheet']);
@@ -69,7 +75,7 @@ export default function PlannerPage() {
   const [showCurriculumPicker, setShowCurriculumPicker] = useState(false);
   const [showStandardsPicker, setShowStandardsPicker] = useState(false);
   const [selectedUnit, setSelectedUnit] = useState(null); // { calendar_id, unit_name, standards: [] }
-  const [selectedStandards, setSelectedStandards] = useState([]); // [{ code, description? }]
+  const [selectedStandards, setSelectedStandards] = useState([]); // string[] of standard codes
 
   // Plan state
   const [plan, setPlan] = useState(null);
@@ -80,6 +86,19 @@ export default function PlannerPage() {
   const [syncToClassroom, setSyncToClassroom] = useState(false);
   const [editingDay, setEditingDay] = useState(null);
   const calUploadRef = useRef(null);
+
+  // My Plans (saved-plan list) + unit week-tab navigation
+  const [savedPlans, setSavedPlans] = useState([]);
+  const [activeWeek, setActiveWeek] = useState(0);
+
+  // Reset the unit week-tab whenever a different plan is loaded.
+  useEffect(() => { setActiveWeek(0); setEditingDay(null); }, [plan?.plan_id]);
+
+  // Keep the My Plans list fresh whenever we land back on the pre-planning screen.
+  useEffect(() => {
+    if (!activeClassId || plan) return;
+    fetchSavedPlans();
+  }, [activeClassId, plan]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasClassroom = activeClass?.google_classroom_course_id;
 
@@ -121,6 +140,7 @@ export default function PlannerPage() {
           duration_type: duration === 'custom' ? 'week' : duration,
           selected_days: duration === 'day' ? [selectedDays[0] || 'mon'] : selectedDays,
           week_start_date: formatDate(weekStart),
+          period_length_minutes: periodLength,
           // Teacher preferences
           material_types: selectedMaterials,
           content_source: contentSource,
@@ -202,16 +222,81 @@ export default function PlannerPage() {
     handleSuggest();
   }
 
+  async function exportPlanById(planId) {
+    if (!planId) return;
+    setExportingId(planId);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/v1/plans/${planId}/export-pdf`, { method: 'POST' });
+      if (res?.pdf_url) window.open(res.pdf_url, '_blank');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setExportingId(null);
+    }
+  }
+
+  async function fetchSavedPlans() {
+    if (!activeClassId) return;
+    try {
+      const data = await apiFetch(`/api/v1/plans?class_id=${activeClassId}`);
+      setSavedPlans(data?.plans || []);
+    } catch {
+      /* non-fatal — the list just stays as-is */
+    }
+  }
+
+  async function handleOpenPlan(planId) {
+    setError(null);
+    try {
+      const row = await apiFetch(`/api/v1/plans/${planId}`);
+      const pdata = row?.plan_data || {};
+      setApproved(null);
+      setActiveWeek(0);
+      if (row?.duration_type) setDuration(row.duration_type);
+      // Reconstruct the same shape /suggest returns so the preview renders.
+      setPlan({ ...pdata, plan_id: row.plan_id, duration_type: row.duration_type, status: row.status });
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function handleDeletePlan(planId) {
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/plans/${planId}`, { method: 'DELETE' });
+      setSavedPlans(prev => prev.filter(p => p.plan_id !== planId));
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   async function handleSaveEdit(dayIndex, updatedDay) {
     if (!plan?.plan_id) return;
-    const updatedPlans = [...(plan.daily_plans || [])];
-    updatedPlans[dayIndex] = updatedDay;
     try {
-      await apiFetch(`/api/v1/plans/${plan.plan_id}/modify`, {
-        method: 'PUT',
-        body: JSON.stringify({ daily_plans: updatedPlans }),
-      });
-      setPlan({ ...plan, daily_plans: updatedPlans });
+      if (Array.isArray(plan.weeks) && plan.weeks.length > 0) {
+        // Unit plan — update the day inside the active week, keep weeks[] + the
+        // week-0 daily_plans (used by generation) consistent, and persist both.
+        const newWeeks = plan.weeks.map((wk, wi) =>
+          wi === activeWeek
+            ? { ...wk, daily_plans: (wk.daily_plans || []).map((d, di) => (di === dayIndex ? updatedDay : d)) }
+            : wk
+        );
+        const newDaily = activeWeek === 0 ? (newWeeks[0]?.daily_plans || []) : (plan.daily_plans || []);
+        await apiFetch(`/api/v1/plans/${plan.plan_id}/modify`, {
+          method: 'PUT',
+          body: JSON.stringify({ weeks: newWeeks, daily_plans: newDaily }),
+        });
+        setPlan({ ...plan, weeks: newWeeks, daily_plans: newDaily });
+      } else {
+        const updatedPlans = [...(plan.daily_plans || [])];
+        updatedPlans[dayIndex] = updatedDay;
+        await apiFetch(`/api/v1/plans/${plan.plan_id}/modify`, {
+          method: 'PUT',
+          body: JSON.stringify({ daily_plans: updatedPlans }),
+        });
+        setPlan({ ...plan, daily_plans: updatedPlans });
+      }
       setEditingDay(null);
     } catch (e) {
       setError(e.message);
@@ -233,6 +318,12 @@ export default function PlannerPage() {
 
   const weekEnd = new Date(weekStart);
   weekEnd.setDate(weekEnd.getDate() + 4);
+
+  // Unit plans carry weeks[]; week/day plans only carry daily_plans. currentDays
+  // is the set of days the preview is showing (the active week, or the single week).
+  const planWeeks = Array.isArray(plan?.weeks) && plan.weeks.length > 0 ? plan.weeks : null;
+  const safeWeek = planWeeks ? Math.min(activeWeek, planWeeks.length - 1) : 0;
+  const currentDays = planWeeks ? (planWeeks[safeWeek]?.daily_plans || []) : (plan?.daily_plans || []);
 
   return (
     <div className="max-w-[1000px] mx-auto">
@@ -300,6 +391,16 @@ export default function PlannerPage() {
             ))}
           </div>
         )}
+
+        <div className="flex items-center gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+          <Clock className="w-4 h-4" style={{ color: 'var(--text-light)' }} />
+          <span className="text-[13px] font-semibold" style={{ color: 'var(--text-mid)' }}>Class length</span>
+          <input type="number" min="20" max="180" step="5" value={periodLength}
+            onChange={e => setPeriodLength(parseInt(e.target.value) || 50)}
+            className="w-20 px-2 py-1 rounded-lg text-[13px] text-center"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }} />
+          <span className="text-[13px]" style={{ color: 'var(--text-light)' }}>min per day</span>
+        </div>
       </div>
 
       {/* ── PRE-PLANNING CONFIGURATION ── */}
@@ -472,6 +573,58 @@ export default function PlannerPage() {
             <Sparkles className="w-4 h-4" />
             Suggest Plan
           </button>
+
+          {/* ── MY PLANS — saved plans for this class, openable across sessions ── */}
+          {savedPlans.length > 0 && (
+            <div className="rounded-card p-5 mt-5"
+              style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+              <div className="flex items-center gap-2 mb-3">
+                <FileText className="w-4 h-4" style={{ color: 'var(--coral)' }} />
+                <h2 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>My Plans</h2>
+              </div>
+              <div className="space-y-2">
+                {savedPlans.map(p => {
+                  const dt = p.duration_type || 'week';
+                  const label = p.title || `${dt.charAt(0).toUpperCase()}${dt.slice(1)} Plan`;
+                  const sub = [p.subject, p.grade_level && `Grade ${p.grade_level}`, p.week_start_date]
+                    .filter(Boolean).join(' · ');
+                  return (
+                    <div key={p.plan_id} className="flex items-center justify-between gap-3 p-3 rounded-xl"
+                      style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+                      <button onClick={() => handleOpenPlan(p.plan_id)}
+                        className="text-left flex-1 min-w-0"
+                        style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+                        <div className="text-[13px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>
+                          {label}
+                        </div>
+                        {sub && (
+                          <div className="text-[11px] truncate" style={{ color: 'var(--text-light)' }}>{sub}</div>
+                        )}
+                      </button>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold"
+                          style={{ background: 'rgba(216,108,82,0.1)', color: 'var(--coral)' }}>
+                          {p.status}
+                        </span>
+                        <button onClick={() => exportPlanById(p.plan_id)} disabled={exportingId === p.plan_id}
+                          title="Export PDF" className="p-1.5 rounded-lg disabled:opacity-50"
+                          style={{ color: 'var(--text-mid)' }}>
+                          {exportingId === p.plan_id
+                            ? <Loader2 className="w-4 h-4 animate-spin" />
+                            : <Download className="w-4 h-4" />}
+                        </button>
+                        <button onClick={() => handleDeletePlan(p.plan_id)}
+                          title="Delete plan" className="p-1.5 rounded-lg"
+                          style={{ color: 'var(--text-light)' }}>
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -510,13 +663,29 @@ export default function PlannerPage() {
             <p className="text-[13px]" style={{ color: 'var(--text-dark)' }}>{plan.rationale}</p>
           </div>
 
+          {/* Week tabs — only for multi-week unit plans */}
+          {planWeeks && planWeeks.length > 1 && (
+            <div className="flex gap-2 mb-4 flex-wrap">
+              {planWeeks.map((wk, wi) => (
+                <button key={wi} onClick={() => { setActiveWeek(wi); setEditingDay(null); }}
+                  className="px-4 py-2 rounded-xl text-[13px] font-semibold transition-colors"
+                  style={safeWeek === wi
+                    ? { background: 'var(--coral)', color: 'white' }
+                    : { background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }
+                  }>
+                  Week {wk.week_number || wi + 1}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Day tiles — each opens RefineDayModal */}
           <div className="mb-4">
             <p className="text-[12px] font-semibold mb-2" style={{ color: 'var(--text-mid)' }}>
               Refine each day — confirm materials before generating
             </p>
-            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max((plan.daily_plans || []).length, 1)}, minmax(0,1fr))` }}>
-              {(plan.daily_plans || []).map((dp, i) => {
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(currentDays.length, 1)}, minmax(0,1fr))` }}>
+              {currentDays.map((dp, i) => {
                 const wos = dp.work_orders || [];
                 const confirmedCount = wos.filter(w => w.confirmed).length;
                 const done = wos.length > 0 && confirmedCount === wos.length;
@@ -551,7 +720,7 @@ export default function PlannerPage() {
 
           {/* Rationale fold below tiles — keep visible */}
           <div className="space-y-3 mb-6">
-            {(plan.daily_plans || []).map((dp, i) => (
+            {currentDays.map((dp, i) => (
               <DayCard key={i} day={dp} onEdit={() => setEditingDay(i)} />
             ))}
           </div>
@@ -614,8 +783,8 @@ export default function PlannerPage() {
             )}
 
             {(() => {
-              const allConfirmed = (plan.daily_plans || []).every(d => (d.work_orders || []).every(w => w.confirmed));
-              const pendingCount = (plan.daily_plans || []).reduce((sum, d) => sum + (d.work_orders || []).filter(w => !w.confirmed).length, 0);
+              const allConfirmed = currentDays.length > 0 && currentDays.every(d => (d.work_orders || []).every(w => w.confirmed));
+              const pendingCount = currentDays.reduce((sum, d) => sum + (d.work_orders || []).filter(w => !w.confirmed).length, 0);
               return (
             <div className="flex gap-3">
               <button onClick={handleApprove} disabled={approving || !allConfirmed}
@@ -626,6 +795,11 @@ export default function PlannerPage() {
                   : allConfirmed
                     ? <><CheckCircle className="w-4 h-4" /> Accept &amp; Generate</>
                     : <>Confirm all {pendingCount > 0 ? `(${pendingCount} remaining)` : ''}</>}
+              </button>
+              <button onClick={() => exportPlanById(plan.plan_id)} disabled={exportingId === plan.plan_id}
+                className="px-4 py-3 rounded-xl font-semibold text-[14px] flex items-center gap-2 disabled:opacity-50"
+                style={{ color: 'var(--text-mid)', background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+                {exportingId === plan.plan_id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export PDF
               </button>
               <button onClick={handleStartOver}
                 className="px-4 py-3 rounded-xl font-semibold text-[14px] flex items-center gap-2"
@@ -715,9 +889,9 @@ export default function PlannerPage() {
       )}
 
       {/* Refine Day Modal */}
-      {editingDay !== null && plan?.daily_plans?.[editingDay] && (
+      {editingDay !== null && currentDays[editingDay] && (
         <RefineDayModal
-          day={plan.daily_plans[editingDay]}
+          day={currentDays[editingDay]}
           subject={activeClass?.subject || ''}
           classDefaultAccommodations={activeClass?.default_accommodations || []}
           onSave={(updated) => handleSaveEdit(editingDay, updated)}

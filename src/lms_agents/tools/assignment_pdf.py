@@ -1,0 +1,105 @@
+"""Server-side PDF for generated assignments (Phase 0 of docs/CHAT_FIRST_PLAN.md).
+
+The stored HTML of an assignment (``file_paths.student_html`` / ``answer_key_html``)
+is rendered to a Letter PDF with Playwright Chromium (already in the api image for the
+deck pipeline), stored in the generated bucket under
+``assignments/{id}/v{version}/{variant}.pdf`` and served through a short-lived
+presigned URL, the same way the worksheet shelf serves its PDFs. The object is cached
+by (assignment, version, variant), so a refine that bumps ``version`` gets a fresh file
+and an unchanged sheet never renders twice.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+VARIANTS = ("student", "teacher")
+_TEACHER_ALIASES = {"teacher", "answer_key", "key", "with_key"}
+
+
+class PdfUnavailable(RuntimeError):
+    """The assignment has no rendered HTML (still generating, failed, or skipped)."""
+
+
+def bucket_name() -> str:
+    return os.environ.get("S3_BUCKET_GENERATED", "lulia-generated")
+
+
+def normalize_variant(variant: str | None) -> str:
+    return "teacher" if (variant or "").strip().lower() in _TEACHER_ALIASES else "student"
+
+
+def pdf_key(assignment_id: str, version: int | None, variant: str) -> str:
+    try:
+        v = max(1, int(version or 1))
+    except (TypeError, ValueError):
+        v = 1
+    return f"assignments/{assignment_id}/v{v}/{normalize_variant(variant)}.pdf"
+
+
+def html_for(row: dict, variant: str) -> str:
+    fp = row.get("file_paths") or {}
+    if not isinstance(fp, dict):
+        return ""
+    key = "answer_key_html" if normalize_variant(variant) == "teacher" else "student_html"
+    return fp.get(key) or ""
+
+
+def html_to_pdf_bytes(html: str, *, timeout_ms: int = 60_000) -> bytes:
+    """Render one HTML document to a Letter PDF. SYNC: call via asyncio.to_thread."""
+    from playwright.sync_api import sync_playwright
+
+    # The Python templates set `@page { margin: 0; size: letter }` and pad `.page`
+    # themselves; Gemini-rendered HTML usually does not, so give it a margin.
+    margin = "0" if "@page" in html else "0.3in"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(timeout_ms)
+            # "load" rather than "networkidle": a blocked font CDN must not hang the render.
+            page.set_content(html, wait_until="load")
+            try:
+                page.wait_for_load_state("networkidle", timeout=8_000)
+            except Exception:  # noqa: BLE001 - fonts may never settle; print anyway
+                pass
+            page.emulate_media(media="print")
+            pdf = page.pdf(
+                format="Letter",
+                print_background=True,
+                prefer_css_page_size=True,
+                margin={"top": margin, "bottom": margin, "left": margin, "right": margin},
+            )
+        finally:
+            browser.close()
+    return pdf
+
+
+def ensure_pdf(
+    assignment_id: str,
+    row: dict,
+    variant: str = "student",
+    *,
+    download_name: str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Render (or reuse) the PDF for ``row`` and return ``{key, url, cached, variant, version}``."""
+    from src.lms_agents.tools import storage
+
+    variant = normalize_variant(variant)
+    html = html_for(row, variant)
+    if not html.strip():
+        raise PdfUnavailable("This assignment has no rendered copy yet.")
+    version = row.get("version") or 1
+    key = pdf_key(assignment_id, version, variant)
+    bucket = bucket_name()
+    cached = (not force) and storage.exists(bucket, key)
+    if not cached:
+        pdf = html_to_pdf_bytes(html)
+        storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
+        log.info(f"[assignment_pdf] rendered {key} ({len(pdf)} bytes)")
+    url = storage.presigned_get(bucket, key, download_name=download_name)
+    return {"key": key, "url": url, "cached": cached, "variant": variant, "version": version}

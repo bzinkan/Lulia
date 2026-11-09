@@ -20,6 +20,7 @@ ALIGN_PROVIDER env var and dispatch through get_provider(name).
 """
 
 from __future__ import annotations
+from src.lms_agents.tools.claude_client import get_client, response_text
 
 import json
 import logging
@@ -161,14 +162,14 @@ def _anthropic_sync(prompt: str) -> dict | None:
         return None
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
-        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-4-5-20251001")
+        client = get_client(api_key=api_key)
+        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-5-5")
         resp = client.messages.create(
             model=model,
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
         return parse_response(text)
     except Exception as e:
         log.warning(f"Anthropic sync alignment call failed: {e}")

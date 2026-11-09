@@ -17,10 +17,18 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.tools.llm_usage import usage_context
 
 log = logging.getLogger(__name__)
 
-QA_SCORE_GATE = 80
+
+def _usage(wo: dict, aid: str):
+    """llm_usage context for one assignment: every Claude call in a step gets its ids."""
+    return usage_context(
+        assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id")
+    )
+
+# Ship rule: assignment_crew.qa_verdict_passes (QA_APPROVE_SCORE env, default 80).
 
 
 async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> None:
@@ -103,8 +111,10 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     # Phase 1: prepare (curriculum + pre-fetch + pedagogy brief).
     async def _prepare():
-        from src.lms_agents.crews.assignment_crew import prepare_generation
-        return prepare_generation(wo)
+        from src.lms_agents.crews.assignment_crew import prepare_generation, set_stage
+        set_stage(aid, "brief")
+        with _usage(wo, aid):
+            return prepare_generation(wo)
 
     prep = await step.run("prepare", _prepare)
     curriculum_output = prep["curriculum_output"]
@@ -121,14 +131,21 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         # Bind the loop vars as defaults so the step body captures THIS attempt's
         # values (not the final ones).
         async def _attempt(_pc=prior_content, _rn=revision_notes):
-            from src.lms_agents.crews.assignment_crew import run_one_attempt
-            return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn)
+            from src.lms_agents.crews.assignment_crew import run_one_attempt, set_stage
+            set_stage(aid, "writing")
+            with _usage(wo, aid):
+                return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn,
+                                       assignment_id=aid)
 
         result = await step.run(f"attempt-{attempt}", _attempt)
         score = (result.get("qa") or {}).get("score", 0) or 0
         if best is None or score > ((best.get("qa") or {}).get("score", 0) or 0):
             best = result
-        if (result.get("qa") or {}).get("approved", False) and score >= QA_SCORE_GATE:
+        from src.lms_agents.crews.assignment_crew import qa_verdict_passes
+        if qa_verdict_passes(
+            result.get("qa") or {},
+            strict_standards=str(curriculum_output.get("standards_source") or "selected") == "selected",
+        ):
             log.info(f"[Inngest] Assignment APPROVED on attempt {attempt} (score {score})")
             break
         prior_content = result.get("content")
@@ -143,7 +160,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # chained inside one step can exceed the ~240s Azure ingress limit (which
     # silently strands the step and makes Inngest retry it forever).
     async def _format_student():
-        from src.lms_agents.crews.assignment_crew import render_format_view
+        from src.lms_agents.crews.assignment_crew import render_format_view, set_stage
+        set_stage(aid, "rendering")
         return render_format_view(
             eff_wo, best["content"], best["rubric"], pedagogy_brief,
             answer_key=False, skip_format=skip_format,
@@ -162,13 +180,15 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         "student_html": fmt_student.get("student_html", ""),
         "answer_key_html": fmt_key.get("answer_key_html", ""),
         "skipped": fmt_student.get("skipped", False),
+        "renderer": fmt_student.get("renderer"),
     }
 
     # Phase 4: persist (UPDATE the pending row to 'complete') + post-hooks.
     async def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
         return finalize_assignment(
-            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid
+            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
+            pedagogy_brief=pedagogy_brief,
         )
 
     await step.run("store", _finalize)

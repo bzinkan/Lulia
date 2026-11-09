@@ -4,6 +4,7 @@ AI Fill Engine — fills custom template canvas with AI-generated content.
 Teacher designs a template with fillable areas, then AI Fill generates
 content for each area based on standards, topic, and difficulty.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -13,7 +14,9 @@ import anthropic
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_AI_FILL_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+)
 
 # Component types and what AI needs to generate for each
 FILLABLE_TYPES = {
@@ -74,7 +77,7 @@ def ai_fill_template(
 
     standards_text = ", ".join(standards) if standards else "grade-appropriate"
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
     prompt = (
         f"Fill these template components with educational content:\n\n"
         f"Subject: {subject}\nGrade: {grade}\nTopic: {topic}\n"
@@ -99,7 +102,7 @@ def ai_fill_template(
             model=SONNET, max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
         match = re.search(r"\{[\s\S]*\}", text)
         if match:
             filled_data = json.loads(match.group())

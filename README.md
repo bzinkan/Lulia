@@ -1,22 +1,24 @@
 # Lulia Lesson Lab
 
-**AI-powered LMS for individual K-12 teachers.** Upload your curriculum, approve a weekly plan, and Lulia generates everything — lesson plans, worksheets, interactive activities, videos, and grading — all standards-aligned, never repeated.
+**Personal curriculum engine for individual K-12 teachers.** Upload your curriculum, standards, and past materials; Lulia learns your classroom and builds next week's ready-to-teach lesson pack.
 
-> Pre-production. Phases 1–28 complete. Running locally via Docker Compose; ready for AWS deployment.
+> Pre-production. Phases 1–30 complete. Runs locally via Docker Compose and in a live Azure dev environment. Production target is Azure; legacy AWS service calls remain only where the runtime still depends on Bedrock, Polly, or Transcribe.
 
 ---
 
 ## What it does
 
-| Surface | What it produces |
+| Launch Surface | What it does |
 |---|---|
-| **Planner** | A weekly plan from your curriculum + state standards. Per-day refinement before generation. |
+| **Curriculum** | Upload pacing guides, standards, and teaching materials so each class has its own context. |
+| **Next Week** | A weekly plan from your curriculum + state standards, with per-day refinement before generation. |
 | **Print & Go** | One-shot worksheet generator with live standards auto-match. |
-| **Interactive activities** | Six structured engines (crossword, word search, flashcards, timeline, number line, fill-in-blank) where Gemini emits data only — engine code is human-authored, so no LLM-written JS can crash at runtime. Plus an **artifact mode** where Gemini-2.5-Pro writes a full HTML file for ad-hoc topics (MCQ, drag-drop, hotspot, etc.) with a validator + retry guard. |
-| **Video** | Strategy still undecided. The curated Video Library is the current low-cost candidate; generated videos, upload processing, and short clips remain retained fallback/experiment paths. |
-| **Grading** | Claude vision OCR + 5 grading methods + mastery tracking, surfaced in the unified Grades tab. |
-| **Calendar / Curriculum / Analytics** | Living curriculum tracking, school-calendar overlay, class-mastery and standards-coverage views. |
-| **Image Library** | Teacher uploads + Wikimedia Commons fallback, semantically searchable via Gemini-vision captioning on upload. |
+| **Library** | Teacher-uploaded curriculum and exemplar materials for reference-grounded generation. |
+| **Grades** | Claude vision OCR + 5 grading methods + mastery tracking, surfaced in the unified Grades tab. |
+| **Reteach** | The launch path for evidence-loop recommendations after exit tickets and reviewed work. |
+| **Accommodations** | Same-design IEP/504/ELL/Gifted versions attached to generated lesson-pack artifacts. |
+
+Retained secondary surfaces still exist in the codebase behind product-mode/config gates: interactives, video library, short clips, community sharing, design studio, Canva, admin tooling, analytics, and games backend.
 
 > ⚠ **Live Games / Arcade is shelved** for the initial launch (Phase 28). The 16 game shells, the `/games` / `/play` / `/join` UI, and the Arcade tab are removed from the dashboard. The backend (`routers/games.py`, `websocket/game_server.py`, `tools/game_session_manager.py`, the `/api/v1/games/*` endpoints, the `arcade_*` and `game_*` tables) stays intentionally intact because the feature may be reused later; re-enabling is a frontend-first effort.
 
@@ -31,11 +33,12 @@
 | Database | PostgreSQL 16 + pgvector + pg_trgm (40+ tables; alembic migrations from a stamped baseline) |
 | Dashboard | Next.js 14 App Router, Retro Earth design system (DM Serif Display + Nunito, coral/sage/teal/mustard palette, 3D Pillow nav icons) |
 | Real-time | FastAPI WebSocket (game backend, currently dormant); Redis for game session state |
-| Storage | MinIO in dev, S3 in prod — 6 buckets (`lulia-uploads`, `-generated`, `-scans`, `-templates`, `-activities`, video library) |
+| Storage | MinIO in dev, Azure Blob in Azure via `tools/storage.py`; S3-compatible fallback retained |
 | Workflows | Inngest dev container (8288) — durable plan-approval, video upload processing |
-| Rate limiting | slowapi (in-memory in dev, Redis-backed in prod via `RATE_LIMIT_STORAGE_URI`) |
+| Rate limiting | slowapi (in-memory in dev, Redis-backed in cloud via `RATE_LIMIT_STORAGE_URI`) |
 | Payments | Stripe subscriptions + credit packs, atomic charging via `SELECT FOR UPDATE` |
-| Production | AWS ECS/Fargate, RDS, S3, SQS, SES, Bedrock, CloudFront |
+| Production target | Azure Container Apps, PostgreSQL Flexible Server + pgvector, Blob Storage, Key Vault, Container Registry, App Insights |
+| Still using AWS APIs | Bedrock Titan v2 embeddings, Polly TTS, Transcribe, and some boto3-compatible paths until migrated |
 
 ## Quick start (development)
 
@@ -49,7 +52,7 @@ cp .env.example .env.development           # then edit with your API keys
 #    ANTHROPIC_API_KEY      — Claude (content + grading + vision)
 #    GOOGLE_GEMINI_API_KEY  — Gemini (interactive + image captioning)
 #    JWT_SECRET             — 48+ char random string for auth tokens
-#    AWS_*                  — only if you want Bedrock embedding locally
+#    AWS_*                  — only if you want Bedrock embedding / Polly / Transcribe locally
 #    STRIPE_*               — only if testing billing
 # Everything else has a sensible local default.
 
@@ -72,6 +75,18 @@ URLs after `docker compose up`:
 | Inngest dev | http://localhost:8288 |
 | Postgres | localhost:5433 (lulia/lulia/devpassword) |
 
+## Product mode
+
+The default product mode is the focused launch workflow:
+
+```bash
+LULIA_PRODUCT_MODE=launch
+LULIA_MATERIAL_SOURCE=library
+LULIA_BILLING_ENABLED=0
+```
+
+Launch mode shows the core teacher loop: Dashboard, Curriculum, Next Week, Print & Go, Grades, Reteach, Library, and Billing. Set `LULIA_PRODUCT_MODE=full` to reveal retained secondary surfaces such as videos, community, design studio, and broad tool-menu pages.
+
 ## Project structure
 
 ```
@@ -93,7 +108,7 @@ dashboard/
 scripts/                 DB init, standards import, seed data, alembic baseline, content ingestion CLIs
 tests/                   pytest critical-path + tenant-isolation + html-security tests
 docs/                    DEVELOPMENT.md, STRIPE_SETUP.md, PRE_AWS_CHECKLIST.md, CHANGELOG.md
-data/content/            Local OER content (gitignored, S3 in prod)
+data/content/            Local OER content (gitignored; object storage in cloud)
 ```
 
 ## Auth model
@@ -148,7 +163,7 @@ docker compose exec api python scripts/ingest.py status
 - [`CLAUDE.md`](CLAUDE.md) — Architectural decisions, build phases, "do not change" rules
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — local setup, project structure, adding templates/pages
 - [`docs/STRIPE_SETUP.md`](docs/STRIPE_SETUP.md) — Stripe products, webhook setup, test cards
-- [`docs/PRE_AWS_CHECKLIST.md`](docs/PRE_AWS_CHECKLIST.md) — pre-deployment verification (now also tracked as a release-gate label on PRs)
+- [`docs/PRE_AWS_CHECKLIST.md`](docs/PRE_AWS_CHECKLIST.md) — legacy AWS checklist retained for unmigrated service-call notes; Azure is the current deployment target
 - [`CHANGELOG.md`](CHANGELOG.md) — every phase documented
 
 ## License

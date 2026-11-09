@@ -15,6 +15,13 @@ services:
       - S3_PUBLIC_ENDPOINT=http://localhost:9000
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
+      # Local dev only: keep the legacy `?teacher_id=` fallback working.
+      # tools/auth.py now fails CLOSED when DEV_AUTH_BYPASS is unset, so the
+      # cloud deploy (which never sets it) rejects anonymous requests while
+      # compose keeps dev scripts working. Override with DEV_AUTH_BYPASS=0 in
+      # your shell (or the root .env, which compose reads for interpolation);
+      # note `environment:` wins over .env.development for this key.
+      - DEV_AUTH_BYPASS=${DEV_AUTH_BYPASS:-1}
     depends_on:
       db:
         condition: service_healthy
@@ -27,6 +34,7 @@ services:
       - ./scripts:/app/scripts
       - ./tests:/app/tests
       - ./data/prebuilt_activities:/app/data/prebuilt_activities:ro
+      - ./data/prebuilt_worksheets:/app/data/prebuilt_worksheets:ro
       - ./data/state_standards:/app/data/state_standards:ro
       - ./data/content:/data/content
       - "C:/Users/zinka/OneDrive/Desktop/Lulia Reference Material:/refs:ro"
@@ -72,39 +80,50 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
+    # minio/minio and minio/mc are no longer pullable anonymously from Docker Hub
+    # (2026-11). The Bitnami legacy build is the same server, configured by env:
+    # MINIO_DEFAULT_BUCKETS creates the five lulia-* buckets on first start
+    # (":download" = anonymous read, matching the old createbuckets policies).
+    image: bitnamilegacy/minio:latest
+    # The minio_data volume predates this image and is root-owned; Bitnami runs as
+    # uid 1001 by default, so run as root locally to keep the existing data.
+    user: "0:0"
     ports:
       - "9000:9000"
       - "9001:9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_DATA_DIR: /data
+      MINIO_DEFAULT_BUCKETS: "lulia-uploads:download,lulia-generated:download,lulia-scans,lulia-templates,lulia-activities:download"
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 5
       start_period: 5s
 
   createbuckets:
-    image: minio/mc
+    # Idempotent safety net for volumes created before MINIO_DEFAULT_BUCKETS existed;
+    # uses the mc client bundled in the Bitnami image.
+    image: bitnamilegacy/minio:latest
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin;
-      mc mb --ignore-existing local/lulia-uploads;
-      mc mb --ignore-existing local/lulia-generated;
-      mc mb --ignore-existing local/lulia-scans;
-      mc mb --ignore-existing local/lulia-templates;
-      mc mb --ignore-existing local/lulia-activities;
-      mc anonymous set download local/lulia-uploads;
-      mc anonymous set download local/lulia-generated;
-      mc anonymous set download local/lulia-activities;
+      MC=/opt/bitnami/minio-client/bin/mc;
+      $$MC alias set local http://minio:9000 minioadmin minioadmin;
+      $$MC mb --ignore-existing local/lulia-uploads;
+      $$MC mb --ignore-existing local/lulia-generated;
+      $$MC mb --ignore-existing local/lulia-scans;
+      $$MC mb --ignore-existing local/lulia-templates;
+      $$MC mb --ignore-existing local/lulia-activities;
+      $$MC anonymous set download local/lulia-uploads;
+      $$MC anonymous set download local/lulia-generated;
+      $$MC anonymous set download local/lulia-activities;
       echo 'All buckets created + public read set';
       "
 

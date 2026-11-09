@@ -4,6 +4,7 @@ embedded, standards-tagged entries in knowledge_chunks.
 
 Supports: PDF, DOCX, TXT, URL
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -229,7 +230,7 @@ def tag_chunks_with_standards(
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
     except Exception as e:
         log.warning(f"Failed to init Anthropic client: {e}")
         for c in chunks:
@@ -255,11 +256,11 @@ def tag_chunks_with_standards(
 
         try:
             response = client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-haiku-5-5",
                 max_tokens=1024,
                 messages=[{"role": "user", "content": prompt}],
             )
-            text = response.content[0].text.strip()
+            text = response_text(response).strip()
             # Extract JSON array from response
             match = re.search(r"\[.*\]", text, re.DOTALL)
             if match:

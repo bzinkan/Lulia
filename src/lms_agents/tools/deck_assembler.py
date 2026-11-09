@@ -48,8 +48,10 @@ def images_to_pdf_bytes(png_paths: list[str]) -> bytes:
     return buf.getvalue()
 
 
-def images_to_pptx(png_paths: list[str], out_path: str, title: str = "") -> str:
-    """Pack PNG slides into a 16:9 PPTX, each slide a single full-bleed image."""
+def images_to_pptx(png_paths: list[str], out_path: str, title: str = "",
+                   notes: list[str] | None = None) -> str:
+    """Pack PNG slides into a 16:9 PPTX, each slide a single full-bleed image.
+    `notes[i]`, when given, becomes slide i's speaker notes (the teacher deck)."""
     from pptx import Presentation
     from pptx.util import Inches
 
@@ -59,9 +61,11 @@ def images_to_pptx(png_paths: list[str], out_path: str, title: str = "") -> str:
     prs.slide_width = Inches(SLIDE_W_IN)
     prs.slide_height = Inches(SLIDE_H_IN)
     blank = prs.slide_layouts[6]  # fully blank layout
-    for p in png_paths:
+    for i, p in enumerate(png_paths):
         slide = prs.slides.add_slide(blank)
         slide.shapes.add_picture(p, 0, 0, width=prs.slide_width, height=prs.slide_height)
+        if notes and i < len(notes) and notes[i]:
+            slide.notes_slide.notes_text_frame.text = str(notes[i])
     if title:
         prs.core_properties.title = title
     prs.save(out_path)

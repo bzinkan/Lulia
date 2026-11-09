@@ -13,10 +13,17 @@ Questions may carry a structured `visual` field that the visual_renderer
 module converts into inline SVG. This replaces the older pattern of LLMs
 embedding bracketed text like "[Image: ten-frame with 5 dots]" in
 question_text — see visual_renderer.py for the supported types.
+
+The sheet family (worksheet, exit ticket, quiz, task cards, homework packet,
+study guide) shares the Retro Earth band / name bar / question block helpers
+below (Phase 34). `packet_day_plan` and `shape_brief` are also used by the
+Content Agent and refine prompts so a generated packet and a switched-to
+packet have the same shape.
 """
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from src.lms_agents.tools.visual_renderer import get_visual_css, render_visual
@@ -27,7 +34,7 @@ TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 THEMES_DIR = TEMPLATES_DIR / "shared_themes"
 
 # Module-level theme state — set by render_template(), read by _base_css()
-_current_theme = "modern_clean"
+_current_theme = "retro_earth"
 
 
 def get_template_config(template_id: str) -> dict:
@@ -79,6 +86,20 @@ THEMES = {
         "text_muted": "#9CA3AF", "border": "#6EE7B7", "border_light": "#D1FAE5",
         "success": "#B45309", "success_bg": "#FEF3C7",
     },
+    # The app's own palette (dashboard-frontend skill) and the look of the
+    # worksheet shelf (Worksheets/_tools/wsgen.py): coral question circles,
+    # teal title band, mustard name bar, warm paper. Default since Phase 31.
+    "retro_earth": {
+        "name": "Retro Earth",
+        "primary": "#D86C52", "primary_light": "#E8A0A8", "primary_lighter": "#F0C4B8",
+        "primary_lightest": "#F8E3DB", "primary_bg": "#FFF6F1", "primary_dark": "#B8533C",
+        "primary_darkest": "#3A322C",
+        "heading_font": "'DM Serif Display', Georgia, serif", "body_font": "'Nunito', system-ui, sans-serif",
+        "bg": "#FFFCF6", "bg_tint": "#F5EDE0", "text": "#3A322C", "text_secondary": "#6B5E52",
+        "text_muted": "#9C8F7C", "border": "#D9CDBA", "border_light": "#EDE4D3",
+        "success": "#4E8C96", "success_bg": "#E6F0F1",
+        "band": "#4E8C96", "band2": "#DAB04E", "accent2": "#6BA08A",
+    },
 }
 
 
@@ -86,7 +107,7 @@ def _base_css(theme: str | None = None) -> str:
     """Shared CSS for all templates with theme support via CSS custom properties."""
     t = THEMES.get(theme or _current_theme, THEMES["modern_clean"])
     css_vars = (
-        f"@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600&display=swap');\n"
+        f"@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600&family=Nunito:wght@400;700;800&display=swap');\n"
         f":root {{\n"
         f"  --t-primary: {t['primary']}; --t-primary-light: {t['primary_light']};\n"
         f"  --t-primary-lighter: {t['primary_lighter']}; --t-primary-lightest: {t['primary_lightest']};\n"
@@ -98,6 +119,8 @@ def _base_css(theme: str | None = None) -> str:
         f"  --t-text-muted: {t['text_muted']}; --t-border: {t['border']};\n"
         f"  --t-border-light: {t['border_light']};\n"
         f"  --t-success: {t['success']}; --t-success-bg: {t['success_bg']};\n"
+        f"  --t-band: {t.get('band', t['primary'])}; --t-band2: {t.get('band2', t['primary_lightest'])};\n"
+        f"  --t-accent2: {t.get('accent2', t['primary_light'])};\n"
         f"}}\n"
     )
     return """
@@ -112,9 +135,10 @@ def _base_css(theme: str | None = None) -> str:
         background: var(--t-bg);
       }
       .page {
+        --pad-y: 0.6in; --pad-x: 0.7in;
         width: 8.5in;
         min-height: 11in;
-        padding: 0.6in 0.7in;
+        padding: var(--pad-y) var(--pad-x);
         margin: 0 auto;
         position: relative;
       }
@@ -175,6 +199,23 @@ def _base_css(theme: str | None = None) -> str:
         margin-bottom: 16px;
         border-radius: 0 8px 8px 0;
       }
+      .scaffold {
+        border: 1px solid var(--t-primary-lighter);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 14px;
+        font-size: 12px;
+        page-break-inside: avoid;
+      }
+      .scaffold-title {
+        font-weight: 700;
+        color: var(--t-primary-darkest);
+        margin-bottom: 6px;
+      }
+      .scaffold ol, .scaffold ul { margin: 4px 0 0 18px; padding: 0; }
+      .scaffold li { margin-bottom: 3px; }
+      .scaffold .vocab-term { font-weight: 700; }
+      .scaffold .scaffold-answer { margin-top: 6px; font-weight: 600; }
       .question {
         margin-bottom: 14px;
         page-break-inside: avoid;
@@ -241,10 +282,147 @@ def _base_css(theme: str | None = None) -> str:
         border-top: 1px solid var(--t-border-light);
         padding-top: 6px;
       }
+      /* Sheet look (render_worksheet): the shelf's band + name bar + coral
+         question circles, scoped to .sheet so other templates are untouched. */
+      body.sheet-body { background: var(--t-bg-tint); padding: 18px 0; }
+      .page.sheet { background: var(--t-bg); border-radius: 14px; overflow: hidden;
+        box-shadow: 0 6px 26px rgba(58,50,44,.14); font-size: 15px; }
+      .sheet-band { background: var(--t-band); color: #fff;
+        margin: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)) 0;
+        padding: 18px var(--pad-x) 16px; }
+      .sheet-band .kicker { font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+        opacity: .92; font-weight: 800; margin: 0 0 4px; }
+      .sheet-band h1 { color: #fff; font-weight: 400; font-size: 27px; line-height: 1.05; margin: 0 0 8px; }
+      .sheet-band .meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; font-weight: 700; }
+      .sheet-band .chip { background: rgba(255,255,255,.22); padding: 3px 10px; border-radius: 20px; }
+      .sheet-namebar { display: flex; gap: 26px; margin: 0 calc(-1 * var(--pad-x)) 18px;
+        padding: 11px var(--pad-x); background: var(--t-band2); color: var(--t-primary-darkest);
+        font-weight: 800; font-size: 14px; }
+      .sheet-namebar .fill { flex: 1; border-bottom: 2px dotted currentColor; min-width: 80px; }
+      .sheet .instructions { background: #fff; border-left: 5px solid var(--t-primary); border-radius: 6px;
+        padding: 11px 16px; font-size: 14.5px; color: var(--t-text); margin-bottom: 18px; }
+      .sheet .question { margin: 0 0 14px; padding: 0 0 12px; border-bottom: 1px dashed var(--t-border); }
+      .sheet .question:last-of-type { border-bottom: none; }
+      .sheet .qnum { display: inline-flex; align-items: center; justify-content: center;
+        width: 29px; height: 29px; border-radius: 50%; background: var(--t-primary); color: #fff;
+        font-weight: 800; font-size: 15px; margin-right: 9px; vertical-align: middle; }
+      .sheet .question-text { font-size: 14.5px; font-weight: 700; }
+      .sheet .answer-line { height: 30px; border-bottom: 2px solid var(--t-border); margin: 10px 0 0 38px; }
+      .sheet .question-visual { margin-left: 38px; }
+      .sheet .word-bank { background: #fff; border: 2px solid var(--t-accent2); border-radius: 12px; }
+      .sheet .word-bank-word { border: 2px solid var(--t-accent2); border-radius: 10px; font-weight: 800; }
+      .sheet .scaffold { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; font-size: 13.5px; }
+      .sheet .scaffold-title { font-family: var(--t-heading-font); font-weight: 400; font-size: 17px; color: var(--t-band); }
+      .sheet .answer-key-answer { color: var(--t-primary-dark); }
+      .sheet .footer { position: static; margin-top: 18px; text-align: left; font-weight: 700; }
+      /* Sheet family (Phase 34): exit ticket, quiz, task cards, packet, study guide. */
+      .sheet-band.slim { margin-top: 0; padding: 12px var(--pad-x) 10px; }
+      .sheet-band.slim h1 { font-size: 21px; margin-bottom: 4px; }
+      .sheet-band.slim .meta { font-size: 11px; }
+      .sheet-namebar.slim { padding: 7px var(--pad-x); font-size: 12.5px; margin-bottom: 12px; }
+      /* Two tickets per page as two cards: the band keeps inside the card (no bleed,
+         nothing clipped) and a ticket never splits across pages. */
+      .sheet .half-page { min-height: 4.2in; max-height: none; overflow: visible; }
+      .sheet .ticket { break-inside: avoid; page-break-inside: avoid; }
+      .sheet .ticket .sheet-band.slim { margin: 0; padding: 9px 16px 8px; border-radius: 12px 12px 0 0; }
+      .sheet .ticket .sheet-band.slim h1 { font-size: 19px; margin-bottom: 3px; }
+      .sheet .ticket .sheet-band.slim .meta { font-size: 10px; }
+      .sheet .ticket .sheet-band.slim .chip { padding: 1px 8px; }
+      .sheet .ticket .sheet-namebar.slim { margin: 0 0 8px; padding: 5px 16px; font-size: 12px; }
+      .sheet .ticket .instructions { padding: 6px 12px; font-size: 12.5px; margin-bottom: 8px; }
+      .sheet .ticket .question { margin: 0 0 6px; padding: 0 0 6px; }
+      .sheet .ticket .question-text { font-size: 13.5px; }
+      .sheet .ticket .qnum { width: 25px; height: 25px; font-size: 13px; }
+      .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
+      .sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }
+      .sheet .sheet-cut { border-top: 2px dashed var(--t-border); margin: 14px 0 16px; }
+      .sheet .answer-lines-multi { margin: 10px 0 0 38px; }
+      .sheet .answer-lines-multi .line { height: 28px; border-bottom: 2px solid var(--t-border); }
+      .sheet .key-answer { margin: 6px 0 0 38px; font-size: 14px; }
+      .sheet .key-why { color: var(--t-text-secondary); font-weight: 400; }
+      .sheet .pts { float: right; font-size: 11.5px; font-weight: 800; color: var(--t-text-muted); margin-top: 6px; }
+      .sheet .scorebox { margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
+        background: #fff; border: 2px solid var(--t-primary-darkest); border-radius: 10px; padding: 2px 12px; font-weight: 800; }
+      .sheet .scorebox .blank { display: inline-block; width: 44px; border-bottom: 2px solid var(--t-text); height: 16px; }
+      .sheet .section-total { text-align: right; font-size: 12px; font-weight: 800; color: var(--t-text-muted); margin: 4px 0 16px; }
+      .sheet .section-total.grand { font-size: 14px; color: var(--t-text); border-top: 2px solid var(--t-border); padding-top: 8px; }
+      .sheet .day-head { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 14px; padding: 10px 14px;
+        background: var(--t-primary-bg); border-left: 5px solid var(--t-accent2); border-radius: 6px; break-inside: avoid; }
+      .sheet .day-head .day-name { font-family: var(--t-heading-font); font-size: 20px; line-height: 1.1; color: var(--t-band); white-space: nowrap; }
+      .sheet .day-head .day-focus { font-size: 12.5px; color: var(--t-text-secondary); line-height: 1.45; }
+      .sheet .day-head .focus-item { margin: 1px 0; }
+      .sheet .code { display: inline-block; font-weight: 800; color: var(--t-primary-darkest); background: #fff;
+        border: 1px solid var(--t-border); border-radius: 6px; padding: 0 6px; margin-right: 6px; font-size: 11px; }
+      .sheet .week { margin: 0 0 14px; }
+      .sheet .week-title { font-family: var(--t-heading-font); font-size: 17px; color: var(--t-band); margin: 0 0 4px; }
+      .sheet .week-row { display: flex; gap: 12px; padding: 5px 0; border-bottom: 1px dashed var(--t-border);
+        font-size: 12.5px; align-items: baseline; }
+      .sheet .week-day { width: 112px; flex: none; font-weight: 800; color: var(--t-primary-darkest); }
+      .sheet .week-focus { flex: 1; color: var(--t-text-secondary); line-height: 1.45; }
+      .sheet .week-focus .focus-item { margin: 1px 0; }
+      .sheet .week-count { font-size: 11px; color: var(--t-text-muted); font-weight: 800; margin-left: 4px; }
+      .sheet .standards-list .focus-item { margin: 3px 0; font-size: 12.5px; color: var(--t-text-secondary); }
+      .sheet .packet-note { font-size: 12.5px; color: var(--t-text-secondary); margin: -6px 0 14px; }
+      .sheet .sign-block { margin-top: 14px; padding-top: 10px; border-top: 2px solid var(--t-border); display: flex; gap: 18px;
+        align-items: flex-end; font-weight: 800; font-size: 13px; break-inside: avoid; }
+      .sheet .sign-block .fill, .sheet .sign-note .fill { flex: 1; display: inline-block; border-bottom: 2px solid var(--t-text); min-width: 120px; height: 16px; }
+      .sheet .sign-note { display: flex; gap: 10px; margin-top: 8px; font-size: 12px; font-weight: 800; color: var(--t-text-secondary); }
+      .sheet .study-section { margin: 0 0 20px; }
+      .sheet .study-box { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; padding: 10px 14px; margin: 0 0 12px;
+        font-size: 13.5px; break-inside: avoid; }
+      .sheet .study-box .box-title { font-family: var(--t-heading-font); font-size: 16px; color: var(--t-band); margin-bottom: 4px; }
+      .sheet .study-box ol, .sheet .study-box ul { margin: 4px 0 0 18px; }
+      .sheet .study-box li { margin-bottom: 3px; }
+      .sheet .study-box .vocab-term { font-weight: 800; }
+      .sheet .study-box .scaffold-answer { margin-top: 6px; font-weight: 800; color: var(--t-primary-dark); }
+      .sheet .try-label { font-family: var(--t-heading-font); font-size: 16px; color: var(--t-primary); margin: 4px 0 8px; }
+      .sheet .card.task-card { border: 2px solid var(--t-border); border-radius: 14px; padding: 14px 40px 12px 14px; background: #fff; }
+      .sheet .card.task-card .qnum { position: absolute; top: 10px; right: 10px; margin: 0; }
+      .sheet .card.task-card .answer-line { margin-left: 0; height: 26px; }
+      .sheet .card.task-card .key-answer { margin-left: 0; }
+      .sheet .rec-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 22px; }
+      .sheet .rec-box { display: flex; align-items: flex-end; gap: 8px; }
+      .sheet .rec-box .fill { flex: 1; border-bottom: 2px solid var(--t-border); height: 26px; }
+      /* Packet nights: questions as a 2-column grid of work boxes that fill the
+         page, so a night with four visuals still prints on one page. */
+      .sheet.packet-page .sheet-band { padding: 12px var(--pad-x) 11px; }
+      .sheet.packet-page .sheet-band h1 { font-size: 23px; margin-bottom: 6px; }
+      .sheet.packet-page .day-head { margin-bottom: 10px; padding: 8px 12px; }
+      .sheet.packet-page .instructions { margin-bottom: 12px; padding: 9px 14px; }
+      .sheet .packet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 10px; }
+      .sheet .packet-grid.one { grid-template-columns: 1fr; }
+      .sheet .packet-grid .question { display: flex; flex-direction: column; margin: 0; padding: 10px 12px 12px;
+        border: 2px solid var(--t-border); border-radius: 12px; background: #fff; min-height: 2.45in; break-inside: avoid; }
+      .sheet .packet-grid .question-text { font-size: 14px; }
+      .sheet .packet-grid .question-visual { margin: 8px 0 4px; padding: 2px 0; align-self: center; max-width: 100%; }
+      .sheet .packet-grid .question-visual svg { max-width: 100%; height: auto; }
+      .sheet .packet-grid .answer-line { margin: auto 0 0; height: 26px; }
+      /* Reading passage and the claim / evidence / reasoning frame (Phase 4). */
+      .sheet .passage.reading { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; padding: 14px 18px;
+        margin: 0 0 16px; font-size: 14px; line-height: 1.7; }
+      .sheet .passage-title { font-family: var(--t-heading-font); font-size: 18px; color: var(--t-band); margin-bottom: 8px; }
+      .sheet .passage.reading p { margin: 0 0 8px; }
+      .sheet .pnum { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+        background: var(--t-primary-lightest); color: var(--t-primary-dark); font-size: 11px; font-weight: 800; margin-right: 8px; vertical-align: middle; }
+      .sheet .passage-source { font-size: 11.5px; color: var(--t-text-muted); text-align: right; margin-top: 4px; }
+      .sheet .cer-question { font-weight: 700; margin-bottom: 8px; }
+      .sheet .cer-row { display: flex; gap: 12px; margin: 8px 0; }
+      .sheet .cer-label { width: 92px; flex: none; font-weight: 800; color: var(--t-primary-darkest); }
+      .sheet .cer-body { flex: 1; }
+      .sheet .cer-starter { font-style: italic; color: var(--t-text-secondary); }
+      .sheet .cer .answer-lines-multi { margin: 6px 0 0; }
+      .sheet .cer-exemplar { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--t-border); }
+      .page.sheet.multi + .page.sheet.multi { margin-top: 18px; }
+      @media print {
+        .page.sheet.multi { min-height: 0; page-break-after: always; break-after: page; }
+        .page.sheet.multi:last-child { page-break-after: auto; break-after: auto; }
+        .page.sheet.multi + .page.sheet.multi { margin-top: 0; }
+      }
       /* Print */
       @media print {
         body { background: white; }
-        .page { padding: 0.5in 0.6in; margin: 0; box-shadow: none; }
+        body.sheet-body { padding: 0; }
+        .page { --pad-y: 0.5in; --pad-x: 0.6in; padding: var(--pad-y) var(--pad-x); margin: 0; box-shadow: none; border-radius: 0; }
         .no-print { display: none; }
         @page { margin: 0; size: letter; }
       }
@@ -407,6 +585,391 @@ def _base_css(theme: str | None = None) -> str:
 """
 
 
+def _render_scaffolds(content: dict, answer_key: bool = False) -> tuple[str, str]:
+    """Worksheet-level scaffolds the Pedagogy Brief can require (worked example,
+    vocabulary box, graphic organizer before the questions; self-check after).
+    Returns (before_questions_html, after_questions_html)."""
+    from html import escape as _esc
+
+    sc = content.get("scaffolds")
+    if not isinstance(sc, dict):
+        return "", ""
+    before = []
+    we = sc.get("worked_example")
+    if isinstance(we, dict) and (we.get("problem") or we.get("steps")):
+        steps = "".join(f"<li>{_esc(str(s))}</li>" for s in (we.get("steps") or []) if s)
+        before.append(
+            '<div class="scaffold"><div class="scaffold-title">Worked Example</div>'
+            f'<div>{_esc(str(we.get("problem") or ""))}</div>'
+            + (f"<ol>{steps}</ol>" if steps else "")
+            + (f'<div class="scaffold-answer">Answer: {_esc(str(we["answer"]))}</div>' if we.get("answer") else "")
+            + "</div>"
+        )
+    vb = sc.get("vocabulary_box")
+    if isinstance(vb, list) and vb:
+        items = []
+        for entry in vb:
+            if isinstance(entry, dict) and entry.get("term"):
+                items.append(f'<li><span class="vocab-term">{_esc(str(entry["term"]))}</span>'
+                             + (f": {_esc(str(entry.get('definition')))}" if entry.get("definition") else "") + "</li>")
+            elif isinstance(entry, str) and entry:
+                items.append(f'<li><span class="vocab-term">{_esc(entry)}</span></li>')
+        if items:
+            before.append('<div class="scaffold"><div class="scaffold-title">Vocabulary</div><ul>' + "".join(items) + "</ul></div>")
+    go = sc.get("graphic_organizer")
+    if isinstance(go, dict) and go.get("steps"):
+        steps = "".join(f"<li>{_esc(str(s))}<div class=\"answer-line\"></div></li>" for s in go["steps"] if s)
+        before.append(
+            f'<div class="scaffold"><div class="scaffold-title">{_esc(str(go.get("title") or "Plan Your Work"))}</div>'
+            f"<ol>{steps}</ol></div>"
+        )
+    after = ""
+    sp = sc.get("self_check_prompt")
+    if isinstance(sp, (str, list)) and sp:
+        text = "<br>".join(_esc(str(s)) for s in sp) if isinstance(sp, list) else _esc(sp)
+        after = f'<div class="scaffold"><div class="scaffold-title">Check Yourself</div><div>{text}</div></div>'
+    cer = sc.get("cer_frame")
+    if isinstance(cer, dict) and (cer.get("question") or cer.get("claim_starter")):
+        after += _cer_frame_html(cer, answer_key)
+    return "".join(before), after
+
+
+# ---------------------------------------------------------------------------
+# The sheet family (Phase 34): shared pieces so exit tickets, quizzes, task
+# cards, homework packets and study guides carry the worksheet's Retro Earth
+# look (band, name bar, coral question circles) and render visuals the same way.
+# ---------------------------------------------------------------------------
+_CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA\.)?", re.IGNORECASE)
+DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
+PACKET_DAYS = 5
+GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
+
+
+def short_code(code) -> str:
+    """4.NF.A.2 for CCSS.Math.Content.4.NF.A.2; other codes unchanged."""
+    return _CODE_PREFIX_RE.sub("", str(code or "").strip())
+
+
+def packet_day_plan(n: int, days: int = PACKET_DAYS) -> list[int]:
+    """How many questions each night of a weekly packet gets: dealt as evenly
+    as possible, extras on the earliest nights, empty nights dropped
+    (20 -> [4, 4, 4, 4, 4]; 22 -> [5, 5, 4, 4, 4]; 3 -> [1, 1, 1])."""
+    n = max(0, int(n or 0))
+    if n == 0:
+        return []
+    base, extra = divmod(n, days)
+    return [s for s in (base + (1 if i < extra else 0) for i in range(days)) if s > 0]
+
+
+def packet_days(questions: list) -> list[dict]:
+    """The nights of a packet: [{index, label, review, questions}]. The fifth
+    group, when there is one, is the Friday Review."""
+    out, pos = [], 0
+    for i, size in enumerate(packet_day_plan(len(questions))):
+        out.append({
+            "index": i + 1,
+            "label": DAY_LABELS[i] if i < len(DAY_LABELS) else f"Day {i + 1}",
+            "review": i == PACKET_DAYS - 1,
+            "questions": list(questions[pos:pos + size]),
+        })
+        pos += size
+    return out
+
+
+def day_plan_text(n: int) -> str:
+    """'Monday 4, Tuesday 4, Wednesday 4, Thursday 4, Friday Review 4' for prompts."""
+    sizes = packet_day_plan(n)
+    return ", ".join(
+        f"{DAY_LABELS[i] if i < len(DAY_LABELS) else f'Day {i + 1}'} {s}" for i, s in enumerate(sizes)
+    )
+
+
+def _template_shape(template_id: str, question_count: int) -> str:
+    """The renderer's own description of what a template needs from the content
+    JSON beyond questions. Shared by the Content Agent prompt and the refine
+    prompt so a generated packet and a switched-to packet get the same shape."""
+    if template_id == "homework_packet":
+        return (
+            "HOMEWORK PACKET SHAPE: the questions are dealt in order into nights: "
+            f"{day_plan_text(question_count)}. Order them so each night stays on one standard where "
+            "possible and the Friday Review (the last group) mixes every standard of the week. Title: the "
+            "topic followed by 'Homework Packet'. `instructions`: one or two sentences a student reads each "
+            "night. Add a top-level `standards_glossary` object: for every standard_code used, one plain "
+            "sentence a parent can read (at most 20 words, no jargon, no code names)."
+        )
+    if template_id == "study_guide":
+        return (
+            "STUDY GUIDE SHAPE: keep the practice questions. Fill `scaffolds.vocabulary_box` with 4-8 "
+            "student-friendly terms, each {\"term\", \"definition\", \"standard_code\"}. Fill "
+            "`scaffolds.worked_examples` with ONE worked example per standard_code used: "
+            "{\"standard_code\", \"problem\", \"steps\": [...], \"answer\"}, written for a student reviewing "
+            "alone, with the answer stated. Fill `scaffolds.self_check_prompt`. Add a top-level "
+            "`standards_glossary` object: for every standard_code used, one plain sentence a student can read "
+            "(at most 20 words). Title: the topic followed by 'Study Guide'. `instructions`: how to use the "
+            "guide, in one or two sentences."
+        )
+    return ""
+
+
+PASSAGE_WORDS = {"K": "20-40", "1": "50-90", "2": "100-160", "3": "200-350", "4": "300-500",
+                 "5": "400-650", "6": "500-800", "7": "600-900", "8": "700-1000"}
+_READING_CODE_RE = re.compile(r"(?:^|[.\s])R[LI]\.(?:K|\d)", re.IGNORECASE)
+
+
+def passage_words(grade) -> str:
+    """Passage length for the grade, mirroring the ELA packs' passage_length_words."""
+    g = str(grade or "").strip().upper()
+    return PASSAGE_WORDS.get(g, "800-1200" if g.isdigit() else "300-500")
+
+
+def is_reading(codes, template_id: str = "") -> bool:
+    """A reading-literature / reading-informational standard (RL / RI), or the
+    reading comprehension template: the sheet needs a passage."""
+    if template_id == "reading_comprehension":
+        return True
+    return any(_READING_CODE_RE.search(str(c or "")) for c in (codes or []))
+
+
+def _reading_shape(grade, codes, template_id: str, subject) -> str:
+    if is_reading(codes, template_id):
+        return (
+            "READING SHAPE: write a top-level `passage` {title, text, source}: an original text for grade "
+            f"{grade or 'level'} of {passage_words(grade)} words, paragraphs separated by blank lines, fiction or "
+            "informational to fit the standard. Every question refers to the passage and names the paragraph it "
+            "draws on; put the questions in text order; no question is answerable without the text. The passage "
+            "is not a question and does not count toward the question count."
+        )
+    s = str(subject or "").lower()
+    if "ela" in s or "english" in s or "reading" in s or "language arts" in s:
+        return (
+            "If the standard is about reading a text (RL / RI), write a top-level `passage` {title, text, source} at "
+            f"{passage_words(grade)} words and make the questions refer to it; for grammar, writing or phonics "
+            "standards leave `passage` out."
+        )
+    return ""
+
+
+def _inquiry_shape(subject) -> str:
+    s = str(subject or "").lower()
+    if "science" in s or "social" in s or "history" in s or "civics" in s or "geography" in s:
+        return (
+            "EVIDENCE SHAPE: for questions that analyze data, give a `data_table` visual with real values (3-6 rows) "
+            "and ask about the table. When a standard asks students to explain, argue or construct an explanation, "
+            "add `scaffolds.cer_frame` {question, claim_starter, evidence_starter, reasoning_starter, exemplar}: it "
+            "renders as claim / evidence / reasoning lines after the questions, and the exemplar only on the key."
+        )
+    return ""
+
+
+def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None) -> str:
+    """The renderer's own description of what the content JSON needs beyond
+    questions, for the Content Agent prompt and the refine prompt alike: the
+    template's shape (packet nights, study guide scaffolds), a reading passage
+    for RL / RI standards, data tables and a CER frame for science and social
+    studies (chat-first Phases 3a and 4)."""
+    parts = [
+        _template_shape(template_id, question_count),
+        _reading_shape(grade, codes, template_id, subject),
+        _inquiry_shape(subject),
+    ]
+    return "\n".join(p for p in parts if p)
+
+
+def passage_paragraphs(passage) -> tuple[str, str, list[str]]:
+    """(title, source, paragraphs) from a passage object or a plain string."""
+    if isinstance(passage, dict):
+        text = str(passage.get("text") or "")
+        title, source = str(passage.get("title") or ""), str(passage.get("source") or "")
+    else:
+        text, title, source = str(passage or ""), "", ""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    return title, source, paragraphs
+
+
+def _passage_html(content: dict) -> str:
+    """The reading, as a numbered-paragraph box above the questions."""
+    from html import escape as esc
+    passage = content.get("passage") if isinstance(content, dict) else None
+    if not passage:
+        return ""
+    title, source, paragraphs = passage_paragraphs(passage)
+    if not paragraphs:
+        return ""
+    body = "".join(f'<p><span class="pnum">{i}</span>{esc(p)}</p>' for i, p in enumerate(paragraphs, 1))
+    head = f'<div class="passage-title">{esc(title)}</div>' if title else ""
+    tail = f'<div class="passage-source">{esc(source)}</div>' if source else ""
+    return f'<div class="passage reading">{head}{body}{tail}</div>'
+
+
+def _cer_frame_html(cer: dict, answer_key: bool = False) -> str:
+    """Claim / evidence / reasoning writing frame (science and social studies);
+    the exemplar shows only on the key."""
+    from html import escape as esc
+    rows = ""
+    for key, label in (("claim_starter", "Claim"), ("evidence_starter", "Evidence"), ("reasoning_starter", "Reasoning")):
+        starter = esc(str(cer.get(key) or ""))
+        rows += (
+            f'<div class="cer-row"><div class="cer-label">{label}</div><div class="cer-body">'
+            + (f'<div class="cer-starter">{starter}</div>' if starter else "")
+            + ('<div class="answer-lines-multi"><div class="line"></div><div class="line"></div></div>' if not answer_key else "")
+            + "</div></div>"
+        )
+    exemplar = ""
+    if answer_key and cer.get("exemplar"):
+        exemplar = f'<div class="cer-exemplar"><span class="answer-key-answer">Model answer:</span> {esc(str(cer["exemplar"]))}</div>'
+    question = f'<div class="cer-question">{esc(str(cer.get("question") or ""))}</div>' if cer.get("question") else ""
+    return f'<div class="scaffold cer"><div class="scaffold-title">Claim · Evidence · Reasoning</div>{question}{rows}{exemplar}</div>'
+
+
+def _visual_for(q: dict, answer_key: bool):
+    """The question's visual; a labeled diagram becomes a labeling task (numbered
+    lines + word bank) on the student copy and shows its labels on the key."""
+    v = q.get("visual") if isinstance(q, dict) else None
+    if isinstance(v, dict) and str(v.get("type") or "").lower() == "labeled_diagram" and v.get("labels") and not answer_key:
+        return {**v, "hide_labels": True}
+    return v
+
+
+def standards_glossary(content: dict) -> dict:
+    """{code: plain-language sentence} from the content JSON (dict or
+    [{code, description}] list); empty when absent."""
+    g = content.get("standards_glossary") if isinstance(content, dict) else None
+    out: dict = {}
+    if isinstance(g, dict):
+        for k, v in g.items():
+            if k and v:
+                out[str(k)] = str(v)
+    elif isinstance(g, list):
+        for e in g:
+            if isinstance(e, dict) and e.get("code") and (e.get("description") or e.get("text")):
+                out[str(e["code"])] = str(e.get("description") or e.get("text"))
+    return out
+
+
+def _codes_in(questions) -> list[str]:
+    seen: list[str] = []
+    for q in questions or []:
+        c = q.get("standard_code") if isinstance(q, dict) else None
+        if c and str(c) not in seen:
+            seen.append(str(c))
+    return seen
+
+
+def _code_chips(codes, extra=()) -> str:
+    chips = "".join(f'<span class="chip">{short_code(c)}</span>' for c in codes)
+    return chips + "".join(f'<span class="chip">{e}</span>' for e in extra)
+
+
+def _code_badges(codes) -> str:
+    return "".join(f'<span class="standard-badge">{c}</span>' for c in sorted(codes))
+
+
+def _pts(q) -> float:
+    try:
+        return float(q.get("points", 1) if q.get("points", 1) is not None else 1)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _fmt_pts(x) -> str:
+    x = float(x)
+    return str(int(x)) if x.is_integer() else f"{x:g}"
+
+
+def _total_points(questions) -> float:
+    return sum(_pts(q) for q in questions or [] if isinstance(q, dict))
+
+
+_NAMEBAR = ('<div class="sheet-namebar"><span>Name</span><span class="fill"></span>'
+            '<span>Date</span><span class="fill"></span></div>')
+_NAMEBAR_SLIM = ('<div class="sheet-namebar slim"><span>Name</span><span class="fill"></span>'
+                 '<span>Date</span><span class="fill"></span></div>')
+
+
+def _sheet_band(title: str, kicker: str, chips_html: str, *, answer_key: bool = False, slim: bool = False) -> str:
+    ak = " — Answer Key" if answer_key else ""
+    cls = "sheet-band slim" if slim else "sheet-band"
+    return (f'<div class="{cls}"><div class="kicker">Lulia Lesson Lab · {kicker}</div>'
+            f'<h1>{title}{ak}</h1><div class="meta">{chips_html}</div></div>')
+
+
+def _sheet_doc(title: str, body: str, *, answer_key: bool = False) -> str:
+    ak = " — Answer Key" if answer_key else ""
+    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}{ak}</title>{_base_css()}</head>'
+            f'<body class="sheet-body">{body}</body></html>')
+
+
+def _word_bank_html(items) -> str:
+    if not items:
+        return ""
+    words = "".join(f'<span class="word-bank-word">{w}</span>' for w in items)
+    return f'<div class="word-bank"><div class="word-bank-title">Word Bank</div><div class="word-bank-words">{words}</div></div>'
+
+
+def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = False, explanation: bool = False) -> str:
+    """One question: coral number circle, stem, optional badges, the visual,
+    then answer lines (student) or the answer (key)."""
+    num = q.get("question_number", "")
+    text = q.get("question_text", "")
+    diff = q.get("difficulty", "")
+    badges = ""
+    if answer_key and diff:
+        badges += f'<span class="difficulty-badge diff-{diff}">{diff}</span>'
+    if show_points:
+        pts = _pts(q)
+        badges += f'<span class="pts">{_fmt_pts(pts)} pt{"s" if pts != 1 else ""}</span>'
+    visual_html = render_visual(_visual_for(q, answer_key))
+    if answer_key:
+        ans = q.get("answer", "")
+        exp = q.get("explanation", "") if explanation else ""
+        tail = (f'<div class="key-answer"><span class="answer-key-answer">{ans}</span>'
+                + (f'<span class="key-why"> — {exp}</span>' if exp else "") + "</div>")
+    elif lines <= 1:
+        tail = '<div class="answer-line"></div>'
+    else:
+        tail = '<div class="answer-lines-multi">' + '<div class="line"></div>' * int(lines) + "</div>"
+    return (f'<div class="question"><div><span class="qnum">{num}</span>'
+            f'<span class="question-text">{text}</span>{badges}</div>{visual_html}{tail}</div>')
+
+
+def _focus_items(codes, glossary: dict, *, review: bool = False) -> str:
+    """One line per standard: the short code and its plain-language sentence."""
+    lead = '<div class="focus-item">Mixed practice from this week.</div>' if review else ""
+    return lead + "".join(
+        f'<div class="focus-item"><span class="code">{short_code(c)}</span>{glossary.get(c, "")}</div>' for c in codes
+    )
+
+
+def _day_head(label: str, codes, glossary: dict, *, review: bool = False) -> str:
+    return (f'<div class="day-head"><div class="day-name">{label}</div>'
+            f'<div class="day-focus">{_focus_items(codes, glossary, review=review)}</div></div>')
+
+
+def _vocab_box(entries, title: str = "Words to Know") -> str:
+    items = []
+    for entry in entries or []:
+        if isinstance(entry, dict) and entry.get("term"):
+            items.append(f'<li><span class="vocab-term">{entry["term"]}</span>'
+                         + (f": {entry.get('definition')}" if entry.get("definition") else "") + "</li>")
+        elif isinstance(entry, str) and entry:
+            items.append(f'<li><span class="vocab-term">{entry}</span></li>')
+    if not items:
+        return ""
+    return f'<div class="study-box"><div class="box-title">{title}</div><ul>{"".join(items)}</ul></div>'
+
+
+def _example_box(example: dict, title: str = "How to") -> str:
+    if not isinstance(example, dict) or not (example.get("problem") or example.get("steps")):
+        return ""
+    steps = "".join(f"<li>{s}</li>" for s in (example.get("steps") or []) if s)
+    return (f'<div class="study-box example"><div class="box-title">{title}</div>'
+            f'<div>{example.get("problem") or ""}</div>'
+            + (f"<ol>{steps}</ol>" if steps else "")
+            + (f'<div class="scaffold-answer">Answer: {example["answer"]}</div>' if example.get("answer") else "")
+            + "</div>")
+
+
+
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render a worksheet template."""
     title = content.get("title", "Worksheet")
@@ -414,6 +977,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     questions = content.get("questions", [])
     standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
     word_bank_items = content.get("word_bank", [])
+    scaffolds_top, scaffolds_bottom = _render_scaffolds(content, answer_key)
+    passage_html = _passage_html(content)
 
     standards_html = "".join(f'<span class="standard-badge">{s}</span>' for s in sorted(standards))
 
@@ -431,7 +996,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         diff_badge = f'<span class="difficulty-badge diff-{diff}">{diff}</span>' if diff and answer_key else ""
         pts_html = f'<span class="points">{pts} pt{"s" if pts > 1 else ""}</span>' if answer_key else ""
 
-        visual_html = render_visual(q.get("visual"))
+        visual_html = render_visual(_visual_for(q, answer_key))
 
         answer_html = ""
         if answer_key:
@@ -442,155 +1007,137 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
 
         questions_html += f"""
         <div class="question">
-          <div><span class="question-number">{num}.</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
+          <div><span class="qnum">{num}</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
           {visual_html}
           {answer_html}
         </div>"""
 
     ak_label = " — Answer Key" if answer_key else ""
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header">
-    <div class="header-left"><h1>{title}{ak_label}</h1><div class="subtitle">Standards-Aligned Assessment</div></div>
-    <div class="header-right">
-      <div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div>
-      <div class="field-line"><span class="field-label">Date:</span><span class="field-blank"></span></div>
-      <div class="field-line"><span class="field-label">Class:</span><span class="field-blank"></span></div>
-    </div>
+    kicker = "Answer Key" if answer_key else (config.get("name") or "Worksheet")
+    chips = "".join(f'<span class="chip">{s}</span>' for s in sorted(standards))
+    chips += f'<span class="chip">{len(questions)} questions</span>'
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}{ak_label}</title>{_base_css()}</head>
+<body class="sheet-body"><div class="page sheet">
+  <div class="sheet-band">
+    <div class="kicker">Lulia Lesson Lab · {kicker}</div>
+    <h1>{title}{ak_label}</h1>
+    <div class="meta">{chips}</div>
   </div>
-  <div class="standards-bar">{standards_html}</div>
+  <div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span><span class="fill"></span></div>
   <div class="instructions">{instructions}</div>
+  {passage_html}
   {word_bank_html}
+  {scaffolds_top}
   {questions_html}
-  <div class="footer">Generated by Lulia AI</div>
+  {scaffolds_bottom}
+  <div class="footer">Made with Lulia Lesson Lab · {standards_html}</div>
 </div></body></html>"""
 
 
 def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render task cards — 6 per page with answer cards on separate page."""
+    """Task cards, 2 per row with the coral number on each card, plus a
+    recording sheet page (student view). The key lists every card's answer."""
     title = content.get("title", "Task Cards")
-    questions = content.get("questions", [])
+    instructions = content.get("instructions", "")
+    questions = content.get("questions", []) or []
+    codes = _codes_in(questions)
+    kicker = config.get("name") or "Task Cards"
+    chips = _code_chips(codes, [f"{len(questions)} cards"])
 
-    cards_html = ""
+    cards = ""
     for q in questions:
         num = q.get("question_number", "")
         text = q.get("question_text", "")
         visual_html = render_visual(q.get("visual"))
         if answer_key:
-            ans = q.get("answer", "")
-            cards_html += f"""
-            <div class="card">
-              <div class="card-number">{num}</div>
-              <div class="question-text" style="margin-bottom:8px;">{text}</div>
-              {visual_html}
-              <div class="answer-key-answer">{ans}</div>
-            </div>"""
+            tail = f'<div class="key-answer"><span class="answer-key-answer">{q.get("answer", "")}</span></div>'
         else:
-            cards_html += f"""
-            <div class="card">
-              <div class="card-number">{num}</div>
-              <div class="question-text" style="padding-right:20px;">{text}</div>
-              {visual_html}
-            </div>"""
+            tail = '<div class="answer-line"></div>'
+        cards += (f'<div class="card task-card"><span class="qnum">{num}</span>'
+                  f'<div class="question-text">{text}</div>{visual_html}{tail}</div>')
 
-    ak_label = " — Answer Key" if answer_key else ""
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header">
-    <div class="header-left"><h1>{title}{ak_label}</h1></div>
-  </div>
-  <div class="card-grid card-grid-6">{cards_html}</div>
-  <div class="footer">Generated by Lulia AI &middot; Cut along card borders</div>
-</div></body></html>"""
+    note = instructions or "Cut along the borders. Work each card and write your answer on the recording sheet."
+    page1 = (f'<div class="page sheet multi">{_sheet_band(title, kicker, chips, answer_key=answer_key)}'
+             f'<div class="instructions">{note}</div>'
+             f'{_passage_html(content)}'
+             f'<div class="card-grid card-grid-6">{cards}</div>'
+             f'<div class="footer">Made with Lulia Lesson Lab · Cut along card borders · {_code_badges(codes)}</div></div>')
+    if answer_key:
+        return _sheet_doc(title, page1, answer_key=True)
+
+    boxes = "".join(
+        f'<div class="rec-box"><span class="qnum">{q.get("question_number", "")}</span><span class="fill"></span></div>'
+        for q in questions
+    )
+    page2 = (f'<div class="page sheet multi">{_sheet_band(title, f"{kicker} · Recording Sheet", chips)}{_NAMEBAR}'
+             f'<div class="instructions">Write the answer to each card next to its number.</div>'
+             f'<div class="rec-grid">{boxes}</div>'
+             f'<div class="footer">Made with Lulia Lesson Lab · Recording sheet</div></div>')
+    return _sheet_doc(title, page1 + page2)
+
+
+def ticket_fits_twice(questions, has_passage: bool = False) -> bool:
+    """Whether two copies of an exit ticket share one Letter page. A deterministic
+    estimate in inches (band + name bar, a line per question, more for a visual)
+    against the printable height; past it the sheet prints one copy per page
+    instead of clipping or spilling."""
+    if has_passage:
+        return False
+    est = 1.25 + sum(0.58 + (0.65 if isinstance(q, dict) and q.get("visual") else 0.0) for q in questions or [])
+    return est * 2 + 0.35 <= 9.8
 
 
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render exit tickets — 2 per page (half-page format)."""
+    """Exit ticket (half-page format): at most `max_questions` items under a
+    slim band; two copies on a page with a cut line when they fit
+    (`ticket_fits_twice`), otherwise one copy."""
     title = content.get("title", "Exit Ticket")
-    questions = content.get("questions", [])[:5]
+    instructions = content.get("instructions", "")
+    max_q = int(config.get("max_questions") or 5)
+    questions = (content.get("questions", []) or [])[:max_q]
+    codes = _codes_in(questions)
+    kicker = config.get("name") or "Exit Ticket"
+    chips = _code_chips(codes, [f"{len(questions)} questions"])
+    twice = not answer_key and ticket_fits_twice(questions, has_passage=bool(content.get("passage")))
 
-    def ticket_html(is_answer):
-        qs = ""
-        for q in questions:
-            num = q.get("question_number", "")
-            text = q.get("question_text", "")
-            visual_html = render_visual(q.get("visual"))
-            if is_answer:
-                ans = q.get("answer", "")
-                qs += f'<div class="question"><span class="question-number">{num}.</span><span class="question-text">{text}</span>{visual_html}<div style="margin-left:20px;margin-top:2px;"><span class="answer-key-answer">{ans}</span></div></div>'
-            else:
-                qs += f'<div class="question"><span class="question-number">{num}.</span><span class="question-text">{text}</span>{visual_html}<div class="answer-line"></div></div>'
-        ak = " — ANSWER KEY" if is_answer else ""
-        return f"""
-        <div class="half-page">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #F97316;padding-bottom:6px;margin-bottom:10px;">
-            <div><h2 style="margin:0;">{title}{ak}</h2></div>
-            <div style="text-align:right;font-size:11px;color:#78716C;">
-              <div>Name: <span style="border-bottom:1px solid #E7E5E4;width:100px;display:inline-block;">&nbsp;</span></div>
-              <div>Date: <span style="border-bottom:1px solid #E7E5E4;width:100px;display:inline-block;">&nbsp;</span></div>
-            </div>
-          </div>
-          {qs}
-        </div>"""
+    def ticket(is_key: bool) -> str:
+        qs = "".join(_q_block(q, is_key) for q in questions)
+        instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
+        reading = _passage_html(content) if not twice else ""
+        return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
+                f'{_NAMEBAR_SLIM}{instr}{reading}{qs}</div>')
 
     if answer_key:
-        body = ticket_html(True)
+        body = ticket(True) + f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
+    elif twice:
+        body = ticket(False) + '<div class="cut-line sheet-cut"></div>' + ticket(False)
     else:
-        body = ticket_html(False) + '<div class="half-divider"></div>' + ticket_html(False)
-
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">{body}<div class="footer">Generated by Lulia AI</div></div></body></html>"""
+        body = ticket(False)
+    return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
 def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render formal quiz/test layout with point values."""
+    """Quiz / test: band, name bar with a score box, point values on every
+    item, two answer lines per question; the key totals the points."""
     title = content.get("title", "Quiz")
     instructions = content.get("instructions", "Read each question carefully. Show all work.")
-    questions = content.get("questions", [])
-    standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
-    total_points = sum(q.get("points", 1) for q in questions)
+    questions = content.get("questions", []) or []
+    codes = _codes_in(questions)
+    total = _total_points(questions)
+    kicker = "Quiz" if (config.get("name") or "").startswith("Quiz") else (config.get("name") or "Quiz")
+    chips = _code_chips(codes, [f"{len(questions)} questions", f"{_fmt_pts(total)} points"])
 
-    standards_html = "".join(f'<span class="standard-badge">{s}</span>' for s in sorted(standards))
-
-    questions_html = ""
-    for q in questions:
-        num = q.get("question_number", "")
-        text = q.get("question_text", "")
-        pts = q.get("points", 1)
-        pts_html = f'<span class="points">/{pts}</span>'
-        visual_html = render_visual(q.get("visual"))
-
-        if answer_key:
-            ans = q.get("answer", "")
-            answer_html = f'<div style="margin-top:4px;margin-left:20px;"><span class="answer-key-answer">{ans}</span></div>'
-        else:
-            answer_html = '<div class="answer-lines-multi"><div class="line"></div><div class="line"></div></div>'
-
-        questions_html += f"""
-        <div class="question">
-          <div><span class="question-number">{num}.</span><span class="question-text">{text}</span>{pts_html}</div>
-          {visual_html}
-          {answer_html}
-        </div>"""
-
-    ak_label = " — ANSWER KEY" if answer_key else ""
-    score_box = f'<div style="border:2px solid #F97316;border-radius:10px;padding:8px 14px;text-align:center;"><div style="font-size:10px;color:#78350F;font-weight:600;">SCORE</div><div style="font-size:20px;font-weight:700;color:#1C1917;">__/{total_points}</div></div>' if not answer_key else f'<div style="font-size:12px;color:#78350F;font-weight:600;">Total: {total_points} points</div>'
-
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header">
-    <div class="header-left"><h1>{title}{ak_label}</h1><div class="subtitle">Assessment</div></div>
-    <div class="header-right">
-      <div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div>
-      <div class="field-line"><span class="field-label">Date:</span><span class="field-blank"></span></div>
-      {score_box}
-    </div>
-  </div>
-  <div class="standards-bar">{standards_html}</div>
-  <div class="instructions">{instructions}</div>
-  {questions_html}
-  <div class="footer">Generated by Lulia AI</div>
-</div></body></html>"""
+    body = _sheet_band(title, kicker, chips, answer_key=answer_key)
+    if not answer_key:
+        body += ('<div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span>'
+                 f'<span class="fill"></span><span class="scorebox">Score <span class="blank"></span> / {_fmt_pts(total)}</span></div>')
+    body += f'<div class="instructions">{instructions}</div>'
+    body += _passage_html(content)
+    body += "".join(_q_block(q, answer_key, lines=2, show_points=True) for q in questions)
+    if answer_key:
+        body += f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>'
+    body += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
+    return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
 def render_flashcards(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -740,50 +1287,82 @@ def render_morning_work(content: dict, config: dict, answer_key: bool = False) -
 
 
 def render_study_guide(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render study guide — organized by topic with vocabulary and practice."""
+    """Study guide grouped by standard: each section has the standard's plain
+    description, its vocabulary and worked example(s) from `scaffolds`, then
+    the practice questions. The key adds answers and explanations."""
     title = content.get("title", "Study Guide")
-    questions = content.get("questions", [])
-    standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
+    instructions = content.get("instructions", "")
+    questions = content.get("questions", []) or []
+    glossary = standards_glossary(content)
+    sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
 
-    standards_html = "".join(f'<span class="standard-badge">{s}</span>' for s in sorted(standards))
+    vocab = [e for e in (sc.get("vocabulary_box") or []) if (isinstance(e, dict) and e.get("term")) or (isinstance(e, str) and e)]
+    examples = [e for e in (sc.get("worked_examples") or []) if isinstance(e, dict) and (e.get("problem") or e.get("steps"))]
+    single = sc.get("worked_example")
+    if isinstance(single, dict) and (single.get("problem") or single.get("steps")):
+        examples.insert(0, single)
 
-    # Group by standard
-    by_standard = {}
+    codes = _codes_in(questions)
+    for e in examples + [v for v in vocab if isinstance(v, dict)]:
+        c = e.get("standard_code")
+        if c and str(c) not in codes:
+            codes.append(str(c))
+    by_code: dict = {}
+    general_qs = []
     for q in questions:
-        std = q.get("standard_code", "General")
-        by_standard.setdefault(std, []).append(q)
+        c = q.get("standard_code") if isinstance(q, dict) else None
+        (by_code.setdefault(str(c), []) if c else general_qs).append(q)
 
-    sections_html = ""
-    for std, qs in by_standard.items():
-        qs_html = ""
-        for q in qs:
-            num = q.get("question_number", "")
-            text = q.get("question_text", "")
-            if answer_key:
-                ans = q.get("answer", "")
-                exp = q.get("explanation", "")
-                qs_html += f'<div class="question"><span class="question-number">{num}.</span><span class="question-text">{text}</span><div class="study-example"><span class="answer-key-answer">{ans}</span>{" — " + exp if exp else ""}</div></div>'
-            else:
-                qs_html += f'<div class="question"><span class="question-number">{num}.</span><span class="question-text">{text}</span><div class="answer-line"></div></div>'
+    def _for(items, code):
+        return [e for e in items if isinstance(e, dict) and str(e.get("standard_code") or "") == code]
 
-        sections_html += f'<div class="study-topic"><h3>{std}</h3>{qs_html}</div>'
+    general_vocab = [v for v in vocab if not isinstance(v, dict) or not v.get("standard_code") or str(v["standard_code"]) not in codes]
+    general_examples = [e for e in examples if not e.get("standard_code") or str(e["standard_code"]) not in codes]
 
-    ak = " — Answer Key" if answer_key else ""
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header"><div class="header-left"><h1>{title}{ak}</h1><div class="subtitle">Review &amp; Practice</div></div>
-    <div class="header-right"><div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div></div>
-  </div>
-  <div class="standards-bar">{standards_html}</div>
-  {sections_html}
-  <div class="footer">Generated by Lulia AI</div>
-</div></body></html>"""
+    kicker = config.get("name") or "Study Guide"
+    chips = _code_chips(codes, [f"{len(questions)} practice questions"])
+    body = _sheet_band(title, kicker, chips, answer_key=answer_key)
+    if not answer_key:
+        body += _NAMEBAR
+    if instructions:
+        body += f'<div class="instructions">{instructions}</div>'
+    body += _passage_html(content)
+    body += _vocab_box(general_vocab)
+    body += "".join(_example_box(e, "Worked Example") for e in general_examples)
+
+    for code in codes:
+        body += '<div class="study-section">'
+        focus = f'<div class="focus-item">{glossary[code]}</div>' if glossary.get(code) else ""
+        body += (f'<div class="day-head"><div class="day-name">{short_code(code)}</div>'
+                 f'<div class="day-focus">{focus}</div></div>')
+        body += _vocab_box(_for(vocab, code))
+        body += "".join(_example_box(e) for e in _for(examples, code))
+        qs = by_code.get(code, [])
+        if qs:
+            body += '<div class="try-label">Try it</div>' + "".join(_q_block(q, answer_key, explanation=True) for q in qs)
+        body += "</div>"
+    if general_qs:
+        body += ('<div class="study-section"><div class="day-head"><div class="day-name">More Practice</div></div>'
+                 + "".join(_q_block(q, answer_key, explanation=True) for q in general_qs) + "</div>")
+
+    sp = sc.get("self_check_prompt")
+    if isinstance(sp, (str, list)) and sp:
+        text = "<br>".join(str(s) for s in sp) if isinstance(sp, list) else sp
+        body += f'<div class="study-box"><div class="box-title">Check Yourself</div><div>{text}</div></div>'
+    body += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
+    return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
 def render_reading_comprehension(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render reading comprehension — passage with line numbers + questions."""
     title = content.get("title", "Reading Comprehension")
-    passage = content.get("passage", content.get("instructions", ""))
+    raw_passage = content.get("passage", content.get("instructions", ""))
+    passage_title = ""
+    if isinstance(raw_passage, dict):   # Phase 4 passage object
+        passage_title = str(raw_passage.get("title") or "")
+        passage = str(raw_passage.get("text") or "")
+    else:
+        passage = str(raw_passage or "")
     questions = content.get("questions", [])
     vocabulary = content.get("vocabulary", [])
 
@@ -803,7 +1382,7 @@ def render_reading_comprehension(content: dict, config: dict, answer_key: bool =
         if current.strip():
             lines.append(current.strip())
 
-    passage_html = ""
+    passage_html = f'<div class="passage-title">{passage_title}</div>' if passage_title else ""
     for i, line in enumerate(lines, 1):
         passage_html += f'<div><span class="line-number">{i}</span>{line}</div>'
 
@@ -1171,52 +1750,81 @@ def render_anchor_chart(content: dict, config: dict, answer_key: bool = False) -
 
 
 def render_homework_packet(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render multi-page weekly homework packet. Mon-Thu + Friday review."""
+    """Weekly homework packet: a cover page (the week at a glance, the parent
+    note, word bank and scaffolds), then one page per night (Monday-Thursday +
+    Friday Review, see `packet_day_plan`), each with the band, the name bar and
+    a day header carrying the night's standards in plain language; the parent
+    signature closes the last night. The key is one document grouped by night
+    with per-night and grand point totals."""
     title = content.get("title", "Homework Packet")
-    questions = content.get("questions", [])
+    instructions = content.get("instructions", "")
+    questions = content.get("questions", []) or []
+    glossary = standards_glossary(content)
+    days = packet_days(questions)
+    n = len(days)
+    all_codes = _codes_in(questions)
+    kicker = config.get("name") or "Homework Packet"
+    scaffolds_top, scaffolds_bottom = _render_scaffolds(content, answer_key)
+    passage_html = _passage_html(content)
+    word_bank_html = _word_bank_html(content.get("word_bank"))
+    chips_all = _code_chips(all_codes, [f"{len(questions)} questions", f"{n} night{'s' if n != 1 else ''}"])
 
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday"]
-    per_day = max(1, len(questions) // 5) if len(questions) >= 5 else len(questions)
+    if answer_key:
+        body = _sheet_band(title, kicker, chips_all, answer_key=True)
+        grand = 0.0
+        for d in days:
+            body += _day_head(d["label"], _codes_in(d["questions"]), glossary, review=d["review"])
+            body += "".join(_q_block(q, True, show_points=True) for q in d["questions"])
+            sub = _total_points(d["questions"])
+            grand += sub
+            body += f'<div class="section-total">{d["label"]}: {_fmt_pts(sub)} points</div>'
+        body += f'<div class="section-total grand">Total: {_fmt_pts(grand)} points</div>'
+        body += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(all_codes)}</div>'
+        return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=True)
 
-    pages = ""
-    q_idx = 0
-    for day in days:
-        day_qs = ""
-        for j in range(per_day):
-            if q_idx >= len(questions):
-                break
-            q = questions[q_idx]
-            q_idx += 1
-            if answer_key:
-                day_qs += f'<div class="question"><span class="question-number">{q.get("question_number", "")}.</span><span class="question-text">{q.get("question_text", "")}</span><div style="margin-left:20px;margin-top:2px;"><span class="answer-key-answer">{q.get("answer", "")}</span></div></div>'
-            else:
-                day_qs += f'<div class="question"><span class="question-number">{q.get("question_number", "")}.</span><span class="question-text">{q.get("question_text", "")}</span><div class="answer-line"></div></div>'
-        pages += f'<div style="margin-bottom:20px;"><h2>{day}</h2>{day_qs}</div>'
+    if not days:
+        empty = f'<div class="page sheet">{_sheet_band(title, kicker, "")}{_NAMEBAR}<div class="instructions">No questions yet.</div></div>'
+        return _sheet_doc(title, empty)
 
-    # Friday review with remaining questions
-    friday_qs = ""
-    while q_idx < len(questions):
-        q = questions[q_idx]
-        q_idx += 1
-        if answer_key:
-            friday_qs += f'<div class="question"><span class="question-number">{q.get("question_number", "")}.</span><span class="question-text">{q.get("question_text", "")}</span><div style="margin-left:20px;margin-top:2px;"><span class="answer-key-answer">{q.get("answer", "")}</span></div></div>'
-        else:
-            friday_qs += f'<div class="question"><span class="question-number">{q.get("question_number", "")}.</span><span class="question-text">{q.get("question_text", "")}</span><div class="answer-line"></div></div>'
-    if friday_qs:
-        pages += f'<div style="margin-bottom:20px;"><h2>Friday Review</h2>{friday_qs}</div>'
+    # Cover: the week at a glance, so every night page is questions only.
+    span = ", Monday through Thursday, and a Friday review" if n == PACKET_DAYS else ""
+    week_rows = "".join(
+        f'<div class="week-row"><div class="week-day">{d["label"]}</div><div class="week-focus">'
+        + ("Mixed practice " if d["review"] else "")
+        + "".join(f'<span class="code">{short_code(c)}</span>' for c in _codes_in(d["questions"]))
+        + f'<span class="week-count">{len(d["questions"])} question{"s" if len(d["questions"]) != 1 else ""}</span></div></div>'
+        for d in days
+    )
+    cover = _sheet_band(title, f"{kicker} · This Week", chips_all) + _NAMEBAR
+    cover += (f'<div class="packet-note">One page each night{span}. '
+              "A grown-up signs the last page when the packet is done.</div>")
+    if instructions:
+        cover += f'<div class="instructions">{instructions}</div>'
+    cover += passage_html
+    cover += f'<div class="week"><div class="week-title">This week</div>{week_rows}</div>'
+    cover += ('<div class="week standards-list"><div class="week-title">The standards, in plain words</div>'
+              f'{_focus_items(all_codes, glossary)}</div>')
+    cover += word_bank_html + scaffolds_top
+    cover += f'<div class="footer">Made with Lulia Lesson Lab · {title} · cover</div>'
+    pages = f'<div class="page sheet multi packet-page packet-cover">{cover}</div>'
 
-    ak = " — Answer Key" if answer_key else ""
-    sig_line = '' if answer_key else '<div style="margin-top:20px;border-top:1px solid var(--t-border);padding-top:8px;font-size:11px;color:var(--t-text-muted);">Parent/Guardian Signature: _________________________ Date: __________</div>'
-
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header"><div class="header-left"><h1>{title}{ak}</h1><div class="subtitle">Weekly Practice</div></div>
-    <div class="header-right"><div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div></div>
-  </div>
-  {pages}
-  {sig_line}
-  <div class="footer">Generated by Lulia AI</div>
-</div></body></html>"""
+    for d in days:
+        codes = _codes_in(d["questions"])
+        chips = _code_chips(codes, [f"{len(d['questions'])} questions", f"Night {d['index']} of {n}"])
+        page = _sheet_band(title, f"{kicker} · {d['label']}", chips) + _NAMEBAR
+        page += _day_head(d["label"], codes, glossary, review=d["review"])
+        if instructions:
+            page += f'<div class="instructions">{instructions}</div>'
+        grid_cls = "packet-grid one" if len(d["questions"]) == 1 else "packet-grid"
+        page += f'<div class="{grid_cls}">' + "".join(_q_block(q, False) for q in d["questions"]) + "</div>"
+        if d["index"] == n:
+            page += scaffolds_bottom
+            page += ('<div class="sign-block"><span>Parent/Guardian Signature</span><span class="fill"></span>'
+                     '<span>Date</span><span class="fill"></span></div>'
+                     '<div class="sign-note"><span>Teacher note</span><span class="fill"></span></div>')
+        page += f'<div class="footer">Made with Lulia Lesson Lab · {title} · night {d["index"]} of {n}</div>'
+        pages += f'<div class="page sheet multi packet-page">{page}</div>'
+    return _sheet_doc(title, pages)
 
 
 def render_sub_plans(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -1407,6 +2015,89 @@ def render_lesson_plan(plan_data: dict, preset: str = "standard", theme: str = "
 </div></body></html>"""
 
 
+def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> str:
+    """Chat-first Phase 3b. Student view: the deck as 16:9 pages (one slide per
+    PDF page; on screen the slides scale to the viewer's width). Teacher view
+    (answer_key): Letter "notes pages", each slide above its speaker notes, with
+    answers on the practice slides and the answer-key slides at the end. The
+    slides themselves come from slide_html_builder.deck_slides."""
+    from src.lms_agents.tools.slide_html_builder import band_for, deck_slides, slide_css  # lazy: that module imports THEMES from here
+
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    work_order = {
+        "grade_level": meta.get("grade") or "",
+        "subject": meta.get("subject") or "",
+        "standards_ids": meta.get("codes") or _codes_in(content.get("questions") or []),
+    }
+    theme = _current_theme
+    band = band_for(work_order["grade_level"])
+    slides = deck_slides(content, work_order, theme, teacher=answer_key)
+    title = content.get("title") or deck.get("title") or "Slides"
+    css = slide_css(theme, band, standalone=False)
+    n = len(slides)
+
+    if not answer_key:
+        pages = "".join(
+            f'<section class="slide-page" data-kind="{s["kind"]}"><div class="slide"><div class="accent"></div>{s["body"]}</div></section>'
+            for s in slides
+        )
+        doc_css = """
+      body { margin: 0; background: #F5EDE0; }
+      .deck { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 0; }
+      .slide-page { width: 1920px; height: 1080px; overflow: hidden; border-radius: 14px; box-shadow: 0 6px 26px rgba(58,50,44,.14);
+        zoom: .3; }
+      @media (min-width: 700px)  { .slide-page { zoom: .36; } }
+      @media (min-width: 900px)  { .slide-page { zoom: .45; } }
+      @media (min-width: 1200px) { .slide-page { zoom: .6; } }
+      @media print {
+        @page { size: 13.333in 7.5in; margin: 0; }
+        body { background: #fff; }
+        .deck { display: block; padding: 0; gap: 0; }
+        .slide-page { zoom: .6667; border-radius: 0; box-shadow: none; page-break-after: always; break-after: page; }
+        .slide-page:last-child { page-break-after: auto; break-after: auto; }
+      }
+        """
+        return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}</title><style>{css}{doc_css}</style></head>'
+                f'<body><div class="deck">{pages}</div></body></html>')
+
+    pages = ""
+    for i, s in enumerate(slides, 1):
+        notes = s.get("notes") or ""
+        notes_html = "".join(f"<p>{line}</p>" for line in str(notes).split("\n") if line.strip()) or '<p class="muted">No notes for this slide.</p>'
+        pages += (
+            f'<section class="notes-page" data-kind="{s["kind"]}">'
+            f'<div class="slide-frame"><div class="slide"><div class="accent"></div>{s["body"]}</div></div>'
+            f'<div class="notes"><div class="notes-head"><span class="num">{i} / {n}</span><span class="kind">{s.get("title") or s["kind"]}</span></div>{notes_html}</div>'
+            f'<div class="notes-footer">Made with Lulia Lesson Lab · {title} · teacher notes</div>'
+            "</section>"
+        )
+    doc_css = """
+      body { margin: 0; background: #F5EDE0; font-family: 'Nunito', system-ui, sans-serif; color: #3A322C; }
+      .notes-deck { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 18px 0; }
+      .notes-page { width: 8.5in; min-height: 11in; background: #FFFCF6; border-radius: 14px; box-shadow: 0 6px 26px rgba(58,50,44,.14);
+        padding: .5in .5in .45in; display: flex; flex-direction: column; }
+      .slide-frame { width: 7.5in; height: 4.219in; overflow: hidden; border-radius: 10px; border: 1px solid #D9CDBA; }
+      .slide-frame .slide { zoom: .375; }
+      .notes { flex: 1; margin-top: .3in; font-size: 14px; line-height: 1.55; }
+      .notes-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; border-bottom: 2px solid #D9CDBA; padding-bottom: 6px; }
+      .notes-head .num { font-weight: 800; color: #D86C52; }
+      .notes-head .kind { font-family: 'DM Serif Display', Georgia, serif; font-size: 18px; color: #4E8C96; }
+      .notes p { margin: 0 0 8px; }
+      .notes .muted { color: #9C8F7C; }
+      .notes-footer { font-size: 10px; font-weight: 700; color: #9C8F7C; margin-top: 12px; }
+      @media print {
+        @page { size: letter; margin: 0; }
+        body { background: #fff; }
+        .notes-deck { display: block; padding: 0; gap: 0; }
+        .notes-page { border-radius: 0; box-shadow: none; min-height: 0; height: 11in; page-break-after: always; break-after: page; }
+        .notes-page:last-child { page-break-after: auto; break-after: auto; }
+      }
+    """
+    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title} — Teacher Notes</title><style>{css}{doc_css}</style></head>'
+            f'<body><div class="notes-deck">{pages}</div></body></html>')
+
+
 RENDERERS = {
     "worksheet": render_worksheet,
     "task_cards": render_task_cards,
@@ -1426,6 +2117,7 @@ RENDERERS = {
     "vocab_cards": render_vocab_cards,
     "anchor_chart": render_anchor_chart,
     "homework_packet": render_homework_packet,
+    "slide_deck": render_slide_deck,
     "sub_plans": render_sub_plans,
     "parent_newsletter": render_parent_newsletter,
     "lab_activity": render_lab_activity,
@@ -1437,7 +2129,7 @@ def render_template(
     template_id: str,
     content: dict,
     answer_key: bool = False,
-    theme: str = "modern_clean",
+    theme: str = "retro_earth",
 ) -> str:
     """
     Render content through a template.
@@ -1446,7 +2138,8 @@ def render_template(
         template_id: one of the RENDERERS keys
         content: structured content dict from Content Agent
         answer_key: if True, render the answer key version
-        theme: design theme (currently only modern_clean)
+        theme: design theme (retro_earth default; modern_clean, playful_primary,
+               bold_bright, nature_earth)
 
     Returns:
         Complete HTML string

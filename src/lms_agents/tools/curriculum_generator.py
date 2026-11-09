@@ -14,6 +14,7 @@ The generated curriculum is stored in curriculum_calendar with
 generation_source='ai_generated' and behaves exactly like an uploaded
 pacing guide from that point on.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -28,11 +29,13 @@ from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_CURRICULUM_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+)
 
 
 def _get_client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def _fetch_state_standards(
@@ -229,7 +232,7 @@ IMPORTANT:
             system=system,
             messages=[{"role": "user", "content": user}],
         )
-        result = _extract_json(resp.content[0].text)
+        result = _extract_json(response_text(resp))
     except Exception as e:
         log.error(f"[CurrGen] Sonnet call failed: {e}")
         return {"error": f"Curriculum generation failed: {str(e)}", "units": []}

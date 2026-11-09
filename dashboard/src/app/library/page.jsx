@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
-import { Loader2, CheckCircle, AlertTriangle, X, Upload } from 'lucide-react';
+import { Loader2, CheckCircle, AlertTriangle, X, RefreshCw, Pencil, Save } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 
@@ -52,9 +52,12 @@ export default function ContentLibrary() {
   const [pendingType, setPendingType] = useState(null);
   const [uploadResult, setUploadResult] = useState(null);
   const [error, setError] = useState(null);
+  const [dna, setDna] = useState(null);
+  const [analyzingDna, setAnalyzingDna] = useState(false);
   const fileRefs = useRef({});
 
   useEffect(() => { loadSources(); }, []);
+  useEffect(() => { if (activeClassId) loadDna(); }, [activeClassId]);
 
   async function loadSources() {
     try {
@@ -70,6 +73,38 @@ export default function ContentLibrary() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function loadDna() {
+    if (!activeClassId) return;
+    try {
+      const data = await apiFetch(`/api/v1/classes/${activeClassId}/dna`);
+      setDna(data.status === 'missing' ? null : data);
+    } catch {
+      setDna(null);
+    }
+  }
+
+  async function analyzeDna() {
+    if (!activeClassId) return;
+    setAnalyzingDna(true);
+    try {
+      const data = await apiFetch(`/api/v1/classes/${activeClassId}/dna/analyze`, { method: 'POST' });
+      setDna(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setAnalyzingDna(false);
+    }
+  }
+
+  async function updateDna(edits) {
+    if (!activeClassId) return;
+    const data = await apiFetch(`/api/v1/classes/${activeClassId}/dna`, {
+      method: 'PUT',
+      body: JSON.stringify({ edits }),
+    });
+    setDna(data);
   }
 
   async function handleFileSelected(type, file) {
@@ -139,12 +174,19 @@ export default function ContentLibrary() {
       formData.append('teacher_id', teacherId);
       formData.append('subject', activeClass?.subject || '');
       formData.append('grade_level', activeClass?.grade_level || '');
+      if (activeClassId) {
+        formData.append('class_id', activeClassId);
+        formData.append('scope', 'class');
+      }
     }
 
     try {
       const data = await apiUpload(type.endpoint, formData);
       setUploadResult(data);
       loadSources();
+      if (activeClassId && ['materials', 'curriculum'].includes(type.id)) {
+        analyzeDna();
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -224,6 +266,16 @@ export default function ContentLibrary() {
           );
         })}
       </div>
+
+      {activeClassId && (
+        <ClassroomDnaPanel
+          dna={dna}
+          activeClass={activeClass}
+          analyzing={analyzingDna}
+          onAnalyze={analyzeDna}
+          onSave={updateDna}
+        />
+      )}
 
       {/* Validation result modal */}
       {validationResult && pendingFile && (
@@ -417,5 +469,121 @@ export default function ContentLibrary() {
         </div>
       )}
     </div>
+  );
+}
+
+function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [headline, setHeadline] = useState('');
+  const [lines, setLines] = useState('');
+  const summary = dna?.summary_json;
+
+  useEffect(() => {
+    setHeadline(summary?.headline || '');
+    setLines((summary?.what_lulia_learned || []).join('\n'));
+  }, [summary?.headline, summary?.what_lulia_learned]);
+
+  async function save() {
+    await onSave({
+      headline: headline.trim(),
+      what_lulia_learned: lines.split('\n').map(s => s.trim()).filter(Boolean),
+    });
+    setEditing(false);
+  }
+
+  return (
+    <section
+      className="rounded-card p-5 mb-8"
+      style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}
+    >
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
+            What Lulia learned
+          </h2>
+          <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
+            {activeClass?.name || 'This class'} DNA is used by Next Week packs and quality checks.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {summary && !editing && (
+            <button onClick={() => setEditing(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
+              style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+              <Pencil className="w-3.5 h-3.5" /> Edit
+            </button>
+          )}
+          <button onClick={onAnalyze} disabled={analyzing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
+            style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+            {analyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            Analyze
+          </button>
+        </div>
+      </div>
+
+      {!summary ? (
+        <div className="mt-4 rounded-xl p-4" style={{ background: 'var(--cream)' }}>
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
+            Upload a pacing guide and 3-10 sample worksheets, quizzes, slides, or lesson plans.
+            Then Lulia will summarize the class style, pacing, scaffolds, and standards it found.
+          </p>
+        </div>
+      ) : editing ? (
+        <div className="mt-4 space-y-3">
+          <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Summary headline
+            <input value={headline} onChange={e => setHeadline(e.target.value)}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+          </label>
+          <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Learned notes
+            <textarea value={lines} onChange={e => setLines(e.target.value)} rows={6}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+          </label>
+          <div className="flex gap-2">
+            <button onClick={save}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-bold text-white"
+              style={{ background: 'var(--sage)' }}>
+              <Save className="w-4 h-4" /> Save
+            </button>
+            <button onClick={() => setEditing(false)}
+              className="px-4 py-2 rounded-xl text-[13px] font-bold"
+              style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4">
+          <div className="rounded-xl p-4" style={{ background: 'var(--cream)' }}>
+            <p className="text-[14px] font-bold" style={{ color: 'var(--text-dark)' }}>
+              {summary.headline}
+            </p>
+            <div className="mt-3 space-y-2">
+              {(summary.what_lulia_learned || []).map(line => (
+                <div key={line} className="flex items-start gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
+                  <CheckCircle className="w-4 h-4 flex-shrink-0 mt-0.5" style={{ color: 'var(--sage)' }} />
+                  <span>{line}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="rounded-xl p-4" style={{ background: 'rgba(216,108,82,0.08)', border: '1px solid rgba(216,108,82,0.25)' }}>
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+              Next best action
+            </div>
+            <p className="text-[14px] mt-2" style={{ color: 'var(--text-dark)' }}>
+              {summary.next_best_action || 'Build next week’s lesson pack.'}
+            </p>
+            <div className="mt-3 text-[12px]" style={{ color: 'var(--text-mid)' }}>
+              Sources analyzed: <strong>{dna.sources_analyzed || 0}</strong>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

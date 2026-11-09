@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Shield, BarChart3, Users, Activity, AlertTriangle, DollarSign, Heart, FileText, Flag, MessageSquare, ToggleRight, Megaphone } from 'lucide-react';
+import { Shield, BarChart3, Users, Activity, AlertTriangle, DollarSign, Heart, FileText, Flag, MessageSquare, ToggleRight, Megaphone, Sparkles } from 'lucide-react';
 
 const adminNav = [
   { label: 'Overview', icon: BarChart3, href: '/admin' },
@@ -14,6 +14,7 @@ const adminNav = [
   { label: 'Activity', icon: Activity, href: '/admin/activity' },
   { label: 'Errors', icon: AlertTriangle, href: '/admin/errors' },
   { label: 'Costs', icon: DollarSign, href: '/admin/costs' },
+  { label: 'Create', icon: Sparkles, href: '/admin/create' },
   { label: 'Health', icon: Heart, href: '/admin/health' },
   { label: 'Audit', icon: FileText, href: '/admin/audit' },
 ];

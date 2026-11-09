@@ -67,6 +67,8 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
         prep = prepare_plan_materials(plan_id, sync_to_classroom)
         materials = prep.get("materials", [])
         for m in materials:
+            if m.get("dispatch") is False:
+                continue
             # Deterministic id → Inngest dedupes if this step ever re-runs.
             await inngest_client.send(
                 inngest.Event(

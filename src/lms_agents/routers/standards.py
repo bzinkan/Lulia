@@ -3,8 +3,10 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
+import re
 from uuid import UUID
 from typing import Optional
 
@@ -16,6 +18,7 @@ import os
 
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
+from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
 
@@ -136,13 +139,31 @@ async def query_standards(
     }
 
 
+# ---------------------------------------------------------------------------
+# /standards/match — deterministic keyword matcher
+# ---------------------------------------------------------------------------
+# The matcher itself (stop words, stemming, SQL ranking, Haiku stage) lives in
+# tools/standards_match.py so the Assignment Crew can use the same ranking.
+from src.lms_agents.tools.standards_match import (  # noqa: E402
+    match_stems, like_param, description_key, match_topic,
+)
+
+# Kept under the old private names: tests import them from here.
+_match_stems = match_stems
+_like_param = like_param
+_description_key = description_key
+
+
 @router.get("/standards/match")
 # Debounced on the client but called as the teacher types — still cheap in
 # the hot path (stage 1) but stage 2 calls Haiku. 120/min absorbs normal
-# typing bursts and keeps a loop from running away.
+# typing bursts and keeps a loop from running away. Stage 2 is a paid call,
+# so the route also requires a signed-in teacher — resolved before the DB
+# dependency so an anonymous caller is rejected without touching the pool.
 @limiter.limit("120/minute")
 async def match_standards(
     request: Request,
+    teacher_id: str = Depends(require_teacher),
     topic: str = Query(..., min_length=2, description="Free-text topic to match"),
     subject: Optional[str] = Query(None),
     grade: Optional[str] = Query(None),
@@ -154,98 +175,41 @@ async def match_standards(
     Match a free-text topic against the filtered standards pool.
 
     Two-stage:
-      1) Cheap keyword/full-text scoring against descriptions + codes.
-      2) If top score is weak (< 0.15), call Haiku to pick the best matches.
+      1) Cheap keyword scoring in SQL against description + code + domain.
+      2) If the best score is weak (< 0.15), call Haiku to pick from the
+         top-ranked candidates.
+
+    Deterministic: identical parameters always return identical ``matches``
+    in the same order. Every code appears once — ``limit`` counts distinct
+    codes — and frameworks' re-spellings of one standard (``3.ESS3.1`` /
+    ``3-ESS3-1``, ``CCSS.Math.Content.3.NF.A.2`` / ``3.NF.A.2``, or the same
+    sentence under another state's code) collapse into a single entry.
+
+    Ranking without ``state_code``: keyword hits, then national frameworks
+    before states, then codes carried by more frameworks first (so the NGSS
+    spelling ``3-ESS3-1`` beats a single state's variant), then code text.
+    With ``state_code``: only that state's frameworks plus national ones are
+    searched, the state's rows always come first (its codes are the class's
+    default framework), national rows fill in only after them.
 
     Used by Print & Go to auto-suggest standards as the teacher types a topic.
     """
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-
-    conditions = ["f.is_active = true"]
-    params: list = []
-    if subject:
-        conditions.append("s.subject ILIKE %s")
-        params.append(f"%{subject}%")
-    if grade:
-        gsql, gparams = grade_overlap_sql("s.grade_level", grade)
-        conditions.append(gsql)
-        params.extend(gparams)
-    if state_code:
-        conditions.append("f.state_code = %s")
-        params.append(state_code.upper())
-
-    where = " AND ".join(conditions)
-    cur.execute(
-        f"""SELECT s.standard_id, s.code, s.description, s.domain
-            FROM standards s
-            JOIN standards_frameworks f ON s.framework_id = f.framework_id
-            WHERE {where}
-            LIMIT 500""",
-        params,
-    )
-    pool = [dict(r) for r in cur.fetchall()]
-    cur.close()
-
-    if not pool:
-        return {"matches": [], "method": "none"}
-
-    # Stage 1: keyword scoring
-    topic_lower = topic.lower()
-    tokens = [t for t in topic_lower.replace(",", " ").split() if len(t) >= 3]
-    scored = []
-    for std in pool:
-        desc = (std.get("description") or "").lower()
-        code = (std.get("code") or "").lower()
-        domain = (std.get("domain") or "").lower()
-        haystack = f"{desc} {code} {domain}"
-        hits = sum(1 for t in tokens if t in haystack)
-        if hits == 0:
-            continue
-        score = hits / max(len(tokens), 1)
-        scored.append((score, std))
-    scored.sort(key=lambda x: -x[0])
-
-    if scored and scored[0][0] >= 0.15:
-        top = [s for _, s in scored[:limit]]
-        return {"matches": top, "method": "keyword"}
-
-    # Stage 2: Haiku fallback for fuzzy matches
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        return {"matches": [s for _, s in scored[:limit]], "method": "keyword_weak"}
-
     try:
-        import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
-        # Send the pool's codes + short descriptions to Haiku
-        candidates = [
-            {"code": s["code"], "description": (s["description"] or "")[:160]}
-            for s in pool[:80]  # cap for token budget
-        ]
-        prompt = (
-            f"Topic: {topic}\n\n"
-            f"Pick the {limit} standards that best match this topic. "
-            f"Return ONLY a JSON array of codes, e.g. [\"5.NBT.B.5\"].\n\n"
-            f"Standards:\n" + "\n".join(f"- {c['code']}: {c['description']}" for c in candidates)
+        result = match_topic(
+            cur, topic, subject=subject, grade=grade, state_code=state_code, limit=limit,
         )
-        msg = client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=200,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = msg.content[0].text.strip()
-        # Extract JSON array
-        import re as _re
-        match = _re.search(r"\[.*?\]", text, _re.DOTALL)
-        if match:
-            picked_codes = json.loads(match.group(0))
-            by_code = {s["code"]: s for s in pool}
-            picks = [by_code[c] for c in picked_codes if c in by_code]
-            return {"matches": picks[:limit], "method": "haiku"}
-    except Exception as e:
-        log.warning(f"[Standards] Haiku match failed: {e}")
+    finally:
+        cur.close()
 
-    return {"matches": [s for _, s in scored[:limit]], "method": "keyword_weak"}
+    def _public(r: dict) -> dict:
+        return {
+            k: r.get(k)
+            for k in ("standard_id", "code", "description", "domain",
+                      "framework_name", "tier", "state_code")
+        }
+
+    return {"matches": [_public(r) for r in result["matches"]], "method": result["method"]}
 
 
 @router.get("/standards/states")
@@ -314,9 +278,15 @@ class SuggestStandardsRequest(BaseModel):
 
 @router.post("/standards/suggest")
 # Always hits Haiku — no local fallback — so cap more aggressively than
-# /match. 30/min is a comfortable headroom for interactive use.
+# /match. 30/min is a comfortable headroom for interactive use. Requires a
+# signed-in teacher for the same reason: every call costs money.
 @limiter.limit("30/minute")
-async def suggest_standards(request: Request, req: SuggestStandardsRequest, conn=Depends(get_db)):
+async def suggest_standards(
+    request: Request,
+    req: SuggestStandardsRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
     """
     AI-powered standards suggestion. Accepts either:
     - A text description of what the teacher is teaching
@@ -344,7 +314,7 @@ async def suggest_standards(request: Request, req: SuggestStandardsRequest, conn
         return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    client = get_client(api_key=api_key)
 
     prompt = f"""You are an expert curriculum standards specialist. Analyze the following worksheet content and identify the most relevant educational standards.
 
@@ -363,11 +333,11 @@ Return ONLY the JSON object."""
 
     try:
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         # Parse JSON from response
         import re
         text = re.sub(r"^```(?:json)?\s*\n?", "", text)

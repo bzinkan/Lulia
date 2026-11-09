@@ -5,6 +5,7 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -1040,13 +1041,14 @@ def refine_activity(
     )
 
     try:
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
-            model="claude-sonnet-4-20250514",
+            model=os.environ.get("ANTHROPIC_INTERACTIVE_MODEL")
+            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"),
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = (resp.content[0].text or "").strip()
+        text = (response_text(resp) or "").strip()
         import re as _re
         match = _re.search(r"\{[\s\S]*\}", text)
         if not match:

@@ -29,7 +29,7 @@
 id: g912
 grade_band: "9-12"
 grade_levels: ["9", "10", "11", "12"]
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Developmental Profile
@@ -96,7 +96,8 @@ developmental_profile:
 
   language_stage:
     receptive_vocabulary_words: "50000-100000"
-    expressive_sentence_length_avg_words: 17
+    expressive_sentence_length_avg_words: 17    # typical student output; descriptive, not a cap
+    max_sentence_length_words: 25             # ceiling for one sentence in a stem or instruction
     tier_distribution_required:
       tier_1_pct: 30      # everyday high-frequency
       tier_2_pct: 40      # cross-curricular academic (analyze, evaluate, synthesize)
@@ -172,6 +173,16 @@ layout_rules:
 instructions:
   max_words_per_instruction: 50
   max_sentences_per_instruction_block: 5
+  # The two caps above govern the worksheet's instructions line and each
+  # question stem. Scaffold boxes and the answer key are exempt: a worked
+  # example needs its numbered steps, and that is where multi-step guidance
+  # belongs. The keys below carry this into the Pedagogy Brief (comments do not).
+  caps_apply_to:
+    - "worksheet instructions line"
+    - "question stems"
+  caps_exempt:
+    - "scaffold boxes (worked example, graphic organizer steps, vocabulary box, self-check prompt)"
+    - "answer key and teacher notes"
   numbered_steps_for_multi_step: true
   teacher_read_aloud_default: false
   scaffolds_required:

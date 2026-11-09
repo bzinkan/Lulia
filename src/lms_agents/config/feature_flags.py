@@ -1,0 +1,89 @@
+"""Feature flags.
+
+PRODUCT MODE SWITCH
+-------------------
+Lulia launches as a focused personal curriculum engine: curriculum/material
+upload, Next Week planning, Print & Go, grades, reteach, library, and billing.
+Everything outside that core loop (video, design studio, community, Canva, broad
+tool menus, and other experiments) stays fully in the codebase but hidden from
+the launch UX unless the full product is explicitly enabled.
+
+  * "launch" (DEFAULT) — the focused teacher workflow:
+    Upload -> Learn -> Plan -> Generate -> Approve -> Teach -> Grade -> Reteach.
+  * "full" — the complete product: experimental/content surfaces and generation
+    all come back. NOTHING is deleted to get to launch mode; it is gated.
+
+Legacy note: "planning" is accepted as an alias for "launch" so older local env
+files keep working.
+
+Flip with:  LULIA_PRODUCT_MODE=full   (or =launch).  Frontend reads
+GET /api/v1/config at runtime. Turning the full product back on is a config
+change, not a rebuild:
+    LULIA_PRODUCT_MODE=full  +  LULIA_MATERIAL_SOURCE=generate
+
+
+MATERIAL SOURCE SWITCH
+----------------------
+When a teacher approves a lesson plan, the planner needs materials (slide decks,
+worksheets, quizzes, ...) for each work_order. There are two ways to get them:
+
+  * "library"  (DEFAULT) — TRY a pre-built, human-curated material from the
+    prebuilt_activities library first, matched by standard / grade / subject /
+    type. If no strong match exists, fall back to the preserved assignment
+    generation pipeline and send the result through the launch quality gate.
+
+  * "generate" — AI-GENERATE every material on the fly via the assignment crew /
+    slide generator. This bypasses the library-first launch preference, but the
+    pipeline stays fully built and tested.
+
+Flip it with the env var:  LULIA_MATERIAL_SOURCE=generate   (or =library)
+
+The whole AI-generation pipeline is preserved so that launch can prefer curated
+materials without deleting or forking the existing generation system.
+"""
+import os
+
+_VALID = ("library", "generate")
+_MODES = ("launch", "full")
+
+
+def product_mode() -> str:
+    """The product mode: 'launch' (default, focused workflow) or 'full'."""
+    v = (os.environ.get("LULIA_PRODUCT_MODE") or "launch").strip().lower()
+    if v == "planning":
+        return "launch"
+    return v if v in _MODES else "launch"
+
+
+def full_product_enabled() -> bool:
+    """True when the complete product (content surfaces + credit billing) is on."""
+    return product_mode() == "full"
+
+
+def launch_mode() -> bool:
+    """True when running the focused launch product."""
+    return product_mode() == "launch"
+
+
+def planning_only() -> bool:
+    """Backward-compatible alias for the old focused mode name."""
+    return launch_mode()
+
+
+def billing_enabled() -> bool:
+    """Whether paid plans are active. DEFAULT OFF — the launch product is FREE for
+    now (no Pro upsell, no class/tier limits enforced). Flip LULIA_BILLING_ENABLED=1
+    to turn on the $4.99 Pro tier + tier limits. The billing infra stays fully built
+    either way (nothing removed)."""
+    return (os.environ.get("LULIA_BILLING_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def material_source() -> str:
+    """Where the planner gets a lesson's materials: 'library' (default) or 'generate'."""
+    v = (os.environ.get("LULIA_MATERIAL_SOURCE") or "library").strip().lower()
+    return v if v in _VALID else "library"
+
+
+def generation_enabled() -> bool:
+    """True when every planner material should be generated instead of library-first."""
+    return material_source() == "generate"

@@ -5,11 +5,19 @@ import os
 
 TIERS = {
     "free": {"price_cents": 0, "credits_per_month": 25, "max_classes": 1, "max_students": 30},
+    # "pro" is the single paid plan for the launch product ($4.99/mo): unlimited
+    # classes/plans/unit planning/export. The credit tiers below stay for "full" mode.
+    "pro": {"price_cents": 499, "credits_per_month": 0, "max_classes": -1, "max_students": -1, "stripe_price_env": "STRIPE_PRICE_PRO"},
     "basic": {"price_cents": 1499, "credits_per_month": 75, "max_classes": 3, "max_students": 100, "stripe_price_env": "STRIPE_PRICE_BASIC"},
     "plus": {"price_cents": 2999, "credits_per_month": 200, "max_classes": 6, "max_students": 200, "stripe_price_env": "STRIPE_PRICE_PLUS"},
     "premium": {"price_cents": 4999, "credits_per_month": 400, "max_classes": 12, "max_students": 500, "stripe_price_env": "STRIPE_PRICE_PREMIUM"},
     "max": {"price_cents": 9999, "credits_per_month": 1500, "max_classes": -1, "max_students": -1, "stripe_price_env": "STRIPE_PRICE_MAX"},
 }
+
+# Tiers offered in the launch product (the billing UI shows just these in launch
+# mode). Full mode exposes all TIERS.
+LAUNCH_TIERS = ["free", "pro"]
+PLANNING_TIERS = LAUNCH_TIERS  # Backward-compatible old name.
 
 CREDIT_COSTS = {
     "worksheet": 1, "task_cards": 1, "exit_ticket": 1, "quiz_test": 2, "flashcards": 1,
@@ -52,3 +60,26 @@ def get_stripe_price_id(env_key: str) -> str:
 
 def get_credit_cost(template_id: str) -> int:
     return CREDIT_COSTS.get(template_id, 1)
+
+
+# Claude list prices in USD per million tokens (input, output), checked 2026-11-07.
+# Cache reads bill at 10% of input and cache writes at 125%; tools/llm_usage.py
+# applies those multipliers. Keys match by exact id, then by prefix (dated ids).
+LLM_PRICES_PER_MTOK = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-4-5": (1.00, 5.00),
+    "claude-sonnet-4-5": (3.00, 15.00),
+}
+
+
+def llm_price_per_mtok(model: str | None):
+    """(input, output) USD per MTok for ``model``, or None when unknown."""
+    if not model:
+        return None
+    if model in LLM_PRICES_PER_MTOK:
+        return LLM_PRICES_PER_MTOK[model]
+    for key, prices in LLM_PRICES_PER_MTOK.items():
+        if model.startswith(key):
+            return prices
+    return None

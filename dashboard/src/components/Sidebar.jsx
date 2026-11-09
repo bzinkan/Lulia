@@ -3,30 +3,52 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Menu, X, Printer, NotebookPen, Users, Upload, ChevronLeft } from 'lucide-react';
+import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
 import AccountMenu from './AccountMenu';
+import { useProductMode, isFullProduct } from '../lib/productMode';
+import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
 
+// `full: true` marks non-launch surfaces that only appear in "full" product
+// mode. In launch mode (default) they are hidden, not removed. Flip the backend
+// LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
-  { label: 'Overview',    icon: 'dashboard.png',  href: '/dashboard' },
+  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
-  { label: 'Planner',     icon: 'planner.png',    href: '/planner' },
-  { label: 'Print & Go',  icon: 'printer.png',    animate: 'printer', iconComponent: Printer, href: '/print-go' },
-  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
-  { label: 'Interactive', icon: 'interactive.png', href: '/interactive' },
-  { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt' },
-  { label: 'Community',   iconComponent: Users,  href: '/community' },
-  { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads' },
-  { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library' },
-  { label: 'Analytics',   icon: 'chart.png',      href: '/analytics' },
+  { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
+  // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.
+  { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
   { label: 'Grades',      icon: 'check.png',      href: '/grades' },
+  { label: 'Reteach',     icon: 'lightbulb.png',  href: '/reteach' },
+  { label: 'Library',     iconComponent: Upload,  href: '/library' },
+  // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
+  { label: 'Worksheets',  iconComponent: FileText, href: '/library/worksheets', flag: 'worksheet_library' },
+  { label: 'Billing',     icon: 'calculator.png', href: '/billing' },
+  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar', full: true },
+  { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
+  { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt', full: true },
+  { label: 'Community',   iconComponent: Users,  href: '/community', full: true },
+  { label: 'My Uploads',  iconComponent: Upload, href: '/my-uploads', full: true },
+  { label: 'Video Library', icon: 'video-camera.png', href: '/videos/library', full: true },
+  { label: 'Analytics',   icon: 'chart.png',      href: '/analytics', full: true },
 ];
 
 export default function Sidebar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const mode = useProductMode();
+  const worksheetLibraryOn = useWorksheetLibraryEnabled();
 
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
+
+  // In launch mode, hide experimental/non-core surfaces (kept, just not linked).
+  const items = (isFullProduct(mode) ? navItems : navItems.filter((it) => !it.full))
+    .filter((it) => !it.flag || (it.flag === 'worksheet_library' && worksheetLibraryOn));
+  // Longest matching href wins, so /library stays inactive on /library/worksheets.
+  const activeHref = items
+    .flatMap((it) => it.match || [it.href])
+    .filter((href) => (href === '/' ? pathname === '/' : pathname?.startsWith(href)))
+    .sort((a, b) => b.length - a.length)[0];
 
   return (
     <>
@@ -85,7 +107,7 @@ export default function Sidebar() {
                 Lulia
               </span>
               <div className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: 'var(--text-light)', marginTop: '-2px' }}>
-                Class Plan
+                Lesson Lab
               </div>
             </div>
           </Link>
@@ -104,10 +126,9 @@ export default function Sidebar() {
             <ChevronLeft className="w-4 h-4" /> All environments
           </Link>
           <div className="space-y-1">
-            {navItems.map((item) => {
-              const isActive = item.href === '/'
-                ? pathname === '/'
-                : pathname?.startsWith(item.href);
+            {items.map((item) => {
+              const matches = item.match || [item.href];
+              const isActive = matches.includes(activeHref);
 
               return (
                 <Link

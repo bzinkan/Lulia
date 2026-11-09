@@ -10,6 +10,7 @@ Subject-aware template selection:
   - Science: lab activity, graphic organizer, study guide, escape room
   - Social Studies: escape room, scavenger hunt, board game, study guide
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import hashlib
 import json
 import logging
@@ -27,10 +28,15 @@ from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
 )
+from src.lms_agents.config.feature_flags import generation_enabled, material_source
+from src.lms_agents.tools import worksheet_library as _wslib
+from src.lms_agents.tools.feature_flags import is_feature_enabled
 
 log = logging.getLogger(__name__)
 
-SONNET = "claude-sonnet-4-20250514"
+SONNET = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
+    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+)
 
 SUBJECT_TEMPLATES = {
     "Mathematics": ["worksheet", "task_cards", "bingo", "word_search", "board_game", "exit_ticket", "flashcards", "morning_work", "quiz_test"],
@@ -53,7 +59,7 @@ DAY_NAMES = ["mon", "tue", "wed", "thu", "fri"]
 
 
 def _get_client() -> anthropic.Anthropic:
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 
 def _call_claude(client, model, system, user, max_tokens=4096):
@@ -61,7 +67,7 @@ def _call_claude(client, model, system, user, max_tokens=4096):
         model=model, max_tokens=max_tokens, system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return resp.content[0].text
+    return response_text(resp)
 
 
 def _extract_json(text):
@@ -161,6 +167,7 @@ def run_planner(
     content_source: str | None = None,
     custom_prompt: str | None = None,
     standards_input: str | None = None,
+    period_length_minutes: int | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -332,14 +339,26 @@ def run_planner(
     if pedagogy_brief:
         brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
 
+    # Class period length: teacher-set wins, else the brief's lesson_plan_spec, else a default.
+    spec_min = ((pedagogy_brief or {}).get("lesson_plan_spec", {}) or {}).get("total_duration_min")
+    try:
+        period_len = int(period_length_minutes or spec_min or 50)
+    except (TypeError, ValueError):
+        period_len = 50
+
     system = (
         f"You are an expert lesson planner for grade {grade} {subject}. "
         f"You create engaging, standards-aligned weekly plans that vary templates across days. "
         f"Never use the same template two days in a row. "
         f"Include per-procedure standard citations for every lesson phase. "
-        f"When a Pedagogy Brief is provided, the lesson_plan_spec section is AUTHORITATIVE — "
-        f"your daily procedures must match its phase structure, durations, transition cadence, "
-        f"and manipulatives requirement. Do not exceed total_duration_min."
+        f"Teach at the EXACT rigor of grade {grade}: honor the specific cognitive demand, verbs, and "
+        f"nuances in each standard's wording — where a standard calls for evaluating effectiveness, weighing "
+        f"ambiguity/uncertainty, developing counterclaims, or analyzing how parts build a complex whole, the "
+        f"lesson must actually do that, never a grade below. "
+        f"Ground every lesson in SPECIFIC, NAMED content: a real named text/poem/primary source for ELA, or "
+        f"concrete named problem types/scenarios for math/science — never a vague 'their text' or 'a complex excerpt'. "
+        f"When a Pedagogy Brief is provided, the lesson_plan_spec section is AUTHORITATIVE — your daily procedures "
+        f"must match its phase structure, transition cadence, and manipulatives requirement."
     )
 
     user = f"""Create a {duration_type} lesson plan for:
@@ -349,6 +368,7 @@ SUBJECT: {subject}
 GRADE: {grade}
 WEEK START: {week_start.isoformat()}
 SELECTED DAYS: {json.dumps(days)}
+CLASS PERIOD LENGTH: {period_len} minutes per day (procedures must fill this exactly)
 
 CURRICULUM CALENDAR:{calendar_context}
 
@@ -444,14 +464,63 @@ IMPORTANT:
   template choice, phase durations, transition cadence, scaffolds, vocabulary
   caps, and assessment modes must ALL be honored
 
+NON-NEGOTIABLE QUALITY REQUIREMENTS (a plan that violates any of these is rejected):
+- TIME: each day's procedure duration_minutes MUST sum to exactly {period_len} minutes. Build a brief
+  transition/settle allowance into the phase times so the period is realistic, not packed to the second.
+- NAMED CONTENT: every day must name the SPECIFIC text/work/problem set it uses (a real, grade-appropriate,
+  and where relevant culturally diverse selection). For ELA name the actual reading (title + author); for
+  math/science name the concrete problem types or scenario. Never reference an unnamed "their text" or "excerpt".
+- RIGOR (grade-level DOK): procedures must require ANALYSIS and EVALUATION, not identification or recall.
+  Replace "identify/list/find" with "analyze how/why", "evaluate the effectiveness of", "construct an argument
+  that", "weigh competing interpretations". Hit the exact cognitive demand in each standard's wording.
+- TEACHER MODELING: every lesson's Direct Instruction must include an explicit MODELED example (worked example,
+  think-aloud, or exemplar of the target skill) BEFORE students practice it — e.g., model moving from a textual
+  technique to a thematic claim, or from a word problem to an equation.
+- ARGUMENT WRITING: when an argument/opinion-writing standard (e.g., W.*.1) is in scope, students must develop a
+  CLAIM and a COUNTERCLAIM with rebuttal, support reasoning with cited evidence, and the week MUST include a
+  revision/peer-feedback step — never a single timed draft with no revision.
+- READING/PREP SCHEDULE: if a lesson assumes students have read a text or done prior work, the plan MUST state
+  explicitly when/how it happens (in-class minutes budgeted, or assigned as homework with a due day). No invisible
+  reading load.
+- CONCRETE WORK ORDERS: every work_order config MUST specify concrete scope — question_count for worksheets/
+  quizzes, an outline of 5-7 titles for slides, a term list for vocab, or the actual prompt for writing. Never
+  leave a work_order's scope unspecified.
+- SCOPE FITS TIME: each work_order's scope must be completable within that day's student work time. A 12-question
+  quiz plus an essay does NOT fit a 10-minute block.
+- FULL COVERAGE: across the week, address ALL listed standards at grade-level depth; do not silently drop a
+  standard on any day. Spiral/re-teach where it helps.
+- SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
+  argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards.
+
 Respond with ONLY the JSON object."""
 
-    response = _call_claude(client, SONNET, system, user, max_tokens=8192)
+    # UNIT (multi-week): ask for a top-level "weeks" array instead of one daily_plans.
+    is_unit = duration_type == "unit"
+    num_weeks = max(2, DURATION_DAY_COUNTS.get("unit", 15) // max(1, len(days))) if is_unit else 1
+    if is_unit:
+        user += (
+            f"\n\nUNIT MODE — this plan spans {num_weeks} WEEKS. Instead of a single \"daily_plans\", "
+            f'return a top-level "weeks" array of {num_weeks} objects, each '
+            f'{{"week_number": N, "daily_plans": [ ...the same day objects... ]}} covering '
+            f"{json.dumps(days)} for that week. Week 1 starts {week_start.isoformat()}; each later week "
+            f"starts 7 days after the previous — date every day correctly. SPIRAL the standards across the "
+            f"unit: introduce in week 1, develop in the middle, apply + assess by the final week (the unit's "
+            f"last day is the summative capstone). Keep each procedure description to one concise sentence."
+        )
+
+    response = _call_claude(client, SONNET, system, user, max_tokens=(16000 if is_unit else 8192))
     plan_data = _extract_json(response)
 
     if not plan_data:
         log.warning("[Planner] Failed to parse plan JSON")
         plan_data = {"rationale": "Plan generation incomplete", "daily_plans": []}
+
+    # Unit: normalize the weeks array + keep daily_plans = week 1 for backward compat
+    # (approve_plan + the existing UI read plan_data.daily_plans).
+    if is_unit and isinstance(plan_data.get("weeks"), list) and plan_data["weeks"]:
+        for i, wk in enumerate(plan_data["weeks"], 1):
+            wk.setdefault("week_number", i)
+        plan_data["daily_plans"] = plan_data["weeks"][0].get("daily_plans", [])
 
     # Persist grade, subject, and the pedagogy brief on the plan so downstream
     # assignment generation can use them (fixes hardcoded grade=4 bug).
@@ -691,7 +760,7 @@ def _update_plan_progress(plan_id: str, assignments: list[dict], total_work_orde
                    %s::jsonb
                )
                WHERE plan_id = %s""",
-            (json.dumps(progress), plan_id),
+            (json.dumps(progress, default=str), plan_id),
         )
         conn.commit()
     except Exception as e:
@@ -700,6 +769,38 @@ def _update_plan_progress(plan_id: str, assignments: list[dict], total_work_orde
     finally:
         cur.close()
         conn.close()
+
+
+def _run_quality_safely(assignment_id: str | None, teacher_id: str | None) -> dict | None:
+    """Run the launch quality gate without letting scoring break generation."""
+    if not assignment_id or not teacher_id:
+        return None
+    try:
+        from src.lms_agents.tools.content_quality_gate import (
+            latest_quality_for_assignment,
+            run_quality_for_assignment,
+        )
+        existing = latest_quality_for_assignment(str(assignment_id), str(teacher_id))
+        return existing or run_quality_for_assignment(str(assignment_id), str(teacher_id))
+    except Exception as e:
+        log.warning(f"[QualityGate] skipped for assignment {assignment_id}: {e}")
+        return None
+
+
+def _quality_progress_summary(score: dict | None) -> dict | None:
+    """Keep plan progress JSON compact and JSON-serializable."""
+    if not score:
+        return None
+    checked_at = score.get("updated_at") or score.get("created_at")
+    if hasattr(checked_at, "isoformat"):
+        checked_at = checked_at.isoformat()
+    return {
+        "score_id": str(score.get("score_id")) if score.get("score_id") else None,
+        "overall_score": score.get("overall_score"),
+        "status": score.get("status"),
+        "issues": score.get("issues_json") or score.get("issues") or [],
+        "checked_at": checked_at,
+    }
 
 
 # ── Durable fan-out helpers ──
@@ -758,6 +859,7 @@ def _build_plan_work_orders(
             ]
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
+                "plan_id": plan_id,
                 "class_id": class_id,
                 "teacher_id": teacher_id,
                 "output_template_id": effective_template,
@@ -827,6 +929,10 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
                 "day": b["day"],
                 "template": b["template"],
                 "work_order": b["work_order"],
+                # A library material is already complete; re-dispatching generation
+                # on a step retry would overwrite the attached sheet.
+                "dispatch": slim.get("source") != "library",
+                "source": slim.get("source"),
             }
             for slim, b in zip(existing, built)
         ]
@@ -836,20 +942,55 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
 
     materials, slim = [], []
     for b in built:
+        attached = None
+        if material_source() == "library":
+            attached = _attach_library_material(b["work_order"], b["day"], plan_id)
+
+        if attached and attached.get("assignment_id"):
+            aid = attached["assignment_id"]
+            # _attach_library_material already scored the material; reuse it.
+            quality = attached.get("quality")
+            material = {
+                "assignment_id": aid,
+                "day": b["day"],
+                "template": b["template"],
+                "work_order": b["work_order"],
+                "dispatch": False,
+                "source": "library",
+                "quality": quality,
+            }
+            materials.append(material)
+            slim.append({
+                "assignment_id": aid,
+                "day": b["day"],
+                "template": b["template"],
+                "source": "library",
+            })
+            continue
+
         aid = create_pending_assignment(b["work_order"])
         materials.append({
             "assignment_id": aid, "day": b["day"],
             "template": b["template"], "work_order": b["work_order"],
+            "dispatch": True, "source": "generate_fallback" if material_source() == "library" else "generate",
         })
-        slim.append({"assignment_id": aid, "day": b["day"], "template": b["template"]})
+        slim.append({
+            "assignment_id": aid,
+            "day": b["day"],
+            "template": b["template"],
+            "source": "generate_fallback" if material_source() == "library" else "generate",
+        })
 
     total = len(materials)
     progress = {
         "completed": 0,
         "total": total,
         "assignments": [
-            {"day": s["day"], "assignment_id": s["assignment_id"], "title": "Generating…",
-             "template": s["template"], "status": "generating"}
+            {"day": s["day"], "assignment_id": s["assignment_id"],
+             "title": "Library material attached" if s.get("source") == "library" else "Generating…",
+             "template": s["template"],
+             "status": "complete" if s.get("source") == "library" else "generating",
+             "source": s.get("source")}
             for s in slim
         ],
         "materials": slim,
@@ -863,7 +1004,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
                SET status = 'generating', approved_at = NOW(),
                    plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
                WHERE plan_id = %s""",
-            (json.dumps(progress), plan_id),
+            (json.dumps(progress, default=str), plan_id),
         )
         conn.commit()
     finally:
@@ -880,10 +1021,13 @@ def count_plan_terminal(plan_id: str) -> dict:
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        cur.execute("SELECT plan_data, teacher_id FROM lesson_plans WHERE plan_id = %s", (plan_id,))
         row = cur.fetchone()
         if not row:
             return {"done": 0, "total": 0, "complete": 0, "failed": 0}
+        # Every material in a plan belongs to the plan's teacher; carrying it
+        # from this row avoids one assignments lookup per material per poll.
+        plan_teacher_id = str(row["teacher_id"]) if row.get("teacher_id") else None
         progress = (row["plan_data"] or {}).get("generation_progress") or {}
         materials = progress.get("materials") or []
         ids = [m["assignment_id"] for m in materials]
@@ -902,6 +1046,7 @@ def count_plan_terminal(plan_id: str) -> dict:
 
     complete = failed = done = 0
     assignments = []
+    updated_materials = []
     for m in materials:
         aid = m["assignment_id"]
         r = live.get(str(aid))
@@ -909,18 +1054,28 @@ def count_plan_terminal(plan_id: str) -> dict:
         title = m.get("title", "Generating…")
         if r and r.get("title") and r["title"] != "Generating…":
             title = r["title"]
+        quality = None
         if status == "complete":
+            # Scores are computed once per assignment; reuse the summary stored
+            # on a previous poll instead of re-querying content_quality_scores.
+            quality = m.get("quality") or _quality_progress_summary(
+                _run_quality_safely(aid, plan_teacher_id)
+            )
             complete += 1; done += 1
         elif status == "failed":
             failed += 1; done += 1
-        assignments.append({
+        entry = {
+            **m,
             "day": m.get("day", ""), "assignment_id": aid,
             "title": title, "template": m.get("template"), "status": status,
-        })
+            "source": m.get("source"), "quality": quality,
+        }
+        assignments.append(entry)
+        updated_materials.append(entry)
 
     new_progress = {
         "completed": done, "total": total,
-        "assignments": assignments, "materials": materials,
+        "assignments": assignments, "materials": updated_materials,
         "build_sig": progress.get("build_sig"),
     }
     conn = get_connection(); cur = conn.cursor()
@@ -929,12 +1084,66 @@ def count_plan_terminal(plan_id: str) -> dict:
             """UPDATE lesson_plans
                SET plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
                WHERE plan_id = %s""",
-            (json.dumps(new_progress), plan_id),
+            (json.dumps(new_progress, default=str), plan_id),
         )
         conn.commit()
     finally:
         cur.close(); conn.close()
     return {"done": done, "total": total, "complete": complete, "failed": failed}
+
+
+def replace_plan_progress_assignment(
+    plan_id: str,
+    old_assignment_id: str,
+    new_assignment_id: str,
+    action: str,
+) -> bool:
+    """Point an in-progress/completed plan material at a revised assignment."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s::uuid", (plan_id,))
+        row = cur.fetchone()
+        if not row:
+            return False
+        plan_data = row["plan_data"] or {}
+        progress = plan_data.get("generation_progress") or {}
+        changed = False
+
+        for key in ("materials", "assignments"):
+            entries = progress.get(key) or []
+            for entry in entries:
+                if str(entry.get("assignment_id")) == str(old_assignment_id):
+                    entry["assignment_id"] = str(new_assignment_id)
+                    entry["source_assignment_id"] = str(old_assignment_id)
+                    entry["revision_action"] = action
+                    entry["source"] = "revision"
+                    entry["status"] = "generating"
+                    entry["title"] = "Revising..."
+                    entry["quality"] = None
+                    changed = True
+
+        if not changed:
+            conn.rollback()
+            return False
+
+        progress["completed"] = max(0, int(progress.get("completed") or 0) - 1)
+        plan_data["generation_progress"] = progress
+        cur.execute(
+            """UPDATE lesson_plans
+               SET status = 'generating',
+                   plan_data = %s::jsonb
+               WHERE plan_id = %s::uuid""",
+            (json.dumps(plan_data, default=str), plan_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
 
 
 def finalize_plan(plan_id: str) -> dict:
@@ -959,6 +1168,196 @@ def finalize_plan(plan_id: str) -> dict:
         cur.close()
         conn.close()
     return {"plan_id": plan_id, "status": status, **res}
+
+
+# Map a plan work_order's output_template_id to the library activity_type(s) it can pull.
+# Order matters: when several rows match, the type listed first wins (a weekly
+# "worksheet" prefers the lesson sheet, then the review; a "quiz_test" prefers the
+# quiz sheet and only takes the unit test when it covers more of the work order's
+# standards). The worksheet_* / unit_test types are the Worksheet Library
+# (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 2) and are gated by the
+# `worksheet_library` feature flag per teacher.
+_TEMPLATE_TO_LIBRARY_TYPES = {
+    "slides": ["slide_deck"],
+    "worksheet": ["worksheet", "worksheet_lesson", "worksheet_review"],
+    "morning_work": ["worksheet"], "homework_packet": ["worksheet"],
+    "quiz": ["quiz", "worksheet_quiz"],
+    "test": ["test", "unit_test"],
+    "quiz_test": ["quiz_test", "test", "quiz", "review", "worksheet_quiz", "unit_test"],
+    "exit_ticket": ["exit_ticket", "quiz_test"],
+    "video": ["video"], "forms": ["forms", "quiz_test"], "interactive": ["interactive"],
+    "reading_comprehension": ["reading_comprehension", "worksheet"],
+}
+
+_WORKSHEET_LIBRARY_FLAG = "worksheet_library"
+
+
+def _worksheet_library_on(teacher_id: str | None) -> bool:
+    """Whether this teacher may receive Worksheet Library sheets (flag + bucket config)."""
+    if not teacher_id:
+        return False
+    try:
+        return _wslib.is_configured() and is_feature_enabled(str(teacher_id), _WORKSHEET_LIBRARY_FLAG)
+    except Exception as e:  # flag table missing in an old DB, etc. — never break approval
+        log.warning(f"[Planner/library] worksheet_library flag check failed: {e}")
+        return False
+
+
+def _normalize_grade(grade) -> str | None:
+    if grade is None or grade == "":
+        return None
+    g = str(grade).strip()
+    g = re.sub(r"^grade\s*", "", g, flags=re.IGNORECASE)
+    return "K" if g.lower() in ("k", "0", "kindergarten") else g
+
+
+def _plan_week_start(plan_id: str):
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT week_start_date FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    return row[0] if row else None
+
+
+def _attach_library_material(work_order: dict, day: str, plan_id: str) -> dict:
+    """LIBRARY-FIRST (default). Find a hand-built material in the prebuilt_activities
+    library that matches this work_order (type + grade + subject + standards) and attach
+    it as a completed assignment — instead of AI-generating. Returns a progress entry;
+    if nothing matches, returns a 'no_material' entry (never raises).
+
+    Matching rules:
+      * rows matching more of the work order's standard codes rank first; codes are
+        tried in every spelling (``CCSS.Math.Content.3.NF.A.2`` → ``3.NF.A.2``);
+      * ties break on the template's preferred activity_type order, then version;
+      * Worksheet Library rows (``source = 'lulia_worksheet_library'``) need a standard
+        code match and the teacher's ``worksheet_library`` flag; grade/subject-only
+        matches never attach a worksheet, the work order generates instead;
+      * a prebuilt row already attached to this plan is skipped so a week with
+        three worksheet slots gets lesson → review → (generate), never the same sheet
+        twice (decision 4).
+    Worksheet rows go through ``worksheet_library.attach_worksheet_as_assignment`` —
+    the same copy-and-insert as ``POST /prebuilt-worksheets/{id}/use`` — so the
+    plan material points at the teacher's own copy, not the private library bucket.
+    """
+    template = work_order.get("output_template_id", "worksheet")
+    types = _TEMPLATE_TO_LIBRARY_TYPES.get(template, [template])
+    grade = _normalize_grade(work_order.get("grade_level"))
+    subjects = _wslib.library_subjects(work_order.get("subject"))
+    std_ids = work_order.get("standards_ids") or []
+    codes = _wslib.candidate_codes(std_ids)
+    teacher_id = work_order.get("teacher_id")
+    worksheets_on = _worksheet_library_on(teacher_id)
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """SELECT COALESCE(file_paths->>'prebuilt_activity_id', '') AS pid
+               FROM assignments WHERE plan_id = %s::uuid AND file_paths ? 'prebuilt_activity_id'""",
+            (plan_id,),
+        )
+        already = [r["pid"] for r in cur.fetchall() if r["pid"]]
+        cur.execute(
+            """SELECT *,
+                      (SELECT COUNT(*) FROM jsonb_array_elements_text(COALESCE(standards, '[]'::jsonb)) e
+                        WHERE e = ANY(%(codes)s::text[])) AS code_hits
+               FROM prebuilt_activities
+               WHERE status = 'published'
+                 AND activity_type = ANY(%(types)s::text[])
+                 AND (grade_level IS NULL OR %(grade)s::text IS NULL OR grade_level = %(grade)s)
+                 AND (subject IS NULL OR %(subjects)s::text[] = '{}'::text[] OR subject = ANY(%(subjects)s::text[]))
+                 AND (%(codes)s::text[] = '{}'::text[] OR standards ?| %(codes)s::text[])
+                 AND (source <> %(ws_source)s OR (%(ws_on)s AND standards ?| %(codes)s::text[]))
+                 AND NOT (activity_id = ANY(%(already)s::text[]))
+               ORDER BY code_hits DESC,
+                        array_position(%(types)s::text[], activity_type) NULLS LAST,
+                        version DESC, updated_at DESC
+               LIMIT 1""",
+            {
+                "codes": codes, "types": list(types), "grade": grade, "subjects": subjects,
+                "ws_source": _wslib.SOURCE, "ws_on": bool(worksheets_on), "already": already,
+            },
+        )
+        match = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+
+    if not match:
+        log.info(f"[Planner/library] no library match: {template} g{grade} {subjects} {codes}"
+                 f"{'' if worksheets_on else ' (worksheet_library off)'}")
+        return {"day": day, "assignment_id": None, "title": None, "template": template,
+                "status": "no_material", "source": "library"}
+
+    match = dict(match)
+    activity_id = match["activity_id"]
+    content = match.get("content") or {}
+    class_id = work_order.get("class_id")
+
+    if match.get("source") == _wslib.SOURCE:
+        # Worksheet Library row: copy the student-safe files into the teacher's own
+        # assignment (identical to /use) and date it to the plan day.
+        assigned_date = None
+        if day in DAY_NAMES:
+            week_start = _plan_week_start(plan_id)
+            if week_start:
+                assigned_date = week_start + timedelta(days=DAY_NAMES.index(day))
+        conn = get_connection()
+        try:
+            used = _wslib.attach_worksheet_as_assignment(
+                conn, match, str(teacher_id), class_id,
+                plan_id=plan_id, work_order_id=work_order.get("work_order_id"),
+                day=day if day in DAY_NAMES else None, assigned_date=assigned_date,
+            )
+        except Exception as e:
+            log.warning(f"[Planner/library] worksheet attach failed for {activity_id}: {e}; falling back to generation")
+            return {"day": day, "assignment_id": None, "title": None, "template": template,
+                    "status": "no_material", "source": "library", "error": str(e)}
+        finally:
+            conn.close()
+        assignment_id = used["assignment_id"]
+        log.info(f"[Planner/library] attached worksheet {activity_id} ({match.get('activity_type')}) "
+                 f"-> assignment {assignment_id} ({template}) source=library")
+        quality = _quality_progress_summary(_run_quality_safely(assignment_id, teacher_id))
+        return {"day": day, "assignment_id": assignment_id, "title": used["title"], "template": template,
+                "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
+                "library_type": match.get("activity_type"), "asset_url": used["asset_url"],
+                "pdf_url": used.get("pdf_url"), "quality": quality}
+
+    url = content.get("asset_url") or content.get("slides_url")
+    title = content.get("title") or match.get("lesson_title") or "Library material"
+
+    assignment_id = str(uuid4())
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """INSERT INTO assignments
+               (assignment_id, class_id, teacher_id, work_order_id, title,
+                plan_id, output_template_id, output_format, design_theme, standards_ids, status)
+               VALUES (%s,%s::uuid,%s::uuid,%s,%s,%s::uuid,%s,'html','modern_clean',%s,'complete')""",
+            (assignment_id, class_id, teacher_id,
+             work_order.get("work_order_id"), title, plan_id, template, Json(std_ids)),
+        )
+        cur.execute(
+            "UPDATE assignments SET file_paths = %s WHERE assignment_id = %s",
+            (Json({"asset_url": url, "slides_url": url if template == "slides" else None,
+                   "source": "library", "prebuilt_activity_id": activity_id}), assignment_id),
+        )
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    log.info(f"[Planner/library] attached {activity_id} -> assignment {assignment_id} ({template}) source=library")
+    quality = _quality_progress_summary(_run_quality_safely(assignment_id, teacher_id))
+    return {"day": day, "assignment_id": assignment_id, "title": title, "template": template,
+            "status": "complete", "source": "library", "prebuilt_activity_id": activity_id,
+            "asset_url": url, "quality": quality}
 
 
 def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
@@ -1091,6 +1490,7 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             )
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
+                "plan_id": plan_id,
                 "class_id": class_id,
                 "teacher_id": teacher_id,
                 "output_template_id": effective_template,
@@ -1106,6 +1506,18 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                 "variant": variant,
                 "refinement_config": wo_config,
             }
+
+            # ── LIBRARY-FIRST (default) ──────────────────────────────────────
+            # Pull a hand-built material from the library instead of generating.
+            # The full AI-generate path below is preserved but gated; flip
+            # LULIA_MATERIAL_SOURCE=generate to turn it back on. See feature_flags.
+            if not generation_enabled():
+                library_entry = _attach_library_material(work_order, day, plan_id)
+                if library_entry.get("assignment_id"):
+                    assignment_ids.append(library_entry)
+                    _update_plan_progress(plan_id, assignment_ids, total_work_orders)
+                    continue
+                log.info("[Planner/library] no match; falling back to AI generation")
 
             try:
                 # Phase 1: Always generate base assignment (content + questions)
@@ -1211,6 +1623,10 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                             })
                     if accommodation_versions:
                         a_entry["accommodation_versions"] = accommodation_versions
+
+                q = _run_quality_safely(assignment_id, teacher_id)
+                if q:
+                    a_entry["quality"] = q
 
                 # Google Classroom sync (if requested and connected)
                 if sync_to_classroom and classroom_course_id and assignment_id:

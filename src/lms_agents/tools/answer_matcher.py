@@ -7,6 +7,7 @@ Supports multiple question types:
   - Short answer: key concept matching via Claude Haiku
   - Essay: rubric-based scoring (AI-assisted, not AI-decided)
 """
+from src.lms_agents.tools.claude_client import get_client, response_text
 import json
 import logging
 import os
@@ -95,9 +96,9 @@ def match_short_answer(response: str, correct: str, key_concepts: list[str] | No
     if api_key:
         try:
             import anthropic
-            client = anthropic.Anthropic(api_key=api_key)
+            client = get_client(api_key=api_key)
             resp = client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-haiku-5-5",
                 max_tokens=256,
                 messages=[{"role": "user", "content": (
                     f"Compare this student response to the correct answer. "
@@ -105,7 +106,7 @@ def match_short_answer(response: str, correct: str, key_concepts: list[str] | No
                     f"Respond with JSON: {{\"score\": 0.0-1.0, \"feedback\": \"brief feedback\"}}"
                 )}],
             )
-            text = resp.content[0].text
+            text = response_text(resp)
             match = re.search(r"\{[^}]+\}", text)
             if match:
                 result = json.loads(match.group())
@@ -146,9 +147,9 @@ def match_essay(response: str, rubric: dict, max_points: int = 4) -> dict:
 
     try:
         import anthropic
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
-            model="claude-haiku-4-5-20251001",
+            model="claude-haiku-5-5",
             max_tokens=512,
             messages=[{"role": "user", "content": (
                 f"Score this student essay response on a {max_points}-point rubric.\n"
@@ -157,7 +158,7 @@ def match_essay(response: str, rubric: dict, max_points: int = 4) -> dict:
                 f"Respond with JSON: {{\"score\": 0-{max_points}, \"feedback\": \"detailed feedback\", \"strengths\": [\"...\"], \"improvements\": [\"...\"]}}"
             )}],
         )
-        text = resp.content[0].text
+        text = response_text(resp)
         match = re.search(r"\{[\s\S]*\}", text)
         if match:
             result = json.loads(match.group())

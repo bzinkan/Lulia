@@ -338,64 +338,145 @@ def _render_base_ten_blocks(v: dict) -> str:
 # 3-5 Math visuals
 # ---------------------------------------------------------------------------
 
+
 def _render_fraction_bar(v: dict) -> str:
     """
     Fraction bar: rectangle divided into N parts with K shaded.
-    Required: denominator (int), numerator (int).
+    Single: numerator (int), denominator (int).
+    Comparison: bars (list of {numerator, denominator, label?}), stacked at
+    equal length so different denominators stay proportional on one whole.
+    (The old single-bar form sized the bar by its denominator, so a 1/2 bar was
+    half the width of a 1/4 bar; every bar is now the same length.)
     """
-    denom = max(1, min(20, int(v.get("denominator", 1))))
-    num = max(0, min(denom, int(v.get("numerator", 0))))
-    cell_w = 36
-    height = 50
+    bars = v.get("bars")
+    if not isinstance(bars, list) or not bars:
+        bars = [v]
+    bars = [b for b in bars if isinstance(b, dict)] or [v]
+    width = 360
     margin = 6
-    width = margin * 2 + cell_w * denom
+    bar_h = 40
+    gap = 10
+    label_w = 48 if any(b.get("label") for b in bars) else 0
+    height = margin * 2 + len(bars) * bar_h + (len(bars) - 1) * gap
 
-    cells = []
-    for i in range(denom):
-        x = margin + i * cell_w
-        fill = PRIMARY if i < num else BG
-        cells.append(
-            f'<rect x="{x}" y="{margin}" width="{cell_w}" height="{height - margin}" '
-            f'fill="{fill}" stroke="{TEXT}" stroke-width="2"/>'
-        )
-
-    return (
-        f'<svg width="{width}" height="{height + margin}" '
-        f'viewBox="0 0 {width} {height + margin}" xmlns="http://www.w3.org/2000/svg">'
-        + "".join(cells)
-        + "</svg>"
-    )
-
-
-def _render_fraction_circle(v: dict) -> str:
-    """
-    Fraction circle: pie chart with N slices and K shaded.
-    Required: denominator (int), numerator (int).
-    """
-    import math
-    denom = max(1, min(16, int(v.get("denominator", 1))))
-    num = max(0, min(denom, int(v.get("numerator", 0))))
-    r = 50
-    cx, cy = 60, 60
-    width = height = 120
-
-    slices = []
-    for i in range(denom):
-        a1 = -math.pi / 2 + 2 * math.pi * i / denom
-        a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
-        x1 = cx + r * math.cos(a1)
-        y1 = cy + r * math.sin(a1)
-        x2 = cx + r * math.cos(a2)
-        y2 = cy + r * math.sin(a2)
-        large = 1 if (a2 - a1) > math.pi else 0
-        path = f"M{cx},{cy} L{x1:.1f},{y1:.1f} A{r},{r} 0 {large},1 {x2:.1f},{y2:.1f} Z"
-        fill = PRIMARY if i < num else BG
-        slices.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
+    pieces = []
+    y = margin
+    for b in bars:
+        denom = max(1, min(20, int(b.get("denominator", 1))))
+        num = max(0, int(b.get("numerator", 0)))
+        # Improper fractions / mixed numbers draw whole bars side by side
+        # (19/8 -> three bars of eighths with 19 cells shaded).
+        wholes = max(1, min(4, -(-num // denom)))
+        num = min(num, denom * wholes)
+        bar_gap = 8 if wholes > 1 else 0
+        cell_w = (width - margin * 2 - label_w - bar_gap * (wholes - 1)) / (denom * wholes)
+        for i in range(denom * wholes):
+            x = margin + i * cell_w + bar_gap * (i // denom)
+            fill = PRIMARY if i < num else BG
+            pieces.append(
+                f'<rect x="{x:.1f}" y="{y}" width="{cell_w:.1f}" height="{bar_h}" '
+                f'fill="{fill}" stroke="{TEXT}" stroke-width="2"/>'
+            )
+        label = b.get("label")
+        if label:
+            pieces.append(
+                f'<text x="{width - margin - label_w + 10}" y="{y + bar_h / 2 + 5:.1f}" '
+                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
+            )
+        y += bar_h + gap
 
     return (
         f'<svg width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
-        + "".join(slices)
+        + "".join(pieces)
+        + "</svg>"
+    )
+
+
+
+
+_CIRCLE_SIZE_WORDS = {"small": 0.65, "medium": 1.0, "large": 1.3}
+
+
+def _circle_scale(size) -> float:
+    """Per-circle whole size: a number (clamped 0.4-1.6) or small/medium/large."""
+    if size is None:
+        return 1.0
+    if isinstance(size, str):
+        word = size.strip().lower()
+        if word in _CIRCLE_SIZE_WORDS:
+            return _CIRCLE_SIZE_WORDS[word]
+        size = word
+    try:
+        return max(0.4, min(1.6, float(size)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _render_fraction_circle(v: dict) -> str:
+    """
+    Fraction circle: pie with N slices and K shaded.
+    Single: numerator (int), denominator (int).
+    Comparison: circles (list of {numerator, denominator, label?, size?}) side
+    by side. `size` scales one circle's whole (0.4-1.6, default 1; the words
+    small / medium / large also work) so "a large pizza and a small pizza" are
+    drawn as wholes that visibly differ. The QA judge flagged two identical
+    circles for exactly that stem.
+    """
+    import math
+
+    circles = v.get("circles")
+    if not isinstance(circles, list) or not circles:
+        circles = [v]
+    circles = [c for c in circles if isinstance(c, dict)] or [v]
+    base_r = 50
+    pad = 10
+    gap = 12
+    radii = [base_r * _circle_scale(c.get("size")) for c in circles]
+    max_r = max(radii)
+    has_labels = any(c.get("label") for c in circles)
+    width = sum(2 * r + pad * 2 for r in radii) + gap * (len(circles) - 1)
+    height = 2 * max_r + pad * 2 + (20 if has_labels else 0)
+    cy = pad + max_r  # every circle sits on the same centre line
+
+    pieces = []
+    x_cursor = 0.0
+    for c, r in zip(circles, radii):
+        denom = max(1, min(16, int(c.get("denominator", 1))))
+        num = max(0, min(denom, int(c.get("numerator", 0))))
+        cx = x_cursor + pad + r
+        x_cursor += 2 * r + pad * 2 + gap
+        if denom == 1:
+            pieces.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.0f}" '
+                f'fill="{PRIMARY if num else BG}" stroke="{TEXT}" stroke-width="2"/>'
+            )
+        else:
+            for i in range(denom):
+                a1 = -math.pi / 2 + 2 * math.pi * i / denom
+                a2 = -math.pi / 2 + 2 * math.pi * (i + 1) / denom
+                x1 = cx + r * math.cos(a1)
+                y1 = cy + r * math.sin(a1)
+                x2 = cx + r * math.cos(a2)
+                y2 = cy + r * math.sin(a2)
+                large = 1 if (a2 - a1) > math.pi else 0
+                path = (
+                    f"M{cx:.1f},{cy:.1f} L{x1:.1f},{y1:.1f} "
+                    f"A{r:.0f},{r:.0f} 0 {large},1 {x2:.1f},{y2:.1f} Z"
+                )
+                fill = PRIMARY if i < num else BG
+                pieces.append(f'<path d="{path}" fill="{fill}" stroke="{TEXT}" stroke-width="2"/>')
+        label = c.get("label")
+        if label:
+            pieces.append(
+                f'<text x="{cx:.1f}" y="{2 * max_r + pad * 2 + 14:.0f}" text-anchor="middle" '
+                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
+            )
+
+    return (
+        f'<svg width="{width:.0f}" height="{height:.0f}" '
+        f'viewBox="0 0 {width:.0f} {height:.0f}" xmlns="http://www.w3.org/2000/svg">'
+        + "".join(pieces)
         + "</svg>"
     )
 
@@ -441,7 +522,16 @@ def _render_bar_model(v: dict) -> str:
         return _render_placeholder({"type": "bar_model", "label": "(no parts)"})
 
     total_label = v.get("total")
-    total_size = sum(int(p.get("size", 1)) for p in parts) or len(parts)
+
+    def _size(p: dict) -> float:
+        # Proportional lengths; decimals allowed (2 3/5 cups -> 2.6). int() used
+        # to truncate them, so mixed-number bars came out mis-proportioned.
+        try:
+            return max(0.0, float(p.get("size", 1) or 0))
+        except (TypeError, ValueError):
+            return 1.0
+
+    total_size = sum(_size(p) for p in parts) or float(len(parts))
     width = 360
     bar_height = 44
     margin = 6
@@ -451,7 +541,7 @@ def _render_bar_model(v: dict) -> str:
     cursor = margin
     palette = [PRIMARY, PRIMARY_LIGHT, PRIMARY_LIGHTER, PRIMARY_LIGHTEST]
     for idx, p in enumerate(parts):
-        size = int(p.get("size", 1))
+        size = _size(p)
         seg_w = (width - margin * 2) * size / total_size
         label = str(p.get("label", ""))
         color = palette[idx % len(palette)]
@@ -479,6 +569,52 @@ def _render_bar_model(v: dict) -> str:
         f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(segs)
         + total_html
+        + "</svg>"
+    )
+
+
+
+def _render_hundredths_grid(v: dict) -> str:
+    """
+    10x10 grid for tenths and hundredths. `shaded` (0-100) cells in the primary
+    colour, then `shaded_more` (0-100) cells in a lighter colour, so a sum such
+    as 30/100 + 4/100 shows both parts. Cells fill row by row (each full row is
+    one tenth) unless `fill` is "columns", for stems that say "3 of the 10
+    columns are shaded" — the judge flagged a row-filled grid under that stem.
+    """
+    def _n(key: str) -> int:
+        try:
+            return max(0, min(100, int(v.get(key, 0) or 0)))
+        except (TypeError, ValueError):
+            return 0
+
+    shaded = _n("shaded")
+    more = min(_n("shaded_more"), 100 - shaded)
+    by_columns = str(v.get("fill") or "rows").strip().lower() in ("columns", "column", "cols", "col")
+    cell = 22
+    margin = 6
+    size = margin * 2 + cell * 10
+    pieces = []
+    for i in range(100):
+        if by_columns:
+            col, r = divmod(i, 10)
+        else:
+            r, col = divmod(i, 10)
+        x = margin + col * cell
+        y = margin + r * cell
+        fill = PRIMARY if i < shaded else (PRIMARY_LIGHTER if i < shaded + more else BG)
+        pieces.append(
+            f'<rect x="{x}" y="{y}" width="{cell}" height="{cell}" '
+            f'fill="{fill}" stroke="{TEXT}" stroke-width="1"/>'
+        )
+    pieces.append(
+        f'<rect x="{margin}" y="{margin}" width="{cell * 10}" height="{cell * 10}" '
+        f'fill="none" stroke="{TEXT}" stroke-width="2"/>'
+    )
+    return (
+        f'<svg width="{size}" height="{size}" '
+        f'viewBox="0 0 {size} {size}" xmlns="http://www.w3.org/2000/svg">'
+        + "".join(pieces)
         + "</svg>"
     )
 
@@ -551,15 +687,54 @@ def _render_area_model(v: dict) -> str:
 # 6-12 Math visuals
 # ---------------------------------------------------------------------------
 
+
+def _parse_number(value, denominator=None):
+    """Accept 3, "3", "2/3" or "1 1/2"; return a float or None."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    whole = 0.0
+    if " " in s:
+        w, s = s.split(" ", 1)
+        try:
+            whole = float(w)
+        except ValueError:
+            return None
+    if "/" in s:
+        a, b = s.split("/", 1)
+        try:
+            a, b = float(a), float(b)
+        except ValueError:
+            return None
+        return (whole + a / b) if b else None
+    return None
+
+
 def _render_number_line(v: dict) -> str:
     """
     Number line with marks, optional highlights and arrows.
-    Required: min (number), max (number), interval (number).
-    Optional: highlights (list of numbers), label (str), show_labels (bool).
+    Whole-number line: min, max, interval (numbers); highlights (numbers).
+    Fraction line: denominator (int) ticks every 1/denominator and labels
+    them as fractions ("1/6", "2/6", ... whole numbers plain); min/max default
+    to 0..1; highlights may be fraction strings such as "2/3".
     """
+    denom = v.get("denominator")
+    try:
+        denom = int(denom) if denom is not None else None
+    except (TypeError, ValueError):
+        denom = None
+    if denom is not None and denom <= 0:
+        denom = None
+
     nmin = float(v.get("min", 0))
-    nmax = float(v.get("max", 10))
-    interval = float(v.get("interval", 1))
+    nmax = float(v.get("max", 1 if denom else 10))
+    interval = (1.0 / denom) if denom else float(v.get("interval", 1))
     highlights = v.get("highlights") or []
     show_labels = v.get("show_labels", True)
 
@@ -572,9 +747,22 @@ def _render_number_line(v: dict) -> str:
     line_y = 40
     span = nmax - nmin
     line_w = width - margin_x * 2
+    tick_count = int(round(span / interval))
+    if tick_count > 60:
+        return _render_placeholder({"type": "number_line", "label": "(too many ticks)"})
+    font_size = 12 if (denom or 1) < 10 else 10
 
     def x_for(n: float) -> float:
         return margin_x + (n - nmin) / span * line_w
+
+    def label_for(n: float) -> str:
+        if denom:
+            k = int(round(n * denom))
+            if k % denom == 0:
+                return str(k // denom)
+            whole, part = divmod(k, denom)
+            return f"{part}/{denom}" if whole == 0 else f"{whole} {part}/{denom}"
+        return str(int(round(n))) if abs(n - round(n)) < 1e-9 else f"{round(n, 4):g}"
 
     pieces = [
         f'<line x1="{margin_x}" y1="{line_y}" x2="{width - margin_x}" y2="{line_y}" '
@@ -584,27 +772,24 @@ def _render_number_line(v: dict) -> str:
         f'<polygon points="{width - margin_x + 8},{line_y} {width - margin_x},{line_y - 6} {width - margin_x},{line_y + 6}" fill="{TEXT}"/>',
     ]
 
-    # Tick marks
-    n = nmin
-    while n <= nmax + 1e-9:
+    # Tick marks (indexed, not accumulated, so 1/6 steps don't drift)
+    for i in range(tick_count + 1):
+        n = nmin + i * interval
         x = x_for(n)
         pieces.append(
             f'<line x1="{x:.1f}" y1="{line_y - 6}" x2="{x:.1f}" y2="{line_y + 6}" '
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
         if show_labels:
-            label = str(int(n)) if n == int(n) else f"{n:g}"
             pieces.append(
                 f'<text x="{x:.1f}" y="{line_y + 22}" text-anchor="middle" '
-                f'font-size="12" fill="{TEXT}">{label}</text>'
+                f'font-size="{font_size}" fill="{TEXT}">{label_for(n)}</text>'
             )
-        n += interval
 
     # Highlights
     for h in highlights:
-        try:
-            hv = float(h)
-        except (TypeError, ValueError):
+        hv = _parse_number(h, denom)
+        if hv is None or hv < nmin - 1e-9 or hv > nmax + 1e-9:
             continue
         x = x_for(hv)
         pieces.append(
@@ -834,29 +1019,52 @@ def _render_data_table(v: dict) -> str:
 
 def _render_labeled_diagram(v: dict) -> str:
     """
-    Generic labeled-diagram fallback when the LLM identifies a science
-    diagram but we don't have a specific renderer (cell, plant, body part).
-    Renders an outlined box with the diagram description and labeled callouts.
-    Required: subject (str). Optional: labels (list of str).
+    Labeled-diagram task. The diagram itself is printed or projected by the
+    teacher (no drawing here); the labels become the work: numbered label lines
+    with a label bank for the student (`hide_labels` true, chat-first Phase 4) or
+    the numbered labels in place for the key.
+    Required: subject (str). Optional: labels (list of str), hide_labels (bool).
     """
     subject = v.get("subject", "diagram")
-    labels = v.get("labels") or []
+    labels = [str(l) for l in (v.get("labels") or []) if str(l or "").strip()]
+    hide = bool(v.get("hide_labels"))
+    if not labels:
+        return (
+            f'<div class="visual-placeholder">'
+            f'<strong>Diagram: {html.escape(str(subject))}</strong>'
+            f'<div>Teacher: insert printed or projected diagram here.</div>'
+            f'</div>'
+        )
+    if hide:
+        bank = "".join(
+            f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
+            f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(l)}</span>'
+            for l in sorted(labels, key=str.lower)
+        )
+        rows = "".join(
+            f'<li style="margin:6px 0;"><span style="display:inline-block;min-width:1.4em;font-weight:700;color:{PRIMARY};">{i}.</span>'
+            f'<span style="display:inline-block;width:55%;border-bottom:1.5px solid {TEXT};height:1.1em;vertical-align:bottom;"></span></li>'
+            for i in range(1, len(labels) + 1)
+        )
+        return (
+            f'<div class="visual-placeholder" style="text-align:left;">'
+            f'<strong>Label the {html.escape(str(subject))}</strong>'
+            f'<div style="font-size:0.85em;color:{TEXT_SECONDARY};">Teacher: print or project the diagram with the numbers 1-{len(labels)} on it.</div>'
+            f'<div style="margin:8px 0 4px;"><span style="font-size:0.8em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:{TEXT_SECONDARY};">Word bank</span><br>{bank}</div>'
+            f'<ol style="list-style:none;margin:6px 0 0;padding:0;">{rows}</ol>'
+            f'</div>'
+        )
     label_html = "".join(
-        f'<li style="margin:2px 0;">{html.escape(str(l))}</li>' for l in labels
-    )
-    label_block = (
-        f'<ul style="margin:6px 0 0 18px;font-size:0.9em;color:{TEXT_SECONDARY};">{label_html}</ul>'
-        if labels
-        else ""
+        f'<li style="margin:2px 0;"><span style="font-weight:700;color:{PRIMARY};">{i}.</span> {html.escape(l)}</li>'
+        for i, l in enumerate(labels, 1)
     )
     return (
-        f'<div class="visual-placeholder">'
+        f'<div class="visual-placeholder" style="text-align:left;">'
         f'<strong>Diagram: {html.escape(str(subject))}</strong>'
-        f'<div>Teacher: insert printed or projected diagram here.</div>'
-        f"{label_block}"
+        f'<div style="font-size:0.85em;color:{TEXT_SECONDARY};">Teacher: print or project the diagram with the numbers 1-{len(labels)} on it.</div>'
+        f'<ol style="list-style:none;margin:6px 0 0;padding:0;font-size:0.95em;">{label_html}</ol>'
         f'</div>'
     )
-
 
 # ---------------------------------------------------------------------------
 # ELA visuals
@@ -1279,6 +1487,7 @@ VISUAL_HANDLERS = {
     "area_model": _render_area_model,
     # 6-12 math
     "number_line": _render_number_line,
+    "hundredths_grid": _render_hundredths_grid,
     "coordinate_grid": _render_coordinate_grid,
     "coordinate_plane": _render_coordinate_grid,  # alias
     "equation_box": _render_equation_box,
@@ -1308,7 +1517,7 @@ def supported_visual_types() -> list[str]:
     return [
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
-        "number_line", "coordinate_grid", "equation_box", "function_table",
+        "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "data_table", "labeled_diagram",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",
     ]

@@ -24,7 +24,7 @@
 id: g68_social
 extends: g68
 subject: social_studies
-llm: claude-sonnet-4-5
+llm: claude-sonnet-5-5
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

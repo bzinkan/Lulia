@@ -29,6 +29,7 @@ Invariants:
       fills NULL fields, never overwrites manually-set values.
 """
 from __future__ import annotations
+from src.lms_agents.tools.claude_client import get_client, response_text
 
 import json
 import logging
@@ -43,7 +44,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-4-5-20251001"
+HAIKU = "claude-haiku-5-5"
 
 # How many transcript characters to send to Haiku for classification
 CLASSIFY_MAX_CHARS = 4000
@@ -209,13 +210,13 @@ def _call_haiku(prompt: str) -> Optional[dict]:
         log.warning("ANTHROPIC_API_KEY not set — cannot classify video")
         return None
     try:
-        client = anthropic.Anthropic(api_key=api_key)
+        client = get_client(api_key=api_key)
         resp = client.messages.create(
             model=HAIKU,
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = resp.content[0].text.strip()
+        text = response_text(resp).strip()
         # Strip fences
         if text.startswith("```"):
             text = text.split("\n", 1)[1] if "\n" in text else text[3:]

@@ -30,6 +30,36 @@ def get_db():
         conn.close()
 
 
+async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False) -> None:
+    """Flip a plan to 'generating' and hand it to the durable plan_approval
+    workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
+    so the two product surfaces cannot drift. Ownership is the caller's job;
+    this only performs the state change and the enqueue."""
+    import inngest as _inngest
+    from src.lms_agents.inngest.client import inngest_client
+
+    conn = _pool_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
+            (plan_id,),
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+    # Fire Inngest event — the plan_approval function picks it up with
+    # automatic retries and observability via the Inngest dashboard.
+    await inngest_client.send(
+        _inngest.Event(
+            name="plan/approval.requested",
+            data={"plan_id": plan_id, "sync_to_classroom": sync_to_classroom},
+        )
+    )
+
+
 def get_db_conn():
     """Direct (non-generator) pooled connection — used from background threads
     and other call sites that can't `yield`. Caller still invokes `.close()`,
@@ -50,10 +80,12 @@ class SuggestPlanRequest(BaseModel):
     content_source: str | None = None              # 'curriculum' | 'standards' | 'custom'
     custom_prompt: str | None = None               # teacher's description of what to teach
     standards_input: str | None = None             # comma-separated standard codes
+    period_length_minutes: int | None = None       # class length; falls back to the class's saved length
 
 
 class ModifyPlanRequest(BaseModel):
     daily_plans: list[dict] | None = None
+    weeks: list[dict] | None = None       # multi-week (unit) edits — keeps the stored weeks[] in sync
 
 
 @router.post("/suggest")
@@ -76,7 +108,7 @@ async def suggest_plan(
     conn_check = get_db_conn()
     cur_check = conn_check.cursor()
     cur_check.execute(
-        "SELECT teacher_id FROM classes WHERE class_id = %s::uuid",
+        "SELECT teacher_id, period_length_minutes FROM classes WHERE class_id = %s::uuid",
         (req.class_id,),
     )
     cls = cur_check.fetchone()
@@ -97,6 +129,7 @@ async def suggest_plan(
         content_source=req.content_source,
         custom_prompt=req.custom_prompt,
         standards_input=req.standards_input,
+        period_length_minutes=req.period_length_minutes or cls[1],
     )
     return result
 
@@ -121,9 +154,6 @@ async def approve(
 
     When all materials are done, plan status changes to 'complete'.
     """
-    import inngest as _inngest
-    from src.lms_agents.inngest.client import inngest_client
-
     plan_id_str = str(plan_id)
     conn_check = get_db_conn()
     cur_check = conn_check.cursor(cursor_factory=RealDictCursor)
@@ -135,28 +165,7 @@ async def approve(
         return JSONResponse({"error": "Plan not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
 
-    # Update status to generating immediately
-    conn_pre = get_db_conn()
-    cur_pre = conn_pre.cursor()
-    cur_pre.execute(
-        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
-        (plan_id_str,),
-    )
-    conn_pre.commit()
-    cur_pre.close()
-    conn_pre.close()
-
-    # Fire Inngest event — the plan_approval function picks it up with
-    # automatic retries and observability via the Inngest dashboard.
-    await inngest_client.send(
-        _inngest.Event(
-            name="plan/approval.requested",
-            data={
-                "plan_id": plan_id_str,
-                "sync_to_classroom": req.sync_to_classroom,
-            },
-        )
-    )
+    await start_plan_generation(plan_id_str, req.sync_to_classroom)
 
     return {"plan_id": plan_id_str, "status": "generating"}
 
@@ -168,15 +177,29 @@ async def modify_plan(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Update specific days/work_orders in a plan."""
+    """Update specific days/work_orders in a plan. Accepts daily_plans (single
+    week) and/or weeks[] (multi-week unit) — both are written so the UI and the
+    PDF export (which renders from weeks[]) stay consistent."""
     cur = conn.cursor()
-    if req.daily_plans:
+    # Build a nested jsonb_set so a unit edit updates both keys in one write.
+    expr = "plan_data"
+    params: list = []
+    if req.daily_plans is not None:
+        expr = f"jsonb_set({expr}, '{{daily_plans}}', %s)"
+        params.append(Json(req.daily_plans))
+    if req.weeks is not None:
+        expr = f"jsonb_set({expr}, '{{weeks}}', %s)"
+        params.append(Json(req.weeks))
+    if not params:
+        cur.close()
+        return JSONResponse({"error": "Nothing to modify"}, status_code=400)
+    if params:
+        params.extend([str(plan_id), teacher_id])
         cur.execute(
-            """UPDATE lesson_plans
-               SET plan_data = jsonb_set(plan_data, '{daily_plans}', %s),
-                   status = 'suggested'
-               WHERE plan_id = %s AND teacher_id = %s::uuid""",
-            (Json(req.daily_plans), str(plan_id), teacher_id),
+            f"""UPDATE lesson_plans
+                SET plan_data = {expr}, status = 'suggested'
+                WHERE plan_id = %s AND teacher_id = %s::uuid""",
+            params,
         )
         if cur.rowcount == 0:
             cur.close()
@@ -236,19 +259,94 @@ async def list_plans(
 ):
     """List plans for a class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
+    cols = ("plan_id, class_id, duration_type, week_start_date, status, created_at, pdf_path, "
+            "plan_data->>'title' AS title, "
+            "plan_data->>'subject' AS subject, plan_data->>'grade_level' AS grade_level")
+    # Hide soft-discarded plans from the My Plans list.
     if class_id:
         cur.execute(
-            """SELECT plan_id, class_id, duration_type, week_start_date, status, created_at
-               FROM lesson_plans WHERE class_id = %s::uuid AND teacher_id = %s::uuid
-               ORDER BY created_at DESC LIMIT 20""",
+            f"""SELECT {cols} FROM lesson_plans
+                WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND status <> 'discarded'
+                ORDER BY created_at DESC LIMIT 50""",
             (class_id, teacher_id),
         )
     else:
         cur.execute(
-            """SELECT plan_id, class_id, duration_type, week_start_date, status, created_at
-               FROM lesson_plans WHERE teacher_id = %s::uuid ORDER BY created_at DESC LIMIT 20""",
+            f"""SELECT {cols} FROM lesson_plans
+                WHERE teacher_id = %s::uuid AND status <> 'discarded'
+                ORDER BY created_at DESC LIMIT 50""",
             (teacher_id,),
         )
     rows = [dict(r) for r in cur.fetchall()]
     cur.close()
     return {"plans": rows}
+
+
+@router.post("/{plan_id}/export-pdf")
+async def export_plan_pdf(
+    plan_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Render the lesson plan as a clean printable PDF, store it in blob, and return
+    a shareable URL. The plan is a launch-mode deliverable."""
+    import asyncio
+
+    from src.lms_agents.tools import storage
+    from src.lms_agents.tools.plan_renderer import render_plan_pdf
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT lp.plan_id, lp.teacher_id, lp.duration_type, lp.week_start_date,
+                  lp.plan_data, c.name AS class_name
+           FROM lesson_plans lp LEFT JOIN classes c ON c.class_id = lp.class_id
+           WHERE lp.plan_id = %s""",
+        (str(plan_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        return JSONResponse({"error": "Plan not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+
+    pdata = row["plan_data"] or {}
+    plan_input = {
+        **pdata,
+        "class_name": row.get("class_name"),
+        "duration_type": row.get("duration_type"),
+        "week_start_date": str(row.get("week_start_date") or ""),
+    }
+    try:
+        pdf = await asyncio.to_thread(render_plan_pdf, plan_input)
+    except Exception as e:
+        cur.close()
+        log.warning(f"[Plans] PDF render failed: {e}")
+        return JSONResponse({"error": f"PDF render failed: {e}"}, status_code=500)
+
+    key = f"plans/{plan_id}.pdf"
+    storage.put_bytes("lulia-generated", key, pdf, content_type="application/pdf")
+    url = storage.public_url("lulia-generated", key)
+    cur.execute("UPDATE lesson_plans SET pdf_path = %s WHERE plan_id = %s", (url, str(plan_id)))
+    conn.commit()
+    cur.close()
+    return {"plan_id": str(plan_id), "pdf_url": url}
+
+
+@router.delete("/{plan_id}")
+async def delete_plan(
+    plan_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Soft-delete a plan from the My Plans list (status='discarded'; nothing is hard-deleted)."""
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE lesson_plans SET status = 'discarded' WHERE plan_id = %s AND teacher_id = %s::uuid",
+        (str(plan_id), teacher_id),
+    )
+    ok = cur.rowcount > 0
+    conn.commit()
+    cur.close()
+    if not ok:
+        return JSONResponse({"error": "Plan not found"}, status_code=404)
+    return {"plan_id": str(plan_id), "status": "deleted"}
