@@ -29,6 +29,9 @@ Visual types currently supported:
   6-8 math:    number_line, coordinate_grid, equation_box
   9-12 math:   coordinate_grid (extended), function_table
   Science:     data_table, simple_diagram, labeled_diagram
+  Diagrams:    cycle_diagram, flow_chart, timeline, concept_map (drawn by
+               Mermaid in headless Chromium, see mermaid_renderer.py; the
+               only types that are not hand-written SVG)
   ELA:         letter_box, word_box, handwriting_lines, picture_choice
   Generic:     placeholder
 """
@@ -110,6 +113,8 @@ VISUAL_CSS = """
   margin-bottom: 4px;
 }
 .hotspot-diagram img { border-radius: 8px; border: 1px solid var(--t-border, #E7E5E4); }
+.mermaid-visual { width: 100%; }
+.mermaid-visual svg { width: 100%; height: auto; }
 .hotspot-legend {
   list-style: none; padding: 0; margin: 10px 0 0 0;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -1472,6 +1477,22 @@ def _render_hotspot_diagram(v: dict) -> str:
     return "".join(pieces)
 
 
+def _render_mermaid_visual(v: dict) -> str:
+    """Cycle diagrams, flow charts, timelines and concept maps: Mermaid text
+    built from the structured visual, drawn to SVG once and cached; plain HTML
+    with the same content when no browser can draw it. Blanks stay blank
+    unless the visual carries `reveal` (the answer key sets it)."""
+    from src.lms_agents.tools import mermaid_renderer as mr
+
+    code = mr.code_for(v)
+    if not code:
+        return _render_placeholder({"type": v.get("type"), "label": "(diagram with nothing to draw)"})
+    svg = mr.svg_for(code)
+    if svg:
+        return f'<div class="mermaid-visual">{svg}</div>'
+    return mr.fallback_html(v)
+
+
 VISUAL_HANDLERS = {
     # K-2 math
     "ten_frame": _render_ten_frame,
@@ -1502,6 +1523,16 @@ VISUAL_HANDLERS = {
     "labeled_diagram": _render_labeled_diagram,
     "diagram": _render_labeled_diagram,           # alias
     "hotspot_diagram": _render_hotspot_diagram,   # AI-generated image + coords
+    # Diagrams drawn by Mermaid (any subject)
+    "cycle_diagram": _render_mermaid_visual,
+    "cycle": _render_mermaid_visual,              # alias
+    "flow_chart": _render_mermaid_visual,
+    "flowchart": _render_mermaid_visual,          # alias
+    "sequence_chart": _render_mermaid_visual,     # alias
+    "timeline": _render_mermaid_visual,
+    "concept_map": _render_mermaid_visual,
+    "mind_map": _render_mermaid_visual,           # alias
+    "web_diagram": _render_mermaid_visual,        # alias
     # ELA
     "letter_box": _render_letter_box,
     "word_box": _render_word_box,
@@ -1520,4 +1551,5 @@ def supported_visual_types() -> list[str]:
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "data_table", "labeled_diagram",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",
+        "cycle_diagram", "flow_chart", "timeline", "concept_map",
     ]

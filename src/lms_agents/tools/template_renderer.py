@@ -26,6 +26,7 @@ import os
 import re
 from pathlib import Path
 
+from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
 from src.lms_agents.tools.visual_renderer import get_visual_css, render_visual
 
 log = logging.getLogger(__name__)
@@ -756,7 +757,10 @@ def _inquiry_shape(subject) -> str:
             "EVIDENCE SHAPE: for questions that analyze data, give a `data_table` visual with real values (3-6 rows) "
             "and ask about the table. When a standard asks students to explain, argue or construct an explanation, "
             "add `scaffolds.cer_frame` {question, claim_starter, evidence_starter, reasoning_starter, exemplar}: it "
-            "renders as claim / evidence / reasoning lines after the questions, and the exemplar only on the key."
+            "renders as claim / evidence / reasoning lines after the questions, and the exemplar only on the key. "
+            "When a standard is about a cycle, a process, a food chain or web, or events in order, give the "
+            "questions that use it a `cycle_diagram`, `flow_chart` or `timeline` visual, with `blanks` on the "
+            "part a question asks for."
         )
     return ""
 
@@ -827,6 +831,10 @@ def _visual_for(q: dict, answer_key: bool):
     v = q.get("visual") if isinstance(q, dict) else None
     if isinstance(v, dict) and str(v.get("type") or "").lower() == "labeled_diagram" and v.get("labels") and not answer_key:
         return {**v, "hide_labels": True}
+    # Mermaid diagrams hide their `blanks` by default (student-safe everywhere);
+    # the key shows them.
+    if isinstance(v, dict) and answer_key and v.get("blanks") and str(v.get("type") or "").lower() in MERMAID_TYPES:
+        return {**v, "reveal": True}
     return v
 
 
@@ -2153,4 +2161,8 @@ def render_template(
         renderer = render_worksheet
 
     config = get_template_config(template_id)
+    # Draw every Mermaid diagram of the sheet in one browser session up front
+    # (cached afterwards, so a re-render needs no browser).
+    from src.lms_agents.tools.mermaid_renderer import warm
+    warm(content, theme)
     return renderer(content, config, answer_key)

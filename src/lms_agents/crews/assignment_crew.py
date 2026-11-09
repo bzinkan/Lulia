@@ -534,6 +534,21 @@ ELA (K-2 heavy):
   handwriting_lines: {"type": "handwriting_lines", "lines": 3}
   picture_choice:   {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
 
+Diagrams (any subject; the renderer draws them, you give only the words, 1-5 words per label):
+  cycle_diagram:  {"type": "cycle_diagram", "nodes": ["Evaporation", "Condensation", "Precipitation", "Collection"], "blanks": [1]}
+                  stages that repeat, in order (water cycle, life cycles, rock cycle, day and night). 3-8 nodes.
+  flow_chart:     {"type": "flow_chart", "nodes": ["Seed", "Sprout", "Seedling", "Adult plant"]}
+                  steps or a cause -> effect chain, in order. For branching (food webs, one cause with several
+                  effects) add "edges": [[0, 1, "eaten by"], [0, 2]] as node indexes with an optional label.
+  timeline:       {"type": "timeline", "events": [{"date": "1775", "label": "Battles of Lexington and Concord"},
+                                                 {"date": "1776", "label": "Declaration of Independence"}]}
+  concept_map:    {"type": "concept_map", "center": "Mammals", "nodes": ["hair or fur", "breathe air", "feed milk to young"]}
+                  a main idea with its details, or a category with its members; a node may be
+                  {"label": "...", "children": ["..."]}.
+  "blanks": 0-based indexes of the nodes or events the student fills in. Their labels show only on the answer
+  key. When a question asks for a missing stage, step, event or detail, blank that one so the diagram never
+  gives the answer away. Point to a blank by its neighbors ("the stage after Evaporation") or as "the empty box", never by position ("the second box"): the layout decides positions.
+
 You may add an optional "label" string to any visual to caption it.
 
 === WHEN TO USE VISUALS (strongly preferred for math/science) ===
@@ -563,6 +578,14 @@ students a grounded representation to reason from:
 For SCIENCE questions with data or named structures:
   - Experimental results / observations         → data_table
   - Anatomy, cell parts, planet/ecosystem parts → labeled_diagram
+  - A cycle (water, life, rock, moon phases)     → cycle_diagram
+  - A process, sequence or food chain            → flow_chart (a food web: flow_chart with edges)
+
+For SOCIAL STUDIES and ELA:
+  - Events in order, eras, a person's life        → timeline
+  - Cause and effect                             → flow_chart
+  - Main idea and details, a category's members  → concept_map
+  - Story sequence (beginning, middle, end)      → flow_chart
   - HOTSPOT-LABELING activities (students click  → diagram_visual at the
     parts on a generated diagram)                  content level (see below)
 

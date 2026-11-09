@@ -30,6 +30,7 @@ def _fit_svg(svg_html: str) -> str:
     def fix(m: re.Match) -> str:
         tag = m.group(0)
         tag = re.sub(r'\s(width|height)="[^"]*"', "", tag)
+        tag = re.sub(r'\sstyle="max-width:[^"]*"', "", tag)   # Mermaid caps at its natural size
         add = ' width="100%" height="100%" style="overflow:visible"'
         if "preserveAspectRatio" not in tag:
             add += ' preserveAspectRatio="xMidYMid meet"'
@@ -43,7 +44,7 @@ _BIG_VISUALS = {
     "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "equation_box",
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
-    "letter_box", "word_box",
+    "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
 }
 _CHOICE_VISUALS = {"picture_choice"}
 _WRITING_VISUALS = {"handwriting_lines"}
@@ -260,9 +261,11 @@ def _esc(s) -> str:
     return _html.escape(str(s if s is not None else ""))
 
 
-def _visual_col(visual) -> str:
+def _visual_col(visual, reveal: bool = False) -> str:
     if not isinstance(visual, dict) or not visual.get("type"):
         return ""
+    if reveal and visual.get("blanks"):
+        visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     svg = render_visual(visual)
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
@@ -383,7 +386,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     for q in questions:
         n = q.get("question_number")
         prompt = _esc(q.get("question_text") or "")
-        vcol = _visual_col(q.get("visual"))
+        vcol = _visual_col(q.get("visual"), reveal=teacher)
         if teacher:
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:
@@ -436,6 +439,8 @@ def slide_document(slide: dict, theme: str, band: str) -> str:
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """[{kind, title, notes, html}] with a standalone document per slide."""
     band = band_for(work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade"))
+    from src.lms_agents.tools.mermaid_renderer import warm
+    warm(content, theme)
     out = []
     for s in deck_slides(content, work_order, theme, teacher=teacher):
         out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band)})
