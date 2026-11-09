@@ -107,6 +107,13 @@ COPY --chown=appuser:appuser data/prebuilt_worksheets/ ./data/prebuilt_worksheet
 COPY --chown=appuser:appuser alembic.ini ./alembic.ini
 COPY --chown=appuser:appuser alembic/ ./alembic/
 
+# Mermaid (MIT) draws the cycle / flow chart / timeline / concept map visuals
+# (tools/mermaid_renderer.py). The 5.5 MB browser build is not committed: it is
+# fetched from the npm registry here and checked against the pinned sha512 and
+# sha256 before it lands in /opt/mermaid.
+RUN python -m src.lms_agents.tools.mermaid_renderer fetch --dest /opt/mermaid \
+    && chmod -R a+rX /opt/mermaid
+
 USER appuser
 
 EXPOSE 8000
