@@ -18,6 +18,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +35,8 @@ async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     teacher_id = data["teacher_id"]
 
     # Phase 1: load content + build script (LLM) — its own sub-240s step.
-    async def _prepare():
+    @in_thread
+    def _prepare():
         from src.lms_agents.crews.video_crew import prepare_video
         return prepare_video(
             assignment_id=aid,
@@ -54,7 +56,8 @@ async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         return {"assignment_id": aid, "status": "failed", "error": prep["error"]}
 
     # Phase 2: per-scene TTS + slide render, ffmpeg assembly, upload, persist.
-    async def _render():
+    @in_thread
+    def _render():
         from src.lms_agents.crews.video_crew import render_and_store_video
         return render_and_store_video(
             assignment_id=aid,

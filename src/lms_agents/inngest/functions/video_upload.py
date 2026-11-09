@@ -30,6 +30,7 @@ from datetime import timedelta
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import storage
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
     s3_key: str = ctx.event.data["s3_key"]
 
     # Step 1: ffprobe — duration + resolution
-    async def _probe():
+    @in_thread
+    def _probe():
         import json
         import subprocess
         import tempfile
@@ -80,7 +82,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
 
     probe = await step.run("ffprobe", _probe)
 
-    async def _save_probe():
+    @in_thread
+    def _save_probe():
         from src.lms_agents.tools.db import get_connection
         conn = get_connection()
         cur = conn.cursor()
@@ -98,7 +101,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
     await step.run("save-probe", _save_probe)
 
     # Step 2: thumbnail — extract a frame, upload to thumbnails/{video_id}.jpg
-    async def _thumbnail():
+    @in_thread
+    def _thumbnail():
         import subprocess
         import tempfile
 
@@ -142,7 +146,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
 
     # Step 3: transcription — AWS Transcribe async
     # Note: first submits the job, then we poll with step.sleep + step.run.
-    async def _start_transcribe():
+    @in_thread
+    def _start_transcribe():
         import boto3
         region = os.environ.get("AWS_REGION", "us-east-1")
         transcribe = boto3.client(
@@ -181,7 +186,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         for attempt in range(30):
             await step.sleep(f"transcribe-wait-{attempt}", timedelta(seconds=30))
 
-            async def _poll(job_name=job["job_name"]):
+            @in_thread
+            def _poll(job_name=job["job_name"]):
                 import boto3
                 transcribe = boto3.client(
                     "transcribe",
@@ -211,7 +217,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
                 break
 
     # Step 4: save transcript + index into knowledge base
-    async def _index():
+    @in_thread
+    def _index():
         from src.lms_agents.tools.db import get_connection
         from src.lms_agents.tools.video_library import index_video_transcript
 
@@ -232,14 +239,16 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
     index_result = await step.run("index-transcript", _index)
 
     # Step 5: classify
-    async def _classify():
+    @in_thread
+    def _classify():
         from src.lms_agents.tools.video_library import classify_video
         return classify_video(video_id)
 
     await step.run("classify", _classify)
 
     # Step 6: align chunks to standards (reuses Phase 24 pipeline)
-    async def _align():
+    @in_thread
+    def _align():
         if not index_result or index_result.get("status") != "complete":
             return {"skipped": True, "reason": "no chunks indexed"}
         # Align just this video's chunks using the existing sync alignment.
@@ -251,14 +260,16 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
     await step.run("align-standards", _align)
 
     # Step 7: sync top standards into video_standards
-    async def _sync():
+    @in_thread
+    def _sync():
         from src.lms_agents.tools.video_library import sync_video_standards
         return sync_video_standards(video_id)
 
     await step.run("sync-standards", _sync)
 
     # Step 8: finalize
-    async def _finalize():
+    @in_thread
+    def _finalize():
         from src.lms_agents.tools.db import get_connection
         conn = get_connection()
         cur = conn.cursor()

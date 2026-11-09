@@ -2,6 +2,7 @@
 import logging
 import inngest
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -11,7 +12,8 @@ log = logging.getLogger(__name__)
     trigger=inngest.TriggerCron(cron="0 4 1 * *"),
 )
 async def purge_old_webhooks(ctx: inngest.Context, step: inngest.Step) -> dict:
-    async def purge():
+    @in_thread
+    def purge():
         from src.lms_agents.tools.db import get_connection
         conn = get_connection()
         cur = conn.cursor()

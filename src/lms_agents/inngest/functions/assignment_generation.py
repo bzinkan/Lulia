@@ -17,9 +17,15 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools.llm_usage import usage_context
 
 log = logging.getLogger(__name__)
+
+
+# Every step body below blocks (crew code, Claude calls, psycopg2), so each is
+# @in_thread: the API keeps answering requests, this assignment's 2 s stage
+# polls included, while a 50 s step runs. See inngest/threads.py.
 
 
 def _usage(wo: dict, aid: str):
@@ -41,7 +47,8 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     wo = ctx.event.data.get("work_order") or {}
     teacher_id = wo.get("teacher_id")
 
-    async def _mark():
+    @in_thread
+    def _mark():
         from src.lms_agents.crews.assignment_crew import mark_assignment_failed
         mark_assignment_failed(aid, "background generation failed after retries")
 
@@ -51,7 +58,8 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     # charged, or it was already refunded — so this is safe even if on_failure
     # re-runs.
     if teacher_id:
-        async def _refund():
+        @in_thread
+        def _refund():
             from src.lms_agents.tools.credit_manager import refund_for_reference
             return refund_for_reference(teacher_id, aid, "assignment generation failed")
 
@@ -79,7 +87,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # AND the plan fan-out — every material runs through here — so charging here
     # covers both with no double-charge. If the teacher can't afford it, abort
     # before doing any LLM work. Refunded by _on_assignment_failure on failure.
-    async def _charge():
+    @in_thread
+    def _charge():
         from src.lms_agents.tools.credit_manager import (
             credits_enforced, charge_credits, estimate_cost,
         )
@@ -101,7 +110,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     charge = await step.run("charge-credits", _charge)
     if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
-        async def _mark_broke():
+        @in_thread
+        def _mark_broke():
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
             mark_assignment_failed(aid, "insufficient credits")
 
@@ -110,7 +120,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
 
     # Phase 1: prepare (curriculum + pre-fetch + pedagogy brief).
-    async def _prepare():
+    @in_thread
+    def _prepare():
         from src.lms_agents.crews.assignment_crew import prepare_generation, set_stage
         set_stage(aid, "brief")
         with _usage(wo, aid):
@@ -130,7 +141,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     for attempt in range(1, max_qa_retries + 2):
         # Bind the loop vars as defaults so the step body captures THIS attempt's
         # values (not the final ones).
-        async def _attempt(_pc=prior_content, _rn=revision_notes):
+        @in_thread
+        def _attempt(_pc=prior_content, _rn=revision_notes):
             from src.lms_agents.crews.assignment_crew import run_one_attempt, set_stage
             set_stage(aid, "writing")
             with _usage(wo, aid):
@@ -159,7 +171,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # rendered as SEPARATE steps — each is a large Gemini call, and the two
     # chained inside one step can exceed the ~240s Azure ingress limit (which
     # silently strands the step and makes Inngest retry it forever).
-    async def _format_student():
+    @in_thread
+    def _format_student():
         from src.lms_agents.crews.assignment_crew import render_format_view, set_stage
         set_stage(aid, "rendering")
         return render_format_view(
@@ -167,7 +180,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             answer_key=False, skip_format=skip_format,
         )
 
-    async def _format_key():
+    @in_thread
+    def _format_key():
         from src.lms_agents.crews.assignment_crew import render_format_view
         return render_format_view(
             eff_wo, best["content"], best["rubric"], pedagogy_brief,
@@ -184,7 +198,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     }
 
     # Phase 4: persist (UPDATE the pending row to 'complete') + post-hooks.
-    async def _finalize():
+    @in_thread
+    def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
         return finalize_assignment(
             eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
