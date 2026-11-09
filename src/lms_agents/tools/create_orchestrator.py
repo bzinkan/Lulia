@@ -27,7 +27,7 @@ from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_j
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.assignment_events import record as record_event
-from src.lms_agents.tools.standards_match import match_topic
+from src.lms_agents.tools.standards_match import fallback_note, match_topic
 from src.lms_agents.tools.template_renderer import get_template_config
 
 log = logging.getLogger(__name__)
@@ -415,6 +415,11 @@ def delete_thread(conn, teacher_id: str, thread_id: str) -> bool:
 # Standards and the shelf
 # ---------------------------------------------------------------------------
 def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_LIMIT) -> list[dict]:
+    """Codes that fit the topic, best first. Also sets ``ctx["codes_note"]``:
+    the sentence the reply carries when no code at this grade in the teacher's
+    state fits ("I found no Ohio 5th grade standard on the water cycle, so ...");
+    removed when the codes are the state's own."""
+    ctx.pop("codes_note", None)
     if not (topic or "").strip():
         return []
     try:
@@ -425,6 +430,9 @@ def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_L
     except Exception as exc:  # noqa: BLE001 - standards are a bonus, never a blocker
         log.warning(f"[Create] match_topic failed: {exc}")
         return []
+    note = fallback_note(result.get("fallback"), topic)
+    if note:
+        ctx["codes_note"] = note
     from src.lms_agents.tools.worksheet_library import normalize_standard_code
     seen, out = set(), []
     for m in result.get("matches") or []:
@@ -590,10 +598,12 @@ async def run_turn(
             if g and (classless or not ctx.get("grade")):
                 if g != ctx.get("grade"):
                     ctx.pop("codes", None)
+                    ctx.pop("codes_note", None)
                 ctx["grade"] = g
             if s and (classless or not ctx.get("subject")):
                 if s != ctx.get("subject"):
                     ctx.pop("codes", None)
+                    ctx.pop("codes_note", None)
                 ctx["subject"] = s
             client = client or _get_client()
             intent = await asyncio.to_thread(intent_llm, client, message, ctx, current)
@@ -666,10 +676,17 @@ async def run_turn(
             else:
                 line = _codes_line(codes)
                 head = f"{line}: {topic}." if line else f"{topic.capitalize()}."
+                # Said in so many words when the state has nothing at this grade:
+                # the codes are another grade's or national ones, or there are none.
+                note = ctx.get("codes_note")
+                if note:
+                    head += f" {note}"
                 if cards:
                     body = f" {len(cards)} ready-made sheet{'s' if len(cards) > 1 else ''} match. Preview one, use it as is, or I can make a fresh {_label(ctx['template_id'])}."
                 elif codes:
                     body = f" Nothing on the shelf for this yet. I can make a fresh {_label(ctx['template_id'])}."
+                elif note:
+                    body = f" I can still make a fresh {_label(ctx['template_id'])} on it."
                 else:
                     body = f" I could not match a standard, but I can still make a fresh {_label(ctx['template_id'])} on it."
                 extra = []
@@ -690,8 +707,11 @@ async def run_turn(
             count = question_count or (intent.get("question_count") if intent else None) or count_from_text(message) \
                 or ctx.get("question_count") or (get_template_config(tid) or {}).get("default_question_count") or 10
             ctx["template_id"], ctx["question_count"], ctx["topic"] = tid, int(count), topic
-            codes = ctx.get("codes") or match_codes(cur, topic, ctx, teacher_id)
+            # The find turn's match stands, an empty one included: "no standard
+            # fits" is an answer, and re-matching could only repeat it.
+            codes = ctx["codes"] if "codes" in ctx else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
+            note = ctx.get("codes_note")
             payload = {
                 "work_order_id": f"CREATE-{thread['thread_id'][:8]}-{uuid4().hex[:6]}",
                 "class_id": thread.get("class_id"),
@@ -700,6 +720,11 @@ async def run_turn(
                 "output_format": "html",
                 "design_theme": "retro_earth",
                 "standards_ids": [c["code"] for c in codes],
+                # Matched to the topic here, not picked by the teacher: the crew
+                # treats them as serving the topic (and an empty list as "none
+                # fits", not as "pull the grade's standards").
+                "standards_origin": "matched",
+                "standards_note": note,
                 "subject": ctx.get("subject") or "General",
                 "grade_level": ctx.get("grade") or "4",
                 "question_count": int(count),
@@ -736,7 +761,8 @@ async def run_turn(
             reply = _message(
                 "lulia",
                 f"Making a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
-                f", {int(count)} questions. About a minute; it will show up on the right.",
+                f", {int(count)} questions." + (f" {note}" if note else "") +
+                " About a minute; it will show up on the right.",
                 kind="make", artifact_id=new_id,
             )
             thread["messages"].append(reply)

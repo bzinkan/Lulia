@@ -1,25 +1,37 @@
 """
-Topic -> standards matcher shared by ``GET /standards/match`` and the
-Assignment Crew's Curriculum Agent.
+Topic -> standards matcher shared by ``GET /standards/match``, the Create page
+and the Assignment Crew's Curriculum Agent.
 
-Two stages, deterministic:
+Stages, in order, each only when the one before found nothing that FITS:
   1. Keyword scoring in SQL over description + code + domain, one entry per
-     code (frameworks' re-spellings of a standard collapse into one row).
-  2. If the best keyword score is weak, Haiku picks from the ranked pool.
+     code (frameworks' re-spellings of a standard collapse into one row). A
+     row fits when it carries the topic, not one of its words: both words of a
+     two-word topic, at least half of a longer one, or two of its words side
+     by side (``topic_fits``). "water cycle" does not fit a comet model that
+     happens to use water.
+  2. Haiku judges the same pool and may answer that nothing fits.
+  3. The same search one grade down, one grade up, then in the national
+     frameworks (Common Core, and NGSS codes as the state sets carry them).
+  4. Nothing: no codes, and a ``fallback`` note saying so. A poor code is
+     worse than none, because the writer follows codes off the topic.
 
-``match_topic()`` returns ``{"matches": [...], "method": ...}`` where each match
-carries standard_id, code, description, domain, grade_level, subject,
-framework_name, tier, state_code and hits. Callers decide what to expose.
+``match_topic()`` returns ``{"matches": [...], "method": ..., "fallback": ...}``
+where each match carries standard_id, code, description, domain, grade_level,
+subject, framework_name, tier, state_code and hits, and ``fallback`` is None
+when the first scope fit (see ``fallback_note`` for the sentence a teacher
+reads). Callers decide what to expose. Same input, same output: the SQL orders
+totally and Haiku verdicts are memoized per prompt.
 """
 from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 from typing import Any, Optional
 
-from src.lms_agents.tools.grade_levels import grade_overlap_sql
+from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +41,15 @@ MATCH_STOP_WORDS = frozenset({
     "lessons", "unit", "units", "week", "grade", "students", "student", "intro",
     "introduction", "review", "practice", "worksheet", "worksheets", "activity",
     "activities", "quiz", "test",
+    # Grade and subject words say where to look, not what about: "science" is in
+    # the domain of every science row, so it would count as a hit on all of them.
+    "kindergarten", "math", "maths", "mathematics", "science", "ela",
 })
-MATCH_WEAK_SCORE = 0.15   # below this share of words hit, the keyword pass is not trusted
+_GRADE_WORD_RE = re.compile(r"^\d{1,2}(?:st|nd|rd|th)$")
 MATCH_HAIKU_POOL = 80     # candidates handed to Haiku in stage 2
+# NGSS performance expectations as code_key spells them (3-ESS3-1, MS-LS1-6).
+# NGSS is not a framework of its own in the table: ~30 state sets carry its codes.
+NGSS_KEY_RE = r"^(K|[0-9]{1,2}|MS|HS)-(PS|LS|ESS|ETS)[0-9]-[0-9]+$"
 
 # Python twin of CODE_KEY_SQL below, so a code spelled by the content JSON
 # (4.NF.A.2) finds the row a framework spells with a prefix (CCSS.Math.Content.4.NF.A.2).
@@ -108,7 +126,7 @@ def match_stems(topic: str) -> list[str]:
     "stories" -> "stor") so a substring match also catches the singular.
     Falls back to the raw words when every word is a stop word."""
     words = [w for w in re.split(r"[\s,;/]+", topic.lower()) if len(w) >= 3]
-    kept = [w for w in words if w not in MATCH_STOP_WORDS] or words
+    kept = [w for w in words if w not in MATCH_STOP_WORDS and not _GRADE_WORD_RE.match(w)] or words
     stems: list[str] = []
     for w in kept:
         stem = w
@@ -161,6 +179,7 @@ def rank_topic_candidates(
     state_code: Optional[str] = None,
     teacher_id: Optional[str] = None,
     limit: int = 3,
+    national_only: bool = False,
 ) -> tuple[list[str], list[dict]]:
     """Stage 1. Returns ``(stems, ordered_rows)``: distinct codes of the filtered
     pool, best first, de-duplicated by description, each row with ``hits``.
@@ -170,6 +189,10 @@ def rank_topic_candidates(
     With ``state_code``: only that state's frameworks plus national ones (plus
     the teacher's own custom frameworks when ``teacher_id`` is given, ranked
     first), the state's rows before national ones.
+
+    ``national_only`` (the fallback scope) searches the national frameworks plus
+    NGSS-coded rows of any state set, ranked like the no-state case;
+    ``state_code`` is ignored.
 
     ``teacher_id`` also hides other teachers' custom frameworks; the route does
     not pass it, so its results are unchanged.
@@ -189,7 +212,13 @@ def rank_topic_candidates(
         where_params.extend(gparams)
 
     rank_params: list = []
-    if state_code:
+    if national_only:
+        conditions.append(f"(f.tier = 'national' OR (f.tier = 'state' AND {CODE_KEY_SQL} ~ %s))")
+        where_params.append(NGSS_KEY_RE)
+        rank_sql = "CASE WHEN f.tier = 'national' THEN 0 ELSE 1 END"
+        primary = ["hits DESC", "framework_rank"]
+        state_code = None
+    elif state_code:
         sc = state_code.upper()
         if teacher_id:
             conditions.append(
@@ -296,6 +325,177 @@ def rank_topic_candidates(
     return stems, ordered
 
 
+def _hay(row: dict) -> str:
+    """The row's searchable text as the SQL builds it, whitespace collapsed so a
+    phrase broken across lines in the imported description still reads as one."""
+    text = " ".join(str(row.get(k) or "") for k in ("description", "code", "domain"))
+    return re.sub(r"\s+", " ", text.lower())
+
+
+def _stem_regex(stem: str) -> str:
+    """A stem as a word, not a substring: it starts a word ("cycle" is not in
+    "recycle") and may run on ("hazard" -> "hazards", "measure" ->
+    "measurement"); a stem ending in e also takes -ing / -ed ("cycling")."""
+    alts = [re.escape(stem) + r"\w*"]
+    if len(stem) >= 4 and stem.endswith("e"):
+        alts.append(re.escape(stem[:-1]) + r"(?:ing|ings|ed)\b")
+    return r"\b(?:" + "|".join(alts) + ")"
+
+
+def code_looks_real(code: Optional[str]) -> bool:
+    """Python twin of CODE_LOOKS_REAL_SQL: "[2]", "a." and "1." are list items."""
+    c = str(code or "")
+    return bool((re.search(r"[A-Za-z]", c) or re.search(r"[0-9][.:/-][0-9]", c))
+                and len(re.sub(r"[^A-Za-z0-9]", "", c)) >= 2)
+
+
+def topic_fits(row: dict, stems: list[str]) -> bool:
+    """Does this row carry the topic, not just one of its words?
+
+    One-word topic: the word. Two words: both ("water cycle" needs water AND
+    cycle, so a comet model made of muddy water does not fit). Longer topics:
+    at least half the words and never fewer than two, or any two consecutive
+    words side by side in the text ("like denominators" inside a five-word
+    request). Words count only at a word start (``_stem_regex``), and a
+    list-item code ("[1]") never fits. Pure function of the row and the stems,
+    so it keeps the matcher deterministic; the SQL ``hits`` still rank."""
+    n = len(stems)
+    if not n or not code_looks_real(row.get("code")):
+        return False
+    hay = _hay(row)
+    patterns = [_stem_regex(s) for s in stems]
+    hits = sum(1 for p in patterns if re.search(p, hay))
+    need = n if n <= 2 else max(2, math.ceil(n / 2))
+    if hits >= need:
+        return True
+    return any(re.search(a + r"\W+" + b, hay) for a, b in zip(patterns, patterns[1:]))
+
+
+def fitting_rows(rows: list[dict], stems: list[str]) -> list[dict]:
+    return [r for r in rows if topic_fits(r, stems)]
+
+
+def adjacent_grades(grade: Optional[str]) -> list[str]:
+    """One grade down, then one grade up, for a single grade (K-12); [] for bands."""
+    g = str(grade or "").strip().upper()
+    if not re.fullmatch(r"K|\d{1,2}", g):
+        return []
+    gi = grade_to_int(g)
+    return ["K" if n == 0 else str(n) for n in (gi - 1, gi + 1) if 0 <= n <= 12]
+
+
+STATE_NAMES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "the District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon",
+    "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota",
+    "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia",
+    "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+}
+
+
+def grade_phrase(grade: Optional[str]) -> str:
+    """"K" -> "kindergarten", "5" -> "5th grade", "9-12" -> "grade 9-12"."""
+    g = str(grade or "").strip()
+    if g.upper() == "K":
+        return "kindergarten"
+    if g.isdigit():
+        n = int(g)
+        suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return f"{n}{suffix} grade"
+    return f"grade {g}" if g else ""
+
+
+def fallback_note(fallback: Optional[dict], topic: Optional[str] = None) -> Optional[str]:
+    """The sentence a teacher reads when the first scope had no fitting standard:
+    "I found no Ohio 5th grade standard on the water cycle, so the sheet carries
+    no standard code." Worded as what the matcher found, not as a fact about the
+    state: a standard phrased in other words can still exist. None when the
+    first scope fit."""
+    if not fallback:
+        return None
+    topic = (topic or fallback.get("topic") or "this topic").strip()
+    sc = (fallback.get("state_code") or "").upper()
+    where = STATE_NAMES.get(sc, sc) if sc else ""
+    gp = grade_phrase(fallback.get("grade"))
+    scope = " ".join(x for x in (where, gp) if x)
+    lead = f"I found no {scope + ' ' if scope else ''}standard on {topic}"
+    used = fallback.get("used")
+    if used == "adjacent_grade":
+        owner = f"{where} " if where else ""
+        return f"{lead}, so these are {owner}{grade_phrase(fallback.get('used_grade'))} codes."
+    if used == "national":
+        label = fallback.get("framework") or "national"
+        return f"{lead}, so these are {label} {gp + ' ' if gp else ''}codes."
+    return f"{lead}, so the sheet carries no standard code."
+
+
+def _framework_label(rows: list[dict]) -> str:
+    kinds = {"Common Core" if r.get("tier") == "national" else "NGSS" for r in rows}
+    return " and ".join(sorted(kinds))
+
+
+# Haiku verdicts by prompt. The model has no temperature knob (Haiku 5.5 rejects
+# a non-default value), so the same prompt answers from here after its first
+# call: one topic in one scope gets one answer for the life of the process.
+_HAIKU_MEMO: dict[str, tuple[str, ...]] = {}
+_HAIKU_MEMO_MAX = 512
+
+
+def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
+    """Stage 2: Haiku picks the codes of the pool that teach the topic, and may
+    pick none. [] when no key, on any error, or when nothing fits."""
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        return []
+    candidates = ordered[:MATCH_HAIKU_POOL]
+    prompt = (
+        f"Topic: {topic}\n\n"
+        f"Pick at most {limit} of the standards below that teach this topic itself. "
+        "A standard that only shares a word with the topic does not count: a comet "
+        "model that uses water is not the water cycle. If none of them teaches the "
+        "topic, return []. Return ONLY a JSON array of codes, e.g. [\"5.NBT.B.5\"] or [].\n\n"
+        "Standards:\n"
+        + "\n".join(f"- {r['code']}: {(r.get('description') or '')[:160]}" for r in candidates)
+    )
+    codes = _HAIKU_MEMO.get(prompt)
+    if codes is None:
+        try:
+            from src.lms_agents.tools.claude_client import get_client, response_text
+            client = get_client(api_key=api_key)
+            msg = client.messages.create(
+                model="claude-haiku-5-5",
+                max_tokens=200,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = response_text(msg)
+            start, end = text.find("["), text.rfind("]")
+            if start < 0 or end < start:
+                return []
+            parsed = json.loads(text[start:end + 1])
+            if not isinstance(parsed, list):
+                return []
+            codes = tuple(str(c) for c in parsed if isinstance(c, (str, int)))
+        except Exception as e:  # noqa: BLE001 - stage 2 is a bonus; the fallbacks still run
+            log.warning(f"[Standards] Haiku match failed: {e}")
+            return []
+        if len(_HAIKU_MEMO) >= _HAIKU_MEMO_MAX:
+            _HAIKU_MEMO.clear()
+        _HAIKU_MEMO[prompt] = codes
+    by_code = {r["code"]: r for r in candidates}
+    picks: list[dict] = []
+    for c in codes:
+        row = by_code.get(c)
+        if row is not None and row not in picks and code_looks_real(row.get("code")):
+            picks.append(row)
+    return picks[:limit]
+
+
 def match_topic(
     cur: Any,
     topic: str,
@@ -306,55 +506,54 @@ def match_topic(
     teacher_id: Optional[str] = None,
     limit: int = 3,
     use_haiku: bool = True,
+    fallback: bool = True,
 ) -> dict:
-    """Both stages. ``method`` is one of keyword, haiku, keyword_weak, none."""
+    """All stages (see the module docstring). Returns ``{"matches", "method",
+    "fallback"}``: ``method`` is keyword, haiku or none; ``fallback`` is None
+    when the requested scope (state + national at the grade) had a fitting
+    code, else ``{"reason": "no_fit", "topic", "state_code", "grade", "subject",
+    "used": None | "adjacent_grade" | "national", "used_grade", "framework"}``
+    describing what the matches are instead (``fallback_note`` words it).
+    ``fallback=False`` stops after the requested scope."""
     stems, ordered = rank_topic_candidates(
         cur, topic, subject=subject, grade=grade, state_code=state_code,
         teacher_id=teacher_id, limit=limit,
     )
-    if not ordered:
-        return {"matches": [], "method": "none"}
+    fit = fitting_rows(ordered, stems)
+    if fit:
+        return {"matches": fit[:limit], "method": "keyword", "fallback": None}
 
-    hits = [r for r in ordered if r["hits"] > 0]
-    best = max(r["hits"] for r in hits) / max(len(stems), 1) if hits else 0.0
-    if hits and best >= MATCH_WEAK_SCORE:
-        return {"matches": hits[:limit], "method": "keyword"}
+    # Stage 2: Haiku reads the same pool and may say nothing fits. Rows that
+    # only share a word with the topic are never handed over as matches.
+    if use_haiku and ordered:
+        picks = _haiku_pick(topic, ordered, limit)
+        if picks:
+            return {"matches": picks, "method": "haiku", "fallback": None}
 
-    weak = hits[:limit]
-
-    # Stage 2: Haiku fallback for fuzzy matches
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not use_haiku or not api_key:
-        return {"matches": weak, "method": "keyword_weak"}
-
-    try:
-        from src.lms_agents.tools.claude_client import get_client, response_text
-        client = get_client(api_key=api_key)
-        # Keyword hits first, then the best-ranked codes of the pool: a stable
-        # candidate list, so Haiku sees the same choices for the same topic.
-        candidates = [
-            {"code": r["code"], "description": (r["description"] or "")[:160]}
-            for r in ordered[:MATCH_HAIKU_POOL]
+    note = {
+        "reason": "no_fit", "topic": (topic or "").strip(),
+        "state_code": (state_code or "").upper() or None, "grade": grade, "subject": subject,
+        "used": None, "used_grade": None, "framework": None,
+    }
+    if fallback:
+        # Stage 3: the same state one grade down, one grade up, then the national
+        # frameworks at the grade. Keyword fit only, so these stay deterministic.
+        scopes: list[tuple[str, dict]] = [
+            ("adjacent_grade", {"grade": g, "state_code": state_code}) for g in adjacent_grades(grade)
         ]
-        prompt = (
-            f"Topic: {topic}\n\n"
-            f"Pick the {limit} standards that best match this topic. "
-            f"Return ONLY a JSON array of codes, e.g. [\"5.NBT.B.5\"].\n\n"
-            f"Standards:\n" + "\n".join(f"- {c['code']}: {c['description']}" for c in candidates)
-        )
-        msg = client.messages.create(
-            model="claude-haiku-5-5",
-            max_tokens=200,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = response_text(msg).strip()
-        match = re.search(r"\[.*?\]", text, re.DOTALL)
-        if match:
-            picked_codes = json.loads(match.group(0))
-            by_code = {r["code"]: r for r in ordered}
-            picks = [by_code[c] for c in picked_codes if c in by_code]
-            return {"matches": picks[:limit], "method": "haiku"}
-    except Exception as e:
-        log.warning(f"[Standards] Haiku match failed: {e}")
-
-    return {"matches": weak, "method": "keyword_weak"}
+        if state_code:
+            scopes.append(("national", {"grade": grade, "national_only": True}))
+        for used, scope in scopes:
+            fb_stems, rows = rank_topic_candidates(
+                cur, topic, subject=subject, teacher_id=teacher_id, limit=limit, **scope,
+            )
+            fit = fitting_rows(rows, fb_stems)
+            if fit:
+                matches = fit[:limit]
+                note["used"] = used
+                if used == "adjacent_grade":
+                    note["used_grade"] = scope["grade"]
+                else:
+                    note["framework"] = _framework_label(matches)
+                return {"matches": matches, "method": "keyword", "fallback": note}
+    return {"matches": [], "method": "none", "fallback": note}

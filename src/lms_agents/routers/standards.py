@@ -145,7 +145,7 @@ async def query_standards(
 # The matcher itself (stop words, stemming, SQL ranking, Haiku stage) lives in
 # tools/standards_match.py so the Assignment Crew can use the same ranking.
 from src.lms_agents.tools.standards_match import (  # noqa: E402
-    match_stems, like_param, description_key, match_topic,
+    match_stems, like_param, description_key, match_topic, fallback_note,
 )
 
 # Kept under the old private names: tests import them from here.
@@ -174,10 +174,12 @@ async def match_standards(
     """
     Match a free-text topic against the filtered standards pool.
 
-    Two-stage:
-      1) Cheap keyword scoring in SQL against description + code + domain.
-      2) If the best score is weak (< 0.15), call Haiku to pick from the
-         top-ranked candidates.
+    Staged (tools/standards_match.py):
+      1) Cheap keyword scoring in SQL against description + code + domain;
+         only rows that carry the topic (not one of its words) are returned.
+      2) If none does, Haiku judges the pool and may answer that none fits.
+      3) Then one grade down / up, then national codes; else no matches and
+         a ``note`` saying so.
 
     Deterministic: identical parameters always return identical ``matches``
     in the same order. Every code appears once — ``limit`` counts distinct
@@ -209,7 +211,14 @@ async def match_standards(
                       "framework_name", "tier", "state_code")
         }
 
-    return {"matches": [_public(r) for r in result["matches"]], "method": result["method"]}
+    # `fallback` / `note`: set when no code at this grade (in this state) fits
+    # the topic; the matches are then the adjacent grade's, national ones, or none.
+    return {
+        "matches": [_public(r) for r in result["matches"]],
+        "method": result["method"],
+        "fallback": result.get("fallback"),
+        "note": fallback_note(result.get("fallback"), topic),
+    }
 
 
 @router.get("/standards/states")
