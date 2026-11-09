@@ -751,6 +751,20 @@ CREATE TABLE create_threads (
 );
 CREATE INDEX idx_create_threads_teacher ON create_threads(teacher_id, updated_at DESC);
 
+-- Chat-first Phase 4: what happened to a sheet after it existed (shelf copy taken,
+-- PDF / PowerPoint built, filed under a class, problem reported, key checked).
+-- Mirrors alembic revision 0011_chat_first_phase4.
+CREATE TABLE assignment_events (
+    event_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    assignment_id UUID,
+    teacher_id UUID,
+    kind VARCHAR NOT NULL,
+    meta JSONB NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_assignment_events_teacher ON assignment_events(teacher_id, created_at DESC);
+CREATE INDEX idx_assignment_events_assignment ON assignment_events(assignment_id);
+
 -- ============================================
 -- INTERACTIVE ACTIVITIES
 -- ============================================

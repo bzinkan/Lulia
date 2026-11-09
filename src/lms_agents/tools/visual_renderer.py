@@ -1019,29 +1019,52 @@ def _render_data_table(v: dict) -> str:
 
 def _render_labeled_diagram(v: dict) -> str:
     """
-    Generic labeled-diagram fallback when the LLM identifies a science
-    diagram but we don't have a specific renderer (cell, plant, body part).
-    Renders an outlined box with the diagram description and labeled callouts.
-    Required: subject (str). Optional: labels (list of str).
+    Labeled-diagram task. The diagram itself is printed or projected by the
+    teacher (no drawing here); the labels become the work: numbered label lines
+    with a label bank for the student (`hide_labels` true, chat-first Phase 4) or
+    the numbered labels in place for the key.
+    Required: subject (str). Optional: labels (list of str), hide_labels (bool).
     """
     subject = v.get("subject", "diagram")
-    labels = v.get("labels") or []
+    labels = [str(l) for l in (v.get("labels") or []) if str(l or "").strip()]
+    hide = bool(v.get("hide_labels"))
+    if not labels:
+        return (
+            f'<div class="visual-placeholder">'
+            f'<strong>Diagram: {html.escape(str(subject))}</strong>'
+            f'<div>Teacher: insert printed or projected diagram here.</div>'
+            f'</div>'
+        )
+    if hide:
+        bank = "".join(
+            f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
+            f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(l)}</span>'
+            for l in sorted(labels, key=str.lower)
+        )
+        rows = "".join(
+            f'<li style="margin:6px 0;"><span style="display:inline-block;min-width:1.4em;font-weight:700;color:{PRIMARY};">{i}.</span>'
+            f'<span style="display:inline-block;width:55%;border-bottom:1.5px solid {TEXT};height:1.1em;vertical-align:bottom;"></span></li>'
+            for i in range(1, len(labels) + 1)
+        )
+        return (
+            f'<div class="visual-placeholder" style="text-align:left;">'
+            f'<strong>Label the {html.escape(str(subject))}</strong>'
+            f'<div style="font-size:0.85em;color:{TEXT_SECONDARY};">Teacher: print or project the diagram with the numbers 1-{len(labels)} on it.</div>'
+            f'<div style="margin:8px 0 4px;"><span style="font-size:0.8em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:{TEXT_SECONDARY};">Word bank</span><br>{bank}</div>'
+            f'<ol style="list-style:none;margin:6px 0 0;padding:0;">{rows}</ol>'
+            f'</div>'
+        )
     label_html = "".join(
-        f'<li style="margin:2px 0;">{html.escape(str(l))}</li>' for l in labels
-    )
-    label_block = (
-        f'<ul style="margin:6px 0 0 18px;font-size:0.9em;color:{TEXT_SECONDARY};">{label_html}</ul>'
-        if labels
-        else ""
+        f'<li style="margin:2px 0;"><span style="font-weight:700;color:{PRIMARY};">{i}.</span> {html.escape(l)}</li>'
+        for i, l in enumerate(labels, 1)
     )
     return (
-        f'<div class="visual-placeholder">'
+        f'<div class="visual-placeholder" style="text-align:left;">'
         f'<strong>Diagram: {html.escape(str(subject))}</strong>'
-        f'<div>Teacher: insert printed or projected diagram here.</div>'
-        f"{label_block}"
+        f'<div style="font-size:0.85em;color:{TEXT_SECONDARY};">Teacher: print or project the diagram with the numbers 1-{len(labels)} on it.</div>'
+        f'<ol style="list-style:none;margin:6px 0 0;padding:0;font-size:0.95em;">{label_html}</ol>'
         f'</div>'
     )
-
 
 # ---------------------------------------------------------------------------
 # ELA visuals

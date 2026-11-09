@@ -25,6 +25,8 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.trust import trust_summary
+from src.lms_agents.tools.assignment_events import record as record_event
 from src.lms_agents.tools.standards_match import match_topic
 from src.lms_agents.tools.template_renderer import get_template_config
 
@@ -257,8 +259,9 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
-    "class_id, assigned_date, created_at, questions, file_paths, "
-    "content_json->'deck'->>'slide_count' AS slide_count"
+    "class_id, assigned_date, created_at, questions, file_paths, qa_report, "
+    "content_json->'deck'->>'slide_count' AS slide_count, "
+    "(content_json IS NOT NULL) AS has_content"
 )
 
 
@@ -280,6 +283,9 @@ def _artifact_summary(row: dict) -> dict:
         "assigned_date": row["assigned_date"].isoformat() if row.get("assigned_date") else None,
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
+        "editable": bool(row.get("has_content")),
+        "trust": trust_summary(row.get("qa_report"), has_content=bool(row.get("has_content")),
+                               source=(fp.get("source") if isinstance(fp, dict) else None)),
         "error": error,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
     }
@@ -522,6 +528,7 @@ async def run_turn(
     template_id: str | None = None,
     question_count: int | None = None,
     artifact_id: str | None = None,
+    shaped_like: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -575,9 +582,18 @@ async def run_turn(
             decided = "make"
         else:
             g, s = parse_grade_subject(message)
-            if g and not ctx.get("grade"):
+            # A grade or subject said in so many words wins over what the thread
+            # remembers, unless a class fixes them (then the class is the truth).
+            # Phase 4 walk-through: "main idea, 4th grade ELA" in a math thread
+            # was matched against math codes.
+            classless = not thread.get("class_id")
+            if g and (classless or not ctx.get("grade")):
+                if g != ctx.get("grade"):
+                    ctx.pop("codes", None)
                 ctx["grade"] = g
-            if s and not ctx.get("subject"):
+            if s and (classless or not ctx.get("subject")):
+                if s != ctx.get("subject"):
+                    ctx.pop("codes", None)
                 ctx["subject"] = s
             client = client or _get_client()
             intent = await asyncio.to_thread(intent_llm, client, message, ctx, current)
@@ -694,9 +710,21 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if shaped_like:
+                reference = shape_reference(cur, teacher_id, shaped_like)
+                if reference:
+                    payload["shape_reference"] = reference
+                    # the reference's structure includes its length; one count, not two
+                    count = len(reference["questions"]) or count
+                    payload["question_count"] = ctx["question_count"] = int(count)
             from src.lms_agents.routers.assignments import enqueue_generation
+            from src.lms_agents.tools.launch_limits import DailyCapReached
             try:
                 new_id = await enqueue_generation(payload)
+            except DailyCapReached as exc:
+                reply = _message("lulia", str(exc), kind="info", cap=exc.cap)
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             except Exception as exc:  # noqa: BLE001
                 log.error(f"[Create] enqueue failed: {exc}")
                 reply = _message("lulia", f"I could not start that: {exc}", kind="error")
@@ -724,6 +752,18 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            fp = source.get("file_paths") if isinstance(source.get("file_paths"), dict) else {}
+            if not source.get("content_json") and fp.get("source") == "worksheet_library":
+                reply = _message(
+                    "lulia",
+                    "That shelf sheet is a fixed copy from an older batch, so I cannot edit it in place. "
+                    "I can make a fresh sheet shaped like it and change that one.",
+                    kind="info",
+                    actions=[{"type": "make", "template_id": "worksheet", "shaped_like": target["assignment_id"],
+                              "label": "Make a fresh one shaped like this", "primary": True}],
+                )
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             from src.lms_agents.tools.assignment_refiner import RefineFailed, RefineUnavailable, refine_assignment
             try:
                 result = await asyncio.to_thread(
@@ -790,6 +830,8 @@ async def run_turn(
                 raise CreateError("Which sheet? Pass activity_id.")
             used = use_shelf_sheet(conn, teacher_id, activity_id, thread.get("class_id"))
             new_id = used["assignment_id"]
+            record_event("use", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
+                         activity_id=activity_id, thread_id=thread["thread_id"])
             thread["artifact_ids"].append(new_id)
             ctx["artifact_id"] = new_id
             ctx["template_id"] = "worksheet"
@@ -839,7 +881,7 @@ def _load_assignment_row(cur, teacher_id: str, assignment_id: str) -> dict:
     cur.execute(
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
                   a.title, a.output_template_id, a.output_format, a.design_theme,
-                  a.standards_ids, a.answer_key, a.qa_report, a.status,
+                  a.standards_ids, a.answer_key, a.qa_report, a.status, a.file_paths,
                   a.content_json, a.work_order, a.pack_id, a.version,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
@@ -868,6 +910,70 @@ def use_shelf_sheet(conn, teacher_id: str, activity_id: str, class_id: str | Non
         raise CreateError(f"Could not copy that sheet: {exc}") from exc
     except ValueError as exc:
         raise CreateError(str(exc)) from exc
+
+
+def shape_reference(cur, teacher_id: str, assignment_id: str) -> dict | None:
+    """The structure of one of the teacher's sheets (title + question list), for
+    'make a fresh one shaped like this' on a shelf copy that has no editable source."""
+    cur.execute(
+        "SELECT title, questions, content_json, file_paths FROM assignments WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid",
+        (str(assignment_id), str(teacher_id)),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    if not isinstance(row, dict):
+        row = dict(zip(("title", "questions", "content_json", "file_paths"), row))
+    questions = row.get("questions")
+    if not questions and isinstance(row.get("content_json"), dict):
+        questions = row["content_json"].get("questions")
+    if not questions:
+        # A fixed shelf copy from an older batch has no structured source at
+        # all, only its designed HTML: read the question stems and item types
+        # out of that (the generator marks them with .qtext and a block class).
+        questions = questions_from_sheet_html(row.get("file_paths"))
+    if not isinstance(questions, list) or not questions:
+        return None
+    return {
+        "assignment_id": str(assignment_id),
+        "title": row.get("title") or "",
+        "questions": [
+            {"question_number": q.get("question_number"), "question_type": q.get("question_type"),
+             "question_text": str(q.get("question_text") or "")[:200]}
+            for q in questions if isinstance(q, dict)
+        ],
+    }
+
+
+_QTEXT_RE = re.compile(r'<span class="qtext">(.*?)</span>(.*?)(?=<div class="q">|</body>|$)', re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+_BLOCK_TYPES = (("matchwrap", "match"), ("choices", "tchoice"), ("writeline", "write"), ("drawbox", "drawbox"),
+                ("countbox", "countbox"))
+
+
+def questions_from_sheet_html(file_paths, html: str | None = None) -> list[dict]:
+    """Question stems and item types from a shelf sheet's student HTML
+    (``file_paths.asset_url``), for the shape reference of a fixed copy."""
+    if html is None:
+        fp = file_paths if isinstance(file_paths, dict) else {}
+        url = fp.get("asset_url")
+        if not url:
+            return []
+        try:
+            from src.lms_agents.tools import storage
+            raw = storage.read_public_bytes(url)
+            html = raw.decode("utf-8", "replace") if raw else ""
+        except Exception as exc:  # noqa: BLE001
+            log.warning(f"[Create] could not read the shelf copy for its shape: {exc}")
+            return []
+    out = []
+    for i, (stem, tail) in enumerate(_QTEXT_RE.findall(html or ""), 1):
+        text = re.sub(r"\s+", " ", _TAG_RE.sub(" ", stem)).strip()
+        if not text:
+            continue
+        qtype = next((t for cls, t in _BLOCK_TYPES if f'class="{cls}"' in tail or f"class='{cls}'" in tail), "short_answer")
+        out.append({"question_number": i, "question_type": qtype, "question_text": text})
+    return out
 
 
 def save_class(conn, teacher_id: str, grade: str, subject: str) -> dict:
@@ -905,6 +1011,8 @@ def send_artifact(conn, teacher_id: str, thread: dict, assignment_id: str, class
         if cur.rowcount == 0:
             raise CreateError("Assignment not found")
         conn.commit()
+        record_event("send", assignment_id=assignment_id, teacher_id=teacher_id, conn=conn,
+                     class_id=str(cls["class_id"]), assigned_date=assigned_date)
         summary = load_artifacts(cur, teacher_id, [assignment_id]).get(str(assignment_id))
     finally:
         cur.close()

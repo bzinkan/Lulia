@@ -180,7 +180,11 @@ async def generate_assignment(
             )
         return result
 
-    assignment_id = await enqueue_generation(payload)
+    from src.lms_agents.tools.launch_limits import DailyCapReached
+    try:
+        assignment_id = await enqueue_generation(payload)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc), "cap": exc.cap, "used": exc.used}, status_code=429)
     return {"assignment_id": assignment_id, "status": "generating"}
 
 
@@ -190,7 +194,11 @@ async def enqueue_generation(payload: dict) -> str:
     (<240s) and resumes across restarts, so a deploy/crash mid-generation no
     longer loses the work. If the event can't be enqueued, the row is failed
     now so the client's poll terminates cleanly. Shared by POST /generate and
-    the Create page's "make" turn."""
+    the Create page's "make" turn. Raises launch_limits.DailyCapReached when
+    the free-launch cap on fresh drafts is used up (chat-first plan, decision 4)."""
+    if payload.get("teacher_id"):
+        from src.lms_agents.tools.launch_limits import check_fresh_cap
+        check_fresh_cap(str(payload["teacher_id"]))
     assignment_id = create_pending_assignment(payload)
     try:
         import inngest
@@ -667,6 +675,103 @@ async def preview_assignment(
     return HTMLResponse(html)
 
 
+class ReportRequest(BaseModel):
+    message: str
+    question_number: Optional[int] = None
+
+
+@router.post("/{assignment_id}/report")
+async def report_problem(
+    assignment_id: UUID,
+    req: ReportRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Report a problem with a sheet (chat-first Phase 4): files a support ticket
+    (category `content`) carrying the sheet's identifiers and records an event.
+    Owner only."""
+    from uuid import uuid4
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, title, output_template_id, version FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        cur.close()
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    text = (req.message or "").strip()
+    if not text:
+        cur.close()
+        return JSONResponse({"error": "Say what is wrong with the sheet."}, status_code=400)
+    ticket_id = str(uuid4())
+    where = f" (question {req.question_number})" if req.question_number else ""
+    subject = f"Problem with \"{(row.get('title') or 'a sheet')[:80]}\"{where}"
+    body = (
+        f"{text}\n\n-- assignment {assignment_id} · {row.get('output_template_id')} v{row.get('version') or 1}"
+        + (f" · question {req.question_number}" if req.question_number else "")
+    )
+    cur.execute(
+        "INSERT INTO support_tickets (ticket_id, teacher_id, subject, message, category, priority) "
+        "VALUES (%s, %s::uuid, %s, %s, 'content', 'medium')",
+        (ticket_id, str(teacher_id), subject, body),
+    )
+    conn.commit()
+    cur.close()
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("report", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 ticket_id=ticket_id, question_number=req.question_number)
+    return {"ticket_id": ticket_id, "status": "open",
+            "message": "Thanks. We will look at it and fix the sheet, or the pattern behind it."}
+
+
+@router.post("/{assignment_id}/check-key")
+async def check_key(
+    assignment_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Haiku checks every answer of the stored content (chat-first Phase 4: the
+    check before a print) and the verdict is kept in qa_report.key_check.
+    Owner only; 409 when the sheet has no stored questions."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.teacher_id, a.content_json, a.work_order, a.qa_report, a.status,
+                  a.file_paths, c.grade_level AS class_grade, c.subject AS class_subject
+           FROM assignments a LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s""",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.trust import check_assignment_key, trust_summary
+    try:
+        verdict = await asyncio.to_thread(check_assignment_key, dict(row))
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except Exception as exc:  # noqa: BLE001
+        log.error(f"[Assignments] key check failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"Key check failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("key_check", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 checked=verdict.get("checked"), problems=len(verdict.get("problems") or []))
+    qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
+    qa["key_check"] = verdict
+    fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+    return {
+        "assignment_id": str(assignment_id),
+        "key_check": verdict,
+        "trust": trust_summary(qa, has_content=True, source=fp.get("source")),
+    }
+
+
 @router.get("/{assignment_id}/pptx")
 async def assignment_pptx(
     assignment_id: UUID,
@@ -711,6 +816,9 @@ async def assignment_pptx(
     except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
         log.error(f"[Assignments] PPTX build failed for {assignment_id}: {exc}")
         return JSONResponse({"error": f"PowerPoint export failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("pptx", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 variant=variant, download=bool(download), cached=info.get("cached"))
     return {
         "assignment_id": str(assignment_id),
         "variant": info["variant"],
@@ -764,6 +872,9 @@ async def assignment_pdf(
     except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
         log.error(f"[Assignments] PDF render failed for {assignment_id}: {exc}")
         return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 variant=variant, download=bool(download), cached=info.get("cached"))
     return {
         "assignment_id": str(assignment_id),
         "variant": info["variant"],

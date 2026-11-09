@@ -303,6 +303,19 @@ async def cost_estimate(session=Depends(require_admin)):
     }
 
 
+@router.get("/create-metrics")
+async def create_metrics(days: int = Query(30, ge=1, le=365), session=Depends(require_admin)):
+    """The Create page's numbers (chat-first Phase 4): shelf-hit rate, refine turns
+    per artifact, cost per artifact, time to first print, 7-day return, from
+    assignments, create_threads, llm_usage and assignment_events."""
+    from src.lms_agents.tools.create_metrics import compute_create_metrics
+    conn = get_connection()
+    try:
+        return compute_create_metrics(conn, days)
+    finally:
+        conn.close()
+
+
 # --- Health ---
 
 @router.get("/health")

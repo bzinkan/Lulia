@@ -1,0 +1,83 @@
+"""What a teacher can trust about a sheet (chat-first Phase 4).
+
+A generated sheet's answer key was checked by the QA judge (``qa_report.score``);
+a refined sheet's changed answers were Haiku-checked (``qa_report.refine``) on
+top of that; a shelf copy with editable content has had neither until the
+teacher prints, when ``check_assignment_key`` runs Haiku over every answer and
+stores ``qa_report.key_check``. ``trust_summary`` turns that into the one line
+the Create pane shows next to Print.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+from psycopg2.extras import Json
+
+log = logging.getLogger(__name__)
+
+LIBRARY_SOURCE = "worksheet_library"
+
+
+def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
+    qa = qa_report if isinstance(qa_report, dict) else {}
+    key = qa.get("key_check") if isinstance(qa.get("key_check"), dict) else None
+    score = qa.get("score")
+    try:
+        score_int = int(round(float(score))) if score is not None else None
+    except (TypeError, ValueError):
+        score_int = None
+    problems = len(key.get("problems") or []) if key else 0
+    checked = bool(key) or score_int is not None
+    if key:
+        label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
+    elif score_int is not None:
+        label = f"Quality {score_int} · key checked by the judge"
+    elif source == LIBRARY_SOURCE:
+        label = "From the Worksheet Library" + ("" if has_content else " · fixed copy")
+    else:
+        label = "Key not checked yet"
+    return {
+        "qa_score": score_int,
+        "key_checked": checked,
+        "key_problems": problems,
+        "checked_at": key.get("at") if key else None,
+        "can_check": bool(has_content),
+        "source": source,
+        "label": label,
+    }
+
+
+def check_assignment_key(row: dict, *, client=None, conn=None) -> dict:
+    """Haiku checks every answer of the stored content and the verdict is kept in
+    ``qa_report.key_check`` ({checked, problems, ok, at}). Returns the verdict."""
+    from src.lms_agents.crews import assignment_crew as crew
+    from src.lms_agents.tools.assignment_refiner import check_changed_answers
+    from src.lms_agents.tools.db import get_connection
+    from src.lms_agents.tools.llm_usage import usage_context
+
+    content = row.get("content_json")
+    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)] if isinstance(content, dict) else []
+    if not questions:
+        raise ValueError("This sheet has no stored questions to check.")
+    wo = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
+    grade = str(wo.get("grade_level") or row.get("class_grade") or "")
+    subject = str(wo.get("subject") or row.get("class_subject") or "")
+    client = client or crew._get_client()
+    with usage_context(agent="key_check", assignment_id=str(row.get("assignment_id")), teacher_id=str(row.get("teacher_id") or "") or None):
+        verdict = check_changed_answers(client, questions, grade, subject)
+    verdict["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
+    qa["key_check"] = verdict
+    own = conn is None
+    if own:
+        conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("UPDATE assignments SET qa_report = %s WHERE assignment_id = %s::uuid", (Json(qa), str(row["assignment_id"])))
+        conn.commit()
+    finally:
+        cur.close()
+        if own:
+            conn.close()
+    return verdict

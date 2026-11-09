@@ -397,6 +397,21 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .packet-grid .question-visual { margin: 8px 0 4px; padding: 2px 0; align-self: center; max-width: 100%; }
       .sheet .packet-grid .question-visual svg { max-width: 100%; height: auto; }
       .sheet .packet-grid .answer-line { margin: auto 0 0; height: 26px; }
+      /* Reading passage and the claim / evidence / reasoning frame (Phase 4). */
+      .sheet .passage.reading { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; padding: 14px 18px;
+        margin: 0 0 16px; font-size: 14px; line-height: 1.7; }
+      .sheet .passage-title { font-family: var(--t-heading-font); font-size: 18px; color: var(--t-band); margin-bottom: 8px; }
+      .sheet .passage.reading p { margin: 0 0 8px; }
+      .sheet .pnum { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+        background: var(--t-primary-lightest); color: var(--t-primary-dark); font-size: 11px; font-weight: 800; margin-right: 8px; vertical-align: middle; }
+      .sheet .passage-source { font-size: 11.5px; color: var(--t-text-muted); text-align: right; margin-top: 4px; }
+      .sheet .cer-question { font-weight: 700; margin-bottom: 8px; }
+      .sheet .cer-row { display: flex; gap: 12px; margin: 8px 0; }
+      .sheet .cer-label { width: 92px; flex: none; font-weight: 800; color: var(--t-primary-darkest); }
+      .sheet .cer-body { flex: 1; }
+      .sheet .cer-starter { font-style: italic; color: var(--t-text-secondary); }
+      .sheet .cer .answer-lines-multi { margin: 6px 0 0; }
+      .sheet .cer-exemplar { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--t-border); }
       .page.sheet.multi + .page.sheet.multi { margin-top: 18px; }
       @media print {
         .page.sheet.multi { min-height: 0; page-break-after: always; break-after: page; }
@@ -570,7 +585,7 @@ def _base_css(theme: str | None = None) -> str:
 """
 
 
-def _render_scaffolds(content: dict) -> tuple[str, str]:
+def _render_scaffolds(content: dict, answer_key: bool = False) -> tuple[str, str]:
     """Worksheet-level scaffolds the Pedagogy Brief can require (worked example,
     vocabulary box, graphic organizer before the questions; self-check after).
     Returns (before_questions_html, after_questions_html)."""
@@ -613,6 +628,9 @@ def _render_scaffolds(content: dict) -> tuple[str, str]:
     if isinstance(sp, (str, list)) and sp:
         text = "<br>".join(_esc(str(s)) for s in sp) if isinstance(sp, list) else _esc(sp)
         after = f'<div class="scaffold"><div class="scaffold-title">Check Yourself</div><div>{text}</div></div>'
+    cer = sc.get("cer_frame")
+    if isinstance(cer, dict) and (cer.get("question") or cer.get("claim_starter")):
+        after += _cer_frame_html(cer, answer_key)
     return "".join(before), after
 
 
@@ -666,7 +684,7 @@ def day_plan_text(n: int) -> str:
     )
 
 
-def shape_brief(template_id: str, question_count: int) -> str:
+def _template_shape(template_id: str, question_count: int) -> str:
     """The renderer's own description of what a template needs from the content
     JSON beyond questions. Shared by the Content Agent prompt and the refine
     prompt so a generated packet and a switched-to packet get the same shape."""
@@ -691,6 +709,125 @@ def shape_brief(template_id: str, question_count: int) -> str:
             "guide, in one or two sentences."
         )
     return ""
+
+
+PASSAGE_WORDS = {"K": "20-40", "1": "50-90", "2": "100-160", "3": "200-350", "4": "300-500",
+                 "5": "400-650", "6": "500-800", "7": "600-900", "8": "700-1000"}
+_READING_CODE_RE = re.compile(r"(?:^|[.\s])R[LI]\.(?:K|\d)", re.IGNORECASE)
+
+
+def passage_words(grade) -> str:
+    """Passage length for the grade, mirroring the ELA packs' passage_length_words."""
+    g = str(grade or "").strip().upper()
+    return PASSAGE_WORDS.get(g, "800-1200" if g.isdigit() else "300-500")
+
+
+def is_reading(codes, template_id: str = "") -> bool:
+    """A reading-literature / reading-informational standard (RL / RI), or the
+    reading comprehension template: the sheet needs a passage."""
+    if template_id == "reading_comprehension":
+        return True
+    return any(_READING_CODE_RE.search(str(c or "")) for c in (codes or []))
+
+
+def _reading_shape(grade, codes, template_id: str, subject) -> str:
+    if is_reading(codes, template_id):
+        return (
+            "READING SHAPE: write a top-level `passage` {title, text, source}: an original text for grade "
+            f"{grade or 'level'} of {passage_words(grade)} words, paragraphs separated by blank lines, fiction or "
+            "informational to fit the standard. Every question refers to the passage and names the paragraph it "
+            "draws on; put the questions in text order; no question is answerable without the text. The passage "
+            "is not a question and does not count toward the question count."
+        )
+    s = str(subject or "").lower()
+    if "ela" in s or "english" in s or "reading" in s or "language arts" in s:
+        return (
+            "If the standard is about reading a text (RL / RI), write a top-level `passage` {title, text, source} at "
+            f"{passage_words(grade)} words and make the questions refer to it; for grammar, writing or phonics "
+            "standards leave `passage` out."
+        )
+    return ""
+
+
+def _inquiry_shape(subject) -> str:
+    s = str(subject or "").lower()
+    if "science" in s or "social" in s or "history" in s or "civics" in s or "geography" in s:
+        return (
+            "EVIDENCE SHAPE: for questions that analyze data, give a `data_table` visual with real values (3-6 rows) "
+            "and ask about the table. When a standard asks students to explain, argue or construct an explanation, "
+            "add `scaffolds.cer_frame` {question, claim_starter, evidence_starter, reasoning_starter, exemplar}: it "
+            "renders as claim / evidence / reasoning lines after the questions, and the exemplar only on the key."
+        )
+    return ""
+
+
+def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None) -> str:
+    """The renderer's own description of what the content JSON needs beyond
+    questions, for the Content Agent prompt and the refine prompt alike: the
+    template's shape (packet nights, study guide scaffolds), a reading passage
+    for RL / RI standards, data tables and a CER frame for science and social
+    studies (chat-first Phases 3a and 4)."""
+    parts = [
+        _template_shape(template_id, question_count),
+        _reading_shape(grade, codes, template_id, subject),
+        _inquiry_shape(subject),
+    ]
+    return "\n".join(p for p in parts if p)
+
+
+def passage_paragraphs(passage) -> tuple[str, str, list[str]]:
+    """(title, source, paragraphs) from a passage object or a plain string."""
+    if isinstance(passage, dict):
+        text = str(passage.get("text") or "")
+        title, source = str(passage.get("title") or ""), str(passage.get("source") or "")
+    else:
+        text, title, source = str(passage or ""), "", ""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    return title, source, paragraphs
+
+
+def _passage_html(content: dict) -> str:
+    """The reading, as a numbered-paragraph box above the questions."""
+    from html import escape as esc
+    passage = content.get("passage") if isinstance(content, dict) else None
+    if not passage:
+        return ""
+    title, source, paragraphs = passage_paragraphs(passage)
+    if not paragraphs:
+        return ""
+    body = "".join(f'<p><span class="pnum">{i}</span>{esc(p)}</p>' for i, p in enumerate(paragraphs, 1))
+    head = f'<div class="passage-title">{esc(title)}</div>' if title else ""
+    tail = f'<div class="passage-source">{esc(source)}</div>' if source else ""
+    return f'<div class="passage reading">{head}{body}{tail}</div>'
+
+
+def _cer_frame_html(cer: dict, answer_key: bool = False) -> str:
+    """Claim / evidence / reasoning writing frame (science and social studies);
+    the exemplar shows only on the key."""
+    from html import escape as esc
+    rows = ""
+    for key, label in (("claim_starter", "Claim"), ("evidence_starter", "Evidence"), ("reasoning_starter", "Reasoning")):
+        starter = esc(str(cer.get(key) or ""))
+        rows += (
+            f'<div class="cer-row"><div class="cer-label">{label}</div><div class="cer-body">'
+            + (f'<div class="cer-starter">{starter}</div>' if starter else "")
+            + ('<div class="answer-lines-multi"><div class="line"></div><div class="line"></div></div>' if not answer_key else "")
+            + "</div></div>"
+        )
+    exemplar = ""
+    if answer_key and cer.get("exemplar"):
+        exemplar = f'<div class="cer-exemplar"><span class="answer-key-answer">Model answer:</span> {esc(str(cer["exemplar"]))}</div>'
+    question = f'<div class="cer-question">{esc(str(cer.get("question") or ""))}</div>' if cer.get("question") else ""
+    return f'<div class="scaffold cer"><div class="scaffold-title">Claim · Evidence · Reasoning</div>{question}{rows}{exemplar}</div>'
+
+
+def _visual_for(q: dict, answer_key: bool):
+    """The question's visual; a labeled diagram becomes a labeling task (numbered
+    lines + word bank) on the student copy and shows its labels on the key."""
+    v = q.get("visual") if isinstance(q, dict) else None
+    if isinstance(v, dict) and str(v.get("type") or "").lower() == "labeled_diagram" and v.get("labels") and not answer_key:
+        return {**v, "hide_labels": True}
+    return v
 
 
 def standards_glossary(content: dict) -> dict:
@@ -781,7 +918,7 @@ def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = F
     if show_points:
         pts = _pts(q)
         badges += f'<span class="pts">{_fmt_pts(pts)} pt{"s" if pts != 1 else ""}</span>'
-    visual_html = render_visual(q.get("visual"))
+    visual_html = render_visual(_visual_for(q, answer_key))
     if answer_key:
         ans = q.get("answer", "")
         exp = q.get("explanation", "") if explanation else ""
@@ -840,7 +977,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     questions = content.get("questions", [])
     standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
     word_bank_items = content.get("word_bank", [])
-    scaffolds_top, scaffolds_bottom = _render_scaffolds(content)
+    scaffolds_top, scaffolds_bottom = _render_scaffolds(content, answer_key)
+    passage_html = _passage_html(content)
 
     standards_html = "".join(f'<span class="standard-badge">{s}</span>' for s in sorted(standards))
 
@@ -858,7 +996,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         diff_badge = f'<span class="difficulty-badge diff-{diff}">{diff}</span>' if diff and answer_key else ""
         pts_html = f'<span class="points">{pts} pt{"s" if pts > 1 else ""}</span>' if answer_key else ""
 
-        visual_html = render_visual(q.get("visual"))
+        visual_html = render_visual(_visual_for(q, answer_key))
 
         answer_html = ""
         if answer_key:
@@ -887,6 +1025,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
   </div>
   <div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span><span class="fill"></span></div>
   <div class="instructions">{instructions}</div>
+  {passage_html}
   {word_bank_html}
   {scaffolds_top}
   {questions_html}
@@ -920,6 +1059,7 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
     note = instructions or "Cut along the borders. Work each card and write your answer on the recording sheet."
     page1 = (f'<div class="page sheet multi">{_sheet_band(title, kicker, chips, answer_key=answer_key)}'
              f'<div class="instructions">{note}</div>'
+             f'{_passage_html(content)}'
              f'<div class="card-grid card-grid-6">{cards}</div>'
              f'<div class="footer">Made with Lulia Lesson Lab · Cut along card borders · {_code_badges(codes)}</div></div>')
     if answer_key:
@@ -936,11 +1076,13 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
     return _sheet_doc(title, page1 + page2)
 
 
-def ticket_fits_twice(questions) -> bool:
+def ticket_fits_twice(questions, has_passage: bool = False) -> bool:
     """Whether two copies of an exit ticket share one Letter page. A deterministic
     estimate in inches (band + name bar, a line per question, more for a visual)
     against the printable height; past it the sheet prints one copy per page
     instead of clipping or spilling."""
+    if has_passage:
+        return False
     est = 1.25 + sum(0.58 + (0.65 if isinstance(q, dict) and q.get("visual") else 0.0) for q in questions or [])
     return est * 2 + 0.35 <= 9.8
 
@@ -956,13 +1098,14 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     codes = _codes_in(questions)
     kicker = config.get("name") or "Exit Ticket"
     chips = _code_chips(codes, [f"{len(questions)} questions"])
-    twice = not answer_key and ticket_fits_twice(questions)
+    twice = not answer_key and ticket_fits_twice(questions, has_passage=bool(content.get("passage")))
 
     def ticket(is_key: bool) -> str:
         qs = "".join(_q_block(q, is_key) for q in questions)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
+        reading = _passage_html(content) if not twice else ""
         return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
-                f'{_NAMEBAR_SLIM}{instr}{qs}</div>')
+                f'{_NAMEBAR_SLIM}{instr}{reading}{qs}</div>')
 
     if answer_key:
         body = ticket(True) + f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
@@ -989,6 +1132,7 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         body += ('<div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span>'
                  f'<span class="fill"></span><span class="scorebox">Score <span class="blank"></span> / {_fmt_pts(total)}</span></div>')
     body += f'<div class="instructions">{instructions}</div>'
+    body += _passage_html(content)
     body += "".join(_q_block(q, answer_key, lines=2, show_points=True) for q in questions)
     if answer_key:
         body += f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>'
@@ -1182,6 +1326,7 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
         body += _NAMEBAR
     if instructions:
         body += f'<div class="instructions">{instructions}</div>'
+    body += _passage_html(content)
     body += _vocab_box(general_vocab)
     body += "".join(_example_box(e, "Worked Example") for e in general_examples)
 
@@ -1211,7 +1356,13 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
 def render_reading_comprehension(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render reading comprehension — passage with line numbers + questions."""
     title = content.get("title", "Reading Comprehension")
-    passage = content.get("passage", content.get("instructions", ""))
+    raw_passage = content.get("passage", content.get("instructions", ""))
+    passage_title = ""
+    if isinstance(raw_passage, dict):   # Phase 4 passage object
+        passage_title = str(raw_passage.get("title") or "")
+        passage = str(raw_passage.get("text") or "")
+    else:
+        passage = str(raw_passage or "")
     questions = content.get("questions", [])
     vocabulary = content.get("vocabulary", [])
 
@@ -1231,7 +1382,7 @@ def render_reading_comprehension(content: dict, config: dict, answer_key: bool =
         if current.strip():
             lines.append(current.strip())
 
-    passage_html = ""
+    passage_html = f'<div class="passage-title">{passage_title}</div>' if passage_title else ""
     for i, line in enumerate(lines, 1):
         passage_html += f'<div><span class="line-number">{i}</span>{line}</div>'
 
@@ -1613,7 +1764,8 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
     n = len(days)
     all_codes = _codes_in(questions)
     kicker = config.get("name") or "Homework Packet"
-    scaffolds_top, scaffolds_bottom = _render_scaffolds(content)
+    scaffolds_top, scaffolds_bottom = _render_scaffolds(content, answer_key)
+    passage_html = _passage_html(content)
     word_bank_html = _word_bank_html(content.get("word_bank"))
     chips_all = _code_chips(all_codes, [f"{len(questions)} questions", f"{n} night{'s' if n != 1 else ''}"])
 
@@ -1648,6 +1800,7 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
               "A grown-up signs the last page when the packet is done.</div>")
     if instructions:
         cover += f'<div class="instructions">{instructions}</div>'
+    cover += passage_html
     cover += f'<div class="week"><div class="week-title">This week</div>{week_rows}</div>'
     cover += ('<div class="week standards-list"><div class="week-title">The standards, in plain words</div>'
               f'{_focus_items(all_codes, glossary)}</div>')

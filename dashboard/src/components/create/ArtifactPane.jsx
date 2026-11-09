@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check,
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -81,12 +81,47 @@ function StageStrip({ stage }) {
  */
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
-  onRefine, onSend, className = '', style = {},
+  onRefine, onSend, onCheckKey, onReport, className = '', style = {},
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
   const [sendClass, setSendClass] = useState('');
+  const [reporting, setReporting] = useState(false);
+  const [reportText, setReportText] = useState('');
+  const [reportQ, setReportQ] = useState('');
+
+  // Print (Phase 4): a sheet nobody has checked yet gets its answer key checked
+  // first, then prints either way; the verdict shows on the trust line.
+  async function printStudent() {
+    const trust = artifact?.trust;
+    if (trust && !trust.key_checked && trust.can_check && onCheckKey) {
+      setBusy('checking'); setNotice(null);
+      try {
+        const t = await onCheckKey(artifact.assignment_id);
+        if (t?.key_problems) setNotice(`${t.key_problems} answer${t.key_problems === 1 ? '' : 's'} may be wrong. Check the key before handing this out.`);
+      } catch (e) {
+        setNotice(`Could not check the key (${e.message}). Printing anyway.`);
+      } finally {
+        setBusy(null);
+      }
+    }
+    return openPdf('student');
+  }
+
+  async function submitReport() {
+    if (!artifact || !reportText.trim() || !onReport) return;
+    setBusy('report'); setNotice(null);
+    try {
+      const r = await onReport(artifact.assignment_id, reportText.trim(), reportQ ? Number(reportQ) : null);
+      setNotice(r?.message || 'Thanks, filed.');
+      setReporting(false); setReportText(''); setReportQ('');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
 
   const shell = `rounded-card flex flex-col overflow-hidden ${className}`;
   const shellStyle = { background: 'var(--warm-card)', border: '1px solid var(--border)', ...style };
@@ -103,7 +138,10 @@ export default function ArtifactPane({
       if (r?.pdf_url) window.open(r.pdf_url, '_blank', 'noopener');
       else setNotice('The PDF is not ready for this sheet yet.');
     } catch (e) {
-      setNotice(e.message);
+      // A shelf copy has no inline HTML to print from, but it came with its own PDF.
+      const shelfPdf = variant === 'student' ? assignment?.file_paths?.pdf_url : null;
+      if (shelfPdf) window.open(shelfPdf, '_blank', 'noopener');
+      else setNotice(e.message);
     } finally {
       setBusy(null);
     }
@@ -178,6 +216,12 @@ export default function ArtifactPane({
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
           <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
+          {artifact.trust?.label && (
+            <p className="text-[11px] flex items-center gap-1" style={{ color: artifact.trust.key_checked && !artifact.trust.key_problems ? 'var(--sage)' : artifact.trust.key_problems ? 'var(--coral)' : 'var(--text-light)' }}>
+              {artifact.trust.key_checked ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+              {artifact.trust.label}
+            </p>
+          )}
         </div>
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
           <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
@@ -185,8 +229,9 @@ export default function ArtifactPane({
             <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
           </button>
         </div>
-        <button type="button" disabled={!!busy} onClick={() => openPdf('student')} className={btn} style={btnStyle}>
-          {busy === 'student' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />} Print
+        <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
+          {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+          {busy === 'checking' ? 'Checking the key…' : 'Print'}
         </button>
         <button type="button" disabled={!!busy} onClick={() => openPdf(tab, { download: true })} className={btn} style={btnStyle}>
           {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
@@ -215,8 +260,20 @@ export default function ArtifactPane({
               className="w-full h-full bg-white"
               style={{ border: 0, minHeight: 320 }}
             />
+          ) : tab === 'student' && assignment?.file_paths?.asset_url ? (
+            // A shelf copy keeps its designed HTML as a file, not inline (Phase 4).
+            <iframe
+              title={`${artifact.title} (student)`}
+              src={assignment.file_paths.asset_url}
+              className="w-full h-full bg-white"
+              style={{ border: 0, minHeight: 320 }}
+            />
           ) : (
-            <div className="h-full flex items-center justify-center text-[13px]" style={{ color: 'var(--text-light)' }}>No rendered copy for this view.</div>
+            <div className="h-full flex items-center justify-center text-[13px] text-center px-6" style={{ color: 'var(--text-light)' }}>
+              {tab === 'teacher' && assignment?.file_paths?.source === 'worksheet_library'
+                ? 'The teacher copy of a shelf sheet opens from the Open page.'
+                : 'No rendered copy for this view.'}
+            </div>
           )
         ) : (
           <div className="h-full flex items-center justify-center gap-2 text-[13px]" style={{ color: 'var(--text-light)' }}>
@@ -274,7 +331,44 @@ export default function ArtifactPane({
           ) : (
             <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this sheet under it.</span>
           )}
+          <button
+            type="button"
+            onClick={() => setReporting((v) => !v)}
+            className="ml-auto flex items-center gap-1 text-[11.5px] font-bold"
+            style={{ color: 'var(--text-light)' }}
+          >
+            <Flag className="w-3 h-3" /> Report a problem
+          </button>
         </div>
+        {reporting && (
+          <form
+            onSubmit={(e) => { e.preventDefault(); submitReport(); }}
+            className="flex flex-col gap-2 p-2.5 rounded-lg"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}
+          >
+            <textarea
+              value={reportText}
+              onChange={(e) => setReportText(e.target.value)}
+              rows={2}
+              placeholder="What is wrong? A wrong answer, an unclear question, something off for the grade…"
+              className="w-full rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+            />
+            <div className="flex items-center gap-2">
+              <input
+                value={reportQ}
+                onChange={(e) => setReportQ(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="Question #"
+                className="w-24 rounded-lg px-2 py-1.5 text-[12px]"
+                style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+              />
+              <button type="submit" disabled={!!busy || !reportText.trim()} className={btn} style={{ ...btnStyle, background: 'var(--coral)', color: 'white', border: 'none' }}>
+                {busy === 'report' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />} Send report
+              </button>
+              <button type="button" onClick={() => setReporting(false)} className="text-[12px]" style={{ color: 'var(--text-light)' }}>Cancel</button>
+            </div>
+          </form>
+        )}
       </div>
     </section>
   );

@@ -376,6 +376,11 @@ async def get_worksheet(activity_id: str, _teacher_id: str = Depends(require_lib
     row = _fetch_or_404(conn, activity_id)
     card = _card(row)
     card["content"] = {k: v for k, v in (row.get("content") or {}).items() if k != "s3"}
+    # Chat-first Phase 4: batches with a source file are editable after Use (the
+    # copy carries this content JSON and refines like a generated sheet).
+    document = lib.source_document(row)
+    card["has_source"] = document is not None
+    card["content_json"] = lib.content_json_from_source(row, document) if document else None
     return card
 
 

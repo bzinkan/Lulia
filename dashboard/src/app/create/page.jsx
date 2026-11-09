@@ -10,6 +10,29 @@ import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
+
+// Mirrors tools/trust.trust_summary for the rows the page polls itself.
+function trustFrom(a) {
+  const qa = a.qa_report || {};
+  const key = qa.key_check;
+  const score = qa.score;
+  const hasScore = score !== null && score !== undefined;
+  const problems = key?.problems?.length || 0;
+  const source = a.file_paths?.source;
+  let label;
+  if (key) label = `Answer key checked${problems ? ` · ${problems} to look at` : ''}`;
+  else if (hasScore) label = `Quality ${Math.round(score)} · key checked by the judge`;
+  else if (source === 'worksheet_library') label = `From the Worksheet Library${a.content_json ? '' : ' · fixed copy'}`;
+  else label = 'Key not checked yet';
+  return {
+    qa_score: hasScore ? Math.round(score) : null,
+    key_checked: !!key || hasScore,
+    key_problems: problems,
+    can_check: !!a.content_json,
+    source,
+    label,
+  };
+}
 const STARTERS = [
   'Comparing fractions with unlike denominators',
   'Main idea and supporting details',
@@ -109,6 +132,8 @@ export default function CreatePage() {
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
             version: a.version, question_count: a.question_count, class_id: a.class_id, error: a.error,
             slide_count: a.content_json?.deck?.slide_count || prev[artifactId]?.slide_count || null,
+            editable: !!a.content_json,
+            trust: a.status === 'complete' ? trustFrom(a) : prev[artifactId]?.trust,
           },
         }));
         if (a.status === 'complete') setAssignment(a);
@@ -171,9 +196,28 @@ export default function CreatePage() {
   }
 
   async function onAction(action) {
-    if (action.type === 'make') return sendTurn({ action: 'make', template_id: action.template_id });
+    if (action.type === 'make') {
+      return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined });
+    }
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
     return undefined;
+  }
+
+  // Trust (Phase 4): the answer key is Haiku-checked before the first print of a
+  // sheet nobody has checked yet (a shelf copy, say); the verdict sticks to the row.
+  async function onCheckKey(assignmentId) {
+    const r = await apiFetch(`/api/v1/assignments/${assignmentId}/check-key`, { method: 'POST' });
+    if (r?.trust) {
+      setArtifacts((prev) => ({ ...prev, [assignmentId]: { ...(prev[assignmentId] || {}), trust: r.trust } }));
+    }
+    return r?.trust || null;
+  }
+
+  async function onReport(assignmentId, message, questionNumber) {
+    return apiFetch(`/api/v1/assignments/${assignmentId}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ message, question_number: questionNumber || null }),
+    });
   }
 
   async function onPreview(ws, variant = 'student') {
@@ -323,6 +367,8 @@ export default function CreatePage() {
         sending={sending}
         onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
         onSend={onSend}
+        onCheckKey={onCheckKey}
+        onReport={onReport}
         className="lg:w-[46%] lg:shrink-0"
         style={{ height: paneHeight }}
       />

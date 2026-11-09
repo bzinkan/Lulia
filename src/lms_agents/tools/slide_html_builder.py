@@ -149,6 +149,10 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
     .key-row{{display:flex;gap:22px;align-items:baseline;font-size:{bullet - 4}px;font-weight:700;border-bottom:3px dashed var(--t-primary-lightest);padding-bottom:10px;}}
     .key-row .n{{flex:none;width:72px;height:72px;border-radius:50%;background:var(--t-primary);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:{bullet - 10}px;}}
     .key-row .a{{color:var(--t-primary-darkest);}}
+    .passage-title{{font-family:'DM Serif Display',Georgia,serif;font-size:{teach_title - 12}px;color:var(--t-primary-darkest);margin:14px 0 20px;}}
+    .passage-text{{font-size:{ {'k2': 46, 'g35': 38, 'g68': 32, 'g912': 28}[band] }px;line-height:1.5;font-weight:600;max-width:1640px;color:var(--t-text);}}
+    .passage-text p{{margin:0 0 .6em;}}
+    .passage-text .pn{{display:inline-block;min-width:1.4em;font-weight:800;color:var(--t-primary);}}
     .closing{{font-size:{q_full}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;max-width:1500px;}}
     """
 
@@ -321,6 +325,31 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
             f'<div class="wrap">{_chip("Today", chip_meta)}'
             f'<div class="body center"><div class="objective"><span class="lead">Our goal</span>{_esc(objective)}</div>{vocab}</div></div>',
             title="Our goal", notes=deck.get("objective_notes") or "")
+
+    # Reading (chat-first Phase 4): the sheet's passage, a slide per ~110 words,
+    # at most four slides; a longer text stays on the printed sheet.
+    passage = content.get("passage") if isinstance(content.get("passage"), dict) else None
+    if passage and str(passage.get("text") or "").strip():
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(passage["text"]).strip()) if p.strip()]
+        chunks, cur, words = [], [], 0
+        for i, p in enumerate(paragraphs, 1):
+            n = len(p.split())
+            if cur and words + n > 110:
+                chunks.append(cur)
+                cur, words = [], 0
+            cur.append((i, p))
+            words += n
+        if cur:
+            chunks.append(cur)
+        total = min(len(chunks), 4)
+        for k, chunk in enumerate(chunks[:4], 1):
+            text_html = "".join(f'<p><span class="pn">{i}</span>{_esc(p)}</p>' for i, p in chunk)
+            more = ' <span style="font-size:.6em;color:var(--t-primary-dark);">(the rest is on your sheet)</span>' if k == 4 and len(chunks) > 4 else ""
+            ptitle = (f'<div class="passage-title">{_esc(passage.get("title") or "")}</div>' if k == 1 and passage.get("title") else "")
+            add("passage",
+                f'<div class="wrap">{_chip(f"Read {k} of {total}" if total > 1 else "Read", chip_meta)}'
+                f'<div class="body" style="flex-direction:column;justify-content:center;">{ptitle}<div class="passage-text">{text_html}{more}</div></div></div>',
+                title=passage.get("title") or "Read", notes=("Read aloud or have students read silently. " + str(passage.get("source") or "")).strip(), n=k)
 
     # Teach
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]

@@ -197,6 +197,77 @@ def source_items(row: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
     return [item for item in (data.get("items") or []) if isinstance(item, dict)]
 
 
+def source_document(row: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The whole structured source JSON of a sheet (code, title, intro, items),
+    or None when the batch has no source file."""
+    key = ((row.get("content") or {}).get("s3") or {}).get("source_json")
+    if not key:
+        return None
+    try:
+        data = json.loads(get_bytes(key).decode("utf-8"))
+    except Exception as exc:
+        log.warning("source json unavailable for %s: %s", key, exc)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _plain(text) -> str:
+    return re.sub(r"\s+", " ", _TAG_RE.sub(" ", str(text or ""))).strip()
+
+
+def _label_of(opt) -> str:
+    # picture / matching options are [svg, label] pairs; text options are strings
+    if isinstance(opt, (list, tuple)) and len(opt) == 2:
+        return _plain(opt[1])
+    return _plain(opt)
+
+
+def content_json_from_source(row: dict[str, Any], data: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+    """The sheet's source JSON in the Content Agent's shape (chat-first Phase 4),
+    so a shelf copy can be refined like a generated sheet: title, instructions,
+    questions [{question_number, question_text, answer, difficulty, standard_code,
+    question_type, options?}]. Drawn art and photos do not convert (the refined
+    copy re-renders through the Lulia templates without them); items with no
+    question text (pure art) are skipped. None when the batch has no source."""
+    data = data if data is not None else source_document(row)
+    if not data:
+        return None
+    code = data.get("code") or ((data.get("codes") or [None])[0]) or ((row.get("standards") or [None])[0])
+    questions = []
+    for item in data.get("items") or []:
+        if not isinstance(item, dict) or not _plain(item.get("q")):
+            continue
+        q: dict[str, Any] = {
+            "question_number": len(questions) + 1,
+            "question_text": _plain(item.get("q")),
+            "answer": _plain(item.get("ans")) if item.get("ans") not in (None, "", []) else "(open response)",
+            "difficulty": "medium",
+            "standard_code": code,
+            "question_type": item.get("type") or "short_answer",
+        }
+        if item.get("opts"):
+            q["options"] = [_label_of(o) for o in item["opts"]]
+        if item.get("left") and item.get("right"):
+            q["options"] = [_label_of(o) for o in item["left"]]
+            q["match_to"] = [_label_of(o) for o in item["right"]]
+        if item.get("hint"):
+            q["explanation"] = _plain(item["hint"])
+        questions.append(q)
+    if not questions:
+        return None
+    content = (row.get("content") or {})
+    return {
+        "title": _plain(data.get("title") or content.get("title") or row.get("lesson_title") or "Worksheet"),
+        "instructions": _plain(data.get("intro")) or "Show your thinking.",
+        "questions": questions,
+        "scaffolds": {},
+        "source": ASSIGNMENT_SOURCE,
+    }
+
+
 def answer_key_from_source(row: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
     """Answer key shaped for ``assignments.answer_key`` (None when no source JSON)."""
     items = source_items(row)
@@ -276,7 +347,10 @@ def attach_worksheet_as_assignment(
         log.exception("copy_to_generated failed for %s", activity_id)
         raise LibraryCopyError(f"Could not copy the worksheet files: {exc}") from exc
 
-    items = source_items(row)
+    document = source_document(row)
+    items = [it for it in (document.get("items") or []) if isinstance(it, dict)] if document else source_items(row)
+    content_json = content_json_from_source(row, document) if document else None
+    grade_level = str(row.get("grade_level") or (document or {}).get("grade") or "")
     answer_key = None if items is None else [
         {"n": it.get("n"), "question": it.get("q"), "answer": it.get("ans"), "points": it.get("pts", 1)} for it in items
     ]
@@ -300,10 +374,12 @@ def attach_worksheet_as_assignment(
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, plan_id, work_order_id, title,
                 output_template_id, output_format, design_theme, standards_ids, questions, answer_key,
-                status, file_paths, day_of_week, assigned_date)
+                status, file_paths, day_of_week, assigned_date,
+                content_json, work_order, renderer, version)
                VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s,
                        'worksheet', 'html', 'retro_earth', %s, %s, %s,
-                       'complete', %s, %s, COALESCE(%s, CURRENT_DATE))""",
+                       'complete', %s, %s, COALESCE(%s, CURRENT_DATE),
+                       %s, %s, 'shelf', 1)""",
             (
                 assignment_id,
                 class_id,
@@ -317,6 +393,19 @@ def attach_worksheet_as_assignment(
                 Json(file_paths),
                 day,
                 assigned_date,
+                Json(content_json) if content_json is not None else None,
+                Json({
+                    "work_order_id": work_order_id or f"SHELF-{activity_id}",
+                    "output_template_id": "worksheet",
+                    "output_format": "html",
+                    "design_theme": "retro_earth",
+                    "standards_ids": standards,
+                    "subject": row.get("subject") or (document or {}).get("subject") or "",
+                    "grade_level": grade_level,
+                    "topic": final_title,
+                    "source": ASSIGNMENT_SOURCE,
+                    "prebuilt_activity_id": activity_id,
+                }),
             ),
         )
         # Phase 0+1 gap fix: count uses so the library can show popularity; the seed

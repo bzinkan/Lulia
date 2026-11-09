@@ -111,6 +111,7 @@ _ALL_RE = re.compile(
 _RANGE_RE = re.compile(r"\b(\d{1,2})\s*(?:-|–|to|through|thru)\s*(\d{1,2})\b", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"(?<![\w/.])(\d{1,2})(?![\w/.%])")
 _GRADE_RE = re.compile(r"\b(?:grade|grades|gr\.?)\s*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+grade\b", re.IGNORECASE)
+_PASSAGE_RE = re.compile(r"\b(?:passage|text|story|article|reading|paragraph)s?\b", re.IGNORECASE)
 
 
 class RefineUnavailable(RuntimeError):
@@ -304,7 +305,7 @@ You receive the assignment's content JSON and the request. Return the FULL conte
 
 RULES
 1. Change only what the request requires. Copy every other question through unchanged: the same question_number, question_text, solution_work, answer, difficulty, standard_code, explanation and visual, character for character. Never re-roll or rephrase a question the request did not name.
-2. Keep title, instructions, word_bank and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds. A SHAPE section below (packet, study guide) counts as the request being about the title, instructions, scaffolds and standards_glossary it names.
+2. Keep title, instructions, word_bank, passage and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds. A SHAPE section below (packet, study guide) counts as the request being about the title, instructions, scaffolds and standards_glossary it names.
 3. question_number runs 1..N in order. If you add or remove questions, renumber the rest and keep their text unchanged.
 4. Every question has question_text, answer and difficulty (easy | medium | hard) and a standard_code taken from the original. For quantitative items solution_work must lead to answer.
 5. Never write bracketed image text such as [Image: ten frame] in question_text. Attach a `visual` object from the schema above instead, or omit it. A question that tells the student to look at a model, picture, number line, array or diagram must carry a visual.
@@ -566,6 +567,11 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
     for k in ("title", "instructions"):
         if k in content and content[k] is not None and not isinstance(content[k], str):
             content[k] = str(content[k])
+    # The reading passage is copied through unless the request was about it
+    # (chat-first Phase 4): a model that "tidies" the text changes what the
+    # questions refer to.
+    if old.get("passage") and not _PASSAGE_RE.search(intent.message or ""):
+        content["passage"] = deepcopy(old["passage"])
     return content, diff, errors
 
 

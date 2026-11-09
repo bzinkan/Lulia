@@ -449,9 +449,11 @@ Generate a JSON object with this structure:
     "worked_examples": [{"standard_code": "...", "problem": "...", "steps": ["..."], "answer": "..."}],
     "vocabulary_box": [{"term": "...", "definition": "student-friendly definition", "standard_code": "..."}],
     "self_check_prompt": "one or two student-facing self-check questions",
-    "graphic_organizer": {"title": "...", "steps": ["..."]}
+    "graphic_organizer": {"title": "...", "steps": ["..."]},
+    "cer_frame": {"question": "the explain-or-argue prompt", "claim_starter": "...", "evidence_starter": "...", "reasoning_starter": "...", "exemplar": "a model answer, for the key only"}
   },
-  "standards_glossary": {"<standard_code>": "one plain sentence a parent can read (at most 20 words)"}
+  "standards_glossary": {"<standard_code>": "one plain sentence a parent can read (at most 20 words)"},
+  "passage": {"title": "...", "text": "the reading itself, paragraphs separated by blank lines", "source": "optional author or source"}
 }
 
 `scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
@@ -462,6 +464,11 @@ worksheet-level boxes (worked example, vocabulary and organizer before the
 questions, self-check after), so never put a worked example or vocabulary list
 inside a question_text. `standards_glossary` is OPTIONAL: packet and study-guide
 section headers show it next to the code, so write it for a parent, not a teacher.
+`passage` is OPTIONAL and REQUIRED when a READING SHAPE section asks for it: write the
+text itself at the grade's length and make every question refer to it by paragraph
+number (the renderer numbers the paragraphs). `scaffolds.cer_frame` is the claim /
+evidence / reasoning writing frame for a science or social studies sheet whose
+standard asks students to explain or argue; its `exemplar` appears only on the key.
 
 === STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
 
@@ -609,6 +616,40 @@ Rules for hotspot diagrams:
 """
 
 
+def _renderable_template(recommended, requested: str) -> str:
+    """The brief may recommend a pack format id that no renderer knows
+    (g35_ela_reading_comp_passage, g35_sci_data_table_and_analysis). Only a real
+    template id replaces the requested one (chat-first Phase 4); otherwise the
+    pack format still shapes the prompt through the brief."""
+    if not recommended or recommended == requested:
+        return requested
+    from src.lms_agents.tools.template_renderer import RENDERERS
+    return recommended if recommended in RENDERERS else requested
+
+
+def _shape_reference_block(ref) -> str:
+    """A sheet the teacher liked but that has no editable source (a shelf sheet
+    from an older batch, chat-first Phase 4): match its structure with fresh
+    content on the topic. `ref` = {title, questions: [{question_number,
+    question_type, question_text}]}."""
+    if not isinstance(ref, dict) or not isinstance(ref.get("questions"), list) or not ref["questions"]:
+        return ""
+    lines = []
+    for q in ref["questions"][:30]:
+        if isinstance(q, dict):
+            lines.append(
+                f"- Q{q.get('question_number', '?')} [{q.get('question_type') or 'short_answer'}]: "
+                f"{str(q.get('question_text') or '')[:160]}"
+            )
+    return (
+        "\n=== SHAPE REFERENCE (match this sheet's STRUCTURE, never its content) ===\n"
+        f"Title: {ref.get('title') or ''}\n"
+        f"Write the same number of questions ({len(lines)}), the same mix of question types in the same order, "
+        "and the same kind of visuals, with fresh content on the TOPIC above. Never copy these questions.\n"
+        + "\n".join(lines) + "\n"
+    )
+
+
 def _attach_standards_glossary(content: dict, curriculum_output: dict) -> dict:
     """Carry each matched standard's description into the content JSON as
     `standards_glossary` so the packet and study-guide renderers can label a
@@ -664,14 +705,19 @@ def run_content_agent(
     # If the pedagogy brief recommends a different template, honor it.
     if pedagogy_brief:
         recommended = pedagogy_brief.get("template_recommendation", {}).get("primary")
-        if recommended and recommended != template_id:
+        renderable = _renderable_template(recommended, template_id)
+        if renderable != template_id:
             log.info(
                 f"[Content Agent] Pedagogy brief recommends template '{recommended}' "
                 f"over requested '{template_id}' — honoring brief"
             )
-            template_id = recommended
+            template_id = renderable
             # Mutate the work order so the Format Agent renders the right template
             work_order["output_template_id"] = template_id
+        elif recommended and recommended != template_id:
+            # A pack format id (g35_ela_reading_comp_passage) shapes the prompt through
+            # the brief itself; the stored template stays one the renderers know.
+            work_order["recommended_format"] = recommended
 
         # Also honor the problems-per-page cap from the brief.
         # Mutate the work order so the QA Agent's question_count check uses
@@ -847,14 +893,18 @@ def run_content_agent(
     shape_hint = ""
     try:
         from src.lms_agents.tools.template_renderer import shape_brief
-        _brief = shape_brief(template_id, question_count)
+        _brief = shape_brief(
+            template_id, question_count, subject=subject, grade=grade,
+            codes=[s.get("code") for s in (curriculum_output.get("standards") or []) if isinstance(s, dict)],
+        )
         shape_hint = f"\n{_brief}" if _brief else ""
     except Exception:  # noqa: BLE001 - never block generation on a prompt hint
         shape_hint = ""
+    shape_ref_block = _shape_reference_block(work_order.get("shape_reference"))
 
     user = f"""Create educational content for the following assignment:
 
-TEMPLATE: {template_id}{shape_hint}
+TEMPLATE: {template_id}{shape_hint}{shape_ref_block}
 SUBJECT: {subject}
 GRADE LEVEL: {grade}
 QUESTION COUNT: {question_count}
