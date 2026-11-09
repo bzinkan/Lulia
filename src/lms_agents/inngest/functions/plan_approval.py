@@ -18,12 +18,14 @@ The fan-out send is made idempotent via a deterministic Event.id, and the
 prepare step re-zips existing assignment rows on retry, so an Inngest step retry
 never double-creates rows or double-dispatches.
 """
+import asyncio
 import logging
 from datetime import timedelta
 
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +35,8 @@ async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     if not plan_id:
         return
 
-    async def mark_failed():
+    @in_thread
+    def mark_failed():
         from src.lms_agents.tools.db import get_connection
         conn = get_connection()
         cur = conn.cursor()
@@ -62,9 +65,11 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     sync_to_classroom = ctx.event.data.get("sync_to_classroom", False)
 
     # Step 1: create pending rows + fan out one durable generation per material.
+    # The row work blocks on psycopg2, so it runs on a worker thread;
+    # the event sends stay on the loop because the client's send is async.
     async def _prepare_and_dispatch():
         from src.lms_agents.crews.planning_crew import prepare_plan_materials
-        prep = prepare_plan_materials(plan_id, sync_to_classroom)
+        prep = await asyncio.to_thread(prepare_plan_materials, plan_id, sync_to_classroom)
         materials = prep.get("materials", [])
         for m in materials:
             if m.get("dispatch") is False:
@@ -88,7 +93,8 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     # Step 2..N: poll until every material is terminal, refreshing progress.
     if total:
         for attempt in range(80):  # ~40 min ceiling (80 × 30s)
-            async def _check():
+            @in_thread
+            def _check():
                 from src.lms_agents.crews.planning_crew import count_plan_terminal
                 return count_plan_terminal(plan_id)
 
@@ -98,7 +104,8 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
             await step.sleep(f"wait-{attempt}", timedelta(seconds=30))
 
     # Final: refresh progress + flip the plan to complete.
-    async def _finalize():
+    @in_thread
+    def _finalize():
         from src.lms_agents.crews.planning_crew import finalize_plan
         return finalize_plan(plan_id)
 

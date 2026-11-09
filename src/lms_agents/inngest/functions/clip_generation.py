@@ -8,6 +8,7 @@ handles generation + persistence + refund-on-failure.
 import logging
 import inngest
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +20,8 @@ async def _on_clip_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     credits_charged = data.get("credits_charged", 0)
 
     if teacher_id and credits_charged > 0:
-        async def refund():
+        @in_thread
+        def refund():
             from src.lms_agents.tools.credit_manager import grant_credits
             grant_credits(
                 teacher_id, credits_charged,
@@ -29,7 +31,8 @@ async def _on_clip_failure(ctx: inngest.Context, step: inngest.Step) -> None:
         await step.run("refund-credits", refund)
 
     if clip_id:
-        async def mark_failed():
+        @in_thread
+        def mark_failed():
             from src.lms_agents.tools.db import get_connection
             conn = get_connection()
             cur = conn.cursor()
@@ -56,7 +59,8 @@ async def clip_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     data = ctx.event.data
     clip_id = data["clip_id"]
 
-    async def call_veo():
+    @in_thread
+    def call_veo():
         from src.lms_agents.tools.veo_generator import generate_clip
         return generate_clip(
             prompt=data["prompt"],
@@ -72,7 +76,8 @@ async def clip_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             f"Veo returned failure: {result.get('error', 'unknown')}"
         )
 
-    async def persist():
+    @in_thread
+    def persist():
         from src.lms_agents.tools.db import get_connection
         from psycopg2.extras import Json
         conn = get_connection()

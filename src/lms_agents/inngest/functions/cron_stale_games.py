@@ -3,6 +3,7 @@ import json
 import logging
 import inngest
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
@@ -12,7 +13,8 @@ log = logging.getLogger(__name__)
     trigger=inngest.TriggerCron(cron="0 2 * * *"),
 )
 async def cleanup_stale_games(ctx: inngest.Context, step: inngest.Step) -> dict:
-    async def scan_and_delete():
+    @in_thread
+    def scan_and_delete():
         from src.lms_agents.tools.redis_client import get_redis
         r = get_redis()
         cursor = 0
