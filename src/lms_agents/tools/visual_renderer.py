@@ -2278,7 +2278,10 @@ def natural_width(visual) -> float | None:
     drawing itself, so it always agrees with what is rendered: one clock is 162
     (211 with minute labels), three clocks 406 (517), three shapes 308, six 626.
     A picture-choice row reports its cards at full size (they flex and wrap
-    below that). None for visuals that flow as HTML or that cannot be drawn."""
+    below that). None for visuals that flow as HTML or that cannot be drawn.
+    Sheet layout looks this function up by name to decide whether a clock or a
+    row of shapes fits half a page, so keep it at module level, taking the
+    visual dict, returning px or None, and never raising."""
     if not isinstance(visual, dict):
         return None
     vtype = str(visual.get("type") or "").strip().lower()
