@@ -155,7 +155,10 @@ def test_slide_deck_renders_pages_and_notes_pages():
     assert key_view.count('class="notes-page"') == 16
     docs = shb.deck_documents(content, WO, teacher=False)
     assert len(docs) == 15 and all(d["html"].startswith("<!doctype html>") for d in docs)
-    assert docs[0]["html"].count("@import") == 1 and docs[0]["html"].index("@import") < docs[0]["html"].index(":root")
+    # every font import opens the stylesheet (a late one is ignored); a grade 3-5 deck adds its look's fonts
+    first = docs[0]["html"]
+    assert 1 <= first.count("@import") <= 2 and first.rindex("@import") < first.index(":root")
+    assert first.index("<style>") + len("<style>") == first.index("@import")
     assert rubric["total_points"] == 9
 
 
