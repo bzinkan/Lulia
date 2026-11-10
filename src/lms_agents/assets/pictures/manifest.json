@@ -1,7 +1,7 @@
 {
  "source": {
   "ref": "1ffb34c752ecf5d402f04cfb4b392c77f57c54bc",
-  "name": "Fluent UI Emoji, High Contrast",
+  "name": "Fluent UI Emoji, High Contrast and Flat",
   "repo": "https://github.com/microsoft/fluentui-emoji",
   "license": "MIT"
  },
@@ -10,43 +10,50 @@
    "group": "animals",
    "folder": "Cat",
    "file": "cat.svg",
-   "from": "assets/Cat/High Contrast/cat_high_contrast.svg"
+   "from": "assets/Cat/High Contrast/cat_high_contrast.svg",
+   "flat_from": "assets/Cat/Flat/cat_flat.svg"
   },
   "dog": {
    "group": "animals",
    "folder": "Dog",
    "file": "dog.svg",
-   "from": "assets/Dog/High Contrast/dog_high_contrast.svg"
+   "from": "assets/Dog/High Contrast/dog_high_contrast.svg",
+   "flat_from": "assets/Dog/Flat/dog_flat.svg"
   },
   "pig": {
    "group": "animals",
    "folder": "Pig",
    "file": "pig.svg",
-   "from": "assets/Pig/High Contrast/pig_high_contrast.svg"
+   "from": "assets/Pig/High Contrast/pig_high_contrast.svg",
+   "flat_from": "assets/Pig/Flat/pig_flat.svg"
   },
   "cow": {
    "group": "animals",
    "folder": "Cow",
    "file": "cow.svg",
-   "from": "assets/Cow/High Contrast/cow_high_contrast.svg"
+   "from": "assets/Cow/High Contrast/cow_high_contrast.svg",
+   "flat_from": "assets/Cow/Flat/cow_flat.svg"
   },
   "horse": {
    "group": "animals",
    "folder": "Horse",
    "file": "horse.svg",
-   "from": "assets/Horse/High Contrast/horse_high_contrast.svg"
+   "from": "assets/Horse/High Contrast/horse_high_contrast.svg",
+   "flat_from": "assets/Horse/Flat/horse_flat.svg"
   },
   "sheep": {
    "group": "animals",
    "folder": "Ewe",
    "file": "sheep.svg",
-   "from": "assets/Ewe/High Contrast/ewe_high_contrast.svg"
+   "from": "assets/Ewe/High Contrast/ewe_high_contrast.svg",
+   "flat_from": "assets/Ewe/Flat/ewe_flat.svg"
   },
   "goat": {
    "group": "animals",
    "folder": "Goat",
    "file": "goat.svg",
-   "from": "assets/Goat/High Contrast/goat_high_contrast.svg"
+   "from": "assets/Goat/High Contrast/goat_high_contrast.svg",
+   "flat_from": "assets/Goat/Flat/goat_flat.svg"
   },
   "hen": {
    "group": "animals",
@@ -55,13 +62,15 @@
     "chicken"
    ],
    "file": "hen.svg",
-   "from": "assets/Chicken/High Contrast/chicken_high_contrast.svg"
+   "from": "assets/Chicken/High Contrast/chicken_high_contrast.svg",
+   "flat_from": "assets/Chicken/Flat/chicken_flat.svg"
   },
   "rooster": {
    "group": "animals",
    "folder": "Rooster",
    "file": "rooster.svg",
-   "from": "assets/Rooster/High Contrast/rooster_high_contrast.svg"
+   "from": "assets/Rooster/High Contrast/rooster_high_contrast.svg",
+   "flat_from": "assets/Rooster/Flat/rooster_flat.svg"
   },
   "chick": {
    "group": "animals",
@@ -70,73 +79,85 @@
     "baby chick"
    ],
    "file": "chick.svg",
-   "from": "assets/Baby chick/High Contrast/baby_chick_high_contrast.svg"
+   "from": "assets/Baby chick/High Contrast/baby_chick_high_contrast.svg",
+   "flat_from": "assets/Baby chick/Flat/baby_chick_flat.svg"
   },
   "duck": {
    "group": "animals",
    "folder": "Duck",
    "file": "duck.svg",
-   "from": "assets/Duck/High Contrast/duck_high_contrast.svg"
+   "from": "assets/Duck/High Contrast/duck_high_contrast.svg",
+   "flat_from": "assets/Duck/Flat/duck_flat.svg"
   },
   "goose": {
    "group": "animals",
    "folder": "Goose",
    "file": "goose.svg",
-   "from": "assets/Goose/High Contrast/goose_high_contrast.svg"
+   "from": "assets/Goose/High Contrast/goose_high_contrast.svg",
+   "flat_from": "assets/Goose/Flat/goose_flat.svg"
   },
   "turkey": {
    "group": "animals",
    "folder": "Turkey",
    "file": "turkey.svg",
-   "from": "assets/Turkey/High Contrast/turkey_high_contrast.svg"
+   "from": "assets/Turkey/High Contrast/turkey_high_contrast.svg",
+   "flat_from": "assets/Turkey/Flat/turkey_flat.svg"
   },
   "bird": {
    "group": "animals",
    "folder": "Bird",
    "file": "bird.svg",
-   "from": "assets/Bird/High Contrast/bird_high_contrast.svg"
+   "from": "assets/Bird/High Contrast/bird_high_contrast.svg",
+   "flat_from": "assets/Bird/Flat/bird_flat.svg"
   },
   "owl": {
    "group": "animals",
    "folder": "Owl",
    "file": "owl.svg",
-   "from": "assets/Owl/High Contrast/owl_high_contrast.svg"
+   "from": "assets/Owl/High Contrast/owl_high_contrast.svg",
+   "flat_from": "assets/Owl/Flat/owl_flat.svg"
   },
   "eagle": {
    "group": "animals",
    "folder": "Eagle",
    "file": "eagle.svg",
-   "from": "assets/Eagle/High Contrast/eagle_high_contrast.svg"
+   "from": "assets/Eagle/High Contrast/eagle_high_contrast.svg",
+   "flat_from": "assets/Eagle/Flat/eagle_flat.svg"
   },
   "parrot": {
    "group": "animals",
    "folder": "Parrot",
    "file": "parrot.svg",
-   "from": "assets/Parrot/High Contrast/parrot_high_contrast.svg"
+   "from": "assets/Parrot/High Contrast/parrot_high_contrast.svg",
+   "flat_from": "assets/Parrot/Flat/parrot_flat.svg"
   },
   "penguin": {
    "group": "animals",
    "folder": "Penguin",
    "file": "penguin.svg",
-   "from": "assets/Penguin/High Contrast/penguin_high_contrast.svg"
+   "from": "assets/Penguin/High Contrast/penguin_high_contrast.svg",
+   "flat_from": "assets/Penguin/Flat/penguin_flat.svg"
   },
   "swan": {
    "group": "animals",
    "folder": "Swan",
    "file": "swan.svg",
-   "from": "assets/Swan/High Contrast/swan_high_contrast.svg"
+   "from": "assets/Swan/High Contrast/swan_high_contrast.svg",
+   "flat_from": "assets/Swan/Flat/swan_flat.svg"
   },
   "flamingo": {
    "group": "animals",
    "folder": "Flamingo",
    "file": "flamingo.svg",
-   "from": "assets/Flamingo/High Contrast/flamingo_high_contrast.svg"
+   "from": "assets/Flamingo/High Contrast/flamingo_high_contrast.svg",
+   "flat_from": "assets/Flamingo/Flat/flamingo_flat.svg"
   },
   "peacock": {
    "group": "animals",
    "folder": "Peacock",
    "file": "peacock.svg",
-   "from": "assets/Peacock/High Contrast/peacock_high_contrast.svg"
+   "from": "assets/Peacock/High Contrast/peacock_high_contrast.svg",
+   "flat_from": "assets/Peacock/Flat/peacock_flat.svg"
   },
   "rabbit": {
    "group": "animals",
@@ -145,19 +166,22 @@
     "bunny"
    ],
    "file": "rabbit.svg",
-   "from": "assets/Rabbit/High Contrast/rabbit_high_contrast.svg"
+   "from": "assets/Rabbit/High Contrast/rabbit_high_contrast.svg",
+   "flat_from": "assets/Rabbit/Flat/rabbit_flat.svg"
   },
   "mouse": {
    "group": "animals",
    "folder": "Mouse",
    "file": "mouse.svg",
-   "from": "assets/Mouse/High Contrast/mouse_high_contrast.svg"
+   "from": "assets/Mouse/High Contrast/mouse_high_contrast.svg",
+   "flat_from": "assets/Mouse/Flat/mouse_flat.svg"
   },
   "rat": {
    "group": "animals",
    "folder": "Rat",
    "file": "rat.svg",
-   "from": "assets/Rat/High Contrast/rat_high_contrast.svg"
+   "from": "assets/Rat/High Contrast/rat_high_contrast.svg",
+   "flat_from": "assets/Rat/Flat/rat_flat.svg"
   },
   "squirrel": {
    "group": "animals",
@@ -166,73 +190,85 @@
     "chipmunk"
    ],
    "file": "squirrel.svg",
-   "from": "assets/Chipmunk/High Contrast/chipmunk_high_contrast.svg"
+   "from": "assets/Chipmunk/High Contrast/chipmunk_high_contrast.svg",
+   "flat_from": "assets/Chipmunk/Flat/chipmunk_flat.svg"
   },
   "fox": {
    "group": "animals",
    "folder": "Fox",
    "file": "fox.svg",
-   "from": "assets/Fox/High Contrast/fox_high_contrast.svg"
+   "from": "assets/Fox/High Contrast/fox_high_contrast.svg",
+   "flat_from": "assets/Fox/Flat/fox_flat.svg"
   },
   "bear": {
    "group": "animals",
    "folder": "Bear",
    "file": "bear.svg",
-   "from": "assets/Bear/High Contrast/bear_high_contrast.svg"
+   "from": "assets/Bear/High Contrast/bear_high_contrast.svg",
+   "flat_from": "assets/Bear/Flat/bear_flat.svg"
   },
   "panda": {
    "group": "animals",
    "folder": "Panda",
    "file": "panda.svg",
-   "from": "assets/Panda/High Contrast/panda_high_contrast.svg"
+   "from": "assets/Panda/High Contrast/panda_high_contrast.svg",
+   "flat_from": "assets/Panda/Flat/panda_flat.svg"
   },
   "koala": {
    "group": "animals",
    "folder": "Koala",
    "file": "koala.svg",
-   "from": "assets/Koala/High Contrast/koala_high_contrast.svg"
+   "from": "assets/Koala/High Contrast/koala_high_contrast.svg",
+   "flat_from": "assets/Koala/Flat/koala_flat.svg"
   },
   "lion": {
    "group": "animals",
    "folder": "Lion",
    "file": "lion.svg",
-   "from": "assets/Lion/High Contrast/lion_high_contrast.svg"
+   "from": "assets/Lion/High Contrast/lion_high_contrast.svg",
+   "flat_from": "assets/Lion/Flat/lion_flat.svg"
   },
   "tiger": {
    "group": "animals",
    "folder": "Tiger",
    "file": "tiger.svg",
-   "from": "assets/Tiger/High Contrast/tiger_high_contrast.svg"
+   "from": "assets/Tiger/High Contrast/tiger_high_contrast.svg",
+   "flat_from": "assets/Tiger/Flat/tiger_flat.svg"
   },
   "elephant": {
    "group": "animals",
    "folder": "Elephant",
    "file": "elephant.svg",
-   "from": "assets/Elephant/High Contrast/elephant_high_contrast.svg"
+   "from": "assets/Elephant/High Contrast/elephant_high_contrast.svg",
+   "flat_from": "assets/Elephant/Flat/elephant_flat.svg"
   },
   "giraffe": {
    "group": "animals",
    "folder": "Giraffe",
    "file": "giraffe.svg",
-   "from": "assets/Giraffe/High Contrast/giraffe_high_contrast.svg"
+   "from": "assets/Giraffe/High Contrast/giraffe_high_contrast.svg",
+   "flat_from": "assets/Giraffe/Flat/giraffe_flat.svg"
   },
   "zebra": {
    "group": "animals",
    "folder": "Zebra",
    "file": "zebra.svg",
-   "from": "assets/Zebra/High Contrast/zebra_high_contrast.svg"
+   "from": "assets/Zebra/High Contrast/zebra_high_contrast.svg",
+   "flat_from": "assets/Zebra/Flat/zebra_flat.svg"
   },
   "monkey": {
    "group": "animals",
    "folder": "Monkey",
    "file": "monkey.svg",
-   "from": "assets/Monkey/High Contrast/monkey_high_contrast.svg"
+   "from": "assets/Monkey/High Contrast/monkey_high_contrast.svg",
+   "flat_from": "assets/Monkey/Flat/monkey_flat.svg"
   },
   "gorilla": {
    "group": "animals",
    "folder": "Gorilla",
    "file": "gorilla.svg",
-   "from": "assets/Gorilla/High Contrast/gorilla_high_contrast.svg"
+   "from": "assets/Gorilla/High Contrast/gorilla_high_contrast.svg",
+   "flat_from": "assets/Gorilla/Flat/gorilla_flat.svg"
   },
   "hippo": {
    "group": "animals",
@@ -241,7 +277,8 @@
     "hippopotamus"
    ],
    "file": "hippo.svg",
-   "from": "assets/Hippopotamus/High Contrast/hippopotamus_high_contrast.svg"
+   "from": "assets/Hippopotamus/High Contrast/hippopotamus_high_contrast.svg",
+   "flat_from": "assets/Hippopotamus/Flat/hippopotamus_flat.svg"
   },
   "rhino": {
    "group": "animals",
@@ -250,79 +287,92 @@
     "rhinoceros"
    ],
    "file": "rhino.svg",
-   "from": "assets/Rhinoceros/High Contrast/rhinoceros_high_contrast.svg"
+   "from": "assets/Rhinoceros/High Contrast/rhinoceros_high_contrast.svg",
+   "flat_from": "assets/Rhinoceros/Flat/rhinoceros_flat.svg"
   },
   "kangaroo": {
    "group": "animals",
    "folder": "Kangaroo",
    "file": "kangaroo.svg",
-   "from": "assets/Kangaroo/High Contrast/kangaroo_high_contrast.svg"
+   "from": "assets/Kangaroo/High Contrast/kangaroo_high_contrast.svg",
+   "flat_from": "assets/Kangaroo/Flat/kangaroo_flat.svg"
   },
   "camel": {
    "group": "animals",
    "folder": "Camel",
    "file": "camel.svg",
-   "from": "assets/Camel/High Contrast/camel_high_contrast.svg"
+   "from": "assets/Camel/High Contrast/camel_high_contrast.svg",
+   "flat_from": "assets/Camel/Flat/camel_flat.svg"
   },
   "moose": {
    "group": "animals",
    "folder": "Moose",
    "file": "moose.svg",
-   "from": "assets/Moose/High Contrast/moose_high_contrast.svg"
+   "from": "assets/Moose/High Contrast/moose_high_contrast.svg",
+   "flat_from": "assets/Moose/Flat/moose_flat.svg"
   },
   "raccoon": {
    "group": "animals",
    "folder": "Raccoon",
    "file": "raccoon.svg",
-   "from": "assets/Raccoon/High Contrast/raccoon_high_contrast.svg"
+   "from": "assets/Raccoon/High Contrast/raccoon_high_contrast.svg",
+   "flat_from": "assets/Raccoon/Flat/raccoon_flat.svg"
   },
   "skunk": {
    "group": "animals",
    "folder": "Skunk",
    "file": "skunk.svg",
-   "from": "assets/Skunk/High Contrast/skunk_high_contrast.svg"
+   "from": "assets/Skunk/High Contrast/skunk_high_contrast.svg",
+   "flat_from": "assets/Skunk/Flat/skunk_flat.svg"
   },
   "hedgehog": {
    "group": "animals",
    "folder": "Hedgehog",
    "file": "hedgehog.svg",
-   "from": "assets/Hedgehog/High Contrast/hedgehog_high_contrast.svg"
+   "from": "assets/Hedgehog/High Contrast/hedgehog_high_contrast.svg",
+   "flat_from": "assets/Hedgehog/Flat/hedgehog_flat.svg"
   },
   "bat": {
    "group": "animals",
    "folder": "Bat",
    "file": "bat.svg",
-   "from": "assets/Bat/High Contrast/bat_high_contrast.svg"
+   "from": "assets/Bat/High Contrast/bat_high_contrast.svg",
+   "flat_from": "assets/Bat/Flat/bat_flat.svg"
   },
   "llama": {
    "group": "animals",
    "folder": "Llama",
    "file": "llama.svg",
-   "from": "assets/Llama/High Contrast/llama_high_contrast.svg"
+   "from": "assets/Llama/High Contrast/llama_high_contrast.svg",
+   "flat_from": "assets/Llama/Flat/llama_flat.svg"
   },
   "frog": {
    "group": "animals",
    "folder": "Frog",
    "file": "frog.svg",
-   "from": "assets/Frog/High Contrast/frog_high_contrast.svg"
+   "from": "assets/Frog/High Contrast/frog_high_contrast.svg",
+   "flat_from": "assets/Frog/Flat/frog_flat.svg"
   },
   "turtle": {
    "group": "animals",
    "folder": "Turtle",
    "file": "turtle.svg",
-   "from": "assets/Turtle/High Contrast/turtle_high_contrast.svg"
+   "from": "assets/Turtle/High Contrast/turtle_high_contrast.svg",
+   "flat_from": "assets/Turtle/Flat/turtle_flat.svg"
   },
   "snake": {
    "group": "animals",
    "folder": "Snake",
    "file": "snake.svg",
-   "from": "assets/Snake/High Contrast/snake_high_contrast.svg"
+   "from": "assets/Snake/High Contrast/snake_high_contrast.svg",
+   "flat_from": "assets/Snake/Flat/snake_flat.svg"
   },
   "lizard": {
    "group": "animals",
    "folder": "Lizard",
    "file": "lizard.svg",
-   "from": "assets/Lizard/High Contrast/lizard_high_contrast.svg"
+   "from": "assets/Lizard/High Contrast/lizard_high_contrast.svg",
+   "flat_from": "assets/Lizard/Flat/lizard_flat.svg"
   },
   "crocodile": {
    "group": "animals",
@@ -331,103 +381,120 @@
     "alligator"
    ],
    "file": "crocodile.svg",
-   "from": "assets/Crocodile/High Contrast/crocodile_high_contrast.svg"
+   "from": "assets/Crocodile/High Contrast/crocodile_high_contrast.svg",
+   "flat_from": "assets/Crocodile/Flat/crocodile_flat.svg"
   },
   "dinosaur": {
    "group": "animals",
    "folder": "Sauropod",
    "file": "dinosaur.svg",
-   "from": "assets/Sauropod/High Contrast/sauropod_high_contrast.svg"
+   "from": "assets/Sauropod/High Contrast/sauropod_high_contrast.svg",
+   "flat_from": "assets/Sauropod/Flat/sauropod_flat.svg"
   },
   "t-rex": {
    "group": "animals",
    "folder": "T-rex",
    "file": "t_rex.svg",
-   "from": "assets/T-rex/High Contrast/t-rex_high_contrast.svg"
+   "from": "assets/T-rex/High Contrast/t-rex_high_contrast.svg",
+   "flat_from": "assets/T-rex/Flat/t-rex_flat.svg"
   },
   "dragon": {
    "group": "animals",
    "folder": "Dragon",
    "file": "dragon.svg",
-   "from": "assets/Dragon/High Contrast/dragon_high_contrast.svg"
+   "from": "assets/Dragon/High Contrast/dragon_high_contrast.svg",
+   "flat_from": "assets/Dragon/Flat/dragon_flat.svg"
   },
   "unicorn": {
    "group": "animals",
    "folder": "Unicorn",
    "file": "unicorn.svg",
-   "from": "assets/Unicorn/High Contrast/unicorn_high_contrast.svg"
+   "from": "assets/Unicorn/High Contrast/unicorn_high_contrast.svg",
+   "flat_from": "assets/Unicorn/Flat/unicorn_flat.svg"
   },
   "fish": {
    "group": "animals",
    "folder": "Fish",
    "file": "fish.svg",
-   "from": "assets/Fish/High Contrast/fish_high_contrast.svg"
+   "from": "assets/Fish/High Contrast/fish_high_contrast.svg",
+   "flat_from": "assets/Fish/Flat/fish_flat.svg"
   },
   "shark": {
    "group": "animals",
    "folder": "Shark",
    "file": "shark.svg",
-   "from": "assets/Shark/High Contrast/shark_high_contrast.svg"
+   "from": "assets/Shark/High Contrast/shark_high_contrast.svg",
+   "flat_from": "assets/Shark/Flat/shark_flat.svg"
   },
   "whale": {
    "group": "animals",
    "folder": "Whale",
    "file": "whale.svg",
-   "from": "assets/Whale/High Contrast/whale_high_contrast.svg"
+   "from": "assets/Whale/High Contrast/whale_high_contrast.svg",
+   "flat_from": "assets/Whale/Flat/whale_flat.svg"
   },
   "dolphin": {
    "group": "animals",
    "folder": "Dolphin",
    "file": "dolphin.svg",
-   "from": "assets/Dolphin/High Contrast/dolphin_high_contrast.svg"
+   "from": "assets/Dolphin/High Contrast/dolphin_high_contrast.svg",
+   "flat_from": "assets/Dolphin/Flat/dolphin_flat.svg"
   },
   "seal": {
    "group": "animals",
    "folder": "Seal",
    "file": "seal.svg",
-   "from": "assets/Seal/High Contrast/seal_high_contrast.svg"
+   "from": "assets/Seal/High Contrast/seal_high_contrast.svg",
+   "flat_from": "assets/Seal/Flat/seal_flat.svg"
   },
   "octopus": {
    "group": "animals",
    "folder": "Octopus",
    "file": "octopus.svg",
-   "from": "assets/Octopus/High Contrast/octopus_high_contrast.svg"
+   "from": "assets/Octopus/High Contrast/octopus_high_contrast.svg",
+   "flat_from": "assets/Octopus/Flat/octopus_flat.svg"
   },
   "crab": {
    "group": "animals",
    "folder": "Crab",
    "file": "crab.svg",
-   "from": "assets/Crab/High Contrast/crab_high_contrast.svg"
+   "from": "assets/Crab/High Contrast/crab_high_contrast.svg",
+   "flat_from": "assets/Crab/Flat/crab_flat.svg"
   },
   "lobster": {
    "group": "animals",
    "folder": "Lobster",
    "file": "lobster.svg",
-   "from": "assets/Lobster/High Contrast/lobster_high_contrast.svg"
+   "from": "assets/Lobster/High Contrast/lobster_high_contrast.svg",
+   "flat_from": "assets/Lobster/Flat/lobster_flat.svg"
   },
   "shrimp": {
    "group": "animals",
    "folder": "Shrimp",
    "file": "shrimp.svg",
-   "from": "assets/Shrimp/High Contrast/shrimp_high_contrast.svg"
+   "from": "assets/Shrimp/High Contrast/shrimp_high_contrast.svg",
+   "flat_from": "assets/Shrimp/Flat/shrimp_flat.svg"
   },
   "snail": {
    "group": "animals",
    "folder": "Snail",
    "file": "snail.svg",
-   "from": "assets/Snail/High Contrast/snail_high_contrast.svg"
+   "from": "assets/Snail/High Contrast/snail_high_contrast.svg",
+   "flat_from": "assets/Snail/Flat/snail_flat.svg"
   },
   "butterfly": {
    "group": "animals",
    "folder": "Butterfly",
    "file": "butterfly.svg",
-   "from": "assets/Butterfly/High Contrast/butterfly_high_contrast.svg"
+   "from": "assets/Butterfly/High Contrast/butterfly_high_contrast.svg",
+   "flat_from": "assets/Butterfly/Flat/butterfly_flat.svg"
   },
   "caterpillar": {
    "group": "animals",
    "folder": "Bug",
    "file": "caterpillar.svg",
-   "from": "assets/Bug/High Contrast/bug_high_contrast.svg"
+   "from": "assets/Bug/High Contrast/bug_high_contrast.svg",
+   "flat_from": "assets/Bug/Flat/bug_flat.svg"
   },
   "bee": {
    "group": "animals",
@@ -436,13 +503,15 @@
     "honeybee"
    ],
    "file": "bee.svg",
-   "from": "assets/Honeybee/High Contrast/honeybee_high_contrast.svg"
+   "from": "assets/Honeybee/High Contrast/honeybee_high_contrast.svg",
+   "flat_from": "assets/Honeybee/Flat/honeybee_flat.svg"
   },
   "ant": {
    "group": "animals",
    "folder": "Ant",
    "file": "ant.svg",
-   "from": "assets/Ant/High Contrast/ant_high_contrast.svg"
+   "from": "assets/Ant/High Contrast/ant_high_contrast.svg",
+   "flat_from": "assets/Ant/Flat/ant_flat.svg"
   },
   "ladybug": {
    "group": "animals",
@@ -451,25 +520,29 @@
     "lady beetle"
    ],
    "file": "ladybug.svg",
-   "from": "assets/Lady beetle/High Contrast/lady_beetle_high_contrast.svg"
+   "from": "assets/Lady beetle/High Contrast/lady_beetle_high_contrast.svg",
+   "flat_from": "assets/Lady beetle/Flat/lady_beetle_flat.svg"
   },
   "spider": {
    "group": "animals",
    "folder": "Spider",
    "file": "spider.svg",
-   "from": "assets/Spider/High Contrast/spider_high_contrast.svg"
+   "from": "assets/Spider/High Contrast/spider_high_contrast.svg",
+   "flat_from": "assets/Spider/Flat/spider_flat.svg"
   },
   "fly": {
    "group": "animals",
    "folder": "Fly",
    "file": "fly.svg",
-   "from": "assets/Fly/High Contrast/fly_high_contrast.svg"
+   "from": "assets/Fly/High Contrast/fly_high_contrast.svg",
+   "flat_from": "assets/Fly/Flat/fly_flat.svg"
   },
   "mosquito": {
    "group": "animals",
    "folder": "Mosquito",
    "file": "mosquito.svg",
-   "from": "assets/Mosquito/High Contrast/mosquito_high_contrast.svg"
+   "from": "assets/Mosquito/High Contrast/mosquito_high_contrast.svg",
+   "flat_from": "assets/Mosquito/Flat/mosquito_flat.svg"
   },
   "grasshopper": {
    "group": "animals",
@@ -478,37 +551,43 @@
     "cricket"
    ],
    "file": "grasshopper.svg",
-   "from": "assets/Cricket/High Contrast/cricket_high_contrast.svg"
+   "from": "assets/Cricket/High Contrast/cricket_high_contrast.svg",
+   "flat_from": "assets/Cricket/Flat/cricket_flat.svg"
   },
   "worm": {
    "group": "animals",
    "folder": "Worm",
    "file": "worm.svg",
-   "from": "assets/Worm/High Contrast/worm_high_contrast.svg"
+   "from": "assets/Worm/High Contrast/worm_high_contrast.svg",
+   "flat_from": "assets/Worm/Flat/worm_flat.svg"
   },
   "nest": {
    "group": "animals",
    "folder": "Nest with eggs",
    "file": "nest.svg",
-   "from": "assets/Nest with eggs/High Contrast/nest_with_eggs_high_contrast.svg"
+   "from": "assets/Nest with eggs/High Contrast/nest_with_eggs_high_contrast.svg",
+   "flat_from": "assets/Nest with eggs/Flat/nest_with_eggs_flat.svg"
   },
   "egg": {
    "group": "animals",
    "folder": "Egg",
    "file": "egg.svg",
-   "from": "assets/Egg/High Contrast/egg_high_contrast.svg"
+   "from": "assets/Egg/High Contrast/egg_high_contrast.svg",
+   "flat_from": "assets/Egg/Flat/egg_flat.svg"
   },
   "feather": {
    "group": "animals",
    "folder": "Feather",
    "file": "feather.svg",
-   "from": "assets/Feather/High Contrast/feather_high_contrast.svg"
+   "from": "assets/Feather/High Contrast/feather_high_contrast.svg",
+   "flat_from": "assets/Feather/Flat/feather_flat.svg"
   },
   "bone": {
    "group": "animals",
    "folder": "Bone",
    "file": "bone.svg",
-   "from": "assets/Bone/High Contrast/bone_high_contrast.svg"
+   "from": "assets/Bone/High Contrast/bone_high_contrast.svg",
+   "flat_from": "assets/Bone/Flat/bone_flat.svg"
   },
   "shell": {
    "group": "animals",
@@ -517,7 +596,8 @@
     "seashell"
    ],
    "file": "shell.svg",
-   "from": "assets/Spiral shell/High Contrast/spiral_shell_high_contrast.svg"
+   "from": "assets/Spiral shell/High Contrast/spiral_shell_high_contrast.svg",
+   "flat_from": "assets/Spiral shell/Flat/spiral_shell_flat.svg"
   },
   "web": {
    "group": "animals",
@@ -526,13 +606,15 @@
     "spider web"
    ],
    "file": "web.svg",
-   "from": "assets/Spider web/High Contrast/spider_web_high_contrast.svg"
+   "from": "assets/Spider web/High Contrast/spider_web_high_contrast.svg",
+   "flat_from": "assets/Spider web/Flat/spider_web_flat.svg"
   },
   "paw prints": {
    "group": "animals",
    "folder": "Paw prints",
    "file": "paw_prints.svg",
-   "from": "assets/Paw prints/High Contrast/paw_prints_high_contrast.svg"
+   "from": "assets/Paw prints/High Contrast/paw_prints_high_contrast.svg",
+   "flat_from": "assets/Paw prints/Flat/paw_prints_flat.svg"
   },
   "bug": {
    "group": "animals",
@@ -541,85 +623,99 @@
     "beetle"
    ],
    "file": "bug.svg",
-   "from": "assets/Beetle/High Contrast/beetle_high_contrast.svg"
+   "from": "assets/Beetle/High Contrast/beetle_high_contrast.svg",
+   "flat_from": "assets/Beetle/Flat/beetle_flat.svg"
   },
   "apple": {
    "group": "food",
    "folder": "Red apple",
    "file": "apple.svg",
-   "from": "assets/Red apple/High Contrast/red_apple_high_contrast.svg"
+   "from": "assets/Red apple/High Contrast/red_apple_high_contrast.svg",
+   "flat_from": "assets/Red apple/Flat/red_apple_flat.svg"
   },
   "banana": {
    "group": "food",
    "folder": "Banana",
    "file": "banana.svg",
-   "from": "assets/Banana/High Contrast/banana_high_contrast.svg"
+   "from": "assets/Banana/High Contrast/banana_high_contrast.svg",
+   "flat_from": "assets/Banana/Flat/banana_flat.svg"
   },
   "grapes": {
    "group": "food",
    "folder": "Grapes",
    "file": "grapes.svg",
-   "from": "assets/Grapes/High Contrast/grapes_high_contrast.svg"
+   "from": "assets/Grapes/High Contrast/grapes_high_contrast.svg",
+   "flat_from": "assets/Grapes/Flat/grapes_flat.svg"
   },
   "strawberry": {
    "group": "food",
    "folder": "Strawberry",
    "file": "strawberry.svg",
-   "from": "assets/Strawberry/High Contrast/strawberry_high_contrast.svg"
+   "from": "assets/Strawberry/High Contrast/strawberry_high_contrast.svg",
+   "flat_from": "assets/Strawberry/Flat/strawberry_flat.svg"
   },
   "watermelon": {
    "group": "food",
    "folder": "Watermelon",
    "file": "watermelon.svg",
-   "from": "assets/Watermelon/High Contrast/watermelon_high_contrast.svg"
+   "from": "assets/Watermelon/High Contrast/watermelon_high_contrast.svg",
+   "flat_from": "assets/Watermelon/Flat/watermelon_flat.svg"
   },
   "orange": {
    "group": "food",
    "folder": "Tangerine",
    "file": "orange.svg",
-   "from": "assets/Tangerine/High Contrast/tangerine_high_contrast.svg"
+   "from": "assets/Tangerine/High Contrast/tangerine_high_contrast.svg",
+   "flat_from": "assets/Tangerine/Flat/tangerine_flat.svg"
   },
   "lemon": {
    "group": "food",
    "folder": "Lemon",
    "file": "lemon.svg",
-   "from": "assets/Lemon/High Contrast/lemon_high_contrast.svg"
+   "from": "assets/Lemon/High Contrast/lemon_high_contrast.svg",
+   "flat_from": "assets/Lemon/Flat/lemon_flat.svg"
   },
   "pear": {
    "group": "food",
    "folder": "Pear",
    "file": "pear.svg",
-   "from": "assets/Pear/High Contrast/pear_high_contrast.svg"
+   "from": "assets/Pear/High Contrast/pear_high_contrast.svg",
+   "flat_from": "assets/Pear/Flat/pear_flat.svg"
   },
   "peach": {
    "group": "food",
    "folder": "Peach",
    "file": "peach.svg",
-   "from": "assets/Peach/High Contrast/peach_high_contrast.svg"
+   "from": "assets/Peach/High Contrast/peach_high_contrast.svg",
+   "flat_from": "assets/Peach/Flat/peach_flat.svg"
   },
   "cherries": {
    "group": "food",
    "folder": "Cherries",
    "file": "cherries.svg",
-   "from": "assets/Cherries/High Contrast/cherries_high_contrast.svg"
+   "from": "assets/Cherries/High Contrast/cherries_high_contrast.svg",
+   "flat_from": "assets/Cherries/Flat/cherries_flat.svg"
   },
   "pineapple": {
    "group": "food",
    "folder": "Pineapple",
    "file": "pineapple.svg",
-   "from": "assets/Pineapple/High Contrast/pineapple_high_contrast.svg"
+   "from": "assets/Pineapple/High Contrast/pineapple_high_contrast.svg",
+   "flat_from": "assets/Pineapple/Flat/pineapple_flat.svg"
   },
   "blueberries": {
    "group": "food",
    "folder": "Blueberries",
    "file": "blueberries.svg",
-   "from": "assets/Blueberries/High Contrast/blueberries_high_contrast.svg"
+   "from": "assets/Blueberries/High Contrast/blueberries_high_contrast.svg",
+   "flat_from": "assets/Blueberries/Flat/blueberries_flat.svg"
   },
   "carrot": {
    "group": "food",
    "folder": "Carrot",
    "file": "carrot.svg",
-   "from": "assets/Carrot/High Contrast/carrot_high_contrast.svg"
+   "from": "assets/Carrot/High Contrast/carrot_high_contrast.svg",
+   "flat_from": "assets/Carrot/Flat/carrot_flat.svg"
   },
   "corn": {
    "group": "food",
@@ -628,25 +724,29 @@
     "ear of corn"
    ],
    "file": "corn.svg",
-   "from": "assets/Ear of corn/High Contrast/ear_of_corn_high_contrast.svg"
+   "from": "assets/Ear of corn/High Contrast/ear_of_corn_high_contrast.svg",
+   "flat_from": "assets/Ear of corn/Flat/ear_of_corn_flat.svg"
   },
   "tomato": {
    "group": "food",
    "folder": "Tomato",
    "file": "tomato.svg",
-   "from": "assets/Tomato/High Contrast/tomato_high_contrast.svg"
+   "from": "assets/Tomato/High Contrast/tomato_high_contrast.svg",
+   "flat_from": "assets/Tomato/Flat/tomato_flat.svg"
   },
   "potato": {
    "group": "food",
    "folder": "Potato",
    "file": "potato.svg",
-   "from": "assets/Potato/High Contrast/potato_high_contrast.svg"
+   "from": "assets/Potato/High Contrast/potato_high_contrast.svg",
+   "flat_from": "assets/Potato/Flat/potato_flat.svg"
   },
   "broccoli": {
    "group": "food",
    "folder": "Broccoli",
    "file": "broccoli.svg",
-   "from": "assets/Broccoli/High Contrast/broccoli_high_contrast.svg"
+   "from": "assets/Broccoli/High Contrast/broccoli_high_contrast.svg",
+   "flat_from": "assets/Broccoli/Flat/broccoli_flat.svg"
   },
   "pepper": {
    "group": "food",
@@ -655,19 +755,22 @@
     "bell pepper"
    ],
    "file": "pepper.svg",
-   "from": "assets/Bell pepper/High Contrast/bell_pepper_high_contrast.svg"
+   "from": "assets/Bell pepper/High Contrast/bell_pepper_high_contrast.svg",
+   "flat_from": "assets/Bell pepper/Flat/bell_pepper_flat.svg"
   },
   "onion": {
    "group": "food",
    "folder": "Onion",
    "file": "onion.svg",
-   "from": "assets/Onion/High Contrast/onion_high_contrast.svg"
+   "from": "assets/Onion/High Contrast/onion_high_contrast.svg",
+   "flat_from": "assets/Onion/Flat/onion_flat.svg"
   },
   "mushroom": {
    "group": "food",
    "folder": "Mushroom",
    "file": "mushroom.svg",
-   "from": "assets/Mushroom/High Contrast/mushroom_high_contrast.svg"
+   "from": "assets/Mushroom/High Contrast/mushroom_high_contrast.svg",
+   "flat_from": "assets/Mushroom/Flat/mushroom_flat.svg"
   },
   "peas": {
    "group": "food",
@@ -676,43 +779,50 @@
     "pea pod"
    ],
    "file": "peas.svg",
-   "from": "assets/Pea pod/High Contrast/pea_pod_high_contrast.svg"
+   "from": "assets/Pea pod/High Contrast/pea_pod_high_contrast.svg",
+   "flat_from": "assets/Pea pod/Flat/pea_pod_flat.svg"
   },
   "beans": {
    "group": "food",
    "folder": "Beans",
    "file": "beans.svg",
-   "from": "assets/Beans/High Contrast/beans_high_contrast.svg"
+   "from": "assets/Beans/High Contrast/beans_high_contrast.svg",
+   "flat_from": "assets/Beans/Flat/beans_flat.svg"
   },
   "peanuts": {
    "group": "food",
    "folder": "Peanuts",
    "file": "peanuts.svg",
-   "from": "assets/Peanuts/High Contrast/peanuts_high_contrast.svg"
+   "from": "assets/Peanuts/High Contrast/peanuts_high_contrast.svg",
+   "flat_from": "assets/Peanuts/Flat/peanuts_flat.svg"
   },
   "bread": {
    "group": "food",
    "folder": "Bread",
    "file": "bread.svg",
-   "from": "assets/Bread/High Contrast/bread_high_contrast.svg"
+   "from": "assets/Bread/High Contrast/bread_high_contrast.svg",
+   "flat_from": "assets/Bread/Flat/bread_flat.svg"
   },
   "cheese": {
    "group": "food",
    "folder": "Cheese wedge",
    "file": "cheese.svg",
-   "from": "assets/Cheese wedge/High Contrast/cheese_wedge_high_contrast.svg"
+   "from": "assets/Cheese wedge/High Contrast/cheese_wedge_high_contrast.svg",
+   "flat_from": "assets/Cheese wedge/Flat/cheese_wedge_flat.svg"
   },
   "butter": {
    "group": "food",
    "folder": "Butter",
    "file": "butter.svg",
-   "from": "assets/Butter/High Contrast/butter_high_contrast.svg"
+   "from": "assets/Butter/High Contrast/butter_high_contrast.svg",
+   "flat_from": "assets/Butter/Flat/butter_flat.svg"
   },
   "pizza": {
    "group": "food",
    "folder": "Pizza",
    "file": "pizza.svg",
-   "from": "assets/Pizza/High Contrast/pizza_high_contrast.svg"
+   "from": "assets/Pizza/High Contrast/pizza_high_contrast.svg",
+   "flat_from": "assets/Pizza/Flat/pizza_flat.svg"
   },
   "hamburger": {
    "group": "food",
@@ -721,25 +831,29 @@
     "burger"
    ],
    "file": "hamburger.svg",
-   "from": "assets/Hamburger/High Contrast/hamburger_high_contrast.svg"
+   "from": "assets/Hamburger/High Contrast/hamburger_high_contrast.svg",
+   "flat_from": "assets/Hamburger/Flat/hamburger_flat.svg"
   },
   "hot dog": {
    "group": "food",
    "folder": "Hot dog",
    "file": "hot_dog.svg",
-   "from": "assets/Hot dog/High Contrast/hot_dog_high_contrast.svg"
+   "from": "assets/Hot dog/High Contrast/hot_dog_high_contrast.svg",
+   "flat_from": "assets/Hot dog/Flat/hot_dog_flat.svg"
   },
   "sandwich": {
    "group": "food",
    "folder": "Sandwich",
    "file": "sandwich.svg",
-   "from": "assets/Sandwich/High Contrast/sandwich_high_contrast.svg"
+   "from": "assets/Sandwich/High Contrast/sandwich_high_contrast.svg",
+   "flat_from": "assets/Sandwich/Flat/sandwich_flat.svg"
   },
   "taco": {
    "group": "food",
    "folder": "Taco",
    "file": "taco.svg",
-   "from": "assets/Taco/High Contrast/taco_high_contrast.svg"
+   "from": "assets/Taco/High Contrast/taco_high_contrast.svg",
+   "flat_from": "assets/Taco/Flat/taco_flat.svg"
   },
   "fries": {
    "group": "food",
@@ -748,25 +862,29 @@
     "french fries"
    ],
    "file": "fries.svg",
-   "from": "assets/French fries/High Contrast/french_fries_high_contrast.svg"
+   "from": "assets/French fries/High Contrast/french_fries_high_contrast.svg",
+   "flat_from": "assets/French fries/Flat/french_fries_flat.svg"
   },
   "pancakes": {
    "group": "food",
    "folder": "Pancakes",
    "file": "pancakes.svg",
-   "from": "assets/Pancakes/High Contrast/pancakes_high_contrast.svg"
+   "from": "assets/Pancakes/High Contrast/pancakes_high_contrast.svg",
+   "flat_from": "assets/Pancakes/Flat/pancakes_flat.svg"
   },
   "waffle": {
    "group": "food",
    "folder": "Waffle",
    "file": "waffle.svg",
-   "from": "assets/Waffle/High Contrast/waffle_high_contrast.svg"
+   "from": "assets/Waffle/High Contrast/waffle_high_contrast.svg",
+   "flat_from": "assets/Waffle/Flat/waffle_flat.svg"
   },
   "cookie": {
    "group": "food",
    "folder": "Cookie",
    "file": "cookie.svg",
-   "from": "assets/Cookie/High Contrast/cookie_high_contrast.svg"
+   "from": "assets/Cookie/High Contrast/cookie_high_contrast.svg",
+   "flat_from": "assets/Cookie/Flat/cookie_flat.svg"
   },
   "cake": {
    "group": "food",
@@ -775,13 +893,15 @@
     "birthday cake"
    ],
    "file": "cake.svg",
-   "from": "assets/Birthday cake/High Contrast/birthday_cake_high_contrast.svg"
+   "from": "assets/Birthday cake/High Contrast/birthday_cake_high_contrast.svg",
+   "flat_from": "assets/Birthday cake/Flat/birthday_cake_flat.svg"
   },
   "cupcake": {
    "group": "food",
    "folder": "Cupcake",
    "file": "cupcake.svg",
-   "from": "assets/Cupcake/High Contrast/cupcake_high_contrast.svg"
+   "from": "assets/Cupcake/High Contrast/cupcake_high_contrast.svg",
+   "flat_from": "assets/Cupcake/Flat/cupcake_flat.svg"
   },
   "donut": {
    "group": "food",
@@ -790,37 +910,43 @@
     "doughnut"
    ],
    "file": "donut.svg",
-   "from": "assets/Doughnut/High Contrast/doughnut_high_contrast.svg"
+   "from": "assets/Doughnut/High Contrast/doughnut_high_contrast.svg",
+   "flat_from": "assets/Doughnut/Flat/doughnut_flat.svg"
   },
   "candy": {
    "group": "food",
    "folder": "Candy",
    "file": "candy.svg",
-   "from": "assets/Candy/High Contrast/candy_high_contrast.svg"
+   "from": "assets/Candy/High Contrast/candy_high_contrast.svg",
+   "flat_from": "assets/Candy/Flat/candy_flat.svg"
   },
   "lollipop": {
    "group": "food",
    "folder": "Lollipop",
    "file": "lollipop.svg",
-   "from": "assets/Lollipop/High Contrast/lollipop_high_contrast.svg"
+   "from": "assets/Lollipop/High Contrast/lollipop_high_contrast.svg",
+   "flat_from": "assets/Lollipop/Flat/lollipop_flat.svg"
   },
   "ice cream": {
    "group": "food",
    "folder": "Soft ice cream",
    "file": "ice_cream.svg",
-   "from": "assets/Soft ice cream/High Contrast/soft_ice_cream_high_contrast.svg"
+   "from": "assets/Soft ice cream/High Contrast/soft_ice_cream_high_contrast.svg",
+   "flat_from": "assets/Soft ice cream/Flat/soft_ice_cream_flat.svg"
   },
   "popcorn": {
    "group": "food",
    "folder": "Popcorn",
    "file": "popcorn.svg",
-   "from": "assets/Popcorn/High Contrast/popcorn_high_contrast.svg"
+   "from": "assets/Popcorn/High Contrast/popcorn_high_contrast.svg",
+   "flat_from": "assets/Popcorn/Flat/popcorn_flat.svg"
   },
   "chocolate": {
    "group": "food",
    "folder": "Chocolate bar",
    "file": "chocolate.svg",
-   "from": "assets/Chocolate bar/High Contrast/chocolate_bar_high_contrast.svg"
+   "from": "assets/Chocolate bar/High Contrast/chocolate_bar_high_contrast.svg",
+   "flat_from": "assets/Chocolate bar/Flat/chocolate_bar_flat.svg"
   },
   "honey": {
    "group": "food",
@@ -829,7 +955,8 @@
     "honey pot"
    ],
    "file": "honey.svg",
-   "from": "assets/Honey pot/High Contrast/honey_pot_high_contrast.svg"
+   "from": "assets/Honey pot/High Contrast/honey_pot_high_contrast.svg",
+   "flat_from": "assets/Honey pot/Flat/honey_pot_flat.svg"
   },
   "milk": {
    "group": "food",
@@ -838,7 +965,8 @@
     "glass of milk"
    ],
    "file": "milk.svg",
-   "from": "assets/Glass of milk/High Contrast/glass_of_milk_high_contrast.svg"
+   "from": "assets/Glass of milk/High Contrast/glass_of_milk_high_contrast.svg",
+   "flat_from": "assets/Glass of milk/Flat/glass_of_milk_flat.svg"
   },
   "cup": {
    "group": "food",
@@ -847,7 +975,8 @@
     "mug"
    ],
    "file": "cup.svg",
-   "from": "assets/Hot beverage/High Contrast/hot_beverage_high_contrast.svg"
+   "from": "assets/Hot beverage/High Contrast/hot_beverage_high_contrast.svg",
+   "flat_from": "assets/Hot beverage/Flat/hot_beverage_flat.svg"
   },
   "drink": {
    "group": "food",
@@ -856,37 +985,43 @@
     "soda"
    ],
    "file": "drink.svg",
-   "from": "assets/Cup with straw/High Contrast/cup_with_straw_high_contrast.svg"
+   "from": "assets/Cup with straw/High Contrast/cup_with_straw_high_contrast.svg",
+   "flat_from": "assets/Cup with straw/Flat/cup_with_straw_flat.svg"
   },
   "juice box": {
    "group": "food",
    "folder": "Beverage box",
    "file": "juice_box.svg",
-   "from": "assets/Beverage box/High Contrast/beverage_box_high_contrast.svg"
+   "from": "assets/Beverage box/High Contrast/beverage_box_high_contrast.svg",
+   "flat_from": "assets/Beverage box/Flat/beverage_box_flat.svg"
   },
   "bowl": {
    "group": "food",
    "folder": "Bowl with spoon",
    "file": "bowl.svg",
-   "from": "assets/Bowl with spoon/High Contrast/bowl_with_spoon_high_contrast.svg"
+   "from": "assets/Bowl with spoon/High Contrast/bowl_with_spoon_high_contrast.svg",
+   "flat_from": "assets/Bowl with spoon/Flat/bowl_with_spoon_flat.svg"
   },
   "spoon": {
    "group": "food",
    "folder": "Spoon",
    "file": "spoon.svg",
-   "from": "assets/Spoon/High Contrast/spoon_high_contrast.svg"
+   "from": "assets/Spoon/High Contrast/spoon_high_contrast.svg",
+   "flat_from": "assets/Spoon/Flat/spoon_flat.svg"
   },
   "fork and knife": {
    "group": "food",
    "folder": "Fork and knife",
    "file": "fork_and_knife.svg",
-   "from": "assets/Fork and knife/High Contrast/fork_and_knife_high_contrast.svg"
+   "from": "assets/Fork and knife/High Contrast/fork_and_knife_high_contrast.svg",
+   "flat_from": "assets/Fork and knife/Flat/fork_and_knife_flat.svg"
   },
   "pot": {
    "group": "food",
    "folder": "Pot of food",
    "file": "pot.svg",
-   "from": "assets/Pot of food/High Contrast/pot_of_food_high_contrast.svg"
+   "from": "assets/Pot of food/High Contrast/pot_of_food_high_contrast.svg",
+   "flat_from": "assets/Pot of food/Flat/pot_of_food_flat.svg"
   },
   "pan": {
    "group": "food",
@@ -895,91 +1030,106 @@
     "frying pan"
    ],
    "file": "pan.svg",
-   "from": "assets/Cooking/High Contrast/cooking_high_contrast.svg"
+   "from": "assets/Cooking/High Contrast/cooking_high_contrast.svg",
+   "flat_from": "assets/Cooking/Flat/cooking_flat.svg"
   },
   "jar": {
    "group": "food",
    "folder": "Jar",
    "file": "jar.svg",
-   "from": "assets/Jar/High Contrast/jar_high_contrast.svg"
+   "from": "assets/Jar/High Contrast/jar_high_contrast.svg",
+   "flat_from": "assets/Jar/Flat/jar_flat.svg"
   },
   "salt": {
    "group": "food",
    "folder": "Salt",
    "file": "salt.svg",
-   "from": "assets/Salt/High Contrast/salt_high_contrast.svg"
+   "from": "assets/Salt/High Contrast/salt_high_contrast.svg",
+   "flat_from": "assets/Salt/Flat/salt_flat.svg"
   },
   "rice": {
    "group": "food",
    "folder": "Cooked rice",
    "file": "rice.svg",
-   "from": "assets/Cooked rice/High Contrast/cooked_rice_high_contrast.svg"
+   "from": "assets/Cooked rice/High Contrast/cooked_rice_high_contrast.svg",
+   "flat_from": "assets/Cooked rice/Flat/cooked_rice_flat.svg"
   },
   "spaghetti": {
    "group": "food",
    "folder": "Spaghetti",
    "file": "spaghetti.svg",
-   "from": "assets/Spaghetti/High Contrast/spaghetti_high_contrast.svg"
+   "from": "assets/Spaghetti/High Contrast/spaghetti_high_contrast.svg",
+   "flat_from": "assets/Spaghetti/Flat/spaghetti_flat.svg"
   },
   "salad": {
    "group": "food",
    "folder": "Green salad",
    "file": "salad.svg",
-   "from": "assets/Green salad/High Contrast/green_salad_high_contrast.svg"
+   "from": "assets/Green salad/High Contrast/green_salad_high_contrast.svg",
+   "flat_from": "assets/Green salad/Flat/green_salad_flat.svg"
   },
   "meat": {
    "group": "food",
    "folder": "Cut of meat",
    "file": "meat.svg",
-   "from": "assets/Cut of meat/High Contrast/cut_of_meat_high_contrast.svg"
+   "from": "assets/Cut of meat/High Contrast/cut_of_meat_high_contrast.svg",
+   "flat_from": "assets/Cut of meat/Flat/cut_of_meat_flat.svg"
   },
   "ice": {
    "group": "food",
    "folder": "Ice",
    "file": "ice.svg",
-   "from": "assets/Ice/High Contrast/ice_high_contrast.svg"
+   "from": "assets/Ice/High Contrast/ice_high_contrast.svg",
+   "flat_from": "assets/Ice/Flat/ice_flat.svg"
   },
   "can": {
    "group": "food",
    "folder": "Canned food",
    "file": "can.svg",
-   "from": "assets/Canned food/High Contrast/canned_food_high_contrast.svg"
+   "from": "assets/Canned food/High Contrast/canned_food_high_contrast.svg",
+   "flat_from": "assets/Canned food/Flat/canned_food_flat.svg"
   },
   "teapot": {
    "group": "food",
    "folder": "Teapot",
    "file": "teapot.svg",
-   "from": "assets/Teapot/High Contrast/teapot_high_contrast.svg"
+   "from": "assets/Teapot/High Contrast/teapot_high_contrast.svg",
+   "flat_from": "assets/Teapot/Flat/teapot_flat.svg"
   },
   "bed": {
    "group": "things",
    "folder": "Bed",
    "file": "bed.svg",
-   "from": "assets/Bed/High Contrast/bed_high_contrast.svg"
+   "from": "assets/Bed/High Contrast/bed_high_contrast.svg",
+   "flat_from": "assets/Bed/Flat/bed_flat.svg"
   },
   "chair": {
    "group": "things",
    "folder": "Chair",
    "file": "chair.svg",
-   "from": "assets/Chair/High Contrast/chair_high_contrast.svg"
+   "from": "assets/Chair/High Contrast/chair_high_contrast.svg",
+   "flat_from": "assets/Chair/Flat/chair_flat.svg"
   },
   "couch": {
    "group": "things",
    "folder": "Couch and lamp",
    "file": "couch.svg",
-   "from": "assets/Couch and lamp/High Contrast/couch_and_lamp_high_contrast.svg"
+   "from": "assets/Couch and lamp/High Contrast/couch_and_lamp_high_contrast.svg",
+   "flat_from": "assets/Couch and lamp/Flat/couch_and_lamp_flat.svg"
   },
   "door": {
    "group": "things",
    "folder": "Door",
    "file": "door.svg",
-   "from": "assets/Door/High Contrast/door_high_contrast.svg"
+   "from": "assets/Door/High Contrast/door_high_contrast.svg",
+   "flat_from": "assets/Door/Flat/door_flat.svg"
   },
   "window": {
    "group": "things",
    "folder": "Window",
    "file": "window.svg",
-   "from": "assets/Window/High Contrast/window_high_contrast.svg"
+   "from": "assets/Window/High Contrast/window_high_contrast.svg",
+   "flat_from": "assets/Window/Flat/window_flat.svg"
   },
   "light bulb": {
    "group": "things",
@@ -988,31 +1138,36 @@
     "bulb"
    ],
    "file": "light_bulb.svg",
-   "from": "assets/Light bulb/High Contrast/light_bulb_high_contrast.svg"
+   "from": "assets/Light bulb/High Contrast/light_bulb_high_contrast.svg",
+   "flat_from": "assets/Light bulb/Flat/light_bulb_flat.svg"
   },
   "candle": {
    "group": "things",
    "folder": "Candle",
    "file": "candle.svg",
-   "from": "assets/Candle/High Contrast/candle_high_contrast.svg"
+   "from": "assets/Candle/High Contrast/candle_high_contrast.svg",
+   "flat_from": "assets/Candle/Flat/candle_flat.svg"
   },
   "flashlight": {
    "group": "things",
    "folder": "Flashlight",
    "file": "flashlight.svg",
-   "from": "assets/Flashlight/High Contrast/flashlight_high_contrast.svg"
+   "from": "assets/Flashlight/High Contrast/flashlight_high_contrast.svg",
+   "flat_from": "assets/Flashlight/Flat/flashlight_flat.svg"
   },
   "key": {
    "group": "things",
    "folder": "Key",
    "file": "key.svg",
-   "from": "assets/Key/High Contrast/key_high_contrast.svg"
+   "from": "assets/Key/High Contrast/key_high_contrast.svg",
+   "flat_from": "assets/Key/Flat/key_flat.svg"
   },
   "lock": {
    "group": "things",
    "folder": "Locked",
    "file": "lock.svg",
-   "from": "assets/Locked/High Contrast/locked_high_contrast.svg"
+   "from": "assets/Locked/High Contrast/locked_high_contrast.svg",
+   "flat_from": "assets/Locked/Flat/locked_flat.svg"
   },
   "clock": {
    "group": "things",
@@ -1021,13 +1176,15 @@
     "alarm clock"
    ],
    "file": "clock.svg",
-   "from": "assets/Alarm clock/High Contrast/alarm_clock_high_contrast.svg"
+   "from": "assets/Alarm clock/High Contrast/alarm_clock_high_contrast.svg",
+   "flat_from": "assets/Alarm clock/Flat/alarm_clock_flat.svg"
   },
   "watch": {
    "group": "things",
    "folder": "Watch",
    "file": "watch.svg",
-   "from": "assets/Watch/High Contrast/watch_high_contrast.svg"
+   "from": "assets/Watch/High Contrast/watch_high_contrast.svg",
+   "flat_from": "assets/Watch/Flat/watch_flat.svg"
   },
   "phone": {
    "group": "things",
@@ -1036,13 +1193,15 @@
     "cell phone"
    ],
    "file": "phone.svg",
-   "from": "assets/Mobile phone/High Contrast/mobile_phone_high_contrast.svg"
+   "from": "assets/Mobile phone/High Contrast/mobile_phone_high_contrast.svg",
+   "flat_from": "assets/Mobile phone/Flat/mobile_phone_flat.svg"
   },
   "telephone": {
    "group": "things",
    "folder": "Telephone",
    "file": "telephone.svg",
-   "from": "assets/Telephone/High Contrast/telephone_high_contrast.svg"
+   "from": "assets/Telephone/High Contrast/telephone_high_contrast.svg",
+   "flat_from": "assets/Telephone/Flat/telephone_flat.svg"
   },
   "tv": {
    "group": "things",
@@ -1051,13 +1210,15 @@
     "television"
    ],
    "file": "tv.svg",
-   "from": "assets/Television/High Contrast/television_high_contrast.svg"
+   "from": "assets/Television/High Contrast/television_high_contrast.svg",
+   "flat_from": "assets/Television/Flat/television_flat.svg"
   },
   "radio": {
    "group": "things",
    "folder": "Radio",
    "file": "radio.svg",
-   "from": "assets/Radio/High Contrast/radio_high_contrast.svg"
+   "from": "assets/Radio/High Contrast/radio_high_contrast.svg",
+   "flat_from": "assets/Radio/Flat/radio_flat.svg"
   },
   "computer": {
    "group": "things",
@@ -1066,13 +1227,15 @@
     "laptop"
    ],
    "file": "computer.svg",
-   "from": "assets/Laptop/High Contrast/laptop_high_contrast.svg"
+   "from": "assets/Laptop/High Contrast/laptop_high_contrast.svg",
+   "flat_from": "assets/Laptop/Flat/laptop_flat.svg"
   },
   "camera": {
    "group": "things",
    "folder": "Camera",
    "file": "camera.svg",
-   "from": "assets/Camera/High Contrast/camera_high_contrast.svg"
+   "from": "assets/Camera/High Contrast/camera_high_contrast.svg",
+   "flat_from": "assets/Camera/Flat/camera_flat.svg"
   },
   "tub": {
    "group": "things",
@@ -1081,49 +1244,57 @@
     "bathtub"
    ],
    "file": "tub.svg",
-   "from": "assets/Bathtub/High Contrast/bathtub_high_contrast.svg"
+   "from": "assets/Bathtub/High Contrast/bathtub_high_contrast.svg",
+   "flat_from": "assets/Bathtub/Flat/bathtub_flat.svg"
   },
   "toilet": {
    "group": "things",
    "folder": "Toilet",
    "file": "toilet.svg",
-   "from": "assets/Toilet/High Contrast/toilet_high_contrast.svg"
+   "from": "assets/Toilet/High Contrast/toilet_high_contrast.svg",
+   "flat_from": "assets/Toilet/Flat/toilet_flat.svg"
   },
   "soap": {
    "group": "things",
    "folder": "Soap",
    "file": "soap.svg",
-   "from": "assets/Soap/High Contrast/soap_high_contrast.svg"
+   "from": "assets/Soap/High Contrast/soap_high_contrast.svg",
+   "flat_from": "assets/Soap/Flat/soap_flat.svg"
   },
   "toothbrush": {
    "group": "things",
    "folder": "Toothbrush",
    "file": "toothbrush.svg",
-   "from": "assets/Toothbrush/High Contrast/toothbrush_high_contrast.svg"
+   "from": "assets/Toothbrush/High Contrast/toothbrush_high_contrast.svg",
+   "flat_from": "assets/Toothbrush/Flat/toothbrush_flat.svg"
   },
   "sponge": {
    "group": "things",
    "folder": "Sponge",
    "file": "sponge.svg",
-   "from": "assets/Sponge/High Contrast/sponge_high_contrast.svg"
+   "from": "assets/Sponge/High Contrast/sponge_high_contrast.svg",
+   "flat_from": "assets/Sponge/Flat/sponge_flat.svg"
   },
   "broom": {
    "group": "things",
    "folder": "Broom",
    "file": "broom.svg",
-   "from": "assets/Broom/High Contrast/broom_high_contrast.svg"
+   "from": "assets/Broom/High Contrast/broom_high_contrast.svg",
+   "flat_from": "assets/Broom/Flat/broom_flat.svg"
   },
   "bucket": {
    "group": "things",
    "folder": "Bucket",
    "file": "bucket.svg",
-   "from": "assets/Bucket/High Contrast/bucket_high_contrast.svg"
+   "from": "assets/Bucket/High Contrast/bucket_high_contrast.svg",
+   "flat_from": "assets/Bucket/Flat/bucket_flat.svg"
   },
   "basket": {
    "group": "things",
    "folder": "Basket",
    "file": "basket.svg",
-   "from": "assets/Basket/High Contrast/basket_high_contrast.svg"
+   "from": "assets/Basket/High Contrast/basket_high_contrast.svg",
+   "flat_from": "assets/Basket/Flat/basket_flat.svg"
   },
   "box": {
    "group": "things",
@@ -1132,7 +1303,8 @@
     "package"
    ],
    "file": "box.svg",
-   "from": "assets/Package/High Contrast/package_high_contrast.svg"
+   "from": "assets/Package/High Contrast/package_high_contrast.svg",
+   "flat_from": "assets/Package/Flat/package_flat.svg"
   },
   "gift": {
    "group": "things",
@@ -1141,7 +1313,8 @@
     "present"
    ],
    "file": "gift.svg",
-   "from": "assets/Wrapped gift/High Contrast/wrapped_gift_high_contrast.svg"
+   "from": "assets/Wrapped gift/High Contrast/wrapped_gift_high_contrast.svg",
+   "flat_from": "assets/Wrapped gift/Flat/wrapped_gift_flat.svg"
   },
   "bag": {
    "group": "things",
@@ -1150,37 +1323,43 @@
     "shopping bag"
    ],
    "file": "bag.svg",
-   "from": "assets/Shopping bags/High Contrast/shopping_bags_high_contrast.svg"
+   "from": "assets/Shopping bags/High Contrast/shopping_bags_high_contrast.svg",
+   "flat_from": "assets/Shopping bags/Flat/shopping_bags_flat.svg"
   },
   "purse": {
    "group": "things",
    "folder": "Handbag",
    "file": "purse.svg",
-   "from": "assets/Handbag/High Contrast/handbag_high_contrast.svg"
+   "from": "assets/Handbag/High Contrast/handbag_high_contrast.svg",
+   "flat_from": "assets/Handbag/Flat/handbag_flat.svg"
   },
   "backpack": {
    "group": "things",
    "folder": "Backpack",
    "file": "backpack.svg",
-   "from": "assets/Backpack/High Contrast/backpack_high_contrast.svg"
+   "from": "assets/Backpack/High Contrast/backpack_high_contrast.svg",
+   "flat_from": "assets/Backpack/Flat/backpack_flat.svg"
   },
   "umbrella": {
    "group": "things",
    "folder": "Umbrella",
    "file": "umbrella.svg",
-   "from": "assets/Umbrella/High Contrast/umbrella_high_contrast.svg"
+   "from": "assets/Umbrella/High Contrast/umbrella_high_contrast.svg",
+   "flat_from": "assets/Umbrella/Flat/umbrella_flat.svg"
   },
   "balloon": {
    "group": "things",
    "folder": "Balloon",
    "file": "balloon.svg",
-   "from": "assets/Balloon/High Contrast/balloon_high_contrast.svg"
+   "from": "assets/Balloon/High Contrast/balloon_high_contrast.svg",
+   "flat_from": "assets/Balloon/Flat/balloon_flat.svg"
   },
   "kite": {
    "group": "things",
    "folder": "Kite",
    "file": "kite.svg",
-   "from": "assets/Kite/High Contrast/kite_high_contrast.svg"
+   "from": "assets/Kite/High Contrast/kite_high_contrast.svg",
+   "flat_from": "assets/Kite/Flat/kite_flat.svg"
   },
   "ball": {
    "group": "things",
@@ -1189,37 +1368,43 @@
     "soccer ball"
    ],
    "file": "ball.svg",
-   "from": "assets/Soccer ball/High Contrast/soccer_ball_high_contrast.svg"
+   "from": "assets/Soccer ball/High Contrast/soccer_ball_high_contrast.svg",
+   "flat_from": "assets/Soccer ball/Flat/soccer_ball_flat.svg"
   },
   "basketball": {
    "group": "things",
    "folder": "Basketball",
    "file": "basketball.svg",
-   "from": "assets/Basketball/High Contrast/basketball_high_contrast.svg"
+   "from": "assets/Basketball/High Contrast/basketball_high_contrast.svg",
+   "flat_from": "assets/Basketball/Flat/basketball_flat.svg"
   },
   "baseball": {
    "group": "things",
    "folder": "Baseball",
    "file": "baseball.svg",
-   "from": "assets/Baseball/High Contrast/baseball_high_contrast.svg"
+   "from": "assets/Baseball/High Contrast/baseball_high_contrast.svg",
+   "flat_from": "assets/Baseball/Flat/baseball_flat.svg"
   },
   "football": {
    "group": "things",
    "folder": "American football",
    "file": "football.svg",
-   "from": "assets/American football/High Contrast/american_football_high_contrast.svg"
+   "from": "assets/American football/High Contrast/american_football_high_contrast.svg",
+   "flat_from": "assets/American football/Flat/american_football_flat.svg"
   },
   "teddy bear": {
    "group": "things",
    "folder": "Teddy bear",
    "file": "teddy_bear.svg",
-   "from": "assets/Teddy bear/High Contrast/teddy_bear_high_contrast.svg"
+   "from": "assets/Teddy bear/High Contrast/teddy_bear_high_contrast.svg",
+   "flat_from": "assets/Teddy bear/Flat/teddy_bear_flat.svg"
   },
   "yo-yo": {
    "group": "things",
    "folder": "Yo-yo",
    "file": "yo_yo.svg",
-   "from": "assets/Yo-yo/High Contrast/yo-yo_high_contrast.svg"
+   "from": "assets/Yo-yo/High Contrast/yo-yo_high_contrast.svg",
+   "flat_from": "assets/Yo-yo/Flat/yo-yo_flat.svg"
   },
   "puzzle": {
    "group": "things",
@@ -1228,7 +1413,8 @@
     "puzzle piece"
    ],
    "file": "puzzle.svg",
-   "from": "assets/Puzzle piece/High Contrast/puzzle_piece_high_contrast.svg"
+   "from": "assets/Puzzle piece/High Contrast/puzzle_piece_high_contrast.svg",
+   "flat_from": "assets/Puzzle piece/Flat/puzzle_piece_flat.svg"
   },
   "dice": {
    "group": "things",
@@ -1237,7 +1423,8 @@
     "die"
    ],
    "file": "dice.svg",
-   "from": "assets/Game die/High Contrast/game_die_high_contrast.svg"
+   "from": "assets/Game die/High Contrast/game_die_high_contrast.svg",
+   "flat_from": "assets/Game die/Flat/game_die_flat.svg"
   },
   "brick": {
    "group": "things",
@@ -1246,31 +1433,36 @@
     "bricks"
    ],
    "file": "brick.svg",
-   "from": "assets/Brick/High Contrast/brick_high_contrast.svg"
+   "from": "assets/Brick/High Contrast/brick_high_contrast.svg",
+   "flat_from": "assets/Brick/Flat/brick_flat.svg"
   },
   "drum": {
    "group": "things",
    "folder": "Drum",
    "file": "drum.svg",
-   "from": "assets/Drum/High Contrast/drum_high_contrast.svg"
+   "from": "assets/Drum/High Contrast/drum_high_contrast.svg",
+   "flat_from": "assets/Drum/Flat/drum_flat.svg"
   },
   "guitar": {
    "group": "things",
    "folder": "Guitar",
    "file": "guitar.svg",
-   "from": "assets/Guitar/High Contrast/guitar_high_contrast.svg"
+   "from": "assets/Guitar/High Contrast/guitar_high_contrast.svg",
+   "flat_from": "assets/Guitar/Flat/guitar_flat.svg"
   },
   "trumpet": {
    "group": "things",
    "folder": "Trumpet",
    "file": "trumpet.svg",
-   "from": "assets/Trumpet/High Contrast/trumpet_high_contrast.svg"
+   "from": "assets/Trumpet/High Contrast/trumpet_high_contrast.svg",
+   "flat_from": "assets/Trumpet/Flat/trumpet_flat.svg"
   },
   "violin": {
    "group": "things",
    "folder": "Violin",
    "file": "violin.svg",
-   "from": "assets/Violin/High Contrast/violin_high_contrast.svg"
+   "from": "assets/Violin/High Contrast/violin_high_contrast.svg",
+   "flat_from": "assets/Violin/Flat/violin_flat.svg"
   },
   "piano": {
    "group": "things",
@@ -1279,79 +1471,92 @@
     "keyboard"
    ],
    "file": "piano.svg",
-   "from": "assets/Musical keyboard/High Contrast/musical_keyboard_high_contrast.svg"
+   "from": "assets/Musical keyboard/High Contrast/musical_keyboard_high_contrast.svg",
+   "flat_from": "assets/Musical keyboard/Flat/musical_keyboard_flat.svg"
   },
   "bell": {
    "group": "things",
    "folder": "Bell",
    "file": "bell.svg",
-   "from": "assets/Bell/High Contrast/bell_high_contrast.svg"
+   "from": "assets/Bell/High Contrast/bell_high_contrast.svg",
+   "flat_from": "assets/Bell/Flat/bell_flat.svg"
   },
   "book": {
    "group": "things",
    "folder": "Open book",
    "file": "book.svg",
-   "from": "assets/Open book/High Contrast/open_book_high_contrast.svg"
+   "from": "assets/Open book/High Contrast/open_book_high_contrast.svg",
+   "flat_from": "assets/Open book/Flat/open_book_flat.svg"
   },
   "books": {
    "group": "things",
    "folder": "Books",
    "file": "books.svg",
-   "from": "assets/Books/High Contrast/books_high_contrast.svg"
+   "from": "assets/Books/High Contrast/books_high_contrast.svg",
+   "flat_from": "assets/Books/Flat/books_flat.svg"
   },
   "notebook": {
    "group": "things",
    "folder": "Notebook",
    "file": "notebook.svg",
-   "from": "assets/Notebook/High Contrast/notebook_high_contrast.svg"
+   "from": "assets/Notebook/High Contrast/notebook_high_contrast.svg",
+   "flat_from": "assets/Notebook/Flat/notebook_flat.svg"
   },
   "pencil": {
    "group": "things",
    "folder": "Pencil",
    "file": "pencil.svg",
-   "from": "assets/Pencil/High Contrast/pencil_high_contrast.svg"
+   "from": "assets/Pencil/High Contrast/pencil_high_contrast.svg",
+   "flat_from": "assets/Pencil/Flat/pencil_flat.svg"
   },
   "pen": {
    "group": "things",
    "folder": "Pen",
    "file": "pen.svg",
-   "from": "assets/Pen/High Contrast/pen_high_contrast.svg"
+   "from": "assets/Pen/High Contrast/pen_high_contrast.svg",
+   "flat_from": "assets/Pen/Flat/pen_flat.svg"
   },
   "crayon": {
    "group": "things",
    "folder": "Crayon",
    "file": "crayon.svg",
-   "from": "assets/Crayon/High Contrast/crayon_high_contrast.svg"
+   "from": "assets/Crayon/High Contrast/crayon_high_contrast.svg",
+   "flat_from": "assets/Crayon/Flat/crayon_flat.svg"
   },
   "paintbrush": {
    "group": "things",
    "folder": "Paintbrush",
    "file": "paintbrush.svg",
-   "from": "assets/Paintbrush/High Contrast/paintbrush_high_contrast.svg"
+   "from": "assets/Paintbrush/High Contrast/paintbrush_high_contrast.svg",
+   "flat_from": "assets/Paintbrush/Flat/paintbrush_flat.svg"
   },
   "scissors": {
    "group": "things",
    "folder": "Scissors",
    "file": "scissors.svg",
-   "from": "assets/Scissors/High Contrast/scissors_high_contrast.svg"
+   "from": "assets/Scissors/High Contrast/scissors_high_contrast.svg",
+   "flat_from": "assets/Scissors/Flat/scissors_flat.svg"
   },
   "ruler": {
    "group": "things",
    "folder": "Straight ruler",
    "file": "ruler.svg",
-   "from": "assets/Straight ruler/High Contrast/straight_ruler_high_contrast.svg"
+   "from": "assets/Straight ruler/High Contrast/straight_ruler_high_contrast.svg",
+   "flat_from": "assets/Straight ruler/Flat/straight_ruler_flat.svg"
   },
   "paper": {
    "group": "things",
    "folder": "Page facing up",
    "file": "paper.svg",
-   "from": "assets/Page facing up/High Contrast/page_facing_up_high_contrast.svg"
+   "from": "assets/Page facing up/High Contrast/page_facing_up_high_contrast.svg",
+   "flat_from": "assets/Page facing up/Flat/page_facing_up_flat.svg"
   },
   "paperclip": {
    "group": "things",
    "folder": "Paperclip",
    "file": "paperclip.svg",
-   "from": "assets/Paperclip/High Contrast/paperclip_high_contrast.svg"
+   "from": "assets/Paperclip/High Contrast/paperclip_high_contrast.svg",
+   "flat_from": "assets/Paperclip/Flat/paperclip_flat.svg"
   },
   "pin": {
    "group": "things",
@@ -1360,13 +1565,15 @@
     "pushpin"
    ],
    "file": "pin.svg",
-   "from": "assets/Pushpin/High Contrast/pushpin_high_contrast.svg"
+   "from": "assets/Pushpin/High Contrast/pushpin_high_contrast.svg",
+   "flat_from": "assets/Pushpin/Flat/pushpin_flat.svg"
   },
   "map": {
    "group": "things",
    "folder": "World map",
    "file": "map.svg",
-   "from": "assets/World map/High Contrast/world_map_high_contrast.svg"
+   "from": "assets/World map/High Contrast/world_map_high_contrast.svg",
+   "flat_from": "assets/World map/Flat/world_map_flat.svg"
   },
   "globe": {
    "group": "things",
@@ -1375,61 +1582,71 @@
     "earth"
    ],
    "file": "globe.svg",
-   "from": "assets/Globe showing americas/High Contrast/globe_showing_americas_high_contrast.svg"
+   "from": "assets/Globe showing americas/High Contrast/globe_showing_americas_high_contrast.svg",
+   "flat_from": "assets/Globe showing americas/Flat/globe_showing_americas_flat.svg"
   },
   "magnifying glass": {
    "group": "things",
    "folder": "Magnifying glass tilted left",
    "file": "magnifying_glass.svg",
-   "from": "assets/Magnifying glass tilted left/High Contrast/magnifying_glass_tilted_left_high_contrast.svg"
+   "from": "assets/Magnifying glass tilted left/High Contrast/magnifying_glass_tilted_left_high_contrast.svg",
+   "flat_from": "assets/Magnifying glass tilted left/Flat/magnifying_glass_tilted_left_flat.svg"
   },
   "microscope": {
    "group": "things",
    "folder": "Microscope",
    "file": "microscope.svg",
-   "from": "assets/Microscope/High Contrast/microscope_high_contrast.svg"
+   "from": "assets/Microscope/High Contrast/microscope_high_contrast.svg",
+   "flat_from": "assets/Microscope/Flat/microscope_flat.svg"
   },
   "telescope": {
    "group": "things",
    "folder": "Telescope",
    "file": "telescope.svg",
-   "from": "assets/Telescope/High Contrast/telescope_high_contrast.svg"
+   "from": "assets/Telescope/High Contrast/telescope_high_contrast.svg",
+   "flat_from": "assets/Telescope/Flat/telescope_flat.svg"
   },
   "magnet": {
    "group": "things",
    "folder": "Magnet",
    "file": "magnet.svg",
-   "from": "assets/Magnet/High Contrast/magnet_high_contrast.svg"
+   "from": "assets/Magnet/High Contrast/magnet_high_contrast.svg",
+   "flat_from": "assets/Magnet/Flat/magnet_flat.svg"
   },
   "thermometer": {
    "group": "things",
    "folder": "Thermometer",
    "file": "thermometer.svg",
-   "from": "assets/Thermometer/High Contrast/thermometer_high_contrast.svg"
+   "from": "assets/Thermometer/High Contrast/thermometer_high_contrast.svg",
+   "flat_from": "assets/Thermometer/Flat/thermometer_flat.svg"
   },
   "calendar": {
    "group": "things",
    "folder": "Calendar",
    "file": "calendar.svg",
-   "from": "assets/Calendar/High Contrast/calendar_high_contrast.svg"
+   "from": "assets/Calendar/High Contrast/calendar_high_contrast.svg",
+   "flat_from": "assets/Calendar/Flat/calendar_flat.svg"
   },
   "envelope": {
    "group": "things",
    "folder": "Envelope",
    "file": "envelope.svg",
-   "from": "assets/Envelope/High Contrast/envelope_high_contrast.svg"
+   "from": "assets/Envelope/High Contrast/envelope_high_contrast.svg",
+   "flat_from": "assets/Envelope/Flat/envelope_flat.svg"
   },
   "mailbox": {
    "group": "things",
    "folder": "Closed mailbox with raised flag",
    "file": "mailbox.svg",
-   "from": "assets/Closed mailbox with raised flag/High Contrast/closed_mailbox_with_raised_flag_high_contrast.svg"
+   "from": "assets/Closed mailbox with raised flag/High Contrast/closed_mailbox_with_raised_flag_high_contrast.svg",
+   "flat_from": "assets/Closed mailbox with raised flag/Flat/closed_mailbox_with_raised_flag_flat.svg"
   },
   "newspaper": {
    "group": "things",
    "folder": "Newspaper",
    "file": "newspaper.svg",
-   "from": "assets/Newspaper/High Contrast/newspaper_high_contrast.svg"
+   "from": "assets/Newspaper/High Contrast/newspaper_high_contrast.svg",
+   "flat_from": "assets/Newspaper/Flat/newspaper_flat.svg"
   },
   "money": {
    "group": "things",
@@ -1438,49 +1655,57 @@
     "dollar"
    ],
    "file": "money.svg",
-   "from": "assets/Dollar banknote/High Contrast/dollar_banknote_high_contrast.svg"
+   "from": "assets/Dollar banknote/High Contrast/dollar_banknote_high_contrast.svg",
+   "flat_from": "assets/Dollar banknote/Flat/dollar_banknote_flat.svg"
   },
   "hammer": {
    "group": "things",
    "folder": "Hammer",
    "file": "hammer.svg",
-   "from": "assets/Hammer/High Contrast/hammer_high_contrast.svg"
+   "from": "assets/Hammer/High Contrast/hammer_high_contrast.svg",
+   "flat_from": "assets/Hammer/Flat/hammer_flat.svg"
   },
   "wrench": {
    "group": "things",
    "folder": "Wrench",
    "file": "wrench.svg",
-   "from": "assets/Wrench/High Contrast/wrench_high_contrast.svg"
+   "from": "assets/Wrench/High Contrast/wrench_high_contrast.svg",
+   "flat_from": "assets/Wrench/Flat/wrench_flat.svg"
   },
   "screwdriver": {
    "group": "things",
    "folder": "Screwdriver",
    "file": "screwdriver.svg",
-   "from": "assets/Screwdriver/High Contrast/screwdriver_high_contrast.svg"
+   "from": "assets/Screwdriver/High Contrast/screwdriver_high_contrast.svg",
+   "flat_from": "assets/Screwdriver/Flat/screwdriver_flat.svg"
   },
   "saw": {
    "group": "things",
    "folder": "Carpentry saw",
    "file": "saw.svg",
-   "from": "assets/Carpentry saw/High Contrast/carpentry_saw_high_contrast.svg"
+   "from": "assets/Carpentry saw/High Contrast/carpentry_saw_high_contrast.svg",
+   "flat_from": "assets/Carpentry saw/Flat/carpentry_saw_flat.svg"
   },
   "axe": {
    "group": "things",
    "folder": "Axe",
    "file": "axe.svg",
-   "from": "assets/Axe/High Contrast/axe_high_contrast.svg"
+   "from": "assets/Axe/High Contrast/axe_high_contrast.svg",
+   "flat_from": "assets/Axe/Flat/axe_flat.svg"
   },
   "ladder": {
    "group": "things",
    "folder": "Ladder",
    "file": "ladder.svg",
-   "from": "assets/Ladder/High Contrast/ladder_high_contrast.svg"
+   "from": "assets/Ladder/High Contrast/ladder_high_contrast.svg",
+   "flat_from": "assets/Ladder/Flat/ladder_flat.svg"
   },
   "net": {
    "group": "things",
    "folder": "Goal net",
    "file": "net.svg",
-   "from": "assets/Goal net/High Contrast/goal_net_high_contrast.svg"
+   "from": "assets/Goal net/High Contrast/goal_net_high_contrast.svg",
+   "flat_from": "assets/Goal net/Flat/goal_net_flat.svg"
   },
   "fishing rod": {
    "group": "things",
@@ -1489,13 +1714,15 @@
     "fishing pole"
    ],
    "file": "fishing_rod.svg",
-   "from": "assets/Fishing pole/High Contrast/fishing_pole_high_contrast.svg"
+   "from": "assets/Fishing pole/High Contrast/fishing_pole_high_contrast.svg",
+   "flat_from": "assets/Fishing pole/Flat/fishing_pole_flat.svg"
   },
   "tent": {
    "group": "things",
    "folder": "Tent",
    "file": "tent.svg",
-   "from": "assets/Tent/High Contrast/tent_high_contrast.svg"
+   "from": "assets/Tent/High Contrast/tent_high_contrast.svg",
+   "flat_from": "assets/Tent/Flat/tent_flat.svg"
   },
   "fire": {
    "group": "things",
@@ -1504,7 +1731,8 @@
     "flame"
    ],
    "file": "fire.svg",
-   "from": "assets/Fire/High Contrast/fire_high_contrast.svg"
+   "from": "assets/Fire/High Contrast/fire_high_contrast.svg",
+   "flat_from": "assets/Fire/Flat/fire_flat.svg"
   },
   "trash can": {
    "group": "things",
@@ -1514,103 +1742,120 @@
     "garbage can"
    ],
    "file": "trash_can.svg",
-   "from": "assets/Wastebasket/High Contrast/wastebasket_high_contrast.svg"
+   "from": "assets/Wastebasket/High Contrast/wastebasket_high_contrast.svg",
+   "flat_from": "assets/Wastebasket/Flat/wastebasket_flat.svg"
   },
   "shopping cart": {
    "group": "things",
    "folder": "Shopping cart",
    "file": "shopping_cart.svg",
-   "from": "assets/Shopping cart/High Contrast/shopping_cart_high_contrast.svg"
+   "from": "assets/Shopping cart/High Contrast/shopping_cart_high_contrast.svg",
+   "flat_from": "assets/Shopping cart/Flat/shopping_cart_flat.svg"
   },
   "trophy": {
    "group": "things",
    "folder": "Trophy",
    "file": "trophy.svg",
-   "from": "assets/Trophy/High Contrast/trophy_high_contrast.svg"
+   "from": "assets/Trophy/High Contrast/trophy_high_contrast.svg",
+   "flat_from": "assets/Trophy/Flat/trophy_flat.svg"
   },
   "medal": {
    "group": "things",
    "folder": "Sports medal",
    "file": "medal.svg",
-   "from": "assets/Sports medal/High Contrast/sports_medal_high_contrast.svg"
+   "from": "assets/Sports medal/High Contrast/sports_medal_high_contrast.svg",
+   "flat_from": "assets/Sports medal/Flat/sports_medal_flat.svg"
   },
   "crown": {
    "group": "things",
    "folder": "Crown",
    "file": "crown.svg",
-   "from": "assets/Crown/High Contrast/crown_high_contrast.svg"
+   "from": "assets/Crown/High Contrast/crown_high_contrast.svg",
+   "flat_from": "assets/Crown/Flat/crown_flat.svg"
   },
   "ring": {
    "group": "things",
    "folder": "Ring",
    "file": "ring.svg",
-   "from": "assets/Ring/High Contrast/ring_high_contrast.svg"
+   "from": "assets/Ring/High Contrast/ring_high_contrast.svg",
+   "flat_from": "assets/Ring/Flat/ring_flat.svg"
   },
   "gem": {
    "group": "things",
    "folder": "Gem stone",
    "file": "gem.svg",
-   "from": "assets/Gem stone/High Contrast/gem_stone_high_contrast.svg"
+   "from": "assets/Gem stone/High Contrast/gem_stone_high_contrast.svg",
+   "flat_from": "assets/Gem stone/Flat/gem_stone_flat.svg"
   },
   "flag": {
    "group": "things",
    "folder": "Triangular flag",
    "file": "flag.svg",
-   "from": "assets/Triangular flag/High Contrast/triangular_flag_high_contrast.svg"
+   "from": "assets/Triangular flag/High Contrast/triangular_flag_high_contrast.svg",
+   "flat_from": "assets/Triangular flag/Flat/triangular_flag_flat.svg"
   },
   "traffic light": {
    "group": "things",
    "folder": "Vertical traffic light",
    "file": "traffic_light.svg",
-   "from": "assets/Vertical traffic light/High Contrast/vertical_traffic_light_high_contrast.svg"
+   "from": "assets/Vertical traffic light/High Contrast/vertical_traffic_light_high_contrast.svg",
+   "flat_from": "assets/Vertical traffic light/Flat/vertical_traffic_light_flat.svg"
   },
   "wheel": {
    "group": "things",
    "folder": "Wheel",
    "file": "wheel.svg",
-   "from": "assets/Wheel/High Contrast/wheel_high_contrast.svg"
+   "from": "assets/Wheel/High Contrast/wheel_high_contrast.svg",
+   "flat_from": "assets/Wheel/Flat/wheel_flat.svg"
   },
   "battery": {
    "group": "things",
    "folder": "Battery",
    "file": "battery.svg",
-   "from": "assets/Battery/High Contrast/battery_high_contrast.svg"
+   "from": "assets/Battery/High Contrast/battery_high_contrast.svg",
+   "flat_from": "assets/Battery/Flat/battery_flat.svg"
   },
   "plug": {
    "group": "things",
    "folder": "Electric plug",
    "file": "plug.svg",
-   "from": "assets/Electric plug/High Contrast/electric_plug_high_contrast.svg"
+   "from": "assets/Electric plug/High Contrast/electric_plug_high_contrast.svg",
+   "flat_from": "assets/Electric plug/Flat/electric_plug_flat.svg"
   },
   "robot": {
    "group": "things",
    "folder": "Robot",
    "file": "robot.svg",
-   "from": "assets/Robot/High Contrast/robot_high_contrast.svg"
+   "from": "assets/Robot/High Contrast/robot_high_contrast.svg",
+   "flat_from": "assets/Robot/Flat/robot_flat.svg"
   },
   "bandage": {
    "group": "things",
    "folder": "Adhesive bandage",
    "file": "bandage.svg",
-   "from": "assets/Adhesive bandage/High Contrast/adhesive_bandage_high_contrast.svg"
+   "from": "assets/Adhesive bandage/High Contrast/adhesive_bandage_high_contrast.svg",
+   "flat_from": "assets/Adhesive bandage/Flat/adhesive_bandage_flat.svg"
   },
   "stethoscope": {
    "group": "things",
    "folder": "Stethoscope",
    "file": "stethoscope.svg",
-   "from": "assets/Stethoscope/High Contrast/stethoscope_high_contrast.svg"
+   "from": "assets/Stethoscope/High Contrast/stethoscope_high_contrast.svg",
+   "flat_from": "assets/Stethoscope/Flat/stethoscope_flat.svg"
   },
   "tooth": {
    "group": "things",
    "folder": "Tooth",
    "file": "tooth.svg",
-   "from": "assets/Tooth/High Contrast/tooth_high_contrast.svg"
+   "from": "assets/Tooth/High Contrast/tooth_high_contrast.svg",
+   "flat_from": "assets/Tooth/Flat/tooth_flat.svg"
   },
   "music note": {
    "group": "things",
    "folder": "Musical note",
    "file": "music_note.svg",
-   "from": "assets/Musical note/High Contrast/musical_note_high_contrast.svg"
+   "from": "assets/Musical note/High Contrast/musical_note_high_contrast.svg",
+   "flat_from": "assets/Musical note/Flat/musical_note_flat.svg"
   },
   "recycle": {
    "group": "things",
@@ -1619,7 +1864,8 @@
     "recycling"
    ],
    "file": "recycle.svg",
-   "from": "assets/Recycling symbol/High Contrast/recycling_symbol_high_contrast.svg"
+   "from": "assets/Recycling symbol/High Contrast/recycling_symbol_high_contrast.svg",
+   "flat_from": "assets/Recycling symbol/Flat/recycling_symbol_flat.svg"
   },
   "shirt": {
    "group": "clothes",
@@ -1628,7 +1874,8 @@
     "t-shirt"
    ],
    "file": "shirt.svg",
-   "from": "assets/T-shirt/High Contrast/t-shirt_high_contrast.svg"
+   "from": "assets/T-shirt/High Contrast/t-shirt_high_contrast.svg",
+   "flat_from": "assets/T-shirt/Flat/t-shirt_flat.svg"
   },
   "pants": {
    "group": "clothes",
@@ -1637,19 +1884,22 @@
     "jeans"
    ],
    "file": "pants.svg",
-   "from": "assets/Jeans/High Contrast/jeans_high_contrast.svg"
+   "from": "assets/Jeans/High Contrast/jeans_high_contrast.svg",
+   "flat_from": "assets/Jeans/Flat/jeans_flat.svg"
   },
   "shorts": {
    "group": "clothes",
    "folder": "Shorts",
    "file": "shorts.svg",
-   "from": "assets/Shorts/High Contrast/shorts_high_contrast.svg"
+   "from": "assets/Shorts/High Contrast/shorts_high_contrast.svg",
+   "flat_from": "assets/Shorts/Flat/shorts_flat.svg"
   },
   "dress": {
    "group": "clothes",
    "folder": "Dress",
    "file": "dress.svg",
-   "from": "assets/Dress/High Contrast/dress_high_contrast.svg"
+   "from": "assets/Dress/High Contrast/dress_high_contrast.svg",
+   "flat_from": "assets/Dress/Flat/dress_flat.svg"
   },
   "coat": {
    "group": "clothes",
@@ -1658,13 +1908,15 @@
     "jacket"
    ],
    "file": "coat.svg",
-   "from": "assets/Coat/High Contrast/coat_high_contrast.svg"
+   "from": "assets/Coat/High Contrast/coat_high_contrast.svg",
+   "flat_from": "assets/Coat/Flat/coat_flat.svg"
   },
   "socks": {
    "group": "clothes",
    "folder": "Socks",
    "file": "socks.svg",
-   "from": "assets/Socks/High Contrast/socks_high_contrast.svg"
+   "from": "assets/Socks/High Contrast/socks_high_contrast.svg",
+   "flat_from": "assets/Socks/Flat/socks_flat.svg"
   },
   "shoe": {
    "group": "clothes",
@@ -1673,67 +1925,78 @@
     "sneaker"
    ],
    "file": "shoe.svg",
-   "from": "assets/Running shoe/High Contrast/running_shoe_high_contrast.svg"
+   "from": "assets/Running shoe/High Contrast/running_shoe_high_contrast.svg",
+   "flat_from": "assets/Running shoe/Flat/running_shoe_flat.svg"
   },
   "boot": {
    "group": "clothes",
    "folder": "Hiking boot",
    "file": "boot.svg",
-   "from": "assets/Hiking boot/High Contrast/hiking_boot_high_contrast.svg"
+   "from": "assets/Hiking boot/High Contrast/hiking_boot_high_contrast.svg",
+   "flat_from": "assets/Hiking boot/Flat/hiking_boot_flat.svg"
   },
   "hat": {
    "group": "clothes",
    "folder": "Top hat",
    "file": "hat.svg",
-   "from": "assets/Top hat/High Contrast/top_hat_high_contrast.svg"
+   "from": "assets/Top hat/High Contrast/top_hat_high_contrast.svg",
+   "flat_from": "assets/Top hat/Flat/top_hat_flat.svg"
   },
   "cap": {
    "group": "clothes",
    "folder": "Billed cap",
    "file": "cap.svg",
-   "from": "assets/Billed cap/High Contrast/billed_cap_high_contrast.svg"
+   "from": "assets/Billed cap/High Contrast/billed_cap_high_contrast.svg",
+   "flat_from": "assets/Billed cap/Flat/billed_cap_flat.svg"
   },
   "gloves": {
    "group": "clothes",
    "folder": "Gloves",
    "file": "gloves.svg",
-   "from": "assets/Gloves/High Contrast/gloves_high_contrast.svg"
+   "from": "assets/Gloves/High Contrast/gloves_high_contrast.svg",
+   "flat_from": "assets/Gloves/Flat/gloves_flat.svg"
   },
   "scarf": {
    "group": "clothes",
    "folder": "Scarf",
    "file": "scarf.svg",
-   "from": "assets/Scarf/High Contrast/scarf_high_contrast.svg"
+   "from": "assets/Scarf/High Contrast/scarf_high_contrast.svg",
+   "flat_from": "assets/Scarf/Flat/scarf_flat.svg"
   },
   "glasses": {
    "group": "clothes",
    "folder": "Glasses",
    "file": "glasses.svg",
-   "from": "assets/Glasses/High Contrast/glasses_high_contrast.svg"
+   "from": "assets/Glasses/High Contrast/glasses_high_contrast.svg",
+   "flat_from": "assets/Glasses/Flat/glasses_flat.svg"
   },
   "helmet": {
    "group": "clothes",
    "folder": "Rescue workers helmet",
    "file": "helmet.svg",
-   "from": "assets/Rescue workers helmet/High Contrast/rescue_workers_helmet_high_contrast.svg"
+   "from": "assets/Rescue workers helmet/High Contrast/rescue_workers_helmet_high_contrast.svg",
+   "flat_from": "assets/Rescue workers helmet/Flat/rescue_workers_helmet_flat.svg"
   },
   "car": {
    "group": "vehicles",
    "folder": "Automobile",
    "file": "car.svg",
-   "from": "assets/Automobile/High Contrast/automobile_high_contrast.svg"
+   "from": "assets/Automobile/High Contrast/automobile_high_contrast.svg",
+   "flat_from": "assets/Automobile/Flat/automobile_flat.svg"
   },
   "bus": {
    "group": "vehicles",
    "folder": "Bus",
    "file": "bus.svg",
-   "from": "assets/Bus/High Contrast/bus_high_contrast.svg"
+   "from": "assets/Bus/High Contrast/bus_high_contrast.svg",
+   "flat_from": "assets/Bus/Flat/bus_flat.svg"
   },
   "truck": {
    "group": "vehicles",
    "folder": "Delivery truck",
    "file": "truck.svg",
-   "from": "assets/Delivery truck/High Contrast/delivery_truck_high_contrast.svg"
+   "from": "assets/Delivery truck/High Contrast/delivery_truck_high_contrast.svg",
+   "flat_from": "assets/Delivery truck/Flat/delivery_truck_flat.svg"
   },
   "fire truck": {
    "group": "vehicles",
@@ -1742,31 +2005,36 @@
     "fire engine"
    ],
    "file": "fire_truck.svg",
-   "from": "assets/Fire engine/High Contrast/fire_engine_high_contrast.svg"
+   "from": "assets/Fire engine/High Contrast/fire_engine_high_contrast.svg",
+   "flat_from": "assets/Fire engine/Flat/fire_engine_flat.svg"
   },
   "ambulance": {
    "group": "vehicles",
    "folder": "Ambulance",
    "file": "ambulance.svg",
-   "from": "assets/Ambulance/High Contrast/ambulance_high_contrast.svg"
+   "from": "assets/Ambulance/High Contrast/ambulance_high_contrast.svg",
+   "flat_from": "assets/Ambulance/Flat/ambulance_flat.svg"
   },
   "police car": {
    "group": "vehicles",
    "folder": "Police car",
    "file": "police_car.svg",
-   "from": "assets/Police car/High Contrast/police_car_high_contrast.svg"
+   "from": "assets/Police car/High Contrast/police_car_high_contrast.svg",
+   "flat_from": "assets/Police car/Flat/police_car_flat.svg"
   },
   "taxi": {
    "group": "vehicles",
    "folder": "Taxi",
    "file": "taxi.svg",
-   "from": "assets/Taxi/High Contrast/taxi_high_contrast.svg"
+   "from": "assets/Taxi/High Contrast/taxi_high_contrast.svg",
+   "flat_from": "assets/Taxi/Flat/taxi_flat.svg"
   },
   "tractor": {
    "group": "vehicles",
    "folder": "Tractor",
    "file": "tractor.svg",
-   "from": "assets/Tractor/High Contrast/tractor_high_contrast.svg"
+   "from": "assets/Tractor/High Contrast/tractor_high_contrast.svg",
+   "flat_from": "assets/Tractor/Flat/tractor_flat.svg"
   },
   "bike": {
    "group": "vehicles",
@@ -1775,31 +2043,36 @@
     "bicycle"
    ],
    "file": "bike.svg",
-   "from": "assets/Bicycle/High Contrast/bicycle_high_contrast.svg"
+   "from": "assets/Bicycle/High Contrast/bicycle_high_contrast.svg",
+   "flat_from": "assets/Bicycle/Flat/bicycle_flat.svg"
   },
   "motorcycle": {
    "group": "vehicles",
    "folder": "Motorcycle",
    "file": "motorcycle.svg",
-   "from": "assets/Motorcycle/High Contrast/motorcycle_high_contrast.svg"
+   "from": "assets/Motorcycle/High Contrast/motorcycle_high_contrast.svg",
+   "flat_from": "assets/Motorcycle/Flat/motorcycle_flat.svg"
   },
   "scooter": {
    "group": "vehicles",
    "folder": "Kick scooter",
    "file": "scooter.svg",
-   "from": "assets/Kick scooter/High Contrast/kick_scooter_high_contrast.svg"
+   "from": "assets/Kick scooter/High Contrast/kick_scooter_high_contrast.svg",
+   "flat_from": "assets/Kick scooter/Flat/kick_scooter_flat.svg"
   },
   "skateboard": {
    "group": "vehicles",
    "folder": "Skateboard",
    "file": "skateboard.svg",
-   "from": "assets/Skateboard/High Contrast/skateboard_high_contrast.svg"
+   "from": "assets/Skateboard/High Contrast/skateboard_high_contrast.svg",
+   "flat_from": "assets/Skateboard/Flat/skateboard_flat.svg"
   },
   "train": {
    "group": "vehicles",
    "folder": "Locomotive",
    "file": "train.svg",
-   "from": "assets/Locomotive/High Contrast/locomotive_high_contrast.svg"
+   "from": "assets/Locomotive/High Contrast/locomotive_high_contrast.svg",
+   "flat_from": "assets/Locomotive/Flat/locomotive_flat.svg"
   },
   "airplane": {
    "group": "vehicles",
@@ -1809,19 +2082,22 @@
     "jet"
    ],
    "file": "airplane.svg",
-   "from": "assets/Airplane/High Contrast/airplane_high_contrast.svg"
+   "from": "assets/Airplane/High Contrast/airplane_high_contrast.svg",
+   "flat_from": "assets/Airplane/Flat/airplane_flat.svg"
   },
   "helicopter": {
    "group": "vehicles",
    "folder": "Helicopter",
    "file": "helicopter.svg",
-   "from": "assets/Helicopter/High Contrast/helicopter_high_contrast.svg"
+   "from": "assets/Helicopter/High Contrast/helicopter_high_contrast.svg",
+   "flat_from": "assets/Helicopter/Flat/helicopter_flat.svg"
   },
   "rocket": {
    "group": "vehicles",
    "folder": "Rocket",
    "file": "rocket.svg",
-   "from": "assets/Rocket/High Contrast/rocket_high_contrast.svg"
+   "from": "assets/Rocket/High Contrast/rocket_high_contrast.svg",
+   "flat_from": "assets/Rocket/Flat/rocket_flat.svg"
   },
   "boat": {
    "group": "vehicles",
@@ -1830,55 +2106,64 @@
     "sailboat"
    ],
    "file": "boat.svg",
-   "from": "assets/Sailboat/High Contrast/sailboat_high_contrast.svg"
+   "from": "assets/Sailboat/High Contrast/sailboat_high_contrast.svg",
+   "flat_from": "assets/Sailboat/Flat/sailboat_flat.svg"
   },
   "ship": {
    "group": "vehicles",
    "folder": "Ship",
    "file": "ship.svg",
-   "from": "assets/Ship/High Contrast/ship_high_contrast.svg"
+   "from": "assets/Ship/High Contrast/ship_high_contrast.svg",
+   "flat_from": "assets/Ship/Flat/ship_flat.svg"
   },
   "canoe": {
    "group": "vehicles",
    "folder": "Canoe",
    "file": "canoe.svg",
-   "from": "assets/Canoe/High Contrast/canoe_high_contrast.svg"
+   "from": "assets/Canoe/High Contrast/canoe_high_contrast.svg",
+   "flat_from": "assets/Canoe/Flat/canoe_flat.svg"
   },
   "van": {
    "group": "vehicles",
    "folder": "Minibus",
    "file": "van.svg",
-   "from": "assets/Minibus/High Contrast/minibus_high_contrast.svg"
+   "from": "assets/Minibus/High Contrast/minibus_high_contrast.svg",
+   "flat_from": "assets/Minibus/Flat/minibus_flat.svg"
   },
   "sled": {
    "group": "vehicles",
    "folder": "Sled",
    "file": "sled.svg",
-   "from": "assets/Sled/High Contrast/sled_high_contrast.svg"
+   "from": "assets/Sled/High Contrast/sled_high_contrast.svg",
+   "flat_from": "assets/Sled/Flat/sled_flat.svg"
   },
   "wheelchair": {
    "group": "vehicles",
    "folder": "Manual wheelchair",
    "file": "wheelchair.svg",
-   "from": "assets/Manual wheelchair/High Contrast/manual_wheelchair_high_contrast.svg"
+   "from": "assets/Manual wheelchair/High Contrast/manual_wheelchair_high_contrast.svg",
+   "flat_from": "assets/Manual wheelchair/Flat/manual_wheelchair_flat.svg"
   },
   "sun": {
    "group": "nature and places",
    "folder": "Sun with face",
    "file": "sun.svg",
-   "from": "assets/Sun with face/High Contrast/sun_with_face_high_contrast.svg"
+   "from": "assets/Sun with face/High Contrast/sun_with_face_high_contrast.svg",
+   "flat_from": "assets/Sun with face/Flat/sun_with_face_flat.svg"
   },
   "moon": {
    "group": "nature and places",
    "folder": "Crescent moon",
    "file": "moon.svg",
-   "from": "assets/Crescent moon/High Contrast/crescent_moon_high_contrast.svg"
+   "from": "assets/Crescent moon/High Contrast/crescent_moon_high_contrast.svg",
+   "flat_from": "assets/Crescent moon/Flat/crescent_moon_flat.svg"
   },
   "cloud": {
    "group": "nature and places",
    "folder": "Cloud",
    "file": "cloud.svg",
-   "from": "assets/Cloud/High Contrast/cloud_high_contrast.svg"
+   "from": "assets/Cloud/High Contrast/cloud_high_contrast.svg",
+   "flat_from": "assets/Cloud/Flat/cloud_flat.svg"
   },
   "rain": {
    "group": "nature and places",
@@ -1887,7 +2172,8 @@
     "rain cloud"
    ],
    "file": "rain.svg",
-   "from": "assets/Cloud with rain/High Contrast/cloud_with_rain_high_contrast.svg"
+   "from": "assets/Cloud with rain/High Contrast/cloud_with_rain_high_contrast.svg",
+   "flat_from": "assets/Cloud with rain/Flat/cloud_with_rain_flat.svg"
   },
   "snowflake": {
    "group": "nature and places",
@@ -1896,31 +2182,36 @@
     "snow"
    ],
    "file": "snowflake.svg",
-   "from": "assets/Snowflake/High Contrast/snowflake_high_contrast.svg"
+   "from": "assets/Snowflake/High Contrast/snowflake_high_contrast.svg",
+   "flat_from": "assets/Snowflake/Flat/snowflake_flat.svg"
   },
   "snowman": {
    "group": "nature and places",
    "folder": "Snowman without snow",
    "file": "snowman.svg",
-   "from": "assets/Snowman without snow/High Contrast/snowman_without_snow_high_contrast.svg"
+   "from": "assets/Snowman without snow/High Contrast/snowman_without_snow_high_contrast.svg",
+   "flat_from": "assets/Snowman without snow/Flat/snowman_without_snow_flat.svg"
   },
   "lightning": {
    "group": "nature and places",
    "folder": "High voltage",
    "file": "lightning.svg",
-   "from": "assets/High voltage/High Contrast/high_voltage_high_contrast.svg"
+   "from": "assets/High voltage/High Contrast/high_voltage_high_contrast.svg",
+   "flat_from": "assets/High voltage/Flat/high_voltage_flat.svg"
   },
   "rainbow": {
    "group": "nature and places",
    "folder": "Rainbow",
    "file": "rainbow.svg",
-   "from": "assets/Rainbow/High Contrast/rainbow_high_contrast.svg"
+   "from": "assets/Rainbow/High Contrast/rainbow_high_contrast.svg",
+   "flat_from": "assets/Rainbow/Flat/rainbow_flat.svg"
   },
   "tornado": {
    "group": "nature and places",
    "folder": "Tornado",
    "file": "tornado.svg",
-   "from": "assets/Tornado/High Contrast/tornado_high_contrast.svg"
+   "from": "assets/Tornado/High Contrast/tornado_high_contrast.svg",
+   "flat_from": "assets/Tornado/Flat/tornado_flat.svg"
   },
   "water drop": {
    "group": "nature and places",
@@ -1930,19 +2221,22 @@
     "raindrop"
    ],
    "file": "water_drop.svg",
-   "from": "assets/Droplet/High Contrast/droplet_high_contrast.svg"
+   "from": "assets/Droplet/High Contrast/droplet_high_contrast.svg",
+   "flat_from": "assets/Droplet/Flat/droplet_flat.svg"
   },
   "wave": {
    "group": "nature and places",
    "folder": "Water wave",
    "file": "wave.svg",
-   "from": "assets/Water wave/High Contrast/water_wave_high_contrast.svg"
+   "from": "assets/Water wave/High Contrast/water_wave_high_contrast.svg",
+   "flat_from": "assets/Water wave/Flat/water_wave_flat.svg"
   },
   "tree": {
    "group": "nature and places",
    "folder": "Deciduous tree",
    "file": "tree.svg",
-   "from": "assets/Deciduous tree/High Contrast/deciduous_tree_high_contrast.svg"
+   "from": "assets/Deciduous tree/High Contrast/deciduous_tree_high_contrast.svg",
+   "flat_from": "assets/Deciduous tree/Flat/deciduous_tree_flat.svg"
   },
   "pine tree": {
    "group": "nature and places",
@@ -1951,25 +2245,29 @@
     "evergreen tree"
    ],
    "file": "pine_tree.svg",
-   "from": "assets/Evergreen tree/High Contrast/evergreen_tree_high_contrast.svg"
+   "from": "assets/Evergreen tree/High Contrast/evergreen_tree_high_contrast.svg",
+   "flat_from": "assets/Evergreen tree/Flat/evergreen_tree_flat.svg"
   },
   "palm tree": {
    "group": "nature and places",
    "folder": "Palm tree",
    "file": "palm_tree.svg",
-   "from": "assets/Palm tree/High Contrast/palm_tree_high_contrast.svg"
+   "from": "assets/Palm tree/High Contrast/palm_tree_high_contrast.svg",
+   "flat_from": "assets/Palm tree/Flat/palm_tree_flat.svg"
   },
   "cactus": {
    "group": "nature and places",
    "folder": "Cactus",
    "file": "cactus.svg",
-   "from": "assets/Cactus/High Contrast/cactus_high_contrast.svg"
+   "from": "assets/Cactus/High Contrast/cactus_high_contrast.svg",
+   "flat_from": "assets/Cactus/Flat/cactus_flat.svg"
   },
   "plant": {
    "group": "nature and places",
    "folder": "Potted plant",
    "file": "plant.svg",
-   "from": "assets/Potted plant/High Contrast/potted_plant_high_contrast.svg"
+   "from": "assets/Potted plant/High Contrast/potted_plant_high_contrast.svg",
+   "flat_from": "assets/Potted plant/Flat/potted_plant_flat.svg"
   },
   "sprout": {
    "group": "nature and places",
@@ -1978,49 +2276,57 @@
     "seedling"
    ],
    "file": "sprout.svg",
-   "from": "assets/Seedling/High Contrast/seedling_high_contrast.svg"
+   "from": "assets/Seedling/High Contrast/seedling_high_contrast.svg",
+   "flat_from": "assets/Seedling/Flat/seedling_flat.svg"
   },
   "leaf": {
    "group": "nature and places",
    "folder": "Maple leaf",
    "file": "leaf.svg",
-   "from": "assets/Maple leaf/High Contrast/maple_leaf_high_contrast.svg"
+   "from": "assets/Maple leaf/High Contrast/maple_leaf_high_contrast.svg",
+   "flat_from": "assets/Maple leaf/Flat/maple_leaf_flat.svg"
   },
   "leaves": {
    "group": "nature and places",
    "folder": "Fallen leaf",
    "file": "leaves.svg",
-   "from": "assets/Fallen leaf/High Contrast/fallen_leaf_high_contrast.svg"
+   "from": "assets/Fallen leaf/High Contrast/fallen_leaf_high_contrast.svg",
+   "flat_from": "assets/Fallen leaf/Flat/fallen_leaf_flat.svg"
   },
   "flower": {
    "group": "nature and places",
    "folder": "Blossom",
    "file": "flower.svg",
-   "from": "assets/Blossom/High Contrast/blossom_high_contrast.svg"
+   "from": "assets/Blossom/High Contrast/blossom_high_contrast.svg",
+   "flat_from": "assets/Blossom/Flat/blossom_flat.svg"
   },
   "sunflower": {
    "group": "nature and places",
    "folder": "Sunflower",
    "file": "sunflower.svg",
-   "from": "assets/Sunflower/High Contrast/sunflower_high_contrast.svg"
+   "from": "assets/Sunflower/High Contrast/sunflower_high_contrast.svg",
+   "flat_from": "assets/Sunflower/Flat/sunflower_flat.svg"
   },
   "rose": {
    "group": "nature and places",
    "folder": "Rose",
    "file": "rose.svg",
-   "from": "assets/Rose/High Contrast/rose_high_contrast.svg"
+   "from": "assets/Rose/High Contrast/rose_high_contrast.svg",
+   "flat_from": "assets/Rose/Flat/rose_flat.svg"
   },
   "tulip": {
    "group": "nature and places",
    "folder": "Tulip",
    "file": "tulip.svg",
-   "from": "assets/Tulip/High Contrast/tulip_high_contrast.svg"
+   "from": "assets/Tulip/High Contrast/tulip_high_contrast.svg",
+   "flat_from": "assets/Tulip/Flat/tulip_flat.svg"
   },
   "clover": {
    "group": "nature and places",
    "folder": "Four leaf clover",
    "file": "clover.svg",
-   "from": "assets/Four leaf clover/High Contrast/four_leaf_clover_high_contrast.svg"
+   "from": "assets/Four leaf clover/High Contrast/four_leaf_clover_high_contrast.svg",
+   "flat_from": "assets/Four leaf clover/Flat/four_leaf_clover_flat.svg"
   },
   "rock": {
    "group": "nature and places",
@@ -2029,7 +2335,8 @@
     "stone"
    ],
    "file": "rock.svg",
-   "from": "assets/Rock/High Contrast/rock_high_contrast.svg"
+   "from": "assets/Rock/High Contrast/rock_high_contrast.svg",
+   "flat_from": "assets/Rock/Flat/rock_flat.svg"
   },
   "log": {
    "group": "nature and places",
@@ -2038,31 +2345,36 @@
     "wood"
    ],
    "file": "log.svg",
-   "from": "assets/Wood/High Contrast/wood_high_contrast.svg"
+   "from": "assets/Wood/High Contrast/wood_high_contrast.svg",
+   "flat_from": "assets/Wood/Flat/wood_flat.svg"
   },
   "mountain": {
    "group": "nature and places",
    "folder": "Snow-capped mountain",
    "file": "mountain.svg",
-   "from": "assets/Snow-capped mountain/High Contrast/snow-capped_mountain_high_contrast.svg"
+   "from": "assets/Snow-capped mountain/High Contrast/snow-capped_mountain_high_contrast.svg",
+   "flat_from": "assets/Snow-capped mountain/Flat/snow-capped_mountain_flat.svg"
   },
   "volcano": {
    "group": "nature and places",
    "folder": "Volcano",
    "file": "volcano.svg",
-   "from": "assets/Volcano/High Contrast/volcano_high_contrast.svg"
+   "from": "assets/Volcano/High Contrast/volcano_high_contrast.svg",
+   "flat_from": "assets/Volcano/Flat/volcano_flat.svg"
   },
   "island": {
    "group": "nature and places",
    "folder": "Desert island",
    "file": "island.svg",
-   "from": "assets/Desert island/High Contrast/desert_island_high_contrast.svg"
+   "from": "assets/Desert island/High Contrast/desert_island_high_contrast.svg",
+   "flat_from": "assets/Desert island/Flat/desert_island_flat.svg"
   },
   "planet": {
    "group": "nature and places",
    "folder": "Ringed planet",
    "file": "planet.svg",
-   "from": "assets/Ringed planet/High Contrast/ringed_planet_high_contrast.svg"
+   "from": "assets/Ringed planet/High Contrast/ringed_planet_high_contrast.svg",
+   "flat_from": "assets/Ringed planet/Flat/ringed_planet_flat.svg"
   },
   "house": {
    "group": "nature and places",
@@ -2071,19 +2383,22 @@
     "home"
    ],
    "file": "house.svg",
-   "from": "assets/House/High Contrast/house_high_contrast.svg"
+   "from": "assets/House/High Contrast/house_high_contrast.svg",
+   "flat_from": "assets/House/Flat/house_flat.svg"
   },
   "school": {
    "group": "nature and places",
    "folder": "School",
    "file": "school.svg",
-   "from": "assets/School/High Contrast/school_high_contrast.svg"
+   "from": "assets/School/High Contrast/school_high_contrast.svg",
+   "flat_from": "assets/School/Flat/school_flat.svg"
   },
   "hospital": {
    "group": "nature and places",
    "folder": "Hospital",
    "file": "hospital.svg",
-   "from": "assets/Hospital/High Contrast/hospital_high_contrast.svg"
+   "from": "assets/Hospital/High Contrast/hospital_high_contrast.svg",
+   "flat_from": "assets/Hospital/Flat/hospital_flat.svg"
   },
   "store": {
    "group": "nature and places",
@@ -2092,49 +2407,57 @@
     "shop"
    ],
    "file": "store.svg",
-   "from": "assets/Convenience store/High Contrast/convenience_store_high_contrast.svg"
+   "from": "assets/Convenience store/High Contrast/convenience_store_high_contrast.svg",
+   "flat_from": "assets/Convenience store/Flat/convenience_store_flat.svg"
   },
   "bank": {
    "group": "nature and places",
    "folder": "Bank",
    "file": "bank.svg",
-   "from": "assets/Bank/High Contrast/bank_high_contrast.svg"
+   "from": "assets/Bank/High Contrast/bank_high_contrast.svg",
+   "flat_from": "assets/Bank/Flat/bank_flat.svg"
   },
   "castle": {
    "group": "nature and places",
    "folder": "Castle",
    "file": "castle.svg",
-   "from": "assets/Castle/High Contrast/castle_high_contrast.svg"
+   "from": "assets/Castle/High Contrast/castle_high_contrast.svg",
+   "flat_from": "assets/Castle/Flat/castle_flat.svg"
   },
   "factory": {
    "group": "nature and places",
    "folder": "Factory",
    "file": "factory.svg",
-   "from": "assets/Factory/High Contrast/factory_high_contrast.svg"
+   "from": "assets/Factory/High Contrast/factory_high_contrast.svg",
+   "flat_from": "assets/Factory/Flat/factory_flat.svg"
   },
   "hut": {
    "group": "nature and places",
    "folder": "Hut",
    "file": "hut.svg",
-   "from": "assets/Hut/High Contrast/hut_high_contrast.svg"
+   "from": "assets/Hut/High Contrast/hut_high_contrast.svg",
+   "flat_from": "assets/Hut/Flat/hut_flat.svg"
   },
   "fountain": {
    "group": "nature and places",
    "folder": "Fountain",
    "file": "fountain.svg",
-   "from": "assets/Fountain/High Contrast/fountain_high_contrast.svg"
+   "from": "assets/Fountain/High Contrast/fountain_high_contrast.svg",
+   "flat_from": "assets/Fountain/Flat/fountain_flat.svg"
   },
   "slide": {
    "group": "nature and places",
    "folder": "Playground slide",
    "file": "slide.svg",
-   "from": "assets/Playground slide/High Contrast/playground_slide_high_contrast.svg"
+   "from": "assets/Playground slide/High Contrast/playground_slide_high_contrast.svg",
+   "flat_from": "assets/Playground slide/Flat/playground_slide_flat.svg"
   },
   "firefighter": {
    "group": "people",
    "folder": "Firefighter",
    "file": "firefighter.svg",
-   "from": "assets/Firefighter/Default/High Contrast/firefighter_high_contrast_default.svg"
+   "from": "assets/Firefighter/Default/High Contrast/firefighter_high_contrast_default.svg",
+   "flat_from": "assets/Firefighter/Default/Flat/firefighter_flat_default.svg"
   },
   "police officer": {
    "group": "people",
@@ -2143,25 +2466,29 @@
     "police"
    ],
    "file": "police_officer.svg",
-   "from": "assets/Police officer/Default/High Contrast/police_officer_high_contrast_default.svg"
+   "from": "assets/Police officer/Default/High Contrast/police_officer_high_contrast_default.svg",
+   "flat_from": "assets/Police officer/Default/Flat/police_officer_flat_default.svg"
   },
   "teacher": {
    "group": "people",
    "folder": "Teacher",
    "file": "teacher.svg",
-   "from": "assets/Teacher/Default/High Contrast/teacher_high_contrast_default.svg"
+   "from": "assets/Teacher/Default/High Contrast/teacher_high_contrast_default.svg",
+   "flat_from": "assets/Teacher/Default/Flat/teacher_flat_default.svg"
   },
   "farmer": {
    "group": "people",
    "folder": "Farmer",
    "file": "farmer.svg",
-   "from": "assets/Farmer/Default/High Contrast/farmer_high_contrast_default.svg"
+   "from": "assets/Farmer/Default/High Contrast/farmer_high_contrast_default.svg",
+   "flat_from": "assets/Farmer/Default/Flat/farmer_flat_default.svg"
   },
   "doctor": {
    "group": "people",
    "folder": "Health worker",
    "file": "doctor.svg",
-   "from": "assets/Health worker/Default/High Contrast/health_worker_high_contrast_default.svg"
+   "from": "assets/Health worker/Default/High Contrast/health_worker_high_contrast_default.svg",
+   "flat_from": "assets/Health worker/Default/Flat/health_worker_flat_default.svg"
   },
   "cook": {
    "group": "people",
@@ -2170,13 +2497,15 @@
     "chef"
    ],
    "file": "cook.svg",
-   "from": "assets/Cook/Default/High Contrast/cook_high_contrast_default.svg"
+   "from": "assets/Cook/Default/High Contrast/cook_high_contrast_default.svg",
+   "flat_from": "assets/Cook/Default/Flat/cook_flat_default.svg"
   },
   "mechanic": {
    "group": "people",
    "folder": "Mechanic",
    "file": "mechanic.svg",
-   "from": "assets/Mechanic/Default/High Contrast/mechanic_high_contrast_default.svg"
+   "from": "assets/Mechanic/Default/High Contrast/mechanic_high_contrast_default.svg",
+   "flat_from": "assets/Mechanic/Default/Flat/mechanic_flat_default.svg"
   },
   "builder": {
    "group": "people",
@@ -2185,19 +2514,22 @@
     "construction worker"
    ],
    "file": "builder.svg",
-   "from": "assets/Construction worker/Default/High Contrast/construction_worker_high_contrast_default.svg"
+   "from": "assets/Construction worker/Default/High Contrast/construction_worker_high_contrast_default.svg",
+   "flat_from": "assets/Construction worker/Default/Flat/construction_worker_flat_default.svg"
   },
   "pilot": {
    "group": "people",
    "folder": "Pilot",
    "file": "pilot.svg",
-   "from": "assets/Pilot/Default/High Contrast/pilot_high_contrast_default.svg"
+   "from": "assets/Pilot/Default/High Contrast/pilot_high_contrast_default.svg",
+   "flat_from": "assets/Pilot/Default/Flat/pilot_flat_default.svg"
   },
   "astronaut": {
    "group": "people",
    "folder": "Astronaut",
    "file": "astronaut.svg",
-   "from": "assets/Astronaut/Default/High Contrast/astronaut_high_contrast_default.svg"
+   "from": "assets/Astronaut/Default/High Contrast/astronaut_high_contrast_default.svg",
+   "flat_from": "assets/Astronaut/Default/Flat/astronaut_flat_default.svg"
   },
   "artist": {
    "group": "people",
@@ -2206,61 +2538,71 @@
     "painter"
    ],
    "file": "artist.svg",
-   "from": "assets/Artist/Default/High Contrast/artist_high_contrast_default.svg"
+   "from": "assets/Artist/Default/High Contrast/artist_high_contrast_default.svg",
+   "flat_from": "assets/Artist/Default/Flat/artist_flat_default.svg"
   },
   "scientist": {
    "group": "people",
    "folder": "Scientist",
    "file": "scientist.svg",
-   "from": "assets/Scientist/Default/High Contrast/scientist_high_contrast_default.svg"
+   "from": "assets/Scientist/Default/High Contrast/scientist_high_contrast_default.svg",
+   "flat_from": "assets/Scientist/Default/Flat/scientist_flat_default.svg"
   },
   "judge": {
    "group": "people",
    "folder": "Judge",
    "file": "judge.svg",
-   "from": "assets/Judge/Default/High Contrast/judge_high_contrast_default.svg"
+   "from": "assets/Judge/Default/High Contrast/judge_high_contrast_default.svg",
+   "flat_from": "assets/Judge/Default/Flat/judge_flat_default.svg"
   },
   "singer": {
    "group": "people",
    "folder": "Singer",
    "file": "singer.svg",
-   "from": "assets/Singer/Default/High Contrast/singer_high_contrast_default.svg"
+   "from": "assets/Singer/Default/High Contrast/singer_high_contrast_default.svg",
+   "flat_from": "assets/Singer/Default/Flat/singer_flat_default.svg"
   },
   "student": {
    "group": "people",
    "folder": "Student",
    "file": "student.svg",
-   "from": "assets/Student/Default/High Contrast/student_high_contrast_default.svg"
+   "from": "assets/Student/Default/High Contrast/student_high_contrast_default.svg",
+   "flat_from": "assets/Student/Default/Flat/student_flat_default.svg"
   },
   "baby": {
    "group": "people",
    "folder": "Baby",
    "file": "baby.svg",
-   "from": "assets/Baby/Default/High Contrast/baby_high_contrast_default.svg"
+   "from": "assets/Baby/Default/High Contrast/baby_high_contrast_default.svg",
+   "flat_from": "assets/Baby/Default/Flat/baby_flat_default.svg"
   },
   "boy": {
    "group": "people",
    "folder": "Boy",
    "file": "boy.svg",
-   "from": "assets/Boy/Default/High Contrast/boy_high_contrast_default.svg"
+   "from": "assets/Boy/Default/High Contrast/boy_high_contrast_default.svg",
+   "flat_from": "assets/Boy/Default/Flat/boy_flat_default.svg"
   },
   "girl": {
    "group": "people",
    "folder": "Girl",
    "file": "girl.svg",
-   "from": "assets/Girl/Default/High Contrast/girl_high_contrast_default.svg"
+   "from": "assets/Girl/Default/High Contrast/girl_high_contrast_default.svg",
+   "flat_from": "assets/Girl/Default/Flat/girl_flat_default.svg"
   },
   "man": {
    "group": "people",
    "folder": "Man",
    "file": "man.svg",
-   "from": "assets/Man/Default/High Contrast/man_high_contrast_default.svg"
+   "from": "assets/Man/Default/High Contrast/man_high_contrast_default.svg",
+   "flat_from": "assets/Man/Default/Flat/man_flat_default.svg"
   },
   "woman": {
    "group": "people",
    "folder": "Woman",
    "file": "woman.svg",
-   "from": "assets/Woman/Default/High Contrast/woman_high_contrast_default.svg"
+   "from": "assets/Woman/Default/High Contrast/woman_high_contrast_default.svg",
+   "flat_from": "assets/Woman/Default/Flat/woman_flat_default.svg"
   },
   "grandpa": {
    "group": "people",
@@ -2269,7 +2611,8 @@
     "grandfather"
    ],
    "file": "grandpa.svg",
-   "from": "assets/Old man/Default/High Contrast/old_man_high_contrast_default.svg"
+   "from": "assets/Old man/Default/High Contrast/old_man_high_contrast_default.svg",
+   "flat_from": "assets/Old man/Default/Flat/old_man_flat_default.svg"
   },
   "grandma": {
    "group": "people",
@@ -2278,91 +2621,106 @@
     "grandmother"
    ],
    "file": "grandma.svg",
-   "from": "assets/Old woman/Default/High Contrast/old_woman_high_contrast_default.svg"
+   "from": "assets/Old woman/Default/High Contrast/old_woman_high_contrast_default.svg",
+   "flat_from": "assets/Old woman/Default/Flat/old_woman_flat_default.svg"
   },
   "king": {
    "group": "people",
    "folder": "Prince",
    "file": "king.svg",
-   "from": "assets/Prince/Default/High Contrast/prince_high_contrast_default.svg"
+   "from": "assets/Prince/Default/High Contrast/prince_high_contrast_default.svg",
+   "flat_from": "assets/Prince/Default/Flat/prince_flat_default.svg"
   },
   "queen": {
    "group": "people",
    "folder": "Princess",
    "file": "queen.svg",
-   "from": "assets/Princess/Default/High Contrast/princess_high_contrast_default.svg"
+   "from": "assets/Princess/Default/High Contrast/princess_high_contrast_default.svg",
+   "flat_from": "assets/Princess/Default/Flat/princess_flat_default.svg"
   },
   "clown": {
    "group": "people",
    "folder": "Clown face",
    "file": "clown.svg",
-   "from": "assets/Clown face/High Contrast/clown_face_high_contrast.svg"
+   "from": "assets/Clown face/High Contrast/clown_face_high_contrast.svg",
+   "flat_from": "assets/Clown face/Flat/clown_face_flat.svg"
   },
   "ghost": {
    "group": "people",
    "folder": "Ghost",
    "file": "ghost.svg",
-   "from": "assets/Ghost/High Contrast/ghost_high_contrast.svg"
+   "from": "assets/Ghost/High Contrast/ghost_high_contrast.svg",
+   "flat_from": "assets/Ghost/Flat/ghost_flat.svg"
   },
   "alien": {
    "group": "people",
    "folder": "Alien",
    "file": "alien.svg",
-   "from": "assets/Alien/High Contrast/alien_high_contrast.svg"
+   "from": "assets/Alien/High Contrast/alien_high_contrast.svg",
+   "flat_from": "assets/Alien/Flat/alien_flat.svg"
   },
   "wizard": {
    "group": "people",
    "folder": "Person mage",
    "file": "wizard.svg",
-   "from": "assets/Person mage/Default/High Contrast/person_mage_high_contrast_default.svg"
+   "from": "assets/Person mage/Default/High Contrast/person_mage_high_contrast_default.svg",
+   "flat_from": "assets/Person mage/Default/Flat/person_mage_flat_default.svg"
   },
   "ninja": {
    "group": "people",
    "folder": "Ninja",
    "file": "ninja.svg",
-   "from": "assets/Ninja/Default/High Contrast/ninja_high_contrast_default.svg"
+   "from": "assets/Ninja/Default/High Contrast/ninja_high_contrast_default.svg",
+   "flat_from": "assets/Ninja/Default/Flat/ninja_flat_default.svg"
   },
   "hand": {
    "group": "body",
    "folder": "Raised hand",
    "file": "hand.svg",
-   "from": "assets/Raised hand/Default/High Contrast/raised_hand_high_contrast_default.svg"
+   "from": "assets/Raised hand/Default/High Contrast/raised_hand_high_contrast_default.svg",
+   "flat_from": "assets/Raised hand/Default/Flat/raised_hand_flat_default.svg"
   },
   "foot": {
    "group": "body",
    "folder": "Foot",
    "file": "foot.svg",
-   "from": "assets/Foot/Default/High Contrast/foot_high_contrast_default.svg"
+   "from": "assets/Foot/Default/High Contrast/foot_high_contrast_default.svg",
+   "flat_from": "assets/Foot/Default/Flat/foot_flat_default.svg"
   },
   "leg": {
    "group": "body",
    "folder": "Leg",
    "file": "leg.svg",
-   "from": "assets/Leg/Default/High Contrast/leg_high_contrast_default.svg"
+   "from": "assets/Leg/Default/High Contrast/leg_high_contrast_default.svg",
+   "flat_from": "assets/Leg/Default/Flat/leg_flat_default.svg"
   },
   "ear": {
    "group": "body",
    "folder": "Ear",
    "file": "ear.svg",
-   "from": "assets/Ear/Default/High Contrast/ear_high_contrast_default.svg"
+   "from": "assets/Ear/Default/High Contrast/ear_high_contrast_default.svg",
+   "flat_from": "assets/Ear/Default/Flat/ear_flat_default.svg"
   },
   "eye": {
    "group": "body",
    "folder": "Eye",
    "file": "eye.svg",
-   "from": "assets/Eye/High Contrast/eye_high_contrast.svg"
+   "from": "assets/Eye/High Contrast/eye_high_contrast.svg",
+   "flat_from": "assets/Eye/Flat/eye_flat.svg"
   },
   "eyes": {
    "group": "body",
    "folder": "Eyes",
    "file": "eyes.svg",
-   "from": "assets/Eyes/High Contrast/eyes_high_contrast.svg"
+   "from": "assets/Eyes/High Contrast/eyes_high_contrast.svg",
+   "flat_from": "assets/Eyes/Flat/eyes_flat.svg"
   },
   "nose": {
    "group": "body",
    "folder": "Nose",
    "file": "nose.svg",
-   "from": "assets/Nose/Default/High Contrast/nose_high_contrast_default.svg"
+   "from": "assets/Nose/Default/High Contrast/nose_high_contrast_default.svg",
+   "flat_from": "assets/Nose/Default/Flat/nose_flat_default.svg"
   },
   "mouth": {
    "group": "body",
@@ -2371,19 +2729,22 @@
     "lips"
    ],
    "file": "mouth.svg",
-   "from": "assets/Mouth/High Contrast/mouth_high_contrast.svg"
+   "from": "assets/Mouth/High Contrast/mouth_high_contrast.svg",
+   "flat_from": "assets/Mouth/Flat/mouth_flat.svg"
   },
   "tongue": {
    "group": "body",
    "folder": "Tongue",
    "file": "tongue.svg",
-   "from": "assets/Tongue/High Contrast/tongue_high_contrast.svg"
+   "from": "assets/Tongue/High Contrast/tongue_high_contrast.svg",
+   "flat_from": "assets/Tongue/Flat/tongue_flat.svg"
   },
   "brain": {
    "group": "body",
    "folder": "Brain",
    "file": "brain.svg",
-   "from": "assets/Brain/High Contrast/brain_high_contrast.svg"
+   "from": "assets/Brain/High Contrast/brain_high_contrast.svg",
+   "flat_from": "assets/Brain/Flat/brain_flat.svg"
   },
   "arm": {
    "group": "body",
@@ -2392,13 +2753,15 @@
     "muscle"
    ],
    "file": "arm.svg",
-   "from": "assets/Flexed biceps/Default/High Contrast/flexed_biceps_high_contrast_default.svg"
+   "from": "assets/Flexed biceps/Default/High Contrast/flexed_biceps_high_contrast_default.svg",
+   "flat_from": "assets/Flexed biceps/Default/Flat/flexed_biceps_flat_default.svg"
   },
   "footprints": {
    "group": "body",
    "folder": "Footprints",
    "file": "footprints.svg",
-   "from": "assets/Footprints/High Contrast/footprints_high_contrast.svg"
+   "from": "assets/Footprints/High Contrast/footprints_high_contrast.svg",
+   "flat_from": "assets/Footprints/Flat/footprints_flat.svg"
   },
   "run": {
    "group": "actions and feelings",
@@ -2407,7 +2770,8 @@
     "running"
    ],
    "file": "run.svg",
-   "from": "assets/Person running/Default/High Contrast/person_running_high_contrast_default.svg"
+   "from": "assets/Person running/Default/High Contrast/person_running_high_contrast_default.svg",
+   "flat_from": "assets/Person running/Default/Flat/person_running_flat_default.svg"
   },
   "walk": {
    "group": "actions and feelings",
@@ -2416,7 +2780,8 @@
     "walking"
    ],
    "file": "walk.svg",
-   "from": "assets/Person walking/Default/High Contrast/person_walking_high_contrast_default.svg"
+   "from": "assets/Person walking/Default/High Contrast/person_walking_high_contrast_default.svg",
+   "flat_from": "assets/Person walking/Default/Flat/person_walking_flat_default.svg"
   },
   "swim": {
    "group": "actions and feelings",
@@ -2425,7 +2790,8 @@
     "swimming"
    ],
    "file": "swim.svg",
-   "from": "assets/Person swimming/Default/High Contrast/person_swimming_high_contrast_default.svg"
+   "from": "assets/Person swimming/Default/High Contrast/person_swimming_high_contrast_default.svg",
+   "flat_from": "assets/Person swimming/Default/Flat/person_swimming_flat_default.svg"
   },
   "ride": {
    "group": "actions and feelings",
@@ -2434,7 +2800,8 @@
     "riding a bike"
    ],
    "file": "ride.svg",
-   "from": "assets/Person biking/Default/High Contrast/person_biking_high_contrast_default.svg"
+   "from": "assets/Person biking/Default/High Contrast/person_biking_high_contrast_default.svg",
+   "flat_from": "assets/Person biking/Default/Flat/person_biking_flat_default.svg"
   },
   "dance": {
    "group": "actions and feelings",
@@ -2443,7 +2810,8 @@
     "dancing"
    ],
    "file": "dance.svg",
-   "from": "assets/Woman dancing/Default/High Contrast/woman_dancing_high_contrast_default.svg"
+   "from": "assets/Woman dancing/Default/High Contrast/woman_dancing_high_contrast_default.svg",
+   "flat_from": "assets/Woman dancing/Default/Flat/woman_dancing_flat_default.svg"
   },
   "clap": {
    "group": "actions and feelings",
@@ -2452,7 +2820,8 @@
     "clapping"
    ],
    "file": "clap.svg",
-   "from": "assets/Clapping hands/Default/High Contrast/clapping_hands_high_contrast_default.svg"
+   "from": "assets/Clapping hands/Default/High Contrast/clapping_hands_high_contrast_default.svg",
+   "flat_from": "assets/Clapping hands/Default/Flat/clapping_hands_flat_default.svg"
   },
   "sleep": {
    "group": "actions and feelings",
@@ -2461,7 +2830,8 @@
     "sleeping"
    ],
    "file": "sleep.svg",
-   "from": "assets/Person in bed/Default/High Contrast/person_in_bed_high_contrast_default.svg"
+   "from": "assets/Person in bed/Default/High Contrast/person_in_bed_high_contrast_default.svg",
+   "flat_from": "assets/Person in bed/Default/Flat/person_in_bed_flat_default.svg"
   },
   "write": {
    "group": "actions and feelings",
@@ -2470,61 +2840,71 @@
     "writing"
    ],
    "file": "write.svg",
-   "from": "assets/Writing hand/Default/High Contrast/writing_hand_high_contrast_default.svg"
+   "from": "assets/Writing hand/Default/High Contrast/writing_hand_high_contrast_default.svg",
+   "flat_from": "assets/Writing hand/Default/Flat/writing_hand_flat_default.svg"
   },
   "surf": {
    "group": "actions and feelings",
    "folder": "Person surfing",
    "file": "surf.svg",
-   "from": "assets/Person surfing/Default/High Contrast/person_surfing_high_contrast_default.svg"
+   "from": "assets/Person surfing/Default/High Contrast/person_surfing_high_contrast_default.svg",
+   "flat_from": "assets/Person surfing/Default/Flat/person_surfing_flat_default.svg"
   },
   "row": {
    "group": "actions and feelings",
    "folder": "Person rowing boat",
    "file": "row.svg",
-   "from": "assets/Person rowing boat/Default/High Contrast/person_rowing_boat_high_contrast_default.svg"
+   "from": "assets/Person rowing boat/Default/High Contrast/person_rowing_boat_high_contrast_default.svg",
+   "flat_from": "assets/Person rowing boat/Default/Flat/person_rowing_boat_flat_default.svg"
   },
   "juggle": {
    "group": "actions and feelings",
    "folder": "Person juggling",
    "file": "juggle.svg",
-   "from": "assets/Person juggling/Default/High Contrast/person_juggling_high_contrast_default.svg"
+   "from": "assets/Person juggling/Default/High Contrast/person_juggling_high_contrast_default.svg",
+   "flat_from": "assets/Person juggling/Default/Flat/person_juggling_flat_default.svg"
   },
   "lift": {
    "group": "actions and feelings",
    "folder": "Person lifting weights",
    "file": "lift.svg",
-   "from": "assets/Person lifting weights/Default/High Contrast/person_lifting_weights_high_contrast_default.svg"
+   "from": "assets/Person lifting weights/Default/High Contrast/person_lifting_weights_high_contrast_default.svg",
+   "flat_from": "assets/Person lifting weights/Default/Flat/person_lifting_weights_flat_default.svg"
   },
   "cartwheel": {
    "group": "actions and feelings",
    "folder": "Person cartwheeling",
    "file": "cartwheel.svg",
-   "from": "assets/Person cartwheeling/Default/High Contrast/person_cartwheeling_high_contrast_default.svg"
+   "from": "assets/Person cartwheeling/Default/High Contrast/person_cartwheeling_high_contrast_default.svg",
+   "flat_from": "assets/Person cartwheeling/Default/Flat/person_cartwheeling_flat_default.svg"
   },
   "kneel": {
    "group": "actions and feelings",
    "folder": "Person kneeling",
    "file": "kneel.svg",
-   "from": "assets/Person kneeling/Default/High Contrast/person_kneeling_high_contrast_default.svg"
+   "from": "assets/Person kneeling/Default/High Contrast/person_kneeling_high_contrast_default.svg",
+   "flat_from": "assets/Person kneeling/Default/Flat/person_kneeling_flat_default.svg"
   },
   "stand": {
    "group": "actions and feelings",
    "folder": "Person standing",
    "file": "stand.svg",
-   "from": "assets/Person standing/Default/High Contrast/person_standing_high_contrast_default.svg"
+   "from": "assets/Person standing/Default/High Contrast/person_standing_high_contrast_default.svg",
+   "flat_from": "assets/Person standing/Default/Flat/person_standing_flat_default.svg"
   },
   "ski": {
    "group": "actions and feelings",
    "folder": "Skier",
    "file": "ski.svg",
-   "from": "assets/Skier/High Contrast/skier_high_contrast.svg"
+   "from": "assets/Skier/High Contrast/skier_high_contrast.svg",
+   "flat_from": "assets/Skier/Flat/skier_flat.svg"
   },
   "thumbs up": {
    "group": "actions and feelings",
    "folder": "Thumbs up",
    "file": "thumbs_up.svg",
-   "from": "assets/Thumbs up/Default/High Contrast/thumbs_up_high_contrast_default.svg"
+   "from": "assets/Thumbs up/Default/High Contrast/thumbs_up_high_contrast_default.svg",
+   "flat_from": "assets/Thumbs up/Default/Flat/thumbs_up_flat_default.svg"
   },
   "hug": {
    "group": "actions and feelings",
@@ -2533,13 +2913,15 @@
     "hugging"
    ],
    "file": "hug.svg",
-   "from": "assets/People hugging/High Contrast/people_hugging_high_contrast.svg"
+   "from": "assets/People hugging/High Contrast/people_hugging_high_contrast.svg",
+   "flat_from": "assets/People hugging/Flat/people_hugging_flat.svg"
   },
   "shake hands": {
    "group": "actions and feelings",
    "folder": "Handshake",
    "file": "shake_hands.svg",
-   "from": "assets/Handshake/High Contrast/handshake_high_contrast.svg"
+   "from": "assets/Handshake/High Contrast/handshake_high_contrast.svg",
+   "flat_from": "assets/Handshake/Flat/handshake_flat.svg"
   },
   "wave hello": {
    "group": "actions and feelings",
@@ -2548,7 +2930,8 @@
     "waving"
    ],
    "file": "wave_hello.svg",
-   "from": "assets/Waving hand/Default/High Contrast/waving_hand_high_contrast_default.svg"
+   "from": "assets/Waving hand/Default/High Contrast/waving_hand_high_contrast_default.svg",
+   "flat_from": "assets/Waving hand/Default/Flat/waving_hand_flat_default.svg"
   },
   "happy": {
    "group": "actions and feelings",
@@ -2558,13 +2941,15 @@
     "glad"
    ],
    "file": "happy.svg",
-   "from": "assets/Grinning face with smiling eyes/High Contrast/grinning_face_with_smiling_eyes_high_contrast.svg"
+   "from": "assets/Grinning face with smiling eyes/High Contrast/grinning_face_with_smiling_eyes_high_contrast.svg",
+   "flat_from": "assets/Grinning face with smiling eyes/Flat/grinning_face_with_smiling_eyes_flat.svg"
   },
   "sad": {
    "group": "actions and feelings",
    "folder": "Frowning face",
    "file": "sad.svg",
-   "from": "assets/Frowning face/High Contrast/frowning_face_high_contrast.svg"
+   "from": "assets/Frowning face/High Contrast/frowning_face_high_contrast.svg",
+   "flat_from": "assets/Frowning face/Flat/frowning_face_flat.svg"
   },
   "cry": {
    "group": "actions and feelings",
@@ -2573,7 +2958,8 @@
     "crying"
    ],
    "file": "cry.svg",
-   "from": "assets/Crying face/High Contrast/crying_face_high_contrast.svg"
+   "from": "assets/Crying face/High Contrast/crying_face_high_contrast.svg",
+   "flat_from": "assets/Crying face/Flat/crying_face_flat.svg"
   },
   "laugh": {
    "group": "actions and feelings",
@@ -2582,7 +2968,8 @@
     "laughing"
    ],
    "file": "laugh.svg",
-   "from": "assets/Face with tears of joy/High Contrast/face_with_tears_of_joy_high_contrast.svg"
+   "from": "assets/Face with tears of joy/High Contrast/face_with_tears_of_joy_high_contrast.svg",
+   "flat_from": "assets/Face with tears of joy/Flat/face_with_tears_of_joy_flat.svg"
   },
   "mad": {
    "group": "actions and feelings",
@@ -2591,7 +2978,8 @@
     "angry"
    ],
    "file": "mad.svg",
-   "from": "assets/Angry face/High Contrast/angry_face_high_contrast.svg"
+   "from": "assets/Angry face/High Contrast/angry_face_high_contrast.svg",
+   "flat_from": "assets/Angry face/Flat/angry_face_flat.svg"
   },
   "scared": {
    "group": "actions and feelings",
@@ -2600,7 +2988,8 @@
     "afraid"
    ],
    "file": "scared.svg",
-   "from": "assets/Fearful face/High Contrast/fearful_face_high_contrast.svg"
+   "from": "assets/Fearful face/High Contrast/fearful_face_high_contrast.svg",
+   "flat_from": "assets/Fearful face/Flat/fearful_face_flat.svg"
   },
   "surprised": {
    "group": "actions and feelings",
@@ -2609,7 +2998,8 @@
     "shocked"
    ],
    "file": "surprised.svg",
-   "from": "assets/Astonished face/High Contrast/astonished_face_high_contrast.svg"
+   "from": "assets/Astonished face/High Contrast/astonished_face_high_contrast.svg",
+   "flat_from": "assets/Astonished face/Flat/astonished_face_flat.svg"
   },
   "sleepy": {
    "group": "actions and feelings",
@@ -2618,13 +3008,15 @@
     "tired"
    ],
    "file": "sleepy.svg",
-   "from": "assets/Sleeping face/High Contrast/sleeping_face_high_contrast.svg"
+   "from": "assets/Sleeping face/High Contrast/sleeping_face_high_contrast.svg",
+   "flat_from": "assets/Sleeping face/Flat/sleeping_face_flat.svg"
   },
   "yawn": {
    "group": "actions and feelings",
    "folder": "Yawning face",
    "file": "yawn.svg",
-   "from": "assets/Yawning face/High Contrast/yawning_face_high_contrast.svg"
+   "from": "assets/Yawning face/High Contrast/yawning_face_high_contrast.svg",
+   "flat_from": "assets/Yawning face/Flat/yawning_face_flat.svg"
   },
   "sick": {
    "group": "actions and feelings",
@@ -2633,43 +3025,50 @@
     "ill"
    ],
    "file": "sick.svg",
-   "from": "assets/Face with thermometer/High Contrast/face_with_thermometer_high_contrast.svg"
+   "from": "assets/Face with thermometer/High Contrast/face_with_thermometer_high_contrast.svg",
+   "flat_from": "assets/Face with thermometer/Flat/face_with_thermometer_flat.svg"
   },
   "hot": {
    "group": "actions and feelings",
    "folder": "Hot face",
    "file": "hot.svg",
-   "from": "assets/Hot face/High Contrast/hot_face_high_contrast.svg"
+   "from": "assets/Hot face/High Contrast/hot_face_high_contrast.svg",
+   "flat_from": "assets/Hot face/Flat/hot_face_flat.svg"
   },
   "cold": {
    "group": "actions and feelings",
    "folder": "Cold face",
    "file": "cold.svg",
-   "from": "assets/Cold face/High Contrast/cold_face_high_contrast.svg"
+   "from": "assets/Cold face/High Contrast/cold_face_high_contrast.svg",
+   "flat_from": "assets/Cold face/Flat/cold_face_flat.svg"
   },
   "silly": {
    "group": "actions and feelings",
    "folder": "Zany face",
    "file": "silly.svg",
-   "from": "assets/Zany face/High Contrast/zany_face_high_contrast.svg"
+   "from": "assets/Zany face/High Contrast/zany_face_high_contrast.svg",
+   "flat_from": "assets/Zany face/Flat/zany_face_flat.svg"
   },
   "thinking": {
    "group": "actions and feelings",
    "folder": "Thinking face",
    "file": "thinking.svg",
-   "from": "assets/Thinking face/High Contrast/thinking_face_high_contrast.svg"
+   "from": "assets/Thinking face/High Contrast/thinking_face_high_contrast.svg",
+   "flat_from": "assets/Thinking face/Flat/thinking_face_flat.svg"
   },
   "sneeze": {
    "group": "actions and feelings",
    "folder": "Sneezing face",
    "file": "sneeze.svg",
-   "from": "assets/Sneezing face/High Contrast/sneezing_face_high_contrast.svg"
+   "from": "assets/Sneezing face/High Contrast/sneezing_face_high_contrast.svg",
+   "flat_from": "assets/Sneezing face/Flat/sneezing_face_flat.svg"
   },
   "wink": {
    "group": "actions and feelings",
    "folder": "Winking face",
    "file": "wink.svg",
-   "from": "assets/Winking face/High Contrast/winking_face_high_contrast.svg"
+   "from": "assets/Winking face/High Contrast/winking_face_high_contrast.svg",
+   "flat_from": "assets/Winking face/Flat/winking_face_flat.svg"
   },
   "quiet": {
    "group": "actions and feelings",
@@ -2678,7 +3077,8 @@
     "shh"
    ],
    "file": "quiet.svg",
-   "from": "assets/Shushing face/High Contrast/shushing_face_high_contrast.svg"
+   "from": "assets/Shushing face/High Contrast/shushing_face_high_contrast.svg",
+   "flat_from": "assets/Shushing face/Flat/shushing_face_flat.svg"
   }
  }
 }

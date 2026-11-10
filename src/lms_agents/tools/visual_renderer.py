@@ -1682,6 +1682,15 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
 #   .pc-tile         the tile in a picture_choice card (an HTML div)
 #   .pic-tile        the tile in a `pictures` row (an SVG rect, rx set in CSS);
 #                    .pic-c0 .. .pic-c3 is its position modulo 4 on both
+#   .pic-ink         <g> holding a library picture as the one-colour drawing in
+#                    the sheet's ink: what shows by default
+#   .pic-flat        <g> holding the same picture in flat colour. Emitted with
+#                    display="none" (an SVG attribute, for the same reason as
+#                    the face). A look switches a page to colour pictures with
+#                    `.pic-flat { display: inline } .pic-ink { display: none }`.
+#                    Both layers come from picture_library.picture_svg, so they
+#                    are there wherever a picture is drawn: picture_choice
+#                    cards, `pictures` rows and counting_objects icons.
 # ---------------------------------------------------------------------------
 SHAPE_FILL_VAR = f"var(--shape-fill, {BG})"
 PIC_TILE_VAR = "var(--pic-tile, transparent)"

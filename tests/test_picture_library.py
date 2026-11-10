@@ -1,5 +1,5 @@
-"""The bundled picture library (Fluent UI Emoji, High Contrast, MIT) and the
-visuals that draw from it.
+"""The bundled picture library (Fluent UI Emoji, MIT: every picture as a
+one-colour drawing and as a flat-colour one) and the visuals that draw from it.
 
 The review set of 2026-11-09 asked `picture_choice` for 96 single nouns and got
 the word "picture" in a box. Pictures of things now come from a closed, curated
@@ -50,10 +50,19 @@ def test_every_bundled_picture_is_a_checked_file():
         assert entry["file"] not in files, name
         files.add(entry["file"])
         assert pl.picture_svg(name, 40), name
+        # the same drawing in flat colour, under flat/ with the same file name
+        flat = (pl.FLAT_DIR / entry["file"]).read_text(encoding="utf-8")
+        assert pl.check_svg(flat, colours=True) == [], name
+        assert not re.search(r"<(script|style|image|use|text|foreignObject|a|defs|filter|\w+Gradient)\b|href|url\(|\bon\w+=", flat), name
+        assert all(re.fullmatch(r"none|#[0-9a-f]{6}", p) for p in re.findall(r'(?:fill|stroke)="([^"]+)"', flat)), name
+        assert entry["flat_from"].startswith(f"assets/{entry['folder']}/") and "/Flat/" in entry["flat_from"], name
+        assert pl.has_flat(name), name
     on_disk = {p.name for p in pl.ASSET_DIR.glob("*.svg")}
     assert on_disk == files                                                           # no stray drawing in the folder
+    assert {p.name for p in pl.FLAT_DIR.glob("*.svg")} == files                       # every picture has both, nothing more
     total = sum((pl.ASSET_DIR / f).stat().st_size for f in files)
     assert total < 1_600_000                                                          # about 1.3 MB in the repo
+    assert sum((pl.FLAT_DIR / f).stat().st_size for f in files) < 1_400_000           # and about 1.1 MB in flat colour
 
 
 def test_the_file_check_refuses_anything_but_plain_shapes():
@@ -81,8 +90,9 @@ def test_the_file_check_refuses_anything_but_plain_shapes():
         "too big": PAGE % ('<path d="' + "M0 0h1v1z" * 8000 + '"/>'),
     }
     for why, text in bad.items():
-        out, problems = pl.normalize_svg(text)
-        assert problems and out == "", why
+        for colours in (False, True):                                              # a flat-colour file is held to the same rules
+            out, problems = pl.normalize_svg(text, colours=colours)
+            assert problems and out == "", (why, colours)
     # a clip the size of the page is an export artefact: dropped, the drawing kept
     out, problems = pl.normalize_svg(
         PAGE % '<g clip-path="url(#c)"><path d="M0 0h1v1z" fill="#212121"/></g><defs><clipPath id="c"><rect width="32" height="32" fill="white"/></clipPath></defs>')
@@ -357,3 +367,69 @@ def test_pictures_sit_on_a_tile_a_look_can_colour():
     row = vr.render_visual({"type": "pictures", "items": ["cat", "dog", "zzz"]})
     assert row.count('<rect class="pic-tile pic-c') == 2 and 'fill="var(--pic-tile, transparent)"' in row   # invisible by default
     assert "pic-tile" not in vr.render_visual({"type": "counting_objects", "count": 3, "icon": "apple"})
+
+
+# ---------------------------------------------------------------------------
+# 6. Flat colour: the second style of every picture, hidden unless a look shows it
+# ---------------------------------------------------------------------------
+def test_a_flat_colour_file_keeps_its_colours_and_loses_its_effects():
+    flat, problems = pl.normalize_svg(
+        '<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        '<path d="M1 1h4v4z" fill="#F3C07B"/><path d="M2 2h1v1z" fill="white"/><path d="M3 3h1v1z" stroke="#abc"/></svg>',
+        colours=True)
+    assert problems == [] and 'fill="#f3c07b"' in flat and 'fill="#ffffff"' in flat and 'stroke="#aabbcc"' in flat
+    assert "currentColor" not in flat and pl.check_svg(flat, colours=True) == []
+    assert pl.check_svg(flat) == ["not stored in normalised form"]                 # it is not a one-colour file
+    assert pl.normalize_svg(PAGE % '<path d="M0 0h1v1z" fill="currentColor"/>', colours=True)[1]   # ink has no place in one
+    # the effects a few Flat drawings carry (violin: gradients, teacher: a drop shadow) are flattened
+    effects = PAGE % (
+        '<path d="M0 0h1v1z" fill="url(#solid)"/><path d="M5 5h1v1z" fill="url(#shade)"/>'
+        '<g filter="url(#shadow)"><path d="M9 9h1v1z" fill="#F59F00"/></g>'
+        '<defs><linearGradient id="solid"><stop offset="0" stop-color="#413E44"/><stop offset="1" stop-color="#31243C"/></linearGradient>'
+        '<linearGradient id="shade"><stop offset="0" stop-color="#201728"/><stop offset="1" stop-color="#3B3244" stop-opacity="0"/></linearGradient>'
+        '<filter id="shadow"><feOffset dy="4"/><feGaussianBlur stdDeviation="2"/></filter></defs>')
+    out, problems = pl.normalize_svg(effects, colours=True)
+    assert problems == [] and 'fill="#413e44"' in out and 'fill="#f59f00"' in out   # a gradient becomes its first colour
+    assert "M5 5" not in out and out.count("<path") == 2                            # shading that fades out is left out
+    assert not re.search(r"url\(|filter|defs|Gradient|stop", out)
+    assert pl.normalize_svg(effects)[1]                                             # a one-colour file is never flattened
+    for unknown in ('fill="url(#nowhere)"', 'filter="url(#nowhere)"', 'mask="url(#shadow)"'):
+        assert pl.normalize_svg(PAGE % f'<path d="M0 0h1v1z" {unknown}/>', colours=True)[1], unknown
+
+
+def test_every_picture_is_drawn_in_two_layers_and_only_the_ink_one_shows():
+    cat = pl.picture_svg("cat", 40)
+    assert cat.count('<g class="pic-ink">') == 1 and cat.count('<g class="pic-flat" display="none">') == 1
+    ink, flat = cat.split('<g class="pic-flat" display="none">')
+    assert "currentColor" in ink and "currentColor" not in flat and re.search(r'fill="#[0-9a-f]{6}"', flat)
+    assert "display:" not in cat          # hidden by SVG attribute: a look's stylesheet can outrank that, not an inline style
+    for name in pl.picture_names():
+        svg = pl.picture_svg(name, 40)
+        assert svg.count('class="pic-ink"') == 1 and svg.count('class="pic-flat" display="none"') == 1, name
+    # one Flat drawing sits on a slightly taller page than its one-colour twin: it is fitted into the same box
+    assert '<g class="pic-flat" display="none"><svg x="0" y="0" width="32" height="32" viewBox="0 0 32 33">' in pl.picture_svg("swan")
+    # wherever a picture is drawn, both layers are there
+    assert vr.render_visual(PETS).count('class="pic-flat" display="none"') == 3
+    assert vr.render_visual({"type": "pictures", "items": ["cat", "dog", "zzz"]}).count('class="pic-flat" display="none"') == 2
+    apples = vr.render_visual({"type": "counting_objects", "count": 6, "icon": "apple"})
+    assert apples.count('class="pic-ink"') == 6 and apples.count('class="pic-flat" display="none"') == 6
+    student = tr.render_template("worksheet", _sheet())
+    assert student.count('class="pic-flat" display="none"') == student.count('class="pic-ink"') == 8   # 3 + 1 + 4
+    # nothing here turns colour on: that is a look's rule, in the look's stylesheet
+    assert "pic-flat" not in vr.get_visual_css() and "pic-ink" not in vr.get_visual_css()
+    assert "pic-flat" not in student.split("</head>", 1)[0]
+
+
+def test_a_picture_without_its_flat_file_is_the_ink_drawing_alone(tmp_path, monkeypatch):
+    """A look hides .pic-ink to show colour. A picture whose flat file is gone
+    must not carry that class, or the look would leave an empty box."""
+    monkeypatch.setattr(pl, "FLAT_DIR", tmp_path)
+    pl._drawing.cache_clear()
+    try:
+        cat = pl.picture_svg("cat", 40)
+        assert cat and "pic-ink" not in cat and "pic-flat" not in cat and "currentColor" in cat
+        assert not pl.has_flat("cat") and pl.has_picture("cat")
+    finally:
+        monkeypatch.undo()
+        pl._drawing.cache_clear()
+    assert pl.has_flat("cat")
