@@ -43,6 +43,8 @@ import math
 import re
 from typing import Any
 
+from src.lms_agents.tools import picture_library
+
 log = logging.getLogger(__name__)
 
 
@@ -108,6 +110,13 @@ def _caption(visual: dict, vtype: str) -> str:
         name = items[0]["name"] if len(items) == 1 else None
         if name and name in named and not {n for n in named if n not in name}:
             return ""
+    elif vtype in _PICTURE_TYPES and not visual.get("words"):
+        # One picture whose caption says what it is ("A cat"): that is the answer.
+        items = _picture_items(visual)
+        if len(items) == 1 and items[0]["name"]:
+            said = {picture_library.resolve(w) for w in re.findall(r"[a-z]+", low)}
+            if items[0]["name"] in said:
+                return ""
     return label
 
 
@@ -289,11 +298,14 @@ def _render_number_bond(v: dict) -> str:
 def _render_counting_objects(v: dict) -> str:
     """
     Row of N simple icons. K-1 counting practice.
-    Required: count (int). Optional: icon (circle|square|star), label.
+    Required: count (int). Optional: icon (circle | square | star, or the name
+    of any picture in the bundled library, such as "apple"), label.
     """
     count = max(0, min(20, int(v.get("count", 0))))
-    icon = v.get("icon", "circle")
-    size = 28
+    icon = str(v.get("icon") or "circle").strip().lower()
+    # Any picture in the library can be the thing counted ("6 apples").
+    picture = None if icon in ("circle", "square", "star") else picture_library.resolve(icon)
+    size = 40 if picture else 28
     gap = 8
     margin = 6
     cols = min(10, count) if count > 0 else 1
@@ -309,7 +321,9 @@ def _render_counting_objects(v: dict) -> str:
         y = margin + row * (size + gap)
         cx = x + size // 2
         cy = y + size // 2
-        if icon == "square":
+        if picture:
+            objs.append(picture_library.picture_svg(picture, size, x=x, y=y) or "")
+        elif icon == "square":
             objs.append(
                 f'<rect x="{x}" y="{y}" width="{size}" height="{size}" '
                 f'rx="4" fill="{PRIMARY_LIGHTER}" stroke="{TEXT}" stroke-width="2"/>'
@@ -1511,6 +1525,7 @@ def _centered(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
 
 
 # Polygons as points in a unit box (-1..1, y down); _shape_parts scales them.
+# No "kite": to a K-2 child a kite is the toy, which the picture library draws.
 _POLYGON_SHAPES: dict[str, list[tuple[float, float]]] = {
     "square": [(-0.82, -0.82), (0.82, -0.82), (0.82, 0.82), (-0.82, 0.82)],
     "rectangle": [(-1.0, -0.58), (1.0, -0.58), (1.0, 0.58), (-1.0, 0.58)],
@@ -1519,7 +1534,6 @@ _POLYGON_SHAPES: dict[str, list[tuple[float, float]]] = {
     "rhombus": [(0.0, -1.0), (0.62, 0.0), (0.0, 1.0), (-0.62, 0.0)],
     "trapezoid": [(-0.5, -0.58), (0.5, -0.58), (1.0, 0.58), (-1.0, 0.58)],
     "parallelogram": [(-0.5, -0.58), (1.0, -0.58), (0.5, 0.58), (-1.0, 0.58)],
-    "kite": [(0.0, -1.0), (0.6, -0.3), (0.0, 1.0), (-0.6, -0.3)],
     "pentagon": _centered(_regular(5)),
     "hexagon": _regular(6, flat=True),
     "heptagon": _centered(_regular(7)),
@@ -1781,6 +1795,94 @@ def _render_shapes(v: dict) -> str:
     )
 
 
+# -- Pictures of things -----------------------------------------------------
+
+_PICTURE_TYPES = {"pictures", "picture", "picture_row", "images"}
+
+
+def _picture_items(v: dict) -> list[dict]:
+    """The pictures of one visual (at most 24) as {word, name, label, scale}.
+    `items` is a list of names or {"picture": name, "label": text, "size": ...};
+    a lone `picture` / `name` works too. `name` is None when the library has no
+    picture for the word."""
+    raw = v.get("items") or v.get("pictures") or v.get("names")
+    if isinstance(raw, (str, dict)):
+        raw = [raw]
+    if not isinstance(raw, list) or not raw:
+        one = v.get("picture") or v.get("name")
+        raw = [one] if one else []
+    items = []
+    for s in raw[:24]:
+        if isinstance(s, str):
+            s = {"picture": s}
+        if not isinstance(s, dict):
+            continue
+        word = str(s.get("picture") or s.get("name") or "").strip()
+        if word:
+            items.append({"word": word, "name": picture_library.resolve(word),
+                          "label": str(s.get("label") or "").strip(), "scale": _circle_scale(s.get("size"))})
+    return items
+
+
+def _render_pictures(v: dict) -> str:
+    """
+    One picture, or a row of them, from the bundled picture library: "what is
+    this?", beginning sounds, sorting, counting mixed things.
+    Required: items (list of picture names or {picture, label, size}).
+    Optional: words (bool) prints each picture's word under it. By default a
+    picture is not named on the student copy (its name is usually the answer);
+    the answer key names every one. letters (bool) letters them A, B, C.
+    A word the library has no picture for is printed in a dashed box.
+    """
+    items = _picture_items(v)
+    if not items:
+        return _render_placeholder({"type": "pictures", "label": "(no pictures)"})
+    reveal = bool(v.get("reveal"))
+    show_words = bool(v.get("words")) or reveal
+    n = len(items)
+    if n == 1:
+        base, per_row = 128.0, 1
+    elif n <= 6:
+        base, per_row = 96.0, n
+    elif n <= 12:
+        base, per_row = 76.0, 6
+    else:
+        base, per_row = 62.0, 8
+    cell = base * max(1.0, max(it["scale"] for it in items))
+    gap = 10.0
+    letters = [chr(65 + i) if v.get("letters") and i < 26 else "" for i in range(n)]
+    captions = []
+    for it, letter in zip(items, letters):
+        bits = [b for b in (letter, it["label"] or (it["word"] if show_words and it["name"] else "")) if b]
+        captions.append(" · ".join(bits))
+    cap_h = 20.0 if any(captions) else 0.0
+    if cap_h:
+        cell = max(cell, 6.6 * max(len(c) for c in captions) + 8.0)
+    cols = min(n, per_row)
+    rows = -(-n // per_row)
+    width = cols * cell + (cols - 1) * gap
+    height = rows * (cell + cap_h)
+
+    out = []
+    for i, it in enumerate(items):
+        cx = (i % per_row) * (cell + gap) + cell / 2
+        y0 = (i // per_row) * (cell + cap_h)
+        side = base * it["scale"] * 0.84
+        drawing = picture_library.picture_svg(it["word"], side, x=cx - side / 2, y=y0 + (cell - side) / 2) if it["name"] else None
+        out.append(drawing or _shape_at({"blank": False, "name": None, "word": it["word"], "rotation": 0.0},
+                                        cx, y0 + cell / 2, base * 0.4))
+        if captions[i]:
+            named = reveal and not it["label"] and not v.get("words")
+            out.append(
+                f'<text x="{cx:.1f}" y="{y0 + cell + 14:.1f}" text-anchor="middle" font-size="{12 if named else 14}" '
+                f'font-weight="700" fill="{PRIMARY_DARK if named else TEXT}">{html.escape(captions[i])}</text>'
+            )
+    return (
+        f'<svg width="{width:.0f}" height="{height:.0f}" viewBox="0 0 {width:.0f} {height:.0f}" '
+        f'xmlns="http://www.w3.org/2000/svg">' + "".join(out) + "</svg>"
+    )
+
+
 def _render_polygon_or_shapes(v: dict) -> str:
     """`polygon` and its old alias `shape`: a measured polygon when it has
     sides or vertices, a named shape drawing when it only names one."""
@@ -1796,10 +1898,18 @@ _CHOICE_ART = 80.0
 
 def _choice_cards(v: dict) -> list[dict]:
     """One card per option as {art, word, key, wide}. An option is a word, a
-    drawn shape ({"shape": "circle", ...}, or a plain word that IS a shape
-    name) or a clock ({"clock": "3:30"}). A drawn option carries no word
-    unless it has a `label`, so a drawing never names itself; `key` is what the
-    answer key prints under it."""
+    picture from the bundled library ("cat", or {"picture": "cat"}), a drawn
+    shape ({"shape": "circle", ...}, or a plain word that IS a shape name) or a
+    clock ({"clock": "3:30"}). `key` is what the answer key prints under a
+    drawing that carries no word.
+
+    Plain words are all or nothing: they are drawn only when EVERY plain word
+    of the row has a drawing. A row where "cat" had a picture and "big" did not
+    would tell the student which words are things.
+
+    A shape or a clock never carries its name (that is usually the answer). A
+    picture carries its word under it unless the visual says `"words": false`
+    or the row also holds shapes or clocks."""
     options = None
     for k in ("options", "choices", "items", "pictures"):
         if isinstance(v.get(k), list) and v.get(k):
@@ -1829,14 +1939,32 @@ def _choice_cards(v: dict) -> list[dict]:
             parsed.append(("clock", (clock, str(o.get("label") or "").strip())))
         elif isinstance(o, dict) and (o.get("shape") or o.get("name")) and shape_name(o.get("shape") or o.get("name")):
             parsed.append(("shape", _shape_item(o, rot, size)))
+        elif isinstance(o, dict) and (o.get("picture") or o.get("image")):
+            name = str(o.get("picture") or o.get("image")).strip()
+            label = str(o.get("label") or "").strip()
+            if picture_library.has_picture(name):
+                parsed.append(("picture", {"name": name, "label": label}))
+            else:
+                parsed.append(("word", label or name))
         elif isinstance(o, dict):
             word = next((str(o[k]) for k in ("label", "text", "word", "shape", "name", "option", "value") if o.get(k)), "")
             parsed.append(("word", word.strip()))
         elif isinstance(o, str) and shape_name(o):
             item = _shape_item(o, rot, size)
-            parsed.append(("shape", {**item, "word_key": o.strip()}))
+            parsed.append(("shape", {**item, "word_key": o.strip(), "plain": o.strip()}))
+        elif isinstance(o, str) and picture_library.has_picture(o):
+            parsed.append(("picture", {"name": o.strip(), "label": "", "plain": o.strip()}))
         else:
-            parsed.append(("word", str(o).strip()))
+            parsed.append(("plain_word", str(o).strip()))
+
+    # Plain words: drawn only when every one of them can be.
+    if any(kind == "plain_word" for kind, _ in parsed):
+        parsed = [("plain_word", p["plain"]) if kind in ("shape", "picture") and p.get("plain") else (kind, p)
+                  for kind, p in parsed]
+    parsed = [("word", p) if kind == "plain_word" else (kind, p) for kind, p in parsed]
+    words_flag = v.get("words")
+    show_words = (words_flag is not False) and (
+        words_flag is True or not any(kind in ("shape", "clock") for kind, _ in parsed))
 
     top = max([1.0] + [p["scale"] for kind, p in parsed if kind == "shape"])
     art = _CHOICE_ART
@@ -1865,9 +1993,73 @@ def _choice_cards(v: dict) -> list[dict]:
             )
             key = f"{time[0]}:{time[1]:02d}" if reveal and time else ""
             cards.append({"art": svg, "word": label, "key": key, "wide": True})
+        elif kind == "picture":
+            word = p["label"] or (p["name"] if show_words else "")
+            cards.append({"art": picture_library.picture_svg(p["name"], art) or "", "word": word,
+                          "key": p["name"] if reveal and not word else "", "wide": False})
         else:
             cards.append({"art": "", "word": p or chr(65 + i), "key": "", "wide": False})
     return cards
+
+
+def choices_are_drawn(v) -> bool:
+    """Whether a picture_choice shows any drawing (a picture, a shape or a
+    clock) rather than words alone. Slide builders use it to pick a layout."""
+    return isinstance(v, dict) and any(c["art"] for c in _choice_cards(v))
+
+
+_SOUND_QUESTION_RE = re.compile(
+    r"/[a-z]{1,3}/|\bsounds?\b|\b(?:starts?|begins?|ends?) with\b|\brhym|\bsyllables?\b", re.IGNORECASE)
+_LETTER_TAG_RE = re.compile(r"(?<![A-Za-z'’])[A-F](?![A-Za-z'’])")
+
+
+def tidy_picture_choices(content: dict) -> list[str]:
+    """Settle two things about picture choices in freshly written content,
+    in place, instead of trusting the model with them (the first live sheet
+    got both wrong on all eight questions). Returns what was changed.
+
+    - A question that asks which PICTURE has a sound ("Which picture starts
+      with /s/?", rhymes, syllables) hides the words under its pictures unless
+      the model set `words` itself: the printed word hands a reader the answer.
+    - `letters` (A, B, C tags) are dropped unless the answer names a choice by
+      its letter. A stray letter beside a picture misleads on exactly the
+      sheets that teach letters and sounds.
+
+    Run once when a sheet is written. Renderers never call it, so a stored
+    sheet re-renders the same."""
+    changed: list[str] = []
+    for q in (content.get("questions") or []) if isinstance(content, dict) else []:
+        v = q.get("visual") if isinstance(q, dict) else None
+        if not isinstance(v, dict) or str(v.get("type") or "").strip().lower() not in _CHOICE_TYPES:
+            continue
+        n = q.get("question_number", "?")
+        text = str(q.get("question_text") or "")
+        if v.get("letters") and not _LETTER_TAG_RE.search(str(q.get("answer") or "")):
+            v.pop("letters")
+            changed.append(f"question {n}: letter tags removed (the answer does not use them)")
+        if v.get("words") is None and "picture" in text.lower() and _SOUND_QUESTION_RE.search(text) and choices_are_drawn(v):
+            v["words"] = False
+            changed.append(f"question {n}: words under the pictures hidden (a sound question)")
+    return changed
+
+
+def unlisted_picture_options(content: dict) -> list[str]:
+    """Questions that ask the student to look at pictures but whose row prints
+    as words because an option has no drawing. One line per question, for the
+    checker's revision notes: "Question 8: no picture for 'mop'"."""
+    found: list[str] = []
+    for q in (content.get("questions") or []) if isinstance(content, dict) else []:
+        v = q.get("visual") if isinstance(q, dict) else None
+        if not isinstance(v, dict) or str(v.get("type") or "").strip().lower() not in _CHOICE_TYPES:
+            continue
+        if "picture" not in str(q.get("question_text") or "").lower():
+            continue
+        options = next((v[k] for k in ("options", "choices", "items", "pictures") if isinstance(v.get(k), list) and v.get(k)), [])
+        missing = [str(o).strip() for o in options
+                   if isinstance(o, str) and o.strip() and not shape_name(o) and not picture_library.has_picture(o)]
+        if missing:
+            found.append(f"Question {q.get('question_number', '?')}: no picture for " + ", ".join(f"'{m}'" for m in missing[:4]))
+    return found
 
 
 def _render_picture_choice(v: dict) -> str:
@@ -1875,10 +2067,12 @@ def _render_picture_choice(v: dict) -> str:
     A row of choices the student circles.
     Required: options (list) OR count (int, lettered empty choices).
     An option is a word (printed as the word in a box: a clean label-only
-    choice, wrapped, never overflowing), a drawn shape ({"shape": "circle",
-    "rotation": 30, "size": "small"}; a plain word that is a shape name is
-    drawn too) or a clock ({"clock": "3:30"}).
-    Optional: letters (bool) tags the choices A, B, C.
+    choice, wrapped, never overflowing), a picture from the bundled library
+    ("cat", {"picture": "cat"}; see picture_library), a drawn shape
+    ({"shape": "circle", "rotation": 30, "size": "small"}; a plain word that
+    is a shape name is drawn too) or a clock ({"clock": "3:30"}).
+    Optional: letters (bool) tags the choices A, B, C; words (bool) prints or
+    hides the word under each picture (see _choice_cards for the default).
     A drawn shape's name and a clock's time print only with `reveal` (the key).
     HTML cards, not one SVG: words wrap inside their card at any length, and
     the cards flex (never a fixed pixel width), so a row of drawings shrinks to
@@ -2214,6 +2408,10 @@ VISUAL_HANDLERS = {
     "shape_2d": _render_shapes,                  # alias
     "flat_shapes": _render_shapes,               # alias
     "solid_shapes": _render_shapes,              # alias
+    "pictures": _render_pictures,
+    "picture": _render_pictures,                 # alias
+    "picture_row": _render_pictures,             # alias
+    "images": _render_pictures,                  # alias
     # 3-5 math
     "fraction_bar": _render_fraction_bar,
     "fraction_circle": _render_fraction_circle,
@@ -2260,7 +2458,7 @@ VISUAL_HANDLERS = {
 
 # Types whose answer-key view differs from the student copy: the key draws a
 # clock's missing hands and prints its time, and names each drawn shape.
-KEY_REVEAL_TYPES = _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | {"shape", "polygon"}
+KEY_REVEAL_TYPES = _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | _PICTURE_TYPES | {"shape", "polygon"}
 
 
 def for_answer_key(visual):
@@ -2303,7 +2501,7 @@ def natural_width(visual) -> float | None:
 def supported_visual_types() -> list[str]:
     """Return the canonical (non-alias) list for use in agent prompts."""
     return [
-        "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes",
+        "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes", "pictures",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "data_table", "labeled_diagram",

@@ -16,7 +16,7 @@ import html as _html
 import re
 
 from src.lms_agents.tools.template_renderer import THEMES
-from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual, shape_name
+from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -51,7 +51,7 @@ _BIG_VISUALS = {
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
     "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
-    "clock", "shapes",
+    "clock", "shapes", "pictures",
 }
 _CHOICE_VISUALS = {"picture_choice", "picture_options"}
 _WRITING_VISUALS = {"handwriting_lines"}
@@ -77,14 +77,16 @@ def _theme_vars(theme: str) -> str:
 
 
 def _choice_options(visual: dict) -> list[str]:
-    """Word options of a choice visual; [] when any option is drawn (a shape or
-    a clock), which the caller shows through the visual renderer's own cards."""
+    """Word options of a choice visual; [] when any option is drawn (a picture,
+    a shape or a clock), which the caller shows through the visual renderer's
+    own cards."""
+    if choices_are_drawn(visual):
+        return []
     for k in ("options", "choices", "words", "items"):
         v = visual.get(k)
         if isinstance(v, list) and v:
-            if any(isinstance(x, dict) or shape_name(x) for x in v):
-                return []
-            return [str(x) for x in v]
+            return [str(x.get("label") or x.get("picture") or x.get("text") or "") if isinstance(x, dict) else str(x)
+                    for x in v]
     return []
 
 

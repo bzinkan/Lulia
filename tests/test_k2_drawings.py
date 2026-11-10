@@ -219,9 +219,9 @@ def test_polygon_and_its_shape_alias_keep_working():
 # 3. Picture choices
 # ---------------------------------------------------------------------------
 def test_picture_choice_without_a_drawing_is_a_clean_label():
-    out = vr.render_visual({"type": "picture_choice", "options": ["cat", "dog", "fish"]})
+    out = vr.render_visual({"type": "picture_choice", "options": ["mop", "jam", "stump"]})   # no picture for these
     assert ">picture<" not in out and "<svg" not in out
-    assert out.count('class="pc-card"') == 3 and '<div class="pc-word">dog</div>' in out
+    assert out.count('class="pc-card"') == 3 and '<div class="pc-word">jam</div>' in out
     long = vr.render_visual({"type": "picture_choice",
                              "options": ["put toys away", "tall green plant in warm sunny window", "<b>run</b>"]})
     assert long.count('class="pc-card pc-wider"') == 3                           # wider cards; HTML wraps the words
@@ -248,8 +248,11 @@ def test_picture_choice_draws_shapes_and_clocks_without_naming_them():
     out = vr.render_visual(words)
     assert out.count("<svg") == 3 and "hexagon" not in out and 'transform="rotate(45 ' in out
     assert '<div class="pc-key">hexagon</div>' in vr.render_visual(vr.for_answer_key(words))
-    mixed = vr.render_visual({"type": "picture_choice", "options": ["circle", "ball"]})
-    assert mixed.count("<svg") == 1 and '<div class="pc-word">ball</div>' in mixed
+    # plain words are all or nothing: one word without a drawing and the whole row prints as words
+    mixed = vr.render_visual({"type": "picture_choice", "options": ["circle", "blob"]})
+    assert "<svg" not in mixed and '<div class="pc-word">circle</div>' in mixed and '<div class="pc-word">blob</div>' in mixed
+    both = vr.render_visual({"type": "picture_choice", "options": ["circle", "ball"]})   # a shape and a library picture
+    assert both.count("<svg") == 2 and 'class="pc-word"' not in both
     labelled = vr.render_visual({"type": "picture_choice", "options": [{"shape": "sphere", "label": "ball"}]})
     assert '<div class="pc-word">ball</div>' in labelled and "<circle" in labelled
     clocks = {"type": "picture_choice", "letters": True, "options": [{"clock": "3:00"}, {"clock": "3:30"}, {"time": "6:15"}]}
@@ -279,7 +282,7 @@ def test_drawings_report_their_width_and_choice_cards_flex():
     assert "calc((100% - (var(--pc-n) - 1) * 10px) / var(--pc-n))" in card         # no card wider than its share
     assert ".pc-row.pc-drawn { --pc-min: 58px; }" in css and ".pc-art svg { display: block; max-width: 100%; height: auto; }" in css
     assert '<div class="pc-row pc-drawn" style="--pc-n:3">' in vr.render_visual(PICK_CIRCLE)   # drawings only: may shrink
-    assert '<div class="pc-row" style="--pc-n:2">' in vr.render_visual({"type": "picture_choice", "options": ["circle", "ball"]})   # a word keeps its width
+    assert '<div class="pc-row" style="--pc-n:2">' in vr.render_visual({"type": "picture_choice", "options": ["hop", "hops"]})   # a word keeps its width
     assert '<div class="pc-row pc-wide pc-drawn" style="--pc-n:2">' in vr.render_visual(
         {"type": "picture_choice", "options": [{"clock": "3:00"}, {"clock": "4:00"}]})
 
@@ -364,7 +367,7 @@ def test_slides_size_the_drawings_and_the_teacher_deck_reveals():
     teach = [s["body"] for s in shb.deck_slides(content, wo) if s["kind"] == "teach"][0]
     assert hands(teach) == 2
     # the older question-slide builder: word cards for words, the renderer's cards for drawn choices
-    assert shb._choice_options({"options": ["cat", "dog"]}) == ["cat", "dog"]
+    assert shb._choice_options({"options": ["hop", "hops"]}) == ["hop", "hops"]
     assert shb._choice_options({"options": ["circle", "dog"]}) == [] and shb._choice_options(PICK_CIRCLE) == []
     htmls = shb.build_slide_htmls({"title": "t", "questions": [{"question_text": "Which is round?", "visual": PICK_CIRCLE}]},
                                   None, {"grade_level": "K", "subject": "Math"})

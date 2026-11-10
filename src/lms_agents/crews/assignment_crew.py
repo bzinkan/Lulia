@@ -32,6 +32,8 @@ from src.lms_agents.tools.pedagogy_director import (
     generate_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb
+from src.lms_agents.tools import picture_library
+from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
 
@@ -499,6 +501,7 @@ K-2 math (use heavily for 1st-2nd grade math):
   ten_frame:        {"type": "ten_frame", "value": 5}
   number_bond:      {"type": "number_bond", "whole": 10, "part1": 7, "part2": 3}
   counting_objects: {"type": "counting_objects", "count": 6, "icon": "circle|square|star"}
+                    "icon" may also be any name from the PICTURE LIST below: {"type": "counting_objects", "count": 6, "icon": "apple"}
   base_ten_blocks:  {"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}
   equation_box:     {"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}
   clock:            {"type": "clock", "time": "7:20"}
@@ -570,12 +573,34 @@ ELA (K-2 heavy):
   word_box:         {"type": "word_box", "word": "because"}
   handwriting_lines: {"type": "handwriting_lines", "lines": 3}
   picture_choice:   {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
-                    A row of choices the student circles. A word option prints as that word in a box (no picture
-                    is drawn for it), so keep each to 1-3 words and never describe a scene in an option.
+                    A row of choices the student circles. An option that is a name from the PICTURE LIST below is
+                    DRAWN, with its word printed under it. The list is closed: no other picture exists. If ANY
+                    option of a row is not on the list, the whole row prints as plain words in boxes, so when the
+                    student should look at pictures, choose every option of that row from the list (use the exact
+                    words; 1-3 words each; never describe a scene in an option).
+                    "words": false hides the words under the pictures. Use it whenever reading the word would give
+                    the answer: beginning sounds, rhymes, syllable counts, "which one is a ...". A sounds question
+                    looks like {"type": "picture_choice", "options": ["cat", "sun", "pig"], "words": false}.
+                    Options that are meant as words (sight words, "hop / hops", sentences) just print as words.
                     Shape and clock options ARE drawn, and show no word unless you add a "label":
                     {"type": "picture_choice", "options": [{"shape": "circle"}, {"shape": "square"}, {"shape": "triangle", "rotation": 180}]}
                     {"type": "picture_choice", "options": [{"clock": "3:00"}, {"clock": "3:30"}, {"clock": "6:15"}], "letters": true}
                     "letters": true tags the choices A, B, C so the question and the answer can name one.
+                    Add it ONLY when the answer is given as a letter ("B"), and never on a letters-or-sounds
+                    question, where a stray A, B, C beside a picture misleads.
+  pictures:         {"type": "pictures", "items": ["butterfly"]}
+                    One picture from the PICTURE LIST, or several in a row: "What is this?", "Say the name. What
+                    sound does it start with?", sorting, counting mixed things ({"items": ["cat", "dog", "cat"]}).
+                    The names are NOT printed on the student copy (only on the answer key) unless "words": true.
+                    An item may be {"picture": "cat", "label": "Max", "size": "small|medium|large"}; "letters": true
+                    letters the row A, B, C.
+
+PICTURE LIST (every picture that exists; one-colour drawings that print on a copier; use these exact words):
+<<PICTURE LIST>>
+
+Three-letter words on the list (for phonics items that need short words): <<SHORT PICTURE WORDS>>
+If a rule you must follow (short CVC words only, a target sound) leaves no listed word, change the target
+sound or the question. NEVER put an unlisted word in a picture question: its whole row would print as words.
 
 Diagrams (any subject; the renderer draws them, you give only the words, 1-5 words per label):
   cycle_diagram:  {"type": "cycle_diagram", "nodes": ["Evaporation", "Condensation", "Precipitation", "Collection"], "blanks": [1]}
@@ -638,7 +663,11 @@ For SOCIAL STUDIES and ELA:
 For ELA in K-2:
   - Letter identification                       → letter_box
   - Sight word tracing / spelling               → word_box / handwriting_lines
-  - Picture-based vocabulary                    → picture_choice
+  - Picture-based vocabulary, phonics, sorting  → picture_choice with every option from the PICTURE
+                                                  LIST, or pictures for a single picture to name
+  - Community helpers, animals, food, feelings  → pictures from the PICTURE LIST (the list has people at
+    (social studies, science, health)             work, animals, plants, weather, vehicles, feelings)
+  - Counting real things (K-1)                  → counting_objects with a PICTURE LIST name as "icon"
 
 Skip visuals for pure text questions (e.g. "Define photosynthesis",
 "Identify the theme"). If you're not sure whether a visual helps — it
@@ -687,7 +716,8 @@ Rules for hotspot diagrams:
   the answer is the click target.
 
 === END VISUALS ===
-"""
+""".replace("<<PICTURE LIST>>", picture_library.vocabulary_brief()).replace(
+    "<<SHORT PICTURE WORDS>>", ", ".join(picture_library.short_words()))
 
 
 def _renderable_template(recommended, requested: str) -> str:
@@ -1074,6 +1104,8 @@ Respond with ONLY the JSON object."""
         result = {"title": _fallback_title, "raw_content": str(response)}
 
     _attach_standards_glossary(result, curriculum_output)
+    for change in tidy_picture_choices(result):
+        log.info(f"[Content Agent] picture choices: {change}")
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
     return result
 
@@ -1286,8 +1318,12 @@ concern under `issues` instead of failing a check it does not belong to.
    minute or none leaves the other hands for the student to draw and only the
    key shows them; its `choices` print in boxes under it (to circle, or to match
    to several clocks). `shapes` and shape or clock options of a picture_choice are
-   drawn without their names; a word option of a picture_choice prints as the
-   word in a box. None of those is an answer leak. A caption (`label`) or a
+   drawn without their names. The app has a fixed library of small pictures
+   (animals, food, things, people at work, feelings): a picture_choice whose
+   options all have one draws each picture with its word under it (no words
+   when `words` is false), and when any option has none the whole row prints as
+   words in boxes; `pictures` draws library pictures and names them only on the
+   key. None of those is an answer leak. A caption (`label`) or a
    labeled_diagram `subject` that states the answer IS one: flag it.{brief_check_line}
 
 Generate a JSON object:
@@ -1396,6 +1432,27 @@ Respond with ONLY the JSON object."""
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(bracket_violations)} bracketed visuals — forcing rejection"
         )
+
+    # Post-check 3: a question that says "picture" but has an option with no
+    # drawing prints its whole row as words. The sheet still works, so this
+    # never rejects it or touches the score; it rides along in the revision
+    # notes, and the next round (when there is one) picks listed words.
+    unlisted = unlisted_picture_options(content_output)
+    if unlisted:
+        result.setdefault("checks", {})["picture_vocabulary"] = {
+            "pass": False,
+            "notes": f"{len(unlisted)} picture question(s) use a word that has no picture, so the row prints as words",
+        }
+        result["issues"] = (result.get("issues") or []) + [f"No picture: {u}" for u in unlisted]
+        picture_revision = (
+            "These picture questions use a word that is not on the PICTURE LIST, so their choices print as words "
+            "instead of pictures. Replace each such word with one from the PICTURE LIST that fits the question "
+            "(for a sounds question, a listed word with the same sound). "
+            + "; ".join(unlisted[:6]) + (f" (and {len(unlisted) - 6} more)" if len(unlisted) > 6 else "")
+        )
+        existing_notes = result.get("revision_notes") or ""
+        result["revision_notes"] = (existing_notes + "\n\n" + picture_revision) if existing_notes else picture_revision
+        log.info(f"[QA Agent] {len(unlisted)} picture question(s) use unlisted words (noted for revision, not a rejection)")
 
     log.info(f"[QA Agent] Score: {result.get('score', '?')}, Approved: {result.get('approved', '?')}")
     return result
