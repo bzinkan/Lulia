@@ -16,7 +16,7 @@ import html as _html
 import re
 
 from src.lms_agents.tools.template_renderer import THEMES
-from src.lms_agents.tools.visual_renderer import render_visual, get_visual_css
+from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks
 
 
@@ -27,7 +27,13 @@ def _fit_svg(svg_html: str) -> str:
     why visuals look tiny on a 1080px slide. We strip those, set width/height 100%,
     and add preserveAspectRatio so the viewBox content scales up to fill the box
     without distortion.
+
+    A picture-choice row is HTML cards holding several small drawings, not one
+    SVG: it is returned as it is and enlarged by the slide CSS (.pc-row).
     """
+    if 'class="pc-row' in svg_html:
+        return svg_html
+
     def fix(m: re.Match) -> str:
         tag = m.group(0)
         tag = re.sub(r'\s(width|height)="[^"]*"', "", tag)
@@ -46,8 +52,9 @@ _BIG_VISUALS = {
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
     "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
+    "clock", "shapes", "pictures",
 }
-_CHOICE_VISUALS = {"picture_choice"}
+_CHOICE_VISUALS = {"picture_choice", "picture_options"}
 _WRITING_VISUALS = {"handwriting_lines"}
 
 
@@ -71,10 +78,16 @@ def _theme_vars(theme: str) -> str:
 
 
 def _choice_options(visual: dict) -> list[str]:
+    """Word options of a choice visual; [] when any option is drawn (a picture,
+    a shape or a clock), which the caller shows through the visual renderer's
+    own cards."""
+    if choices_are_drawn(visual):
+        return []
     for k in ("options", "choices", "words", "items"):
         v = visual.get(k)
         if isinstance(v, list) and v:
-            return [str(x) for x in v]
+            return [str(x.get("label") or x.get("picture") or x.get("text") or "") if isinstance(x, dict) else str(x)
+                    for x in v]
     return []
 
 
@@ -126,6 +139,12 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
     .card .lab{{width:54px;height:54px;border-radius:50%;background:var(--t-primary);color:#fff;
       font-weight:800;font-size:30px;display:flex;align-items:center;justify-content:center;}}
     .card .wd{{font-size:{52 if band == 'k2' else 40}px;font-weight:700;color:var(--t-primary-darkest);}}
+    /* Picture-choice cards are HTML, not one SVG: enlarge the row, keep each card's own drawing size. */
+    .slide .vcol .pc-row,.slide .drawn-choices .pc-row{{zoom:2.4;justify-content:center;}}
+    .slide .vcol .pc-row svg,.slide .drawn-choices .pc-row svg{{width:auto;height:auto;}}
+    .drawn-choices .question-visual{{margin:0;padding:0;align-items:center;}}
+    /* A caption can carry the choices ("Choose: 10:00  10:30  6:10"): readable from the back row. */
+    .slide .vcol .visual-label,.slide .drawn-choices .visual-label{{font-size:{chip + 4}px;font-style:normal;font-weight:700;color:var(--t-text);}}
     .writelines{{width:60%;max-width:1000px;margin:54px auto 0;}}
     .writeline{{height:0;border-bottom:4px solid var(--t-text);
       border-top:2px dashed var(--t-primary-lighter);margin:46px 0;}}
@@ -219,7 +238,9 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
             cards = "".join(
                 f'<div class="card"><div class="lab">{labels[j] if j < 6 else "•"}</div>'
                 f'<div class="wd">{_html.escape(str(o))}</div></div>'
-                for j, o in enumerate(opts)) or '<div class="answer">(no options)</div>'
+                for j, o in enumerate(opts))
+            if not cards:   # drawn choices (shapes, clocks): the renderer's own cards, enlarged
+                cards = f'<div class="drawn-choices">{render_visual(visual)}</div>'
             inner = (f'<div class="wrap">{header(i)}'
                      f'<div class="body center"><div class="prompt full">{qt}</div>'
                      f'<div class="cards">{cards}</div></div></div>')
@@ -276,6 +297,8 @@ def _visual_col(visual, reveal: bool = False) -> str:
         return ""
     if reveal and visual.get("blanks"):
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
+    elif reveal:
+        visual = for_answer_key(visual)       # ... and a clock's hands and time, a shape's name
     svg = render_visual(visual)
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 

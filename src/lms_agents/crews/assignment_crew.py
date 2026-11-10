@@ -32,6 +32,8 @@ from src.lms_agents.tools.pedagogy_director import (
     generate_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb
+from src.lms_agents.tools import picture_library
+from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
 
@@ -499,8 +501,31 @@ K-2 math (use heavily for 1st-2nd grade math):
   ten_frame:        {"type": "ten_frame", "value": 5}
   number_bond:      {"type": "number_bond", "whole": 10, "part1": 7, "part2": 3}
   counting_objects: {"type": "counting_objects", "count": 6, "icon": "circle|square|star"}
+                    "icon" may also be any name from the PICTURE LIST below: {"type": "counting_objects", "count": 6, "icon": "apple"}
   base_ten_blocks:  {"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}
   equation_box:     {"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}
+  clock:            {"type": "clock", "time": "7:20"}
+                    A real analog clock: numbers 1-12, a short hour hand, a long minute hand. Its time is NEVER
+                    printed on the student copy, so it cannot give the answer away.
+                    "minute_labels": true prints 00, 5, 10, ... 55 around the face (telling time to five minutes).
+                    "hands": "hour" | "minute" | "none" leaves hands off for the student to draw
+                    ("Draw the minute hand to show 5:40" -> "time": "5:40", "hands": "hour"); the answer key draws them.
+                    "answer_box": true adds a box under the clock for writing the time (only when the student writes it).
+                    "choices": ["10:00", "10:30", "6:10"] prints boxes under the clock to circle ("Circle the time";
+                    also ["a.m.", "p.m."]).
+                    Several clocks side by side ("Which clock shows 4:35?"):
+                    {"type": "clock", "clocks": [{"time": "7:20"}, {"time": "4:35"}, {"time": "7:40"}]}
+                    They are lettered A, B, C (or give each a "label"); refer to them by letter.
+                    MATCHING clocks to digital times needs the times on the page: add "choices" with one time
+                    per clock, e.g. "clocks": [{"time": "4:35"}, {"time": "9:50"}], "choices": ["9:50", "4:35"].
+  shapes:           {"type": "shapes", "shapes": ["circle", "square", "triangle"]}
+                    Real drawings in a row. Names: circle, oval, square, rectangle, triangle, right_triangle, rhombus,
+                    trapezoid, parallelogram, pentagon, hexagon, octagon, star, heart, semicircle, quarter_circle;
+                    solids: cube, rectangular_prism, sphere, cylinder, cone, pyramid.
+                    An entry may be {"shape": "triangle", "rotation": 180, "size": "small|medium|large", "label": "A"};
+                    "letters": true letters the row A, B, C. "?" draws an empty box (the next shape in a pattern).
+                    One shape alone: {"type": "shapes", "shapes": [{"shape": "hexagon", "rotation": 15}]}.
+                    A shape's name is printed only on the answer key.
 
 3-5 math:
   fraction_bar:     {"type": "fraction_bar", "numerator": 3, "denominator": 8}
@@ -540,12 +565,42 @@ Geometry (3-12):
 Science (any grade):
   data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
   labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
+                    A labeling task for a diagram the TEACHER supplies: it prints the subject, a word bank and
+                    numbered lines, and draws no picture. Never use it to describe a clock, a shape, a map or a scene.
 
 ELA (K-2 heavy):
   letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}
   word_box:         {"type": "word_box", "word": "because"}
   handwriting_lines: {"type": "handwriting_lines", "lines": 3}
   picture_choice:   {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
+                    A row of choices the student circles. An option that is a name from the PICTURE LIST below is
+                    DRAWN, with its word printed under it. The list is closed: no other picture exists. If ANY
+                    option of a row is not on the list, the whole row prints as plain words in boxes, so when the
+                    student should look at pictures, choose every option of that row from the list (use the exact
+                    words; 1-3 words each; never describe a scene in an option).
+                    "words": false hides the words under the pictures. Use it whenever reading the word would give
+                    the answer: beginning sounds, rhymes, syllable counts, "which one is a ...". A sounds question
+                    looks like {"type": "picture_choice", "options": ["cat", "sun", "pig"], "words": false}.
+                    Options that are meant as words (sight words, "hop / hops", sentences) just print as words.
+                    Shape and clock options ARE drawn, and show no word unless you add a "label":
+                    {"type": "picture_choice", "options": [{"shape": "circle"}, {"shape": "square"}, {"shape": "triangle", "rotation": 180}]}
+                    {"type": "picture_choice", "options": [{"clock": "3:00"}, {"clock": "3:30"}, {"clock": "6:15"}], "letters": true}
+                    "letters": true tags the choices A, B, C so the question and the answer can name one.
+                    Add it ONLY when the answer is given as a letter ("B"), and never on a letters-or-sounds
+                    question, where a stray A, B, C beside a picture misleads.
+  pictures:         {"type": "pictures", "items": ["butterfly"]}
+                    One picture from the PICTURE LIST, or several in a row: "What is this?", "Say the name. What
+                    sound does it start with?", sorting, counting mixed things ({"items": ["cat", "dog", "cat"]}).
+                    The names are NOT printed on the student copy (only on the answer key) unless "words": true.
+                    An item may be {"picture": "cat", "label": "Max", "size": "small|medium|large"}; "letters": true
+                    letters the row A, B, C.
+
+PICTURE LIST (every picture that exists; one-colour drawings that print on a copier; use these exact words):
+<<PICTURE LIST>>
+
+Three-letter words on the list (for phonics items that need short words): <<SHORT PICTURE WORDS>>
+If a rule you must follow (short CVC words only, a target sound) leaves no listed word, change the target
+sound or the question. NEVER put an unlisted word in a picture question: its whole row would print as words.
 
 Diagrams (any subject; the renderer draws them, you give only the words, 1-5 words per label):
   cycle_diagram:  {"type": "cycle_diagram", "nodes": ["Evaporation", "Condensation", "Precipitation", "Collection"], "blanks": [1]}
@@ -580,9 +635,12 @@ students a grounded representation to reason from:
   - Part-part-whole or missing addend           → number_bond OR bar_model
   - Word problem with known/unknown parts       → bar_model
   - Counting or small quantity (K-2)            → counting_objects OR ten_frame
+  - Telling time, reading or drawing clock hands → clock (never a description of a clock)
+  - Naming, sorting, counting or comparing      → shapes, or picture_choice with {"shape": ...}
+    shapes; flat or solid; patterns (K-2)         options for "circle the ..."
   - Plotting points / graphing lines            → coordinate_grid
   - Input/output tables                         → function_table
-  - Naming a 2D shape / counting sides          → polygon (regular)
+  - Naming a 2D shape / counting sides (3+)     → polygon (regular)
   - Classifying a triangle / shape with sides   → polygon with side_labels
   - Angle identification or measurement         → angle (with degrees)
   - Right-angle recognition                     → angle with degrees=90
@@ -605,13 +663,22 @@ For SOCIAL STUDIES and ELA:
 For ELA in K-2:
   - Letter identification                       → letter_box
   - Sight word tracing / spelling               → word_box / handwriting_lines
-  - Picture-based vocabulary                    → picture_choice
+  - Picture-based vocabulary, phonics, sorting  → picture_choice with every option from the PICTURE
+                                                  LIST, or pictures for a single picture to name
+  - Community helpers, animals, food, feelings  → pictures from the PICTURE LIST (the list has people at
+    (social studies, science, health)             work, animals, plants, weather, vehicles, feelings)
+  - Counting real things (K-1)                  → counting_objects with a PICTURE LIST name as "icon"
 
 Skip visuals for pure text questions (e.g. "Define photosynthesis",
 "Identify the theme"). If you're not sure whether a visual helps — it
 probably does. Err on the side of including one.
 A visual must show exactly what its question describes and must not give
 the answer away (leave an unknown part unshaded or labelled "?").
+Every word you put in a visual is PRINTED on the student copy: its "label"
+caption, a labeled_diagram's "subject", an option's text. None of them may
+state or hint at the answer. Never caption a clock with its time ("Clock
+showing 3:00") or a shape with its name when the question asks for it; a
+caption may hold the choices ("Choose: 10:00   10:30   6:10") or be left out.
 
 === HOTSPOT-LABELING ACTIVITIES (special case) ===
 
@@ -649,7 +716,8 @@ Rules for hotspot diagrams:
   the answer is the click target.
 
 === END VISUALS ===
-"""
+""".replace("<<PICTURE LIST>>", picture_library.vocabulary_brief()).replace(
+    "<<SHORT PICTURE WORDS>>", ", ".join(picture_library.short_words()))
 
 
 def _renderable_template(recommended, requested: str) -> str:
@@ -1036,6 +1104,8 @@ Respond with ONLY the JSON object."""
         result = {"title": _fallback_title, "raw_content": str(response)}
 
     _attach_standards_glossary(result, curriculum_output)
+    for change in tidy_picture_choices(result):
+        log.info(f"[Content Agent] picture choices: {change}")
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
     return result
 
@@ -1243,7 +1313,18 @@ concern under `issues` instead of failing a check it does not belong to.
    hundredths_grid shades `shaded` cells dark and `shaded_more` cells lighter on
    one 10x10 grid, row by row unless `fill` is "columns". fraction_circle draws
    every circle the same size unless each has a `size`; flag identical circles
-   only when the stem says the wholes differ.{brief_check_line}
+   only when the stem says the wholes differ. A `clock` draws its hands from
+   `time` and never prints the time on the student copy; `hands` set to hour,
+   minute or none leaves the other hands for the student to draw and only the
+   key shows them; its `choices` print in boxes under it (to circle, or to match
+   to several clocks). `shapes` and shape or clock options of a picture_choice are
+   drawn without their names. The app has a fixed library of small pictures
+   (animals, food, things, people at work, feelings): a picture_choice whose
+   options all have one draws each picture with its word under it (no words
+   when `words` is false), and when any option has none the whole row prints as
+   words in boxes; `pictures` draws library pictures and names them only on the
+   key. None of those is an answer leak. A caption (`label`) or a
+   labeled_diagram `subject` that states the answer IS one: flag it.{brief_check_line}
 
 Generate a JSON object:
 {{
@@ -1351,6 +1432,27 @@ Respond with ONLY the JSON object."""
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(bracket_violations)} bracketed visuals — forcing rejection"
         )
+
+    # Post-check 3: a question that says "picture" but has an option with no
+    # drawing prints its whole row as words. The sheet still works, so this
+    # never rejects it or touches the score; it rides along in the revision
+    # notes, and the next round (when there is one) picks listed words.
+    unlisted = unlisted_picture_options(content_output)
+    if unlisted:
+        result.setdefault("checks", {})["picture_vocabulary"] = {
+            "pass": False,
+            "notes": f"{len(unlisted)} picture question(s) use a word that has no picture, so the row prints as words",
+        }
+        result["issues"] = (result.get("issues") or []) + [f"No picture: {u}" for u in unlisted]
+        picture_revision = (
+            "These picture questions use a word that is not on the PICTURE LIST, so their choices print as words "
+            "instead of pictures. Replace each such word with one from the PICTURE LIST that fits the question "
+            "(for a sounds question, a listed word with the same sound). "
+            + "; ".join(unlisted[:6]) + (f" (and {len(unlisted) - 6} more)" if len(unlisted) > 6 else "")
+        )
+        existing_notes = result.get("revision_notes") or ""
+        result["revision_notes"] = (existing_notes + "\n\n" + picture_revision) if existing_notes else picture_revision
+        log.info(f"[QA Agent] {len(unlisted)} picture question(s) use unlisted words (noted for revision, not a rejection)")
 
     log.info(f"[QA Agent] Score: {result.get('score', '?')}, Approved: {result.get('approved', '?')}")
     return result

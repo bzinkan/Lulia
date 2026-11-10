@@ -184,8 +184,19 @@ def test_looks_switch_on_the_drawing_hooks():
     assert "body.look-cut_paper .pic-flat { display: inline; }" in k2 and "body.look-cut_paper .pic-ink { display: none; }" in k2
     assert "--pic-tile" not in k2.split("body.look-cut_paper .shape-face")[1].split("</style>")[0]
     assert "body.look-workbook { --pic-tile: #DCEDEF;" in g35 and "body.look-workbook .shape-c1 { --shape-fill: #6FB1BB; }" in g35
-    assert "pic-flat" not in g35 and "pic-ink" not in g35                                              # 3-5 keeps the one-ink drawing
-    assert "shape-face" not in classic and "--shape-fill" not in classic and "--pic-tile" not in classic and "pic-flat" not in classic
+    # The drawings carry the hooks in their markup on every sheet (class="pic-flat", var(--pic-tile, ...)), so what
+    # must be absent is a stylesheet rule that turns one on: a selector (".pic-flat") or a value being set ("--pic-tile:").
+    assert ".pic-flat" not in g35 and ".pic-ink" not in g35                                            # 3-5 keeps the one-ink drawing
+    for rule in (".shape-face {", ".shape-face{", "--shape-fill:", "--pic-tile:", ".pic-flat", ".pic-ink"):
+        assert rule not in classic, rule
+    # and the hooks are really there to be switched: a K-2 page with a picture and a shape on it
+    drawn = dict(_content())
+    drawn["questions"] = [dict(q) for q in drawn["questions"]]
+    drawn["questions"][0]["visual"] = {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
+    drawn["questions"][1]["visual"] = {"type": "shapes", "shapes": ["circle", "square"]}
+    page = tr.render_template("worksheet", drawn, meta=K)
+    assert page.count('<g class="pic-flat" display="none">') == 3 and page.count('<g class="pic-ink">') == 3
+    assert page.count('<g class="shape-face" display="none">') == 2 and 'class="shape-item shape-c1"' in page
 
 
 # ---------------------------------------------------------------------------

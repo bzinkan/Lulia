@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks
 
 log = logging.getLogger(__name__)
@@ -666,11 +666,12 @@ _NARROW_VISUALS = {
     "base_ten_blocks", "fraction_circle", "fraction_bar", "bar_model", "number_line", "area_model",
     "hundredths_grid", "letter_box", "polygon", "angle",
 }
-# Visuals as wide as what they hold (one clock or three, three shapes or six):
+# Visuals as wide as what they hold (one clock or three, three shapes or six,
+# one picture or a row of them):
 # two across only when the drawing itself is narrow enough to stay readable in
 # a cell about 345 px wide. `visual_renderer.natural_width` measures the
 # drawing; a renderer without it cannot draw these, and they keep the full width.
-_MEASURED_VISUALS = {"clock", "shapes"}
+_MEASURED_VISUALS = {"clock", "shapes", "pictures"}
 HALF_WIDTH_PX = 430
 TWO_COLUMN_MIN_QUESTIONS = 6
 TWO_COLUMN_MAX_STEM = 90
@@ -976,7 +977,9 @@ def _visual_for(q: dict, answer_key: bool):
     # the key shows them.
     if isinstance(v, dict) and answer_key and v.get("blanks") and str(v.get("type") or "").lower() in MERMAID_TYPES:
         return {**v, "reveal": True}
-    return v
+    # Clocks and shapes: the key draws the hands the student had to draw, prints
+    # the time and names each shape; the student copy never does.
+    return for_answer_key(v) if answer_key else v
 
 
 def standards_glossary(content: dict) -> dict:
@@ -1219,7 +1222,7 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
     for q in questions:
         num = q.get("question_number", "")
         text = q.get("question_text", "")
-        visual_html = render_visual(q.get("visual"))
+        visual_html = render_visual(_visual_for(q, answer_key))
         if answer_key:
             tail = f'<div class="key-answer"><span class="answer-key-answer">{q.get("answer", "")}</span></div>'
         else:
