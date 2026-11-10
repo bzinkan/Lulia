@@ -116,7 +116,7 @@ def test_the_vocabulary_is_closed_and_exact():
 # ---------------------------------------------------------------------------
 def test_picture_choice_draws_library_pictures_with_their_words():
     out = vr.render_visual(PETS)
-    assert out.count('<div class="pc-art"><svg') == 3 and ">picture<" not in out
+    assert out.count('<div class="pc-art pc-tile pic-c') == 3 and ">picture<" not in out
     for word in PETS["options"]:
         assert f'<div class="pc-word">{word}</div>' in out
     assert out == vr.render_visual(copy.deepcopy(PETS))                            # the same drawing every time
@@ -226,7 +226,7 @@ def test_templates_draw_pictures_and_name_them_only_on_the_key(template):
     student = tr.render_template(template, content)
     key = tr.render_template(template, content, answer_key=True)
     copies = 2 if student.count("Which one says moo?") == 2 else 1                   # a short exit ticket prints twice
-    assert student.count('<div class="pc-art"><svg') == 3 * copies, template
+    assert student.count('<div class="pc-art pc-tile pic-c') == 3 * copies, template
     assert 'class="pc-key"' not in student and '<div class="pc-key">cow</div>' in key, template
     assert ">frog</text>" not in student and ">frog</text>" in key, template
     assert student.count(pl.picture_svg("banana", 40, x=6, y=6)) == copies, template
@@ -346,3 +346,14 @@ def test_cards_and_drawings_take_their_colours_from_the_theme():
     drawn = vr.render_visual(PETS)
     assert drawn.count('style="color:var(--t-text, #1C1917)"') == 3 and "currentColor" in drawn
     assert 'style="color:#3b2a1e"' in pl.picture_svg("cat", 40, color="#3b2a1e")   # a caller may name the ink outright
+
+
+def test_pictures_sit_on_a_tile_a_look_can_colour():
+    cards = vr.render_visual(PETS)
+    for slot in ("c0", "c1", "c2"):
+        assert f'<div class="pc-art pc-tile pic-{slot}"><svg' in cards
+    mixed = vr.render_visual({"type": "picture_choice", "options": [{"shape": "circle"}, {"clock": "3:00"}, {"picture": "cat"}]})
+    assert mixed.count("pc-tile") == 1                                              # shapes and clocks get no tile
+    row = vr.render_visual({"type": "pictures", "items": ["cat", "dog", "zzz"]})
+    assert row.count('<rect class="pic-tile pic-c') == 2 and 'fill="var(--pic-tile, transparent)"' in row   # invisible by default
+    assert "pic-tile" not in vr.render_visual({"type": "counting_objects", "count": 3, "icon": "apple"})

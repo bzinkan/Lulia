@@ -181,6 +181,8 @@ VISUAL_CSS = """
 .pc-row.pc-drawn.pc-wide { --pc-min: 80px; }  /* clocks */
 .pc-card.pc-lettered { padding-top: 16px; }
 .pc-art { max-width: 100%; }
+/* Look hooks, all off by default (see LOOK HOOKS in this module). */
+.pc-tile { background: var(--pic-tile, transparent); border-radius: var(--pic-tile-radius, 0); padding: var(--pic-tile-pad, 0); }
 .pc-art svg { display: block; max-width: 100%; height: auto; }
 .pc-word {
   max-width: 100%; font-size: 14px; font-weight: 700; line-height: 1.2; font-style: normal;
@@ -1583,9 +1585,12 @@ def shape_name(word) -> str | None:
 def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> str | None:
     """SVG for one named shape centred on (cx, cy) inside a square of half-side
     h. White fill and a dark outline; a solid's far faces get a light tint and
-    its hidden edges are dashed. None for a name this module does not draw."""
+    its hidden edges are dashed. None for a name this module does not draw.
+    The fill reads `--shape-fill` first (a look hook), then the page's `--t-bg`."""
     def p(x: float, y: float) -> str:
         return f"{cx + x * h:.1f},{cy + y * h:.1f}"
+
+    BG = SHAPE_FILL_VAR      # shadows the module's BG inside this function only
 
     ink = f'stroke="{TEXT}" stroke-width="{sw}" stroke-linejoin="round" stroke-linecap="round"'
     thin = f'fill="none" stroke="{TEXT}" stroke-width="{max(1.0, sw * 0.55):.1f}" stroke-linecap="round"'
@@ -1654,6 +1659,79 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
     return None
 
 
+# ---------------------------------------------------------------------------
+# LOOK HOOKS. A page look (sheet_looks.py: cut paper for K-2, workbook for 3-5)
+# is a theme plus a body class; it restyles drawings from its stylesheet and
+# never passes anything into render_visual. Beyond the --t-* theme variables,
+# these are the handles it gets. Every one is off by default, so the classic
+# sheet and a look that ignores them draw exactly as before.
+#
+#   --shape-fill     fill of a flat shape and of a solid's front face
+#                    (default: the page's --t-bg)
+#   .shape-item      <g> around each drawn shape; .shape-c0 .. .shape-c3 is its
+#                    position in the row or among the choices, modulo 4, so a
+#                    look can give neighbours different paper colours
+#   .shape-face      <g> holding a small face (eyes, smile, cheeks) inside every
+#                    flat shape. Emitted with display="none"; a look shows it
+#                    with `.shape-face { display: inline }`. Solids have none.
+#   --pic-tile       background of the tile behind a library picture
+#                    (default: transparent); --pic-tile-radius, --pic-tile-pad
+#   .pc-tile         the tile in a picture_choice card (an HTML div)
+#   .pic-tile        the tile in a `pictures` row (an SVG rect, rx set in CSS);
+#                    .pic-c0 .. .pic-c3 is its position modulo 4 on both
+# ---------------------------------------------------------------------------
+SHAPE_FILL_VAR = f"var(--shape-fill, {BG})"
+PIC_TILE_VAR = "var(--pic-tile, transparent)"
+
+
+def _incircle(points: list[tuple[float, float]]) -> tuple[float, float, float]:
+    """(x, y, r) of a circle that fits inside a convex-ish polygon: its area
+    centroid and the distance from there to the nearest edge."""
+    area = cx = cy = 0.0
+    n = len(points)
+    for i in range(n):
+        (x1, y1), (x2, y2) = points[i], points[(i + 1) % n]
+        cross = x1 * y2 - x2 * y1
+        area += cross
+        cx += (x1 + x2) * cross
+        cy += (y1 + y2) * cross
+    cx, cy = cx / (3 * area), cy / (3 * area)
+    r = min(
+        abs((x2 - x1) * (y1 - cy) - (x1 - cx) * (y2 - y1)) / math.hypot(x2 - x1, y2 - y1)
+        for (x1, y1), (x2, y2) in ((points[i], points[(i + 1) % n]) for i in range(n))
+    )
+    return cx, cy, r
+
+
+# Where a face sits in each flat shape: (x, y, radius of the room it has), in
+# the shape's own unit box. Solids get no face.
+_FACE_ROOM: dict[str, tuple[float, float, float]] = {name: _incircle(pts) for name, pts in _POLYGON_SHAPES.items()}
+_FACE_ROOM.update({
+    "circle": (0.0, 0.0, 0.9), "oval": (0.0, 0.0, 0.62), "semicircle": (0.0, 0.005, 0.475),
+    "quarter_circle": (-0.129, 0.129, 0.621), "heart": (0.0, -0.02, 0.5),
+})
+
+
+def _shape_face(name: str, cx: float, cy: float, h: float) -> str:
+    """The hidden face of a flat shape (two eyes, a smile, two cheeks), sized to
+    the room inside it. display="none" unless a look's stylesheet shows it."""
+    room = _FACE_ROOM.get(name)
+    if not room:
+        return ""
+    fx, fy, s = cx + room[0] * h, cy + room[1] * h, 1.36 * room[2] * h / 60.0   # 60: the face is drawn on a 120 box
+    eyes = "".join(
+        f'<circle cx="{fx + side * 13 * s:.1f}" cy="{fy - 6 * s:.1f}" r="{5.2 * s:.1f}" fill="{TEXT}"/>'
+        f'<circle cx="{fx + side * 13 * s + 1.6 * s:.1f}" cy="{fy - 7.8 * s:.1f}" r="{1.7 * s:.1f}" fill="#fff"/>'
+        f'<circle cx="{fx + side * 25 * s:.1f}" cy="{fy + 7 * s:.1f}" r="{6 * s:.1f}" fill="#fff" opacity=".45"/>'
+        for side in (-1, 1)
+    )
+    smile = (
+        f'<path d="M{fx - 11 * s:.1f} {fy + 8 * s:.1f} Q{fx:.1f} {fy + 20 * s:.1f} {fx + 11 * s:.1f} {fy + 8 * s:.1f}" '
+        f'fill="none" stroke="{TEXT}" stroke-width="{max(1.0, 3.2 * s):.1f}" stroke-linecap="round"/>'
+    )
+    return f'<g class="shape-face" display="none">{eyes}{smile}</g>'
+
+
 # Half-side of a shape as a share of its cell. The farthest corner of any shape
 # is 1.27 half-sides from its centre (a triangle's), so at 0.37 a shape turned
 # to any angle still sits inside the cell and is never clipped.
@@ -1710,15 +1788,16 @@ def _shape_items(v: dict) -> list[dict]:
     return items
 
 
-def _shape_at(item: dict, cx: float, cy: float, half: float, sw: float = 2.5) -> str:
+def _shape_at(item: dict, cx: float, cy: float, half: float, sw: float = 2.5, slot: int = 0) -> str:
     """One shapes entry drawn at (cx, cy): the shape (rotated), an empty
     dashed box holding "?" for a blank, or the word in a dashed box when it
-    names nothing this module draws."""
+    names nothing this module draws. `slot` is its position in the row or
+    among the choices (a look hook, see LOOK HOOKS)."""
     parts = None if item["blank"] else (_shape_parts(item["name"], cx, cy, half, sw) if item["name"] else None)
     if parts:
-        if item["rotation"]:
-            return f'<g transform="rotate({item["rotation"]:.0f} {cx:.1f} {cy:.1f})">{parts}</g>'
-        return parts
+        parts += _shape_face(item["name"], cx, cy, half)
+        turn = f' transform="rotate({item["rotation"]:.0f} {cx:.1f} {cy:.1f})"' if item["rotation"] else ""
+        return f'<g class="shape-item shape-c{slot % 4}"{turn}>{parts}</g>'
     box = (
         f'<rect x="{cx - half * 0.9:.1f}" y="{cy - half * 0.9:.1f}" width="{half * 1.8:.1f}" height="{half * 1.8:.1f}" '
         f'rx="6" fill="{BG}" stroke="{TEXT}" stroke-width="{max(1.2, sw * 0.6):.1f}" stroke-dasharray="5 4"/>'
@@ -1783,7 +1862,7 @@ def _render_shapes(v: dict) -> str:
     for i, it in enumerate(items):
         cx = (i % per_row) * (cell + gap) + cell / 2
         y0 = (i // per_row) * (cell + cap_h)
-        out.append(_shape_at(it, cx, y0 + cell / 2, base * it["scale"] * _SHAPE_FILL, sw))
+        out.append(_shape_at(it, cx, y0 + cell / 2, base * it["scale"] * _SHAPE_FILL, sw, slot=i))
         if captions[i]:
             out.append(
                 f'<text x="{cx:.1f}" y="{y0 + cell + 14:.1f}" text-anchor="middle" font-size="{12 if reveal else 14}" '
@@ -1869,6 +1948,12 @@ def _render_pictures(v: dict) -> str:
         y0 = (i // per_row) * (cell + cap_h)
         side = base * it["scale"] * 0.84
         drawing = picture_library.picture_svg(it["word"], side, x=cx - side / 2, y=y0 + (cell - side) / 2) if it["name"] else None
+        if drawing:   # the tile behind it: invisible unless a look sets --pic-tile
+            pad = side * 0.07
+            drawing = (
+                f'<rect class="pic-tile pic-c{i % 4}" x="{cx - side / 2 - pad:.1f}" y="{y0 + (cell - side) / 2 - pad:.1f}" '
+                f'width="{side + 2 * pad:.1f}" height="{side + 2 * pad:.1f}" fill="{PIC_TILE_VAR}"/>'
+            ) + drawing
         out.append(drawing or _shape_at({"blank": False, "name": None, "word": it["word"], "rotation": 0.0},
                                         cx, y0 + cell / 2, base * 0.4))
         if captions[i]:
@@ -1974,7 +2059,7 @@ def _choice_cards(v: dict) -> list[dict]:
             svg = (
                 f'<svg width="{art:.0f}" height="{art:.0f}" viewBox="0 0 {art:.0f} {art:.0f}" '
                 f'xmlns="http://www.w3.org/2000/svg">'
-                + _shape_at(p, art / 2, art / 2, art * _SHAPE_FILL * p["scale"] / top)
+                + _shape_at(p, art / 2, art / 2, art * _SHAPE_FILL * p["scale"] / top, slot=i)
                 + "</svg>"
             )
             key = (p.get("word_key") or p["name"].replace("_", " ")) if reveal else ""
@@ -1996,7 +2081,7 @@ def _choice_cards(v: dict) -> list[dict]:
         elif kind == "picture":
             word = p["label"] or (p["name"] if show_words else "")
             cards.append({"art": picture_library.picture_svg(p["name"], art) or "", "word": word,
-                          "key": p["name"] if reveal and not word else "", "wide": False})
+                          "key": p["name"] if reveal and not word else "", "wide": False, "tile": True})
         else:
             cards.append({"art": "", "word": p or chr(65 + i), "key": "", "wide": False})
     return cards
@@ -2087,7 +2172,7 @@ def _render_picture_choice(v: dict) -> str:
         out.append(
             f'<div class="pc-card{width}{" pc-lettered" if lettered else ""}">'
             + (f'<span class="pc-letter">{chr(65 + i)}</span>' if lettered else "")
-            + (f'<div class="pc-art">{c["art"]}</div>' if c["art"] else "")
+            + (f'<div class="pc-art{f" pc-tile pic-c{i % 4}" if c.get("tile") else ""}">{c["art"]}</div>' if c["art"] else "")
             + (f'<div class="pc-word">{html.escape(c["word"])}</div>' if c["word"] else "")
             + (f'<div class="pc-key">{html.escape(c["key"])}</div>' if c["key"] else "")
             + "</div>"

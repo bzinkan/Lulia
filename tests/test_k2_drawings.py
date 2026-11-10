@@ -190,7 +190,7 @@ def test_shapes_rotation_size_letters_blank_and_unknown():
         if pts:
             assert max((x * x + y * y) ** 0.5 for x, y in pts) * vr._SHAPE_FILL < 0.49, name
     many = vr.render_visual({"type": "shapes", "shapes": ["circle", "triangle"] * 5})
-    assert many.count("<circle") == 5 and many.count("<polygon") == 5             # counting questions wrap to rows
+    assert many.count('class="shape-item') == 10 and many.count("<polygon") == 5   # counting questions wrap to rows
 
 
 def test_a_caption_never_names_the_one_shape_shown():
@@ -291,7 +291,7 @@ def test_unknown_types_still_fall_back_to_a_placeholder():
     out = vr.render_visual({"type": "western_hemisphere_map", "label": "North and South America"})
     assert "visual-placeholder" in out and "western_hemisphere_map" in out
     assert vr.render_visual({"type": "clock", "clocks": "nonsense"}).count("<svg") == 1   # bad input never raises
-    assert vr.render_visual({"type": "shapes", "shapes": [None, 3, {"shape": "circle"}]}).count("<circle") == 1
+    assert vr.render_visual({"type": "shapes", "shapes": [None, 3, {"shape": "circle"}]}).count('class="shape-item') == 1
     assert vr.for_answer_key(None) is None and vr.for_answer_key({"type": "ten_frame", "value": 3}) == {"type": "ten_frame", "value": 3}
 
 
@@ -400,3 +400,28 @@ def test_prompts_teach_the_clock_and_the_shapes():
     errors: list[str] = []
     assert dg._check_visual({"type": "clock", "time": "3:00"}, "teach 1", errors)["type"] == "clock" and not errors
     assert dg._check_visual({"type": "sundial"}, "teach 1", errors) is None and errors
+
+
+# ---------------------------------------------------------------------------
+# 7. Look hooks: handles for a page look's stylesheet, all off by default
+# ---------------------------------------------------------------------------
+def test_look_hooks_change_nothing_until_a_stylesheet_uses_them():
+    """The cut-paper look colours shapes, shows faces and puts pictures on paper
+    tiles from CSS alone. The drawings only offer the handles."""
+    row = vr.render_visual({"type": "shapes", "shapes": ["circle", {"shape": "triangle", "rotation": 45}, "cube", "square", "oval", "?"]})
+    assert row.count('class="shape-item') == 5                                      # the blank is not a shape
+    for slot in ("c0", "c1", "c2", "c3", "c0"):
+        assert f'class="shape-item shape-{slot}"' in row
+    assert 'class="shape-item shape-c1" transform="rotate(45 ' in row               # the face turns with its shape
+    assert row.count("var(--shape-fill, var(--t-bg, #FFFFFF))") == 5                # falls back to the page colour
+    assert row.count('<g class="shape-face" display="none">') == 4                  # hidden; none on the cube
+    assert set(vr._FACE_ROOM) == set(vr.supported_shapes()) - set(vr._SOLID_SHAPES)
+    assert all(r > 0.3 for _, _, r in vr._FACE_ROOM.values())                       # every flat shape has room for one
+    cards = vr.render_visual(PICK_CIRCLE)
+    assert cards.count('<g class="shape-face" display="none">') == 3 and 'class="pc-art"><svg' in cards
+    for slot in ("c0", "c1", "c2"):
+        assert f'class="shape-item shape-{slot}"' in cards
+    assert "pc-tile" not in cards and "shape-face" not in vr.render_visual({"type": "clock", "time": "3:00"})
+    css = vr.get_visual_css()
+    assert ".pc-tile { background: var(--pic-tile, transparent);" in css
+    assert "shape-face" not in css and "--shape-fill" not in css                    # no rule turns anything on here
