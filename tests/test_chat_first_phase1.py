@@ -544,7 +544,11 @@ def test_refine_round_trips_through_the_api():
         got = httpx.get(f"{API}/api/v1/assignments/{new_id}", headers=auth(owner), timeout=15).json()
         assert got["version"] == 2 and got["source_assignment_id"] == aid and got["status"] == "complete"
         assert got["content_json"]["questions"][0] == content["questions"][0]
-        assert render_template("worksheet", got["content_json"]) == got["student_html"]
+        # byte for byte, given the sheet's work order: its grade picks the look (tools/sheet_looks.py)
+        from src.lms_agents.tools.sheet_looks import meta_from
+        meta = meta_from({"grade_level": "4", "subject": "Mathematics", "topic": "comparing fractions"})
+        assert render_template("worksheet", got["content_json"], meta=meta) == got["student_html"]
+        assert "look-workbook" in got["student_html"]
         assert httpx.get(f"{API}/api/v1/assignments/{aid}", headers=auth(owner), timeout=15).json()["version"] == 1
     finally:
         from src.lms_agents.tools.db import get_connection

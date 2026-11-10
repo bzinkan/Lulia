@@ -1,0 +1,293 @@
+"""The look of a sheet by grade band (Phase 39): cut paper for K-2, workbook for 3-5.
+
+Brian picked the two looks from mockups (review_set/mockups). These tests pin what
+makes them looks and not themes: the grade decides, a chosen theme or no grade
+keeps the classic sheet, the student's copy sheds what is for the teacher, the
+header carries the house art, and the same work order always renders the same bytes.
+
+Unit tests render through the Python templates (no LLM, no DB). The last test
+prints real PDFs; it skips without Chromium.
+
+Run: docker compose exec api pytest tests/test_sheet_looks.py -v
+"""
+from __future__ import annotations
+
+import pytest
+
+from src.lms_agents.crews import assignment_crew as crew
+from src.lms_agents.tools import sheet_art
+from src.lms_agents.tools import sheet_looks as looks
+from src.lms_agents.tools import slide_html_builder as sb
+from src.lms_agents.tools import template_renderer as tr
+
+K = {"grade": "K", "subject": "Math", "topic": "2D shapes"}
+G4 = {"grade": "4", "subject": "Mathematics", "topic": "comparing fractions"}
+G7 = {"grade": "7", "subject": "Science", "topic": "cells"}
+FAMILY = ["worksheet", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide"]
+
+
+def _q(n: int, text: str = "", visual: dict | None = None) -> dict:
+    q = {"question_number": n, "question_text": text or f"Count the stars in group {n}.", "answer": str(n),
+         "difficulty": "easy", "standard_code": "K.CC.A.1"}
+    if visual:
+        q["visual"] = visual
+    return q
+
+
+def _content(n: int = 8, **scaffolds) -> dict:
+    return {"title": "Shape Fun", "instructions": "Look at each picture. Circle your answer.",
+            "questions": [_q(i) for i in range(1, n + 1)], "scaffolds": scaffolds}
+
+
+HELPS = {
+    "worked_example": {"problem": "Which shape is round?", "steps": ["Look.", "Circle it."], "answer": "circle"},
+    "vocabulary_box": [{"term": "circle", "definition": "a round shape"}],
+    "graphic_organizer": {"title": "Find the Shape", "steps": ["Look at the picture.", "Say the name.", "Circle it."]},
+    "self_check_prompt": "Did I look at every picture?",
+}
+
+
+# ---------------------------------------------------------------------------
+# 1. The grade decides
+# ---------------------------------------------------------------------------
+def test_band_and_look_selection(monkeypatch):
+    assert [looks.band_of(g) for g in ("K", "kindergarten", "1", "2", "Grade 3", "5", "6", "", None)] == \
+        ["k2", "k2", "k2", "k2", "g35", "g35", None, None, None]
+    assert looks.look_for(K, "retro_earth") == "cut_paper" and looks.look_for(G4, None) == "workbook"
+    assert looks.look_for(G7, "retro_earth") is None and looks.look_for(None, "retro_earth") is None
+    assert looks.look_for(K, "playful_primary") is None              # a theme picked on purpose keeps the classic sheet
+    monkeypatch.setenv("SHEET_LOOKS", "0")
+    assert looks.look_for(K, "retro_earth") is None
+    assert looks.meta_from({"grade_level": "2", "subject": "ELA", "original_prompt": "main idea"}) == \
+        {"grade": "2", "subject": "ELA", "topic": "main idea"}
+
+    class WO:                                                         # the crew also passes a model
+        grade_level, subject, topic, original_prompt = "5", "Science", "food webs", "x"
+    assert looks.meta_from(WO()) == {"grade": "5", "subject": "Science", "topic": "food webs"} and looks.meta_from(None) == {}
+
+
+@pytest.mark.parametrize("template", FAMILY)
+def test_every_sheet_family_template_wears_the_look(template):
+    content = _content(20 if template == "homework_packet" else 6)
+    k2 = tr.render_template(template, content, meta=K)
+    g35 = tr.render_template(template, content, meta=G4)
+    assert 'class="sheet-body look-cut_paper"' in k2 and "'Baloo 2'" in k2 and "'Andika'" in k2
+    assert 'class="sheet-body look-workbook"' in g35 and "'Lexend'" in g35
+    for html in (k2, g35):
+        assert '<div class="lk-head' in html and '<div class="sheet-band' not in html
+        assert "Name<i></i>" in html and "@page { size: letter; margin: 0.45in 0.5in; }" in html
+        assert "<style>\n@import url('https://fonts.googleapis.com/css2?family=" in html      # its fonts open its own stylesheet
+    assert '<div class="lk-tab"><b>4</b><span>Math</span></div>' in g35 or template in ("exit_ticket",)
+    assert "lk-tab" not in k2
+
+
+def test_no_grade_or_another_band_is_the_classic_sheet():
+    content = _content()
+    classic = tr.render_template("worksheet", content)
+    assert tr.render_template("worksheet", content, meta=G7) == classic
+    assert tr.render_template("worksheet", content, theme="playful_primary", meta=K) == tr.render_template("worksheet", content, theme="playful_primary")
+    assert "look-" not in classic and '<div class="sheet-band">' in classic and "lk-head" not in classic
+    assert tr.render_template("flashcards", content, meta=K) == tr.render_template("flashcards", content)   # not a sheet-family template
+
+
+def test_look_does_not_leak_between_renders():
+    content = _content()
+    classic = tr.render_template("worksheet", content)
+    tr.render_template("worksheet", content, meta=K)
+    assert looks.current() is None
+    assert tr.render_template("worksheet", content) == classic
+    assert tr.render_template("worksheet", content, meta=K) == tr.render_template("worksheet", content, meta=dict(K))   # the same bytes
+
+
+# ---------------------------------------------------------------------------
+# 2. The student's copy and the teacher's
+# ---------------------------------------------------------------------------
+def test_k2_student_copy_keeps_only_the_task():
+    content = _content(8, **HELPS)
+    student = tr.render_template("worksheet", content, meta=K)
+    key = tr.render_template("worksheet", content, meta=K, answer_key=True)
+    for gone in ("Worked Example", "Vocabulary", "Find the Shape"):
+        assert gone not in student and gone in key
+    assert "Check Yourself" in student and "Did I look at every picture?" in student
+    assert "Answer Key" in key and "Name<i></i>" not in key
+
+
+def test_g35_student_copy_keeps_the_example():
+    content = _content(8, **HELPS)
+    student = tr.render_template("worksheet", content, meta=G4)
+    assert "Worked Example" in student and "Vocabulary" not in student and "Find the Shape" not in student
+    assert "Vocabulary" in tr.render_template("worksheet", content, meta=G4, answer_key=True)
+
+
+def test_an_organizer_that_asks_questions_stays_on_the_student_copy():
+    story = {"title": "Story Map", "steps": ["Who is in the story?", "What happens first?", "What is the lesson?"]}
+    for meta in (K, G4):
+        student = tr.render_template("worksheet", _content(6, graphic_organizer=story, vocabulary_box=HELPS["vocabulary_box"]), meta=meta)
+        assert "Story Map" in student and "Who is in the story?" in student and "Vocabulary" not in student
+
+
+def test_classic_sheet_still_shows_every_help():
+    student = tr.render_template("worksheet", _content(8, **HELPS))
+    assert all(x in student for x in ("Worked Example", "Vocabulary", "Find the Shape"))
+
+
+def test_packet_cover_and_study_guide_keep_their_helps():
+    packet = tr.render_template("homework_packet", _content(20, **HELPS), meta=K)
+    assert "Worked Example" in packet and "Vocabulary" in packet            # the cover is for the family
+    guide = tr.render_template("study_guide", _content(6, **HELPS), meta=G4)
+    assert "Words to Know" in guide
+
+
+# ---------------------------------------------------------------------------
+# 3. Layout rules that follow the look
+# ---------------------------------------------------------------------------
+def test_k2_two_across_allows_three_line_stems_only():
+    short = [_q(i, "Luna has some stars. Cross out each star as you count.") for i in range(1, 9)]          # 55 chars
+    long = [_q(i, "Read the story about the class garden again, then tell which helper waters the plants each day.") for i in range(1, 9)]
+    assert '<div class="q-row">' in tr.render_template("worksheet", {"title": "T", "questions": short}, meta=K)
+    assert '<div class="q-row">' not in tr.render_template("worksheet", {"title": "T", "questions": long}, meta=K)
+    assert '<div class="q-row">' not in tr.render_template("worksheet", {"title": "T", "questions": long}, meta=G4)   # past 90 either way
+
+
+def test_k2_exit_ticket_prints_one_to_a_page():
+    content = {"title": "Exit Ticket", "instructions": "Add.", "questions": [_q(i, "2 + 1 = ?") for i in range(1, 4)]}
+    assert tr.ticket_fits_twice(content["questions"])
+    assert tr.render_template("exit_ticket", content).count("half-page ticket") == 2
+    assert tr.render_template("exit_ticket", content, meta=K).count("half-page ticket") == 1
+    assert tr.render_template("exit_ticket", content, meta=G4).count("half-page ticket") == 2
+
+
+def test_quiz_score_moves_into_the_header():
+    content = _content(4)
+    quiz = tr.render_template("quiz_test", content, meta=G4)
+    assert '<span class="lk-score">Score<i></i>/ 4</span>' in quiz
+    assert '<span class="lk-score">' not in tr.render_template("quiz_test", content, meta=G4, answer_key=True)
+
+
+def test_packet_nights_get_a_compact_header_with_the_day():
+    packet = tr.render_template("homework_packet", _content(20), meta=G4)
+    pages = packet.split('<div class="page sheet multi packet-page')[1:]
+    assert len(pages) == 6
+    assert 'class="lk-head slim' not in pages[0] and '<div class="lk-kicker">This Week</div>' in pages[0]
+    assert all('class="lk-head slim' in p for p in pages[1:]) and '<div class="lk-kicker">Monday</div>' in pages[1]
+
+
+def test_looks_switch_on_the_drawing_hooks():
+    """visual_renderer draws shapes and pictures with hooks that are off by default
+    (LOOK HOOKS there); a look turns them on from its stylesheet, never by a parameter."""
+    k2 = tr.render_template("worksheet", _content(), meta=K)
+    g35 = tr.render_template("worksheet", _content(), meta=G4)
+    classic = tr.render_template("worksheet", _content())
+    assert "body.look-cut_paper .shape-face { display: inline; }" in k2
+    assert all(f"body.look-cut_paper .shape-c{i} {{ --shape-fill:" in k2 for i in range(4))
+    # K-2 pictures print in flat colour (Brian's choice): the look swaps the picture's two layers and adds no tile
+    assert "body.look-cut_paper .pic-flat { display: inline; }" in k2 and "body.look-cut_paper .pic-ink { display: none; }" in k2
+    assert "--pic-tile" not in k2.split("body.look-cut_paper .shape-face")[1].split("</style>")[0]
+    assert "body.look-workbook { --pic-tile: #DCEDEF;" in g35 and "body.look-workbook .shape-c1 { --shape-fill: #6FB1BB; }" in g35
+    # The drawings carry the hooks in their markup on every sheet (class="pic-flat", var(--pic-tile, ...)), so what
+    # must be absent is a stylesheet rule that turns one on: a selector (".pic-flat") or a value being set ("--pic-tile:").
+    assert ".pic-flat" not in g35 and ".pic-ink" not in g35                                            # 3-5 keeps the one-ink drawing
+    for rule in (".shape-face {", ".shape-face{", "--shape-fill:", "--pic-tile:", ".pic-flat", ".pic-ink"):
+        assert rule not in classic, rule
+    # and the hooks are really there to be switched: a K-2 page with a picture and a shape on it
+    drawn = dict(_content())
+    drawn["questions"] = [dict(q) for q in drawn["questions"]]
+    drawn["questions"][0]["visual"] = {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
+    drawn["questions"][1]["visual"] = {"type": "shapes", "shapes": ["circle", "square"]}
+    page = tr.render_template("worksheet", drawn, meta=K)
+    assert page.count('<g class="pic-flat" display="none">') == 3 and page.count('<g class="pic-ink">') == 3
+    assert page.count('<g class="shape-face" display="none">') == 2 and 'class="shape-item shape-c1"' in page
+
+
+# ---------------------------------------------------------------------------
+# 4. House art in the header
+# ---------------------------------------------------------------------------
+def test_art_choice_is_topic_then_subject():
+    if not sheet_art.names():
+        pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
+    assert sheet_art.pick("Shape Fun", "2D shapes", "Math") == "block_tower"
+    assert sheet_art.pick("Comparing Fractions", None, "Mathematics") == "baked_cake"
+    assert sheet_art.pick("Following Energy", "food chains and food webs", "Science") == "food_web_meadow"
+    assert sheet_art.pick("How a Butterfly Grows", "life cycle of a butterfly", "Science") == "monarch_butterfly"
+    assert sheet_art.pick("Time Detectives", "telling time", "Math") == "kid_thinking_question"          # no topic picture: the subject's
+    assert sheet_art.pick("Untitled", "zzz", "Art") is None
+    assert sheet_art.pick("Volcano Facts", "", "") == "volcano_erupting"                                 # a picture's own name
+
+
+def test_header_carries_the_art_as_a_data_uri():
+    if not sheet_art.names():
+        pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
+    k2 = tr.render_template("worksheet", _content(), meta=K)
+    g35 = tr.render_template("worksheet", _content(), meta=G4)
+    assert k2.count('<img class="lk-art" src="data:image/webp;base64,') == 1 and "no-art" not in k2.split("lk-head")[1][:20]
+    assert sheet_art.data_uri("block_tower") != sheet_art.data_uri("block_tower", looks.SPOT)            # one ink for the workbook
+    assert g35.count('<img class="lk-art"') == 1
+    assert sheet_art.data_uri("no_such_picture") is None and sheet_art.img(None) == ""
+
+
+def test_sheet_without_art_folder_still_renders(monkeypatch, tmp_path):
+    monkeypatch.setattr(sheet_art, "ART_DIR", tmp_path)
+    sheet_art.names.cache_clear()
+    sheet_art.data_uri.cache_clear()
+    try:
+        html = tr.render_template("worksheet", _content(), meta=K)
+        assert "lk-head no-art" in html and "<img" not in html
+    finally:
+        monkeypatch.undo()
+        sheet_art.names.cache_clear()
+        sheet_art.data_uri.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# 5. The work order reaches the renderer
+# ---------------------------------------------------------------------------
+def test_render_python_view_takes_the_look_from_the_work_order():
+    content = _content()
+    wo = {"grade_level": "1", "subject": "Mathematics", "topic": "shapes"}
+    student = crew.render_python_view("worksheet", content, None, "retro_earth", answer_key=False, work_order=wo)
+    assert "look-cut_paper" in student
+    assert student == crew.render_python_view("worksheet", content, None, "retro_earth", answer_key=False, work_order=dict(wo))
+    assert "look-" not in crew.render_python_view("worksheet", content, None, "retro_earth", answer_key=False)
+
+
+# ---------------------------------------------------------------------------
+# 6. Slides
+# ---------------------------------------------------------------------------
+def test_slide_css_follows_the_deck_band():
+    k2, g35, g68 = sb.slide_css("retro_earth", "k2"), sb.slide_css("retro_earth", "g35"), sb.slide_css("retro_earth", "g68")
+    assert k2.startswith("@import") and "Baloo+2" in k2.split(";")[0] and "'Baloo 2'" in k2
+    assert g35.startswith("@import") and "Lexend" in g35.split(";")[0] and ".slide::before" in g35
+    assert "Baloo" not in g68 and "Lexend" not in g68
+    assert "Lexend" not in sb.slide_css("playful_primary", "g35")                      # a chosen theme keeps its own slides
+    assert "'Lexend'" in sb.slide_css("workbook", "g35")                               # the look's own theme name counts
+    assert looks.slide_theme("k2", "retro_earth") == "cut_paper" and looks.slide_theme("g68", "retro_earth") == "retro_earth"
+    assert looks.slide_theme("k2", "bold_bright") == "bold_bright"
+
+
+def test_worked_example_chip_is_escaped_once():
+    content = {"title": "T", "questions": [_q(1)], "deck": {"meta": {"grade": "K", "subject": "Math"}, "objective": "I can count.",
+               "worked_example": {"title": "Let's try one together", "problem": "Count 3.", "steps": ["Point.", "Count."], "answer": "3"}}}
+    worked = next(s for s in sb.deck_slides(content, {"grade_level": "K", "subject": "Math"}) if s["kind"] == "worked")
+    assert "Let&#x27;s try one together" in worked["body"] and "&amp;#x27;" not in worked["body"]
+
+
+# ---------------------------------------------------------------------------
+# 7. On paper (Playwright + PyMuPDF; skips without them)
+# ---------------------------------------------------------------------------
+def test_printed_looks_keep_their_margins_and_page_counts():
+    pytest.importorskip("playwright")
+    fitz = pytest.importorskip("fitz")
+    from src.lms_agents.tools.assignment_pdf import html_to_pdf_bytes
+    pictures = [_q(i, "Which shape is a circle?", {"type": "picture_choice", "options": ["circle", "square", "triangle"]}) for i in range(1, 9)]
+    content = {"title": "Shape Fun", "instructions": "Look at each picture. Circle your answer.", "questions": pictures, "scaffolds": HELPS}
+    for meta, most in ((K, 2), (G4, 2)):
+        try:
+            pdf = html_to_pdf_bytes(tr.render_template("worksheet", content, meta=meta), timeout_ms=30_000)
+        except Exception as exc:  # noqa: BLE001 - no browser here
+            pytest.skip(f"Chromium not available: {exc}")
+        doc = fitz.open(stream=pdf, filetype="pdf")
+        assert doc.page_count <= most
+        for page in doc:
+            blocks = [b for b in page.get_text("blocks") if str(b[4]).strip()]
+            assert blocks and min(b[1] for b in blocks) / 72 >= 0.4 and (page.rect.height - max(b[3] for b in blocks)) / 72 >= 0.4
+        assert "Made with Lulia Lesson Lab" in " ".join(str(b[4]) for b in doc[-1].get_text("blocks"))

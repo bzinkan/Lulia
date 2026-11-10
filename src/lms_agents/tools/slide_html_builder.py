@@ -17,6 +17,7 @@ import re
 
 from src.lms_agents.tools.template_renderer import THEMES
 from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools import sheet_looks as looks
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -103,7 +104,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
              if standalone else "")
     teach_title = {"k2": 84, "g35": 72, "g68": 64, "g912": 58}[band]
     bullet = {"k2": 52, "g35": 44, "g68": 38, "g912": 34}[band]
-    return "@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;700;800&display=swap');" + _theme_vars(theme) + get_visual_css() + f"""
+    base = "@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;700;800&display=swap');" + _theme_vars(theme) + get_visual_css() + f"""
     /* fonts: imported at the top of this stylesheet (a late import rule is ignored) */
     {frame}
     body{{font-family:'Nunito','DM Sans','Segoe UI',system-ui,sans-serif;color:var(--t-text);}}
@@ -121,6 +122,13 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
     .vcol{{flex:1 1 54%;min-height:0;display:flex;align-items:center;justify-content:center;}}
     .vcol .question-visual{{width:100%;height:100%;display:flex;align-items:center;justify-content:center;margin:0;padding:0;}}
     .vcol .question-visual svg{{width:100%;height:100%;}}
+    /* A Mermaid diagram fits its column both ways (a tall chain was cropped at
+       the slide's edge); a wide one sits under the text at full width. */
+    .vcol .mermaid-visual{{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;justify-content:center;}}
+    .vcol .mermaid-visual svg{{width:100%;height:100%;}}
+    .body.stack{{flex-direction:column;gap:30px;}}
+    .body.stack .qcol{{flex:0 0 auto;justify-content:flex-start;}}
+    .body.stack .vcol{{flex:1 1 0;width:100%;}}
     .prompt{{font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
     .prompt.full{{font-size:{q_full}px;}}
     .prompt.split{{font-size:{q_split}px;}}
@@ -175,6 +183,8 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
     .passage-text .pn{{display:inline-block;min-width:1.4em;font-weight:800;color:var(--t-primary);}}
     .closing{{font-size:{q_full}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;max-width:1500px;}}
     """
+    # A K-2 or 3-5 deck wears its grade band's look; its fonts must open the stylesheet.
+    return looks.slide_fonts(band, theme) + base + looks.slide_css(band, theme)
 
 
 def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
@@ -293,6 +303,27 @@ def _visual_col(visual, reveal: bool = False) -> str:
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
 
+_VIEWBOX_RE = re.compile(r'viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"')
+WIDE_DIAGRAM = 3.2   # width / height past which a diagram (a chain of boxes) goes under the text
+
+
+def _is_wide_diagram(vcol: str) -> bool:
+    if 'class="mermaid-visual"' not in vcol:
+        return False
+    m = _VIEWBOX_RE.search(vcol)
+    try:
+        return bool(m) and float(m.group(2)) > 0 and float(m.group(1)) / float(m.group(2)) >= WIDE_DIAGRAM
+    except ValueError:
+        return False
+
+
+def _body(text_col: str, vcol: str) -> str:
+    """Text beside its visual. A wide diagram (a chain of boxes) goes under the
+    text at the slide's full width, where its labels are large enough to read."""
+    cls = "body stack" if _is_wide_diagram(vcol) else "body"
+    return f'<div class="{cls}"><div class="qcol">{text_col}</div>{vcol}</div>'
+
+
 def _chip(label: str, meta: str) -> str:
     return f'<div class="chip"><span class="q">{_esc(label)}</span>' + (f' &nbsp; {_esc(meta)}' if meta else "") + "</div>"
 
@@ -384,7 +415,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         vcol = _visual_col(t.get("visual"))
         text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
         body = (f'<div class="wrap">{_chip(f"Teach {i} of {len(teach)}", chip_meta)}'
-                + (f'<div class="body"><div class="qcol">{text_col}</div>{vcol}</div>' if vcol
+                + (_body(text_col, vcol) if vcol
                    else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
                 + "</div>")
         add("teach", body, title=t.get("title") or f"Teach {i}", notes=t.get("notes") or "", n=i)
@@ -398,8 +429,8 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
                     + (f'<ol class="steps">{steps}</ol>' if steps else "")
                     + (f'<div class="result">{_esc(we.get("answer"))}</div>' if we.get("answer") else ""))
         we_title = str(we.get("title") or "").strip()
-        body = (f'<div class="wrap">{_chip("Try it together", _esc(we_title) if we_title.lower() != "try it together" else chip_meta)}'
-                + (f'<div class="body"><div class="qcol">{text_col}</div>{vcol}</div>' if vcol
+        body = (f'<div class="wrap">{_chip("Try it together", we_title if we_title.lower() != "try it together" else chip_meta)}'
+                + (_body(text_col, vcol) if vcol
                    else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
                 + "</div>")
         add("worked", body, title=we.get("title") or "Try it together", notes=we.get("notes") or "")
@@ -416,7 +447,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
             box = '<div class="answerbox">Your answer</div>'
         if vcol:
             body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
-                    f'<div class="body"><div class="qcol"><div class="prompt split">{prompt}</div>{box}</div>{vcol}</div></div>')
+                    + _body(f'<div class="prompt split">{prompt}</div>{box}', vcol) + "</div>")
         else:
             body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
                     f'<div class="body" style="flex-direction:column;justify-content:center;"><div class="prompt full" style="text-align:left;">{prompt}</div>{box}</div></div>')
@@ -462,6 +493,9 @@ def slide_document(slide: dict, theme: str, band: str) -> str:
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """[{kind, title, notes, html}] with a standalone document per slide."""
     band = band_for(work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade"))
+    theme = looks.slide_theme(band, theme)      # the band's look is the theme the diagrams are drawn in
+    from src.lms_agents.tools import template_renderer as _tr
+    _tr._current_theme = theme
     from src.lms_agents.tools.mermaid_renderer import warm
     warm(content, theme)
     out = []

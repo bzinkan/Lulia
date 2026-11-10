@@ -183,6 +183,7 @@ VISUAL_CSS = """
 .pc-art { max-width: 100%; }
 /* Look hooks, all off by default (see LOOK HOOKS in this module). */
 .pc-tile { background: var(--pic-tile, transparent); border-radius: var(--pic-tile-radius, 0); padding: var(--pic-tile-pad, 0); }
+.pic-tile { rx: var(--pic-tile-radius, 0); }
 .pc-art svg { display: block; max-width: 100%; height: auto; }
 .pc-word {
   max-width: 100%; font-size: 14px; font-weight: 700; line-height: 1.2; font-style: normal;
@@ -1680,7 +1681,8 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
 #   --pic-tile       background of the tile behind a library picture
 #                    (default: transparent); --pic-tile-radius, --pic-tile-pad
 #   .pc-tile         the tile in a picture_choice card (an HTML div)
-#   .pic-tile        the tile in a `pictures` row (an SVG rect, rx set in CSS);
+#   .pic-tile        the tile in a `pictures` row (an SVG rect; its corners
+#                    follow --pic-tile-radius through the CSS `rx` property);
 #                    .pic-c0 .. .pic-c3 is its position modulo 4 on both
 #   .pic-ink         <g> holding a library picture as the one-colour drawing in
 #                    the sheet's ink: what shows by default

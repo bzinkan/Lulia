@@ -709,12 +709,12 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
 # ---------------------------------------------------------------------------
 # Render and store
 # ---------------------------------------------------------------------------
-def render_views(template_id: str, content: dict, rubric: dict, theme: str) -> dict:
+def render_views(template_id: str, content: dict, rubric: dict, theme: str, work_order: dict | None = None) -> dict:
     """Both views through the deterministic Python templates (never Gemini: a
     refine must re-render exactly)."""
     return {
-        "student_html": crew.render_python_view(template_id, content, rubric, theme, answer_key=False),
-        "answer_key_html": crew.render_python_view(template_id, content, rubric, theme, answer_key=True),
+        "student_html": crew.render_python_view(template_id, content, rubric, theme, answer_key=False, work_order=work_order),
+        "answer_key_html": crew.render_python_view(template_id, content, rubric, theme, answer_key=True, work_order=work_order),
         "renderer": "python",
     }
 
@@ -846,7 +846,7 @@ def refine_assignment(
     template_id = intent.template_id
     rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff)
     theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
-    views = render_views(template_id, new_content, rubric, theme)
+    views = render_views(template_id, new_content, rubric, theme, work_order=work_order)
 
     new_work_order = dict(work_order)
     new_work_order.update({

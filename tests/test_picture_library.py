@@ -366,6 +366,7 @@ def test_pictures_sit_on_a_tile_a_look_can_colour():
     assert mixed.count("pc-tile") == 1                                              # shapes and clocks get no tile
     row = vr.render_visual({"type": "pictures", "items": ["cat", "dog", "zzz"]})
     assert row.count('<rect class="pic-tile pic-c') == 2 and 'fill="var(--pic-tile, transparent)"' in row   # invisible by default
+    assert ".pic-tile { rx: var(--pic-tile-radius, 0); }" in vr.get_visual_css()   # a row's tile rounds like a card's
     assert "pic-tile" not in vr.render_visual({"type": "counting_objects", "count": 3, "icon": "apple"})
 
 
@@ -433,3 +434,42 @@ def test_a_picture_without_its_flat_file_is_the_ink_drawing_alone(tmp_path, monk
         monkeypatch.undo()
         pl._drawing.cache_clear()
     assert pl.has_flat("cat")
+
+
+# ---------------------------------------------------------------------------
+# 7. With the page layout and the looks (Phases 38 and 39)
+# ---------------------------------------------------------------------------
+def _sounds(items) -> list[dict]:
+    qs = [{"question_number": i, "question_text": "Which picture starts with the sound /b/?", "answer": "bed",
+           "visual": {"type": "picture_choice", "options": ["cup", "bed", "pig"], "words": False}} for i in range(1, 9)]
+    qs[3] = {"question_number": 4, "question_text": "Say the word. What is the first sound?", "answer": "/p/",
+             "visual": {"type": "pictures", "items": items}}
+    return qs
+
+
+def test_a_row_of_pictures_joins_two_across_by_its_width():
+    """A worksheet prints two across when every visual reads at half the page. A
+    `pictures` row is as wide as what it holds, so it is measured like clocks and
+    shapes. Before, one "what is this?" question sent a kindergarten sheet back
+    to one column and a third page."""
+    assert "pictures" in tr._MEASURED_VISUALS and "pictures" not in tr._NARROW_VISUALS
+    assert tr.two_column(_sounds(["pig"])) and tr.two_column(_sounds(["cat", "dog", "hen", "pig"]))
+    assert not tr.two_column(_sounds(["cat", "dog", "hen", "pig", "cow"]))        # five across needs the page
+    assert vr.natural_width({"type": "pictures", "items": ["cat"] * 4}) <= tr.HALF_WIDTH_PX < vr.natural_width({"type": "pictures", "items": ["cat"] * 5})
+    page = tr.render_template("worksheet", {"title": "Beginning Sounds", "questions": _sounds(["pig"])})
+    assert page.count('class="q-row') == 4                                         # eight questions, two to a row
+
+
+def test_the_k2_look_shows_colour_and_every_other_sheet_shows_ink():
+    """The switch itself is a stylesheet rule of the cut-paper look; the layers
+    are the same on every sheet, so a stored sheet needs no re-generation."""
+    content = {"title": "Beginning Sounds", "questions": _sounds(["pig"])}
+    k = tr.render_template("worksheet", content, meta={"grade": "K", "subject": "ELA"})
+    g4 = tr.render_template("worksheet", content, meta={"grade": "4", "subject": "ELA"})
+    classic = tr.render_template("worksheet", content)
+    for page in (k, g4, classic):
+        assert page.count('<g class="pic-flat" display="none">') == page.count('<g class="pic-ink">') == 22   # 7 rows of 3, and the pig
+    assert "body.look-cut_paper .pic-flat { display: inline; }" in k and "body.look-cut_paper .pic-ink { display: none; }" in k
+    assert 'class="sheet-body look-cut_paper"' in k and "look-cut_paper" not in g4 + classic
+    for page in (g4, classic):
+        assert ".pic-flat" not in page and ".pic-ink" not in page                  # no rule: the ink layer shows

@@ -1521,8 +1521,9 @@ def run_format_agent(
                     q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
                     q["points"] = ak_item.get("points", 1)
 
-    student_html = render_template(template_id, content_output, answer_key=False, theme=theme)
-    answer_key_html = render_template(template_id, answer_key_content, answer_key=True, theme=theme)
+    from src.lms_agents.tools.sheet_looks import meta_from
+    student_html = render_template(template_id, content_output, answer_key=False, theme=theme, meta=meta_from(work_order))
+    answer_key_html = render_template(template_id, answer_key_content, answer_key=True, theme=theme, meta=meta_from(work_order))
 
     log.info(
         f"[Format Agent] Python rendered {template_id}: "
@@ -1835,13 +1836,14 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
             )
 
     # Python fallback (or explicitly selected via WORKSHEET_RENDERER=python).
-    html = render_python_view(template_id, content_output, rubric_output, theme, answer_key=answer_key)
+    html = render_python_view(template_id, content_output, rubric_output, theme, answer_key=answer_key,
+                              work_order=work_order)
     log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")
     return {out_key: html, "renderer": "python"}
 
 
 def render_python_view(template_id: str, content_output: dict, rubric_output: dict | None,
-                       theme: str, answer_key: bool) -> str:
+                       theme: str, answer_key: bool, work_order=None) -> str:
     """One view through the deterministic Python templates.
 
     The rubric's points are folded into a COPY of the questions for both views
@@ -1865,7 +1867,10 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
                 if answer_key:
                     q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
                 q["points"] = ak_item.get("points", 1)
-    return render_template(template_id, render_content, answer_key=answer_key, theme=theme or "retro_earth")
+    # The work order's grade picks the sheet's look (tools/sheet_looks.py); without one the classic sheet renders.
+    from src.lms_agents.tools.sheet_looks import meta_from
+    return render_template(template_id, render_content, answer_key=answer_key, theme=theme or "retro_earth",
+                           meta=meta_from(work_order))
 
 
 def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
@@ -1948,8 +1953,9 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 log.warning(f"[Accommodation] Profile not found: {profile_id}")
                 continue
             modified = apply_modifications(content_output, profile, subject, grade)
-            mod_student = render_template(template_id, modified, answer_key=False, theme=theme)
-            mod_key = render_template(template_id, modified, answer_key=True, theme=theme)
+            from src.lms_agents.tools.sheet_looks import meta_from
+            mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
+            mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
                 modified, rubric_output, qa_output,
@@ -2231,8 +2237,9 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
 
             log.info(f"[Accommodation] Generating {profile.get('name', profile_id)} version")
             modified = apply_modifications(content_output, profile, subject, grade)
-            mod_student = render_template(template_id, modified, answer_key=False, theme=theme)
-            mod_key = render_template(template_id, modified, answer_key=True, theme=theme)
+            from src.lms_agents.tools.sheet_looks import meta_from
+            mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
+            mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))
 
             # Store as separate assignment
             mod_id = _store_assignment(
