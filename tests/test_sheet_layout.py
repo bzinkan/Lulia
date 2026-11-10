@@ -19,6 +19,7 @@ import pytest
 
 from src.lms_agents.tools import slide_html_builder as sb
 from src.lms_agents.tools import template_renderer as tr
+from src.lms_agents.tools import visual_renderer as vr
 
 
 def _q(n: int, text: str = "", visual: dict | None = None, code: str = "K.CC.A.1") -> dict:
@@ -121,6 +122,58 @@ def test_no_write_on_line_under_a_picture_question():
     assert quiz.count('<div class="answer-lines-multi">') == 1
     key = tr.render_template("worksheet", _content([_picture(1)]), answer_key=True)
     assert "answer-key-answer" in key                                                # the key still shows the answer
+
+
+def test_no_write_on_line_under_a_clock_that_holds_its_answer():
+    box = _q(1, "What time is it?", {"type": "clock", "time": "7:20", "answer_box": True})
+    circle = _q(2, "Circle the time.", {"type": "clock", "time": "10:30", "choices": ["10:00", "10:30", "6:10"]})
+    draw = _q(3, "Draw the minute hand to show 5:40.", {"type": "clock", "time": "5:40", "hands": "hour"})
+    plain = _q(4, "What is Maya doing at this time? Write a sentence.", {"type": "clock", "time": "3:00"})
+    assert all(tr.answers_on_picture(q) for q in (box, circle, draw)) and not tr.answers_on_picture(plain)
+    assert not tr.answers_on_picture(None) and not tr.answers_on_picture({"visual": "a clock"})
+    html = tr.render_template("worksheet", _content([box, circle, draw, plain]))
+    assert html.count('<div class="answer-line"></div>') == 1                        # only the clock with nowhere to answer
+
+
+# ---------------------------------------------------------------------------
+# 3b. No label is cut off at the edge of its drawing
+# ---------------------------------------------------------------------------
+def _labels(svg: str, font: int) -> list[tuple[float, float, str, str]]:
+    found = re.findall(rf'<text x="([-\d.]+)" y="([-\d.]+)" text-anchor="(\w+)" font-size="{font}"[^>]*>([^<]+)</text>', svg)
+    return [(float(x), float(y), anchor, label) for x, y, anchor, label in found]
+
+
+def test_rectangle_side_labels_fit_and_sit_outside_the_shape():
+    svg = vr.render_visual({"type": "polygon", "vertices": [[0, 0], [6, 0], [6, 2], [0, 2]],
+                            "side_labels": ["6 units", "2 units", "6 units", "2 units"]})
+    height, x0, y0, vw, vh = (float(v) for v in re.search(
+        r'<svg width="[\d.]+" height="([\d.]+)" viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"', svg).groups())
+    pts = [tuple(float(c) for c in p.split(",")) for p in re.search(r'<polygon points="([^"]+)"', svg).group(1).split()]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    top, right, bottom, left = _labels(svg, 11)
+    assert (top[3], right[3], bottom[3], left[3]) == ("6 units", "2 units", "6 units", "2 units")
+    assert top[1] < min(ys) and bottom[1] - 11 > max(ys)                              # above and below it, never inside
+    assert right[2] == "start" and right[0] > max(xs) and left[2] == "end" and left[0] < min(xs)
+    for x, y, anchor, label in (top, right, bottom, left):                           # every label inside the drawing
+        w = len(label) * 11 * 0.6
+        start = x - w if anchor == "end" else (x - w / 2 if anchor == "middle" else x)
+        assert x0 <= start and start + w <= x0 + vw and y0 <= y - 11 and y <= y0 + vh
+    assert height < 120                                                              # a flat shape leaves no empty band
+    assert "<polygon" in vr.render_visual({"type": "polygon", "sides": 6, "angle_labels": ["120°"] * 6})
+
+
+def test_fraction_bar_labels_are_not_cut_off():
+    def bars(a: str, b: str) -> str:
+        return vr.render_visual({"type": "fraction_bar", "bars": [{"numerator": 5, "denominator": 6, "label": a},
+                                                                  {"numerator": 3, "denominator": 4, "label": b}]})
+    short, long = bars("5/6", "3/4"), bars("Priya 5/6", "Theo 3/4")
+    width = float(re.search(r'<svg width="(\d+)"', long).group(1))
+    x = float(re.search(r'<text x="([\d.]+)"', long).group(1))
+    assert 'width="360"' in short and width > 360 and x + len("Priya 5/6") * 8 <= width
+    cell = r'<rect x="6.0" y="6" width="([\d.]+)"'
+    assert re.search(cell, short).group(1) == re.search(cell, long).group(1)         # the bars keep their length
+    one = vr.render_visual({"type": "fraction_bar", "label": "Shade 5 of the 6 parts", "numerator": 0, "denominator": 6})
+    assert one.count("Shade 5 of the 6 parts") == 1 and "<text" not in one           # a single bar's label is its caption
 
 
 def test_organizer_lines_only_when_it_asks_questions():

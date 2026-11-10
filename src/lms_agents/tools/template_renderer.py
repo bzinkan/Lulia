@@ -690,9 +690,11 @@ def _drawn_width(visual) -> float | None:
 
 
 def answers_on_picture(q) -> bool:
-    """A question the child answers on its own pictures (circle one) gets no
-    write-on line under it."""
-    return _visual_type(q) == "picture_choice"
+    """A question the child answers on its own drawing gets no write-on line
+    under it: pictures to circle, or a clock with its own answer box, choices
+    or a hand to draw (`visual_renderer.answered_on_drawing`)."""
+    from src.lms_agents.tools import visual_renderer
+    return visual_renderer.answered_on_drawing(q.get("visual") if isinstance(q, dict) else None)
 
 
 def two_column(questions) -> bool:

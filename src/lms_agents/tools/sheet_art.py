@@ -21,7 +21,10 @@ from pathlib import Path
 ART_DIR = Path(__file__).resolve().parents[1] / "assets" / "sheet_art"
 
 # Phrases a teacher types, and the picture that goes with them. First match wins.
-TOPIC_ART: tuple[tuple[tuple[str, ...], str], ...] = (
+# A third item names the subjects a row belongs to: "sound" is a science topic,
+# and in a reading class "beginning sounds" must not get the guitar. A row with
+# subjects is skipped only when the sheet's subject is known and is another one.
+TOPIC_ART: tuple[tuple, ...] = (
     (("food chain", "food web"), "food_web_meadow"),
     (("water cycle",), "water_cycle_scene"),
     (("life cycle", "butterfly", "caterpillar"), "monarch_butterfly"),
@@ -40,9 +43,9 @@ TOPIC_ART: tuple[tuple[tuple[str, ...], str], ...] = (
     (("weather", "storm"), "weather_storm"),
     (("recycl", "pollution", "conservation"), "recycle_earth_care"),
     (("fossil",), "fossil_fish_stone"),
-    (("sound", "vibrat"), "guitar_strings_vibrating"),
-    (("light", "shadow"), "flashlight_beam_mirror"),
-    (("shape", "solid", "cube", "geometry"), "block_tower"),
+    (("sound", "vibrat"), "guitar_strings_vibrating", ("science",)),
+    (("light", "shadow"), "flashlight_beam_mirror", ("science",)),
+    (("shape", "solid", "cube", "geometry"), "block_tower", ("math",)),
     (("fraction", "equal part"), "baked_cake"),
     (("money", "coin"), "piggy_bank_coins"),
     (("main idea", "character", "theme", "story", "reading", "sounds", "word famil", "phonics"), "kids_reading_together"),
@@ -82,7 +85,10 @@ def pick(title, topic, subject) -> str | None:
     if not have:
         return None
     text = " " + " ".join(_WORD.findall(f"{topic or ''} {title or ''}".lower())) + " "
-    for phrases, name in TOPIC_ART:
+    key = subject_key(subject)
+    for phrases, name, *only in TOPIC_ART:
+        if only and key and key not in only[0]:
+            continue
         if name in have and any(f" {p}" in text for p in phrases):
             return name
     words = {w for w in text.split() if len(w) >= 5}
@@ -91,7 +97,7 @@ def pick(title, topic, subject) -> str | None:
         tokens = [t for t in name.split("_") if len(t) >= 5 and t not in _GENERIC]
         if tokens and any(t in words for t in tokens):
             return name
-    fallback = SUBJECT_ART.get(subject_key(subject))
+    fallback = SUBJECT_ART.get(key)
     return fallback if fallback in have else None
 
 
