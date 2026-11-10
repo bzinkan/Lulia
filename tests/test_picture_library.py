@@ -326,3 +326,23 @@ def test_the_prompt_offers_short_words_for_phonics():
     assert "<<SHORT PICTURE WORDS>>" not in rules
     assert "Three-letter words on the list (for phonics items that need short words): " + ", ".join(short) in rules
     assert "change the target\nsound or the question. NEVER put an unlisted word in a picture question" in rules
+
+
+def test_cards_and_drawings_take_their_colours_from_the_theme():
+    """Page looks (cut paper for K-2, workbook for 3-5) recolour a sheet through
+    the --t-* variables. A fixed grey on a card border or a label would stay
+    grey on a brown-ink page, so none is allowed in the picture-card rules, and
+    every library picture is drawn in the ink variable."""
+    css = vr.get_visual_css()
+    cards = css[css.index(".pc-row {"):css.index(".hotspot-diagram")]
+    assert "border: 2px solid var(--t-text," in cards and "color: var(--t-text," in cards
+    without_fallbacks = cards
+    while "var(--t-" in without_fallbacks:                                        # drop var(--t-x, #fallback)
+        start = without_fallbacks.index("var(--t-")
+        without_fallbacks = without_fallbacks[:start] + "VAR" + without_fallbacks[without_fallbacks.index(")", start) + 1:]
+    assert "#" not in without_fallbacks and "rgb" not in without_fallbacks
+    for word in ("grey", "gray", "black", "white"):
+        assert word not in without_fallbacks
+    drawn = vr.render_visual(PETS)
+    assert drawn.count('style="color:var(--t-text, #1C1917)"') == 3 and "currentColor" in drawn
+    assert 'style="color:#3b2a1e"' in pl.picture_svg("cat", 40, color="#3b2a1e")   # a caller may name the ink outright
