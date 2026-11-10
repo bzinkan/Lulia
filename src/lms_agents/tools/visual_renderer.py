@@ -1674,6 +1674,9 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
 #   .shape-face      <g> holding a small face (eyes, smile, cheeks) inside every
 #                    flat shape. Emitted with display="none"; a look shows it
 #                    with `.shape-face { display: inline }`. Solids have none.
+#                    Keep it an SVG attribute: a stylesheet rule outranks an
+#                    attribute but not an inline style, so style="display:none"
+#                    would leave the faces hidden in every look.
 #   --pic-tile       background of the tile behind a library picture
 #                    (default: transparent); --pic-tile-radius, --pic-tile-pad
 #   .pc-tile         the tile in a picture_choice card (an HTML div)
