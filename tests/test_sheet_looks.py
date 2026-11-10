@@ -212,6 +212,10 @@ def test_art_choice_is_topic_then_subject():
     assert sheet_art.pick("Time Detectives", "telling time", "Math") == "kid_thinking_question"          # no topic picture: the subject's
     assert sheet_art.pick("Untitled", "zzz", "Art") is None
     assert sheet_art.pick("Volcano Facts", "", "") == "volcano_erupting"                                 # a picture's own name
+    # A row can belong to a subject: "sound" is science, so a reading sheet on beginning sounds gets no guitar.
+    assert sheet_art.pick("Beginning Sounds with Mia", "beginning sounds", "English Language Arts") == "kids_reading_together"
+    assert sheet_art.pick("How Sound Travels", "sound and vibration", "Science") == "guitar_strings_vibrating"
+    assert sheet_art.pick("Sound", "sound", "") == "guitar_strings_vibrating"                            # subject unknown: the row applies
 
 
 def test_header_carries_the_art_as_a_data_uri():

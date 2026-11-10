@@ -445,16 +445,21 @@ def _render_fraction_bar(v: dict) -> str:
     if not isinstance(bars, list) or not bars:
         bars = [v]
     bars = [b for b in bars if isinstance(b, dict)] or [v]
-    width = 360
+    # Only the bars of a comparison are labelled beside the bar. A single bar's
+    # `label` is the visual's caption, which render_visual prints under it.
+    labels = [""] if len(bars) == 1 and bars[0] is v else [str(b.get("label") or "").strip() for b in bars]
     margin = 6
     bar_h = 40
     gap = 10
-    label_w = 48 if any(b.get("label") for b in bars) else 0
+    # The label column is as wide as its longest label ("Priya 5/6" was cut off
+    # in a fixed 48 px); the bars keep their length and the drawing grows.
+    label_w = max(48, min(190, round(max(len(t) for t in labels) * 8.4) + 16)) if any(labels) else 0
+    width = 360 + max(0, label_w - 48)
     height = margin * 2 + len(bars) * bar_h + (len(bars) - 1) * gap
 
     pieces = []
     y = margin
-    for b in bars:
+    for b, label in zip(bars, labels):
         denom = max(1, min(20, int(b.get("denominator", 1))))
         num = max(0, int(b.get("numerator", 0)))
         # Improper fractions / mixed numbers draw whole bars side by side
@@ -470,11 +475,10 @@ def _render_fraction_bar(v: dict) -> str:
                 f'<rect x="{x:.1f}" y="{y}" width="{cell_w:.1f}" height="{bar_h}" '
                 f'fill="{fill}" stroke="{TEXT}" stroke-width="2"/>'
             )
-        label = b.get("label")
         if label:
             pieces.append(
                 f'<text x="{width - margin - label_w + 10}" y="{y + bar_h / 2 + 5:.1f}" '
-                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(str(label))}</text>'
+                f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(label)}</text>'
             )
         y += bar_h + gap
 
@@ -2241,10 +2245,26 @@ def _render_polygon(v: dict) -> str:
     angle_labels = v.get("angle_labels") or []
     highlighted = v.get("highlighted_side")
     n = len(pts)
+    # Labels go outward from the shape's own centre, not the canvas's: a wide
+    # rectangle sits in the top of the canvas, and measured from the canvas
+    # centre its bottom label landed inside it.
+    gx, gy = sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n
+    # The drawing is as large as the shape and its labels, so no label is cut
+    # off at the canvas edge ("3 units" beside a rectangle) and a flat shape
+    # leaves no empty band under it.
+    box = [min(p[0] for p in pts) - 2, min(p[1] for p in pts) - 2, max(p[0] for p in pts) + 2, max(p[1] for p in pts) + 2]
+
+    def text(x: float, y: float, anchor: str, font: int, label, attrs: str) -> str:
+        label = str(label)
+        w = len(label) * font * 0.62
+        x0 = x - w if anchor == "end" else (x - w / 2 if anchor == "middle" else x)
+        box[0], box[2] = min(box[0], x0), max(box[2], x0 + w)
+        box[1], box[3] = min(box[1], y - font), max(box[3], y + font * 0.3)
+        return (f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" font-size="{font}" {attrs}>'
+                f'{html.escape(label)}</text>')
 
     points_attr = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     pieces = [
-        f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" xmlns="http://www.w3.org/2000/svg">',
         f'<polygon points="{points_attr}" fill="var(--t-secondary-tint, #FEF3E7)" '
         f'stroke="var(--t-text, #1C1917)" stroke-width="2"/>',
     ]
@@ -2265,32 +2285,32 @@ def _render_polygon(v: dict) -> str:
         a = pts[i]
         b = pts[(i + 1) % n]
         mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-        # Offset outward from the polygon center
-        dx, dy = mx - cx, my - cy
+        dx, dy = mx - gx, my - gy
         norm = (dx * dx + dy * dy) ** 0.5 or 1
-        tx = mx + dx / norm * 12
-        ty = my + dy / norm * 12 + 4
-        pieces.append(
-            f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="middle" '
-            f'font-size="11" fill="var(--t-text, #1C1917)">{html.escape(str(label))}</text>'
-        )
+        ux, uy = dx / norm, dy / norm
+        if abs(ux) > 0.7:
+            # A side that faces left or right: the label reads away from it.
+            pieces.append(text(mx + ux * 7, my + 4, "start" if ux > 0 else "end", 11, label, 'fill="var(--t-text, #1C1917)"'))
+        else:
+            pieces.append(text(mx + ux * 12, my + uy * 12 + 4, "middle", 11, label, 'fill="var(--t-text, #1C1917)"'))
 
     # Angle labels at each vertex, offset slightly inward
     for i, label in enumerate(angle_labels[:n]):
         if not label:
             continue
         a = pts[i]
-        dx, dy = cx - a[0], cy - a[1]
+        dx, dy = gx - a[0], gy - a[1]
         norm = (dx * dx + dy * dy) ** 0.5 or 1
-        tx = a[0] + dx / norm * 16
-        ty = a[1] + dy / norm * 16 + 3
-        pieces.append(
-            f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="middle" '
-            f'font-size="10" fill="var(--t-primary, #F97316)" font-weight="600">{html.escape(str(label))}</text>'
-        )
+        pieces.append(text(a[0] + dx / norm * 16, a[1] + dy / norm * 16 + 3, "middle", 10, label,
+                           'fill="var(--t-primary, #F97316)" font-weight="600"'))
 
-    pieces.append('</svg>')
-    return "".join(pieces)
+    pad = 3
+    x0, y0 = box[0] - pad, box[1] - pad
+    w, h = box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad
+    return (
+        f'<svg width="{w:.0f}" height="{h:.0f}" viewBox="{x0:.1f} {y0:.1f} {w:.1f} {h:.1f}" '
+        f'xmlns="http://www.w3.org/2000/svg">' + "".join(pieces) + "</svg>"
+    )
 
 
 def _render_angle(v: dict) -> str:
@@ -2567,6 +2587,27 @@ def for_answer_key(visual):
     if isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in KEY_REVEAL_TYPES:
         return {**visual, "reveal": True}
     return visual
+
+
+def answered_on_drawing(visual) -> bool:
+    """Whether the student answers on the drawing itself, so a sheet adds no
+    write-on line under it: a picture choice (circle one), or a clock that
+    carries its own answer box, choices to circle or match, or a hand left off
+    for the student to draw. Never raises."""
+    if not isinstance(visual, dict):
+        return False
+    vtype = str(visual.get("type") or "").strip().lower()
+    if vtype in _CHOICE_TYPES:
+        return True
+    if vtype not in _CLOCK_TYPES:
+        return False
+    try:
+        items = _clock_items(visual)
+        if any(_clock_opt(c, visual, "answer_box") or _hands_shown(c, visual) != (True, True) for c in items):
+            return True
+        return bool(_clock_choices(visual, items, [_clock_time(c) for c in items]))
+    except Exception:  # noqa: BLE001 - a layout hint must never break a render
+        return False
 
 
 def natural_width(visual) -> float | None:
