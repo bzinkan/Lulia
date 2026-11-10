@@ -184,6 +184,11 @@ def test_shapes_rotation_size_letters_blank_and_unknown():
     assert vr._shape_items({"shape": "cone", "rotation": 90})[0]["name"] == "cone"
     assert len(vr._shape_items({"shapes": ["circle"] * 40})) == 24
     assert "no shapes" in vr.render_visual({"type": "shapes"})
+    # a shape turned to any angle stays inside its cell (a tilted triangle was clipped in the first render)
+    for name in vr.supported_shapes():
+        pts = vr._POLYGON_SHAPES.get(name)
+        if pts:
+            assert max((x * x + y * y) ** 0.5 for x, y in pts) * vr._SHAPE_FILL < 0.49, name
     many = vr.render_visual({"type": "shapes", "shapes": ["circle", "triangle"] * 5})
     assert many.count("<circle") == 5 and many.count("<polygon") == 5             # counting questions wrap to rows
 
@@ -329,7 +334,7 @@ def test_slides_size_the_drawings_and_the_teacher_deck_reveals():
     assert ">hexagon</text>" not in student[2] and ">hexagon</text>" in teacher[2]
     # choice cards are HTML: the row is enlarged by CSS and no card's drawing is stretched to the column
     assert 'class="vcol"><div class="question-visual"><div class="pc-row">' in student[3]
-    assert 'width="100%"' not in student[3] and student[3].count('<svg width="72"') == 3
+    assert 'width="100%"' not in student[3] and student[3].count('<svg width="80"') == 3
     assert 'class="pc-key"' not in student[3] and 'class="pc-key"' in teacher[3]
     assert ".vcol .pc-row" in shb.slide_css("retro_earth", "k2")
     teach = [s["body"] for s in shb.deck_slides(content, wo) if s["kind"] == "teach"][0]
@@ -339,7 +344,7 @@ def test_slides_size_the_drawings_and_the_teacher_deck_reveals():
     assert shb._choice_options({"options": ["circle", "dog"]}) == [] and shb._choice_options(PICK_CIRCLE) == []
     htmls = shb.build_slide_htmls({"title": "t", "questions": [{"question_text": "Which is round?", "visual": PICK_CIRCLE}]},
                                   None, {"grade_level": "K", "subject": "Math"})
-    assert 'class="drawn-choices"' in htmls[1] and htmls[1].count('<svg width="72"') == 3
+    assert 'class="drawn-choices"' in htmls[1] and htmls[1].count('<svg width="80"') == 3
 
 
 # ---------------------------------------------------------------------------

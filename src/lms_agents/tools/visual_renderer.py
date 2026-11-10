@@ -1628,6 +1628,12 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
     return None
 
 
+# Half-side of a shape as a share of its cell. The farthest corner of any shape
+# is 1.27 half-sides from its centre (a triangle's), so at 0.37 a shape turned
+# to any angle still sits inside the cell and is never clipped.
+_SHAPE_FILL = 0.37
+
+
 def _shape_item(raw, rotation=None, size=None) -> dict | None:
     """One entry of a shapes list as {word, name, blank, rotation, scale, label}.
     `raw` is a name or {"shape": name, "rotation": degrees clockwise, "size":
@@ -1719,13 +1725,13 @@ def _render_shapes(v: dict) -> str:
     reveal = bool(v.get("reveal"))
     n = len(items)
     if n == 1:
-        base, per_row = 112.0, 1
+        base, per_row = 128.0, 1
     elif n <= 6:
-        base, per_row = 84.0, n
+        base, per_row = 96.0, n
     elif n <= 12:
-        base, per_row = 68.0, 6
+        base, per_row = 76.0, 6
     else:
-        base, per_row = 56.0, 8
+        base, per_row = 62.0, 8
     top = max(1.0, max(it["scale"] for it in items))
     cell = base * top
     gap = 10.0
@@ -1745,13 +1751,13 @@ def _render_shapes(v: dict) -> str:
     rows = -(-n // per_row)
     width = cols * cell + (cols - 1) * gap
     height = rows * (cell + cap_h)
-    sw = 2.5 if base >= 84 else 2.0
+    sw = 2.5 if base >= 96 else 2.0
 
     out = []
     for i, it in enumerate(items):
         cx = (i % per_row) * (cell + gap) + cell / 2
         y0 = (i // per_row) * (cell + cap_h)
-        out.append(_shape_at(it, cx, y0 + cell / 2, base * it["scale"] * 0.43, sw))
+        out.append(_shape_at(it, cx, y0 + cell / 2, base * it["scale"] * _SHAPE_FILL, sw))
         if captions[i]:
             out.append(
                 f'<text x="{cx:.1f}" y="{y0 + cell + 14:.1f}" text-anchor="middle" font-size="{12 if reveal else 14}" '
@@ -1773,7 +1779,7 @@ def _render_polygon_or_shapes(v: dict) -> str:
 
 # -- Picture choices --------------------------------------------------------
 
-_CHOICE_ART = 72.0
+_CHOICE_ART = 80.0
 
 
 def _choice_cards(v: dict) -> list[dict]:
@@ -1828,7 +1834,7 @@ def _choice_cards(v: dict) -> list[dict]:
             svg = (
                 f'<svg width="{art:.0f}" height="{art:.0f}" viewBox="0 0 {art:.0f} {art:.0f}" '
                 f'xmlns="http://www.w3.org/2000/svg">'
-                + _shape_at(p, art / 2, art / 2, art * 0.43 * p["scale"] / top)
+                + _shape_at(p, art / 2, art / 2, art * _SHAPE_FILL * p["scale"] / top)
                 + "</svg>"
             )
             key = (p.get("word_key") or p["name"].replace("_", " ")) if reveal else ""
