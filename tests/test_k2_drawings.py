@@ -260,6 +260,30 @@ def test_picture_choice_draws_shapes_and_clocks_without_naming_them():
     assert vr.render_visual({"type": "picture_choice", "options": [{"label": "cat"}, {"text": "dog"}, {}]}).count("pc-card") == 3
 
 
+def test_drawings_report_their_width_and_choice_cards_flex():
+    """Worksheets print compact questions two across (about 3.6 in a cell): a layout
+    can ask how wide a drawing is, and a row of drawn choices shrinks before it wraps."""
+    assert vr.natural_width({"type": "clock", "time": "3:00"}) == 162
+    assert vr.natural_width({"type": "clock", "time": "3:00", "minute_labels": True}) == 211
+    assert vr.natural_width({"type": "clock", "clocks": ["1:00", "2:00", "3:00"]}) == 406
+    assert vr.natural_width({"type": "shapes", "shapes": ["circle", "square", "triangle"]}) == 308
+    assert vr.natural_width({"type": "ten_frame", "value": 4}) == 192            # any SVG visual answers
+    assert vr.natural_width(PICK_CIRCLE) == 3 * 104 + 20
+    assert vr.natural_width({"type": "picture_choice", "options": ["crossing guard", "cat"]}) == 2 * 138 + 10
+    for unknown in (None, {}, {"type": "sundial"}, {"type": "data_table", "headers": ["a"], "rows": []},
+                    {"type": "cycle_diagram", "nodes": ["a", "b", "c"]}):
+        assert vr.natural_width(unknown) is None
+    css = vr.get_visual_css()
+    card = css.split(".pc-card {", 1)[1].split("}", 1)[0]
+    assert "flex: 1 1 0" in card and " width:" not in card                        # never a fixed width
+    assert "calc((100% - (var(--pc-n) - 1) * 10px) / var(--pc-n))" in card         # no card wider than its share
+    assert ".pc-row.pc-drawn { --pc-min: 58px; }" in css and ".pc-art svg { display: block; max-width: 100%; height: auto; }" in css
+    assert '<div class="pc-row pc-drawn" style="--pc-n:3">' in vr.render_visual(PICK_CIRCLE)   # drawings only: may shrink
+    assert '<div class="pc-row" style="--pc-n:2">' in vr.render_visual({"type": "picture_choice", "options": ["circle", "ball"]})   # a word keeps its width
+    assert '<div class="pc-row pc-wide pc-drawn" style="--pc-n:2">' in vr.render_visual(
+        {"type": "picture_choice", "options": [{"clock": "3:00"}, {"clock": "4:00"}]})
+
+
 def test_unknown_types_still_fall_back_to_a_placeholder():
     out = vr.render_visual({"type": "western_hemisphere_map", "label": "North and South America"})
     assert "visual-placeholder" in out and "western_hemisphere_map" in out
@@ -333,7 +357,7 @@ def test_slides_size_the_drawings_and_the_teacher_deck_reveals():
     assert 'width="100%" height="100%"' in student[1]                            # one SVG fills the column
     assert ">hexagon</text>" not in student[2] and ">hexagon</text>" in teacher[2]
     # choice cards are HTML: the row is enlarged by CSS and no card's drawing is stretched to the column
-    assert 'class="vcol"><div class="question-visual"><div class="pc-row">' in student[3]
+    assert 'class="vcol"><div class="question-visual"><div class="pc-row pc-drawn" style="--pc-n:3">' in student[3]
     assert 'width="100%"' not in student[3] and student[3].count('<svg width="80"') == 3
     assert 'class="pc-key"' not in student[3] and 'class="pc-key"' in teacher[3]
     assert ".vcol .pc-row" in shb.slide_css("retro_earth", "k2")

@@ -26,7 +26,13 @@ def _fit_svg(svg_html: str) -> str:
     why visuals look tiny on a 1080px slide. We strip those, set width/height 100%,
     and add preserveAspectRatio so the viewBox content scales up to fill the box
     without distortion.
+
+    A picture-choice row is HTML cards holding several small drawings, not one
+    SVG: it is returned as it is and enlarged by the slide CSS (.pc-row).
     """
+    if 'class="pc-row' in svg_html:
+        return svg_html
+
     def fix(m: re.Match) -> str:
         tag = m.group(0)
         tag = re.sub(r'\s(width|height)="[^"]*"', "", tag)
@@ -282,8 +288,6 @@ def _visual_col(visual, reveal: bool = False) -> str:
     elif reveal:
         visual = for_answer_key(visual)       # ... and a clock's hands and time, a shape's name
     svg = render_visual(visual)
-    if str(visual.get("type") or "").strip().lower() in _CHOICE_VISUALS:
-        return f'<div class="vcol">{svg}</div>' if svg else ""   # HTML cards, sized by the slide CSS
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
 

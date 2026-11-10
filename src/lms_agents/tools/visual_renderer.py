@@ -150,17 +150,29 @@ VISUAL_CSS = """
   color: var(--t-text, #1C1917);
   margin-bottom: 4px;
 }
-.pc-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; max-width: 100%; }
+.pc-row {
+  display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; max-width: 100%;
+  --pc-n: 3; --pc-min: 92px; --pc-max: 104px;
+}
+/* Cards flex, never a fixed pixel width: a row shrinks to fit a narrow column
+   (two questions across a page) before it wraps. No card is wider than its
+   share of the row, so every card of a question is the same size wherever it
+   lands, and drawn sizes ("the small triangle") stay comparable. */
 .pc-card {
-  position: relative; box-sizing: border-box; width: 104px; min-height: 58px; padding: 8px 6px;
+  position: relative; box-sizing: border-box; flex: 1 1 0; min-width: var(--pc-min);
+  max-width: min(var(--pc-max), calc((100% - (var(--pc-n) - 1) * 10px) / var(--pc-n)));
+  min-height: 58px; padding: 8px 6px;
   border: 2px solid var(--t-text, #1C1917); border-radius: 10px; background: var(--t-bg, #FFFFFF);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   text-align: center; break-inside: avoid; page-break-inside: avoid;
 }
-.pc-card.pc-wide { width: 138px; }
-.pc-card.pc-wider { width: 184px; }
+.pc-row.pc-wide { --pc-min: 116px; --pc-max: 138px; }
+.pc-row.pc-wider { --pc-min: 150px; --pc-max: 184px; }
+.pc-row.pc-drawn { --pc-min: 58px; }          /* drawings only: nothing to keep readable but the picture */
+.pc-row.pc-drawn.pc-wide { --pc-min: 80px; }  /* clocks */
 .pc-card.pc-lettered { padding-top: 16px; }
-.pc-art svg { display: block; }
+.pc-art { max-width: 100%; }
+.pc-art svg { display: block; max-width: 100%; height: auto; }
 .pc-word {
   max-width: 100%; font-size: 14px; font-weight: 700; line-height: 1.2; font-style: normal;
   color: var(--t-text, #1C1917); overflow-wrap: anywhere;
@@ -1868,7 +1880,9 @@ def _render_picture_choice(v: dict) -> str:
     drawn too) or a clock ({"clock": "3:30"}).
     Optional: letters (bool) tags the choices A, B, C.
     A drawn shape's name and a clock's time print only with `reveal` (the key).
-    HTML cards, not one SVG: words wrap inside their card at any length.
+    HTML cards, not one SVG: words wrap inside their card at any length, and
+    the cards flex (never a fixed pixel width), so a row of drawings shrinks to
+    fit a narrow column before it wraps.
     """
     cards = _choice_cards(v)
     longest = max((len(c["word"]) for c in cards), default=0)
@@ -1884,7 +1898,8 @@ def _render_picture_choice(v: dict) -> str:
             + (f'<div class="pc-key">{html.escape(c["key"])}</div>' if c["key"] else "")
             + "</div>"
         )
-    return f'<div class="pc-row">{"".join(out)}</div>'
+    drawn = " pc-drawn" if all(c["art"] and not c["word"] for c in cards) else ""
+    return f'<div class="pc-row{width}{drawn}" style="--pc-n:{len(cards)}">{"".join(out)}</div>'
 
 
 # ---------------------------------------------------------------------------
@@ -2255,6 +2270,31 @@ def for_answer_key(visual):
     if isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in KEY_REVEAL_TYPES:
         return {**visual, "reveal": True}
     return visual
+
+
+def natural_width(visual) -> float | None:
+    """The width in CSS px a visual takes before anything shrinks it, for layout
+    decisions (two questions across a page, a packet work box). Read from the
+    drawing itself, so it always agrees with what is rendered: one clock is 162
+    (211 with minute labels), three clocks 406 (517), three shapes 308, six 626.
+    A picture-choice row reports its cards at full size (they flex and wrap
+    below that). None for visuals that flow as HTML or that cannot be drawn."""
+    if not isinstance(visual, dict):
+        return None
+    vtype = str(visual.get("type") or "").strip().lower()
+    try:
+        if vtype in _CHOICE_TYPES:
+            cards = _choice_cards(visual)
+            longest = max((len(c["word"]) for c in cards), default=0)
+            each = 184 if longest > 26 else (138 if longest > 12 or any(c["wide"] for c in cards) else 104)
+            return float(len(cards) * each + (len(cards) - 1) * 10)
+        handler = VISUAL_HANDLERS.get(vtype)
+        if handler is None or handler is _render_mermaid_visual:
+            return None
+        m = re.match(r'\s*<svg\b[^>]*?\swidth="([\d.]+)"', handler(visual))
+        return float(m.group(1)) if m else None
+    except Exception:  # noqa: BLE001 - a layout hint must never break a render
+        return None
 
 
 def supported_visual_types() -> list[str]:
