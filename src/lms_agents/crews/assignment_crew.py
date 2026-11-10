@@ -501,6 +501,28 @@ K-2 math (use heavily for 1st-2nd grade math):
   counting_objects: {"type": "counting_objects", "count": 6, "icon": "circle|square|star"}
   base_ten_blocks:  {"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}
   equation_box:     {"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}
+  clock:            {"type": "clock", "time": "7:20"}
+                    A real analog clock: numbers 1-12, a short hour hand, a long minute hand. Its time is NEVER
+                    printed on the student copy, so it cannot give the answer away.
+                    "minute_labels": true prints 00, 5, 10, ... 55 around the face (telling time to five minutes).
+                    "hands": "hour" | "minute" | "none" leaves hands off for the student to draw
+                    ("Draw the minute hand to show 5:40" -> "time": "5:40", "hands": "hour"); the answer key draws them.
+                    "answer_box": true adds a box under the clock for writing the time (only when the student writes it).
+                    "choices": ["10:00", "10:30", "6:10"] prints boxes under the clock to circle ("Circle the time";
+                    also ["a.m.", "p.m."]).
+                    Several clocks side by side ("Which clock shows 4:35?"):
+                    {"type": "clock", "clocks": [{"time": "7:20"}, {"time": "4:35"}, {"time": "7:40"}]}
+                    They are lettered A, B, C (or give each a "label"); refer to them by letter.
+                    MATCHING clocks to digital times needs the times on the page: add "choices" with one time
+                    per clock, e.g. "clocks": [{"time": "4:35"}, {"time": "9:50"}], "choices": ["9:50", "4:35"].
+  shapes:           {"type": "shapes", "shapes": ["circle", "square", "triangle"]}
+                    Real drawings in a row. Names: circle, oval, square, rectangle, triangle, right_triangle, rhombus,
+                    trapezoid, parallelogram, pentagon, hexagon, octagon, star, heart, semicircle, quarter_circle;
+                    solids: cube, rectangular_prism, sphere, cylinder, cone, pyramid.
+                    An entry may be {"shape": "triangle", "rotation": 180, "size": "small|medium|large", "label": "A"};
+                    "letters": true letters the row A, B, C. "?" draws an empty box (the next shape in a pattern).
+                    One shape alone: {"type": "shapes", "shapes": [{"shape": "hexagon", "rotation": 15}]}.
+                    A shape's name is printed only on the answer key.
 
 3-5 math:
   fraction_bar:     {"type": "fraction_bar", "numerator": 3, "denominator": 8}
@@ -540,12 +562,20 @@ Geometry (3-12):
 Science (any grade):
   data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
   labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
+                    A labeling task for a diagram the TEACHER supplies: it prints the subject, a word bank and
+                    numbered lines, and draws no picture. Never use it to describe a clock, a shape, a map or a scene.
 
 ELA (K-2 heavy):
   letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}
   word_box:         {"type": "word_box", "word": "because"}
   handwriting_lines: {"type": "handwriting_lines", "lines": 3}
   picture_choice:   {"type": "picture_choice", "options": ["cat", "dog", "fish"]}
+                    A row of choices the student circles. A word option prints as that word in a box (no picture
+                    is drawn for it), so keep each to 1-3 words and never describe a scene in an option.
+                    Shape and clock options ARE drawn, and show no word unless you add a "label":
+                    {"type": "picture_choice", "options": [{"shape": "circle"}, {"shape": "square"}, {"shape": "triangle", "rotation": 180}]}
+                    {"type": "picture_choice", "options": [{"clock": "3:00"}, {"clock": "3:30"}, {"clock": "6:15"}], "letters": true}
+                    "letters": true tags the choices A, B, C so the question and the answer can name one.
 
 Diagrams (any subject; the renderer draws them, you give only the words, 1-5 words per label):
   cycle_diagram:  {"type": "cycle_diagram", "nodes": ["Evaporation", "Condensation", "Precipitation", "Collection"], "blanks": [1]}
@@ -580,9 +610,12 @@ students a grounded representation to reason from:
   - Part-part-whole or missing addend           → number_bond OR bar_model
   - Word problem with known/unknown parts       → bar_model
   - Counting or small quantity (K-2)            → counting_objects OR ten_frame
+  - Telling time, reading or drawing clock hands → clock (never a description of a clock)
+  - Naming, sorting, counting or comparing      → shapes, or picture_choice with {"shape": ...}
+    shapes; flat or solid; patterns (K-2)         options for "circle the ..."
   - Plotting points / graphing lines            → coordinate_grid
   - Input/output tables                         → function_table
-  - Naming a 2D shape / counting sides          → polygon (regular)
+  - Naming a 2D shape / counting sides (3+)     → polygon (regular)
   - Classifying a triangle / shape with sides   → polygon with side_labels
   - Angle identification or measurement         → angle (with degrees)
   - Right-angle recognition                     → angle with degrees=90
@@ -612,6 +645,11 @@ Skip visuals for pure text questions (e.g. "Define photosynthesis",
 probably does. Err on the side of including one.
 A visual must show exactly what its question describes and must not give
 the answer away (leave an unknown part unshaded or labelled "?").
+Every word you put in a visual is PRINTED on the student copy: its "label"
+caption, a labeled_diagram's "subject", an option's text. None of them may
+state or hint at the answer. Never caption a clock with its time ("Clock
+showing 3:00") or a shape with its name when the question asks for it; a
+caption may hold the choices ("Choose: 10:00   10:30   6:10") or be left out.
 
 === HOTSPOT-LABELING ACTIVITIES (special case) ===
 
@@ -1243,7 +1281,14 @@ concern under `issues` instead of failing a check it does not belong to.
    hundredths_grid shades `shaded` cells dark and `shaded_more` cells lighter on
    one 10x10 grid, row by row unless `fill` is "columns". fraction_circle draws
    every circle the same size unless each has a `size`; flag identical circles
-   only when the stem says the wholes differ.{brief_check_line}
+   only when the stem says the wholes differ. A `clock` draws its hands from
+   `time` and never prints the time on the student copy; `hands` set to hour,
+   minute or none leaves the other hands for the student to draw and only the
+   key shows them; its `choices` print in boxes under it (to circle, or to match
+   to several clocks). `shapes` and shape or clock options of a picture_choice are
+   drawn without their names; a word option of a picture_choice prints as the
+   word in a box. None of those is an answer leak. A caption (`label`) or a
+   labeled_diagram `subject` that states the answer IS one: flag it.{brief_check_line}
 
 Generate a JSON object:
 {{

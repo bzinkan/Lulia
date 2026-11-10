@@ -24,7 +24,9 @@ system (--t-primary, --t-text, --t-border) so visuals match the active
 design theme automatically.
 
 Visual types currently supported:
-  K-2 math:    ten_frame, number_bond, counting_objects, base_ten_blocks
+  K-2 math:    ten_frame, number_bond, counting_objects, base_ten_blocks,
+               clock (analog face; hands the student must draw show only on
+               the key), shapes (2D shapes and solids as line art)
   3-5 math:    fraction_bar, fraction_circle, array, bar_model, area_model
   6-8 math:    number_line, coordinate_grid, equation_box
   9-12 math:   coordinate_grid (extended), function_table
@@ -37,6 +39,8 @@ Visual types currently supported:
 """
 import html
 import logging
+import math
+import re
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -67,11 +71,44 @@ def render_visual(visual: Any) -> str:
         log.warning(f"[VisualRenderer] Failed to render {vtype}: {e}")
         body = _render_placeholder({"type": vtype, "label": f"({vtype})"})
 
-    label = visual.get("label") or ""
+    label = _caption(visual, vtype)
     label_html = (
         f'<div class="visual-label">{html.escape(label)}</div>' if label else ""
     )
     return f'<div class="question-visual">{body}{label_html}</div>'
+
+
+def _caption(visual: dict, vtype: str) -> str:
+    """The visual's caption for this copy. A caption that would hand the student
+    the answer is dropped (the key still shows it): a clock with both hands
+    drawn whose caption names its time and no other time ("Clock showing 3:00";
+    a list of times to choose from stays), or a single drawn shape whose caption
+    names the shape."""
+    label = str(visual.get("label") or "").strip()
+    if not label or visual.get("reveal"):
+        return label
+    low = label.lower()
+    if vtype in _CLOCK_TYPES:
+        if len(set(re.findall(r"\d{1,2}:\d{2}", low))) > 1:
+            return label
+        for c in _clock_items(visual):
+            t = _clock_time(c)
+            if not t or _hands_shown(c, visual) != (True, True):
+                continue
+            if re.search(rf"(?<!\d){t[0]}:{t[1]:02d}(?!\d)", low) or (
+                t[1] == 0 and re.search(rf"(?<!\d){t[0]}\s*o.?clock", low)
+            ):
+                return ""
+    elif vtype in _SHAPE_TYPES:
+        items = _shape_items(visual)
+        words = re.findall(r"[a-z]+", low)
+        named = {shape_name(w) for w in words + [f"{a}_{b}" for a, b in zip(words, words[1:])]} - {None}
+        # One shape, and the caption names it and nothing else: that is the
+        # answer. Several names ("triangle  circle  square") are choices.
+        name = items[0]["name"] if len(items) == 1 else None
+        if name and name in named and not {n for n in named if n not in name}:
+            return ""
+    return label
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +133,7 @@ VISUAL_CSS = """
   font-size: 0.85em;
   color: var(--t-text-secondary, #78716C);
   font-style: italic;
+  white-space: pre-wrap;
 }
 .visual-placeholder {
   border: 2px dashed var(--t-border, #E7E5E4);
@@ -112,6 +150,26 @@ VISUAL_CSS = """
   color: var(--t-text, #1C1917);
   margin-bottom: 4px;
 }
+.pc-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; max-width: 100%; }
+.pc-card {
+  position: relative; box-sizing: border-box; width: 104px; min-height: 58px; padding: 8px 6px;
+  border: 2px solid var(--t-text, #1C1917); border-radius: 10px; background: var(--t-bg, #FFFFFF);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  text-align: center; break-inside: avoid; page-break-inside: avoid;
+}
+.pc-card.pc-wide { width: 138px; }
+.pc-card.pc-wider { width: 184px; }
+.pc-card.pc-lettered { padding-top: 16px; }
+.pc-art svg { display: block; }
+.pc-word {
+  max-width: 100%; font-size: 14px; font-weight: 700; line-height: 1.2; font-style: normal;
+  color: var(--t-text, #1C1917); overflow-wrap: anywhere;
+}
+.pc-letter {
+  position: absolute; top: 2px; left: 7px; font-size: 11px; font-weight: 800;
+  color: var(--t-text-secondary, #78716C);
+}
+.pc-key { font-size: 11px; font-weight: 700; font-style: italic; color: var(--t-primary-dark, #B5512F); }
 .hotspot-diagram img { border-radius: 8px; border: 1px solid var(--t-border, #E7E5E4); }
 .mermaid-visual { width: 100%; }
 .mermaid-visual svg { width: 100%; height: auto; }
@@ -142,6 +200,7 @@ PRIMARY = "var(--t-primary, #F97316)"
 PRIMARY_LIGHT = "var(--t-primary-light, #FB923C)"
 PRIMARY_LIGHTER = "var(--t-primary-lighter, #FDBA74)"
 PRIMARY_LIGHTEST = "var(--t-primary-lightest, #FED7AA)"
+PRIMARY_DARK = "var(--t-primary-dark, #B5512F)"
 TEXT = "var(--t-text, #1C1917)"
 TEXT_SECONDARY = "var(--t-text-secondary, #78716C)"
 BORDER = "var(--t-border, #E7E5E4)"
@@ -1155,46 +1214,671 @@ def _render_handwriting_lines(v: dict) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# K-2 drawings: analog clocks, 2D shapes and solids, picture choices
+#
+# Dark line art on white, so a sheet survives a school copier. Everything is
+# drawn from the structured visual alone (no network, no image files), so a
+# stored sheet re-renders the same. A visual carrying `reveal` is the answer
+# key's view (see for_answer_key): the hands a student had to draw, a clock's
+# time and a shape's name appear there and nowhere else.
+# ---------------------------------------------------------------------------
+
+_CLOCK_TYPES = {"clock", "analog_clock", "clock_face", "clocks"}
+_SHAPE_TYPES = {"shapes", "shape_row", "shapes_2d", "shape_2d", "flat_shapes", "solid_shapes"}
+_CHOICE_TYPES = {"picture_choice", "picture_options"}
+_CLOCK_TIME_RE = re.compile(r"(\d{1,2})(?:\s*[:.]\s*(\d{2}))?")
+
+
+def _clock_time(item) -> tuple[int, int] | None:
+    """(hour 1-12, minute 0-59) from "7:20", {"time": "7:20"} or {"hour": 7,
+    "minute": 20}; None when there is no usable time (a blank face is drawn)."""
+    if isinstance(item, bool):
+        return None
+    if isinstance(item, (str, int)):
+        item = {"time": str(item)}
+    if not isinstance(item, dict):
+        return None
+    raw = item.get("time") if item.get("time") is not None else item.get("clock")
+    if isinstance(raw, dict):
+        return _clock_time(raw)
+    try:
+        if raw is not None and str(raw).strip():
+            m = _CLOCK_TIME_RE.match(str(raw).strip())
+            if not m:
+                return None
+            hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        elif item.get("hour") is not None:
+            hour, minute = int(item.get("hour")), int(item.get("minute") or 0)
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return (hour % 12 or 12, minute)
+
+
+def _clock_opt(c: dict, v: dict, key: str):
+    """A per-clock setting, falling back to the visual's own."""
+    return c.get(key) if c.get(key) is not None else v.get(key)
+
+
+def _hands_shown(c: dict, v: dict) -> tuple[bool, bool]:
+    """(hour hand, minute hand) drawn on the student copy. `hands` is "both"
+    (default), "hour", "minute" or "none"; the hands left off are the student's
+    to draw."""
+    value = _clock_opt(c, v, "hands")
+    if value is False:
+        return (False, False)
+    word = re.sub(r"[^a-z]+", "_", str(value if value is not None else "both").lower()).strip("_")
+    if word in ("none", "no", "no_hands", "blank", "false", "hidden", "neither"):
+        return (False, False)
+    if word in ("hour", "hour_only", "hour_hand", "hour_hand_only", "short"):
+        return (True, False)
+    if word in ("minute", "minute_only", "minute_hand", "minute_hand_only", "long"):
+        return (False, True)
+    return (True, True)
+
+
+def _clock_items(v: dict) -> list[dict]:
+    """The clocks of one visual: `clocks` (times or dicts, at most six) or the
+    visual itself."""
+    raw = v.get("clocks")
+    if not isinstance(raw, list) or not raw:
+        return [v]
+    items = []
+    for c in raw[:6]:
+        if isinstance(c, (str, int)) and not isinstance(c, bool):
+            c = {"time": str(c)}
+        if isinstance(c, dict):
+            items.append(c)
+    return items or [v]
+
+
+def _clock_choices(v: dict, items: list[dict], times: list) -> list[str]:
+    """`choices` of a clock visual: up to six short texts printed in boxes under
+    the clocks (times to circle, a.m. / p.m., or the digital times to match).
+    Two things are settled here rather than trusted to the model: a lone choice
+    that is the time of a clock with both hands drawn is the answer, so it is
+    dropped; and when there is one choice per clock, the list is rotated until
+    as few times as possible sit under their own clock."""
+    raw = v.get("choices") or v.get("digital_times") or v.get("match_times")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for c in raw[:6]:
+        text = str(c if c is not None else "").strip()[:16]
+        m = re.fullmatch(r"(\d{1,2})\s*[:.]\s*(\d{2})", text)
+        if m:
+            text = f"{int(m.group(1))}:{m.group(2)}"
+        if text:
+            out.append(text)
+    own = [f"{t[0]}:{t[1]:02d}" if t else None for t in times]
+    if len(out) == 1 and len(items) == 1 and out[0] == own[0] and _hands_shown(items[0], v) == (True, True):
+        return []
+    if len(items) > 1 and len(out) == len(items):
+        def under_own(order: list[str]) -> int:
+            return sum(1 for a, b in zip(order, own) if a == b)
+        rotations = [out[k:] + out[:k] for k in range(len(out))]
+        out = min(rotations, key=under_own)             # the first rotation with the fewest
+    return out
+
+
+def _clock_face(cx: float, cy: float, r: float, time, shown=(True, True),
+                reveal: bool = False, minute_labels: bool = False) -> str:
+    """One clock face centred on (cx, cy). Hands not `shown` are drawn only
+    with `reveal`, in the accent colour, so the key marks what was the
+    student's to draw. The hour hand is short and thick, the minute hand long
+    and thin: length and weight tell them apart without colour."""
+    out = [
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{BG}" stroke="{TEXT}" '
+        f'stroke-width="{max(2.0, r * 0.05):.1f}"/>'
+    ]
+    ticks = {True: [], False: []}   # hour ticks, minute ticks: one path each
+    for i in range(60):
+        a = math.radians(i * 6)
+        inner = r * (0.88 if i % 5 == 0 else 0.93)
+        outer = r * 0.98
+        ticks[i % 5 == 0].append(
+            f'M{cx + inner * math.sin(a):.1f},{cy - inner * math.cos(a):.1f}'
+            f'L{cx + outer * math.sin(a):.1f},{cy - outer * math.cos(a):.1f}'
+        )
+    out.append(f'<path d="{"".join(ticks[False])}" stroke="{TEXT}" stroke-width="1" fill="none"/>')
+    out.append(f'<path d="{"".join(ticks[True])}" stroke="{TEXT}" stroke-width="2" fill="none"/>')
+    for n in range(1, 13):
+        a = math.radians(n * 30)
+        out.append(
+            f'<text x="{cx + r * 0.72 * math.sin(a):.1f}" y="{cy - r * 0.72 * math.cos(a):.1f}" dy="0.35em" '
+            f'text-anchor="middle" font-size="{r * 0.21:.1f}" font-weight="700" fill="{TEXT}">{n}</text>'
+        )
+    if minute_labels:
+        for k in range(12):
+            a = math.radians(k * 30)
+            out.append(
+                f'<text x="{cx + r * 1.17 * math.sin(a):.1f}" y="{cy - r * 1.17 * math.cos(a):.1f}" dy="0.35em" '
+                f'text-anchor="middle" font-size="{r * 0.17:.1f}" font-weight="700" fill="{PRIMARY_DARK}">'
+                f'{"00" if k == 0 else k * 5}</text>'
+            )
+
+    def hand(angle: float, length: float, width: float, color: str) -> str:
+        a = math.radians(angle)
+        dx, dy = math.sin(a), -math.cos(a)
+        head = max(5.0, width * 1.9)
+        bx, by = cx + dx * (length - head), cy + dy * (length - head)
+        tx, ty = cx + dx * length, cy + dy * length
+        hw = max(2.6, width * 1.05)
+        return (
+            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{color}" '
+            f'stroke-width="{width:.1f}" stroke-linecap="round"/>'
+            f'<polygon points="{tx:.1f},{ty:.1f} {bx - dy * hw:.1f},{by + dx * hw:.1f} '
+            f'{bx + dy * hw:.1f},{by - dx * hw:.1f}" fill="{color}"/>'
+        )
+
+    if time:
+        hour, minute = time
+        if shown[1] or reveal:
+            out.append(hand(minute * 6, r * 0.64, max(2.0, r * 0.035), TEXT if shown[1] else PRIMARY))
+        if shown[0] or reveal:
+            out.append(hand((hour % 12 + minute / 60) * 30, r * 0.42, max(3.2, r * 0.07), TEXT if shown[0] else PRIMARY))
+    out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{max(2.5, r * 0.05):.1f}" fill="{TEXT}"/>')
+    return "".join(out)
+
+
+def _render_clock(v: dict) -> str:
+    """
+    Analog clock face(s): numbers 1-12, minute ticks, a short hour hand and a
+    long minute hand.
+    One clock: time ("7:20") or hour + minute. Optional: minute_labels (bool;
+    00, 5, ... 55 printed around the face), hands ("both" | "hour" | "minute" |
+    "none"; the hands left off are the student's to draw), answer_box (bool; a
+    box under the clock for writing the time).
+    Several: clocks (list of times or {time, label, hands, ...}), lettered
+    A, B, C unless they carry labels.
+    choices (list of short texts): boxes under the clocks, to circle (one
+    clock) or to match by drawing lines (several); see _clock_choices.
+    The time is never printed on the student copy. With `reveal` (the answer
+    key) the missing hands are drawn and the time is shown.
+    """
+    items = _clock_items(v)
+    reveal = bool(v.get("reveal"))
+    multi = len(items) > 1
+    r = 58.0 if multi else 76.0
+    minutes = [bool(_clock_opt(c, v, "minute_labels")) for c in items]
+    ring = r * 0.32 if any(minutes) else 0.0
+    cell = 2 * (r + ring + 5.0)
+    gap = 14.0
+    labels = ["" if c is v else str(c.get("label") or "").strip() for c in items]
+    if multi and not any(labels) and v.get("letters", True) is not False:
+        labels = [chr(65 + i) for i in range(len(items))]
+    boxes = [bool(_clock_opt(c, v, "answer_box")) for c in items]
+    times = [_clock_time(c) for c in items]
+    label_h = 20.0 if any(labels) else 0.0
+    box_h = 36.0 if any(boxes) else 0.0
+    time_h = 18.0 if reveal and any(t and not b for t, b in zip(times, boxes)) else 0.0
+    per_row = 4
+    cols = min(len(items), per_row)
+    rows = -(-len(items) // per_row)
+    row_h = cell + label_h + box_h + time_h
+    width = cols * cell + (cols - 1) * gap
+    height = rows * row_h
+
+    out = []
+    for i, c in enumerate(items):
+        cx = (i % per_row) * (cell + gap) + cell / 2
+        y0 = (i // per_row) * row_h
+        out.append(_clock_face(cx, y0 + cell / 2, r, times[i], _hands_shown(c, v), reveal, minutes[i]))
+        y = y0 + cell
+        if labels[i]:
+            out.append(
+                f'<text x="{cx:.1f}" y="{y + 14:.1f}" text-anchor="middle" font-size="14" '
+                f'font-weight="700" fill="{TEXT}">{html.escape(labels[i])}</text>'
+            )
+        y += label_h
+        digital = f"{times[i][0]}:{times[i][1]:02d}" if times[i] else ""
+        if boxes[i]:
+            out.append(
+                f'<rect x="{cx - 38:.1f}" y="{y + 3:.1f}" width="76" height="28" rx="6" '
+                f'fill="{BG}" stroke="{TEXT}" stroke-width="2"/>'
+                f'<text x="{cx:.1f}" y="{y + 23:.1f}" text-anchor="middle" font-size="17" font-weight="700" '
+                f'fill="{PRIMARY_DARK if reveal and digital else TEXT}">{digital if reveal and digital else ":"}</text>'
+            )
+        elif reveal and digital:
+            out.append(
+                f'<text x="{cx:.1f}" y="{y + box_h + 13:.1f}" text-anchor="middle" font-size="13" '
+                f'font-weight="700" fill="{PRIMARY_DARK}">{digital}</text>'
+            )
+
+    # Choice boxes under the clocks: times to circle (one clock) or to match by
+    # drawing lines (several). On the key the right box is outlined, or carries
+    # its clock's label.
+    choices = _clock_choices(v, items, times)
+    if choices:
+        box_w = max(70.0, 11.0 * max(len(c) for c in choices) + 26.0)
+        box_gap = 14.0
+        span = len(choices) * box_w + (len(choices) - 1) * box_gap
+        if multi and rows == 1 and len(choices) == cols and box_w <= cell:
+            centres = [i * (cell + gap) + cell / 2 for i in range(cols)]
+        else:
+            width = max(width, span)
+            centres = [i * (box_w + box_gap) + box_w / 2 for i in range(len(choices))]
+        y = height + (40.0 if multi else 12.0)          # room to draw the matching lines
+        for bx, text in zip(centres, choices):
+            hit = [i for i, t in enumerate(times) if t and text == f"{t[0]}:{t[1]:02d}"] if reveal else []
+            out.append(
+                f'<rect x="{bx - box_w / 2:.1f}" y="{y:.1f}" width="{box_w:.1f}" height="30" rx="6" fill="{BG}" '
+                f'stroke="{PRIMARY if hit and not multi else TEXT}" stroke-width="{3 if hit and not multi else 2}"/>'
+                f'<text x="{bx:.1f}" y="{y + 21:.1f}" text-anchor="middle" font-size="16" font-weight="700" '
+                f'fill="{TEXT}">{html.escape(text)}</text>'
+            )
+            if hit and multi and labels[hit[0]]:
+                out.append(
+                    f'<text x="{bx:.1f}" y="{y + 45:.1f}" text-anchor="middle" font-size="13" font-weight="700" '
+                    f'fill="{PRIMARY_DARK}">{html.escape(labels[hit[0]])}</text>'
+                )
+        height = y + 30 + (20 if reveal and multi else 4)
+    return (
+        f'<svg width="{width:.0f}" height="{height:.0f}" viewBox="0 0 {width:.0f} {height:.0f}" '
+        f'xmlns="http://www.w3.org/2000/svg">' + "".join(out) + "</svg>"
+    )
+
+
+# -- Shapes -----------------------------------------------------------------
+
+def _regular(n: int, r: float = 0.95, flat: bool = False) -> list[tuple[float, float]]:
+    """Unit points of a regular polygon; `flat` rests it on a side."""
+    start = -math.pi / 2 + (math.pi / n if flat else 0.0)
+    return [(r * math.cos(start + 2 * math.pi * i / n), r * math.sin(start + 2 * math.pi * i / n)) for i in range(n)]
+
+
+def _centered(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Shift points so their bounding box is centred on the origin."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    dx, dy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    return [(x - dx, y - dy) for x, y in points]
+
+
+# Polygons as points in a unit box (-1..1, y down); _shape_parts scales them.
+_POLYGON_SHAPES: dict[str, list[tuple[float, float]]] = {
+    "square": [(-0.82, -0.82), (0.82, -0.82), (0.82, 0.82), (-0.82, 0.82)],
+    "rectangle": [(-1.0, -0.58), (1.0, -0.58), (1.0, 0.58), (-1.0, 0.58)],
+    "triangle": [(0.0, -0.83), (0.96, 0.83), (-0.96, 0.83)],
+    "right_triangle": [(-0.85, -0.85), (-0.85, 0.85), (0.85, 0.85)],
+    "rhombus": [(0.0, -1.0), (0.62, 0.0), (0.0, 1.0), (-0.62, 0.0)],
+    "trapezoid": [(-0.5, -0.58), (0.5, -0.58), (1.0, 0.58), (-1.0, 0.58)],
+    "parallelogram": [(-0.5, -0.58), (1.0, -0.58), (0.5, 0.58), (-1.0, 0.58)],
+    "kite": [(0.0, -1.0), (0.6, -0.3), (0.0, 1.0), (-0.6, -0.3)],
+    "pentagon": _centered(_regular(5)),
+    "hexagon": _regular(6, flat=True),
+    "heptagon": _centered(_regular(7)),
+    "octagon": _regular(8, flat=True),
+    "nonagon": _centered(_regular(9)),
+    "decagon": _regular(10, flat=True),
+    "star": _centered([
+        ((1.0 if k % 2 == 0 else 0.42) * math.cos(-math.pi / 2 + k * math.pi / 5),
+         (1.0 if k % 2 == 0 else 0.42) * math.sin(-math.pi / 2 + k * math.pi / 5))
+        for k in range(10)
+    ]),
+}
+_CURVED_SHAPES = ("circle", "oval", "semicircle", "quarter_circle", "heart")
+_SOLID_SHAPES = ("cube", "rectangular_prism", "sphere", "cylinder", "cone", "pyramid")
+_SHAPE_ALIASES = {
+    "ellipse": "oval", "diamond": "rhombus", "trapezium": "trapezoid",
+    "equilateral_triangle": "triangle", "right_angle_triangle": "right_triangle",
+    "right_angled_triangle": "right_triangle",
+    "half_circle": "semicircle", "semi_circle": "semicircle",
+    "quarter_circle": "quarter_circle", "quadrant": "quarter_circle",
+    "prism": "rectangular_prism", "cuboid": "rectangular_prism", "right_rectangular_prism": "rectangular_prism",
+    "square_pyramid": "pyramid",
+}
+
+
+def supported_shapes() -> list[str]:
+    """Every shape name the `shapes` visual can draw (2D first, then solids)."""
+    return list(_POLYGON_SHAPES) + list(_CURVED_SHAPES) + list(_SOLID_SHAPES)
+
+
+def shape_name(word) -> str | None:
+    """The canonical shape for a word ("Hexagon", "half circle", "triangles"),
+    or None when the word is not a shape this module draws."""
+    key = re.sub(r"[^a-z0-9]+", "_", str(word or "").lower()).strip("_")
+    for prefix in ("a_", "an_", "the_", "regular_"):
+        if key.startswith(prefix):
+            key = key[len(prefix):]
+    known = set(supported_shapes())
+    for k in (key, key[:-1] if key.endswith("s") else key):
+        if k in known:
+            return k
+        if k in _SHAPE_ALIASES:
+            return _SHAPE_ALIASES[k]
+    return None
+
+
+def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> str | None:
+    """SVG for one named shape centred on (cx, cy) inside a square of half-side
+    h. White fill and a dark outline; a solid's far faces get a light tint and
+    its hidden edges are dashed. None for a name this module does not draw."""
+    def p(x: float, y: float) -> str:
+        return f"{cx + x * h:.1f},{cy + y * h:.1f}"
+
+    ink = f'stroke="{TEXT}" stroke-width="{sw}" stroke-linejoin="round" stroke-linecap="round"'
+    thin = f'fill="none" stroke="{TEXT}" stroke-width="{max(1.0, sw * 0.55):.1f}" stroke-linecap="round"'
+    dashed = thin + ' stroke-dasharray="4 3"'
+    tint = PRIMARY_LIGHTEST
+
+    def poly(points, fill: str = BG) -> str:
+        return f'<polygon points="{" ".join(p(x, y) for x, y in points)}" fill="{fill}" {ink}/>'
+
+    if name in _POLYGON_SHAPES:
+        return poly(_POLYGON_SHAPES[name])
+    if name == "circle":
+        return f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{0.9 * h:.1f}" fill="{BG}" {ink}/>'
+    if name == "oval":
+        return f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{h:.1f}" ry="{0.62 * h:.1f}" fill="{BG}" {ink}/>'
+    if name == "semicircle":
+        r = 0.95 * h
+        return f'<path d="M{p(-0.95, 0.48)} A{r:.1f},{r:.1f} 0 0 1 {p(0.95, 0.48)} Z" fill="{BG}" {ink}/>'
+    if name == "quarter_circle":
+        r = 1.5 * h
+        return f'<path d="M{p(-0.75, 0.75)} L{p(-0.75, -0.75)} A{r:.1f},{r:.1f} 0 0 1 {p(0.75, 0.75)} Z" fill="{BG}" {ink}/>'
+    if name == "heart":
+        return (
+            f'<path d="M{p(0, 0.9)} C{p(-1.35, -0.05)} {p(-0.7, -1.15)} {p(0, -0.42)} '
+            f'C{p(0.7, -1.15)} {p(1.35, -0.05)} {p(0, 0.9)} Z" fill="{BG}" {ink}/>'
+        )
+    if name == "cube":
+        return (
+            poly([(-0.9, -0.4), (-0.45, -0.85), (0.85, -0.85), (0.4, -0.4)], tint)
+            + poly([(0.4, -0.4), (0.85, -0.85), (0.85, 0.45), (0.4, 0.9)], tint)
+            + poly([(-0.9, -0.4), (0.4, -0.4), (0.4, 0.9), (-0.9, 0.9)])
+        )
+    if name == "rectangular_prism":
+        return (
+            poly([(-0.98, -0.2), (-0.56, -0.62), (0.97, -0.62), (0.55, -0.2)], tint)
+            + poly([(0.55, -0.2), (0.97, -0.62), (0.97, 0.3), (0.55, 0.72)], tint)
+            + poly([(-0.98, -0.2), (0.55, -0.2), (0.55, 0.72), (-0.98, 0.72)])
+        )
+    if name == "sphere":
+        rx, ry = 0.9 * h, 0.27 * h
+        return (
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{0.9 * h:.1f}" fill="{BG}" {ink}/>'
+            f'<path d="M{p(-0.9, 0)} A{rx:.1f},{ry:.1f} 0 0 1 {p(0.9, 0)}" {dashed}/>'
+            f'<path d="M{p(-0.9, 0)} A{rx:.1f},{ry:.1f} 0 0 0 {p(0.9, 0)}" {thin}/>'
+        )
+    if name == "cylinder":
+        rx, ry = 0.68 * h, 0.24 * h
+        return (
+            f'<path d="M{p(-0.68, -0.66)} L{p(-0.68, 0.66)} A{rx:.1f},{ry:.1f} 0 0 0 {p(0.68, 0.66)} '
+            f'L{p(0.68, -0.66)} Z" fill="{BG}" {ink}/>'
+            f'<path d="M{p(-0.68, 0.66)} A{rx:.1f},{ry:.1f} 0 0 1 {p(0.68, 0.66)}" {dashed}/>'
+            f'<ellipse cx="{cx:.1f}" cy="{cy - 0.66 * h:.1f}" rx="{rx:.1f}" ry="{ry:.1f}" fill="{tint}" {ink}/>'
+        )
+    if name == "cone":
+        rx, ry = 0.7 * h, 0.22 * h
+        return (
+            f'<path d="M{p(0, -0.92)} L{p(-0.7, 0.66)} A{rx:.1f},{ry:.1f} 0 0 0 {p(0.7, 0.66)} Z" fill="{BG}" {ink}/>'
+            f'<path d="M{p(-0.7, 0.66)} A{rx:.1f},{ry:.1f} 0 0 1 {p(0.7, 0.66)}" {dashed}/>'
+        )
+    if name == "pyramid":
+        apex, a, b, c, d = (0.0, -0.9), (-0.9, 0.5), (0.3, 0.85), (0.9, 0.4), (-0.3, 0.05)
+        return (
+            poly([apex, b, c], tint) + poly([apex, a, b])
+            + f'<path d="M{p(*a)} L{p(*d)} L{p(*c)} M{p(*apex)} L{p(*d)}" {dashed}/>'
+        )
+    return None
+
+
+def _shape_item(raw, rotation=None, size=None) -> dict | None:
+    """One entry of a shapes list as {word, name, blank, rotation, scale, label}.
+    `raw` is a name or {"shape": name, "rotation": degrees clockwise, "size":
+    small|medium|large or 0.4-1.6, "label": text}."""
+    if isinstance(raw, str):
+        raw = {"shape": raw}
+    if not isinstance(raw, dict):
+        return None
+    word = str(raw.get("shape") or raw.get("name") or "").strip()
+    rot = raw.get("rotation") if raw.get("rotation") is not None else rotation
+    try:
+        rot = float(rot or 0) % 360
+    except (TypeError, ValueError):
+        rot = 0.0
+    return {
+        "word": word,
+        "name": shape_name(word),
+        "blank": word.lower() in ("", "?", "blank", "_", "empty"),
+        "rotation": rot,
+        "scale": _circle_scale(raw.get("size") if raw.get("size") is not None else size),
+        "label": str(raw.get("label") or "").strip(),
+    }
+
+
+def _at(values, i: int):
+    return values[i] if isinstance(values, list) and i < len(values) else None
+
+
+def _shape_items(v: dict) -> list[dict]:
+    """The shapes of one visual (at most 24). `shapes` is a list of names or
+    dicts; a lone `shape` works too. Visual-level `rotation` / `size`, or
+    `rotations` / `sizes` lists by position, fill in what an entry leaves out."""
+    raw = v.get("shapes")
+    if isinstance(raw, (str, dict)):
+        raw = [raw]
+    if not isinstance(raw, list) or not raw:
+        one = v.get("shape") or v.get("name")
+        raw = [one] if one else []
+    scalar_rot = v.get("rotation") if not isinstance(v.get("rotation"), list) else None
+    scalar_size = v.get("size") if not isinstance(v.get("size"), list) else None
+    items = []
+    for i, s in enumerate(raw[:24]):
+        rot = _at(v.get("rotations"), i)
+        size = _at(v.get("sizes"), i)
+        item = _shape_item(s, rot if rot is not None else scalar_rot, size if size is not None else scalar_size)
+        if item:
+            items.append(item)
+    return items
+
+
+def _shape_at(item: dict, cx: float, cy: float, half: float, sw: float = 2.5) -> str:
+    """One shapes entry drawn at (cx, cy): the shape (rotated), an empty
+    dashed box holding "?" for a blank, or the word in a dashed box when it
+    names nothing this module draws."""
+    parts = None if item["blank"] else (_shape_parts(item["name"], cx, cy, half, sw) if item["name"] else None)
+    if parts:
+        if item["rotation"]:
+            return f'<g transform="rotate({item["rotation"]:.0f} {cx:.1f} {cy:.1f})">{parts}</g>'
+        return parts
+    box = (
+        f'<rect x="{cx - half * 0.9:.1f}" y="{cy - half * 0.9:.1f}" width="{half * 1.8:.1f}" height="{half * 1.8:.1f}" '
+        f'rx="6" fill="{BG}" stroke="{TEXT}" stroke-width="{max(1.2, sw * 0.6):.1f}" stroke-dasharray="5 4"/>'
+    )
+    if item["blank"]:
+        return box + (
+            f'<text x="{cx:.1f}" y="{cy:.1f}" dy="0.35em" text-anchor="middle" font-size="{half * 0.9:.0f}" '
+            f'font-weight="700" fill="{TEXT}">?</text>'
+        )
+    word = item["word"]
+    size = max(8.0, min(13.0, half * 3.1 / max(4, len(word))))
+    return box + (
+        f'<text x="{cx:.1f}" y="{cy:.1f}" dy="0.35em" text-anchor="middle" font-size="{size:.0f}" '
+        f'fill="{TEXT}">{html.escape(word)}</text>'
+    )
+
+
+def _render_shapes(v: dict) -> str:
+    """
+    A row of real shape drawings (K-2 geometry): naming, sorting, counting,
+    comparing, patterns.
+    Required: shapes (list of names or {shape, rotation, size, label}); see
+    supported_shapes(). "?" draws an empty box (the next shape in a pattern).
+    Optional: letters (bool) letters them A, B, C.
+    A shape's name is printed only with `reveal` (the answer key).
+    """
+    items = _shape_items(v)
+    if not items:
+        return _render_placeholder({"type": "shapes", "label": "(no shapes)"})
+    reveal = bool(v.get("reveal"))
+    n = len(items)
+    if n == 1:
+        base, per_row = 112.0, 1
+    elif n <= 6:
+        base, per_row = 84.0, n
+    elif n <= 12:
+        base, per_row = 68.0, 6
+    else:
+        base, per_row = 56.0, 8
+    top = max(1.0, max(it["scale"] for it in items))
+    cell = base * top
+    gap = 10.0
+    labels = [it["label"] for it in items]
+    if v.get("letters") and not any(labels):
+        labels = [chr(65 + i) if i < 26 else "" for i in range(n)]
+    captions = []
+    for it, lab in zip(items, labels):
+        bits = [lab] if lab else []
+        if reveal and it["name"] and not it["blank"]:
+            bits.append(it["name"].replace("_", " "))
+        captions.append(" · ".join(bits))
+    cap_h = 20.0 if any(captions) else 0.0
+    if cap_h:   # a cell is at least as wide as its caption ("rectangular prism" on the key)
+        cell = max(cell, 6.6 * max(len(c) for c in captions) + 8.0)
+    cols = min(n, per_row)
+    rows = -(-n // per_row)
+    width = cols * cell + (cols - 1) * gap
+    height = rows * (cell + cap_h)
+    sw = 2.5 if base >= 84 else 2.0
+
+    out = []
+    for i, it in enumerate(items):
+        cx = (i % per_row) * (cell + gap) + cell / 2
+        y0 = (i // per_row) * (cell + cap_h)
+        out.append(_shape_at(it, cx, y0 + cell / 2, base * it["scale"] * 0.43, sw))
+        if captions[i]:
+            out.append(
+                f'<text x="{cx:.1f}" y="{y0 + cell + 14:.1f}" text-anchor="middle" font-size="{12 if reveal else 14}" '
+                f'font-weight="700" fill="{PRIMARY_DARK if reveal else TEXT}">{html.escape(captions[i])}</text>'
+            )
+    return (
+        f'<svg width="{width:.0f}" height="{height:.0f}" viewBox="0 0 {width:.0f} {height:.0f}" '
+        f'xmlns="http://www.w3.org/2000/svg">' + "".join(out) + "</svg>"
+    )
+
+
+def _render_polygon_or_shapes(v: dict) -> str:
+    """`polygon` and its old alias `shape`: a measured polygon when it has
+    sides or vertices, a named shape drawing when it only names one."""
+    if not v.get("sides") and not v.get("vertices") and (v.get("shape") or v.get("shapes") or v.get("name")):
+        return _render_shapes(v)
+    return _render_polygon(v)
+
+
+# -- Picture choices --------------------------------------------------------
+
+_CHOICE_ART = 72.0
+
+
+def _choice_cards(v: dict) -> list[dict]:
+    """One card per option as {art, word, key, wide}. An option is a word, a
+    drawn shape ({"shape": "circle", ...}, or a plain word that IS a shape
+    name) or a clock ({"clock": "3:30"}). A drawn option carries no word
+    unless it has a `label`, so a drawing never names itself; `key` is what the
+    answer key prints under it."""
+    options = None
+    for k in ("options", "choices", "items", "pictures"):
+        if isinstance(v.get(k), list) and v.get(k):
+            options = v[k]
+            break
+    if not options:
+        try:
+            count = max(1, min(6, int(v.get("count", 3))))
+        except (TypeError, ValueError):
+            count = 3
+        return [{"art": "", "word": chr(65 + i), "key": "", "wide": False} for i in range(count)]
+
+    reveal = bool(v.get("reveal"))
+    scalar_rot = v.get("rotation") if not isinstance(v.get("rotation"), list) else None
+    scalar_size = v.get("size") if not isinstance(v.get("size"), list) else None
+    parsed: list[tuple[str, Any]] = []
+    for i, o in enumerate(options[:8]):
+        rot = _at(v.get("rotations"), i)
+        size = _at(v.get("sizes"), i)
+        rot = rot if rot is not None else scalar_rot
+        size = size if size is not None else scalar_size
+        if isinstance(o, dict) and (o.get("clock") is not None or o.get("time") is not None):
+            clock = dict(o["clock"]) if isinstance(o.get("clock"), dict) else {"time": o.get("clock") or o.get("time")}
+            for key in ("hands", "minute_labels"):
+                if o.get(key) is not None and clock.get(key) is None:
+                    clock[key] = o[key]
+            parsed.append(("clock", (clock, str(o.get("label") or "").strip())))
+        elif isinstance(o, dict) and (o.get("shape") or o.get("name")) and shape_name(o.get("shape") or o.get("name")):
+            parsed.append(("shape", _shape_item(o, rot, size)))
+        elif isinstance(o, dict):
+            word = next((str(o[k]) for k in ("label", "text", "word", "shape", "name", "option", "value") if o.get(k)), "")
+            parsed.append(("word", word.strip()))
+        elif isinstance(o, str) and shape_name(o):
+            item = _shape_item(o, rot, size)
+            parsed.append(("shape", {**item, "word_key": o.strip()}))
+        else:
+            parsed.append(("word", str(o).strip()))
+
+    top = max([1.0] + [p["scale"] for kind, p in parsed if kind == "shape"])
+    art = _CHOICE_ART
+    cards = []
+    for i, (kind, p) in enumerate(parsed):
+        if kind == "shape":
+            svg = (
+                f'<svg width="{art:.0f}" height="{art:.0f}" viewBox="0 0 {art:.0f} {art:.0f}" '
+                f'xmlns="http://www.w3.org/2000/svg">'
+                + _shape_at(p, art / 2, art / 2, art * 0.43 * p["scale"] / top)
+                + "</svg>"
+            )
+            key = (p.get("word_key") or p["name"].replace("_", " ")) if reveal else ""
+            cards.append({"art": svg, "word": p["label"], "key": key, "wide": False})
+        elif kind == "clock":
+            clock, label = p
+            minutes = bool(clock.get("minute_labels"))
+            r = 42.0 if minutes else 50.0
+            side = 2 * (r * (1.32 if minutes else 1.0) + 4)
+            time = _clock_time(clock)
+            svg = (
+                f'<svg width="{side:.0f}" height="{side:.0f}" viewBox="0 0 {side:.0f} {side:.0f}" '
+                f'xmlns="http://www.w3.org/2000/svg">'
+                + _clock_face(side / 2, side / 2, r, time, _hands_shown(clock, clock), reveal, minutes)
+                + "</svg>"
+            )
+            key = f"{time[0]}:{time[1]:02d}" if reveal and time else ""
+            cards.append({"art": svg, "word": label, "key": key, "wide": True})
+        else:
+            cards.append({"art": "", "word": p or chr(65 + i), "key": "", "wide": False})
+    return cards
+
+
 def _render_picture_choice(v: dict) -> str:
     """
-    Row of placeholder picture boxes for circle-the-picture activities.
-    Required: count (int) OR options (list of str labels).
+    A row of choices the student circles.
+    Required: options (list) OR count (int, lettered empty choices).
+    An option is a word (printed as the word in a box: a clean label-only
+    choice, wrapped, never overflowing), a drawn shape ({"shape": "circle",
+    "rotation": 30, "size": "small"}; a plain word that is a shape name is
+    drawn too) or a clock ({"clock": "3:30"}).
+    Optional: letters (bool) tags the choices A, B, C.
+    A drawn shape's name and a clock's time print only with `reveal` (the key).
+    HTML cards, not one SVG: words wrap inside their card at any length.
     """
-    options = v.get("options")
-    if options:
-        labels = [str(o) for o in options]
-    else:
-        count = max(1, min(6, int(v.get("count", 3))))
-        labels = [f"({chr(65 + i)})" for i in range(count)]
-
-    box_w = 80
-    gap = 12
-    margin = 6
-    width = margin * 2 + len(labels) * (box_w + gap) - gap
-    height = 100
-
-    pieces = []
-    for i, lbl in enumerate(labels):
-        x = margin + i * (box_w + gap)
-        pieces.append(
-            f'<rect x="{x}" y="{margin}" width="{box_w}" height="80" rx="8" '
-            f'fill="{BG}" stroke="{TEXT}" stroke-width="2"/>'
+    cards = _choice_cards(v)
+    longest = max((len(c["word"]) for c in cards), default=0)
+    width = " pc-wider" if longest > 26 else (" pc-wide" if longest > 12 or any(c["wide"] for c in cards) else "")
+    lettered = bool(v.get("letters"))
+    out = []
+    for i, c in enumerate(cards):
+        out.append(
+            f'<div class="pc-card{width}{" pc-lettered" if lettered else ""}">'
+            + (f'<span class="pc-letter">{chr(65 + i)}</span>' if lettered else "")
+            + (f'<div class="pc-art">{c["art"]}</div>' if c["art"] else "")
+            + (f'<div class="pc-word">{html.escape(c["word"])}</div>' if c["word"] else "")
+            + (f'<div class="pc-key">{html.escape(c["key"])}</div>' if c["key"] else "")
+            + "</div>"
         )
-        pieces.append(
-            f'<text x="{x + box_w // 2}" y="50" text-anchor="middle" '
-            f'font-size="14" fill="{TEXT_SECONDARY}">picture</text>'
-        )
-        pieces.append(
-            f'<text x="{x + box_w // 2}" y="74" text-anchor="middle" '
-            f'font-size="14" font-weight="600" fill="{TEXT}">{html.escape(lbl)}</text>'
-        )
-
-    return (
-        f'<svg width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
-        + "".join(pieces)
-        + "</svg>"
-    )
+    return f'<div class="pc-row">{"".join(out)}</div>'
 
 
 # ---------------------------------------------------------------------------
@@ -1499,6 +2183,16 @@ VISUAL_HANDLERS = {
     "number_bond": _render_number_bond,
     "counting_objects": _render_counting_objects,
     "base_ten_blocks": _render_base_ten_blocks,
+    "clock": _render_clock,
+    "analog_clock": _render_clock,               # alias
+    "clock_face": _render_clock,                 # alias
+    "clocks": _render_clock,                     # alias
+    "shapes": _render_shapes,
+    "shape_row": _render_shapes,                 # alias
+    "shapes_2d": _render_shapes,                 # alias
+    "shape_2d": _render_shapes,                  # alias
+    "flat_shapes": _render_shapes,               # alias
+    "solid_shapes": _render_shapes,              # alias
     # 3-5 math
     "fraction_bar": _render_fraction_bar,
     "fraction_circle": _render_fraction_circle,
@@ -1515,8 +2209,8 @@ VISUAL_HANDLERS = {
     "function_table": _render_function_table,
     "input_output_table": _render_function_table, # alias
     # Geometry (3-12)
-    "polygon": _render_polygon,
-    "shape": _render_polygon,                     # alias
+    "polygon": _render_polygon_or_shapes,
+    "shape": _render_polygon_or_shapes,           # alias (a named shape draws through `shapes`)
     "angle": _render_angle,
     # Science
     "data_table": _render_data_table,
@@ -1543,10 +2237,24 @@ VISUAL_HANDLERS = {
 }
 
 
+# Types whose answer-key view differs from the student copy: the key draws a
+# clock's missing hands and prints its time, and names each drawn shape.
+KEY_REVEAL_TYPES = _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | {"shape", "polygon"}
+
+
+def for_answer_key(visual):
+    """The visual as the answer key (and the teacher deck) shows it. Returns a
+    copy carrying `reveal` for the types in KEY_REVEAL_TYPES and the visual
+    itself otherwise; the stored content is never mutated."""
+    if isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in KEY_REVEAL_TYPES:
+        return {**visual, "reveal": True}
+    return visual
+
+
 def supported_visual_types() -> list[str]:
     """Return the canonical (non-alias) list for use in agent prompts."""
     return [
-        "ten_frame", "number_bond", "counting_objects", "base_ten_blocks",
+        "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "data_table", "labeled_diagram",
