@@ -218,6 +218,7 @@ CRITICAL RULES:
 4. You output a single JSON object — the Pedagogy Brief — with no prose, no markdown fences, no commentary.
 5. Your brief is the authoritative specification. The Content Agent, Format Agent, and QA Agent will all check their outputs against it.
 6. Sentence and instruction caps (instructions.max_words_per_instruction, instructions.max_sentences_per_instruction_block, language_stage.max_sentence_length_words) govern the worksheet's instructions line and question stems ONLY. Scaffold boxes (worked example, graphic organizer steps, vocabulary box, self-check prompt) and the answer key are exempt, and multi-step guidance belongs in those boxes. Copy the pack's caps_apply_to / caps_exempt into developmental_constraints so downstream agents apply the caps where they belong.
+7. THE TEACHER'S TOPIC IS THE BOUNDARY OF THE SHEET. When the work order names a Topic, this brief is for a sheet on that Topic and nothing wider. Standards marked as matched to the Topic were picked by the app, not by the teacher: they serve the Topic. A standard is often broader than the Topic ("add within 100" beside a Topic of adding within 20; "first, middle and last sounds" beside a Topic of beginning sounds): only the part that IS the Topic applies. Fill `topic_scope` so the boundary is explicit: `includes` is what a sheet on exactly this Topic covers at this grade, `excludes` is the nearby content that must stay off it (the rest of a matched standard, the next skill up, a wider number range, another position or part). `content_scope` says what the grade may study; `topic_scope` says what THIS sheet is about and is always the narrower of the two. Never write a requirement, in subject_specific_requirements, scaffolds_required, pedagogy_notes or anywhere else, that asks for content outside the Topic, such as a quota of items for a standard's other content or a tag for a part of the standard the Topic does not cover.
 
 SAFETY CONTRACT — banned terms and hard bans:
 The downstream Content Agent will NEVER see the raw Pedagogy Pack — only your brief. This means the brief is the ONLY safety net against the Content Agent using developmentally inappropriate vocabulary or content.
@@ -233,6 +234,12 @@ _BRIEF_SCHEMA = """{
   "grade_level": "<specific grade from the work order>",
   "subject": "<canonical subject>",
   "pack_id": "<the pack id used>",
+
+  "topic_scope": {
+    "topic": "<the teacher's Topic from the work order, in their own words; null when the work order names none>",
+    "includes": ["<what a sheet on exactly this Topic covers at this grade>", "..."],
+    "excludes": ["<nearby content that must NOT be on this sheet: the rest of a matched standard, the next skill up, a wider number range, another position or part>", "..."]
+  },
 
   "content_scope": {
     "in_scope_domains": ["<topic/domain this SPECIFIC grade should work on, taken from the grade's in_scope subsection>", "..."],
@@ -340,6 +347,32 @@ def _build_user_prompt(
         for s in curriculum_output.get("standards", [])
     ) or "(none provided — infer from subject + grade)"
 
+    # The teacher's Topic is the boundary of the sheet. Standards the teacher
+    # selected bind; standards the app matched to the Topic (the crew or the
+    # Create page) serve it and are often broader than it. The brief used to
+    # be written without the Topic, with matched standards called
+    # authoritative, so it asked for a standard's whole content ("first,
+    # middle and last sounds" on a beginning-sounds sheet, "add within 100"
+    # on an adding-within-20 sheet) and the writer and the checker followed it.
+    topic = str(work_order.get("topic") or work_order.get("original_prompt") or "").strip()
+    selected = str(curriculum_output.get("standards_source") or "selected") == "selected"
+    if selected:
+        standards_label = "ALIGNED STANDARDS (respect the three-tier hierarchy — these are authoritative):"
+    elif curriculum_output.get("standards"):
+        standards_label = (
+            "STANDARDS (matched to the teacher's Topic by the app, not chosen by the teacher: they serve "
+            "the Topic. Where one is broader than the Topic, only the part that IS the Topic applies):"
+        )
+    else:
+        standards_label = "STANDARDS: none fits this Topic at this grade; the Topic alone decides."
+        standards_text = "(none)"
+    topic_line = f"- Topic (the teacher's own words): {topic}\n" if topic else ""
+    topic_rule = (
+        f"\nTHE TOPIC IS THE BOUNDARY: this sheet is about \"{topic}\" and nothing wider. Fill `topic_scope` "
+        "with what the Topic includes at this grade and the nearby content it excludes, and write every other "
+        "field for a sheet inside that boundary. Do not ask for anything outside it.\n"
+    ) if topic else "\nThe work order names no Topic: set topic_scope.topic to null and leave its lists empty.\n"
+
     kb_section = ""
     if kb_chunks:
         kb_section = "\n\nTEACHER CURRICULUM CHUNKS (from RAG KB — ground your brief in this source):\n"
@@ -399,10 +432,10 @@ WORK ORDER:
 - Grade Level: {work_order.get('grade_level', '?')}
 - Subject: {work_order.get('subject', '?')}
 - Output Template Requested: {work_order.get('output_template_id', 'worksheet')}
-- Question Count Requested: {work_order.get('question_count', 10)}
+{topic_line}- Question Count Requested: {work_order.get('question_count', 10)}
 - Difficulty Distribution: {json.dumps(work_order.get('difficulty_distribution', {}))}
-
-ALIGNED STANDARDS (respect the three-tier hierarchy — these are authoritative):
+{topic_rule}
+{standards_label}
 {standards_text}
 {kb_section}
 {class_section}
@@ -569,9 +602,20 @@ def format_brief_for_prompt(brief: dict) -> str:
     sections = []
     sections.append(f"=== PEDAGOGY BRIEF (authoritative — {brief.get('_pack_id', '?')}) ===")
 
+    # The Topic's boundary comes first and outranks the rest of the brief: the
+    # grade's content scope says what may be studied, this says what the sheet
+    # is about.
+    scope = brief.get("topic_scope")
+    if isinstance(scope, dict) and str(scope.get("topic") or "").strip():
+        sections.append(
+            "TOPIC SCOPE (the teacher's Topic is the boundary of this sheet. Everything under `excludes` "
+            "stays off it, even where a listed standard, the CONTENT SCOPE or another line of this brief "
+            f"covers it): {json.dumps(scope)}"
+        )
     if "content_scope" in brief:
         sections.append(
-            "CONTENT SCOPE (grade-specific — generate ONLY within in_scope_domains; "
+            "CONTENT SCOPE (grade-specific — generate ONLY within in_scope_domains, and inside the "
+            "TOPIC SCOPE when one is given; "
             f"NEVER use any out_of_scope_domains): {json.dumps(brief['content_scope'])}"
         )
     if "developmental_constraints" in brief:

@@ -165,6 +165,48 @@ def _detect_bracketed_visuals(content_output: dict) -> list[str]:
     return violations
 
 
+# The teacher's Topic is the boundary of the sheet. The judge is told to name
+# every question that leaves the Topic's own limits; this is the sentence, used
+# wherever the standards were matched to the Topic rather than selected.
+_QA_TOPIC_LIMITS = (
+    " The Topic's own limits count, read literally: a number range (\"within 20\" means "
+    "no number above 20 in a problem or its answer), a position or part (\"beginning "
+    "sounds\" is the first sound only), a named skill. Name every question that leaves "
+    "them; one such question fails this check, and leaving out a standard's other "
+    "content never does."
+)
+
+# A Topic that states its own number range: "adding within 20", "subtract within 10".
+_TOPIC_WITHIN_RE = re.compile(r"\bwithin\s+(\d{1,5})\b", re.IGNORECASE)
+# Whole numbers in a stem or an answer; not the digits of a decimal, an ordinal
+# (1st) or a clock time.
+_WHOLE_NUMBER_RE = re.compile(r"(?<![\d.,:])\d{1,7}(?![\d.:]|,\d|(?:st|nd|rd|th)\b)")
+
+
+def _detect_topic_range_violations(work_order: dict, content_output: dict) -> list[str]:
+    """Questions whose own numbers leave the range the Topic names. A math sheet
+    asked for "adding within 20" has no 34 + 5: the judge is told so, and this
+    catches it whatever the judge says. Empty when the Topic names no range or
+    the subject is not math."""
+    topic = str(work_order.get("topic") or work_order.get("original_prompt") or "")
+    match = _TOPIC_WITHIN_RE.search(topic)
+    if not match or "math" not in str(work_order.get("subject") or "").lower():
+        return []
+    limit = int(match.group(1))
+    violations = []
+    for q in content_output.get("questions", []) or []:
+        if not isinstance(q, dict):
+            continue
+        text = f"{q.get('question_text') or ''} {q.get('answer') or ''}"
+        over = sorted({int(n) for n in _WHOLE_NUMBER_RE.findall(text) if int(n) > limit})
+        if over:
+            violations.append(
+                f"Question {q.get('question_number', '?')}: {', '.join(map(str, over))} "
+                f"is outside \"within {limit}\""
+            )
+    return violations
+
+
 # Phrases that imply a visual IS present (the question refers to one).
 # If question_text contains any of these AND the question has no `visual`
 # field, the Content Agent is promising students something the renderer
@@ -971,6 +1013,12 @@ def run_content_agent(
         f"When a Pedagogy Brief is provided, every field in it is AUTHORITATIVE — "
         f"honor vocabulary caps, banned terms, layout directives, assessment modes, "
         f"and scaffolding requirements without exception. "
+        + (
+            "One thing outranks the brief: the teacher's TOPIC. The brief decides HOW the "
+            "sheet is written, never WHAT it is about; its TOPIC SCOPE marks the boundary, "
+            "and no other line of the brief can widen it. "
+            if topic else ""
+        ) +
         f"When the brief includes `reference_exemplar_guidance`, TREAT THE EXEMPLAR "
         f"SHAPE AS A TEMPLATE: match the question count, feature mix, scaffold pattern, "
         f"and structural shape of the referenced exemplar. Generate FRESH content — do "
@@ -989,6 +1037,10 @@ def run_content_agent(
         f"Every question MUST be about this topic. Do NOT drift to a different "
         f"subject matter even if reference exemplars below cover different "
         f"topics — exemplars inform STRUCTURE and SHAPE, not content.\n"
+        f"Keep inside the TOPIC's own limits, read literally: a number range (\"within 20\" "
+        f"means no number above 20 in any problem or answer), a position or part "
+        f"(\"beginning sounds\" asks only about the first sound, never the last or the middle), "
+        f"a named skill. The neighbouring skill is a different sheet.\n"
         + (
             "The TOPIC outranks the standards listed below: the title and every "
             "question, passage and scaffold are about the TOPIC; ignore a standard "
@@ -1222,10 +1274,12 @@ def run_qa_agent(
         qa_alignment_check = (
             "Is every question on the Topic, aligned to a listed standard where one fits "
             "it? Never ask for content from a standard that does not fit the Topic."
+            + _QA_TOPIC_LIMITS
         )
     else:
         qa_standards_label = "STANDARDS: none fits this Topic at this grade; the Topic alone decides."
-        qa_alignment_check = "Is every question on the Topic? (No standard applies; pass when they are.)"
+        qa_alignment_check = ("Is every question on the Topic? (No standard applies; pass when they are.)"
+                              + _QA_TOPIC_LIMITS)
 
     brief_section = ""
     brief_check_line = ""
@@ -1252,7 +1306,9 @@ def run_qa_agent(
             "`scaffolds` object of the content, not inside questions; look there before "
             "reporting one missing. TOPIC: the teacher's Topic wording is theirs; a term "
             "taken from the Topic is never a banned-term violation when it appears in the "
-            "title or instructions."
+            "title or instructions. TOPIC SCOPE: when the brief has one it is the boundary "
+            "of the sheet; never report a requirement as unmet when meeting it would put "
+            "content outside the Topic, and never ask for more of a standard than the Topic covers."
         )
         brief_check_schema_entry = (
             ',\n    "pedagogy_compliance": {"pass": true/false, "notes": "..."}'
@@ -1432,6 +1488,29 @@ Respond with ONLY the JSON object."""
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(bracket_violations)} bracketed visuals — forcing rejection"
         )
+
+    # Post-check: the Topic names its own number range ("adding within 20") and
+    # a question's numbers leave it. A teacher would send that sheet back, so it
+    # is a rejection with the question named, like the two checks above.
+    range_violations = _detect_topic_range_violations(work_order, content_output)
+    if range_violations:
+        result["approved"] = False
+        result.setdefault("checks", {})["topic_range"] = {
+            "pass": False,
+            "notes": f"{len(range_violations)} question(s) use numbers outside the range the Topic names",
+        }
+        result["issues"] = (result.get("issues") or []) + [f"Outside the Topic: {v}" for v in range_violations]
+        range_revision = (
+            "These questions leave the number range in the teacher's Topic. Rewrite each one so every number "
+            "in the problem and in its answer stays inside the range; do not replace it with a different skill. "
+            + "; ".join(range_violations[:6])
+            + (f" (and {len(range_violations) - 6} more)" if len(range_violations) > 6 else "")
+        )
+        existing_notes = result.get("revision_notes") or ""
+        result["revision_notes"] = (existing_notes + "\n\n" + range_revision) if existing_notes else range_revision
+        if result.get("score", 0) > 50:
+            result["score"] = 50
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(range_violations)} question(s) outside the Topic's range")
 
     # Post-check 3: a question that says "picture" but has an option with no
     # drawing prints its whole row as words. The sheet still works, so this
