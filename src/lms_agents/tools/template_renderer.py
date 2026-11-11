@@ -2216,7 +2216,7 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
     (answer_key): Letter "notes pages", each slide above its speaker notes, with
     answers on the practice slides and the answer-key slides at the end. The
     slides themselves come from slide_html_builder.deck_slides."""
-    from src.lms_agents.tools.slide_html_builder import band_for, deck_slides, slide_css  # lazy: that module imports THEMES from here
+    from src.lms_agents.tools.slide_html_builder import band_for, deck_slides, look_band_for, slide_css  # lazy: that module imports THEMES from here
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
@@ -2229,7 +2229,7 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
     band = band_for(work_order["grade_level"])
     slides = deck_slides(content, work_order, theme, teacher=answer_key)
     title = content.get("title") or deck.get("title") or "Slides"
-    css = slide_css(theme, band, standalone=False)
+    css = slide_css(theme, band, standalone=False, look_band=look_band_for(work_order["grade_level"]))
     n = len(slides)
 
     if not answer_key:

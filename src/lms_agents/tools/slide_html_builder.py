@@ -91,10 +91,12 @@ def _choice_options(visual: dict) -> list[str]:
     return []
 
 
-def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
+def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str | None = None) -> str:
     """CSS for a 1920x1080 slide. `standalone` sizes html/body to the slide (one
     document per slide, for PNG rasterizing); the deck renderer stacks many
-    .slide blocks in one document and passes False."""
+    .slide blocks in one document and passes False. `band` sets the sizes;
+    `look_band` is the band whose look the deck wears when that differs (a
+    grade 6 deck is sized as 6-8 and wears the 3-5 workbook look)."""
     q_full = {"k2": 76, "g35": 60, "g68": 50, "g912": 42}[band]
     q_split = {"k2": 60, "g35": 50, "g68": 44, "g912": 38}[band]
     chip = 28 if band == "k2" else 24
@@ -183,8 +185,9 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
     .passage-text .pn{{display:inline-block;min-width:1.4em;font-weight:800;color:var(--t-primary);}}
     .closing{{font-size:{q_full}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;max-width:1500px;}}
     """
-    # A K-2 or 3-5 deck wears its grade band's look; its fonts must open the stylesheet.
-    return looks.slide_fonts(band, theme) + base + looks.slide_css(band, theme)
+    # A deck wears the look of its grade; the look's fonts must open the stylesheet.
+    worn = look_band or band
+    return looks.slide_fonts(worn, theme) + base + looks.slide_css(worn, theme)
 
 
 def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
@@ -205,7 +208,7 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
     pad = 96 if band == "k2" else 80
     bg = "var(--t-primary-bg)" if band == "k2" else "#FFFFFF"
 
-    css = _slide_css(theme, band)
+    css = _slide_css(theme, band, look_band=look_band_for(grade))
 
     def page(inner: str, with_mascot: bool = True) -> str:
         m = '<div class="mascot">🦊</div>' if (mascot and with_mascot) else ""
@@ -280,8 +283,14 @@ def band_for(grade) -> str:
     return _band(str(grade or ""))
 
 
-def slide_css(theme: str, band: str, *, standalone: bool = True) -> str:
-    return _slide_css(theme, band, standalone=standalone)
+def look_band_for(grade) -> str:
+    """The band whose look a deck wears: the grade's own, except grade 6, which
+    wears the 3-5 workbook look (`sheet_looks.look_band`)."""
+    return looks.look_band(grade) or band_for(grade)
+
+
+def slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str | None = None) -> str:
+    return _slide_css(theme, band, standalone=standalone, look_band=look_band)
 
 
 def _short(code) -> str:
@@ -484,21 +493,22 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     return slides
 
 
-def slide_document(slide: dict, theme: str, band: str) -> str:
+def slide_document(slide: dict, theme: str, band: str, look_band: str | None = None) -> str:
     """One standalone 1920x1080 HTML document (for PNG rasterizing)."""
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_slide_css(theme, band)}</style></head>'
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_slide_css(theme, band, look_band=look_band)}</style></head>'
             f'<body><div class="slide"><div class="accent"></div>{slide["body"]}</div></body></html>')
 
 
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """[{kind, title, notes, html}] with a standalone document per slide."""
-    band = band_for(work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade"))
-    theme = looks.slide_theme(band, theme)      # the band's look is the theme the diagrams are drawn in
+    grade = work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade")
+    band, worn = band_for(grade), look_band_for(grade)
+    theme = looks.slide_theme(worn, theme)      # the look the deck wears is the theme its diagrams are drawn in
     from src.lms_agents.tools import template_renderer as _tr
     _tr._current_theme = theme
     from src.lms_agents.tools.mermaid_renderer import warm
     warm(content, theme)
     out = []
     for s in deck_slides(content, work_order, theme, teacher=teacher):
-        out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band)})
+        out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band, worn)})
     return out

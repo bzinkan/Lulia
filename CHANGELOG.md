@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 46 — Grade 6 wears the workbook look (2026-11-11)
+- Why: Brian teaches 5th and 6th grade and is the first person to test Lulia in a real classroom. His 5th grade sheets printed in the workbook look and his 6th grade sheets in the plain classic sheet. Asked "Give grade 6 the 3-5 workbook look?", he answered "Yes, use workbook"
+- `sheet_looks.look_band(grade)` is the band whose look a grade wears: its own for K-2 and 3-5, and 3-5 for grade 6. `look_for` reads it, so every sheet-family template for a grade 6 work order renders in `workbook` (the tab reads "6"). `band_of` is unchanged: grade 6 is still in the 6-8 band for everything else
+- Slide decks: `slide_html_builder.look_band_for(grade)` and a `look_band` argument on `slide_css` / `slide_document`. A grade 6 deck keeps its 6-8 type sizes and wears the workbook look; `deck_documents` and `render_slide_deck` pass it
+- Grades 7 to 12, a missing grade and a theme picked on purpose still render the classic sheet
+- Checked on a hand-written 6th grade ratios sheet and its slides (no model call): workbook header, Lexend, the teal ink on both
+- Tests: 2 new in `tests/test_sheet_looks.py` (28) and grade 6 cases in the selection test
+
 ## Phase 45 — The checker tells a sound sheet from one a teacher would send back (2026-11-11)
 - Why: two review runs made 32 fresh sheets through the Create page and the QA judge approved none. 30 of the 32 were written twice, so a teacher waited about 110 seconds and a sheet cost about $0.25, and the verdict said nothing: a sheet with a wrong line in its key scored 78 and a sheet with nothing wrong but "no mascot" scored 72
 - **What decided approval.** The loop already shipped on `qa_verdict_passes` (score at or over `QA_APPROVE_SCORE`, no blocking check failed), but the stored `approved` flag was the model's own word, and the model said false whenever it listed anything. Two of the three sheets that scored exactly 80 had in fact shipped on the first pass (they are the fast, cheap ones); the third reached 80 on its rewrite. Nothing wrote the rule's decision back

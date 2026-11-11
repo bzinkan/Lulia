@@ -8,8 +8,8 @@ guide) and the slide deck:
   cut_paper   K-2. Bulletin-board cut-outs: a scalloped trim, chunky rounded
               headings, large literacy letterforms, every question a card with
               a corner tab, the house art in colour.
-  workbook    3-5. A page from a printed workbook: black plus one ink, a grade
-              tab, thin rules, the house art printed in that ink.
+  workbook    3-5, and grade 6. A page from a printed workbook: black plus one
+              ink, a grade tab, thin rules, the house art printed in that ink.
 
 A look is chosen from the sheet's grade, never from a measurement, so a stored
 sheet renders the same every time. It applies when the theme is the default
@@ -51,6 +51,18 @@ def band_of(grade) -> str | None:
     return None
 
 
+def look_band(grade) -> str | None:
+    """The band whose look a grade wears: its own for K-2 and 3-5, and 3-5 for
+    grade 6. Brian's choice (2026-11-11): 6th graders get the workbook page, not
+    the plain sheet; grades 7 and up keep the classic sheet. Slide sizes still
+    follow the deck's own band (6-8), only the look is borrowed."""
+    band = band_of(grade)
+    if band:
+        return band
+    g = str(grade or "").strip().upper().replace("GRADE", "").strip()
+    return "g35" if g == "6" else None
+
+
 def meta_from(work_order) -> dict:
     """Grade, subject and topic of a sheet, from a work order (a dict or a model)."""
     def get(key):
@@ -65,7 +77,7 @@ def meta_from(work_order) -> dict:
 def look_for(meta: dict | None, theme) -> str | None:
     if not enabled() or theme not in DEFAULT_THEMES:
         return None
-    return LOOK_FOR_BAND.get(band_of((meta or {}).get("grade")) or "")
+    return LOOK_FOR_BAND.get(look_band((meta or {}).get("grade")) or "")
 
 
 def activate(meta: dict | None, theme):
