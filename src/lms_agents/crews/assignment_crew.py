@@ -30,6 +30,8 @@ from src.lms_agents.tools.standards_match import match_topic
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
+    judge_rails,
+    question_cap,
 )
 from src.lms_agents.tools.rag_search import search_kb
 from src.lms_agents.tools import picture_library
@@ -56,14 +58,46 @@ _TOPIC_MATCH_LIMIT = 4
 # moved the score, and the best attempt ships regardless (see qa_verdict_passes).
 QA_MAX_RETRIES = 1
 
-# Ship rule. The judge's own `approved` means "every check passed", and under a
-# full Pedagogy Brief it always finds an advisory nit (a long stem, a model that
-# "gives the comparison away"), so gating on it meant nothing ever shipped on
-# approval and every worksheet paid for all three rounds (12 pinned-judge trial
-# runs, 0 approvals, best scores 78-80). Now: the score bar plus no BLOCKING
-# check failed. Advisory checks (pedagogy_compliance, visual_consistency,
-# difficulty_balance, bias_sensitivity) still lower the score and drive the
-# revision notes; a banned term is the one pedagogy failure that blocks.
+# Ship rule (Phase 45). The judge reports DEFECTS, each one a thing a teacher
+# would see on the page, with a kind from a closed list and a severity. Code,
+# not the model, turns them into the score and the decision:
+#   - a sheet ships on the first pass when it has no blocking defect and no
+#     fixed check failed;
+#   - a blocking defect is one of QA_BLOCKING_KINDS that the judge marked
+#     "blocking" (a wrong key answer, a false statement, a question off the
+#     Topic, one a child cannot answer from the page, an answer given away, a
+#     picture that shows something else, reading far from the grade);
+#   - everything else is a note and never costs a rewrite.
+# Before this the judge chose a number by feel and audited the sheet against the
+# whole Pedagogy Brief and the answer key's unprinted notes: 0 of 32 review
+# sheets came back `approved`, 14 scored exactly 72, and 30 were written twice.
+QA_BLOCKING_KINDS = frozenset({
+    "wrong_answer", "false_statement", "off_topic", "cannot_answer",
+    "answer_given_away", "picture_mismatch", "above_grade", "unsafe",
+})
+# Checks decided by fixed rules after the judge has answered. A failure of any
+# of them sends the sheet back whatever the judge said.
+QA_FIXED_CHECKS = frozenset({
+    "implied_visual_missing", "visual_format", "topic_range",
+    "question_count", "banned_terms", "paragraph_reference", "result_drawn",
+})
+# The check each kind of defect is filed under in `qa_report.checks` (what the
+# assignment page and the stored report show).
+_KIND_CHECK = {
+    "wrong_answer": "answer_key_correctness",
+    "false_statement": "factual_accuracy",
+    "off_topic": "topic_fit",
+    "cannot_answer": "question_soundness",
+    "answer_given_away": "question_soundness",
+    "picture_mismatch": "visual_consistency",
+    "above_grade": "grade_appropriateness",
+    "unsafe": "bias_sensitivity",
+}
+_JUDGE_CHECKS = ("answer_key_correctness", "factual_accuracy", "topic_fit", "question_soundness",
+                 "visual_consistency", "grade_appropriateness", "bias_sensitivity")
+
+# Verdicts written before Phase 45 (and any reply without a `defects` list) are
+# read by the older rule: the model's score against the bar, and these checks.
 QA_BLOCKING_CHECKS = frozenset({
     "factual_accuracy", "answer_key_correctness", "question_count",
     "grade_appropriateness", "standards_alignment",
@@ -78,12 +112,190 @@ except ValueError:
 # that had cleared the bar.
 _HARD_PEDAGOGY_RE = re.compile(r"hard[- ]?fail", re.IGNORECASE)
 
+# The score is arithmetic on the defects, so the same sheet gets the same
+# number and the number means something: 100 is clean, each note costs a
+# little, and one blocking defect alone puts a sheet under the bar.
+_SCORE_FIRST_BLOCKING = 25
+_SCORE_NEXT_BLOCKING = 10
+_SCORE_PER_NOTE = 2
+_SCORE_NOTES_MAX = 12
+_SCORE_FLOOR = 30
+
+
+# A "defect" that argues itself out of being one ("... No error found here.",
+# "The answer may be fine, but ...") is the judge's working, not a finding. In
+# the first re-score of the review sheets 5 of 15 failures were of this kind.
+_SELF_CANCELLING_RE = re.compile(
+    r"\bno (?:error|issue|problem|defect)s?\b(?: (?:found|here))?"
+    r"|\bmay (?:still )?be (?:fine|correct|right|acceptable)\b"
+    r"|\b(?:which|this|that|answer|key|order itself) is (?:correct|fine|right|acceptable)\b"
+    r"|\bis correct,? (?:but|though|however)\b",
+    re.IGNORECASE,
+)
+
+
+def _same_answer(a, b) -> bool:
+    # Case, spaces and a closing full stop aside. Signs stay: "1/2 > 1/4" and
+    # "1/2 < 1/4" are different answers.
+    norm = lambda v: re.sub(r"\s+", "", str(v or "").lower()).rstrip(".")  # noqa: E731
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def normalize_defects(raw, key_answers: dict | None = None) -> list[dict]:
+    """The judge's `defects` as clean dicts. A defect is blocking only when the
+    judge said so AND its kind is one a teacher would send a sheet back for
+    (QA_BLOCKING_KINDS); `polish`, an unknown kind and anything marked minor
+    are notes. So is a defect that talks itself out of being one, and a "wrong
+    answer" that does not say what the right answer is or names the answer the
+    key already has (``key_answers``: {question number: the key's answer})."""
+    out = []
+    for d in raw if isinstance(raw, list) else []:
+        if not isinstance(d, dict):
+            continue
+        what = str(d.get("what") or d.get("issue") or "").strip()
+        if not what:
+            continue
+        kind = str(d.get("kind") or "polish").strip().lower()
+        # Two decisions, both needed: the judge says "blocking" AND the kind is
+        # one a teacher sends a sheet back for. (With the kind alone deciding,
+        # the judge filed small things under big kinds: 25 of 32 sheets failed.)
+        blocking = (str(d.get("severity") or "").strip().lower() == "blocking"
+                    and kind in QA_BLOCKING_KINDS)
+        q = d.get("question")
+        try:
+            q = int(q) if q is not None and str(q).strip().lower() not in ("", "null", "none", "sheet") else None
+        except (TypeError, ValueError):
+            q = None
+        right = str(d.get("right_answer") or "").strip()
+        if blocking and _SELF_CANCELLING_RE.search(what):
+            blocking = False
+        if blocking and kind == "wrong_answer":
+            if not right or (key_answers is not None and _same_answer(right, key_answers.get(q))):
+                blocking = False
+        fix = str(d.get("fix") or "").strip()
+        if kind == "wrong_answer" and right and right.lower() not in fix.lower():
+            fix = (fix + " " if fix else "") + f"The key should read: {right}"
+        out.append({"question": q, "kind": kind, "severity": "blocking" if blocking else "minor",
+                    "what": what, "fix": fix})
+    return out
+
+
+def score_from_defects(defects: list[dict]) -> int:
+    blocking = sum(1 for d in defects if d.get("severity") == "blocking")
+    notes = len(defects) - blocking
+    score = 100 - min(_SCORE_NOTES_MAX, notes * _SCORE_PER_NOTE)
+    if blocking:
+        score -= _SCORE_FIRST_BLOCKING + (blocking - 1) * _SCORE_NEXT_BLOCKING
+    return max(_SCORE_FLOOR, score)
+
+
+def _defect_line(d: dict) -> str:
+    where = f"Question {d['question']}" if d.get("question") is not None else "The sheet"
+    return f"{where}: {d.get('what', '')}"
+
+
+def checks_from_defects(defects: list[dict], strict_standards: bool) -> dict:
+    """`checks` in the shape the stored report has always had ({name: {pass,
+    notes}}), one entry per thing the judge looked at. A check fails only on a
+    blocking defect; notes ride along without failing it."""
+    names = list(_JUDGE_CHECKS)
+    if strict_standards:
+        names[names.index("topic_fit")] = "standards_alignment"
+    filed: dict[str, list[dict]] = {n: [] for n in names}
+    for d in defects:
+        name = _KIND_CHECK.get(d.get("kind"))
+        if name == "topic_fit" and strict_standards:
+            name = "standards_alignment"
+        if name in filed:
+            filed[name].append(d)
+    checks = {}
+    for name in names:
+        found = sorted(filed[name], key=lambda d: d.get("severity") != "blocking")
+        checks[name] = {
+            "pass": not any(d.get("severity") == "blocking" for d in found),
+            "notes": "; ".join(_defect_line(d) for d in found[:4]) or "Nothing found.",
+        }
+    return checks
+
+
+def revision_from_defects(defects: list[dict]) -> str | None:
+    """What the writer is told on a second round: the blocking defects only, one
+    line each, so it repairs those and nothing else."""
+    blocking = [d for d in defects if d.get("severity") == "blocking"]
+    if not blocking:
+        return None
+    lines = [
+        f"- {_defect_line(d)}" + (f" Fix: {d['fix']}" if d.get("fix") else "")
+        for d in blocking
+    ]
+    return ("A teacher would send this sheet back for the following. Fix exactly these and change "
+            "nothing else:\n" + "\n".join(lines))
+
+
+def revision_targets(qa: dict | None) -> set[int] | None:
+    """The question numbers a rewrite may touch, or None when it may touch
+    anything (no structured verdict, a fixed check failed, or a blocking defect
+    sits in the passage, the instructions or a scaffold box)."""
+    if not isinstance(qa, dict) or not isinstance(qa.get("defects"), list):
+        return None
+    checks = qa.get("checks") or {}
+    if any(isinstance(checks.get(n), dict) and checks[n].get("pass") is False for n in QA_FIXED_CHECKS):
+        return None
+    blocking = [d for d in qa["defects"] if isinstance(d, dict) and d.get("severity") == "blocking"]
+    if not blocking or any(d.get("question") is None for d in blocking):
+        return None
+    return {int(d["question"]) for d in blocking}
+
+
+def carry_through(prior: dict | None, new: dict, targets: set[int] | None) -> dict:
+    """After a rewrite, put back everything the checker did not name: every
+    question outside ``targets``, the passage, the instructions and the scaffold
+    boxes, exactly as they were. A rewrite used to be free to change the whole
+    sheet (it was not even handed its own passage back), so a round meant to
+    fix one question could break three others. No-op when the rewrite may touch
+    anything, or when the question numbers no longer line up."""
+    if targets is None or not isinstance(prior, dict) or not isinstance(new, dict):
+        return new
+    old_qs = [q for q in prior.get("questions") or [] if isinstance(q, dict)]
+    new_qs = [q for q in new.get("questions") or [] if isinstance(q, dict)]
+    old_by = {q.get("question_number"): q for q in old_qs}
+    if len(old_qs) != len(new_qs) or set(old_by) != {q.get("question_number") for q in new_qs}:
+        return new
+    new["questions"] = [q if q.get("question_number") in targets else old_by[q.get("question_number")]
+                        for q in new_qs]
+    for key in ("title", "instructions", "passage", "scaffolds", "word_bank", "standards_glossary"):
+        if key in prior:
+            new[key] = prior[key]
+        else:
+            new.pop(key, None)
+    return new
+
+
+def better_attempt(best: dict | None, attempt: dict, strict_standards: bool = True) -> dict:
+    """The attempt to keep: one that passes beats one that does not, then the
+    higher score, then the earlier one."""
+    if best is None:
+        return attempt
+
+    def rank(a):
+        qa = a.get("qa") or {}
+        try:
+            score = float(qa.get("score", 0) or 0)
+        except (TypeError, ValueError):
+            score = 0.0
+        return (qa_verdict_passes(qa, strict_standards=strict_standards), score)
+
+    return attempt if rank(attempt) > rank(best) else best
+
 
 def qa_verdict_passes(qa: dict, strict_standards: bool = True) -> bool:
-    """True when the QA verdict clears QA_APPROVE_SCORE and no blocking check
-    failed. standards_alignment only blocks when the teacher selected the
-    standards (strict_standards); auto-matched ones may legitimately be skipped
-    when they do not fit the topic."""
+    """True when the sheet ships on this verdict.
+
+    A Phase 45 verdict (it has a `defects` list): no blocking defect, no fixed
+    check failed, and the computed score at or over QA_APPROVE_SCORE. An older
+    verdict: the model's score at or over the bar and no QA_BLOCKING_CHECKS
+    failure, where standards_alignment only blocks when the teacher selected
+    the standards (strict_standards)."""
     if not isinstance(qa, dict):
         return False
     try:
@@ -92,12 +304,18 @@ def qa_verdict_passes(qa: dict, strict_standards: bool = True) -> bool:
         return False
     if score < QA_APPROVE_SCORE:
         return False
-    for name, check in (qa.get("checks") or {}).items():
+    checks = qa.get("checks") or {}
+    if isinstance(qa.get("defects"), list):
+        if any(isinstance(d, dict) and d.get("severity") == "blocking" for d in qa["defects"]):
+            return False
+        return not any(isinstance(checks.get(n), dict) and checks[n].get("pass") is False
+                       for n in QA_FIXED_CHECKS)
+    for name, check in checks.items():
         if not isinstance(check, dict) or check.get("pass") is not False:
             continue
         if name == "standards_alignment" and not strict_standards:
             continue
-        if name in QA_BLOCKING_CHECKS:
+        if name in QA_BLOCKING_CHECKS or name == "topic_range":
             return False
         if name == "pedagogy_compliance" and _HARD_PEDAGOGY_RE.search(str(check.get("notes") or "")):
             return False
@@ -235,7 +453,17 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
     the fraction model", "shown below", "count the dots"). If such a phrase
     is present but the question has no `visual` field, the student will see
     a broken question. Returns a list of offending references.
+
+    A reading sheet is read first: "Why did Mateo make the chart?" is about a
+    chart in the story, not a picture on the page, so a thing the passage
+    itself names is never a missing visual.
     """
+    passage_text = ""
+    passage = content_output.get("passage") if isinstance(content_output, dict) else None
+    if isinstance(passage, dict):
+        passage_text = f"{passage.get('title') or ''} {passage.get('text') or ''}".lower()
+    elif isinstance(passage, str):
+        passage_text = passage.lower()
     violations = []
     for q in content_output.get("questions", []) or []:
         text = q.get("question_text", "") or ""
@@ -245,10 +473,269 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
             continue  # Visual is attached — nothing implied
         m = _IMPLIED_VISUAL_RE.search(text)
         if m:
+            thing = m.group(0).lower().split()[-1]
+            if passage_text and re.search(rf"\b{re.escape(thing)}s?\b", passage_text):
+                continue  # the story's own chart, table or picture
             qnum = q.get("question_number", "?")
             snippet = text[:100] + ("..." if len(text) > 100 else "")
             violations.append(f"Question {qnum} references '{m.group(0)}' but has no visual: {snippet}")
     return violations
+
+
+# ---------------------------------------------------------------------------
+# The sheet as it prints
+#
+# The judge used to read the raw content JSON and the whole rubric. Neither is
+# the page: the templates do not print a question's `solution_work`, its
+# `difficulty` label or its separate `options` list, nor the rubric's
+# `grading_notes`, `scoring_notes` and `acceptable_alternatives`, and they do
+# print the passage with numbered paragraphs. So the judge failed 14 of 32
+# answer keys over notes no teacher ever sees, reported passages as "not
+# numbered", and never noticed that a multiple-choice question reached the page
+# without its choices. `printed_view` is what the judge is shown instead.
+# ---------------------------------------------------------------------------
+_PRINTED_SCAFFOLDS = ("worked_example", "worked_examples", "vocabulary_box", "graphic_organizer",
+                      "self_check_prompt", "cer_frame")
+_GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
+
+
+def printed_view(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> dict:
+    """The student copy and the answer key as the templates print them: the key
+    answer is the rubric's (as in render_python_view), paragraphs carry the
+    numbers the page gives them, and nothing unprinted is included."""
+    content = content_output if isinstance(content_output, dict) else {}
+    key = {}
+    answer_key = rubric_output.get("answer_key") if isinstance(rubric_output, dict) else None
+    for item in answer_key if isinstance(answer_key, list) else []:
+        if isinstance(item, dict):
+            key[item.get("question_number")] = item
+    with_codes = template_id in _GLOSSARY_TEMPLATES
+    questions = []
+    for q in content.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        item = key.get(q.get("question_number")) or {}
+        row = {"question_number": q.get("question_number"), "question_text": q.get("question_text", "")}
+        if q.get("visual"):
+            row["visual"] = q["visual"]
+        row["key_answer"] = item.get("correct_answer", q.get("answer", ""))
+        if q.get("explanation"):
+            row["key_explanation"] = q["explanation"]
+        if template_id == "quiz_test" and item.get("points") is not None:
+            row["points"] = item["points"]
+        if with_codes and q.get("standard_code"):
+            row["section"] = q["standard_code"]
+        questions.append(row)
+    view: dict = {"title": content.get("title", "")}
+    if content.get("instructions"):
+        view["instructions"] = content["instructions"]
+    passage = content.get("passage")
+    if passage:
+        from src.lms_agents.tools.template_renderer import passage_paragraphs
+        title, source, paragraphs = passage_paragraphs(passage)
+        if paragraphs:
+            view["passage"] = {"title": title, "paragraphs": {str(i): p for i, p in enumerate(paragraphs, 1)}}
+            if source:
+                view["passage"]["source"] = source
+    scaffolds = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+    boxes = {k: scaffolds[k] for k in _PRINTED_SCAFFOLDS if scaffolds.get(k)}
+    if isinstance(boxes.get("cer_frame"), dict) and "exemplar" in boxes["cer_frame"]:
+        frame = dict(boxes["cer_frame"])            # the model answer is on the key, never the student copy
+        frame["exemplar_on_the_key_only"] = frame.pop("exemplar")
+        boxes["cer_frame"] = frame
+    if boxes:
+        view["boxes_on_the_page"] = boxes
+    if content.get("word_bank"):
+        view["word_bank"] = content["word_bank"]
+    if with_codes and isinstance(content.get("standards_glossary"), dict):
+        view["section_headings"] = content["standards_glossary"]
+    view["questions"] = questions
+    return view
+
+
+def fold_unprinted_options(content: dict) -> list[str]:
+    """A question's separate `options` list is not printed by any sheet
+    template, so "Which sentence states the main idea?" reached the page with
+    no sentences to choose from (3 of 32 review sheets). Choices print inside a
+    picture_choice visual (words in boxes to circle) or in the stem: move them
+    there. The list itself stays for the interactive templates, which read it.
+    Returns one line per question changed."""
+    changed = []
+    for q in (content.get("questions") or []) if isinstance(content, dict) else []:
+        if not isinstance(q, dict):
+            continue
+        options = [str(o).strip() for o in (q.get("options") or []) if isinstance(o, (str, int, float)) and str(o).strip()]
+        if len(options) < 2:
+            continue
+        stem = str(q.get("question_text") or "")
+        if all(o.lower() in stem.lower() for o in options):
+            continue                                    # already written into the stem
+        visual = q.get("visual") if isinstance(q.get("visual"), dict) else None
+        if visual is None:
+            q["visual"] = {"type": "picture_choice", "options": options}
+            changed.append(f"Question {q.get('question_number', '?')}: choices moved into boxes to circle")
+        elif visual.get("type") == "picture_choice" or visual.get("choices"):
+            continue                                    # the drawing already holds the choices
+        else:
+            q["question_text"] = stem.rstrip() + " Choose one: " + "  |  ".join(options)
+            changed.append(f"Question {q.get('question_number', '?')}: choices written into the question")
+    return changed
+
+
+def _student_text(content: dict) -> list[tuple[str, str]]:
+    """(where, text) for every piece of wording the student copy prints."""
+    out: list[tuple[str, str]] = []
+
+    def walk(where: str, node):
+        if isinstance(node, str):
+            if node.strip():
+                out.append((where, node))
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if k not in ("type", "exemplar", "standard_code", "icon"):
+                    walk(where, v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(where, v)
+
+    walk("The title", content.get("title"))
+    walk("The instructions", content.get("instructions"))
+    walk("The passage", content.get("passage"))
+    scaffolds = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+    for name in _PRINTED_SCAFFOLDS:
+        walk(f"The {name.replace('_', ' ')} box", scaffolds.get(name))
+    for q in content.get("questions") or []:
+        if isinstance(q, dict):
+            where = f"Question {q.get('question_number', '?')}"
+            walk(where, q.get("question_text"))
+            walk(where, q.get("visual"))
+    return out
+
+
+def _detect_banned_terms(work_order: dict, content_output: dict) -> list[str]:
+    """Terms the grade band's pack bans (a kindergarten sheet does not say
+    "phoneme", a grade 4 one does not say "variable"), found in the wording the
+    student reads. Read from the pack, not the brief. A term from the teacher's
+    own Topic is theirs and is never reported."""
+    rails = judge_rails(str(work_order.get("grade_level") or ""), work_order.get("subject") or "")
+    terms = rails.get("banned_terms") or []
+    if not terms or not isinstance(content_output, dict):
+        return []
+    topic = str(work_order.get("topic") or work_order.get("original_prompt") or "").lower()
+    found: list[str] = []
+    seen = set()
+    for term in terms:
+        low = term.lower()
+        if low in topic:
+            continue
+        pattern = re.compile(rf"\b{re.escape(low)}(?:s|es)?\b", re.IGNORECASE)
+        for where, text in _student_text(content_output):
+            if pattern.search(text) and (where, low) not in seen:
+                seen.add((where, low))
+                found.append(f"{where} uses '{term}'")
+    return found
+
+
+_PARAGRAPH_REF_RE = re.compile(r"\bparagraphs?\s+(\d{1,2})(?:\s*(?:,|and|or|to|through|-|–)\s*(\d{1,2}))*", re.IGNORECASE)
+
+
+def _detect_bad_paragraph_refs(content_output: dict) -> list[str]:
+    """Questions that send the student to a paragraph the passage does not have
+    ("Read paragraph 6" under a four-paragraph story). The page numbers the
+    paragraphs, so this is countable."""
+    passage = content_output.get("passage") if isinstance(content_output, dict) else None
+    if not passage:
+        return []
+    from src.lms_agents.tools.template_renderer import passage_paragraphs
+    count = len(passage_paragraphs(passage)[2])
+    if not count:
+        return []
+    found = []
+    for q in content_output.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        cited = set()
+        for m in _PARAGRAPH_REF_RE.finditer(str(q.get("question_text") or "")):
+            cited.update(int(n) for n in re.findall(r"\d{1,2}", m.group(0)))
+        over = sorted(n for n in cited if n > count or n < 1)
+        if over:
+            found.append(f"Question {q.get('question_number', '?')} cites paragraph {', '.join(map(str, over))} "
+                         f"but the passage has {count}")
+    return found
+
+
+_NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w]|\.\d)")
+
+
+def _numbers(text) -> list[float]:
+    return [float(n) for n in _NUMBER_RE.findall(str(text or ""))]
+
+
+def _detect_result_drawn(content_output: dict) -> list[str]:
+    """Questions whose drawing shows the answer to the sum they ask for: one row
+    of 7 stars under "4 stars and 3 more", base-ten blocks of 54 under 34 + 20,
+    a number line with 6.8 marked under 4.5 + 2.3. The stem gives two numbers
+    that add or subtract to the answer, the answer is not one of them, and the
+    drawing shows exactly the answer. (A drawing with `groups`, a ten-frame of
+    the first amount or a line with only the start marked shows the problem.)"""
+    found = []
+    for q in (content_output.get("questions") or []) if isinstance(content_output, dict) else []:
+        visual = q.get("visual") if isinstance(q, dict) else None
+        if not isinstance(visual, dict):
+            continue
+        answers = _numbers(q.get("answer"))
+        stem = _numbers(q.get("question_text"))
+        if not answers or len(stem) < 2:
+            continue
+        answer = answers[0]
+        if any(abs(answer - n) < 1e-9 for n in stem):
+            continue                                  # the answer is a number the stem states
+        pairs = [(a, b) for i, a in enumerate(stem) for b in stem[i + 1:]]
+        if not any(abs(a + b - answer) < 1e-9 or abs(abs(a - b) - answer) < 1e-9 for a, b in pairs):
+            continue                                  # not a two-amount sum or difference
+        vtype = visual.get("type")
+        shown: list[float] = []
+        try:
+            if vtype == "counting_objects" and not isinstance(visual.get("groups"), list):
+                shown = [float(visual.get("count") or 0)]
+            elif vtype == "ten_frame":
+                shown = [float(visual.get("value") or 0)]
+            elif vtype == "base_ten_blocks":
+                shown = [float(visual.get("hundreds") or 0) * 100 + float(visual.get("tens") or 0) * 10
+                         + float(visual.get("ones") or 0)]
+            elif vtype == "number_bond":
+                # a bond with all three numbers filled in has no unknown left
+                bond = [str(visual.get(k, "?")).strip() for k in ("whole", "part1", "part2")]
+                if all(re.fullmatch(r"\d+(?:\.\d+)?", b) for b in bond):
+                    shown = [float(b) for b in bond]
+            elif vtype == "number_line":
+                shown = [float(h) for h in (visual.get("highlights") or []) if isinstance(h, (int, float))
+                         or re.fullmatch(r"\d+(?:\.\d+)?", str(h).strip())]
+        except (TypeError, ValueError):
+            continue
+        if any(abs(answer - v) < 1e-9 for v in shown):
+            pretty = int(answer) if float(answer).is_integer() else answer
+            found.append(f"Question {q.get('question_number', '?')}: the {str(vtype).replace('_', ' ')} "
+                         f"shows {pretty}, the answer")
+    return found
+
+
+def cap_question_count(work_order: dict) -> dict:
+    """Settle how many questions the sheet has BEFORE the brief is written: the
+    pack's ceiling for the grade (8 in K-2, 16 in 3-5) and the difficulty split
+    scaled to it. The brief is then written for the count the sheet will have."""
+    cap = question_cap(str(work_order.get("grade_level") or ""), work_order.get("subject") or "")
+    try:
+        asked = int(work_order.get("question_count") or 0)
+    except (TypeError, ValueError):
+        asked = 0
+    if cap and asked > cap:
+        log.info(f"[AssignmentCrew] {asked} questions asked for; the pack's ceiling for this grade is {cap}")
+        work_order["question_count"] = cap
+    work_order["difficulty_distribution"] = _normalize_difficulty(
+        work_order.get("difficulty_distribution"), work_order.get("question_count")
+    )
+    return work_order
 
 
 def _get_client() -> anthropic.Anthropic:
@@ -544,6 +1031,8 @@ K-2 math (use heavily for 1st-2nd grade math):
   number_bond:      {"type": "number_bond", "whole": 10, "part1": 7, "part2": 3}
   counting_objects: {"type": "counting_objects", "count": 6, "icon": "circle|square|star"}
                     "icon" may also be any name from the PICTURE LIST below: {"type": "counting_objects", "count": 6, "icon": "apple"}
+                    Two amounts kept apart (an addition or subtraction story): "groups": [4, 3] draws 4 things, a gap,
+                    then 3 things. Use it instead of drawing the total in one row, which gives the answer away.
   base_ten_blocks:  {"type": "base_ten_blocks", "hundreds": 1, "tens": 2, "ones": 4}
   equation_box:     {"type": "equation_box", "top": "24", "bottom": "17", "operator": "+"}
   clock:            {"type": "clock", "time": "7:20"}
@@ -822,6 +1311,7 @@ def run_content_agent(
     revision_notes: str | None = None,
     teacher_style: dict | None = None,
     prior_content: dict | None = None,
+    prior_qa: dict | None = None,
 ) -> dict:
     """
     Generate educational content shaped for the selected template.
@@ -942,23 +1432,25 @@ def run_content_agent(
         # the flagged questions and copies every correct one through unchanged.
         # (Re-rolling the whole worksheet used to regress already-correct items.)
         if prior_content and prior_content.get("questions"):
+            # The WHOLE previous sheet goes back, passage and scaffold boxes
+            # included. Only the title and the questions used to, so a reading
+            # sheet's second round had to invent a new passage under questions
+            # that still cited the old paragraphs.
             revision_section += (
                 "\nThis is your PREVIOUS output for this assignment. Return the SAME "
                 "assignment, fixing ONLY the specific questions named in the QA feedback "
-                "above. Copy every other question through BYTE-FOR-BYTE unchanged — do NOT "
-                "re-roll, re-number, or rephrase questions that were already correct.\n"
+                "above. Copy every other question, the passage, the instructions and the "
+                "scaffolds through BYTE-FOR-BYTE unchanged — do NOT re-roll, re-number, or "
+                "rephrase anything that was not named.\n"
                 "PREVIOUS OUTPUT:\n"
-                + json.dumps(
-                    {"title": prior_content.get("title", ""), "questions": prior_content.get("questions", [])},
-                    indent=2,
-                )
+                + json.dumps({k: v for k, v in prior_content.items() if k != "standards_glossary"}, indent=2)
                 + "\n"
             )
 
     # Inject the Pedagogy Brief as authoritative constraints
     brief_section = ""
     if pedagogy_brief:
-        brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
+        brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief, audience="writer") + "\n"
 
     # Inject teacher style profile if available
     style_section = ""
@@ -1129,6 +1621,12 @@ IMPORTANT:
   boxes are exempt from the sentence and instruction caps, so a worked
   example may carry every numbered step the problem needs
 - Keep the worksheet `instructions` to one or two short sentences
+- A multiple-choice question's choices print ONLY inside a `picture_choice` visual
+  (word options print as boxes to circle) or written into the question_text. A
+  separate `options` list on a question is NOT printed, so never rely on one
+- A drawing shows the PROBLEM, never its result: two amounts to add are two groups
+  (`counting_objects` with "groups": [4, 3]), not one row of 7, and base-ten blocks
+  show the starting number, not the sum
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
 
@@ -1155,7 +1653,13 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"title": _fallback_title, "raw_content": str(response)}
 
+    # A second round repairs what the checker named and nothing else.
+    if prior_content and isinstance(result, dict) and result.get("questions"):
+        result = carry_through(prior_content, result, revision_targets(prior_qa))
     _attach_standards_glossary(result, curriculum_output)
+    if not interactive_template_id:
+        for change in fold_unprinted_options(result):
+            log.info(f"[Content Agent] choices: {change}")
     for change in tidy_picture_choices(result):
         log.info(f"[Content Agent] picture choices: {change}")
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
@@ -1244,6 +1748,19 @@ Respond with ONLY the JSON object."""
 # Agent 4: QA Agent
 # ---------------------------------------------------------------------------
 
+def _fail_fixed_check(result: dict, name: str, notes: str, issues: list[str], revision: str) -> None:
+    """A fixed rule found something a teacher would send back: record the check,
+    list what it found, tell the writer how to repair it, and hold the score
+    under the bar."""
+    result["approved"] = False
+    result.setdefault("checks", {})[name] = {"pass": False, "notes": notes}
+    result["issues"] = (result.get("issues") or []) + issues
+    existing = result.get("revision_notes") or ""
+    result["revision_notes"] = (existing + "\n\n" + revision) if existing else revision
+    if (result.get("score", 0) or 0) > 50:
+        result["score"] = 50
+
+
 def run_qa_agent(
     client: anthropic.Anthropic,
     work_order: dict,
@@ -1253,20 +1770,28 @@ def run_qa_agent(
     pedagogy_brief: dict | None = None,
 ) -> dict:
     """
-    Audit content for accuracy, alignment, appropriateness, and answer key correctness.
+    Check the sheet the way a teacher would before copying it.
 
-    When a pedagogy_brief is provided, adds a Pedagogy Compliance check that
-    validates the content against every authoritative rule in the brief
-    (vocab caps, banned terms, layout directives, scaffolds, assessment modes).
+    The judge is shown the page (`printed_view`), the request and the Topic's
+    boundary, and reports defects from a closed list of kinds. The score, the
+    checks, the revision notes and `approved` are then worked out in code (see
+    the ship rule at the top of this module), and the fixed rules below can
+    send a sheet back whatever the judge said. The judge does not audit the
+    sheet against the Pedagogy Brief: the brief shapes the writing, and only its
+    `topic_scope` is passed on.
     """
     log.info("[QA Agent] Auditing content...")
 
+    grade = work_order.get("grade_level")
+    subject = work_order.get("subject")
+    template_id = work_order.get("output_template_id") or "worksheet"
     standards_text = "\n".join(
         f"- {s['code']}: {s['description']}" for s in curriculum_output.get("standards", [])
     )
     # Matched standards serve the Topic (decision: topic over codes); a sheet that
     # skips a matched standard that does not fit the Topic is right, not a miss.
-    if str(curriculum_output.get("standards_source") or "selected") == "selected":
+    strict_standards = str(curriculum_output.get("standards_source") or "selected") == "selected"
+    if strict_standards:
         qa_standards_label = "ALIGNED STANDARDS:"
         qa_alignment_check = "Does every question map to one of the provided standards?"
     elif standards_text:
@@ -1281,138 +1806,150 @@ def run_qa_agent(
         qa_alignment_check = ("Is every question on the Topic? (No standard applies; pass when they are.)"
                               + _QA_TOPIC_LIMITS)
 
-    brief_section = ""
-    brief_check_line = ""
-    brief_check_schema_entry = ""
+    scope_section = ""
     if pedagogy_brief:
-        brief_section = "\n\n" + format_brief_for_prompt(pedagogy_brief) + "\n"
-        brief_check_line = (
-            "\n9. PEDAGOGY COMPLIANCE: Does the content honor the Pedagogy Brief "
-            "above? HARD-fail only if a banned term appears, and then begin the notes "
-            "with 'HARD FAIL:'. Otherwise check word-"
-            "problem contexts, scaffolds, assessment modes, and layout directives. "
-            "VOCABULARY TIER: the tier-3 percentage in the brief is a TARGET, not a "
-            "ceiling — heavy domain-specific vocabulary is EXPECTED at this grade. Do "
-            "NOT fail merely for exceeding the tier-3 target; only flag vocabulary if "
-            "a term is clearly above the grade band or banned. Reject on real "
-            "violations, not on stylistic preference. SENTENCE LENGTH: figures such as "
-            "expressive_sentence_length_avg_words are AVERAGES, not per-sentence caps; fail "
-            "only for a pattern of sentences well above the figure, never for one sentence "
-            "a word or two over. CAPS SCOPE: sentence and instruction caps govern the "
-            "instructions line and question stems only; scaffold boxes (worked example, "
-            "graphic organizer steps, vocabulary box, self-check prompt) and the answer "
-            "key are exempt. SCAFFOLDS: worksheet-level scaffolds (worked example, "
-            "vocabulary box, self-check prompt, graphic organizer) live in the top-level "
-            "`scaffolds` object of the content, not inside questions; look there before "
-            "reporting one missing. TOPIC: the teacher's Topic wording is theirs; a term "
-            "taken from the Topic is never a banned-term violation when it appears in the "
-            "title or instructions. TOPIC SCOPE: when the brief has one it is the boundary "
-            "of the sheet; never report a requirement as unmet when meeting it would put "
-            "content outside the Topic, and never ask for more of a standard than the Topic covers."
-        )
-        brief_check_schema_entry = (
-            ',\n    "pedagogy_compliance": {"pass": true/false, "notes": "..."}'
-        )
+        scope_text = format_brief_for_prompt(pedagogy_brief, audience="judge")
+        scope_section = f"\n{scope_text}\n" if scope_text else ""
+    rails = judge_rails(str(grade or ""), subject or "")
+    ceiling = rails.get("max_sentence_length_words")
+    sentence_line = (
+        f" Stems and the instructions line at this grade run to about {ceiling} words a sentence; "
+        "one sentence a few words over is not a defect, a page of them is."
+    ) if ceiling else ""
 
     system = (
-        "You are a meticulous educational quality auditor. "
-        "You verify factual accuracy, standards alignment, grade appropriateness, "
-        "answer key correctness, and (when provided) compliance with the "
-        "authoritative Pedagogy Brief. Be strict but fair. "
-        "Reject any content that contains bracketed image references in question_text "
-        "(e.g. '[Image: ten-frame]' or '[Picture: cat]') — visuals must be in the "
-        "structured `visual` field, not text descriptions."
+        f"You are an experienced grade {grade} {subject} teacher checking a printable sheet "
+        "before it is copied for a class. You report real defects: what you would send the sheet "
+        "back for, and the few smaller things worth a note. You do not grade style, and you never "
+        "report something as wrong unless you can point at the words or numbers on the page. "
+        "A bracketed image reference in a question (e.g. '[Image: ten-frame]' or '[Picture: cat]') "
+        "is always a defect: visuals belong in the structured `visual` field."
     )
 
-    user = f"""Audit this generated educational content:
+    user = f"""Check this sheet the way a teacher checks one before copying it for the class.
 
-WORK ORDER:
-- Subject: {work_order.get('subject')}
-- Grade: {work_order.get('grade_level')}
-- Template: {work_order.get('output_template_id')}
+THE REQUEST
+- Subject: {subject}
+- Grade: {grade}
+- Template: {template_id}
 - Topic (the teacher's own words): {work_order.get('topic') or work_order.get('original_prompt') or ''}
-- Question Count Required: {work_order.get('question_count')}
-- Difficulty Distribution Required: {json.dumps(work_order.get('difficulty_distribution') or {})}
+- Questions asked for: {work_order.get('question_count')}
 
 {qa_standards_label}
 {standards_text}
-{brief_section}
-GENERATED CONTENT:
-{json.dumps(content_output, indent=2)}
+{scope_section}
+THE SHEET AS IT PRINTS (the student copy, then for each question the answer key's `key_answer`
+and `key_explanation`, which only the teacher sees; nothing else reaches the page):
+{json.dumps(printed_view(content_output, rubric_output, template_id), indent=1)}
 
-ANSWER KEY:
-{json.dumps(rubric_output, indent=2)}
+HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask for:
+- Fixed templates set the fonts, spacing, numbering, name line, write-on lines, work boxes and
+  page breaks, and number the passage's paragraphs exactly as shown above. A sheet has no
+  mascot, icons, colour coding, teacher notes or family note, and is not missing them.
+- `boxes_on_the_page` are help boxes printed around the questions (worked example, vocabulary,
+  organizer, self-check). They are optional; a sheet without one is not missing it. They are
+  there to teach: a question that practises what a box explains is the point of the box (on
+  a study guide above all), not an answer given away.
+- Drawings: a bar model draws every part to scale, an unknown labelled '?' included; a
+  fraction_bar with plain numerator/denominator (no bars array) is valid; a highlighted
+  fraction may sit between labelled ticks (3/4 on an eighths line is at 6/8). A comparison
+  model is meant to make the comparison visible: showing both fractions is the method, not
+  an answer leak. A polygon or a bar model drawn to scale with the unknown side or part
+  labelled '?' gives nothing away: scale is not a printed number. hundredths_grid shades
+  `shaded` cells dark and `shaded_more` cells lighter on one 10x10 grid, row by row unless
+  `fill` is "columns", so three tenths is three full rows (30 cells); `shaded` plus
+  `shaded_more` over 100 cannot be drawn. fraction_circle draws every
+  circle the same size unless each has a `size`; flag identical circles only when the stem
+  says the wholes differ. counting_objects draws `count` things in a row, or separate
+  groups with a gap between them when it has `groups` ([4, 3] is 4 things, a gap, 3 things).
+  A `clock` draws its hands from `time` and never prints the time on the student copy;
+  `hands` set to hour, minute or none leaves the other hands for the student to draw and
+  only the key shows them (so "Draw the hands to show 4:15" must state the time); its
+  `choices` print in boxes under it (to circle, or to match to several clocks, lettered A, B,
+  C). `shapes` and shape or clock options of a picture_choice are drawn without their names.
+  The app has a fixed library of small pictures (animals, food, things, people at work,
+  feelings): a picture_choice whose options all have one draws each picture with its word
+  under it (no words when `words` is false), and when any option has none the whole row
+  prints as words in boxes to circle, which is also how a multiple-choice question prints
+  its choices; `pictures` draws library pictures and names them only on the key. Diagrams
+  (cycle_diagram, flow_chart, timeline, concept_map) hide the nodes listed in `blanks` on
+  the student copy. A labeled_diagram prints its subject, a word bank and numbered lines,
+  and no picture: the teacher supplies one to label. It cannot carry a question whose
+  answer is IN the picture ("How many houses are on the map?").
+- Reading a drawing is the task, not a leak: "Which one is the producer?" under a food chain
+  that names its organisms, or a count the child makes from objects drawn in K-2.
 
-Check ALL of the following. Each check covers ONLY what it names; file every other
-concern under `issues` instead of failing a check it does not belong to.
-1. FACTUAL ACCURACY: Are all statements, premises, answers and computations correct?
-   Fail ONLY for something actually wrong: a false statement or premise, a wrong
-   answer or computation, a rule stated too generally. Wording, scope, visuals and
-   difficulty belong to the other checks.
-2. STANDARDS ALIGNMENT: {qa_alignment_check}
-3. GRADE APPROPRIATENESS: Is vocabulary and complexity right for grade {work_order.get('grade_level')}?
-4. ANSWER KEY CORRECTNESS: Is every answer in the key correct and consistent with its question?
-5. QUESTION COUNT: Are there exactly {work_order.get('question_count')} questions?
-6. DIFFICULTY BALANCE: Count the difficulty labels. PASS when the counts match the
-   Difficulty Distribution Required above; mention any label you consider
-   miscalibrated in notes without failing the check.
-7. BIAS/SENSITIVITY: Any actual cultural-sensitivity or bias problem? A character-name
-   pool in the brief is guidance, not an allow-list: never fail this check over a name.
-8. VISUAL CONSISTENCY: Does every `visual` depict exactly what its question says
-   (both fractions of a comparison, the right denominator and range, proportional
-   sizes, nothing that gives the answer away)? Name the question numbers. By design
-   a bar model draws every part to scale, an unknown labelled '?' included; a
-   fraction_bar with plain numerator/denominator (no bars array) is valid; and a
-   highlighted fraction may sit between labelled ticks (3/4 on an eighths line is
-   at 6/8). None of those is a failure. A comparison model is meant to make the
-   comparison visible: showing both fractions is the method, not an answer leak.
-   hundredths_grid shades `shaded` cells dark and `shaded_more` cells lighter on
-   one 10x10 grid, row by row unless `fill` is "columns". fraction_circle draws
-   every circle the same size unless each has a `size`; flag identical circles
-   only when the stem says the wholes differ. A `clock` draws its hands from
-   `time` and never prints the time on the student copy; `hands` set to hour,
-   minute or none leaves the other hands for the student to draw and only the
-   key shows them; its `choices` print in boxes under it (to circle, or to match
-   to several clocks). `shapes` and shape or clock options of a picture_choice are
-   drawn without their names. The app has a fixed library of small pictures
-   (animals, food, things, people at work, feelings): a picture_choice whose
-   options all have one draws each picture with its word under it (no words
-   when `words` is false), and when any option has none the whole row prints as
-   words in boxes; `pictures` draws library pictures and names them only on the
-   key. None of those is an answer leak. A caption (`label`) or a
-   labeled_diagram `subject` that states the answer IS one: flag it.{brief_check_line}
+WHAT TO REPORT. Work every question yourself first and write your own answers in `my_answers`;
+only then read the key. A defect has one kind:
+- wrong_answer: the key_answer is wrong, or does not answer the question that was asked, or
+  would mark a correct child wrong. Give the answer the key should print in `right_answer`.
+- false_statement: the page states something untrue (a stem, the passage, a help box, a key
+  explanation).
+- off_topic: {qa_alignment_check}
+  Blocking when the question practises a different skill, part or range from the one the
+  Topic names (idioms on a similes-and-metaphors sheet, solids on a 2D-shapes sheet, a sum of
+  54 on an adding-within-20 sheet): the teacher who typed the Topic would be surprised to see
+  it. A step of the Topic's own skill, or the skill next door used on the way to it (writing
+  equivalent fractions on a comparing-fractions sheet), is minor at most.
+- cannot_answer: a child cannot answer from what is on the page. The question points at a
+  picture, passage, paragraph, chart, word bank or set of choices that is not there; its
+  choices hold no right answer or more than one; or it does not say what to do.
+- answer_given_away: the answer itself is printed as the answer: a caption or label that
+  names it, a word box holding the word to write, a number line with the result marked, a
+  label on the very part the child is asked to find, a help box that works this same
+  question. Not this: a stem that must state a time or number for the child to draw or
+  build; a fact taught in a help box.
+- picture_mismatch: a drawing shows something other than what its stem says: different
+  numbers, only one of the two amounts the stem describes, or the result where the stem
+  gives two amounts to combine (one row of 7 stars for "4 stars and 3 more", base-ten
+  blocks showing 54 for 34 + 20). Those are blocking: the drawing must show the problem.
+- above_grade: the reading or the mathematics is far from grade {grade} (a year or more
+  off, either way), or adult, frightening or biased content.{sentence_line}
+- polish: anything smaller worth a teacher's glance.
 
-Generate a JSON object:
+SEVERITY is a second, separate decision. "blocking" means you would not hand the sheet out
+until this is fixed: as printed it would teach something wrong, mark right answers wrong, or
+leave children unable to do the question. Only the first seven kinds can be blocking, and
+only when you can quote the words or the numbers that make it true. "minor" is everything
+real but smaller: a hint and not the answer, a drawing that is incomplete but not
+misleading, a help box that works a question like one on the sheet, a stem that could be
+clearer. When you are not sure a thing is wrong, it is minor. A defect is a conclusion, not
+your working: decide first, and if on checking the key turns out right or the question turns
+out fine, leave it off the list.
+
+NEVER REPORT: taste (a distractor that is weak but wrong, repeated item types, a context you
+would have chosen differently, an item that could be harder); how many items of each kind
+there are; difficulty; standards codes; anything a help box, a note or another drawing would
+add; anything about layout. A sound sheet has an empty list, and most sheets are sound.
+
+Respond with ONLY this JSON object, in this order:
 {{
-  "approved": true/false,
-  "score": 0-100,
-  "checks": {{
-    "factual_accuracy": {{"pass": true/false, "notes": "..."}},
-    "standards_alignment": {{"pass": true/false, "notes": "..."}},
-    "grade_appropriateness": {{"pass": true/false, "notes": "..."}},
-    "answer_key_correctness": {{"pass": true/false, "notes": "..."}},
-    "question_count": {{"pass": true/false, "notes": "..."}},
-    "difficulty_balance": {{"pass": true/false, "notes": "..."}},
-    "bias_sensitivity": {{"pass": true/false, "notes": "..."}},
-    "visual_consistency": {{"pass": true/false, "notes": "..."}}{brief_check_schema_entry}
-  }},
-  "issues": ["list of specific issues found"],
-  "revision_notes": "detailed instructions for Content Agent if not approved, or null if approved"
+  "my_answers": {{"<question number>": "<your own answer in a few words, worked before reading the key>"}},
+  "defects": [
+    {{"question": <question number, or null when the defect is in the passage, the instructions or a help box>,
+      "kind": "wrong_answer|false_statement|off_topic|cannot_answer|answer_given_away|picture_mismatch|above_grade|polish",
+      "severity": "blocking|minor",
+      "what": "<what is wrong, quoting the words or numbers; at most 30 words>",
+      "right_answer": "<for wrong_answer only: what the key should print>",
+      "fix": "<the change to make; at most 30 words>"}}
+  ],
+  "summary": "<one sentence a teacher could read>"
 }}
+At most 6 minor defects; list every blocking one."""
 
-Be strict on accuracy AND pedagogy compliance. Be reasonable on other criteria.
-Keep each check's notes under 60 words; put specifics in `issues` and the fixes in
-`revision_notes`.
-Respond with ONLY the JSON object."""
-
-    # 4096 (was 2048): an 8-check audit over 8–10 HS questions + answer-key notes
-    # overran 2048, truncating the verdict so it failed to parse and silently passed.
-    # 8192 (was 4096): with the brief's scaffold and visual checks the Sonnet 5.5
-    # verdict overran 4096 in a trial round, parsed as nothing and burned the
-    # round at score 0.
+    # 4096 again (was 8192): the verdict is a short list of defects, not nine
+    # checks of prose, and a reply that long has gone wrong.
     with usage_context(agent="qa"):
-        response = _call_claude(client, QA_MODEL, system, user, max_tokens=8192)
+        response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
     result = _extract_json(response)
+    if not isinstance(result, dict):
+        # Ask once more before failing closed: an empty or cut-off reply is a
+        # two-cent hiccup, and failing closed costs a whole rewrite of a sheet
+        # that may have nothing wrong with it.
+        log.warning("[QA Agent] Verdict did not parse; asking once more")
+        with usage_context(agent="qa"):
+            response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
+        result = _extract_json(response)
 
     if result is None or not isinstance(result, dict):
         # A non-dict / unparseable verdict must NOT silently ship unaudited content
@@ -1423,6 +1960,34 @@ Respond with ONLY the JSON object."""
             "issues": ["QA verdict could not be parsed"],
             "revision_notes": "QA verdict could not be parsed; regenerate.",
         }
+    elif isinstance(result.get("defects"), list):
+        # The judge found things; the arithmetic and the decision are ours.
+        view = printed_view(content_output, rubric_output, template_id)
+        defects = normalize_defects(
+            result["defects"], {q.get("question_number"): q.get("key_answer") for q in view["questions"]}
+        )
+        result.pop("my_answers", None)        # the judge's working, not part of the report
+        result["defects"] = defects
+        result["score"] = score_from_defects(defects)
+        result["checks"] = checks_from_defects(defects, strict_standards)
+        result["issues"] = [
+            ("" if d["severity"] == "blocking" else "Note: ") + _defect_line(d) for d in defects
+        ]
+        result["revision_notes"] = revision_from_defects(defects)
+
+    # Fixed rule: the sheet has the number of questions that was asked for. (An
+    # older-format reply carries the model's own count check instead.)
+    try:
+        wanted = int(work_order.get("question_count") or 0)
+    except (TypeError, ValueError):
+        wanted = 0
+    have = len([q for q in content_output.get("questions") or [] if isinstance(q, dict)])
+    if isinstance(result.get("defects"), list) and wanted and have != wanted:
+        _fail_fixed_check(
+            result, "question_count", f"The sheet has {have} questions; {wanted} were asked for",
+            [f"Question count: {have} written, {wanted} asked for"],
+            f"Write exactly {wanted} questions (this sheet has {have}).",
+        )
 
     # Deterministic post-check 1: bracketed image references in question_text
     # are an automatic rejection. The visual_renderer expects structured
@@ -1432,30 +1997,18 @@ Respond with ONLY the JSON object."""
     # student would see a broken question with a dangling reference.
     missing_visual_violations = _detect_missing_visuals(content_output)
     if missing_visual_violations:
-        result["approved"] = False
-        result.setdefault("checks", {})["implied_visual_missing"] = {
-            "pass": False,
-            "notes": f"Found {len(missing_visual_violations)} question(s) referencing a visual that isn't attached",
-        }
-        existing_issues = result.get("issues") or []
-        result["issues"] = existing_issues + [
-            f"Missing visual: {v}" for v in missing_visual_violations
-        ]
-        existing_notes = result.get("revision_notes") or ""
-        missing_revision = (
+        _fail_fixed_check(
+            result, "implied_visual_missing",
+            f"Found {len(missing_visual_violations)} question(s) referencing a visual that isn't attached",
+            [f"Missing visual: {v}" for v in missing_visual_violations],
             "These questions reference a visual in their text but have no "
             "`visual` field attached. For each one, either (a) attach the "
             "appropriate structured visual (fraction_bar, number_line, "
             "polygon, array, etc.) so the renderer can draw it, or (b) "
             "rewrite the question so it doesn't depend on a visual. "
             f"Violations: {'; '.join(missing_visual_violations[:3])}"
-            + (f" (and {len(missing_visual_violations) - 3} more)" if len(missing_visual_violations) > 3 else "")
+            + (f" (and {len(missing_visual_violations) - 3} more)" if len(missing_visual_violations) > 3 else ""),
         )
-        result["revision_notes"] = (
-            (existing_notes + "\n\n" + missing_revision) if existing_notes else missing_revision
-        )
-        if result.get("score", 0) > 50:
-            result["score"] = 50
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(missing_visual_violations)} "
             f"questions reference missing visuals — forcing rejection"
@@ -1463,28 +2016,15 @@ Respond with ONLY the JSON object."""
 
     bracket_violations = _detect_bracketed_visuals(content_output)
     if bracket_violations:
-        result["approved"] = False
-        result.setdefault("checks", {})["visual_format"] = {
-            "pass": False,
-            "notes": f"Found {len(bracket_violations)} bracketed image reference(s) in question_text",
-        }
-        existing_issues = result.get("issues") or []
-        result["issues"] = existing_issues + [
-            f"Bracketed image reference in {v}" for v in bracket_violations
-        ]
-        existing_notes = result.get("revision_notes") or ""
-        bracket_revision = (
+        _fail_fixed_check(
+            result, "visual_format",
+            f"Found {len(bracket_violations)} bracketed image reference(s) in question_text",
+            [f"Bracketed image reference in {v}" for v in bracket_violations],
             "REMOVE all bracketed image references from question_text. "
             "Use the structured `visual` field on each question instead. "
             f"Violations: {'; '.join(bracket_violations[:5])}"
-            + (f" (and {len(bracket_violations) - 5} more)" if len(bracket_violations) > 5 else "")
+            + (f" (and {len(bracket_violations) - 5} more)" if len(bracket_violations) > 5 else ""),
         )
-        result["revision_notes"] = (
-            (existing_notes + "\n\n" + bracket_revision) if existing_notes else bracket_revision
-        )
-        # Cap the score so it can't claim high quality when this is broken
-        if result.get("score", 0) > 50:
-            result["score"] = 50
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(bracket_violations)} bracketed visuals — forcing rejection"
         )
@@ -1494,23 +2034,63 @@ Respond with ONLY the JSON object."""
     # is a rejection with the question named, like the two checks above.
     range_violations = _detect_topic_range_violations(work_order, content_output)
     if range_violations:
-        result["approved"] = False
-        result.setdefault("checks", {})["topic_range"] = {
-            "pass": False,
-            "notes": f"{len(range_violations)} question(s) use numbers outside the range the Topic names",
-        }
-        result["issues"] = (result.get("issues") or []) + [f"Outside the Topic: {v}" for v in range_violations]
-        range_revision = (
+        _fail_fixed_check(
+            result, "topic_range",
+            f"{len(range_violations)} question(s) use numbers outside the range the Topic names",
+            [f"Outside the Topic: {v}" for v in range_violations],
             "These questions leave the number range in the teacher's Topic. Rewrite each one so every number "
             "in the problem and in its answer stays inside the range; do not replace it with a different skill. "
             + "; ".join(range_violations[:6])
-            + (f" (and {len(range_violations) - 6} more)" if len(range_violations) > 6 else "")
+            + (f" (and {len(range_violations) - 6} more)" if len(range_violations) > 6 else ""),
         )
-        existing_notes = result.get("revision_notes") or ""
-        result["revision_notes"] = (existing_notes + "\n\n" + range_revision) if existing_notes else range_revision
-        if result.get("score", 0) > 50:
-            result["score"] = 50
         log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(range_violations)} question(s) outside the Topic's range")
+
+    # Post-check: a word the grade band's pack bans, in the wording a student reads.
+    banned_found = _detect_banned_terms(work_order, content_output)
+    if banned_found:
+        _fail_fixed_check(
+            result, "banned_terms",
+            f"{len(banned_found)} place(s) use a term this grade band does not use",
+            [f"Above the grade: {b}" for b in banned_found],
+            "Replace these terms with words a student of this grade knows (the Topic's own words are fine): "
+            + "; ".join(banned_found[:6]) + (f" (and {len(banned_found) - 6} more)" if len(banned_found) > 6 else ""),
+        )
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(banned_found)} banned term(s)")
+
+    # Post-check: a question sends the student to a paragraph the passage does not have.
+    paragraph_violations = _detect_bad_paragraph_refs(content_output)
+    if paragraph_violations:
+        _fail_fixed_check(
+            result, "paragraph_reference",
+            f"{len(paragraph_violations)} question(s) cite a paragraph the passage does not have",
+            [f"No such paragraph: {v}" for v in paragraph_violations],
+            "The page numbers the passage's paragraphs from 1. Point each of these questions at the paragraph "
+            "that holds its evidence; do not change the passage. " + "; ".join(paragraph_violations[:6]),
+        )
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(paragraph_violations)} bad paragraph reference(s)")
+
+    # Post-check: a drawing that shows the answer to the sum the question asks for.
+    drawn = _detect_result_drawn(content_output)
+    if drawn:
+        _fail_fixed_check(
+            result, "result_drawn",
+            f"{len(drawn)} drawing(s) show the answer instead of the problem",
+            [f"Answer in the drawing: {d}" for d in drawn],
+            "These drawings show the result, so there is nothing left to work out. Draw the PROBLEM instead: "
+            "the two amounts as two groups (counting_objects with \"groups\": [4, 3]), the starting number "
+            "in base-ten blocks or a ten-frame, a number line with only the starting point marked. "
+            + "; ".join(drawn[:6]) + (f" (and {len(drawn) - 6} more)" if len(drawn) > 6 else ""),
+        )
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(drawn)} drawing(s) show the answer")
+
+    # The stored flag is the ship rule's decision, not the model's own word: it
+    # said false whenever it listed anything, so a sheet that shipped on the
+    # first pass was still stored as not approved.
+    shipped = qa_verdict_passes(result, strict_standards=strict_standards)
+    if isinstance(result.get("defects"), list):
+        result["approved"] = shipped
+    else:
+        result["approved"] = bool(result.get("approved")) and shipped
 
     # Post-check 3: a question that says "picture" but has an option with no
     # drawing prints its whole row as words. The sheet still works, so this
@@ -1771,9 +2351,9 @@ def prepare_generation(work_order: dict) -> dict:
     is_interactive = bool(work_order.get("interactive_template_id"))
     max_qa_retries = 0 if is_interactive else QA_MAX_RETRIES
     client = _get_client()
-    work_order["difficulty_distribution"] = _normalize_difficulty(
-        work_order.get("difficulty_distribution"), work_order.get("question_count")
-    )
+    # The question count and its difficulty split are settled before the brief
+    # is written, so the brief is written for the sheet that will exist.
+    cap_question_count(work_order)
 
     curriculum_output = run_curriculum_agent(client, work_order)
 
@@ -1849,14 +2429,16 @@ def set_stage(assignment_id: str | None, stage: str | None) -> None:
 
 
 def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style,
-                    prior_content=None, revision_notes=None, assignment_id=None) -> dict:
+                    prior_content=None, revision_notes=None, assignment_id=None, prior_qa=None) -> dict:
     """Phase 2: one Content → Rubric → QA cycle. Returns {content, rubric, qa}.
     ``assignment_id`` (durable path) lets the row's ``stage`` move to
-    'checking' once the questions exist."""
+    'checking' once the questions exist. ``prior_qa`` is the verdict that sent
+    the previous attempt back: the rewrite may touch only what it named."""
     client = _get_client()
+    cap_question_count(work_order)   # the durable path hands each step the event's own work order
     content_output = run_content_agent(
         client, work_order, curriculum_output, pedagogy_brief, revision_notes,
-        teacher_style=teacher_style, prior_content=prior_content,
+        teacher_style=teacher_style, prior_content=prior_content, prior_qa=prior_qa,
     )
     rubric_output = run_rubric_agent(client, work_order, content_output)
     set_stage(assignment_id, "checking")
@@ -2082,11 +2664,10 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
 
     client = _get_client()
 
-    # Scale the difficulty split to the real question count before the brief,
-    # Content Agent and QA Agent read it (see _normalize_difficulty).
-    work_order["difficulty_distribution"] = _normalize_difficulty(
-        work_order.get("difficulty_distribution"), work_order.get("question_count")
-    )
+    # Settle the question count (the pack's ceiling for the grade) and scale the
+    # difficulty split to it before the brief, Content Agent and QA Agent read
+    # them (see cap_question_count, _normalize_difficulty).
+    cap_question_count(work_order)
 
     # Step 1: Curriculum Agent — retrieve aligned standards
     curriculum_output = run_curriculum_agent(client, work_order)
@@ -2163,7 +2744,8 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
     qa_output = None
     revision_notes = None
     prior_content = None        # the previous attempt, fed back for a SURGICAL fix
-    best = None                 # highest-scoring attempt so far {content, rubric, qa}
+    prior_qa = None             # the verdict that sent it back (names what may change)
+    best = None                 # the attempt to ship so far {content, rubric, qa}
 
     _strict_standards = str(curriculum_output.get("standards_source") or "selected") == "selected"
     for attempt in range(1, max_qa_retries + 2):  # 1 initial + up to N retries
@@ -2175,7 +2757,7 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         # previously-correct items and produce a 72→75→65 random walk).
         content_output = run_content_agent(
             client, work_order, curriculum_output, pedagogy_brief, revision_notes,
-            teacher_style=teacher_style, prior_content=prior_content,
+            teacher_style=teacher_style, prior_content=prior_content, prior_qa=prior_qa,
         )
 
         # Step 4: Rubric Agent
@@ -2187,8 +2769,10 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         )
 
         score = qa_output.get("score", 0) or 0
-        if best is None or score > (best["qa"].get("score", 0) or 0):
-            best = {"content": content_output, "rubric": rubric_output, "qa": qa_output}
+        best = better_attempt(
+            best, {"content": content_output, "rubric": rubric_output, "qa": qa_output},
+            strict_standards=_strict_standards,
+        )
 
         # Ship when the verdict clears the score bar with no blocking failure
         # (see qa_verdict_passes). The bare `approved` boolean never came true
@@ -2199,12 +2783,13 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
 
         revision_notes = qa_output.get("revision_notes", "Please fix the identified issues.")
         prior_content = content_output   # feed this attempt back for a surgical patch
+        prior_qa = qa_output
         log.info(f"[QA Agent] REJECTED on attempt {attempt} (score {score}): {str(revision_notes)[:100]}...")
         if attempt > max_qa_retries:
             log.warning("[QA Agent] Max retries reached — shipping the best attempt")
 
-    # Always ship the highest-scoring attempt, never just whatever the last
-    # retry happened to produce.
+    # Always ship the best attempt (one that passes, else the highest score),
+    # never just whatever the last retry happened to produce.
     if best is not None:
         content_output = best["content"]
         rubric_output = best["rubric"]

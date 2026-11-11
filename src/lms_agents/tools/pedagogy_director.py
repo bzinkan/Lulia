@@ -189,6 +189,115 @@ def clear_pack_cache() -> None:
 
 
 # ---------------------------------------------------------------------------
+# What a sheet can hold
+#
+# The packs were written for a renderer that never existed: they ask for a
+# mascot, pictographic icons, colour-coded step markers, an anchor chart,
+# teacher notes. The Python templates print none of those, and the content JSON
+# has no field for them, so a brief that passed them on asked the writer for
+# things it could not supply and the checker then failed every sheet for not
+# having them (32 of 32 review sheets, 2026-11-09 and 2026-11-10). The brief is
+# cut to what a sheet can hold, here, before any other step reads it.
+# ---------------------------------------------------------------------------
+
+# The scaffold boxes the templates print (template_renderer._render_scaffolds).
+SHEET_SCAFFOLDS = ("worked_example", "vocabulary_box", "graphic_organizer", "self_check_prompt", "cer_frame")
+
+# Pack and model wordings for the same five boxes. Anything else (an anchor
+# chart, colour coding, sentence starters as a box of their own, a mascot) has
+# no place on a sheet and is dropped.
+_SCAFFOLD_WORDS = (
+    ("worked_example", ("worked", "model_example", "model example", "completed", "exemplar", "done_look")),
+    ("vocabulary_box", ("vocab", "word_bank", "word bank", "glossary")),
+    ("graphic_organizer", ("organizer", "organiser")),
+    ("self_check_prompt", ("self_check", "self-check", "self check", "metacognition", "check yourself")),
+    ("cer_frame", ("cer", "claim")),
+)
+
+# Layout directives the writer can act on. The rest (font sizes, whitespace,
+# answer-box height, the mascot, handwriting lines) belong to the templates.
+_WRITER_LAYOUT_KEYS = ("every_question_needs_image", "equation_orientation", "max_problems_per_page")
+
+
+def normalize_scaffolds(names) -> list[str]:
+    """`scaffolds_required` as the boxes a sheet can print, in the templates' own
+    names, each once, in the order first asked for."""
+    out: list[str] = []
+    for name in names or []:
+        text = str(name or "").strip().lower()
+        if not text:
+            continue
+        hit = text if text in SHEET_SCAFFOLDS else next(
+            (canon for canon, words in _SCAFFOLD_WORDS if any(w in text for w in words)), None)
+        if hit and hit not in out:
+            out.append(hit)
+    return out
+
+
+def question_cap(grade: str, subject: str) -> Optional[int]:
+    """The pack's ceiling on questions for this grade and subject (8 in K-2, 16
+    in 3-5), or None. Read from the pack, not from the brief, so the count is
+    settled BEFORE the brief is written: the brief used to be written for the
+    10 questions asked for and then cap the sheet to 8 itself, leaving a brief
+    that spoke of 10 items split 3/4/3 beside a work order of 8."""
+    pack = load_pack(str(grade or ""), subject or "")
+    if not pack:
+        return None
+    try:
+        cap = int(((pack.get("layout_rules") or {}).get("page_density") or {}).get("max_problems_per_page") or 0)
+    except (TypeError, ValueError):
+        return None
+    return cap if cap > 0 else None
+
+
+def judge_rails(grade: str, subject: str) -> dict:
+    """What the checker needs from the pack, read directly: the terms the band
+    bans and the ceiling on one sentence. No model writes these, so the checker
+    does not depend on the brief for them."""
+    pack = load_pack(str(grade or ""), subject or "")
+    if not pack:
+        return {}
+    vocab = pack.get("vocabulary") if isinstance(pack.get("vocabulary"), dict) else {}
+    banned = [str(t).replace("_", " ").strip() for t in (vocab.get("banned_terms") or []) if str(t).strip()]
+
+    def _find(node, key):
+        if isinstance(node, dict):
+            if key in node:
+                return node[key]
+            for value in node.values():
+                found = _find(value, key)
+                if found is not None:
+                    return found
+        return None
+
+    return {
+        "pack_id": pack.get("_pack_id"),
+        "banned_terms": banned,
+        "max_sentence_length_words": _find(pack, "max_sentence_length_words"),
+    }
+
+
+def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
+    """Cut a brief to what a sheet can hold: scaffolds a template prints, and the
+    question ceiling the pack gives (never a lower one the model chose, which
+    would shrink the sheet after the brief was written for the full count)."""
+    if not isinstance(brief, dict):
+        return brief
+    if "scaffolds_required" in brief:
+        brief["scaffolds_required"] = normalize_scaffolds(brief.get("scaffolds_required"))
+    layout = brief.get("layout_directives")
+    if isinstance(layout, dict):
+        cap = question_cap(work_order.get("grade_level", ""), work_order.get("subject", ""))
+        try:
+            asked = int(work_order.get("question_count") or 0)
+        except (TypeError, ValueError):
+            asked = 0
+        if cap or asked:
+            layout["max_problems_per_page"] = max(cap or 0, asked)
+    return brief
+
+
+# ---------------------------------------------------------------------------
 # Brief generation
 # ---------------------------------------------------------------------------
 
@@ -219,6 +328,7 @@ CRITICAL RULES:
 5. Your brief is the authoritative specification. The Content Agent, Format Agent, and QA Agent will all check their outputs against it.
 6. Sentence and instruction caps (instructions.max_words_per_instruction, instructions.max_sentences_per_instruction_block, language_stage.max_sentence_length_words) govern the worksheet's instructions line and question stems ONLY. Scaffold boxes (worked example, graphic organizer steps, vocabulary box, self-check prompt) and the answer key are exempt, and multi-step guidance belongs in those boxes. Copy the pack's caps_apply_to / caps_exempt into developmental_constraints so downstream agents apply the caps where they belong.
 7. THE TEACHER'S TOPIC IS THE BOUNDARY OF THE SHEET. When the work order names a Topic, this brief is for a sheet on that Topic and nothing wider. Standards marked as matched to the Topic were picked by the app, not by the teacher: they serve the Topic. A standard is often broader than the Topic ("add within 100" beside a Topic of adding within 20; "first, middle and last sounds" beside a Topic of beginning sounds): only the part that IS the Topic applies. Fill `topic_scope` so the boundary is explicit: `includes` is what a sheet on exactly this Topic covers at this grade, `excludes` is the nearby content that must stay off it (the rest of a matched standard, the next skill up, a wider number range, another position or part). `content_scope` says what the grade may study; `topic_scope` says what THIS sheet is about and is always the narrower of the two. Never write a requirement, in subject_specific_requirements, scaffolds_required, pedagogy_notes or anywhere else, that asks for content outside the Topic, such as a quota of items for a standard's other content or a tag for a part of the standard the Topic does not cover.
+8. ASK ONLY FOR WHAT A SHEET CAN HOLD. The sheet is printed by fixed templates from the writer's content: a title, one instructions line, the questions (a stem, an answer, a short explanation for the key and at most one structured visual each), an optional reading passage, and these boxes: worked_example, vocabulary_box, graphic_organizer, self_check_prompt, cer_frame. `scaffolds_required` may name ONLY those five. The writer cannot add a mascot, icons, colour coding, an anchor chart, sentence starters outside those boxes, teacher notes, a read-aloud script, a family note or anything for the answer key beyond each answer and its explanation, and it does not control fonts, spacing, answer boxes, handwriting lines, numbering or pages: the template does. Never write a requirement for any of those, in subject_specific_requirements, pedagogy_notes or anywhere else. The work order's Question Count and Difficulty Distribution are fixed: never state another count or split, and never set quotas ("at least 3 items that ...") that the writer must count; describe the kinds of item that suit this grade and leave the mix to the writer.
 
 SAFETY CONTRACT — banned terms and hard bans:
 The downstream Content Agent will NEVER see the raw Pedagogy Pack — only your brief. This means the brief is the ONLY safety net against the Content Agent using developmentally inappropriate vocabulary or content.
@@ -286,7 +396,7 @@ _BRIEF_SCHEMA = """{
     "subject_specific_requirements": ["<requirement>", ...]
   },
 
-  "scaffolds_required": ["<scaffold>", ...],
+  "scaffolds_required": ["<only from: worked_example | vocabulary_box | graphic_organizer | self_check_prompt | cer_frame>", ...],
 
   "assessment_modes_preferred": ["<mode>", ...],
   "assessment_modes_banned": ["<mode>", ...],
@@ -571,6 +681,9 @@ def generate_brief(
         log.warning("[PedagogyDirector] Failed to parse JSON from Sonnet response")
         return None
 
+    # Only what a sheet can hold reaches the writer and the checker.
+    fit_brief_to_sheet(brief, work_order)
+
     # Tag the brief with its source pack for traceability downstream
     brief["_pack_id"] = pack_id
     brief["_grade_band"] = grade_band
@@ -591,12 +704,28 @@ def generate_brief(
 # Helper: format brief for inclusion in downstream agent prompts
 # ---------------------------------------------------------------------------
 
-def format_brief_for_prompt(brief: dict) -> str:
+def format_brief_for_prompt(brief: dict, audience: str = "full") -> str:
     """
-    Render a brief as a compact constraint block for injection into
-    Content Agent or QA Agent prompts. Keeps the most rule-bearing sections.
+    Render a brief as a compact constraint block for injection into a
+    downstream prompt. Keeps the most rule-bearing sections.
+
+    ``audience`` says who reads it:
+      "full"   every section (the lesson and video crews, the Gemini renderer);
+      "writer" the Content Agent: the same, without the layout directives only a
+               template can act on (font sizes, whitespace, the mascot);
+      "judge"  the QA judge: the Topic's boundary and nothing else. The judge
+               checks the page a teacher will hold, not the brief; given the
+               whole brief it audited the sheet against it line by line and
+               failed 31 of 32 sheets on "pedagogy compliance".
     """
     if not brief:
+        return ""
+
+    if audience == "judge":
+        scope = brief.get("topic_scope")
+        if isinstance(scope, dict) and str(scope.get("topic") or "").strip():
+            return ("TOPIC SCOPE (written for this sheet; everything under `excludes` stays off it): "
+                    f"{json.dumps(scope)}")
         return ""
 
     sections = []
@@ -621,7 +750,11 @@ def format_brief_for_prompt(brief: dict) -> str:
     if "developmental_constraints" in brief:
         sections.append(f"DEVELOPMENTAL CONSTRAINTS: {json.dumps(brief['developmental_constraints'])}")
     if "layout_directives" in brief:
-        sections.append(f"LAYOUT DIRECTIVES: {json.dumps(brief['layout_directives'])}")
+        layout = brief["layout_directives"]
+        if audience == "writer" and isinstance(layout, dict):
+            layout = {k: v for k, v in layout.items() if k in _WRITER_LAYOUT_KEYS}
+        if layout:
+            sections.append(f"LAYOUT DIRECTIVES: {json.dumps(layout)}")
     if "template_recommendation" in brief:
         sections.append(f"TEMPLATE: {json.dumps(brief['template_recommendation'])}")
     if "content_rules" in brief:
