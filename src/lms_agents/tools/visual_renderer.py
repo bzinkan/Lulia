@@ -298,30 +298,76 @@ def _render_number_bond(v: dict) -> str:
 </svg>"""
 
 
+def _counting_groups(v: dict) -> list[int] | None:
+    """`groups` of a counting_objects visual as positive ints, 20 things at most
+    in all; None when there are not at least two groups to keep apart."""
+    raw = v.get("groups")
+    if not isinstance(raw, list):
+        return None
+    groups, room = [], 20
+    for g in raw:
+        try:
+            n = int(g)
+        except (TypeError, ValueError):
+            continue
+        n = max(0, min(n, room))
+        if n:
+            groups.append(n)
+            room -= n
+    return groups if len(groups) >= 2 else None
+
+
 def _render_counting_objects(v: dict) -> str:
     """
     Row of N simple icons. K-1 counting practice.
-    Required: count (int). Optional: icon (circle | square | star, or the name
-    of any picture in the bundled library, such as "apple"), label.
+    Required: count (int), or groups (a list of ints) to draw separate groups
+    with a gap between them: [4, 3] is 4 things, a gap, 3 things, which is how
+    an addition story shows its two amounts instead of their sum.
+    Optional: icon (circle | square | star, or the name of any picture in the
+    bundled library, such as "apple"), label.
     """
-    count = max(0, min(20, int(v.get("count", 0))))
     icon = str(v.get("icon") or "circle").strip().lower()
     # Any picture in the library can be the thing counted ("6 apples").
     picture = None if icon in ("circle", "square", "star") else picture_library.resolve(icon)
     size = 40 if picture else 28
     gap = 8
     margin = 6
-    cols = min(10, count) if count > 0 else 1
-    rows = max(1, (count + cols - 1) // cols) if count > 0 else 1
-    width = margin * 2 + cols * (size + gap) - gap
-    height = margin * 2 + rows * (size + gap) - gap
+    groups = _counting_groups(v)
+    cells = []
+    if groups:
+        between = size                      # the space that keeps two groups apart
+        if sum(groups) <= 10:               # one row: group, gap, group
+            x = margin
+            for n in groups:
+                for _ in range(n):
+                    cells.append((x, margin))
+                    x += size + gap
+                x += between
+            width = x - gap - between + margin
+            height = margin * 2 + size
+        else:                               # a row (or two) for each group
+            y = margin
+            widest = 1
+            for n in groups:
+                for i in range(n):
+                    cells.append((margin + (i % 10) * (size + gap), y + (i // 10) * (size + gap)))
+                widest = max(widest, min(n, 10))
+                y += ((n + 9) // 10) * (size + gap) - gap + between
+            width = margin * 2 + widest * (size + gap) - gap
+            height = y - between + margin
+    else:
+        count = max(0, min(20, int(v.get("count", 0) or 0)))
+        if not count and isinstance(v.get("groups"), list):
+            # groups that leave nothing to keep apart ([30, 5], one group): one run of that many
+            count = min(20, sum(int(g) for g in v["groups"] if isinstance(g, (int, float)) and g > 0))
+        cols = min(10, count) if count > 0 else 1
+        rows = max(1, (count + cols - 1) // cols) if count > 0 else 1
+        width = margin * 2 + cols * (size + gap) - gap
+        height = margin * 2 + rows * (size + gap) - gap
+        cells = [(margin + (i % cols) * (size + gap), margin + (i // cols) * (size + gap)) for i in range(count)]
 
     objs = []
-    for i in range(count):
-        row = i // cols
-        col = i % cols
-        x = margin + col * (size + gap)
-        y = margin + row * (size + gap)
+    for x, y in cells:
         cx = x + size // 2
         cy = y + size // 2
         if picture:

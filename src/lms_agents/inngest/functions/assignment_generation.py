@@ -34,7 +34,7 @@ def _usage(wo: dict, aid: str):
         assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id")
     )
 
-# Ship rule: assignment_crew.qa_verdict_passes (QA_APPROVE_SCORE env, default 80).
+# Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
 
 
 async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> None:
@@ -137,30 +137,30 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # same best-attempt + score-gate + surgical-patch logic as the sync crew.
     best = None
     prior_content = None
+    prior_qa = None
     revision_notes = None
+    strict = str(curriculum_output.get("standards_source") or "selected") == "selected"
     for attempt in range(1, max_qa_retries + 2):
         # Bind the loop vars as defaults so the step body captures THIS attempt's
         # values (not the final ones).
         @in_thread
-        def _attempt(_pc=prior_content, _rn=revision_notes):
+        def _attempt(_pc=prior_content, _rn=revision_notes, _pq=prior_qa):
             from src.lms_agents.crews.assignment_crew import run_one_attempt, set_stage
             set_stage(aid, "writing")
             with _usage(wo, aid):
                 return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn,
-                                       assignment_id=aid)
+                                       assignment_id=aid, prior_qa=_pq)
 
         result = await step.run(f"attempt-{attempt}", _attempt)
         score = (result.get("qa") or {}).get("score", 0) or 0
-        if best is None or score > ((best.get("qa") or {}).get("score", 0) or 0):
-            best = result
-        from src.lms_agents.crews.assignment_crew import qa_verdict_passes
-        if qa_verdict_passes(
-            result.get("qa") or {},
-            strict_standards=str(curriculum_output.get("standards_source") or "selected") == "selected",
-        ):
+        from src.lms_agents.crews.assignment_crew import better_attempt, qa_verdict_passes
+        # A passing attempt beats a failing one, then the higher score.
+        best = better_attempt(best, result, strict_standards=strict)
+        if qa_verdict_passes(result.get("qa") or {}, strict_standards=strict):
             log.info(f"[Inngest] Assignment APPROVED on attempt {attempt} (score {score})")
             break
         prior_content = result.get("content")
+        prior_qa = result.get("qa")
         revision_notes = (result.get("qa") or {}).get("revision_notes")
 
     # Use the best attempt's work_order (it carries any content-agent template /
