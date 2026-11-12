@@ -22,6 +22,7 @@ from src.lms_agents.tools import template_renderer as tr
 
 K = {"grade": "K", "subject": "Math", "topic": "2D shapes"}
 G4 = {"grade": "4", "subject": "Mathematics", "topic": "comparing fractions"}
+G6 = {"grade": "6", "subject": "Science", "topic": "cells"}
 G7 = {"grade": "7", "subject": "Science", "topic": "cells"}
 FAMILY = ["worksheet", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide"]
 
@@ -55,6 +56,10 @@ def test_band_and_look_selection(monkeypatch):
         ["k2", "k2", "k2", "k2", "g35", "g35", None, None, None]
     assert looks.look_for(K, "retro_earth") == "cut_paper" and looks.look_for(G4, None) == "workbook"
     assert looks.look_for(G7, "retro_earth") is None and looks.look_for(None, "retro_earth") is None
+    # Grade 6 wears the 3-5 workbook look (Brian, 2026-11-11); it is still in the 6-8 band for everything else.
+    assert [looks.look_band(g) for g in ("K", "2", "3", "5", "6", "Grade 6", "7", "8", "", None)] == \
+        ["k2", "k2", "g35", "g35", "g35", "g35", None, None, None, None]
+    assert looks.look_for(G6, "retro_earth") == "workbook" and looks.look_for(G6, "playful_primary") is None
     assert looks.look_for(K, "playful_primary") is None              # a theme picked on purpose keeps the classic sheet
     monkeypatch.setenv("SHEET_LOOKS", "0")
     assert looks.look_for(K, "retro_earth") is None
@@ -79,6 +84,16 @@ def test_every_sheet_family_template_wears_the_look(template):
         assert "<style>\n@import url('https://fonts.googleapis.com/css2?family=" in html      # its fonts open its own stylesheet
     assert '<div class="lk-tab"><b>4</b><span>Math</span></div>' in g35 or template in ("exit_ticket",)
     assert "lk-tab" not in k2
+
+
+def test_grade_6_sheet_wears_the_workbook_look():
+    content = _content()
+    g6 = tr.render_template("worksheet", content, meta=G6)
+    assert 'class="sheet-body look-workbook"' in g6 and "'Lexend'" in g6
+    assert '<div class="lk-tab"><b>6</b><span>Science</span></div>' in g6
+    assert g6 != tr.render_template("worksheet", content)                       # no longer the classic sheet
+    key = tr.render_template("worksheet", content, answer_key=True, meta=G6)
+    assert "look-workbook" in key
 
 
 def test_no_grade_or_another_band_is_the_classic_sheet():
@@ -266,6 +281,24 @@ def test_slide_css_follows_the_deck_band():
     assert "'Lexend'" in sb.slide_css("workbook", "g35")                               # the look's own theme name counts
     assert looks.slide_theme("k2", "retro_earth") == "cut_paper" and looks.slide_theme("g68", "retro_earth") == "retro_earth"
     assert looks.slide_theme("k2", "bold_bright") == "bold_bright"
+
+
+def test_grade_6_deck_wears_the_workbook_look_at_its_own_sizes():
+    assert sb.band_for("6") == "g68" and sb.look_band_for("6") == "g35"       # sized as 6-8, dressed as 3-5
+    assert sb.look_band_for("7") == "g68" and sb.look_band_for("4") == "g35" and sb.look_band_for("K") == "k2"
+    worn = sb.slide_css("retro_earth", "g68", look_band=sb.look_band_for("6"))
+    assert worn.startswith("@import") and "Lexend" in worn.split(";")[0] and ".slide::before" in worn
+    assert "Lexend" not in sb.slide_css("retro_earth", "g68", look_band=sb.look_band_for("7"))
+    content = {"title": "Cells", "questions": [_q(1, "What does the nucleus do?")],
+               "deck": {"meta": {"grade": "6", "subject": "Science"}, "objective": "I can name the parts of a cell.",
+                        "teach": [{"title": "The cell", "bullets": ["Cells are the units of life."], "notes": "Say it."}]}}
+    g6 = sb.deck_documents(content, {"grade_level": "6", "subject": "Science"})
+    assert g6 and all("'Lexend'" in d["html"] for d in g6)
+    g7 = sb.deck_documents(dict(content, deck=dict(content["deck"], meta={"grade": "7", "subject": "Science"})),
+                           {"grade_level": "7", "subject": "Science"})
+    assert g7 and all("'Lexend'" not in d["html"] for d in g7)
+    rendered = tr.render_template("slide_deck", content)                       # the deck renderer reads the grade from deck.meta
+    assert "'Lexend'" in rendered
 
 
 def test_worked_example_chip_is_escaped_once():
