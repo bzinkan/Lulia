@@ -76,6 +76,8 @@ My bet is morning work that builds itself from what the class was taught, becaus
 
 No other teacher can use Lulia until it is on AWS.
 
+**On hold since 2026-11-12.** Brian asked for the AWS plan to be saved and the setup held until he is convinced teachers would use Lulia. The plan, with what was found and what it would cost, is in `docs/AWS_DEPLOYMENT_PLAN.md`.
+
 - Write a current deployment checklist first. `docs/PRE_AWS_CHECKLIST.md` is out of date: it still says Azure is the target.
 - Deploy the API, the dashboard, the database and the storage buckets to AWS under the `lulia` profile. Check the sign-in hardening that is already on main (commit `e60566b`) against a real public address before any teacher is invited.
 - Invite five to ten teachers for four weeks, free.
