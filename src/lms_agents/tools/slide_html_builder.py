@@ -128,6 +128,13 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
        the slide's edge); a wide one sits under the text at full width. */
     .vcol .mermaid-visual{{flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;justify-content:center;}}
     .vcol .mermaid-visual svg{{width:100%;height:100%;}}
+    /* Library diagrams project in colour: the same drawing coloured in, same
+       lines (visual_renderer LOOK HOOKS); its word bank sits under it. */
+    .library-diagram .diagram-colour{{display:inline;}}
+    .library-diagram .diagram-ink{{display:none;}}
+    .vcol .question-visual:has(.library-diagram){{flex-direction:column;}}
+    .vcol .question-visual svg.library-diagram{{flex:1 1 0;min-height:0;}}
+    .vcol .diagram-word-bank{{font-size:30px;line-height:1.6;}}
     .body.stack{{flex-direction:column;gap:30px;}}
     .body.stack .qcol{{flex:0 0 auto;justify-content:flex-start;}}
     .body.stack .vcol{{flex:1 1 0;width:100%;}}
@@ -301,9 +308,15 @@ def _esc(s) -> str:
     return _html.escape(str(s if s is not None else ""))
 
 
-def _visual_col(visual, reveal: bool = False) -> str:
+def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
+    """The visual column of a slide. `task` is a practice slide: a labeled
+    diagram there is the labelling task (numbers and a word bank) unless the
+    deck reveals answers; a teach slide shows its labels."""
     if not isinstance(visual, dict) or not visual.get("type"):
         return ""
+    if task and not reveal and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") \
+            and visual.get("labels"):
+        visual = {**visual, "hide_labels": True}
     if reveal and visual.get("blanks"):
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     elif reveal:
@@ -328,8 +341,10 @@ def _is_wide_diagram(vcol: str) -> bool:
 
 def _body(text_col: str, vcol: str) -> str:
     """Text beside its visual. A wide diagram (a chain of boxes) goes under the
-    text at the slide's full width, where its labels are large enough to read."""
-    cls = "body stack" if _is_wide_diagram(vcol) else "body"
+    text at the slide's full width, where its labels are large enough to read.
+    So does a library diagram: its numbered callouts sit beside the drawing
+    and only read from the back of a room at full width."""
+    cls = "body stack" if (_is_wide_diagram(vcol) or 'class="library-diagram"' in vcol) else "body"
     return f'<div class="{cls}"><div class="qcol">{text_col}</div>{vcol}</div>'
 
 
@@ -449,7 +464,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     for q in questions:
         n = q.get("question_number")
         prompt = _esc(q.get("question_text") or "")
-        vcol = _visual_col(q.get("visual"), reveal=teacher)
+        vcol = _visual_col(q.get("visual"), reveal=teacher, task=True)
         if teacher:
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:

@@ -33,6 +33,11 @@ Commands:
            Verify the manifest (file present, hash, anchors inside the
            drawing) and draw every anchor as a numbered dot on a copy in
            --work/check/ to look at.
+    colour --subject plant_cell
+           A colour copy of the kept drawing from the Images edit endpoint (the
+           same draft goes in, so the lines stay where the anchors are). Kept
+           only when at least 95% of the lines are still within 3 px; cut to
+           the line drawing's frame, outside paper transparent.
     spend  Print the ledger: every call, its tokens and cost, and the total.
 """
 from __future__ import annotations
@@ -96,6 +101,34 @@ SUBJECTS: dict[str, dict] = {
             "- three or four mitochondria: small bean shapes with a wavy folded line inside;\n"
             "- the cytoplasm: the space between the vacuole and the membrane, with a few tiny dots."
         ),
+        # Brian, 2026-11-18: the first cell was too plain ("needs to be more
+        # detailed and represent the organelles better"). Textbook organelles:
+        "variants": {
+            "detailed": (
+                "Subject: one plant cell drawn flat as a cross-section, a slightly rounded rectangle that is wider "
+                "than it is tall, drawn the way a middle-school life science textbook draws it. Every organelle "
+                "below must look the way textbooks draw it and sit apart from the others with a little space "
+                "around it:\n"
+                "- cell wall: a thick double outer line all the way round;\n"
+                "- cell membrane: a thin single line just inside the cell wall, following it;\n"
+                "- central vacuole: one large smooth sac with its own thin outline, about a third of the cell, "
+                "off to one side;\n"
+                "- nucleus: a large round body with a double outline (the nuclear envelope) broken by a few small "
+                "gaps (nuclear pores), a solid dark round nucleolus inside it, and fine speckles of chromatin;\n"
+                "- rough endoplasmic reticulum: four or five wavy, folded, parallel flattened tubes curving around "
+                "one side of the nucleus, with tiny ribosome dots along their outer edges;\n"
+                "- smooth endoplasmic reticulum: a small network of smooth, branching, rounded tubes with no dots, "
+                "next to the rough endoplasmic reticulum;\n"
+                "- Golgi apparatus: a stack of four or five curved, flattened sacs like a stack of bent pancakes, "
+                "with a few small round vesicles budding off its ends;\n"
+                "- chloroplasts (about five): ovals with a double outline, each holding several small stacks of "
+                "coin-like discs (grana) joined by thin lines;\n"
+                "- mitochondria (three or four): bean shapes with a smooth outer outline and an inner line folded "
+                "into finger-like ridges (cristae);\n"
+                "- ribosomes: many tiny dots scattered through the cytoplasm;\n"
+                "- cytoplasm: the space between everything, inside the membrane."
+            ),
+        },
     },
     "flowering_plant": {
         "title": "parts of a flowering plant",
@@ -205,26 +238,88 @@ def _guess_per_image(work: Path, model: str, quality: str, size: str) -> float:
 # Image clean-up
 # ---------------------------------------------------------------------------
 
-def clean_drawing(raw: bytes) -> Image.Image:
-    """The draft as the library keeps it: black ink whose opacity is how dark
-    the drawing was (so it prints on any page colour), trimmed to the drawing
-    with a small margin, the longer side at most MAX_SIDE, 16 levels of ink."""
+def _on_paper(raw: bytes) -> Image.Image:
     im = Image.open(io.BytesIO(raw)).convert("RGBA")
     paper = Image.new("RGBA", im.size, (255, 255, 255, 255))
     paper.alpha_composite(im)
-    grey = paper.convert("L")
+    return paper.convert("RGB")
+
+
+def _frame(grey: Image.Image) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
+    """(crop box, final size) of a draft: the drawing with a small margin, the
+    longer side at most MAX_SIDE. The colour copy reuses the line drawing's
+    frame so the part anchors fit both."""
     ink = grey.point(lambda p: 255 if p < WHITE_CUTOFF else 0)
     box = ink.getbbox() or (0, 0, grey.width, grey.height)
     pad = max(6, round(0.015 * max(grey.size)))
     box = (max(0, box[0] - pad), max(0, box[1] - pad), min(grey.width, box[2] + pad), min(grey.height, box[3] + pad))
+    w, h = box[2] - box[0], box[3] - box[1]
+    scale = min(1.0, MAX_SIDE / max(w, h))
+    return box, (round(w * scale), round(h * scale))
+
+
+def clean_drawing(raw: bytes) -> Image.Image:
+    """The draft as the library keeps it: black ink whose opacity is how dark
+    the drawing was (so it prints on any page colour), trimmed to the drawing
+    with a small margin, the longer side at most MAX_SIDE, 16 levels of ink."""
+    grey = _on_paper(raw).convert("L")
+    box, size = _frame(grey)
     grey = grey.crop(box)
-    if max(grey.size) > MAX_SIDE:
-        scale = MAX_SIDE / max(grey.size)
-        grey = grey.resize((round(grey.width * scale), round(grey.height * scale)), Image.LANCZOS)
+    if grey.size != size:
+        grey = grey.resize(size, Image.LANCZOS)
     alpha = grey.point(lambda p: 0 if p >= WHITE_CUTOFF else min(255, round((255 - p) * 255 / (255 - 20))))
     alpha = alpha.point(lambda a: min(255, round(a / 17) * 17))
     black = Image.new("L", grey.size, 0)
     return Image.merge("LA", (black, alpha))
+
+
+def clean_colour(raw: bytes, line_draft: bytes) -> Image.Image:
+    """The colour copy as the library keeps it: cut to the line drawing's frame
+    and size, the paper around the drawing made transparent (white reached
+    from the edges only, so white inside the drawing stays), a 64-colour
+    palette."""
+    from PIL import ImageDraw
+    rgb = _on_paper(raw)
+    line = _on_paper(line_draft)
+    if rgb.size != line.size:
+        rgb = rgb.resize(line.size, Image.LANCZOS)
+    box, size = _frame(line.convert("L"))
+    rgb = rgb.crop(box)
+    if rgb.size != size:
+        rgb = rgb.resize(size, Image.LANCZOS)
+    # Mark the outside paper by flooding from every edge pixel that is near white.
+    mask_src = rgb.convert("L").point(lambda p: 255 if p >= WHITE_CUTOFF else 0).convert("RGB")
+    for x in range(0, mask_src.width, 4):
+        for y in (0, mask_src.height - 1):
+            if mask_src.getpixel((x, y)) == (255, 255, 255):
+                ImageDraw.floodfill(mask_src, (x, y), (255, 0, 0))
+    for y in range(0, mask_src.height, 4):
+        for x in (0, mask_src.width - 1):
+            if mask_src.getpixel((x, y)) == (255, 255, 255):
+                ImageDraw.floodfill(mask_src, (x, y), (255, 0, 0))
+    r, g, _ = mask_src.split()
+    from PIL import ImageChops
+    alpha = ImageChops.invert(ImageChops.subtract(r, g))   # flooded (255, 0, 0) -> 0, everything else -> 255
+    out = rgb.convert("RGBA")
+    out.putalpha(alpha)
+    # A palette image with transparency stays a fraction of the size of RGBA.
+    return out.quantize(colors=64, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+
+
+def line_drift(line_draft: bytes, colour: bytes) -> tuple[float, float]:
+    """(share of the line drawing's lines that still have a dark pixel within
+    3 px in the colour copy, share of the colour copy's dark pixels with no
+    line within 3 px). A colour copy is only usable when its lines did not
+    move, because the part anchors were placed on the line drawing."""
+    from PIL import ImageFilter
+    a = _on_paper(line_draft).convert("L")
+    c = _on_paper(colour).convert("L").resize(a.size)
+    la, lc = (im.point(lambda p: 255 if p < 110 else 0) for im in (a, c))
+    na, nc = (im.filter(ImageFilter.MaxFilter(7)) for im in (la, lc))
+    pa, pc, qa, qc = (list(im.getdata()) for im in (la, lc, na, nc))
+    kept = sum(1 for x, y in zip(pa, qc) if x and y) / max(1, sum(1 for x in pa if x))
+    new = sum(1 for x, y in zip(pc, qa) if x and not y) / max(1, sum(1 for x in pc if x))
+    return kept, new
 
 
 def _png(im: Image.Image) -> bytes:
@@ -332,6 +427,91 @@ def cmd_keep(args) -> None:
     print(f"kept {out.relative_to(ROOT)} {im.width}x{im.height} {len(data) // 1024} KB")
 
 
+COLOUR_PROMPT = (
+    "Colour in this black-and-white science line drawing for a classroom slide. Keep EVERY black line exactly "
+    "where it is, the same shape and thickness: do not move, redraw, add or remove any line, dot or shape. Only "
+    "fill the spaces between the lines with soft, flat, friendly colours, like a textbook diagram ({hints}). Plain "
+    "white background. No text, letters, numbers, labels or shading."
+)
+COLOUR_HINTS = {
+    "plant_cell": "cell wall light brown, cytoplasm pale yellow, central vacuole light blue, nucleus light purple "
+                  "with a darker purple nucleolus, rough and smooth endoplasmic reticulum pink, Golgi apparatus "
+                  "light orange, vesicles light orange, chloroplasts green, mitochondria orange, ribosome dots "
+                  "left black",
+    "water_cycle": "sky left white, sun yellow, clouds very light grey with the rain cloud a darker blue-grey, "
+                   "ocean and river blue, land and hills light green, trees green with brown trunks, mountains "
+                   "brown-grey with white snow, arrows left black",
+    "flowering_plant": "petals pink, centre of the flower yellow, bud pink and green, stem and leaves green, "
+                       "soil light brown, roots tan",
+    "earth_layers": "crust brown, mantle orange-red, outer core orange, inner core yellow",
+}
+MIN_LINES_KEPT = 0.95
+
+
+def cmd_colour(args) -> None:
+    """A colour copy of a kept drawing, made by the Images edit endpoint from
+    the same draft, kept only when its lines did not move."""
+    from openai import OpenAI, BadRequestError
+
+    work = Path(args.work)
+    manifest = diagram_library.read_manifest_file()
+    entry = manifest["diagrams"][args.subject]
+    draft = work / "drafts" / entry["made_with"]["draft"]
+    size = entry["made_with"].get("size") or SUBJECTS[args.subject]["size"]
+    if args.reuse:
+        # Clean the colour draft already made again (no call): its cost is in the ledger.
+        name = entry["colour"]["made_with"]["draft"]
+        raw = (work / "drafts" / name).read_bytes()
+        cost = entry["colour"]["made_with"]["cost_usd"]
+        kept, new = line_drift(draft.read_bytes(), raw)
+        print(f"{args.subject} colour (reused drafts/{name}): lines kept {kept:.1%}, new lines {new:.1%}")
+    else:
+        ledger_model = f"{args.model}:edit"
+        per = _guess_per_image(work, ledger_model, args.quality, size)
+        if _spent(work) + per > args.budget:
+            sys.exit(f"refused: spent ${_spent(work):.4f}, budget ${args.budget:.2f}")
+        params = {"model": args.model, "prompt": COLOUR_PROMPT.format(hints=COLOUR_HINTS[args.subject]),
+                  "size": size, "quality": args.quality}
+        t0 = time.time()
+        while True:
+            try:
+                with draft.open("rb") as fh:
+                    resp = OpenAI().images.edit(image=fh, **params)
+                break
+            except BadRequestError as exc:
+                bad = getattr(exc, "param", None)
+                if bad not in ("quality", "size") or bad not in params:
+                    raise
+                params.pop(bad)
+        seconds = round(time.time() - t0, 1)
+        usage = resp.usage.model_dump() if getattr(resp, "usage", None) else {}
+        cost = _cost(usage)
+        raw = base64.b64decode(resp.data[0].b64_json)
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        name = f"{args.subject}__{args.model.rsplit('-', 1)[-1]}_colour_{args.quality}__{stamp}.png"
+        (work / "drafts" / name).write_bytes(raw)
+        with _ledger_path(work).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"when": stamp, "subject": args.subject, "model": ledger_model, "quality": args.quality,
+                                 "size": size, "n": 1, "dropped": [], "usage": usage, "cost_usd": cost,
+                                 "seconds": seconds, "files": [name], "extra": "colour", "variant": "colour"}) + "\n")
+        kept, new = line_drift(draft.read_bytes(), raw)
+        print(f"{args.subject} colour {args.model} {args.quality}: ${cost:.4f}, {seconds}s; lines kept {kept:.1%}, "
+              f"new lines {new:.1%} (total ${_spent(work):.4f})")
+    if kept < MIN_LINES_KEPT:
+        print(f"  NOT KEPT: lines moved (need {MIN_LINES_KEPT:.0%}); drafts/{name}")
+        return
+    im = clean_colour(raw, draft.read_bytes())
+    data = _png(im)
+    out = diagram_library.ASSET_DIR / f"{args.subject}.colour.png"
+    out.write_bytes(data)
+    entry["colour"] = {"file": out.name, "sha256": hashlib.sha256(data).hexdigest(),
+                       "made_with": {"model": args.model, "quality": args.quality, "cost_usd": cost,
+                                     "date": dt.date.today().isoformat(), "draft": name,
+                                     "lines_kept": round(kept, 4)}}
+    diagram_library.write_manifest_file(manifest)
+    print(f"  kept {out.relative_to(ROOT)} {im.width}x{im.height} {len(data) // 1024} KB")
+
+
 def _font(size: int):
     for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"):
         try:
@@ -437,10 +617,18 @@ def main() -> None:
     c = sub.add_parser("check")
     c.add_argument("--subject", default="")
 
+    co = sub.add_parser("colour")
+    co.add_argument("--subject", required=True, choices=sorted(SUBJECTS))
+    co.add_argument("--model", default="gpt-image-2.6-sunburst")
+    co.add_argument("--quality", default="high")
+    co.add_argument("--budget", type=float, default=5.0)
+    co.add_argument("--reuse", action="store_true", help="clean the colour draft already made again, with no call")
+
     sub.add_parser("spend")
 
     args = ap.parse_args()
-    {"draft": cmd_draft, "keep": cmd_keep, "grid": cmd_grid, "check": cmd_check, "spend": cmd_spend}[args.cmd](args)
+    {"draft": cmd_draft, "keep": cmd_keep, "grid": cmd_grid, "check": cmd_check, "spend": cmd_spend,
+     "colour": cmd_colour}[args.cmd](args)
 
 
 if __name__ == "__main__":

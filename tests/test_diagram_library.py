@@ -23,6 +23,7 @@ import pytest
 from PIL import Image
 
 from src.lms_agents.tools import diagram_library as dl
+from src.lms_agents.tools import slide_html_builder as shb
 from src.lms_agents.tools import template_renderer as tr
 from src.lms_agents.tools import visual_renderer as vr
 
@@ -59,6 +60,16 @@ def lib(tmp_path, monkeypatch):
     monkeypatch.setattr(dl, "ASSET_DIR", tmp_path)
     dl.clear_cache()
     yield tmp_path
+    dl.clear_cache()
+
+
+def _add_colour(folder, data: bytes | None = None) -> None:
+    """Give the temporary drawing a colour copy (same size) in the manifest."""
+    data = data if data is not None else _png()
+    (folder / "plant_cell.colour.png").write_bytes(data)
+    m = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    m["diagrams"]["plant_cell"]["colour"] = {"file": "plant_cell.colour.png", "sha256": hashlib.sha256(data).hexdigest()}
+    (folder / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     dl.clear_cache()
 
 
@@ -128,7 +139,7 @@ def test_student_copy_has_numbers_lines_and_a_word_bank(lib):
     out = vr.render_visual({"type": "labeled_diagram", "subject": "plant cell",
                             "labels": ["nucleus", "cell wall", "vacuole"], "hide_labels": True})
     svg = _svg(out)
-    assert '<image href="data:image/png;base64,' in svg
+    assert '<image class="diagram-ink" href="data:image/png;base64,' in svg
     assert sorted(int(n) for n in re.findall(r">(\d+)</text>", svg)) == [1, 2, 3]
     assert svg.count("<line ") == 3 * 2 + 3                   # a haloed leader each, and a write-on line each
     for label in ("nucleus", "cell wall", "vacuole"):
@@ -141,7 +152,7 @@ def test_student_copy_has_numbers_lines_and_a_word_bank(lib):
 def test_key_copy_shows_the_labels_on_the_drawing(lib):
     out = vr.render_visual({"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]})
     svg = _svg(out)
-    assert ">nucleus</text>" in svg and ">cell wall</text>" in svg
+    assert ">nucleus</tspan>" in svg and ">cell wall</tspan>" in svg
     assert "Word bank" not in out
 
 
@@ -164,7 +175,40 @@ def test_drawing_needs_no_network(lib, monkeypatch):
     def refuse(*a, **k):
         raise AssertionError("network used at render time")
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    assert "<image href=" in vr.render_visual({"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus"]})
+    assert 'class="diagram-ink"' in vr.render_visual({"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus"]})
+
+
+def test_long_labels_wrap_on_the_key_and_get_longer_lines_for_the_student(lib):
+    m = json.loads((lib / "manifest.json").read_text(encoding="utf-8"))
+    m["diagrams"]["plant_cell"]["parts"]["rough endoplasmic reticulum"] = {"anchor": [100, 30], "side": "left"}
+    (lib / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    dl.clear_cache()
+    assert vr._label_lines("rough endoplasmic reticulum") == ["rough endoplasmic", "reticulum"]
+    assert vr._label_lines("nucleus") == ["nucleus"]
+    v = {"type": "labeled_diagram", "subject": "plant cell", "labels": ["rough endoplasmic reticulum", "nucleus"]}
+    key = _svg(vr.render_visual(v))
+    assert ">rough endoplasmic</tspan>" in key and ">reticulum</tspan>" in key
+    student = _svg(vr.render_visual({**v, "hide_labels": True}))
+    lengths = [abs(float(a) - float(b)) for a, b in re.findall(r'<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)" y2="[\d.]+" stroke="[^"]+" stroke-width="1.2"/>', student)]
+    assert max(lengths) == 150.0            # the longest write-on line (27 letters would want more)
+
+
+def test_a_colour_copy_is_a_hidden_second_layer(lib):
+    _add_colour(lib)
+    assert dl.check_manifest() == []
+    svg = _svg(vr.render_visual({"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus"]}))
+    assert '<image class="diagram-ink" href="data:image/png;base64,' in svg
+    assert '<image class="diagram-colour" display="none" href="data:image/png;base64,' in svg
+    assert svg.index("diagram-ink") < svg.index("diagram-colour")
+
+
+def test_a_changed_colour_copy_is_left_off_but_the_ink_still_draws(lib):
+    _add_colour(lib)
+    (lib / "plant_cell.colour.png").write_bytes(_png(200, 100)[:-1] + bytes([0]))
+    dl.clear_cache()
+    svg = _svg(vr.render_visual({"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus"]}))
+    assert "diagram-ink" in svg and "diagram-colour" not in svg
+    assert any("plant_cell.colour.png does not match" in p for p in dl.check_manifest())
 
 
 # ---------------------------------------------------------------------------
@@ -200,19 +244,40 @@ def test_on_a_sheet_the_student_writes_on_the_drawing(lib):
     meta = {"grade": "5", "subject": "Science", "topic": "plant cells"}
     student = tr.render_template("worksheet", content, answer_key=False, meta=meta)
     key = tr.render_template("worksheet", content, answer_key=True, meta=meta)
-    assert "Word bank" in student and ">nucleus</text>" not in student
-    assert ">nucleus</text>" in key and ">vacuole</text>" in key and "Word bank" not in key
+    assert "Word bank" in student and ">nucleus</tspan>" not in student
+    assert ">nucleus</tspan>" in key and ">vacuole</tspan>" in key and "Word bank" not in key
 
 
 def test_the_diagram_alias_hides_labels_on_the_student_copy_too(lib):
     q = {"question_number": 1, "question_text": "Label it.", "answer": "",
          "visual": {"type": "diagram", "subject": "plant cell", "labels": ["nucleus"]}}
     student = tr.render_template("worksheet", {"title": "t", "questions": [q]}, answer_key=False)
-    assert ">nucleus</text>" not in student and "Word bank" in student
+    assert ">nucleus</tspan>" not in student and "Word bank" in student
 
 
 # ---------------------------------------------------------------------------
-# 5. The real library, when its files are here
+# 5. On slides
+# ---------------------------------------------------------------------------
+def test_slides_show_colour_full_width_and_never_the_answers_to_students(lib):
+    _add_colour(lib)
+    q = {"question_number": 1, "question_text": "Label the plant cell.", "answer": "1 nucleus, 2 vacuole",
+         "visual": {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "vacuole"]}}
+    content = {"title": "Cells", "questions": [q], "deck": {
+        "objective": "I can name the parts of a plant cell.",
+        "teach": [{"title": "Parts", "bullets": ["Each part has a job"], "visual": dict(q["visual"])}]}}
+    wo = {"grade_level": "6", "subject": "Science"}
+    student = {s["kind"]: s["body"] for s in shb.deck_slides(content, wo)}
+    teacher = {s["kind"]: s["body"] for s in shb.deck_slides(content, wo, teacher=True)}
+    assert ">nucleus</tspan>" not in student["practice"] and "Word bank" in student["practice"]
+    assert ">nucleus</tspan>" in teacher["practice"]
+    assert ">nucleus</tspan>" in student["teach"]                     # teaching shows the names
+    assert 'class="body stack"' in student["practice"]                # full width, under the text
+    css = shb.slide_css("retro_earth", "g68")
+    assert ".library-diagram .diagram-colour{display:inline;}" in css and ".library-diagram .diagram-ink{display:none;}" in css
+
+
+# ---------------------------------------------------------------------------
+# 6. The real library, when its files are here
 # ---------------------------------------------------------------------------
 @pytest.mark.skipif(not (REAL_DIR / dl.MANIFEST_NAME).exists(), reason="diagram library not bundled in this checkout")
 def test_the_bundled_library_is_sound(monkeypatch):
@@ -224,6 +289,7 @@ def test_the_bundled_library_is_sound(monkeypatch):
         for did, entry in manifest.items():
             assert len(entry["parts"]) >= 4, did
             assert entry["made_with"]["model"].startswith("gpt-image-"), did
+            assert entry.get("colour", {}).get("made_with", {}).get("lines_kept", 1) >= 0.95, did
             plan = dl.plan(entry["title"], list(entry["parts"]))
             assert plan and len(plan["callouts"]) == len(entry["parts"]), did
         assert dl.find("the water cycle") == "water_cycle" and dl.find("Layers of the Earth") == "earth_layers"

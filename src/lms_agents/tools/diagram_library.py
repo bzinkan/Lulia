@@ -32,7 +32,17 @@ manifest.json:
          }}}}
 
 `side` is the side of the drawing the part's callout goes to (left or right);
-anchors are pixels of the kept PNG, origin top left.
+anchors are pixels of the kept PNG, origin top left. Optional per drawing:
+
+    "box": [380, 300]       the largest size it is drawn at, CSS px (default
+                            340 x 300; a detailed drawing gets more room)
+    "colour": {"file": "plant_cell.colour.png", "sha256": "...", "made_with": {...}}
+                            the same drawing coloured in by the Images edit
+                            endpoint from the same draft, kept only when its
+                            lines stayed within 3 px, so the anchors fit it
+                            too. Drawn as a hidden second layer that a page
+                            look or a slide deck switches on; the ink layer
+                            is what a sheet prints.
 """
 from __future__ import annotations
 
@@ -216,8 +226,13 @@ def plan(subject, labels) -> dict | None:
         x, y = spec["anchor"]
         callouts.append({"n": n, "label": str(label), "part": part, "x": float(x), "y": float(y),
                          "side": spec.get("side") or ("left" if x < entry["width"] / 2 else "right")})
-    return {"id": did, "title": entry.get("title", did), "uri": uri,
-            "width": int(entry["width"]), "height": int(entry["height"]), "callouts": callouts}
+    colour = entry.get("colour") or {}
+    colour_uri = _data_uri(str(ASSET_DIR / colour["file"]), colour["sha256"]) if colour.get("file") else None
+    box = entry.get("box")
+    return {"id": did, "title": entry.get("title", did), "uri": uri, "colour_uri": colour_uri,
+            "width": int(entry["width"]), "height": int(entry["height"]),
+            "box": (float(box[0]), float(box[1])) if isinstance(box, (list, tuple)) and len(box) == 2 else None,
+            "callouts": callouts}
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +263,17 @@ def _entry_problems(did: str, entry: dict, check_file: bool = True) -> list[str]
                 problems.append(f"{did}: {entry['file']} does not match its sha256")
             if _png_size(data) != (w, h):
                 problems.append(f"{did}: {entry['file']} is {_png_size(data)}, manifest says {(w, h)}")
+        colour = entry.get("colour") or {}
+        if colour:
+            cpath = ASSET_DIR / str(colour.get("file") or "")
+            if not colour.get("file") or not cpath.exists():
+                problems.append(f"{did}: colour file {colour.get('file')} missing")
+            else:
+                cdata = cpath.read_bytes()
+                if hashlib.sha256(cdata).hexdigest() != colour.get("sha256"):
+                    problems.append(f"{did}: {colour['file']} does not match its sha256")
+                if _png_size(cdata) != (w, h):
+                    problems.append(f"{did}: {colour['file']} is {_png_size(cdata)}, the drawing is {(w, h)}")
     seen: dict[str, str] = {}
     for name, part in (entry.get("parts") or {}).items():
         anchor = part.get("anchor")

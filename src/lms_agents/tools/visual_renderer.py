@@ -1228,8 +1228,19 @@ _LABELED_DIAGRAM_TYPES = {"labeled_diagram", "diagram"}
 _DIAGRAM_BOX = (340.0, 300.0)    # the drawing fits inside this, CSS px
 _CALLOUT_R = 10.0                # radius of a number circle
 _CALLOUT_GAP = 26.0              # least distance between two callouts on one side
-_CALLOUT_LINE = 112.0            # the student's write-on line
+_CALLOUT_LINE = (112.0, 150.0)   # the student's write-on line: shortest, longest
 _CALLOUT_CHAR = 7.4              # rough width of one bold 13 px character
+_CALLOUT_WRAP = 18               # a key label longer than this goes on two lines
+
+
+def _label_lines(label: str) -> list[str]:
+    """A key label as it is printed: one line, or two split at the space
+    nearest its middle when it is long ("rough endoplasmic / reticulum")."""
+    if len(label) <= _CALLOUT_WRAP or " " not in label:
+        return [label]
+    mid = len(label) / 2
+    cut = min((i for i, ch in enumerate(label) if ch == " "), key=lambda i: abs(i - mid))
+    return [label[:cut], label[cut + 1:]]
 
 
 def _library_plan(subject, labels) -> dict | None:
@@ -1262,10 +1273,15 @@ def _spread_callouts(wanted: list[float], lo: float, hi: float, gap: float) -> l
 
 def _render_library_diagram(plan: dict, hide: bool) -> str:
     w, h = plan["width"], plan["height"]
-    s = min(_DIAGRAM_BOX[0] / w, _DIAGRAM_BOX[1] / h)
+    box = plan.get("box") or _DIAGRAM_BOX
+    s = min(box[0] / w, box[1] / h)
     dw, dh = round(w * s, 1), round(h * s, 1)
     calls = plan["callouts"]
-    words = max([_CALLOUT_LINE] + [len(c["label"]) * _CALLOUT_CHAR for c in calls])
+    lines = {c["n"]: _label_lines(c["label"]) for c in calls}
+    longest = max((len(c["label"]) for c in calls), default=0)
+    line_len = min(_CALLOUT_LINE[1], max(_CALLOUT_LINE[0], longest * 6.8))
+    words = max([line_len] + [len(t) * _CALLOUT_CHAR for ls in lines.values() for t in ls])
+    gap = _CALLOUT_GAP if all(len(ls) == 1 for ls in lines.values()) else _CALLOUT_GAP + 8
     col = 2 * _CALLOUT_R + 8 + words           # a number circle and its line or label
     sides = {side: sorted((c for c in calls if c["side"] == side), key=lambda c: (c["y"], c["n"]))
              for side in ("left", "right")}
@@ -1278,17 +1294,23 @@ def _render_library_diagram(plan: dict, hide: bool) -> str:
 
     placed = []
     for side, items in sides.items():
-        ys = _spread_callouts([top + c["y"] * s for c in items], _CALLOUT_R + 2, bottom - _CALLOUT_R, _CALLOUT_GAP)
+        ys = _spread_callouts([top + c["y"] * s for c in items], _CALLOUT_R + 2, bottom - _CALLOUT_R, gap)
         for c, cy in zip(items, ys):
             cx = left - 6 - _CALLOUT_R if side == "left" else left + dw + 6 + _CALLOUT_R
             placed.append((c, side, cx, cy, left + c["x"] * s, top + c["y"] * s))
     total_h = round(max(bottom + pad, max((p[3] + _CALLOUT_R + 4 for p in placed), default=0)), 1)
 
     title = html.escape(f"Diagram: {plan['title']}")
+    frame = f'x="{left}" y="{top}" width="{dw}" height="{dh}" preserveAspectRatio="xMidYMid meet"'
+    # Two layers, as with library pictures: the ink drawing prints; the colour
+    # copy (same lines) is hidden by an SVG attribute until a stylesheet shows
+    # it (see LOOK HOOKS: `.diagram-colour`, `.diagram-ink`).
+    colour = (f'<image class="diagram-colour" display="none" href="{plan["colour_uri"]}" {frame}/>'
+              if plan.get("colour_uri") else "")
     parts = [
         f'<svg class="library-diagram" width="{total_w}" height="{total_h}" viewBox="0 0 {total_w} {total_h}" '
         f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{title}">',
-        f'<image href="{plan["uri"]}" x="{left}" y="{top}" width="{dw}" height="{dh}" preserveAspectRatio="xMidYMid meet"/>',
+        f'<image class="diagram-ink" href="{plan["uri"]}" {frame}/>{colour}',
     ]
     # Leaders first (a white halo under each so it reads over the line art),
     # then dots and circles on top.
@@ -1306,13 +1328,18 @@ def _render_library_diagram(plan: dict, hide: bool) -> str:
         )
         tx = cx - _CALLOUT_R - 5 if side == "left" else cx + _CALLOUT_R + 5
         if hide:
-            x1, x2 = (tx - _CALLOUT_LINE, tx) if side == "left" else (tx, tx + _CALLOUT_LINE)
+            x1, x2 = (tx - line_len, tx) if side == "left" else (tx, tx + line_len)
             parts.append(f'<line x1="{x1:.1f}" y1="{cy + 6:.1f}" x2="{x2:.1f}" y2="{cy + 6:.1f}" stroke="{TEXT}" stroke-width="1.2"/>')
         else:
             anchor = "end" if side == "left" else "start"
+            ls = lines[c["n"]]
+            y0 = cy + 4.5 - 7.5 * (len(ls) - 1)
+            spans = "".join(
+                f'<tspan x="{tx:.1f}" y="{y0 + 15 * i:.1f}">{html.escape(t)}</tspan>' for i, t in enumerate(ls)
+            )
             parts.append(
-                f'<text class="diagram-key-label" x="{tx:.1f}" y="{cy + 4.5:.1f}" text-anchor="{anchor}" font-size="13" '
-                f'font-weight="700" fill="{PRIMARY_DARK}">{html.escape(c["label"])}</text>'
+                f'<text class="diagram-key-label" text-anchor="{anchor}" font-size="13" '
+                f'font-weight="700" fill="{PRIMARY_DARK}">{spans}</text>'
             )
     parts.append("</svg>")
 
@@ -1863,6 +1890,13 @@ def _shape_parts(name: str, cx: float, cy: float, h: float, sw: float = 2.5) -> 
 #                    Both layers come from picture_library.picture_svg, so they
 #                    are there wherever a picture is drawn: picture_choice
 #                    cards, `pictures` rows and counting_objects icons.
+#   .diagram-ink     <image> holding a diagram-library drawing in black ink
+#                    (a labeled_diagram whose subject is in the library): what
+#                    shows by default and what a sheet prints
+#   .diagram-colour  <image> holding the same drawing coloured in, same lines,
+#                    when the library has a colour copy. Emitted with
+#                    display="none"; slide decks show it with
+#                    `.diagram-colour { display: inline } .diagram-ink { display: none }`.
 # ---------------------------------------------------------------------------
 SHAPE_FILL_VAR = f"var(--shape-fill, {BG})"
 PIC_TILE_VAR = "var(--pic-tile, transparent)"
