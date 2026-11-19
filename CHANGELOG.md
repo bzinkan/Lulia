@@ -1,6 +1,6 @@
 # Changelog
 
-## Phase 48 — Label the Diagram: an online activity with dropdowns (2026-11-19)
+## Phase 49 — Label the Diagram: an online activity with dropdowns (2026-11-19)
 - Why: Brian turned down a drag-the-labels version of the library diagrams, because "kids usually have trouble with dragging". He suggested "drop down options with multiple choice answers".
 - **The activity** (`label_diagram`, "Label the Diagram" on the Interactive page):
   - The student sees a library drawing in colour with numbered callouts.
@@ -26,7 +26,7 @@
 - **Also open:** the Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`). In launch mode a teacher reaches none of this until it is offered from the Create page.
 - Tests: `tests/test_diagram_activity.py` (27).
 
-## Phase 47 — Science diagrams from a drawn library (2026-11-19)
+## Phase 48 — Science diagrams from a drawn library (2026-11-19)
 - Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time
 - **Drawings are made once, offline.** `scripts/build_diagram_library.py`:
   - `draft` calls the OpenAI Images API for plain black line art with no text in it, and records every call's tokens and cost in a ledger.
