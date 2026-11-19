@@ -1167,10 +1167,19 @@ def _render_labeled_diagram(v: dict) -> str:
     with a label bank for the student (`hide_labels` true, chat-first Phase 4) or
     the numbered labels in place for the key.
     Required: subject (str). Optional: labels (list of str), hide_labels (bool).
+
+    When the subject names a drawing in the diagram library (a plant cell, the
+    parts of a flowering plant, the water cycle, the layers of the Earth) and
+    every label names a part of it, the drawing itself is printed with numbered
+    callouts drawn by code (`_render_library_diagram`). Anything else prints
+    the task below, as before the library existed.
     """
     subject = v.get("subject", "diagram")
     labels = [str(l) for l in (v.get("labels") or []) if str(l or "").strip()]
     hide = bool(v.get("hide_labels"))
+    plan = _library_plan(subject, labels)
+    if plan:
+        return _render_library_diagram(plan, hide)
     if not labels:
         return (
             f'<div class="visual-placeholder">'
@@ -1208,6 +1217,117 @@ def _render_labeled_diagram(v: dict) -> str:
         f'<ol style="list-style:none;margin:6px 0 0;padding:0;font-size:0.95em;">{label_html}</ol>'
         f'</div>'
     )
+
+
+# Library diagrams. The drawing is a bundled PNG (ink on transparent, made
+# offline, see tools/diagram_library.py); everything written on it is drawn
+# here: a dot on each part, a leader line, a numbered circle beside the
+# drawing and either a write-on line (student copy) or the label as the
+# content JSON spells it (answer key). Both copies have the same geometry.
+_LABELED_DIAGRAM_TYPES = {"labeled_diagram", "diagram"}
+_DIAGRAM_BOX = (340.0, 300.0)    # the drawing fits inside this, CSS px
+_CALLOUT_R = 10.0                # radius of a number circle
+_CALLOUT_GAP = 26.0              # least distance between two callouts on one side
+_CALLOUT_LINE = 112.0            # the student's write-on line
+_CALLOUT_CHAR = 7.4              # rough width of one bold 13 px character
+
+
+def _library_plan(subject, labels) -> dict | None:
+    """The diagram library's plan for this visual, or None (never raises)."""
+    try:
+        from src.lms_agents.tools import diagram_library
+        return diagram_library.plan(subject, labels)
+    except Exception as exc:  # noqa: BLE001 - the word-bank task is always there to fall back on
+        log.warning(f"[VisualRenderer] diagram library lookup failed: {exc}")
+        return None
+
+
+def _spread_callouts(wanted: list[float], lo: float, hi: float, gap: float) -> list[float]:
+    """Callout heights as close to `wanted` (ascending) as they can be while at
+    least `gap` apart: pushed down from `lo`, then pulled back up from `hi`
+    when that runs past it. When they cannot all fit they run past `hi` and the
+    canvas grows to hold them."""
+    out: list[float] = []
+    for y in wanted:
+        y = max(lo, y)
+        if out and y < out[-1] + gap:
+            y = out[-1] + gap
+        out.append(y)
+    if out and out[-1] > hi:
+        out[-1] = max(hi, lo + gap * (len(out) - 1))
+        for i in range(len(out) - 2, -1, -1):
+            out[i] = min(out[i], out[i + 1] - gap)
+    return out
+
+
+def _render_library_diagram(plan: dict, hide: bool) -> str:
+    w, h = plan["width"], plan["height"]
+    s = min(_DIAGRAM_BOX[0] / w, _DIAGRAM_BOX[1] / h)
+    dw, dh = round(w * s, 1), round(h * s, 1)
+    calls = plan["callouts"]
+    words = max([_CALLOUT_LINE] + [len(c["label"]) * _CALLOUT_CHAR for c in calls])
+    col = 2 * _CALLOUT_R + 8 + words           # a number circle and its line or label
+    sides = {side: sorted((c for c in calls if c["side"] == side), key=lambda c: (c["y"], c["n"]))
+             for side in ("left", "right")}
+    pad = 6.0
+    left = col + 14 if sides["left"] else pad
+    right = col + 14 if sides["right"] else pad
+    top = pad + 4
+    total_w = round(left + dw + right, 1)
+    bottom = top + dh
+
+    placed = []
+    for side, items in sides.items():
+        ys = _spread_callouts([top + c["y"] * s for c in items], _CALLOUT_R + 2, bottom - _CALLOUT_R, _CALLOUT_GAP)
+        for c, cy in zip(items, ys):
+            cx = left - 6 - _CALLOUT_R if side == "left" else left + dw + 6 + _CALLOUT_R
+            placed.append((c, side, cx, cy, left + c["x"] * s, top + c["y"] * s))
+    total_h = round(max(bottom + pad, max((p[3] + _CALLOUT_R + 4 for p in placed), default=0)), 1)
+
+    title = html.escape(f"Diagram: {plan['title']}")
+    parts = [
+        f'<svg class="library-diagram" width="{total_w}" height="{total_h}" viewBox="0 0 {total_w} {total_h}" '
+        f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{title}">',
+        f'<image href="{plan["uri"]}" x="{left}" y="{top}" width="{dw}" height="{dh}" preserveAspectRatio="xMidYMid meet"/>',
+    ]
+    # Leaders first (a white halo under each so it reads over the line art),
+    # then dots and circles on top.
+    for c, side, cx, cy, ax, ay in placed:
+        sx = cx + _CALLOUT_R if side == "left" else cx - _CALLOUT_R
+        parts.append(
+            f'<line x1="{sx:.1f}" y1="{cy:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>'
+            f'<line x1="{sx:.1f}" y1="{cy:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="{TEXT}" stroke-width="1.2" stroke-linecap="round"/>'
+        )
+    for c, side, cx, cy, ax, ay in placed:
+        parts.append(
+            f'<circle cx="{ax:.1f}" cy="{ay:.1f}" r="2.8" fill="{TEXT}" stroke="#fff" stroke-width="1.2"/>'
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{_CALLOUT_R}" fill="{BG}" stroke="{TEXT}" stroke-width="1.5"/>'
+            f'<text x="{cx:.1f}" y="{cy + 4.3:.1f}" text-anchor="middle" font-size="12" font-weight="700" fill="{TEXT}">{c["n"]}</text>'
+        )
+        tx = cx - _CALLOUT_R - 5 if side == "left" else cx + _CALLOUT_R + 5
+        if hide:
+            x1, x2 = (tx - _CALLOUT_LINE, tx) if side == "left" else (tx, tx + _CALLOUT_LINE)
+            parts.append(f'<line x1="{x1:.1f}" y1="{cy + 6:.1f}" x2="{x2:.1f}" y2="{cy + 6:.1f}" stroke="{TEXT}" stroke-width="1.2"/>')
+        else:
+            anchor = "end" if side == "left" else "start"
+            parts.append(
+                f'<text class="diagram-key-label" x="{tx:.1f}" y="{cy + 4.5:.1f}" text-anchor="{anchor}" font-size="13" '
+                f'font-weight="700" fill="{PRIMARY_DARK}">{html.escape(c["label"])}</text>'
+            )
+    parts.append("</svg>")
+
+    bank = ""
+    if hide and calls:
+        chips = "".join(
+            f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
+            f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(c["label"])}</span>'
+            for c in sorted(calls, key=lambda c: c["label"].lower())
+        )
+        bank = (
+            f'<div class="diagram-word-bank"><span style="font-size:0.8em;font-weight:700;letter-spacing:.08em;'
+            f'text-transform:uppercase;color:{TEXT_SECONDARY};">Word bank</span><br>{chips}</div>'
+        )
+    return "".join(parts) + bank
 
 # ---------------------------------------------------------------------------
 # ELA visuals
@@ -2645,6 +2765,10 @@ def answered_on_drawing(visual) -> bool:
     vtype = str(visual.get("type") or "").strip().lower()
     if vtype in _CHOICE_TYPES:
         return True
+    if vtype in _LABELED_DIAGRAM_TYPES:
+        # A library drawing carries a write-on line at every callout.
+        plan = _library_plan(visual.get("subject"), [l for l in (visual.get("labels") or []) if str(l or "").strip()])
+        return bool(plan and plan["callouts"])
     if vtype not in _CLOCK_TYPES:
         return False
     try:
