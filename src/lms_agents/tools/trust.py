@@ -17,6 +17,7 @@ from psycopg2.extras import Json
 log = logging.getLogger(__name__)
 
 LIBRARY_SOURCE = "worksheet_library"
+DIAGRAM_SOURCE = "diagram_library"   # a Label the Diagram activity: its key is the drawing's own labels
 
 
 def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
@@ -28,8 +29,10 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     except (TypeError, ValueError):
         score_int = None
     problems = len(key.get("problems") or []) if key else 0
-    checked = bool(key) or score_int is not None
-    if key:
+    checked = bool(key) or score_int is not None or source == DIAGRAM_SOURCE
+    if source == DIAGRAM_SOURCE:
+        label = "Answers are the drawing's own labels"
+    elif key:
         label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
     elif score_int is not None:
         label = f"Quality {score_int} · key checked by the judge"

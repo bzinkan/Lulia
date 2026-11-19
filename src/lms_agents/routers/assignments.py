@@ -483,6 +483,17 @@ async def get_assignment(
         d["qa_approved"] = qr.get("approved", False)
     qs = d.get("questions") or []
     d["question_count"] = len(qs) if isinstance(qs, list) else 0
+    # Phase 49: a sheet whose diagram is a library drawing can also be labelled
+    # online (the Create pane offers "Label it online"); an activity's row
+    # carries its page's address in file_paths.activity_url.
+    d["label_online"] = False
+    cj = d.get("content_json")
+    if d.get("output_template_id") != "label_diagram" and isinstance(cj, dict):
+        try:
+            from src.lms_agents.tools.diagram_activity import sheet_has_drawing
+            d["label_online"] = sheet_has_drawing(cj.get("questions"))
+        except Exception as exc:  # noqa: BLE001 - an offer, never a failure
+            log.warning(f"[Assignments] label_online check failed for {assignment_id}: {exc}")
     return d
 
 

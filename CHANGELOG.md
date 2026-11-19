@@ -23,8 +23,15 @@
   - Both played through as a student; the submission was stored as 7 of 8 (87.5%).
   - The picker, the error for an unknown topic, and the phone layout.
 - **Found, not fixed:** activity pages are served from storage (`localhost:9000` locally), but the API's CORS list (`CORS_ORIGINS`, default 3000 and 3001) does not include that address. So no activity of any type can store a student's score locally. The same will hold on AWS unless the activities' public address is in `CORS_ORIGINS`.
-- **Also open:** the Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`). In launch mode a teacher reaches none of this until it is offered from the Create page.
-- Tests: `tests/test_diagram_activity.py` (27).
+- **On the Create page, so launch mode reaches it.** The Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`), so the activity is offered from Create too (`create_orchestrator._diagram_activity_turn`, action `diagram_activity`):
+  - A topic that names a library drawing ("parts of a plant cell") gets a "Label the plant cell online" button beside the sheet buttons, and a sentence saying so. Nothing is made until it is pressed.
+  - A typed request ("label the water cycle online", "a labeling activity for the plant cell: nucleus, vacuole") makes it at once. It is read without a model (`looks_like_label_online`: a labelling word, an on-screen word, no sheet format named), and it asks no grade or subject.
+  - A sheet whose diagram is a library drawing gets a "Label it online" chip. `GET /assignments/{id}` returns `label_online`, and the activity keeps the sheet's labels and numbering.
+  - A request the library cannot draw gets one button per drawing.
+  - The activity is its own artifact in the thread. Its row keeps the page's address (`file_paths.activity_url`, written by `diagram_activity.deploy`), and the pane shows the live page with Copy student link and Open. There is no print, no key tab and no chips. The trust line reads "Answers are the drawing's own labels".
+  - An edit or "make slides" with the activity on screen gets a note saying how to ask for other parts. Nothing is refined.
+  - Checked in launch mode against a test API: all four routes on 5th grade science, the activity played in the pane, the edit refused. The test rows and pages were removed afterwards.
+- Tests: `tests/test_diagram_activity.py` (44: 27, plus 17 for Create).
 
 ## Phase 48 — Science diagrams from a drawn library (2026-11-19)
 - Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time

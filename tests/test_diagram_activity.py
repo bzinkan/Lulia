@@ -214,3 +214,165 @@ def test_the_catalog_lists_every_drawing_with_its_parts_and_a_picture():
         assert d["image"].startswith("data:image/png;base64,")
         assert d["parts"] == diagram_activity.reading_order(d["id"])
         assert d["title"].startswith("Label the ")
+
+
+# ── on the Create page (Phase 49: reachable in launch mode) ──────────────
+
+import uuid  # noqa: E402
+
+from src.lms_agents.tools import create_orchestrator as orch  # noqa: E402
+from src.lms_agents.tools.trust import trust_summary  # noqa: E402
+from test_chat_first_phase2 import CLASS_ID, TEACHER_ID, _artifact, turn, world  # noqa: E402,F401  (world is a fixture)
+
+WATER_SHEET = [
+    {"question_number": 1, "question_text": "Name a gas.", "answer": "oxygen"},
+    {"question_number": 2, "question_text": "Label the water cycle.",
+     "visual": {"type": "labeled_diagram", "subject": "water cycle",
+                "labels": ["Evaporation", "Condensation", "Precipitation", "Runoff"]}},
+]
+
+
+@pytest.fixture
+def made(world, monkeypatch):
+    """Records what deploy() would store and puts the activity in the world."""
+    deployed = []
+
+    def _deploy(content, teacher_id, class_id=None):
+        new_id = str(uuid.uuid4())
+        deployed.append({"content": content, "class_id": class_id, "id": new_id})
+        world["artifacts"][new_id] = _artifact(assignment_id=new_id, title=content["title"],
+                                               output_template_id="label_diagram",
+                                               question_count=len(content["questions"]))
+        return {"activity_id": "act-1", "access_url": "http://x/a.html", "assignment_id": new_id}
+
+    monkeypatch.setattr(diagram_activity, "deploy", _deploy)
+    return deployed
+
+
+def _thread_with(world, artifact):
+    tid = str(uuid.uuid4())
+    world["artifacts"][artifact["assignment_id"]] = artifact
+    world["threads"][tid] = {
+        "thread_id": tid, "teacher_id": TEACHER_ID, "class_id": CLASS_ID, "title": "t", "messages": [],
+        "context": {"artifact_id": artifact["assignment_id"], "grade": "5", "subject": "Science"},
+        "artifact_ids": [artifact["assignment_id"]],
+    }
+    return tid
+
+
+@pytest.mark.parametrize("text, wanted", [
+    ("label the water cycle online", True),
+    ("a labeling activity for the plant cell", True),
+    ("plant cell labelling with dropdowns", True),
+    ("a worksheet labeling the parts of a plant", False),   # a sheet, named
+    ("label the parts of a plant", False),                  # nothing says on screen
+    ("online quiz on fractions", False),
+])
+def test_a_request_to_label_online_is_read_without_a_model(text, wanted):
+    assert orch.looks_like_label_online(text) is wanted
+
+
+def test_a_topic_that_names_a_drawing_offers_the_activity_and_makes_nothing(world, made):
+    r = turn(message="parts of a plant cell", class_id=CLASS_ID)
+    buttons = [a for a in r["message"]["actions"] if a["type"] == "diagram_activity"]
+    assert buttons == [{"type": "diagram_activity", "diagram_id": "plant_cell", "label": "Label the plant cell online"}]
+    assert "label the plant cell drawing online" in r["message"]["text"]
+    assert made == [] and world["enqueued"] == []
+
+
+def test_a_topic_with_no_drawing_offers_no_activity(world, made):
+    r = turn(message="comparing fractions", class_id=CLASS_ID)
+    assert not [a for a in r["message"]["actions"] if a["type"] == "diagram_activity"]
+
+
+def test_a_typed_request_makes_it_at_once_without_asking_grade_or_subject(world, made, monkeypatch):
+    monkeypatch.setattr(orch, "intent_llm", lambda *a, **k: pytest.fail("no model call for this"))
+    r = turn(message="label the water cycle online")          # no class: grade and subject unknown
+    assert len(made) == 1
+    assert made[0]["content"]["diagram_activity"]["diagram_id"] == "water_cycle"
+    assert r["message"]["kind"] == "diagram_activity"
+    assert r["message"]["artifact_id"] == made[0]["id"] == r["context"]["artifact_id"]
+    assert "pending" not in r["context"]
+    assert r["artifact"]["output_template_id"] == "label_diagram"
+
+
+def test_the_button_makes_it_with_the_parts_it_names(world, made):
+    r = turn(action="diagram_activity", diagram_id="plant_cell", parts=["nucleus", "vacuole"], class_id=CLASS_ID)
+    assert [q["answer"] for q in made[0]["content"]["questions"]] == \
+        diagram_activity.reading_order("plant_cell", ["nucleus", "vacuole"])
+    assert made[0]["class_id"] == CLASS_ID
+    assert r["message"]["text"].startswith('Made "Label the plant cell": 2 numbered parts')
+
+
+def test_the_chip_on_a_sheet_labels_the_sheets_own_drawing(world, made, monkeypatch):
+    sheet = _artifact(assignment_id=str(uuid.uuid4()), title="Water on the Move")
+    tid = _thread_with(world, sheet)
+    monkeypatch.setattr(orch, "_load_assignment_row", lambda cur, t, aid: {
+        "assignment_id": aid, "title": "Water on the Move", "content_json": {"questions": WATER_SHEET}})
+    r = turn(thread_id=tid, action="diagram_activity", message="Label it online", artifact_id=sheet["assignment_id"])
+    content = made[0]["content"]
+    assert [q["answer"] for q in content["questions"]] == ["Evaporation", "Condensation", "Precipitation", "Runoff"]
+    assert content["title"] == "Label the diagram: Water on the Move"
+    assert r["context"]["artifact_id"] == made[0]["id"]
+    assert sheet["assignment_id"] in r["artifacts"]          # the sheet stays in the thread
+
+
+def test_a_drawing_the_library_lacks_gets_one_button_per_drawing(world, made):
+    r = turn(message="label the rock cycle online")
+    assert made == []
+    assert r["message"]["kind"] == "info" and "Lulia has a drawing for" in r["message"]["text"]
+    ids = [a["diagram_id"] for a in r["message"]["actions"]]
+    assert sorted(ids) == sorted(diagram_library._current()[0])
+
+
+def test_an_activity_on_screen_is_not_edited_or_made_into_slides(world, made, monkeypatch):
+    import src.lms_agents.tools.assignment_refiner as refiner
+    monkeypatch.setattr(refiner, "refine_assignment", lambda *a, **k: pytest.fail("not refined"))
+    activity = _artifact(assignment_id=str(uuid.uuid4()), output_template_id="label_diagram")
+    tid = _thread_with(world, activity)
+    r = turn(thread_id=tid, message="make it harder", artifact_id=activity["assignment_id"])
+    assert r["message"]["text"] == orch.ACTIVITY_FIXED_NOTE
+    r = turn(thread_id=tid, action="slides", artifact_id=activity["assignment_id"])
+    assert r["message"]["kind"] == "info" and "online activity" in r["message"]["text"]
+    assert made == []
+
+
+def test_the_pane_names_the_activity_and_its_link():
+    row = {"assignment_id": uuid.uuid4(), "title": "Label the water cycle", "status": "complete",
+           "output_template_id": "label_diagram", "questions": [{}] * 6,
+           "qa_report": {"approved": True, "source": "diagram_library"},
+           "file_paths": {"source": "diagram_library", "activity_url": "http://x/a.html"}, "has_content": False}
+    s = orch._artifact_summary(row)
+    assert s["template_label"] == "Label the Diagram"
+    assert s["activity_url"] == "http://x/a.html"
+    assert s["trust"]["key_checked"] and s["trust"]["label"] == "Answers are the drawing's own labels"
+
+
+def test_a_sheet_says_whether_it_can_be_labelled_online():
+    assert diagram_activity.sheet_has_drawing(WATER_SHEET)
+    assert not diagram_activity.sheet_has_drawing(WATER_SHEET[:1])
+    assert not diagram_activity.sheet_has_drawing(None)
+
+
+def test_deploy_keeps_the_page_address_on_the_row(monkeypatch):
+    import src.lms_agents.tools.interactive_generator as gen
+    updates = []
+    monkeypatch.setattr(diagram_activity, "save_assignment_row", lambda c, t, k: "row-1")
+    monkeypatch.setattr(diagram_activity, "_update_row",
+                        lambda aid, extra, status=None: updates.append((aid, extra, status)))
+    monkeypatch.setattr(gen, "generate_interactive_activity",
+                        lambda **kw: {"activity_id": "act-1", "access_url": "http://x/a.html"})
+    out = diagram_activity.deploy(diagram_activity.content_for_diagram("water_cycle"), TEACHER_ID)
+    assert out["assignment_id"] == "row-1"
+    assert updates == [("row-1", {"activity_id": "act-1", "activity_url": "http://x/a.html"}, None)]
+
+    updates.clear()
+    monkeypatch.setattr(gen, "generate_interactive_activity", lambda **kw: {"error": "storage down"})
+    out = diagram_activity.deploy(diagram_activity.content_for_diagram("water_cycle"), TEACHER_ID)
+    assert out["error"] == "storage down"
+    assert updates == [("row-1", {"error": "storage down"}, "failed")]
+
+
+def test_trust_line_for_a_drawn_activity():
+    t = trust_summary({"approved": True}, has_content=False, source="diagram_library")
+    assert t["key_checked"] and not t["can_check"] and t["label"] == "Answers are the drawing's own labels"

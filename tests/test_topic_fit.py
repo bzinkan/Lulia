@@ -213,7 +213,8 @@ def test_create_repro_turn_says_no_ohio_standard_and_makes_without_codes(world, 
     msg = out["message"]
     note = "I found no Ohio 5th grade standard on water cycle, so the sheet carries no standard code."
     assert msg["kind"] == "find" and msg["codes"] == []
-    assert msg["text"] == f"Water cycle. {note} I can still make a fresh worksheet on it."
+    assert msg["text"] == (f"Water cycle. {note} I can still make a fresh worksheet on it."
+                           " Students can also label the water cycle drawing online.")   # Phase 49
     ctx = world["threads"][out["thread_id"]]["context"]
     assert ctx["grade"] == "5" and ctx["subject"] == "Science" and ctx["state_code"] == "OH"
     assert ctx["topic"] == "water cycle" and ctx["codes"] == [] and ctx["codes_note"] == note

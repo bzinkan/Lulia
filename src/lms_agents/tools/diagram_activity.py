@@ -30,7 +30,9 @@ from src.lms_agents.tools import diagram_library
 log = logging.getLogger(__name__)
 
 TEMPLATE_ID = "label_diagram"
-CHOICES = 4            # choices in each dropdown: the right part and three others
+TEMPLATE_NAME = "Label the Diagram"
+SOURCE = "diagram_library"   # file_paths.source / qa_report.source of an activity's row
+CHOICES = 4           # choices in each dropdown: the right part and three others
 MIN_PARTS = 2
 INSTRUCTIONS = "Choose the right word for each number on the drawing."
 
@@ -52,11 +54,14 @@ def _no_drawing_message() -> str:
     return f"Lulia has a drawing for: {names}. Pick one of those."
 
 
-def _title(entry: dict, diagram_id: str) -> str:
+def _name(entry: dict, diagram_id: str) -> str:
+    """The drawing's name without a leading "the" ("water cycle")."""
     name = str(entry.get("title") or diagram_id)
-    if name.lower().startswith("the "):
-        name = name[4:]
-    return f"Label the {name}"
+    return name[4:] if name.lower().startswith("the ") else name
+
+
+def _title(entry: dict, diagram_id: str) -> str:
+    return f"Label the {_name(entry, diagram_id)}"
 
 
 def reading_order(diagram_id: str, parts: list[str] | None = None) -> list[str]:
@@ -218,6 +223,13 @@ def is_wide(svg: str) -> bool:
     return bool(m) and float(m.group(1)) >= WIDE * float(m.group(2))
 
 
+def drawings() -> list[dict]:
+    """Each drawing's id and activity title, without pictures (for buttons)."""
+    entries, _ = diagram_library._current()
+    return [{"id": did, "title": _title(entry, did)}
+            for did, entry in sorted(entries.items(), key=lambda kv: str(kv[1].get("title", kv[0])))]
+
+
 def catalog() -> list[dict]:
     """What a teacher can pick from: each drawing with its parts in reading
     order and a small picture (the colour copy, else the ink)."""
@@ -255,6 +267,15 @@ def create_activity(
             content = content_for_topic(topic or "")
     except DiagramActivityError as exc:
         return {"error": str(exc)}
+    return deploy(content, teacher_id, class_id)
+
+
+def deploy(content: dict, teacher_id: str, class_id: str | None = None) -> dict:
+    """Store and deploy built content: an `assignments` row, then the activity
+    page. The row's `file_paths` keeps the page's address (`activity_url`), so
+    anything that shows the row can show the activity too (the Create page
+    does). Returns what generate_interactive_activity returns, plus
+    `assignment_id`; a page that could not be made marks the row failed."""
     assignment_id = save_assignment_row(content, teacher_id, class_id)
     from src.lms_agents.tools.interactive_generator import generate_interactive_activity
     activity = generate_interactive_activity(
@@ -264,12 +285,64 @@ def create_activity(
         class_id=class_id,
         content_override=content,
     )
+    if activity.get("error"):
+        _update_row(assignment_id, {"error": str(activity["error"])}, status="failed")
+    else:
+        _update_row(assignment_id, {"activity_id": activity.get("activity_id"),
+                                    "activity_url": activity.get("access_url")})
     return {**activity, "assignment_id": assignment_id}
+
+
+def drawing_for_topic(text: str) -> dict | None:
+    """The drawing a typed topic names, for a "label it online" button:
+    {diagram_id, parts, name, title}, or None when no drawing fits."""
+    did, parts = find_in_text(text)
+    if not did:
+        return None
+    try:
+        entry = _entry(did)
+    except DiagramActivityError:
+        return None
+    return {"diagram_id": did, "parts": parts, "name": _name(entry, did), "title": _title(entry, did)}
+
+
+def sheet_has_drawing(questions) -> bool:
+    """Whether a sheet's questions hold a library drawing an activity can be
+    made from (what `content_from_questions` would use)."""
+    try:
+        content_from_questions("", questions if isinstance(questions, list) else [])
+    except DiagramActivityError:
+        return False
+    return True
+
+
+def _update_row(assignment_id: str, extra: dict, status: str | None = None) -> None:
+    """Merge `extra` into the row's file_paths (and set the status)."""
+    from psycopg2.extras import Json
+
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "UPDATE assignments SET file_paths = COALESCE(file_paths, '{}'::jsonb) || %s, "
+            "status = COALESCE(%s, status) WHERE assignment_id = %s::uuid",
+            (Json({k: v for k, v in extra.items() if v is not None}), status, str(assignment_id)),
+        )
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001 - the activity itself is made; the link is a convenience
+        conn.rollback()
+        log.warning(f"[DiagramActivity] could not update {assignment_id}: {exc}")
+    finally:
+        cur.close()
+        conn.close()
 
 
 def save_assignment_row(content: dict, teacher_id: str, class_id: str | None) -> str:
     """A minimal `assignments` row for the activity to point at, as the other
-    activities have."""
+    activities have. `file_paths.source` says where it came from (the trust
+    line reads it)."""
     from psycopg2.extras import Json
 
     from src.lms_agents.tools.db import get_connection
@@ -294,8 +367,8 @@ def save_assignment_row(content: dict, teacher_id: str, class_id: str | None) ->
                 Json([]),
                 Json(content.get("questions", [])),
                 Json({str(q["question_number"]): q["answer"] for q in content.get("questions", [])}),
-                Json({"approved": True, "source": "diagram_library"}),
-                Json({"note": "interactive activity, no worksheet HTML"}),
+                Json({"approved": True, "source": SOURCE}),
+                Json({"source": SOURCE, "note": "interactive activity, no worksheet HTML"}),
             ),
         )
         conn.commit()
