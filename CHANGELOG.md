@@ -1,5 +1,49 @@
 # Changelog
 
+## Phase 47 — Science diagrams from a drawn library (2026-11-19)
+- Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time
+- **Drawings are made once, offline.** `scripts/build_diagram_library.py`:
+  - `draft` calls the OpenAI Images API for plain black line art with no text in it, and records every call's tokens and cost in a ledger.
+  - `keep` cleans the chosen draft into ink on a transparent page.
+  - `grid` and `check` draw the hand-placed part anchors over the drawing, so a person can look before anything is committed.
+  - `colour` makes the colour copy.
+  - `spend` totals the ledger.
+- **Four drawings**, all from sunburst at high quality, with part anchors placed by hand in `src/lms_agents/assets/diagrams/manifest.json`:
+  - a plant cell with 14 parts (textbook organelles at Brian's request: nucleus with envelope and nucleolus, rough and smooth ER, Golgi with vesicles, chloroplasts, mitochondrion, ribosomes, vacuole)
+  - a flowering plant (10 parts)
+  - the water cycle (8)
+  - the Earth's layers (4)
+- **Lookup** (`tools/diagram_library.py`): a subject and its part aliases ("ER", "golgi body") are looked up in the manifest, and the PNG is checked against its sha256 and embedded as a data URI. `plan()` gives up, and the word-bank task prints as before, for:
+  - an unknown subject
+  - a label that is not a part
+  - two labels that name one part
+  - a missing or changed file
+- **Labels are drawn by code** (`visual_renderer._render_library_diagram`):
+  - Each label is a numbered callout: a dot on the part and a leader with a white halo.
+  - The student copy has a blank per number and an alphabetical word bank; the key prints each label as the content JSON spells it.
+  - Callouts are numbered in label order, so "step 2" in a question is `labels[1]`.
+  - Long names ("rough endoplasmic reticulum") wrap onto two lines, and callouts are spread so they never overlap.
+  - `answered_on_drawing` is true, so no extra write-on line goes under the drawing.
+  - `_visual_for` hides the labels for the `diagram` alias too.
+- **Colour.** The Images edit endpoint colours the kept drawing, and on the four drawings 96-100% of lines stayed within 3 px of where they were. So the anchors fit the colour copy too.
+  - A copy is kept only when at least 95% of its lines stay put. It is stored as a 64-colour palette PNG (40-106 KB).
+  - The renderer draws two layers: `.diagram-ink` is shown, and `.diagram-colour` is hidden by an SVG attribute.
+  - Sheets print the ink for the copier; slide decks switch to colour.
+- **Slides.** A library drawing sits full width under the text so the numbers can be read from the back of the room. A student practice slide shows numbers and a word bank, while the teacher deck and the teach slides show the labels. This fixed an older leak: practice slides used to print a labelled diagram's labels, which are the answers.
+- **Models compared** (gpt-image-2.6):
+  - sunburst high: about $0.043-0.054 an image, 24-31 s a call. It drew cleaner lines and followed the prompt more closely (leaves in pairs, sepals, organelles).
+  - flare: about $0.036 at medium and $0.042 at high, 6-8 s a call. Its detailed cell was rougher, with marks in the mitochondria that read like letters.
+  - No draft from either model had text in it.
+  - Both models drew the Earth wedge cutaway with the core off the Earth's centre in three tries, so the Earth is a flat cross-section of concentric layers instead.
+  - Colour copies cost about $0.057 each.
+  - Total: $1.17.
+- **Brian's look** (2026-11-19, after a grade 5 water cycle sheet and a grade 6 plant cell sheet and slides): "Everything visually is looking better." He turned down a drag-the-labels Google Slides version because kids usually have trouble dragging, so student tasks stay fill-in. He suggested dropdowns with multiple-choice answers for some.
+- Open:
+  - The Content Agent prompt does not list the library yet, so a generated sheet only uses a drawing when it happens to name a library subject and its parts. A stored grade 5 sheet asked for labels "A", "B", "C" and fell back.
+  - A tall drawing plus its question can leave half a page of white before it.
+  - The interactive Hotspot Labeling activity still asks Gemini for its diagram at run time.
+- Tests: `tests/test_diagram_library.py` (20). `tests/test_chat_first_phase4.py`'s fallback case now uses "animal cell", because "plant cell" draws the library picture.
+
 ## Phase 46 — Grade 6 wears the workbook look (2026-11-11)
 - Why: Brian teaches 5th and 6th grade and is the first person to test Lulia in a real classroom. His 5th grade sheets printed in the workbook look and his 6th grade sheets in the plain classic sheet. Asked "Give grade 6 the 3-5 workbook look?", he answered "Yes, use workbook"
 - `sheet_looks.look_band(grade)` is the band whose look a grade wears: its own for K-2 and 3-5, and 3-5 for grade 6. `look_for` reads it, so every sheet-family template for a grade 6 work order renders in `workbook` (the tab reads "6"). `band_of` is unchanged: grade 6 is still in the 6-8 band for everything else
