@@ -4,7 +4,7 @@ AI Fill Engine — fills custom template canvas with AI-generated content.
 Teacher designs a template with fillable areas, then AI Fill generates
 content for each area based on standards, topic, and difficulty.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -53,7 +53,7 @@ def ai_fill_template(
     Identifies fillable components, generates content for each,
     and returns the populated canvas_json.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         log.warning("ANTHROPIC_API_KEY not set — AI Fill skipped")
         return canvas_json

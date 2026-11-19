@@ -8,7 +8,7 @@ game_session_manager when question_source.type == 'custom'.
 Reusable beyond games — any feature that needs cheap, fast MCQ generation
 keyed to a topic can call generate_questions().
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -44,7 +44,7 @@ def generate_questions(
       }
     or {"success": False, "error": str}
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"success": False, "error": "ANTHROPIC_API_KEY not set"}
 

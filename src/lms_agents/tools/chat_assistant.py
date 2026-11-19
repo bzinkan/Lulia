@@ -4,7 +4,7 @@ Chat Assistant — context-aware AI chat for teachers.
 Uses Claude with function calling. Knows the current page context,
 class, and assignment. Can trigger actions across the system.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
@@ -123,7 +123,7 @@ def chat_message(
     Process a chat message from a teacher.
     Returns Claude's response + any function call results.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"response": "Chat assistant is not configured. Please set your Anthropic API key.", "tool_results": []}
 

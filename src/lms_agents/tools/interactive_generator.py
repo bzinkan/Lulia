@@ -5,7 +5,7 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -1024,7 +1024,7 @@ def refine_activity(
     if not original:
         return {"error": "Activity not found"}
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"error": "ANTHROPIC_API_KEY not set"}
 

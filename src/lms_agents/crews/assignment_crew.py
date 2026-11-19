@@ -13,7 +13,7 @@ crew falls back to un-constrained generation.
 
 QA rejection loop: if QA rejects, Content re-runs with revision notes (max 2 retries).
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
@@ -739,7 +739,7 @@ def cap_question_count(work_order: dict) -> dict:
 
 
 def _get_client() -> anthropic.Anthropic:
-    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=llm_api_key())
 
 
 def _call_claude(client: anthropic.Anthropic, model: str, system, user: str, max_tokens: int = 4096,

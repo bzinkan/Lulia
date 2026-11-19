@@ -204,7 +204,7 @@ def test_content_static_rules_lifted_out_of_the_user_prompt():
 def test_pricing_table_and_cost_estimate():
     assert llm_price_per_mtok("claude-sonnet-5-5") == (2.0, 10.0)
     assert llm_price_per_mtok("claude-haiku-5-5-20261001") == (0.10, 0.50)
-    assert llm_price_per_mtok("gpt-5.5") is None
+    assert llm_price_per_mtok("gpt-0-unknown") is None
     cost = llm_usage.estimate_cost_usd("claude-sonnet-5-5", 10_000, 2_000, cache_read_tokens=5_000, cache_write_tokens=1_000)
     # 10k*2 + 2k*10 + 5k*0.2 + 1k*2.5 = 20 + 20 + 1 + 2.5 USD per MTok scale
     assert abs(cost - 0.0435) < 1e-9

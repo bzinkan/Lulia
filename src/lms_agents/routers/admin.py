@@ -342,8 +342,11 @@ async def system_health(session=Depends(require_admin)):
     except Exception as e:
         health["storage"] = {"status": "error", "error": str(e)}
 
-    # Anthropic
+    # Text models: the active provider (LLM_PROVIDER) and both keys
+    from src.lms_agents.tools.claude_client import llm_provider
+    health["llm_provider"] = {"status": "configured", "provider": llm_provider()}
     health["anthropic"] = {"status": "configured" if os.environ.get("ANTHROPIC_API_KEY") else "not_configured"}
+    health["openai"] = {"status": "configured" if os.environ.get("OPENAI_API_KEY") else "not_configured"}
     health["gemini"] = {"status": "configured" if os.environ.get("GOOGLE_GEMINI_API_KEY") else "not_configured"}
     health["bedrock"] = {"status": "configured" if os.environ.get("AWS_ACCESS_KEY_ID") else "not_configured"}
 
