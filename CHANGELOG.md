@@ -1,5 +1,31 @@
 # Changelog
 
+## Phase 48 — Label the Diagram: an online activity with dropdowns (2026-11-19)
+- Why: Brian turned down a drag-the-labels version of the library diagrams, because "kids usually have trouble with dragging". He suggested "drop down options with multiple choice answers".
+- **The activity** (`label_diagram`, "Label the Diagram" on the Interactive page):
+  - The student sees a library drawing in colour with numbered callouts.
+  - Each number has a dropdown of four words: the right one and three other parts of the same drawing.
+  - Choosing for a number lights it up on the drawing, and clicking a number on the drawing opens its dropdown.
+  - "Check my answers" turns the right numbers green and the wrong ones red, with the right word under each miss. That one check is what is submitted.
+  - The existing submit route grades it like every other activity.
+- **Layout:** a wide drawing (the cell, the water cycle) goes full width above the dropdowns, which sit in a grid. A tall one (the flowering plant) sits beside them. On a phone the drawing stacks on top and stays in view while the student scrolls the dropdowns.
+- **No model call anywhere** (`tools/diagram_activity.py`):
+  - The teacher picks a drawing and its parts on the Interactive page (`GET /interactive/diagrams`, `POST /interactive/diagram-activity`).
+  - A typed topic also works ("plant cell: nucleus, vacuole, chloroplast"; `/assistant/generate-from-prompt` with `template_id = label_diagram`).
+  - "Use existing assignment" also works when the sheet has a library diagram. That path keeps the sheet's labels and numbering, so the page and the paper agree.
+  - A request the library cannot draw gets the list of drawings there are.
+- **Fair choices:** `dropdown_choices` puts the labels in a ring in a hashed order, and each label's wrong choices are the labels that follow it. So every label is a wrong choice equally often, and the right answer moves round the four slots. On the 8-part cell, every word is a wrong choice 3 times and the answer sits in each slot twice. The same labels always give the same choices.
+- **Numbers start in reading order:** the left side top to bottom, then the right side.
+- **The drawing** is `visual_renderer.render_diagram_numbers`: the library drawing with numbered callouts only, with `data-n` on each leader and mark. It is drawn when the page is built and never stored in `content_json`. A sheet's render is unchanged.
+- **Refine:** none. A model rewrite would break the link between labels and parts, so `refine_activity` refuses this type and the dashboard shows no refine chips for it. Its answers are not edited either.
+- **Checked by hand** against a test API and the dashboard from this branch:
+  - An 8-part plant cell activity made from the picker; a water cycle activity made through the API.
+  - Both played through as a student; the submission was stored as 7 of 8 (87.5%).
+  - The picker, the error for an unknown topic, and the phone layout.
+- **Found, not fixed:** activity pages are served from storage (`localhost:9000` locally), but the API's CORS list (`CORS_ORIGINS`, default 3000 and 3001) does not include that address. So no activity of any type can store a student's score locally. The same will hold on AWS unless the activities' public address is in `CORS_ORIGINS`.
+- **Also open:** the Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`). In launch mode a teacher reaches none of this until it is offered from the Create page.
+- Tests: `tests/test_diagram_activity.py` (27).
+
 ## Phase 47 — Science diagrams from a drawn library (2026-11-19)
 - Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time
 - **Drawings are made once, offline.** `scripts/build_diagram_library.py`:

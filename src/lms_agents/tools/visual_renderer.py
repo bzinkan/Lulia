@@ -1271,7 +1271,16 @@ def _spread_callouts(wanted: list[float], lo: float, hi: float, gap: float) -> l
     return out
 
 
-def _render_library_diagram(plan: dict, hide: bool) -> str:
+def render_diagram_numbers(plan: dict) -> str:
+    """A library drawing with its numbered callouts and nothing else: no
+    write-on lines, no labels, no word bank. The online Label the Diagram
+    activity puts a dropdown beside each number instead. Every callout's
+    leader and mark carry `data-n`, so the page can light up the one a student
+    is choosing for (`.diagram-callout`, `.diagram-leader`, `.callout-num`)."""
+    return _render_library_diagram(plan, hide=True, numbers_only=True)
+
+
+def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) -> str:
     w, h = plan["width"], plan["height"]
     box = plan.get("box") or _DIAGRAM_BOX
     s = min(box[0] / w, box[1] / h)
@@ -1282,6 +1291,8 @@ def _render_library_diagram(plan: dict, hide: bool) -> str:
     line_len = min(_CALLOUT_LINE[1], max(_CALLOUT_LINE[0], longest * 6.8))
     words = max([line_len] + [len(t) * _CALLOUT_CHAR for ls in lines.values() for t in ls])
     gap = _CALLOUT_GAP if all(len(ls) == 1 for ls in lines.values()) else _CALLOUT_GAP + 8
+    if numbers_only:
+        words, gap = 0.0, _CALLOUT_GAP
     col = 2 * _CALLOUT_R + 8 + words           # a number circle and its line or label
     sides = {side: sorted((c for c in calls if c["side"] == side), key=lambda c: (c["y"], c["n"]))
              for side in ("left", "right")}
@@ -1316,16 +1327,22 @@ def _render_library_diagram(plan: dict, hide: bool) -> str:
     # then dots and circles on top.
     for c, side, cx, cy, ax, ay in placed:
         sx = cx + _CALLOUT_R if side == "left" else cx - _CALLOUT_R
-        parts.append(
+        leader = (
             f'<line x1="{sx:.1f}" y1="{cy:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>'
             f'<line x1="{sx:.1f}" y1="{cy:.1f}" x2="{ax:.1f}" y2="{ay:.1f}" stroke="{TEXT}" stroke-width="1.2" stroke-linecap="round"/>'
         )
+        parts.append(f'<g class="diagram-leader" data-n="{c["n"]}">{leader}</g>' if numbers_only else leader)
     for c, side, cx, cy, ax, ay in placed:
-        parts.append(
+        num_cls = ' class="callout-num"' if numbers_only else ""
+        mark = (
             f'<circle cx="{ax:.1f}" cy="{ay:.1f}" r="2.8" fill="{TEXT}" stroke="#fff" stroke-width="1.2"/>'
-            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{_CALLOUT_R}" fill="{BG}" stroke="{TEXT}" stroke-width="1.5"/>'
+            f'<circle{num_cls} cx="{cx:.1f}" cy="{cy:.1f}" r="{_CALLOUT_R}" fill="{BG}" stroke="{TEXT}" stroke-width="1.5"/>'
             f'<text x="{cx:.1f}" y="{cy + 4.3:.1f}" text-anchor="middle" font-size="12" font-weight="700" fill="{TEXT}">{c["n"]}</text>'
         )
+        if numbers_only:
+            parts.append(f'<g class="diagram-callout" data-n="{c["n"]}">{mark}</g>')
+            continue
+        parts.append(mark)
         tx = cx - _CALLOUT_R - 5 if side == "left" else cx + _CALLOUT_R + 5
         if hide:
             x1, x2 = (tx - line_len, tx) if side == "left" else (tx, tx + line_len)
@@ -1344,7 +1361,7 @@ def _render_library_diagram(plan: dict, hide: bool) -> str:
     parts.append("</svg>")
 
     bank = ""
-    if hide and calls:
+    if hide and calls and not numbers_only:
         chips = "".join(
             f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
             f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(c["label"])}</span>'
