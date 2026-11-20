@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lulia Calendar: week view mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;600;700;800&family=Caveat:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --coral:#D86C52; --coral-light:#E8927A; --sage:#6BA08A; --mustard:#DAB04E; --teal:#4E8C96;
+    --plum:#8C5A82; --cream:#FAF5ED; --warm-bg:#F5EDE0; --warm-card:#FFFAF3;
+    --text-dark:#3D2B1F; --text-mid:#6B5344; --text-light:#9A8678; --border:#E8DDD0;
+    --shadow:rgba(60,40,20,.08);
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Nunito',system-ui,sans-serif; background:var(--warm-bg); color:var(--text-dark); }
+  .serif { font-family:'DM Serif Display',serif; }
+  .app { display:flex; min-height:100vh; }
+  aside { width:210px; background:var(--warm-card); border-right:1px solid var(--border); padding:22px 12px; flex-shrink:0; }
+  .logo { display:flex; align-items:center; gap:10px; padding:0 8px 18px; }
+  .logo b { width:38px; height:38px; border-radius:12px; background:linear-gradient(135deg,var(--coral),var(--coral-light)); color:#fff;
+            display:flex; align-items:center; justify-content:center; font-family:'DM Serif Display',serif; font-size:20px; }
+  .logo span { font-family:'DM Serif Display',serif; font-size:24px; }
+  .nav div { padding:9px 12px; border-radius:12px; font-size:14px; font-weight:600; color:var(--text-mid); margin-bottom:3px; }
+  .nav .on { background:linear-gradient(135deg,var(--coral),var(--coral-light)); color:#fff; box-shadow:0 3px 12px rgba(216,108,82,.35); }
+  main { flex:1; padding:26px 28px 60px; min-width:0; }
+  .head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+  h1 { font-family:'DM Serif Display',serif; font-weight:400; font-size:26px; margin:0; line-height:1.1; }
+  .sub { font-size:13px; color:var(--text-mid); }
+  .btn { font:inherit; font-size:12px; font-weight:700; padding:8px 12px; border-radius:12px; border:1px solid var(--border);
+         background:var(--cream); color:var(--coral); cursor:pointer; }
+  .bar { display:flex; align-items:center; gap:8px; background:var(--warm-card); border:1px solid var(--border);
+         border-radius:20px; padding:10px 12px; margin-bottom:14px; }
+  .bar .range { font-size:15px; font-weight:700; min-width:190px; text-align:center; }
+  .arrow { width:30px; height:30px; border-radius:9px; border:1px solid var(--border); background:var(--cream); color:var(--text-mid); cursor:pointer; font-size:15px; }
+  .seg { margin-left:auto; display:flex; background:var(--cream); border:1px solid var(--border); border-radius:12px; padding:3px; }
+  .seg button { font:inherit; font-size:12px; font-weight:700; border:0; background:none; padding:6px 14px; border-radius:9px; color:var(--text-mid); cursor:pointer; }
+  .seg button.on { background:var(--coral); color:#fff; }
+
+  .week { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
+  .day { background:var(--warm-card); border:1px solid var(--border); border-radius:18px; padding:12px; display:flex; flex-direction:column; gap:10px; min-height:430px; }
+  .day.today { border:2px solid var(--coral); }
+  .day.off { background:repeating-linear-gradient(45deg,var(--cream),var(--cream) 7px,#F2E8D9 7px,#F2E8D9 14px); }
+  .dhead { display:flex; align-items:baseline; justify-content:space-between; }
+  .dname { font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--text-light); }
+  .dnum { font-family:'DM Serif Display',serif; font-size:24px; line-height:1; }
+  .today .dnum, .today .dname { color:var(--coral); }
+  .type { align-self:flex-start; font-size:10px; font-weight:800; padding:3px 8px; border-radius:99px; background:#fff; border:1px solid; cursor:pointer; }
+  .label { font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--text-light); margin-bottom:5px; }
+  .lesson { background:#fff; border:1px solid var(--border); border-left:4px solid var(--sage); border-radius:12px; padding:9px 10px; }
+  .lesson h3 { font-family:'DM Serif Display',serif; font-weight:400; font-size:15px; line-height:1.2; margin:0 0 5px; }
+  .lesson p { margin:0 0 6px; font-size:12px; line-height:1.4; color:var(--text-mid); }
+  .phase { display:flex; gap:6px; font-size:11px; color:var(--text-mid); line-height:1.5; }
+  .phase b { color:var(--text-light); font-weight:700; min-width:40px; white-space:nowrap; }
+  .codes { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .code { font-size:9px; font-weight:700; padding:1px 6px; border-radius:6px; background:rgba(107,160,138,.12); color:#4d7d69; }
+  .more { font-size:11px; font-weight:700; color:var(--coral); margin-top:4px; cursor:pointer; }
+  .mat { display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--border); border-radius:10px; padding:6px 8px;
+         font-size:12px; font-weight:700; margin-bottom:5px; cursor:pointer; text-decoration:none; color:var(--text-dark); }
+  .mat i { width:22px; height:22px; border-radius:7px; display:flex; align-items:center; justify-content:center; font-style:normal; font-size:10px; font-weight:800; color:#fff; flex-shrink:0; }
+  .mat span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mat em { margin-left:auto; font-style:normal; color:var(--text-light); font-weight:600; }
+  .item { border-radius:10px; padding:6px 8px; font-size:12px; margin-bottom:5px; border-left:4px solid; background:#fff; cursor:pointer; line-height:1.35; }
+  .item .t { font-weight:800; font-size:10px; }
+  .item.note { background:#FFF5C4; border:1px solid #E9D27A; border-left:1px solid #E9D27A; font-family:'Caveat',cursive; font-size:16px; line-height:1.2; transform:rotate(-.6deg); }
+  .add { margin-top:auto; font:inherit; font-size:12px; font-weight:700; color:var(--text-light); background:none; border:1px dashed var(--border); border-radius:10px; padding:7px; cursor:pointer; }
+  .add:hover { color:var(--coral); border-color:var(--coral); }
+  .empty { font-size:12px; color:var(--text-light); font-style:italic; }
+  .offmsg { text-align:center; margin:30px 0 6px; font-family:'DM Serif Display',serif; font-size:18px; color:var(--text-mid); }
+
+  .month { display:none; background:var(--warm-card); border:1px solid var(--border); border-radius:18px; padding:8px; }
+  .mgrid { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; }
+  .mh { text-align:center; font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--text-light); padding:4px; }
+  .mc { min-height:92px; border:1px solid var(--border); border-radius:10px; padding:6px; background:var(--warm-card); font-size:10px; cursor:pointer; }
+  .mc.out { opacity:.5; } .mc.today { border:2px solid var(--coral); }
+  .mc.off { background:repeating-linear-gradient(45deg,var(--cream),var(--cream) 6px,#F2E8D9 6px,#F2E8D9 12px); }
+  .mc b { font-size:12px; } .mc .l { font-weight:700; color:var(--text-dark); margin:3px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dots { display:flex; gap:3px; margin-top:3px; } .dots i { width:7px; height:7px; border-radius:50%; }
+
+  .pop { margin-top:22px; display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start; }
+  .card { background:var(--warm-card); border:1px solid var(--border); border-radius:18px; padding:16px; width:340px; box-shadow:0 8px 28px var(--shadow); }
+  .card h2 { font-family:'DM Serif Display',serif; font-weight:400; font-size:18px; margin:0 0 10px; }
+  .kinds { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:10px; }
+  .kinds div { text-align:center; font-size:11px; font-weight:700; padding:7px 2px; border:1px solid var(--border); border-radius:10px; }
+  .kinds .on { border-color:var(--teal); background:rgba(78,140,150,.1); color:var(--teal); }
+  .in { width:100%; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:#fff; margin-bottom:8px; color:var(--text-dark); }
+  .row { display:flex; gap:8px; } .save { background:var(--sage); color:#fff; border:0; }
+  .cap { font-size:12px; color:var(--text-light); margin:0 0 8px; font-weight:700; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--text-mid); margin-top:10px; }
+  .legend i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:5px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="logo"><b>L</b><span>Lulia</span></div>
+    <div class="nav">
+      <div>Dashboard</div><div>Curriculum</div><div>Next Week</div><div class="on">Calendar</div>
+      <div>Create</div><div>Grades</div><div>Reteach</div><div>Library</div><div>Worksheets</div><div>Billing</div>
+    </div>
+  </aside>
+  <main>
+    <div class="head">
+      <div>
+        <h1>Calendar</h1>
+        <div class="sub" id="sub"></div>
+      </div>
+      <button class="btn">Upload school calendar</button>
+    </div>
+
+    <div class="bar">
+      <button class="arrow" onclick="shift(-1)">&lsaquo;</button>
+      <div class="range" id="range"></div>
+      <button class="arrow" onclick="shift(1)">&rsaquo;</button>
+      <button class="btn" onclick="wk=0;draw()">This week</button>
+      <div class="seg">
+        <button id="bw" class="on" onclick="view='week';draw()">Week</button>
+        <button id="bm" onclick="view='month';draw()">Month</button>
+      </div>
+    </div>
+
+    <div class="week" id="week"></div>
+    <div class="month" id="month"></div>
+
+    <div class="legend">
+      <span><i style="background:var(--sage)"></i>Lesson from your Next Week plan</span>
+      <span><i style="background:var(--coral)"></i>Reminder</span>
+      <span><i style="background:var(--teal)"></i>Meeting</span>
+      <span><i style="background:var(--plum)"></i>Event</span>
+      <span><i style="background:#F3DD7A"></i>Note</span>
+    </div>
+
+    <div class="pop">
+      <div>
+        <p class="cap">What opens when you press "+ Add" (or click one of your items to edit or delete it)</p>
+        <div class="card">
+          <h2>Add to Thursday, Nov 19</h2>
+          <div class="kinds"><div>Note</div><div>Reminder</div><div class="on">Meeting</div><div>Event</div></div>
+          <input class="in" value="IEP meeting, room 114">
+          <div class="row"><input class="in" value="3:15 PM"><input class="in" placeholder="Ends (optional)"></div>
+          <textarea class="in" rows="2" placeholder="Details (optional)"></textarea>
+          <div class="row" style="justify-content:flex-end">
+            <button class="btn" style="color:var(--text-mid)">Cancel</button><button class="btn save">Save</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="cap">What opens when you click the day-type chip (or "Mark day")</p>
+        <div class="card">
+          <h2>Wednesday, Nov 18</h2>
+          <div class="kinds" style="grid-template-columns:repeat(2,1fr)">
+            <div>School day</div><div class="on" style="border-color:#DAB04E;background:rgba(218,176,78,.12);color:#9c7a1f">Half day</div>
+            <div>No school</div><div>Holiday</div><div>PD day</div><div>Snow day</div><div>Break</div>
+          </div>
+          <input class="in" value="Conferences, dismissal 11:30">
+          <div class="row" style="justify-content:flex-end">
+            <button class="btn" style="color:var(--text-mid)">Cancel</button><button class="btn save">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const MAT = { worksheet:['W','#6BA08A','Sheet'], quiz:['Q','#4E8C96','Quiz'], slides:['S','#DAB04E','Slides'], exit:['E','#C3787E','Exit ticket'] };
+const KIND = { reminder:'#D86C52', meeting:'#4E8C96', event:'#8C5A82' };
+const TYPE = { half_day:['Half day','#B8891F'], holiday:['Holiday','#EF4444'], professional_development:['PD day','#8B5CF6'], no_school:['No school','#94A3B8'] };
+
+const WEEKS = [
+ { label:'Nov 16 – 20, 2026', days:[
+  { n:'Mon', d:16, lesson:{ t:'Fraction Strips: Same Size, Different Names', o:'I can explain why two fractions are equivalent using a model.',
+      p:[['5','Warm-up: fold a strip in halves, fourths'],['15','Model 1/2 = 2/4 = 4/8'],['20','Partner practice with strips']], c:['5.NF.A.1','4.NF.A.1'] },
+    mats:[['worksheet','Equivalent Fractions Practice']], items:[['meeting','Staff meeting','3:30 PM']] },
+  { n:'Tue', d:17, lesson:{ t:'Finding a Common Denominator', o:'I can rename two fractions so they share a denominator.',
+      p:[['5','Number talk: 1/2 or 3/8?'],['15','List multiples to find a common one'],['20','Practice set A']], c:['5.NF.A.1'] },
+    mats:[['slides','Common Denominators'],['worksheet','Renaming Fractions']], items:[['note','Send field trip forms home!']] },
+  { n:'Wed', d:18, type:['half_day','Conferences, dismissal 11:30'], lesson:{ t:'Adding Fractions with Unlike Denominators', o:'I can add two fractions with unlike denominators.',
+      p:[['5','Review renaming'],['15','Worked example: 1/3 + 1/4'],['15','Practice in pairs']], c:['5.NF.A.1'] },
+    mats:[['worksheet','Adding Unlike Fractions']], items:[['event','Parent conferences','12:30 PM']] },
+  { n:'Thu', d:19, lesson:{ t:'Subtracting Fractions with Unlike Denominators', o:'I can subtract fractions with unlike denominators and check with a model.',
+      p:[['5','Warm-up: spot the mistake'],['15','Subtract on a number line'],['20','Task cards around the room']], c:['5.NF.A.1','5.NF.A.2'] },
+    mats:[['worksheet','Subtracting Unlike Fractions'],['exit','Exit Ticket: Subtract It']], items:[['meeting','IEP meeting, room 114','3:15 PM'],['reminder','Copy Friday quiz']] },
+  { n:'Fri', d:20, today:true, lesson:{ t:'Fraction Stories: Add or Subtract?', o:'I can solve a word problem by adding or subtracting fractions.',
+      p:[['10','Review game'],['20','Quiz'],['10','Go over two story problems']], c:['5.NF.A.2'] },
+    mats:[['quiz','Fractions Quiz: Add and Subtract']], items:[['reminder','Grades due by 4:00'],['note','Bring the fraction tiles back from Ms. Ortiz']] },
+ ]},
+ { label:'Nov 23 – 27, 2026', days:[
+  { n:'Mon', d:23, lesson:{ t:'Mixed Numbers on the Number Line', o:'I can place a mixed number between two whole numbers.',
+      p:[['5','Warm-up'],['15','Build 2 3/4 with strips'],['20','Number line practice']], c:['5.NF.A.1'] }, mats:[['worksheet','Mixed Numbers Practice']], items:[] },
+  { n:'Tue', d:24, lesson:{ t:'Adding Mixed Numbers', o:'I can add two mixed numbers.',
+      p:[['5','Number talk'],['15','Add wholes, then parts'],['20','Practice set']], c:['5.NF.A.1'] }, mats:[['worksheet','Adding Mixed Numbers']], items:[['reminder','Class party sign-up sheet']] },
+  { n:'Wed', d:25, type:['half_day','Early dismissal'], lesson:null, mats:[], items:[['event','Thankful assembly','9:00 AM']] },
+  { n:'Thu', d:26, type:['holiday','Thanksgiving'], off:true, lesson:null, mats:[], items:[] },
+  { n:'Fri', d:27, type:['holiday','Thanksgiving break'], off:true, lesson:null, mats:[], items:[] },
+ ]},
+];
+let wk = 0, view = 'week';
+function shift(n){ wk = Math.max(0, Math.min(WEEKS.length-1, wk+n)); draw(); }
+
+function dayHtml(d){
+  let h = `<div class="day ${d.today?'today':''} ${d.off?'off':''}">
+    <div class="dhead"><span class="dname">${d.n}${d.today?' · today':''}</span><span class="dnum">${d.d}</span></div>`;
+  if (d.type){ const t = TYPE[d.type[0]]; h += `<span class="type" style="color:${t[1]};border-color:${t[1]}">${t[0]}${d.type[1]?' · '+d.type[1]:''}</span>`; }
+  if (d.off) h += `<div class="offmsg">No school</div>`;
+  else {
+    h += `<div><div class="label">Lesson</div>`;
+    if (d.lesson){ const L = d.lesson;
+      h += `<div class="lesson"><h3>${L.t}</h3><p>${L.o}</p>${L.p.map(x=>`<div class="phase"><b>${x[0]} min</b><span>${x[1]}</span></div>`).join('')}
+        <div class="codes">${L.c.map(c=>`<span class="code">${c}</span>`).join('')}</div><div class="more">Whole lesson &rsaquo;</div></div>`;
+    } else h += `<div class="empty">No lesson planned. Plan it in Next Week &rsaquo;</div>`;
+    h += `</div><div><div class="label">Materials</div>`;
+    h += d.mats.length ? d.mats.map(m=>{ const k = MAT[m[0]]; return `<a class="mat"><i style="background:${k[1]}">${k[0]}</i><span>${m[1]}</span><em>&rsaquo;</em></a>`; }).join('') : `<div class="empty">Nothing made for this day.</div>`;
+    h += `</div>`;
+  }
+  h += `<div><div class="label">Mine</div>`;
+  h += d.items.map(i => i[0]==='note' ? `<div class="item note">${i[1]}</div>`
+        : `<div class="item" style="border-color:${KIND[i[0]]}">${i[2]?`<span class="t" style="color:${KIND[i[0]]}">${i[2]}</span><br>`:''}${i[1]}</div>`).join('');
+  h += `</div><button class="add">+ Add</button></div>`;
+  return h;
+}
+function monthHtml(){
+  const rows = [[2,3,4,5,6],[9,10,11,12,13],[16,17,18,19,20],[23,24,25,26,27],[30,1,2,3,4]];
+  const byDay = {}; WEEKS.forEach(w => w.days.forEach(d => byDay[d.d] = d));
+  let h = `<div class="mgrid">${['Mon','Tue','Wed','Thu','Fri'].map(x=>`<div class="mh">${x}</div>`).join('')}`;
+  rows.forEach((r,ri) => r.forEach(n => { const d = (ri>=2 && ri<4) ? byDay[n] : null; const out = ri===4 && n<10;
+    h += `<div class="mc ${out?'out':''} ${d&&d.today?'today':''} ${d&&d.off?'off':''}"><b>${n}</b>`;
+    if (d){ if (d.type) h += ` <span style="font-weight:800;color:${TYPE[d.type[0]][1]}">${TYPE[d.type[0]][0]}</span>`;
+      if (d.lesson) h += `<div class="l">${d.lesson.t}</div>`;
+      h += `<div class="dots">${d.mats.map(m=>`<i style="background:${MAT[m[0]][1]}"></i>`).join('')}${d.items.map(i=>`<i style="background:${i[0]==='note'?'#E9C93F':KIND[i[0]]}"></i>`).join('')}</div>`;
+      const cnt = d.mats.length + d.items.length; if (cnt) h += `<div style="color:var(--text-light);margin-top:2px">${d.mats.length} made · ${d.items.length} mine</div>`; }
+    h += `</div>`; }));
+  return h + `</div>`;
+}
+function draw(){
+  document.getElementById('range').textContent = view==='week' ? WEEKS[wk].label : 'November 2026';
+  document.getElementById('sub').textContent = 'Grade 5 Math · ' + (view==='week' ? 'Week of ' + WEEKS[wk].label : 'November 2026');
+  document.getElementById('bw').className = view==='week'?'on':''; document.getElementById('bm').className = view==='month'?'on':'';
+  const w = document.getElementById('week'), m = document.getElementById('month');
+  w.style.display = view==='week'?'grid':'none'; m.style.display = view==='month'?'block':'none';
+  w.innerHTML = WEEKS[wk].days.map(dayHtml).join(''); m.innerHTML = monthHtml();
+}
+draw();
+</script>
+</body>
+</html>

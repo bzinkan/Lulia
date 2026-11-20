@@ -1,0 +1,229 @@
+'use client';
+import { useState } from 'react';
+import { X, Trash2, Loader2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import { DAY_TYPES, ITEM_KINDS, apiError, longDate } from './calendarShared';
+
+function Shell({ title, subtitle, onClose, children, footer }) {
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+      <div
+        className="rounded-card w-full max-w-md mx-4 max-h-[90vh] overflow-hidden flex flex-col"
+        style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
+        onClick={e => e.stopPropagation()}
+        role="dialog" aria-modal="true" aria-label={title}
+      >
+        <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-serif text-[20px] leading-tight" style={{ color: 'var(--text-dark)' }}>{title}</h3>
+            {subtitle && <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-light)' }}>{subtitle}</p>}
+          </div>
+          <button onClick={onClose} aria-label="Close"
+            style={{ color: 'var(--text-light)', background: 'none', border: 'none', cursor: 'pointer' }}>
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 pb-4">{children}</div>
+        {footer && (
+          <div className="px-5 py-4 flex items-center gap-2" style={{ borderTop: '1px solid var(--border)' }}>
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
+const inputClass = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
+
+function ErrorLine({ error }) {
+  if (!error) return null;
+  return (
+    <div className="mt-2 p-2.5 rounded-lg text-[12px]"
+      style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid #EF4444', color: '#B91C1C' }}>
+      {error}
+    </div>
+  );
+}
+
+function CancelSave({ onClose, onSave, saving, disabled }) {
+  return (
+    <>
+      <button onClick={onClose}
+        className="ml-auto px-4 py-2 rounded-xl text-[13px] font-semibold"
+        style={{ color: 'var(--text-mid)', border: '1px solid var(--border)', background: 'var(--warm-card)', cursor: 'pointer' }}>
+        Cancel
+      </button>
+      <button onClick={onSave} disabled={saving || disabled}
+        className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white flex items-center gap-2 disabled:opacity-50"
+        style={{ background: 'var(--sage)', border: 'none', cursor: 'pointer' }}>
+        {saving && <Loader2 className="w-4 h-4 animate-spin" />} Save
+      </button>
+    </>
+  );
+}
+
+/** Add one of the teacher's own items to a day, or edit / delete one. */
+export function ItemModal({ date, item, onDone, onClose }) {
+  const [kind, setKind] = useState(item?.kind || 'note');
+  const [title, setTitle] = useState(item?.title || '');
+  const [details, setDetails] = useState(item?.details || '');
+  const [start, setStart] = useState(item?.start_time || '');
+  const [end, setEnd] = useState(item?.end_time || '');
+  const [day, setDay] = useState(item?.date || date);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function run(fn) {
+    setSaving(true); setError(null);
+    try { await fn(); onDone(); onClose(); }
+    catch (e) { setError(apiError(e)); }
+    finally { setSaving(false); }
+  }
+  const save = () => run(() => apiFetch(
+    item ? `/api/v1/teacher-calendar/items/${item.item_id}` : '/api/v1/teacher-calendar/items',
+    { method: item ? 'PUT' : 'POST',
+      body: JSON.stringify({ date: day, kind, title, details: details || null, start_time: start || null, end_time: end || null }) },
+  ));
+  const remove = () => run(() => apiFetch(`/api/v1/teacher-calendar/items/${item.item_id}`, { method: 'DELETE' }));
+
+  return (
+    <Shell
+      title={item ? 'Edit' : `Add to ${longDate(date)}`}
+      subtitle={item ? longDate(day) : 'Only you see this. It shows on the calendar for every class.'}
+      onClose={onClose}
+      footer={<>
+        {item && (
+          <button onClick={remove} disabled={saving}
+            className="px-3 py-2 rounded-xl text-[13px] font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            style={{ color: '#B91C1C', border: '1px solid var(--border)', background: 'var(--warm-card)', cursor: 'pointer' }}>
+            <Trash2 className="w-4 h-4" /> Delete
+          </button>
+        )}
+        <CancelSave onClose={onClose} onSave={save} saving={saving} disabled={!title.trim()} />
+      </>}
+    >
+      <div className="grid grid-cols-4 gap-1.5 mb-3">
+        {ITEM_KINDS.map(k => {
+          const on = kind === k.id;
+          return (
+            <button key={k.id} onClick={() => setKind(k.id)} aria-pressed={on}
+              className="py-2 rounded-xl text-[12px] font-bold"
+              style={{
+                border: `1px solid ${on ? k.color : 'var(--border)'}`,
+                background: on ? `${k.color}22` : 'transparent',
+                color: on ? 'var(--text-dark)' : 'var(--text-mid)', cursor: 'pointer',
+              }}>
+              {k.label}
+            </button>
+          );
+        })}
+      </div>
+      <input autoFocus value={title} onChange={e => setTitle(e.target.value.slice(0, 300))}
+        onKeyDown={e => { if (e.key === 'Enter' && title.trim()) save(); }}
+        placeholder={kind === 'note' ? 'Write a note…' : kind === 'reminder' ? 'What to remember' : 'What is it?'}
+        aria-label="Title" className={`${inputClass} mb-2`} style={inputStyle} />
+      <div className="grid grid-cols-2 gap-2 mb-2">
+        <label className="text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>
+          Starts (optional)
+          <input type="time" value={start} onChange={e => setStart(e.target.value)} className={`${inputClass} mt-1`} style={inputStyle} />
+        </label>
+        <label className="text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>
+          Ends (optional)
+          <input type="time" value={end} onChange={e => setEnd(e.target.value)} className={`${inputClass} mt-1`} style={inputStyle} />
+        </label>
+      </div>
+      <textarea value={details} onChange={e => setDetails(e.target.value.slice(0, 2000))} rows={2}
+        placeholder="Details (optional)" aria-label="Details" className={`${inputClass} resize-none`} style={inputStyle} />
+      {item && (
+        <label className="block text-[11px] font-semibold mt-2" style={{ color: 'var(--text-light)' }}>
+          Day
+          <input type="date" value={day} onChange={e => e.target.value && setDay(e.target.value)}
+            className={`${inputClass} mt-1`} style={inputStyle} />
+        </label>
+      )}
+      <ErrorLine error={error} />
+    </Shell>
+  );
+}
+
+/** Mark a day: school day, half day, holiday, PD and so on. */
+export function DayTypeModal({ date, school, onDone, onClose }) {
+  const [dayType, setDayType] = useState(school?.day_type || 'school_day');
+  const [label, setLabel] = useState(school?.label || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function save() {
+    setSaving(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/manager/school-calendar/${date}`, {
+        method: 'PUT',
+        body: JSON.stringify({ day_type: dayType, label: dayType === 'school_day' ? null : (label.trim() || null) }),
+      });
+      onDone(); onClose();
+    } catch (e) { setError(apiError(e)); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <Shell title={longDate(date)} subtitle="What kind of day is it?" onClose={onClose}
+      footer={<CancelSave onClose={onClose} onSave={save} saving={saving} />}>
+      <div className="grid grid-cols-2 gap-2">
+        {DAY_TYPES.map(t => {
+          const on = dayType === t.id;
+          return (
+            <button key={t.id} onClick={() => setDayType(t.id)} aria-pressed={on}
+              className="flex items-center gap-2 p-2 rounded-xl text-left"
+              style={{ background: on ? `${t.color}1F` : 'transparent', border: `1px solid ${on ? t.color : 'var(--border)'}`, cursor: 'pointer' }}>
+              <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: t.color }} />
+              <span className="text-[12px] font-semibold" style={{ color: 'var(--text-dark)' }}>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {dayType !== 'school_day' && (
+        <input value={label} onChange={e => setLabel(e.target.value.slice(0, 120))}
+          placeholder="Label (optional), for example Conferences"
+          aria-label="Label" className={`${inputClass} mt-3`} style={inputStyle} />
+      )}
+      <ErrorLine error={error} />
+    </Shell>
+  );
+}
+
+/** The whole lesson for a day, as the approved plan wrote it. */
+export function LessonModal({ date, lesson, onClose }) {
+  const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
+  return (
+    <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>
+      {lesson.objective && (
+        <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
+      )}
+      {lesson.procedures.length === 0 ? (
+        <p className="text-[13px] italic" style={{ color: 'var(--text-light)' }}>The plan has no steps for this day.</p>
+      ) : (
+        <ol className="space-y-3">
+          {lesson.procedures.map((p, i) => (
+            <li key={i} className="pl-3" style={{ borderLeft: '3px solid var(--sage)' }}>
+              <div className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                {p.phase}
+                {p.duration_minutes ? <span className="font-semibold" style={{ color: 'var(--text-light)' }}> · {p.duration_minutes} min</span> : null}
+              </div>
+              <p className="text-[13px] leading-snug mt-0.5" style={{ color: 'var(--text-mid)' }}>{p.description}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {lesson.standards.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-4">
+          {lesson.standards.map(c => (
+            <span key={c} className="text-[10px] font-bold px-1.5 py-0.5 rounded-md"
+              style={{ background: 'rgba(107,160,138,0.14)', color: '#4D7D69' }}>{c}</span>
+          ))}
+        </div>
+      )}
+    </Shell>
+  );
+}
