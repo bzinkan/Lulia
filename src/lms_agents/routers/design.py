@@ -1,5 +1,5 @@
 """Design Studio routes — custom templates CRUD + AI Fill + Content Generation."""
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -343,7 +343,7 @@ def _suggest_standards_for_topic(
     Use Claude Haiku to suggest standard codes for a topic, then match in DB.
     Returns (code_list, matched_standard_rows).
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return [], []
 
@@ -496,7 +496,7 @@ async def generate_content(
     """
     req.teacher_id = teacher_id
     _assert_class_owner(req.class_id, teacher_id, conn)
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return JSONResponse(
             {"error": "ANTHROPIC_API_KEY not configured"},

@@ -19,14 +19,16 @@ function trustFrom(a) {
   const hasScore = score !== null && score !== undefined;
   const problems = key?.problems?.length || 0;
   const source = a.file_paths?.source;
+  const drawn = source === 'diagram_library';   // a Label the Diagram activity
   let label;
-  if (key) label = `Answer key checked${problems ? ` · ${problems} to look at` : ''}`;
+  if (drawn) label = "Answers are the drawing's own labels";
+  else if (key) label = `Answer key checked${problems ? ` · ${problems} to look at` : ''}`;
   else if (hasScore) label = `Quality ${Math.round(score)} · key checked by the judge`;
   else if (source === 'worksheet_library') label = `From the Worksheet Library${a.content_json ? '' : ' · fixed copy'}`;
   else label = 'Key not checked yet';
   return {
     qa_score: hasScore ? Math.round(score) : null,
-    key_checked: !!key || hasScore,
+    key_checked: !!key || hasScore || drawn,
     key_problems: problems,
     can_check: !!a.content_json,
     source,
@@ -131,6 +133,7 @@ export default function CreatePage() {
             output_template_id: a.output_template_id,
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
             version: a.version, question_count: a.question_count, class_id: a.class_id, error: a.error,
+            activity_url: a.file_paths?.activity_url || prev[artifactId]?.activity_url || null,
             slide_count: a.content_json?.deck?.slide_count || prev[artifactId]?.slide_count || null,
             editable: !!a.content_json,
             trust: a.status === 'complete' ? trustFrom(a) : prev[artifactId]?.trust,
@@ -200,6 +203,10 @@ export default function CreatePage() {
       return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined });
     }
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
+    // Label the Diagram (Phase 49): the online activity for a library drawing.
+    if (action.type === 'diagram_activity') {
+      return sendTurn({ action: 'diagram_activity', diagram_id: action.diagram_id, parts: action.parts || undefined });
+    }
     return undefined;
   }
 
@@ -366,6 +373,7 @@ export default function CreatePage() {
         threadClassId={threadClassId}
         sending={sending}
         onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
+        onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
         onSend={onSend}
         onCheckKey={onCheckKey}
         onReport={onReport}

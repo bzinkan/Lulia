@@ -113,9 +113,10 @@ def test_tts_voice_catalog():
 # --- Phase 10: Interactive ---
 
 def test_interactive_templates():
-    """All 15 interactive templates are registered."""
+    """All 16 interactive templates are registered (Label the Diagram is the 16th, Phase 49)."""
     from src.lms_agents.tools.interactive_generator import INTERACTIVE_TEMPLATES
-    assert len(INTERACTIVE_TEMPLATES) == 15
+    assert len(INTERACTIVE_TEMPLATES) == 16
+    assert "label_diagram" in INTERACTIVE_TEMPLATES
 
 
 # --- Phase 11: Game Shells ---

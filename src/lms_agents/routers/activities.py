@@ -75,6 +75,50 @@ async def generate_activity(
     return result
 
 
+class DiagramActivityRequest(BaseModel):
+    diagram_id: Optional[str] = None
+    parts: Optional[list[str]] = None
+    topic: Optional[str] = None
+    class_id: Optional[str] = None
+
+
+@router.get("/diagrams")
+async def list_diagrams(teacher_id: str = Depends(require_teacher)):
+    """The diagram library's drawings a Label the Diagram activity can use:
+    id, title, parts in the order they are numbered, and a picture."""
+    from src.lms_agents.tools.diagram_activity import catalog
+    return {"diagrams": catalog()}
+
+
+@router.post("/diagram-activity")
+async def create_diagram_activity(
+    req: DiagramActivityRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Make a Label the Diagram activity from a library drawing: no model
+    call. Give `diagram_id` (and optionally `parts`) or a typed `topic`."""
+    if req.class_id:
+        cur = conn.cursor()
+        cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s::uuid", (req.class_id,))
+        row = cur.fetchone()
+        cur.close()
+        if not row:
+            return JSONResponse({"error": "Class not found"}, status_code=404)
+        assert_owner_or_403(teacher_id, row[0])
+    from src.lms_agents.tools.diagram_activity import create_activity
+    result = create_activity(
+        teacher_id=teacher_id,
+        class_id=req.class_id,
+        diagram_id=req.diagram_id,
+        parts=req.parts,
+        topic=req.topic,
+    )
+    if result.get("error"):
+        return JSONResponse(result, status_code=400)
+    return result
+
+
 @router.get("/{activity_id}/info")
 async def activity_info(activity_id: UUID, conn=Depends(get_db)):
     """Public endpoint — students load activity content from here."""

@@ -62,24 +62,52 @@ def get_credit_cost(template_id: str) -> int:
     return CREDIT_COSTS.get(template_id, 1)
 
 
-# Claude list prices in USD per million tokens (input, output), checked 2026-11-07.
-# Cache reads bill at 10% of input and cache writes at 125%; tools/llm_usage.py
-# applies those multipliers. Keys match by exact id, then by prefix (dated ids).
+# LLM list prices in USD per million tokens (input, output). Claude checked
+# 2026-11-07, OpenAI (standard tier, prompts up to 272K tokens) checked 2026-11-18
+# on developers.openai.com/api/docs/pricing. Claude cache reads bill at 10% of
+# input and cache writes at 125%; OpenAI cache reads at the price in
+# LLM_CACHED_INPUT_PER_MTOK and cache writes at no extra cost. tools/llm_usage.py
+# applies them. Keys match by exact id, then by the longest prefix (dated ids).
 LLM_PRICES_PER_MTOK = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-4-5": (1.00, 5.00),
     "claude-sonnet-4-5": (3.00, 15.00),
+    "gpt-6.2-astra": (8.00, 40.00),
+    "gpt-6.2-sol": (2.00, 10.00),
+    "gpt-6.1-sol": (2.00, 10.00),
+    "gpt-6.1-terra": (1.00, 5.00),
+    "gpt-6-luna": (0.10, 0.50),
+    "gpt-5.5": (5.00, 30.00),
+    "gpt-4o-mini": (0.15, 0.60),
 }
+
+# Cached-input price per MTok where the provider lists one (OpenAI).
+LLM_CACHED_INPUT_PER_MTOK = {
+    "gpt-6.2-astra": 0.40,
+    "gpt-6.2-sol": 0.10,
+    "gpt-6.1-sol": 0.10,
+    "gpt-6.1-terra": 0.05,
+    "gpt-6-luna": 0.01,
+    "gpt-5.5": 0.50,
+    "gpt-4o-mini": 0.075,
+}
+
+
+def _lookup(table: dict, model: str | None):
+    if not model:
+        return None
+    if model in table:
+        return table[model]
+    matches = [key for key in table if model.startswith(key)]
+    return table[max(matches, key=len)] if matches else None
 
 
 def llm_price_per_mtok(model: str | None):
     """(input, output) USD per MTok for ``model``, or None when unknown."""
-    if not model:
-        return None
-    if model in LLM_PRICES_PER_MTOK:
-        return LLM_PRICES_PER_MTOK[model]
-    for key, prices in LLM_PRICES_PER_MTOK.items():
-        if model.startswith(key):
-            return prices
-    return None
+    return _lookup(LLM_PRICES_PER_MTOK, model)
+
+
+def llm_cached_input_per_mtok(model: str | None):
+    """Cached-input USD per MTok for ``model`` when the provider lists one, else None."""
+    return _lookup(LLM_CACHED_INPUT_PER_MTOK, model)

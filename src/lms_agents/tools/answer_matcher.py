@@ -7,7 +7,7 @@ Supports multiple question types:
   - Short answer: key concept matching via Claude Haiku
   - Essay: rubric-based scoring (AI-assisted, not AI-decided)
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -92,7 +92,7 @@ def match_short_answer(response: str, correct: str, key_concepts: list[str] | No
         return {"correct": False, "points_earned": 0.0, "points_possible": 1.0, "feedback": "No response provided."}
 
     # Try Claude Haiku for semantic matching
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if api_key:
         try:
             import anthropic
@@ -141,7 +141,7 @@ def match_essay(response: str, rubric: dict, max_points: int = 4) -> dict:
     if not response.strip():
         return {"correct": False, "points_earned": 0, "points_possible": max_points, "feedback": "No response.", "needs_review": True}
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"correct": False, "points_earned": 0, "points_possible": max_points, "feedback": "AI grading unavailable", "needs_review": True}
 

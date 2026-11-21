@@ -60,17 +60,21 @@ def estimate_cost_usd(
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
 ) -> float:
-    """List-price estimate. Cache reads bill at 10% of input, cache writes at 125%."""
-    from src.lms_agents.config.pricing import llm_price_per_mtok
+    """List-price estimate. Cache reads bill at the model's listed cached-input
+    price (OpenAI), else at 10% of input; cache writes at 125% (Claude only)."""
+    from src.lms_agents.config.pricing import llm_cached_input_per_mtok, llm_price_per_mtok
 
     prices = llm_price_per_mtok(model)
     if not prices:
         return 0.0
     in_price, out_price = prices
+    cached_price = llm_cached_input_per_mtok(model)
+    if cached_price is None:
+        cached_price = in_price * 0.10
     total = (
         input_tokens * in_price
         + output_tokens * out_price
-        + cache_read_tokens * in_price * 0.10
+        + cache_read_tokens * cached_price
         + cache_write_tokens * in_price * 1.25
     )
     return total / 1_000_000

@@ -105,6 +105,11 @@ export const REFINEMENT_CHIPS = {
 
 export const UNIVERSAL_CHIP = { label: 'Change something else…', id: 'custom', opensTextarea: true };
 
+// Built from the diagram library without a model: nothing to refine (the API
+// refuses), so no chips. Make a new one with different parts instead.
+const NOT_REFINABLE = new Set(['label_diagram']);
+
 export function chipsForTemplate(templateId) {
+  if (NOT_REFINABLE.has(templateId)) return [];
   return [...(REFINEMENT_CHIPS[templateId] || []), UNIVERSAL_CHIP];
 }

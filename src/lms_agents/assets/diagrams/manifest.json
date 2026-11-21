@@ -1,0 +1,386 @@
+{
+ "diagrams": {
+  "plant_cell": {
+   "title": "plant cell",
+   "file": "plant_cell.png",
+   "width": 900,
+   "height": 557,
+   "sha256": "585aa72cd45d58e819150749739ae71edaa4cd880016e7eccfed1eccbc1c4bd1",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "high",
+    "size": "1536x1024",
+    "cost_usd": 0.0439,
+    "date": "2026-11-19",
+    "draft": "plant_cell__sunburst_detailed_high__20261119-034456_1.png"
+   },
+   "aliases": [
+    "plant cell",
+    "parts of a plant cell",
+    "plant cell parts",
+    "plant cell organelles",
+    "organelles of a plant cell",
+    "inside a plant cell",
+    "typical plant cell"
+   ],
+   "parts": {
+    "cell wall": {
+     "anchor": [37, 130],
+     "side": "left"
+    },
+    "cell membrane": {
+     "anchor": [43, 400],
+     "side": "left",
+     "aliases": [
+      "membrane",
+      "plasma membrane"
+     ]
+    },
+    "nuclear envelope": {
+     "anchor": [175, 172],
+     "side": "left",
+     "aliases": [
+      "nuclear membrane"
+     ]
+    },
+    "nucleolus": {
+     "anchor": [228, 230],
+     "side": "left"
+    },
+    "nucleus": {
+     "anchor": [190, 268],
+     "side": "left",
+     "aliases": [
+      "nuclei"
+     ]
+    },
+    "rough endoplasmic reticulum": {
+     "anchor": [232, 341],
+     "side": "left",
+     "aliases": [
+      "rough er",
+      "endoplasmic reticulum",
+      "er"
+     ]
+    },
+    "cytoplasm": {
+     "anchor": [105, 352],
+     "side": "left"
+    },
+    "vacuole": {
+     "anchor": [700, 220],
+     "side": "right",
+     "aliases": [
+      "central vacuole",
+      "large central vacuole",
+      "large vacuole"
+     ]
+    },
+    "smooth endoplasmic reticulum": {
+     "anchor": [436, 245],
+     "side": "right",
+     "aliases": [
+      "smooth er"
+     ]
+    },
+    "vesicle": {
+     "anchor": [520, 346],
+     "side": "right",
+     "aliases": [
+      "vesicles"
+     ]
+    },
+    "golgi apparatus": {
+     "anchor": [440, 393],
+     "side": "right",
+     "aliases": [
+      "golgi body",
+      "golgi complex",
+      "golgi",
+      "golgi bodies"
+     ]
+    },
+    "mitochondrion": {
+     "anchor": [781, 369],
+     "side": "right",
+     "aliases": [
+      "mitochondria"
+     ]
+    },
+    "ribosome": {
+     "anchor": [654, 410],
+     "side": "right",
+     "aliases": [
+      "ribosomes"
+     ]
+    },
+    "chloroplast": {
+     "anchor": [150, 95],
+     "side": "left"
+    }
+   },
+   "colour": {
+    "file": "plant_cell.colour.png",
+    "sha256": "a5575e06f2c39acebd3304fb1a14bfb229f1ff2ff2d9a329b67e78474b4263aa",
+    "made_with": {
+     "model": "gpt-image-2.6-sunburst",
+     "quality": "high",
+     "cost_usd": 0.05731,
+     "date": "2026-11-19",
+     "draft": "plant_cell__sunburst_colour_high__20261119-035018.png",
+     "lines_kept": 0.9999
+    }
+   },
+   "box": [380, 300]
+  },
+  "flowering_plant": {
+   "title": "parts of a flowering plant",
+   "file": "flowering_plant.png",
+   "width": 540,
+   "height": 900,
+   "sha256": "31204e827fe5d58f6ef921bdea033d3b43292fa7c53e69d122443b4b41fb8f5e",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "high",
+    "size": "1024x1536",
+    "cost_usd": 0.0428,
+    "date": "2026-11-19",
+    "draft": "flowering_plant__sunburst_high__20261119-031658_0.png"
+   },
+   "aliases": [
+    "parts of a flowering plant",
+    "flowering plant",
+    "parts of a plant",
+    "plant parts",
+    "plant",
+    "flowering plant parts",
+    "whole plant"
+   ],
+   "parts": {
+    "flower": {
+     "anchor": [205, 172],
+     "side": "left",
+     "aliases": [
+      "blossom",
+      "bloom"
+     ]
+    },
+    "petal": {
+     "anchor": [345, 82],
+     "side": "right"
+    },
+    "pistil": {
+     "anchor": [254, 94],
+     "side": "left",
+     "aliases": [
+      "carpel"
+     ]
+    },
+    "stamen": {
+     "anchor": [290, 115],
+     "side": "right"
+    },
+    "sepal": {
+     "anchor": [287, 222],
+     "side": "right"
+    },
+    "bud": {
+     "anchor": [350, 262],
+     "side": "right",
+     "aliases": [
+      "flower bud"
+     ]
+    },
+    "leaf": {
+     "anchor": [130, 515],
+     "side": "left",
+     "aliases": [
+      "leaves"
+     ]
+    },
+    "stem": {
+     "anchor": [256, 600],
+     "side": "left"
+    },
+    "root": {
+     "anchor": [306, 740],
+     "side": "right",
+     "aliases": [
+      "roots",
+      "root system"
+     ]
+    },
+    "soil": {
+     "anchor": [470, 805],
+     "side": "right",
+     "aliases": [
+      "ground",
+      "dirt"
+     ]
+    }
+   },
+   "colour": {
+    "file": "flowering_plant.colour.png",
+    "sha256": "4149526e5fb0f655f83b9bda8548532c7cfd2002950c0b645025302fa304f802",
+    "made_with": {
+     "model": "gpt-image-2.6-sunburst",
+     "quality": "high",
+     "cost_usd": 0.05713,
+     "date": "2026-11-19",
+     "draft": "flowering_plant__sunburst_colour_high__20261119-035119.png",
+     "lines_kept": 0.9998
+    }
+   }
+  },
+  "water_cycle": {
+   "title": "the water cycle",
+   "file": "water_cycle.png",
+   "width": 900,
+   "height": 567,
+   "sha256": "a8f5ddb1c8430249b468ce6826c10a5e055f9de777e9844d69e69eab5f6c8ce3",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "high",
+    "size": "1536x1024",
+    "cost_usd": 0.0429,
+    "date": "2026-11-19",
+    "draft": "water_cycle__sunburst_high__20261119-031726_0.png"
+   },
+   "aliases": [
+    "water cycle",
+    "the water cycle",
+    "hydrologic cycle",
+    "hydrological cycle",
+    "stages of the water cycle",
+    "steps of the water cycle"
+   ],
+   "parts": {
+    "sun": {
+     "anchor": [98, 90],
+     "side": "left"
+    },
+    "evaporation": {
+     "anchor": [114, 340],
+     "side": "left",
+     "aliases": [
+      "evaporate"
+     ]
+    },
+    "condensation": {
+     "anchor": [195, 190],
+     "side": "left",
+     "aliases": [
+      "condense"
+     ]
+    },
+    "collection": {
+     "anchor": [110, 494],
+     "side": "left",
+     "aliases": [
+      "accumulation",
+      "ocean",
+      "body of water",
+      "storage"
+     ]
+    },
+    "cloud": {
+     "anchor": [762, 128],
+     "side": "right"
+    },
+    "precipitation": {
+     "anchor": [740, 211],
+     "side": "right",
+     "aliases": [
+      "rain",
+      "rainfall"
+     ]
+    },
+    "runoff": {
+     "anchor": [615, 440],
+     "side": "right",
+     "aliases": [
+      "run off",
+      "run-off",
+      "surface runoff",
+      "river"
+     ]
+    },
+    "mountain": {
+     "anchor": [800, 330],
+     "side": "right"
+    }
+   },
+   "colour": {
+    "file": "water_cycle.colour.png",
+    "sha256": "4c3af4398d95ccf1226dd4b284f6c2968d47f9b81b8ededeb3bd85b7e52676d3",
+    "made_with": {
+     "model": "gpt-image-2.6-sunburst",
+     "quality": "high",
+     "cost_usd": 0.05724,
+     "date": "2026-11-19",
+     "draft": "water_cycle__sunburst_colour_high__20261119-035047.png",
+     "lines_kept": 0.958
+    }
+   }
+  },
+  "earth_layers": {
+   "title": "layers of the Earth",
+   "file": "earth_layers.png",
+   "width": 890,
+   "height": 900,
+   "sha256": "df7c53a3ea8a0f5d833570167311cc768338d96b3c35b994273c2a7d5ac9cf81",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "high",
+    "size": "1024x1024",
+    "cost_usd": 0.0544,
+    "date": "2026-11-19",
+    "draft": "earth_layers__sunburst_cross_section_high__20261119-031913_0.png"
+   },
+   "aliases": [
+    "layers of the earth",
+    "earth's layers",
+    "earth layers",
+    "earth",
+    "structure of the earth",
+    "earth's interior",
+    "interior of the earth",
+    "inside the earth",
+    "earth's structure"
+   ],
+   "parts": {
+    "crust": {
+     "anchor": [148, 154],
+     "side": "left",
+     "aliases": [
+      "earth's crust"
+     ]
+    },
+    "mantle": {
+     "anchor": [208, 686],
+     "side": "left"
+    },
+    "outer core": {
+     "anchor": [602, 358],
+     "side": "right"
+    },
+    "inner core": {
+     "anchor": [441, 452],
+     "side": "right"
+    }
+   },
+   "colour": {
+    "file": "earth_layers.colour.png",
+    "sha256": "1d49e0d5cde30e3e31c954cac12f8e6727f2f6cd6074cdf29de7ef6389ab286c",
+    "made_with": {
+     "model": "gpt-image-2.6-sunburst",
+     "quality": "high",
+     "cost_usd": 0.06348,
+     "date": "2026-11-19",
+     "draft": "earth_layers__sunburst_colour_high__20261119-035153.png",
+     "lines_kept": 1.0
+    }
+   }
+  }
+ }
+}

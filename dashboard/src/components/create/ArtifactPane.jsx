@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck,
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
+  Copy,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -24,20 +25,31 @@ const CHIPS = [
   { text: 'Turn this into a homework packet', template: 'homework_packet' },
   { text: 'Study guide version', template: 'study_guide' },
   { text: 'Make slides for this', action: 'slides', template: 'slide_deck' },
+  // Phase 49: only on a sheet whose diagram is a library drawing (GET /assignments/{id} says so).
+  { text: 'Label it online', action: 'diagram_activity', needs: 'label_online' },
 ];
 export const REFINE_CHIPS = CHIPS.map((c) => c.text);
 
-// A deck is not edited in place: change the sheet it came from, make slides again.
-function chipsFor(templateId) {
-  if (templateId === 'slide_deck') return [];
-  return CHIPS.filter((c) => !c.template || c.template !== templateId);
+export const ACTIVITY_TEMPLATE = 'label_diagram';
+
+// A deck is not edited in place: change the sheet it came from, make slides
+// again. An online activity is drawn from the library and not edited at all.
+function chipsFor(templateId, assignment) {
+  if (templateId === 'slide_deck' || templateId === ACTIVITY_TEMPLATE) return [];
+  return CHIPS.filter((c) => (!c.template || c.template !== templateId) && (!c.needs || assignment?.[c.needs]));
 }
 
 // What the pane says under the title: format, version, count, and for a
 // packet how many nights it covers (mirrors template_renderer.packet_day_plan).
 function artifactMeta(artifact) {
   const bits = [artifact.template_label];
+  if (artifact.output_template_id === ACTIVITY_TEMPLATE) {
+    if (artifact.question_count) bits.push(`${artifact.question_count} parts`);
+    bits.push('online');
+    return bits.filter(Boolean).join(' · ');
+  }
   if (artifact.version > 1) bits.push(`v${artifact.version}`);
+  if (artifact.look === 'ink_saver') bits.push('Ink saver');
   if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
   else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
   if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
@@ -45,6 +57,69 @@ function artifactMeta(artifact) {
     bits.push(`${nights} night${nights === 1 ? '' : 's'}`);
   }
   return bits.filter(Boolean).join(' · ');
+}
+
+// What each look is for, under its name in the Change look menu. The looks
+// themselves come from the server (sheet_looks.TEACHER_LOOKS) on the artifact.
+const LOOK_HINTS = {
+  retro_earth: 'The look for this grade',
+  ink_saver: 'Black and white, no fills',
+};
+
+/**
+ * "Change look": the same sheet in another look. No model call, so it is
+ * instant and the questions and the key cannot change. Each choice is a
+ * Create turn that stores a new version.
+ */
+function LookChip({ artifact, disabled, onLook }) {
+  const [open, setOpen] = useState(false);
+  const looks = artifact?.looks || [];
+  if (!looks.length || !onLook) return null;
+  const current = artifact.look || null;   // null: an older sheet in a theme the chip does not offer, so neither is ticked
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50 flex items-center gap-1"
+        style={{ background: 'white', border: '1px solid var(--coral)', color: 'var(--coral)' }}
+      >
+        <Palette className="w-3 h-3" /> Change look
+      </button>
+      {open && (
+        <span
+          role="menu"
+          className="absolute left-0 bottom-full mb-1.5 z-20 flex flex-col p-1 rounded-xl min-w-[210px]"
+          style={{ background: 'white', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(58,50,44,.16)' }}
+        >
+          {looks.map((look) => {
+            const on = look.id === current;
+            return (
+              <button
+                key={look.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                disabled={on}
+                onClick={() => { setOpen(false); onLook(look); }}
+                className="flex items-start gap-2 px-2.5 py-2 rounded-lg text-left"
+                style={{ background: on ? 'var(--cream)' : 'transparent', cursor: on ? 'default' : 'pointer' }}
+              >
+                <span className="w-4 pt-0.5 shrink-0">{on && <Check className="w-3.5 h-3.5" style={{ color: 'var(--sage)' }} />}</span>
+                <span className="flex flex-col">
+                  <span className="text-[12.5px] font-bold" style={{ color: 'var(--text-dark)' }}>{look.label}</span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-light)' }}>{LOOK_HINTS[look.id] || ''}</span>
+                </span>
+              </button>
+            );
+          })}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function StageStrip({ stage }) {
@@ -81,7 +156,7 @@ function StageStrip({ stage }) {
  */
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
-  onRefine, onSend, onCheckKey, onReport, className = '', style = {},
+  onRefine, onLook, onSend, onCheckKey, onReport, className = '', style = {},
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -164,6 +239,20 @@ export default function ArtifactPane({
   }
 
   const isDeck = artifact?.output_template_id === 'slide_deck';
+  // Label the Diagram (Phase 49): a live page, not a sheet. No print, no key
+  // tab, no edits; the student link is the thing to hand out.
+  const isActivity = artifact?.output_template_id === ACTIVITY_TEMPLATE;
+  const activityUrl = assignment?.file_paths?.activity_url || artifact?.activity_url || null;
+
+  async function copyStudentLink() {
+    if (!activityUrl) return;
+    try {
+      await navigator.clipboard.writeText(activityUrl);
+      setNotice('Student link copied. Paste it wherever your class finds its links.');
+    } catch {
+      setNotice(`Copy this link for students: ${activityUrl}`);
+    }
+  }
 
   if (!artifact) {
     return (
@@ -223,6 +312,18 @@ export default function ArtifactPane({
             </p>
           )}
         </div>
+        {isActivity ? (
+          <>
+            <button type="button" disabled={!activityUrl} onClick={copyStudentLink} className={btn} style={{ ...btnStyle, background: 'var(--teal)', color: 'white', border: 'none' }}>
+              <Copy className="w-3.5 h-3.5" /> Copy student link
+            </button>
+            {activityUrl && (
+              <a href={activityUrl} target="_blank" rel="noopener noreferrer" className={btn} style={btnStyle}>
+                <ExternalLink className="w-3.5 h-3.5" /> Open
+              </a>
+            )}
+          </>
+        ) : (<>
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
           <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
           <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
@@ -244,6 +345,7 @@ export default function ArtifactPane({
         <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
           <ExternalLink className="w-3.5 h-3.5" /> Open
         </Link>
+        </>)}
       </div>
 
       {notice && (
@@ -251,7 +353,23 @@ export default function ArtifactPane({
       )}
 
       <div className="flex-1 min-h-[320px] bg-white">
-        {assignment ? (
+        {isActivity ? (
+          activityUrl ? (
+            // The live page students get. Trying it here posts a result like a student's would.
+            <iframe
+              key={activityUrl}
+              title={`${artifact.title} (online activity)`}
+              src={activityUrl}
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              className="w-full h-full bg-white"
+              style={{ border: 0, minHeight: 320 }}
+            />
+          ) : (
+            <div className="h-full flex items-center justify-center gap-2 text-[13px]" style={{ color: 'var(--text-light)' }}>
+              {assignment ? 'The activity page is not ready.' : <><Loader2 className="w-4 h-4 animate-spin" /> Loading the activity…</>}
+            </div>
+          )
+        ) : assignment ? (
           html ? (
             <iframe
               title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
@@ -289,7 +407,11 @@ export default function ArtifactPane({
             <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
               To change these slides, change the sheet they came from and make slides again.
             </span>
-          ) : chipsFor(artifact.output_template_id).map((chip) => (
+          ) : isActivity ? (
+            <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+              Built from Lulia&apos;s drawing library; nothing is generated. For other parts, ask for a new one and list them.
+            </span>
+          ) : chipsFor(artifact.output_template_id, assignment).map((chip) => (
             <button
               key={chip.text}
               type="button"
@@ -301,6 +423,7 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
+          {!isDeck && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {artifact.class_id ? (

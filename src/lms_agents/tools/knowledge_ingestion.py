@@ -4,7 +4,7 @@ embedded, standards-tagged entries in knowledge_chunks.
 
 Supports: PDF, DOCX, TXT, URL
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -221,7 +221,7 @@ def tag_chunks_with_standards(
     Use Claude Haiku to classify which standards each chunk relates to.
     Falls back gracefully if API key not set or rate limited.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         log.warning("ANTHROPIC_API_KEY not set — skipping standards tagging")
         for c in chunks:

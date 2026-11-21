@@ -5,7 +5,7 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -36,7 +36,12 @@ INTERACTIVE_TEMPLATES = {
     "timeline_builder": {"name": "Timeline Builder", "group": "Social Studies", "desc": "Drag events chronologically"},
     "whiteboard_response": {"name": "Whiteboard Response", "group": "Open", "desc": "Free-text or drawing"},
     "hotspot_labeling": {"name": "Hotspot Labeling", "group": "Science", "desc": "Click to label parts"},
+    "label_diagram": {"name": "Label the Diagram", "group": "Science", "desc": "Pick each numbered part's name from a dropdown"},
 }
+
+# Activities built from the diagram library (tools/diagram_activity.py): no
+# model call makes or changes them, so the Sonnet refine does not apply.
+NOT_REFINABLE = {"label_diagram"}
 
 
 def _generate_access_code() -> str:
@@ -200,6 +205,12 @@ def _clean_content_for_activity(content: dict) -> dict:
         cleaned.append(q_copy)
     out = dict(content)
     out["questions"] = cleaned
+    # Label the Diagram: the library drawing with its numbered callouts, drawn
+    # when the page is built (never stored in content_json).
+    if isinstance(content.get("diagram_activity"), dict):
+        from src.lms_agents.tools.diagram_activity import diagram_html, is_wide
+        out["diagram_html"] = diagram_html(content)
+        out["diagram_wide"] = is_wide(out["diagram_html"])
     return out
 
 
@@ -290,6 +301,47 @@ h2 {{ font-family: 'DM Serif Display', serif; color: #78350F; font-size: 16px; m
   .hs-layout {{ flex-direction: column; }}
   .hs-sidebar {{ flex: 1 1 auto; }}
   .hs-part-list {{ max-height: 180px; }}
+}}
+/* Label the Diagram: drawing with numbered callouts, one dropdown per number */
+.ld-app {{ max-width: 1000px; width: min(1000px, calc(100vw - 32px)); }}
+.ld-layout {{ display: flex; gap: 20px; align-items: flex-start; margin: 8px 0 16px; }}
+.ld-drawing {{ flex: 1 1 60%; min-width: 0; background: white; border-radius: 14px; padding: 10px; border: 1px solid #F5DEC3; }}
+.ld-drawing svg.library-diagram {{ width: 100%; height: auto; display: block; }}
+.ld-drawing .diagram-colour {{ display: inline; }}
+.ld-drawing .diagram-ink {{ display: none; }}
+.ld-drawing .diagram-callout {{ cursor: pointer; }}
+.ld-drawing .callout-num {{ transition: fill 0.15s, stroke 0.15s; }}
+.ld-drawing .diagram-callout.is-active .callout-num {{ fill: #F97316; stroke: #9A3412; }}
+.ld-drawing .diagram-callout.is-active text {{ fill: white; }}
+.ld-drawing .diagram-leader.is-active line:last-child {{ stroke: #F97316; stroke-width: 2.4; }}
+.ld-drawing .diagram-callout.is-right .callout-num {{ fill: #DCFCE7; stroke: #16A34A; }}
+.ld-drawing .diagram-callout.is-wrong .callout-num {{ fill: #FEE2E2; stroke: #DC2626; }}
+.ld-list {{ flex: 0 0 300px; list-style: none; display: flex; flex-direction: column; gap: 6px; }}
+.ld-row {{ display: flex; align-items: flex-start; gap: 10px; padding: 6px 8px; border-radius: 10px; border: 2px solid transparent; }}
+.ld-row.active {{ border-color: #FDBA74; background: #FFF7ED; }}
+.ld-row.right {{ background: #DCFCE7; }}
+.ld-row.wrong {{ background: #FEF2F2; }}
+.ld-num {{ flex: 0 0 30px; height: 30px; border-radius: 999px; border: 2px solid #1C1917; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; background: white; margin-top: 4px; }}
+.ld-row.active .ld-num {{ background: #F97316; border-color: #9A3412; color: white; }}
+.ld-row.right .ld-num {{ background: #16A34A; border-color: #15803D; color: white; }}
+.ld-row.wrong .ld-num {{ background: #DC2626; border-color: #B91C1C; color: white; }}
+.ld-pick {{ flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }}
+.ld-select {{ flex: 1 1 150px; min-width: 0; font-size: 16px; font-family: 'DM Sans', sans-serif; padding: 8px 10px; border: 2px solid #E7E5E4; border-radius: 10px; background: white; color: #1C1917; cursor: pointer; }}
+.ld-select:focus {{ outline: none; border-color: #F97316; box-shadow: 0 0 0 3px rgba(249,115,22,0.15); }}
+.ld-select:disabled {{ cursor: default; opacity: 1; color: #1C1917; }}
+.ld-fix {{ flex-basis: 100%; font-size: 13px; color: #B91C1C; }}
+.ld-score {{ font-weight: 700; font-size: 16px; padding: 8px 12px; border-radius: 10px; background: #FFF7ED; color: #9A3412; margin-bottom: 8px; }}
+.ld-score.all {{ background: #DCFCE7; color: #166534; }}
+.ld-layout:not(.wide) .ld-drawing svg.library-diagram {{ max-height: 72vh; }}
+.ld-layout.wide {{ flex-direction: column; align-items: stretch; }}
+.ld-layout.wide .ld-drawing {{ flex: none; width: 100%; }}
+.ld-layout.wide .ld-drawing svg.library-diagram {{ max-height: 58vh; }}
+.ld-layout.wide .ld-list {{ flex: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 6px 10px; }}
+@media (max-width: 760px) {{
+  .ld-layout {{ flex-direction: column; }}
+  .ld-drawing {{ position: sticky; top: 8px; z-index: 2; width: 100%; }}
+  .ld-layout .ld-drawing svg.library-diagram, .ld-layout.wide .ld-drawing svg.library-diagram {{ max-height: 42vh; }}
+  .ld-list {{ flex: 1 1 auto; width: 100%; }}
 }}
 .drag-item {{ padding: 10px 16px; background: white; border: 2px solid #E7E5E4; border-radius: 10px; margin: 4px; cursor: grab; font-size: 13px; display: inline-block; }}
 .drag-item:active {{ cursor: grabbing; }}
@@ -401,9 +453,7 @@ function App() {{
   // types that haven't been specialized yet (keeps them working).
   const template = window.LULIA_TEMPLATE || 'multiple_choice_quiz';
 
-  function finishWithScore(s) {{
-    setScore(s);
-    setScreen('results');
+  function postScore(s) {{
     fetch(apiUrl + '/api/v1/interactive/' + activityId + '/submit', {{
       method: 'POST', headers: {{'Content-Type': 'application/json'}},
       body: JSON.stringify({{
@@ -414,6 +464,17 @@ function App() {{
     }}).catch(() => {{}});
   }}
 
+  function finishWithScore(s) {{
+    setScore(s);
+    setScreen('results');
+    postScore(s);
+  }}
+
+  if (template === 'label_diagram') {{
+    // Submitted when the student checks; Done only moves to the score page.
+    return <PlayLabelDiagram data={{data}} name={{name}} onSubmit={{postScore}}
+      onFinish={{s => {{ setAnswers(s.responses || {{}}); setScore(s); setScreen('results'); }}}} />;
+  }}
   if (template === 'matching_pairs') {{
     return <PlayMatchingPairs data={{data}} name={{name}} onComplete={{finishWithScore}} />;
   }}
@@ -857,6 +918,115 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   );
 }}
 
+// ── Label the Diagram ─────────────────────────────────────────────────────
+// A library drawing with numbered callouts and one dropdown of a few choices
+// per number (nothing is dragged). Choosing for a number lights it up on the
+// drawing, and clicking a number on the drawing opens its dropdown. One check:
+// right numbers turn green; wrong ones turn red with the right word beside
+// them. The check is what is submitted.
+function PlayLabelDiagram({{ data, name, onSubmit, onFinish }}) {{
+  const qs = data.questions || [];
+  const [picks, setPicks] = useState({{}});
+  const [active, setActive] = useState(null);
+  const [checked, setChecked] = useState(null);
+  const drawRef = React.useRef(null);
+
+  useEffect(() => {{
+    const root = drawRef.current;
+    if (!root) return;
+    root.querySelectorAll('[data-n]').forEach(el => {{
+      const n = el.getAttribute('data-n');
+      const mark = checked ? checked.marks[n] : undefined;
+      el.classList.toggle('is-active', String(active) === n);
+      el.classList.toggle('is-right', mark === true);
+      el.classList.toggle('is-wrong', mark === false);
+    }});
+  }}, [active, checked]);
+
+  useEffect(() => {{
+    const root = drawRef.current;
+    if (!root) return;
+    root.querySelectorAll('.diagram-callout').forEach(el => {{
+      el.addEventListener('click', () => {{
+        const sel = document.getElementById('ld-pick-' + el.getAttribute('data-n'));
+        if (sel && !sel.disabled) sel.focus();
+      }});
+    }});
+  }}, []);
+
+  const left = qs.filter(q => !picks[q.question_number]).length;
+
+  function check() {{
+    const marks = {{}};
+    let correct = 0;
+    qs.forEach(q => {{
+      const ok = (picks[q.question_number] || '').toLowerCase().trim() === (q.answer || '').toLowerCase().trim();
+      marks[q.question_number] = ok;
+      if (ok) correct++;
+    }});
+    const s = {{ correct, total: qs.length, percentage: Math.round(correct / Math.max(qs.length, 1) * 100), responses: picks, marks }};
+    setChecked(s);
+    setActive(null);
+    onSubmit(s);
+  }}
+
+  if (!data.diagram_html) return (
+    <div className="app">
+      <h1>{{data.title}}</h1>
+      <p className="subtitle">This drawing could not be shown. Ask your teacher for a new link.</p>
+    </div>
+  );
+
+  return (
+    <div className="app ld-app">
+      <div style={{{{display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12}}}}>
+        <h1>{{data.title}}</h1>
+        <span style={{{{fontSize: 12, color: '#A8A29E'}}}}>{{name}}</span>
+      </div>
+      <p className="subtitle">{{data.instructions}}</p>
+      {{checked && (
+        <div className={{'ld-score' + (checked.correct === checked.total ? ' all' : '')}}>
+          {{checked.correct === checked.total ? 'All right! ' : ''}}{{checked.correct}} of {{checked.total}} right
+        </div>
+      )}}
+      <div className={{'ld-layout' + (data.diagram_wide ? ' wide' : '')}}>
+        <div className="ld-drawing" ref={{drawRef}} dangerouslySetInnerHTML={{{{ __html: data.diagram_html }}}} />
+        <ol className="ld-list">
+          {{qs.map(q => {{
+            const n = q.question_number;
+            const mark = checked ? checked.marks[n] : null;
+            return (
+              <li key={{n}}
+                  className={{'ld-row' + (mark === true ? ' right' : mark === false ? ' wrong' : '') + (active === n ? ' active' : '')}}
+                  onMouseEnter={{() => setActive(n)}} onMouseLeave={{() => setActive(null)}}>
+                <span className="ld-num" title={{mark === true ? 'Right' : mark === false ? 'Not right' : undefined}}>{{n}}</span>
+                <div className="ld-pick">
+                  <select id={{'ld-pick-' + n}} className="ld-select" value={{picks[n] || ''}} disabled={{!!checked}}
+                          aria-label={{'Number ' + n}}
+                          onFocus={{() => setActive(n)}} onBlur={{() => setActive(null)}}
+                          onChange={{e => setPicks(p => ({{ ...p, [n]: e.target.value }}))}}>
+                    <option value="" disabled>Choose…</option>
+                    {{(q.options || []).map(o => <option key={{o}} value={{o}}>{{o}}</option>)}}
+                  </select>
+                  {{mark === false && <div className="ld-fix">Answer: <b>{{q.answer}}</b></div>}}
+                </div>
+              </li>
+            );
+          }})}}
+        </ol>
+      </div>
+      {{!checked ? (
+        <button className="btn-primary" disabled={{left > 0}} onClick={{check}}>
+          {{left > 0 ? `Choose ${{left}} more` : 'Check my answers'}}
+        </button>
+      ) : (
+        <button className="btn-primary" onClick={{() => onFinish(checked)}}>Done</button>
+      )}}
+      <div className="logo">Powered by Lulia AI</div>
+    </div>
+  );
+}}
+
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);
 </script>
 </body>
@@ -905,6 +1075,15 @@ def generate_interactive_activity(
             "questions": assignment["questions"] if isinstance(assignment["questions"], list) else [],
             "standards": assignment.get("standards_ids", []),
         }
+        if interactive_template_id == "label_diagram":
+            # From a sheet: its library diagram, its own labels and numbering.
+            from src.lms_agents.tools.diagram_activity import DiagramActivityError, content_from_questions
+            stored = assignment.get("content_json") if isinstance(assignment.get("content_json"), dict) else {}
+            questions = content["questions"] or stored.get("questions") or []
+            try:
+                content = content_from_questions(assignment["title"], questions)
+            except DiagramActivityError as exc:
+                return {"error": str(exc)}
 
     activity_id = str(uuid4())
     access_code = _generate_access_code()
@@ -1024,11 +1203,13 @@ def refine_activity(
     if not original:
         return {"error": "Activity not found"}
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"error": "ANTHROPIC_API_KEY not set"}
 
     template_id = original["interactive_template_id"]
+    if template_id in NOT_REFINABLE:
+        return {"error": "This activity is drawn from Lulia's diagram library. Make a new one with different parts instead."}
     original_content = original["content_json"]
 
     prompt = (

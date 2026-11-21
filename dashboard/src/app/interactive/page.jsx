@@ -9,7 +9,7 @@ import AssignmentPicker from '@/components/AssignmentPicker';
 import InteractiveResult from '@/components/InteractiveResult';
 import EditActivityModal from '@/components/EditActivityModal';
 
-// All 15 interactive activity templates, grouped by pedagogical purpose.
+// All 16 interactive activity templates, grouped by pedagogical purpose.
 const TEMPLATE_GROUPS = [
   {
     group: 'Quick Assessment',
@@ -48,6 +48,7 @@ const TEMPLATE_GROUPS = [
       { id: 'slider_estimation',       name: 'Estimation Slider',     desc: 'Slide to estimate values' },
       { id: 'timeline_builder',        name: 'Timeline Builder',      desc: 'Drag events chronologically' },
       { id: 'hotspot_labeling',        name: 'Hotspot Labeling',      desc: 'Click to label diagram parts' },
+      { id: 'label_diagram',           name: 'Label the Diagram',     desc: "Pick each numbered part's name from a dropdown" },
       { id: 'whiteboard_response',     name: 'Whiteboard Response',   desc: 'Free-text or drawing open response' },
     ],
   },
@@ -71,7 +72,12 @@ const TOPIC_PLACEHOLDERS = {
   timeline_builder:        'e.g. Civil War battles 1861 to 1865',
   whiteboard_response:     "Open prompt — e.g. 'Explain how plants make food'",
   hotspot_labeling:        'e.g. parts of a plant cell',
+  label_diagram:           'e.g. plant cell',
 };
+
+// Label the Diagram is built from Lulia's diagram library, not generated:
+// the teacher picks a drawing and its parts (DiagramPicker below).
+const DIAGRAM_TEMPLATE = 'label_diagram';
 
 export default function InteractivePage() {
   const { classes, activeClassId, teacherId } = useClassContext();
@@ -89,6 +95,22 @@ export default function InteractivePage() {
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState(null);
   const [lastResult, setLastResult] = useState(null);
+
+  // Label the Diagram: the library's drawings, the one picked and its parts
+  const [diagrams, setDiagrams] = useState(null);
+  const [pickedDiagram, setPickedDiagram] = useState(null);
+  const [pickedParts, setPickedParts] = useState([]);
+  const isDiagram = selectedTemplate === DIAGRAM_TEMPLATE;
+  useEffect(() => {
+    if (!isDiagram || diagrams) return;
+    apiFetch('/api/v1/interactive/diagrams')
+      .then(d => setDiagrams(d.diagrams || []))
+      .catch(() => setDiagrams([]));
+  }, [isDiagram, diagrams]);
+  function pickDiagram(d) {
+    setPickedDiagram(d.id);
+    setPickedParts(d.parts);
+  }
 
   // Library
   const [activities, setActivities] = useState([]);
@@ -113,9 +135,10 @@ export default function InteractivePage() {
   const canGenerate = useMemo(() => {
     if (generating) return false;
     if (selectedAssignment) return true;          // From-existing path
+    if (isDiagram) return !!pickedDiagram && pickedParts.length >= 2;
     if (standardsCodes.length > 0) return true;   // Standards are a valid anchor on their own
     return topic.trim().length >= 3;
-  }, [generating, selectedAssignment, topic, standardsCodes]);
+  }, [generating, selectedAssignment, topic, standardsCodes, isDiagram, pickedDiagram, pickedParts]);
 
   async function handleGenerate() {
     setGenerating(true);
@@ -124,7 +147,17 @@ export default function InteractivePage() {
 
     try {
       let result;
-      if (selectedAssignment) {
+      if (isDiagram && !selectedAssignment) {
+        // Built from the diagram library: no model call
+        result = await apiFetch('/api/v1/interactive/diagram-activity', {
+          method: 'POST',
+          body: JSON.stringify({
+            diagram_id: pickedDiagram,
+            parts: pickedParts,
+            class_id: activeClass?.class_id,
+          }),
+        });
+      } else if (selectedAssignment) {
         // From Existing path — unchanged backend call
         result = await apiFetch('/api/v1/interactive/generate', {
           method: 'POST',
@@ -177,7 +210,7 @@ export default function InteractivePage() {
         setGenerateError('Generation returned an unexpected response. Try again?');
       }
     } catch (e) {
-      setGenerateError(e?.message || 'Generation failed. Try again?');
+      setGenerateError(readableError(e) || 'Generation failed. Try again?');
     } finally {
       setGenerating(false);
     }
@@ -256,7 +289,7 @@ export default function InteractivePage() {
           </h2>
         </div>
         <p className="text-[12px] mb-4" style={{ color: 'var(--text-mid)' }}>
-          15 types grouped by purpose. Click any tile to select it.
+          16 types grouped by purpose. Click any tile to select it.
         </p>
 
         <div className="space-y-4">
@@ -315,7 +348,9 @@ export default function InteractivePage() {
           </h2>
         </div>
         <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
-          {standardsCodes.length > 0
+          {isDiagram
+            ? 'Pick a drawing and the parts to label. Each number gets a dropdown of four words; nothing to drag.'
+            : standardsCodes.length > 0
             ? 'Topic is optional when aligned to a standard — the standard itself defines what to cover.'
             : 'Describe the topic. Suggestions appear below to help you get specific.'}
         </p>
@@ -336,8 +371,14 @@ export default function InteractivePage() {
           </div>
         )}
 
+        {/* Drawing picker — Label the Diagram */}
+        {isDiagram && !selectedAssignment && (
+          <DiagramPicker diagrams={diagrams} picked={pickedDiagram} onPick={pickDiagram}
+            parts={pickedParts} onParts={setPickedParts} />
+        )}
+
         {/* Topic textarea — hidden when using an existing assignment */}
-        {!selectedAssignment && (
+        {!selectedAssignment && !isDiagram && (
           <>
             <textarea value={topic} onChange={e => setTopic(e.target.value)}
               placeholder={TOPIC_PLACEHOLDERS[selectedTemplate] || 'Describe the topic...'}
@@ -387,7 +428,7 @@ export default function InteractivePage() {
               </button>
             </span>
           ))}
-          {!selectedAssignment && (
+          {!selectedAssignment && !isDiagram && (
             <button onClick={() => setShowStandardsPicker(true)}
               className="flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full"
               style={{ border: '1px dashed var(--border)', background: 'white', color: 'var(--text-mid)', cursor: 'pointer' }}>
@@ -501,7 +542,9 @@ function ActivityCard({ activity: a, onDeleted }) {
     || (a.interactive_template_id || '').replace(/_/g, ' ');
   // Hotspot labeling is a black-box SVG/image artifact; editing it isn't
   // meaningful — user explicitly excluded it from the edit feature.
-  const isEditable = a.interactive_template_id !== 'hotspot_labeling';
+  // Label the Diagram is drawn from the diagram library; its answers are
+  // the drawing's parts, so it is not edited either.
+  const isEditable = !['hotspot_labeling', 'label_diagram'].includes(a.interactive_template_id);
 
   function copyCode() {
     navigator.clipboard?.writeText(a.access_code);
@@ -577,6 +620,109 @@ function ActivityCard({ activity: a, onDeleted }) {
           onClose={() => setEditing(false)}
           onSaved={() => { setEditing(false); onDeleted?.(); /* same reload hook */ }}
         />
+      )}
+    </div>
+  );
+}
+
+// The API's error text without the "API 400: {...}" wrapper apiFetch adds.
+function readableError(e) {
+  const msg = e?.message || '';
+  const m = msg.match(/^API \d+: ([\s\S]*)$/);
+  if (!m) return msg;
+  try { return JSON.parse(m[1]).error || msg; } catch { return m[1] || msg; }
+}
+
+// Label the Diagram: Lulia's library drawings as cards, then the parts of the
+// picked one as toggles (all on to start). Numbers follow the drawing: the
+// left side top to bottom, then the right side.
+function DiagramPicker({ diagrams, picked, onPick, parts, onParts }) {
+  if (diagrams === null) {
+    return (
+      <div className="flex items-center gap-2 text-[12px] py-3" style={{ color: 'var(--text-mid)' }}>
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading drawings...
+      </div>
+    );
+  }
+  if (!diagrams.length) {
+    return (
+      <div className="text-[12px] py-3" style={{ color: 'var(--text-mid)' }}>
+        No drawings are available right now.
+      </div>
+    );
+  }
+  const current = diagrams.find(d => d.id === picked);
+  // Functional update, so quick taps in a row each see the last one's result
+  const toggle = (p) => onParts(prev => (
+    prev.includes(p)
+      ? prev.filter(x => x !== p)
+      : current.parts.filter(x => x === p || prev.includes(x))
+  ));
+  return (
+    <div>
+      <div className="grid gap-3"
+        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))' }}>
+        {diagrams.map(d => {
+          const active = d.id === picked;
+          return (
+            <button key={d.id} onClick={() => onPick(d)}
+              className="rounded-xl p-2 text-left transition-all"
+              style={{
+                background: active ? 'rgba(216,108,82,0.08)' : 'white',
+                border: active ? '2px solid var(--coral)' : '2px solid var(--border)',
+                cursor: 'pointer',
+              }}>
+              <div className="rounded-lg flex items-center justify-center mb-2"
+                style={{ height: 110, background: 'var(--cream)' }}>
+                <img src={d.image} alt="" style={{ maxHeight: 100, maxWidth: '100%', objectFit: 'contain' }} />
+              </div>
+              <div className="text-[13px] font-bold" style={{ color: active ? 'var(--coral)' : 'var(--text-dark)' }}>
+                {d.title}
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--text-mid)' }}>
+                {d.parts.length} parts
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {current && (
+        <div className="mt-3">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-mid)' }}>
+              Parts to label: {parts.length} of {current.parts.length}
+            </span>
+            <button onClick={() => onParts(current.parts)}
+              className="text-[11px] underline" style={{ color: 'var(--teal)', cursor: 'pointer' }}>
+              All
+            </button>
+            <button onClick={() => onParts([])}
+              className="text-[11px] underline" style={{ color: 'var(--teal)', cursor: 'pointer' }}>
+              None
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {current.parts.map(p => {
+              const on = parts.includes(p);
+              return (
+                <button key={p} onClick={() => toggle(p)}
+                  className="text-[12px] px-3 py-1 rounded-full font-semibold"
+                  style={{
+                    background: on ? 'rgba(107,160,138,0.15)' : 'white',
+                    border: on ? '1px solid var(--sage)' : '1px dashed var(--border)',
+                    color: on ? 'var(--text-dark)' : 'var(--text-light)',
+                    cursor: 'pointer',
+                  }}>
+                  {on ? '✓ ' : ''}{p}
+                </button>
+              );
+            })}
+          </div>
+          {parts.length < 2 && (
+            <div className="text-[11px] mt-2" style={{ color: '#B91C1C' }}>Pick at least 2 parts.</div>
+          )}
+        </div>
       )}
     </div>
   );

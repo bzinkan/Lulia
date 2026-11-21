@@ -14,7 +14,7 @@ The generated curriculum is stored in curriculum_calendar with
 generation_source='ai_generated' and behaves exactly like an uploaded
 pacing guide from that point on.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -35,7 +35,7 @@ SONNET = os.environ.get("ANTHROPIC_CURRICULUM_MODEL") or os.environ.get(
 
 
 def _get_client() -> anthropic.Anthropic:
-    return get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    return get_client(api_key=llm_api_key())
 
 
 def _fetch_state_standards(

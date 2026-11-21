@@ -2,7 +2,8 @@
 
 Not the Q&A chat. Each turn reads the teacher's message in the context of the
 thread (class grade and subject, state, the sheet on screen), decides ONE of
-find / make / refine / use_shelf / clarify / save_class, does it, and returns a
+find / make / refine / slides / diagram_activity / use_shelf / clarify /
+save_class, does it, and returns a
 reply whose parts are things: standard codes, shelf cards, action buttons, an
 artifact. Phase 1's refiner (`tools/assignment_refiner`) handles edits, the
 existing durable generation handles "make", the Worksheet Library handles
@@ -26,6 +27,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
+from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
 from src.lms_agents.tools.assignment_events import record as record_event
 from src.lms_agents.tools.standards_match import fallback_note, match_topic
 from src.lms_agents.tools.template_renderer import get_template_config
@@ -153,6 +155,25 @@ def looks_like_slides(text: str) -> bool:
     return bool(_SLIDES_RE.search(text or ""))
 
 
+# "ink saver", "black and white version", "no colour", "save ink"; and the way back.
+_INK_SAVER_RE = re.compile(
+    r"\b(?:ink[- ]?sav(?:er|ing)|sav(?:e|es|ing) (?:on )?(?:ink|toner)|black[- ](?:and|&|n)[- ]white|b ?& ?w|"
+    r"gr[ae]yscale|(?:no|without|less) (?:colou?r|ink))\b", re.IGNORECASE)
+_COLOUR_BACK_RE = re.compile(
+    r"\b(?:(?:back (?:to|in)|in|with|add|put) (?:the )?colou?r|colou?r (?:version|look|again|back)|"
+    r"(?:undo|remove|turn off|no|not) (?:the )?ink[- ]?saver)\b", re.IGNORECASE)
+
+
+def look_from_text(text: str) -> str | None:
+    """The look a message asks for, or None. Only looks the chip offers."""
+    t = text or ""
+    if _COLOUR_BACK_RE.search(t):
+        return "retro_earth"
+    if _INK_SAVER_RE.search(t):
+        return "ink_saver"
+    return None
+
+
 def looks_like_edit(text: str) -> bool:
     t = (text or "").strip()
     return bool(_EDIT_RE.search(t) or _EDIT_ANYWHERE_RE.search(t))
@@ -164,6 +185,19 @@ def looks_like_make(text: str) -> bool:
 
 def looks_like_fresh(text: str) -> bool:
     return bool(_FRESH_RE.search(text or ""))
+
+
+_LABEL_RE = re.compile(r"\blabel(?:s|led|ing|ling)?\b", re.IGNORECASE)
+_ONLINE_RE = re.compile(r"\b(?:online|on screen|activity|interactive|dropdowns?|drop[- ]downs?)\b", re.IGNORECASE)
+
+
+def looks_like_label_online(text: str) -> bool:
+    """The teacher asks for the online Label the Diagram activity ("label the
+    water cycle online", "a labeling activity for the plant cell"), not for a
+    sheet: a labelling word and an on-screen word, and no sheet format named
+    ("a worksheet labeling the parts of a plant" stays a sheet)."""
+    t = text or ""
+    return bool(_LABEL_RE.search(t) and _ONLINE_RE.search(t)) and template_from_text(t) is None
 
 
 def strip_request_words(text: str) -> str:
@@ -259,16 +293,26 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
-    "class_id, assigned_date, created_at, questions, file_paths, qa_report, "
+    "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
     "content_json->'deck'->>'slide_count' AS slide_count, "
     "(content_json IS NOT NULL) AS has_content"
 )
+
+
+def template_label(template_id: str | None) -> str | None:
+    """A format's name for the pane: the template's config, or the online
+    activity's name (it has no sheet template)."""
+    from src.lms_agents.tools import diagram_activity
+    if template_id == diagram_activity.TEMPLATE_ID:
+        return diagram_activity.TEMPLATE_NAME
+    return (get_template_config(template_id or "worksheet") or {}).get("name")
 
 
 def _artifact_summary(row: dict) -> dict:
     qs = row.get("questions") or []
     fp = row.get("file_paths") or {}
     error = fp.get("error") if isinstance(fp, dict) else None
+    activity_url = fp.get("activity_url") if isinstance(fp, dict) else None
     return {
         "assignment_id": str(row["assignment_id"]),
         "title": row.get("title"),
@@ -276,7 +320,7 @@ def _artifact_summary(row: dict) -> dict:
         "stage": row.get("stage"),
         "stage_label": STAGE_LABELS.get(row.get("stage") or "", None),
         "output_template_id": row.get("output_template_id"),
-        "template_label": (get_template_config(row.get("output_template_id") or "worksheet") or {}).get("name"),
+        "template_label": template_label(row.get("output_template_id")),
         "version": row.get("version") or 1,
         "source_assignment_id": str(row["source_assignment_id"]) if row.get("source_assignment_id") else None,
         "class_id": str(row["class_id"]) if row.get("class_id") else None,
@@ -284,9 +328,13 @@ def _artifact_summary(row: dict) -> dict:
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
         "editable": bool(row.get("has_content")),
+        "look": (row.get("design_theme") or "retro_earth") if (row.get("design_theme") or "retro_earth") in TEACHER_LOOKS else None,
+        "looks": ([{"id": k, "label": v} for k, v in TEACHER_LOOKS.items()]
+                  if row.get("has_content") and row.get("output_template_id") not in ("slide_deck", "label_diagram") else []),
         "trust": trust_summary(row.get("qa_report"), has_content=bool(row.get("has_content")),
                                source=(fp.get("source") if isinstance(fp, dict) else None)),
         "error": error,
+        "activity_url": activity_url,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
     }
 
@@ -512,6 +560,25 @@ def make_actions(primary: str) -> list[dict]:
     return actions
 
 
+def drawing_action(drawing: dict, primary: bool = False) -> dict:
+    """The button that makes the online Label the Diagram activity for a
+    library drawing ({diagram_id, parts, title} from drawing_for_topic)."""
+    action = {"type": "diagram_activity", "diagram_id": drawing["diagram_id"],
+              "label": f"{drawing['title']} online"}
+    if drawing.get("parts"):
+        action["parts"] = list(drawing["parts"])
+    if primary:
+        action["primary"] = True
+    return action
+
+
+def drawing_actions() -> list[dict]:
+    """One button per library drawing, for a labelling request the library
+    has no drawing for."""
+    from src.lms_agents.tools import diagram_activity
+    return [drawing_action({"diagram_id": d["id"], "title": d["title"]}) for d in diagram_activity.drawings()]
+
+
 def _codes_line(codes: list[dict]) -> str:
     return ", ".join((c.get("short") or c["code"]) for c in codes[:CODE_LIMIT])
 
@@ -537,6 +604,9 @@ async def run_turn(
     question_count: int | None = None,
     artifact_id: str | None = None,
     shaped_like: str | None = None,
+    diagram_id: str | None = None,
+    parts: list[str] | None = None,
+    look: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -576,12 +646,16 @@ async def run_turn(
 
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
-        if action in ("make", "use_shelf", "save_class", "refine", "slides"):
+        if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity", "look"):
             decided = action
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
+        elif looks_like_label_online(message):
+            decided = "diagram_activity"   # no grade or subject needed: the drawing is the content
         elif ctx.get("pending") == "grade_subject":
             decided = "answer_grade_subject"
+        elif current and look_from_text(message):
+            decided, look = "look", look_from_text(message)   # a look change is never a model edit
         elif current and looks_like_slides(message):
             decided = "slides"
         elif current and looks_like_edit(message):
@@ -690,6 +764,13 @@ async def run_turn(
                 else:
                     body = f" I could not match a standard, but I can still make a fresh {_label(ctx['template_id'])} on it."
                 extra = []
+                # A topic that names a library drawing can also be labelled on
+                # screen: offered as a button, made only when pressed.
+                from src.lms_agents.tools.diagram_activity import drawing_for_topic
+                drawing = drawing_for_topic(topic)
+                if drawing:
+                    body += f" Students can also label the {drawing['name']} drawing online."
+                    extra.append(drawing_action(drawing))
                 if not thread.get("class_id") and ctx.get("grade") and ctx.get("subject"):
                     extra.append({"type": "save_class", "label": f"Save grade {ctx['grade']} {ctx['subject']} as a class"})
                 reply = _message(
@@ -773,6 +854,10 @@ async def run_turn(
             target = current
             if not target:
                 raise CreateError("There is no sheet to change yet.")
+            if target.get("output_template_id") == "label_diagram":
+                reply = _message("lulia", ACTIVITY_FIXED_NOTE, kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             if target.get("status") != "complete":
                 reply = _message("lulia", "Still making that one. Ask again once it is on the right.", kind="info")
                 thread["messages"].append(reply)
@@ -813,6 +898,39 @@ async def run_turn(
             thread["messages"].append(reply)
             return _finish(conn, thread, ctx, reply, artifacts)
 
+        if decided == "look":
+            target = current
+            if not target:
+                raise CreateError("There is no sheet to change yet.")
+            if look not in TEACHER_LOOKS:
+                raise CreateError("Pick a look: " + ", ".join(TEACHER_LOOKS.values()) + ".")
+            if target.get("status") != "complete":
+                reply = _message("lulia", "Still making that one. Change its look once it is on the right.", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            from src.lms_agents.tools.assignment_refiner import RefineUnavailable, change_look
+            try:
+                result = await asyncio.to_thread(change_look, source, teacher_id, look)
+            except (RefineUnavailable, ValueError) as exc:
+                reply = _message("lulia", str(exc), kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if result.get("applied"):
+                new_id = result["assignment_id"]
+                thread["artifact_ids"].append(new_id)
+                ctx["artifact_id"] = new_id
+                record_event("look", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
+                             look=look, thread_id=thread["thread_id"])
+                reply = _message("lulia", f"Done. {result.get('summary')} Nothing else changed. "
+                                          f"This is v{result.get('version')}; the earlier one is kept.",
+                                 kind="look", artifact_id=new_id)
+                artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+            else:
+                reply = _message("lulia", result.get("note") or "The look is unchanged.", kind="info")
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
         if decided == "slides":
             target = current
             if not target:
@@ -827,6 +945,11 @@ async def run_turn(
             if target.get("output_template_id") == "slide_deck":
                 reply = _message("lulia", "That is already a slide deck. To change it, change the sheet it came from "
                                           "and make slides again.", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if target.get("output_template_id") == "label_diagram":
+                reply = _message("lulia", "Slides are built from a sheet, and this is an online activity. "
+                                          "Make or pick a sheet first, then say \"make slides for this\".", kind="info")
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
@@ -849,6 +972,15 @@ async def run_turn(
             else:
                 reply = _message("lulia", result.get("note") or "I could not make slides for that sheet.", kind="info")
             thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
+        if decided == "diagram_activity":
+            reply = await _diagram_activity_turn(
+                conn, cur, teacher_id, thread, ctx, current,
+                message=message, explicit=action == "diagram_activity", diagram_id=diagram_id, parts=parts,
+            )
+            thread["messages"].append(reply)
+            artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             return _finish(conn, thread, ctx, reply, artifacts)
 
         if decided == "use_shelf":
@@ -901,6 +1033,56 @@ def _finish(conn, thread: dict, ctx: dict, reply: dict, artifacts: dict) -> dict
         "artifact": current,
         "artifacts": artifacts,
     }
+
+
+ACTIVITY_FIXED_NOTE = (
+    "This online activity is drawn from Lulia's diagram library, so I cannot change it in place. "
+    "For other parts, ask for a new one and list them, like \"label the plant cell online: nucleus, vacuole, cell wall\"."
+)
+
+
+async def _diagram_activity_turn(conn, cur, teacher_id: str, thread: dict, ctx: dict, current: dict | None, *,
+                                 message: str, explicit: bool, diagram_id: str | None,
+                                 parts: list[str] | None) -> dict:
+    """Make the online Label the Diagram activity (Phase 49): no model call.
+    The drawing comes from, in order: the button's drawing, a drawing the
+    message names, the library drawing on the sheet on screen, the thread's
+    topic. A request the library cannot draw gets one button per drawing."""
+    from src.lms_agents.tools import diagram_activity as da
+    for key in ("pending", "pending_topic", "pending_template"):
+        ctx.pop(key, None)   # a labelling request needs no grade or subject
+    sheet = current if current and current.get("output_template_id") != da.TEMPLATE_ID else None
+    try:
+        if diagram_id:
+            origin, content = "button", da.content_for_diagram(diagram_id, parts)
+        elif message and da.find_in_text(message)[0]:
+            origin, content = "message", da.content_for_topic(message)
+        elif sheet and sheet.get("status") == "complete":
+            row = _load_assignment_row(cur, teacher_id, sheet["assignment_id"])
+            cj = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
+            origin = "sheet"
+            content = da.content_from_questions(row.get("title") or sheet.get("title"), cj.get("questions") or [])
+        else:
+            origin, content = "topic", da.content_for_topic(ctx.get("topic") or "")
+    except da.DiagramActivityError as exc:
+        return _message("lulia", str(exc), kind="info", actions=drawing_actions())
+    result = await asyncio.to_thread(da.deploy, content, teacher_id, thread.get("class_id"))
+    new_id = result.get("assignment_id")
+    if result.get("error") or not new_id:
+        return _message("lulia", f"I could not make that activity: {result.get('error') or 'no page came back'}",
+                        kind="error")
+    thread["artifact_ids"].append(new_id)
+    ctx["artifact_id"] = new_id
+    n = len(content.get("questions") or [])
+    record_event("diagram_activity", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
+                 thread_id=thread["thread_id"], diagram_id=(content.get("diagram_activity") or {}).get("diagram_id"),
+                 parts=n, origin=origin, pressed=explicit or None)
+    return _message(
+        "lulia",
+        f"Made \"{content.get('title')}\": {n} numbered parts, each with a dropdown of words to choose from. "
+        "Try it on the right, then copy the student link.",
+        kind="diagram_activity", artifact_id=new_id,
+    )
 
 
 def _load_assignment_row(cur, teacher_id: str, assignment_id: str) -> dict:

@@ -2,7 +2,7 @@
 Assistant routes — parse natural language prompts into generation parameters,
 and list existing assignments for the "From Existing" picker.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -105,7 +105,7 @@ async def parse_intent(
     _teacher_id: str = Depends(require_teacher),
 ):
     """Parse a natural language prompt into generation parameters."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
@@ -181,12 +181,27 @@ async def generate_from_prompt(
         if not row:
             return JSONResponse({"error": "Class not found"}, status_code=404)
         assert_owner_or_403(authenticated_teacher_id, row[0])
+    # Label the Diagram is built from the diagram library without a model:
+    # the topic names a drawing (and maybe its parts after a colon).
+    if req.output_type == "interactive" and (req.template_id or "").strip() == "label_diagram":
+        from src.lms_agents.tools.diagram_activity import create_activity
+        result = create_activity(
+            teacher_id=req.teacher_id,
+            class_id=req.class_id,
+            topic=(req.topic or req.prompt or "").strip(),
+        )
+        if result.get("error"):
+            return JSONResponse(result, status_code=400)
+        return {
+            "assignment_id": result.get("assignment_id"),
+            "interactive": {k: v for k, v in result.items() if k != "assignment_id"},
+        }
     # Step 1: Parse intent
     intent_req = ParseIntentRequest(prompt=req.prompt, output_type=req.output_type)
     from starlette.testclient import TestClient
     # Just call parse_intent directly
     import anthropic as _a
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
@@ -399,7 +414,7 @@ async def topic_suggestions(
 
     activity_desc = _ACTIVITY_META.get(req.activity_type, req.activity_type)
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"suggestions": []}
 
