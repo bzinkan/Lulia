@@ -366,6 +366,7 @@ export default function CreatePage() {
         threadClassId={threadClassId}
         sending={sending}
         onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
+        onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
         onSend={onSend}
         onCheckKey={onCheckKey}
         onReport={onReport}

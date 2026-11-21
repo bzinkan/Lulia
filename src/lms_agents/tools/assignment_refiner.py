@@ -891,6 +891,56 @@ def refine_assignment(
     }
 
 
+def change_look(source: dict, teacher_id: str, look: str) -> dict:
+    """The same sheet in another look (Phase 51): no model call. The stored
+    content is rendered again in ``look`` and stored as a NEW row (version + 1,
+    ``source_assignment_id`` = the original), so the PDF cache and the original
+    stay as they are. The content, the answer key and the checker's report are
+    copied through unchanged; only ``design_theme`` and the HTML differ."""
+    from src.lms_agents.tools import sheet_looks
+
+    if look not in sheet_looks.TEACHER_LOOKS:
+        raise ValueError("Pick one of: " + ", ".join(sheet_looks.TEACHER_LOOKS.values()) + ".")
+    if str(source.get("status") or "complete") != "complete":
+        raise RefineUnavailable("Only a finished sheet can change its look.")
+    if (source.get("output_template_id") or "") == "slide_deck":
+        raise RefineUnavailable("Slides are for a screen, so they keep their colour. Change the look of the sheet they came from.")
+    content = source.get("content_json")
+    if not isinstance(content, dict) or not content.get("questions"):
+        raise RefineUnavailable("This sheet is a fixed copy with no stored content, so its look cannot change.")
+    source_id = str(source.get("assignment_id"))
+    version = int(source.get("version") or 1)
+    current = source.get("design_theme") or "retro_earth"
+    label = sheet_looks.look_label(look)
+    if current == look:
+        return {"applied": False, "assignment_id": source_id, "source_assignment_id": source_id, "version": version,
+                "look": look, "look_label": label, "note": f"This sheet is already in {label}."}
+
+    work_order = _work_order_from_row(source)
+    template_id = source.get("output_template_id") or work_order.get("output_template_id") or "worksheet"
+    rubric = source.get("answer_key") if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
+    views = render_views(template_id, content, rubric, look, work_order=work_order)
+    new_work_order = dict(work_order)
+    new_work_order.update({
+        "work_order_id": f"LOOK-{source_id[:8]}-{uuid4().hex[:6]}",
+        "output_template_id": template_id,
+        "design_theme": look,
+        "source_assignment_id": source_id,
+    })
+    qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
+    new_id = crew._store_assignment(
+        new_work_order, content, rubric, qa_report, views,
+        version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id"),
+    )
+    log.info(f"[Look] {source_id} -> {new_id} v{version + 1}: {look}")
+    return {
+        "applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
+        "template": template_id, "title": content.get("title"), "look": look, "look_label": label,
+        "summary": f"Same sheet in {label}.",
+        "student_html": views["student_html"], "answer_key_html": views["answer_key_html"],
+    }
+
+
 def _intent_public(intent: RefineIntent) -> dict:
     return {
         "target_template": intent.target_template,

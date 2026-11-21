@@ -58,7 +58,8 @@ def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
     teacher = normalize_variant(variant) == "teacher"
-    theme = row.get("design_theme") or "retro_earth"
+    from src.lms_agents.tools.sheet_looks import base_theme
+    theme = base_theme(row.get("design_theme") or "retro_earth")
     docs = deck_documents(content, deck_work_order(row), theme, teacher=teacher)
     workdir = tempfile.mkdtemp(prefix="pptx_")
     pngs = slides_html_to_pngs([d["html"] for d in docs], workdir, prefix="s")
