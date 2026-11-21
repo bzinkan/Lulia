@@ -14,16 +14,45 @@ import re
 log = logging.getLogger(__name__)
 
 
+def media_type_of(data: bytes) -> str:
+    """The image type by its first bytes (a PNG sent as image/jpeg is refused)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def pages_of(data: bytes, *, dpi: int = 150, max_pages: int = 12) -> list[bytes]:
+    """One image per page: a PDF is drawn page by page, an image is itself."""
+    if data[:5] != b"%PDF-":
+        return [data]
+    import fitz
+    doc = fitz.open(stream=data, filetype="pdf")
+    try:
+        return [pg.get_pixmap(dpi=dpi).tobytes("jpeg") for pg in list(doc)[:max_pages]]
+    finally:
+        doc.close()
+
+
 def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dict]) -> dict:
+    """One scanned page or one PDF. See ``process_pages_with_vision``."""
+    return process_pages_with_vision(pages_of(image_bytes), assignment_questions)
+
+
+def process_pages_with_vision(pages: list[bytes], assignment_questions: list[dict]) -> dict:
     """
-    Use Claude vision to extract student responses from a scanned assignment image.
+    Use Claude vision to extract student responses from the scanned pages of ONE
+    student's copy of an assignment (front and back, or a packet), in page order.
 
     PII POLICY (CLAUDE.md decision #10): Student PII is NEVER sent to LLMs. This function
     does NOT ask Claude to read student names. Roster matching happens separately via
     teacher-selected student picker in the grading UI.
 
     Args:
-        image_bytes: raw image bytes (JPEG/PNG)
+        pages: raw image bytes (JPEG/PNG), one per page
         assignment_questions: list of question dicts from the assignment
 
     Returns:
@@ -48,7 +77,15 @@ def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dic
         for i, q in enumerate(assignment_questions)
     )
 
-    image_b64 = base64.b64encode(image_bytes).decode()
+    images = [
+        {"type": "image", "source": {"type": "base64", "media_type": media_type_of(p),
+                                     "data": base64.b64encode(p).decode()}}
+        for p in pages
+    ]
+    if not images:
+        return {"responses": {}, "confidence": {}, "flagged": [], "student_name": None}
+    several = (f"These are the {len(images)} scanned pages of one student's assignment, in page order. "
+               if len(images) > 1 else "This is a scanned student assignment. ")
 
     try:
         response = client.messages.create(
@@ -58,18 +95,11 @@ def process_image_with_vision(image_bytes: bytes, assignment_questions: list[dic
             messages=[{
                 "role": "user",
                 "content": [
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/jpeg",
-                            "data": image_b64,
-                        },
-                    },
+                    *images,
                     {
                         "type": "text",
                         "text": (
-                            f"This is a scanned student assignment. Extract ONLY the answers to the numbered questions.\n\n"
+                            f"{several}Extract ONLY the answers to the numbered questions.\n\n"
                             f"Questions on this assignment:\n{q_list}\n\n"
                             f"For each question, read the handwritten or typed response.\n"
                             f"IMPORTANT: Do NOT read, extract, or report any names, initials, or other identifying\n"

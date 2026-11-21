@@ -1,5 +1,22 @@
 # Changelog
 
+## Phase 52 — Lulia Scan stage 1: a scanned stack grades itself (2026-11-21)
+
+Plan: `docs/LULIA_SCAN_PLAN.md` (a two-camera grader for about $200 of parts; software first, because a school copier's scan-to-PDF already works once sheets carry codes).
+
+- **Scan codes** (`tools/sheet_codes.py`). `GET /assignments/{id}/coded-pdf` stamps the student PDF with PyMuPDF: every page at 93% under a strip that holds a QR code (`LL1.<code>.<page>.<pages>`, version 1-M, 0.68 in), three corner marks, and either the student's label (a personal copy, with `class_id`: one copy per student, `duplex` pads odd copies) or a two-row class-number bubble grid (the master to photocopy). The code is an opaque token in `sheet_codes`; it never holds a name. The Name line's position is measured from the rendered PDF and stored with the code. Exit tickets and decks are refused.
+- **Class list.** New `students` table (class number, optional name; a class can run on numbers alone) and `GET` / `PUT /classes/{id}/students`. A number keeps its student through a rename; a dropped number is retired, not deleted.
+- **Reading a stack** (`tools/scan_ingest.py`), no model until the last step: PDF or photos to one grey image a page; the code read with `zxing-cpp` (whole page, then each corner enlarged); the page placed from the code's corners and refined on the corner marks; redrawn upright at 150 dpi; class-number bubbles read at known positions (unclear reads as unknown, never a guess); the strip and the Name line painted white; pages grouped into one copy per student (`group_pages`: a personal code wherever its pages lie, a master's later pages follow the page 1 before them). A code another teacher printed is treated as unknown.
+- **Batches** (`routers/scan_batches.py`): `POST /scan-batches`, `/files` (multipart), `/complete` (background job), `GET` for status with counts, per-student scores, pages not matched and who is missing from the class list; `PUT /submissions/{id}/student` when a class number could not be read.
+- **Grading.** `grade_scan_pages` sends all of one student's pages to the reader in one call (`process_pages_with_vision`), with the right media type (it was hard-coded to JPEG) and PDFs drawn page by page. `student_id` is now a real roster id, so scanned work updates mastery. The key's `points` and `acceptable_alternatives` are honoured for every submission method. A copy with a missing page, an unknown student, or nothing read is `needs_review`, never `graded`.
+- **Privacy.** Before this, the whole page went to the vision model with the handwritten name on it and only a prompt line asking it to look away. Now the name is not in the image.
+- **Scan devices** (for the machine in later stages): `POST /scan-devices` gives a six-digit code good for 15 minutes; `POST /scan-devices/pair` trades it once for a token kept only as a hash. A device sends `X-Lulia-Device` and can create a batch, add files to its own batches, complete them and read counts; it is not a teacher session.
+- **Dashboard.** `/grading/scan` is now "Scan a stack": class list editor, print the master or the class set, upload the scan, then counts, who is missing, what needs review and a "Whose paper is this?" picker.
+- Schema: alembic `0013_lulia_scan` (+ `init.sql`): `students`, `sheet_codes`, `scan_batches`, `scan_files`, `scan_pages`, `scan_devices`. It revises 0011, as the calendar's 0012 does; whichever lands second must be re-pointed. `requirements.txt`: `segno`, `zxing-cpp`.
+- Measured: 26 of 26 codes read after simulated blur, fade, noise and skew at 150 dpi (0 of 26 before the code was enlarged and the second read added). One live run on a stored grade 1 sheet, two master copies of three pages, one upside down: both students matched by their bubbles and all 16 answers graded as written (typed digits, not real handwriting).
+- Not done: a real copier or phone scan, real handwriting, presigned uploads, re-scanning a student replaces nothing (a second submission is stored), the machine itself.
+- Tests: `tests/test_scan_batches.py` (22). Full suite 421 passed, 3 skipped.
+
 ## Phase 51 — Change look, with an ink saver (2026-11-20)
 
 Brian looked at the same stored sheets in five looks and asked for the chip and the ink saver.

@@ -13,7 +13,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.answer_matcher import grade_question
-from src.lms_agents.tools.ocr_processor import process_image_with_vision
+from src.lms_agents.tools.ocr_processor import pages_of, process_pages_with_vision
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +122,26 @@ def grade_scan_submission(
     Full grading pipeline for a scanned image submission.
     Intake → OCR → Confidence → Grade → Store
     """
-    log.info(f"[Grading] Processing scan for assignment {assignment_id}")
+    return grade_scan_pages(assignment_id, pages_of(image_bytes), student_id=student_id,
+                            student_name=student_name, file_url=file_url)
+
+
+def grade_scan_pages(
+    assignment_id: str,
+    pages: list[bytes],
+    student_id: str | None = None,
+    student_name: str | None = None,
+    file_url: str | None = None,
+    *,
+    method: str = "phone_scan",
+    force_review: bool = False,
+) -> dict:
+    """
+    Grade ONE student's scanned copy: every page (front and back, or a packet)
+    goes to the reader in one call. ``force_review`` sends the result to the
+    teacher whatever the reader said (a page is missing, the student is unknown).
+    """
+    log.info(f"[Grading] Processing {len(pages)} scanned page(s) for assignment {assignment_id}")
 
     # Intake: get assignment and answer key
     assignment = _get_assignment(assignment_id)
@@ -134,7 +153,7 @@ def grade_scan_submission(
     ak_items = answer_key_data.get("answer_key", []) if isinstance(answer_key_data, dict) else []
 
     # OCR: extract responses using vision
-    ocr_result = process_image_with_vision(image_bytes, questions)
+    ocr_result = process_pages_with_vision(pages, questions)
     responses = ocr_result.get("responses", {})
     confidence = ocr_result.get("confidence", {})
     flagged = ocr_result.get("flagged", [])
@@ -147,12 +166,12 @@ def grade_scan_submission(
     # Grade each question
     grades_list = _grade_responses(responses, questions, ak_items, confidence)
 
-    # Determine status
-    status = "needs_review" if flagged else "graded"
+    # Determine status. Nothing read at all (no reader, or a blank scan) is never "graded".
+    status = "needs_review" if (flagged or force_review or not responses) else "graded"
 
     # Store
     submission_id = _store_submission(
-        assignment_id, student_id, detected_name, "phone_scan",
+        assignment_id, student_id, detected_name, method,
         file_url, responses, confidence, flagged, status,
     )
     _store_grades(submission_id, grades_list)
@@ -267,6 +286,24 @@ def grade_manual_submission(
     }
 
 
+def _points(value) -> float:
+    try:
+        pts = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return pts if pts > 0 else 1.0
+
+
+def _norm_answer(text: str) -> str:
+    return " ".join(str(text).lower().replace(",", " ").split()).strip(" .")
+
+
+def _same_answer(response: str, alternatives: list[str]) -> bool:
+    """The response is, word for word, one of the answers the key also accepts."""
+    got = _norm_answer(response)
+    return bool(got) and any(got == _norm_answer(a) for a in alternatives)
+
+
 def _grade_responses(
     responses: dict,
     questions: list[dict],
@@ -279,12 +316,17 @@ def _grade_responses(
     for q in questions:
         qnum = q.get("question_number", 0)
         correct = q.get("answer", "")
+        possible, alternatives = 1.0, []
 
-        # Override correct answer from rubric if available
+        # Override correct answer from rubric if available; the rubric also
+        # carries what the question is worth and the other answers it accepts.
         for ak in ak_items:
             if ak.get("question_number") == qnum:
                 correct = ak.get("correct_answer", correct)
+                possible = _points(ak.get("points"))
+                alternatives = [str(a) for a in (ak.get("acceptable_alternatives") or []) if str(a).strip()]
                 break
+        correct = "" if correct is None else str(correct)
 
         student_resp = responses.get(str(qnum), responses.get(qnum, ""))
         conf = float((confidence or {}).get(str(qnum), 1.0))
@@ -296,19 +338,25 @@ def _grade_responses(
                 "student_response": "",
                 "correct_answer": correct,
                 "points_earned": 0.0,
-                "points_possible": 1.0,
+                "points_possible": possible,
                 "feedback": "No response detected",
                 "needs_review": needs_review,
             })
             continue
 
-        result = grade_question(student_resp, correct)
+        student_resp = str(student_resp)
+        if _same_answer(student_resp, alternatives):
+            result = {"points_earned": 1.0, "points_possible": 1.0,
+                      "feedback": "Correct (an accepted answer)"}
+        else:
+            result = grade_question(student_resp, correct)
+        share = float(result["points_earned"]) / max(float(result["points_possible"] or 1), 1e-9)
         grades.append({
             "question_number": qnum,
             "student_response": student_resp,
             "correct_answer": correct,
-            "points_earned": result["points_earned"],
-            "points_possible": result["points_possible"],
+            "points_earned": round(share * possible, 2),
+            "points_possible": possible,
             "feedback": result["feedback"],
             "needs_review": needs_review or result.get("needs_review", False),
         })

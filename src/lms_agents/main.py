@@ -188,7 +188,7 @@ from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
     grading, analytics, classroom, calendar, credits,
     accommodations, settings, chat, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
-    canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop,
+    canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create,
 )
 
@@ -203,6 +203,7 @@ app.include_router(prebuilt_activities.router, prefix="/api/v1")
 app.include_router(prebuilt_worksheets.router, prefix="/api/v1")
 app.include_router(student_auth.router, prefix="/api/v1")
 app.include_router(grading.router, prefix="/api/v1")
+app.include_router(scan_batches.router, prefix="/api/v1")  # Lulia Scan stage 1
 app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(classroom.router, prefix="/api/v1")
 app.include_router(calendar.router, prefix="/api/v1")
