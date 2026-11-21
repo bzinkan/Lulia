@@ -36,7 +36,7 @@ def get_db():
 
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
-TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides")
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "look")
 
 
 class TurnRequest(BaseModel):
@@ -49,6 +49,7 @@ class TurnRequest(BaseModel):
     question_count: Optional[int] = None
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
     shaped_like: Optional[str] = None       # make: a sheet whose structure the fresh one should match (shelf copy without source)
+    look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
 
 
 class SendRequest(BaseModel):
@@ -99,7 +100,7 @@ async def post_turn(
             conn, teacher_id,
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
-            artifact_id=req.artifact_id, shaped_like=req.shaped_like,
+            artifact_id=req.artifact_id, shaped_like=req.shaped_like, look=req.look,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

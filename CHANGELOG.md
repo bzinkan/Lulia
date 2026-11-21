@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 51 — Change look, with an ink saver (2026-11-20)
+
+Brian looked at the same stored sheets in five looks and asked for the chip and the ink saver.
+
+- **Change look chip** on the Create page, under a finished sheet. It opens a small menu of the looks in `sheet_looks.TEACHER_LOOKS`: Colour (the look for the grade) and Ink saver.
+- **Ink saver** is the grade's own page with every fill and colour taken out (`sheet_looks.apply_ink_saver`, a stylesheet added after the render). Drawings keep their shading as grey, pictures print in one colour, and the header art is left off. The layout and the page count are the colour sheet's own.
+- **No model call.** `assignment_refiner.change_look` renders the stored content again and stores a new row (`version` + 1, `source_assignment_id` = the original, `design_theme` = the look). The content, the answer key and the checker's report are copied through unchanged, and the original row is not touched.
+- **Create turn** `action: "look"` with `look`, and typed requests ("black and white version", "save ink", "back to colour") take the same route (`create_orchestrator.look_from_text`), never the model edit path.
+- A refine of an ink saver sheet stays ink saver. A deck made from one is a normal colour deck, and a deck or a fixed shelf copy has no chip.
+- The three colour themes (`modern_clean`, `playful_primary`, `nature_earth`) are not offered: they render the classic sheet, which prints the teacher's worked example on a K-2 student copy and ran a grade 4 sheet to 3 pages instead of 2.
+- Tests: `tests/test_change_look.py` (14). Full suite 386 passed, 3 skipped.
+
 ## Phase 47 — OpenAI as a second provider for every text call (2026-11-18)
 - Why: Brian's ChatGPT Pro plan comes with $200 of OpenAI API credit a month (claimed in ChatGPT under Settings → Billing, for one API organization; unused credit does not roll over). Spending it on Lulia's model calls instead of paying Anthropic saves money while it lasts
 - `LLM_PROVIDER=openai` makes `claude_client.get_client()` return `tools/openai_backend.OpenAIMessagesClient`, whose `messages.create` takes the same Anthropic-shaped arguments and returns an Anthropic-shaped message, sent through OpenAI's Responses API. No call site changed its request or its parsing. The default stays `anthropic`
