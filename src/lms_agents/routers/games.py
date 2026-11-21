@@ -1,5 +1,5 @@
 """Live Game routes — create sessions, manage gameplay, view results."""
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import logging
 import os
 from typing import Optional
@@ -161,7 +161,7 @@ async def suggest_categories(
         # Fallback — return generic-ish defaults
         return {"categories": ["Vocab", "Facts", "People", "Events", "Applications"]}
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"categories": ["Vocab", "Facts", "People", "Events", "Applications"]}
 

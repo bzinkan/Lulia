@@ -1,5 +1,5 @@
 """Upload routes — standards, curriculum, materials."""
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -114,7 +114,7 @@ def _haiku_extract_standards(text: str, filename: str) -> dict:
 
     Returns {"framework": {...}, "standards": [...]} or raises on failure.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not set — cannot extract standards from PDF/DOCX")
 

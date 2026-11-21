@@ -8,7 +8,7 @@ Teachers can upload their school calendar (PDF/CSV) or manually mark
 days. The calendar is per-teacher (different schools have different
 schedules).
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -159,7 +159,7 @@ def parse_school_calendar_with_haiku(
 
     Returns list of {date, day_type, label}.
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         raise ValueError("ANTHROPIC_API_KEY not set")
 

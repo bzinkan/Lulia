@@ -185,6 +185,7 @@ class _FakeMessages:
 
 def test_haiku_stage_can_pick_nothing(monkeypatch):
     import src.lms_agents.tools.claude_client as cc
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)  # the gate is the active provider's key
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     pool = [dict(r) for r in OHIO_WATER_CYCLE[("5", False)]]
 

@@ -47,11 +47,14 @@ _orig_create = claude_client._Messages.create
 
 
 def _recording_create(self, *args, **kwargs):
+    provider, bare = claude_client.split_provider(kwargs.get("model"))
+    if provider == "openai":  # handed to the OpenAI backend, which records it
+        return _orig_create(self, *args, **kwargs)
     t = time.time()
     resp = _orig_create(self, *args, **kwargs)
     u = getattr(resp, "usage", None)
     calls.append({
-        "model": kwargs.get("model"),
+        "model": bare,
         "input_tokens": getattr(u, "input_tokens", 0) or 0,
         "output_tokens": getattr(u, "output_tokens", 0) or 0,
         "seconds": round(time.time() - t, 2),
@@ -62,6 +65,36 @@ def _recording_create(self, *args, **kwargs):
 
 
 claude_client._Messages.create = _recording_create
+
+# LLM_PROVIDER=openai: the same recorder around the OpenAI backend, keyed by the
+# OpenAI model the Claude id was mapped to.
+from src.lms_agents.tools import openai_backend  # noqa: E402
+_orig_openai_create = openai_backend._OpenAIMessages.create
+
+
+def _recording_openai_create(self, *args, **kwargs):
+    if claude_client.split_provider(kwargs.get("model"))[0] == "anthropic":
+        return _orig_openai_create(self, *args, **kwargs)  # recorded on the Claude side
+    t = time.time()
+    resp = _orig_openai_create(self, *args, **kwargs)
+    u = resp.usage
+    calls.append({
+        "model": openai_backend.map_model(claude_client.split_provider(kwargs.get("model"))[1]),
+        "input_tokens": u.input_tokens + u.cache_read_input_tokens,
+        "output_tokens": u.output_tokens,
+        "seconds": round(time.time() - t, 2),
+        "stop_reason": resp.stop_reason,
+        "agent": "qa" if _in_qa else "gen",
+    })
+    return resp
+
+
+openai_backend._OpenAIMessages.create = _recording_openai_create
+
+
+def _prices(model: str) -> tuple[float, float]:
+    from src.lms_agents.config.pricing import llm_price_per_mtok
+    return PRICE_PER_MTOK.get(model) or llm_price_per_mtok(model) or (0.0, 0.0)
 
 
 def register_trial_teacher(api: str, state_code: str | None) -> str:
@@ -150,12 +183,12 @@ def main() -> None:
         d["max_tokens_hits"] += 1 if c["stop_reason"] == "max_tokens" else 0
     total_cost = 0.0
     for model, d in by_model.items():
-        pin, pout = PRICE_PER_MTOK.get(model, (0.0, 0.0))
+        pin, pout = _prices(model)
         d["est_cost_usd"] = round(d["input_tokens"] / 1e6 * pin + d["output_tokens"] / 1e6 * pout, 4)
         total_cost += d["est_cost_usd"]
 
     def _cost(c: dict) -> float:
-        pin, pout = PRICE_PER_MTOK.get(c["model"], (0.0, 0.0))
+        pin, pout = _prices(c["model"])
         return c["input_tokens"] / 1e6 * pin + c["output_tokens"] / 1e6 * pout
 
     judge_cost = sum(_cost(c) for c in calls if c["agent"] == "qa")

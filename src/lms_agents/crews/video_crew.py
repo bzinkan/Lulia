@@ -3,7 +3,7 @@ Video Crew — generates educational videos from assignment content.
 
 Pipeline: Script Agent → TTS → Slide Renderer → Video Assembler → Storage
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -46,7 +46,7 @@ def run_video_script_agent(
     (duration window, narrator style/pace, mascot requirement, scene cadence,
     on-screen visual rules, concepts per video).
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return _fallback_script(content, standards)
 

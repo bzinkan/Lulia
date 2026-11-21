@@ -4,7 +4,7 @@ Analytics Crew — aggregates grading data, generates insights, produces reports
 Chain: Data Aggregator → Insight Agent → Report Agent
 Feeds back into Planner for adaptive lesson planning.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -131,7 +131,7 @@ def aggregate_class_data(class_id: str) -> dict:
 
 def generate_insights(analytics_data: dict) -> list[dict]:
     """Use Claude Haiku to generate plain-language insights and recommendations."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return _fallback_insights(analytics_data)
 

@@ -11,7 +11,7 @@ Uses Claude Haiku to parse document structure and extract:
 - Standards/topics per unit or week
 - Assessment weeks
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import csv
 import io
 import json
@@ -48,7 +48,7 @@ def parse_pacing_with_claude(full_text: str, subject: str | None = None) -> list
       ...
     ]
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         log.warning("ANTHROPIC_API_KEY not set — skipping pacing extraction")
         return []

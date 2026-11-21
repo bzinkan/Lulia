@@ -10,7 +10,7 @@ Three layers:
   2. Profiles: reusable modification sets (built-in defaults + custom)
   3. Per-student: individual students linked to profiles with optional overrides
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -205,7 +205,7 @@ def apply_modifications(
     if not instructions:
         return content  # No modifications needed
 
-    client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+    client = get_client(api_key=llm_api_key())
 
     system = (
         f"You are modifying educational content for a {profile_name} accommodation. "

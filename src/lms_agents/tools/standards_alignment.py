@@ -5,7 +5,7 @@ Two-step alignment: dense retrieval via pgvector embeddings, then Claude Haiku
 judgment for precision. Stores alignment_scores JSONB on knowledge_chunks for
 fast retrieval by lesson planning agents.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -137,7 +137,7 @@ def embed_all_standards(batch_size=50):
 
 def _call_haiku(prompt: str) -> dict | None:
     """Call Claude Haiku and parse JSON response. Returns None on failure."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         log.warning("ANTHROPIC_API_KEY not set — skipping alignment")
         return None

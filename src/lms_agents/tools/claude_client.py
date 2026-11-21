@@ -22,6 +22,13 @@ higher ceiling costs nothing when the answer is short.
 Every non-streaming call is also recorded in ``llm_usage`` (tokens, cache hits,
 cost, latency; see ``tools/llm_usage.py``), tagged with whatever ``usage_context()``
 the caller set.
+
+Provider. ``LLM_PROVIDER=openai`` makes ``get_client()`` return an OpenAI-backed
+client with the same ``messages.create`` shape (``tools/openai_backend.py``): call
+sites keep their Claude model ids and Anthropic-style arguments, and the backend
+maps them to OpenAI models and the Responses API. The default is ``anthropic``.
+Gate a call on ``llm_api_key()``, not on ``ANTHROPIC_API_KEY``, so it runs under
+either provider.
 """
 from __future__ import annotations
 
@@ -55,6 +62,37 @@ def _min_max_tokens() -> int:
         return 1024
 
 
+_PROVIDER_PREFIXES = ("anthropic:", "openai:")
+
+
+def split_provider(model: str | None) -> tuple[str | None, str | None]:
+    """``("anthropic", "claude-sonnet-5-5")`` for ``"anthropic:claude-sonnet-5-5"``.
+
+    A model id may name its provider (``anthropic:`` or ``openai:``) so one step
+    runs on a provider other than ``LLM_PROVIDER``, e.g.
+    ``ANTHROPIC_QA_MODEL=anthropic:claude-sonnet-5-5`` keeps the QA judge on Claude
+    while everything else runs on OpenAI. A bare id returns ``(None, id)``.
+    """
+    m = (model or "").strip()
+    for prefix in _PROVIDER_PREFIXES:
+        if m.startswith(prefix):
+            return prefix[:-1], m[len(prefix):]
+    return None, model
+
+
+_OPENAI_MESSAGES: Any = None
+
+
+def _openai_messages() -> Any:
+    """A shared OpenAI-backed ``messages`` for ``openai:``-prefixed models."""
+    global _OPENAI_MESSAGES
+    if _OPENAI_MESSAGES is None:
+        from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+
+        _OPENAI_MESSAGES = OpenAIMessagesClient(api_key=llm_api_key("openai")).messages
+    return _OPENAI_MESSAGES
+
+
 class _Messages:
     """Proxy around ``client.messages`` that injects the thinking default."""
 
@@ -62,6 +100,11 @@ class _Messages:
         self._inner = inner
 
     def create(self, *args: Any, **kwargs: Any):
+        provider, bare = split_provider(kwargs.get("model"))
+        if provider == "openai":
+            return _openai_messages().create(*args, **{**kwargs, "model": bare})
+        if provider == "anthropic":
+            kwargs["model"] = bare
         floor = _min_max_tokens()
         if isinstance(kwargs.get("max_tokens"), int) and kwargs["max_tokens"] < floor:
             kwargs["max_tokens"] = floor
@@ -86,8 +129,30 @@ class _Messages:
         return getattr(self._inner, name)
 
 
-def get_client(api_key: str | None = None, **kwargs: Any) -> anthropic.Anthropic:
-    """``anthropic.Anthropic(...)`` with Lulia's thinking default applied."""
+def llm_provider() -> str:
+    """``openai`` or ``anthropic`` (the default), from ``LLM_PROVIDER``."""
+    value = (os.environ.get("LLM_PROVIDER") or "anthropic").strip().lower()
+    return "openai" if value == "openai" else "anthropic"
+
+
+def llm_api_key(provider: str | None = None) -> str | None:
+    """The API key of the active provider (or of ``provider``), None when unset."""
+    if (provider or llm_provider()) == "openai":
+        return os.environ.get("OPENAI_API_KEY") or None
+    return os.environ.get("ANTHROPIC_API_KEY") or None
+
+
+def get_client(api_key: str | None = None, provider: str | None = None, **kwargs: Any) -> anthropic.Anthropic:
+    """A client whose ``messages.create`` takes Anthropic-shaped arguments.
+
+    Under ``LLM_PROVIDER=openai`` (or ``provider="openai"``) it is backed by OpenAI;
+    an Anthropic key passed by an older call site is ignored there.
+    """
+    if (provider or llm_provider()) == "openai":
+        from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+
+        key = api_key if api_key and not api_key.startswith("sk-ant-") else None
+        return OpenAIMessagesClient(api_key=key or llm_api_key("openai"), **kwargs)  # type: ignore[return-value]
     client = anthropic.Anthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"), **kwargs)
     client.messages = _Messages(client.messages)  # shadows the cached_property
     return client
