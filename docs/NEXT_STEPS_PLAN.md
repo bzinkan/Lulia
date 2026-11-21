@@ -2,6 +2,8 @@
 
 Written 2026-11-11. This is the plan after the print layout, the grade looks, the K-2 pictures and the topic fix reached main (Phases 38 to 44).
 
+Brought up to date on 2026-11-21, after Phases 45 to 51 reached main: the status table below, and the notes in steps 2, 3 and 5. The steps themselves and their order have not changed.
+
 ## The goal
 
 A teacher pays for Lulia because it removes work a $20 chat subscription leaves with them. Making one worksheet from one request is not that: a chat app can do it too. The plan below gets the plain sheet reliable, finds out from real teachers what they would pay for, and then builds that.
@@ -16,15 +18,17 @@ Three rules for choosing work:
 
 | | State |
 |---|---|
-| A sheet from a plain request, with a key, that prints properly | Works. About 90 to 120 seconds a sheet, about $0.25. |
+| A sheet from a plain request, with a key, that prints properly | Works. About 80 to 90 seconds and about $0.07 a sheet, measured on 13 sheets in the setup running since 2026-11-18 (Phase 47): GPT-6.1 Terra plans and writes, GPT-6 Luna does the small jobs, Claude Sonnet checks. About $0.05 of each sheet comes out of the OpenAI credit on Brian's ChatGPT Pro plan. With everything on Claude the same sheets measured $0.15. |
 | Stays on the teacher's topic | Fixed in Phase 44. Tested on two requests, one run each. |
-| Grade looks and pictures | K-2 and 3-5 done. Grade 6 wears the 3-5 workbook look since 2026-11-11. Grades 7 and up print the plain sheet. |
-| The checker | Rebuilt and merged on 2026-11-11 (PR 13). On the 32 stored test sheets 19 now pass and 30 of 30 deliberately broken copies fail; before, none passed. Its verdict still moves on borderline sheets (3 of 32 between two runs), and only four fresh sheets have been made with it. |
+| Grade looks and pictures | K-2 and 3-5 done. Grade 6 wears the 3-5 workbook look since 2026-11-11. Grades 7 and up print the plain sheet. Any sheet can be switched to an ink saver version with the Change look chip (Phase 51). |
+| The checker | Rebuilt and merged on 2026-11-11 (PR 13). On the 32 stored test sheets 19 passed and 30 of 30 deliberately broken copies failed; before, none passed. Since then (Phase 47) it has passed 23 of 36 stored review sheets and 14 of 18 fresh sheets from three different writers, and what it objected to were real defects. It stays on Claude Sonnet on purpose: a checker goes easy on sheets written by its own model family. Its verdict still moves on borderline sheets. |
 | Picture choices | A row prints as words when one of its words has no picture. |
-| Labelled diagrams and maps | Not drawn. They print a description box. |
-| The side-by-side test against a chat app | Lulia's six sheets are ready. The chat app's six are not made yet. |
+| Labelled diagrams and maps | Four science drawings are in: a plant cell, a flowering plant, the water cycle and the Earth's layers (Phase 48). Code draws the numbered labels and the word bank. An online Label the Diagram activity is built from the same drawings (Phase 49). The writer is not told the library exists yet, so a fresh sheet uses a drawing only when it happens to name one. Any other diagram, and every map, still prints a word-bank task with no drawing. |
+| A calendar for the week | In the launch app since 2026-11-20 (Phase 50), at Brian's request: each day's lesson from the approved plan, the materials made for it, the day type, and the teacher's own notes, reminders and meetings. |
+| Scanning and grading a class set | Being built on its own branch as of 2026-11-21 (a code on each sheet, a class roster, grading a scanned stack). Not on main. |
+| The side-by-side test against a chat app | Lulia's six sheets are ready. The chat app's six are still not made (checked 2026-11-21). |
 | The four new ideas | Paper samples only (`review_set/idea_mockups/`). No teacher has seen them. |
-| Online | Not deployed. Only this computer can use Lulia. |
+| Online | Not deployed. Only this computer can use Lulia. The AWS setup is on hold (step 5). The database has been backed up to a private AWS bucket since 2026-11-15. |
 
 ## The steps
 
@@ -46,7 +50,7 @@ This costs almost nothing and decides what gets built in step 4.
 
 A teacher's life is not easier if they have to wait two minutes and then check the sheet.
 
-- **Fix the checker.** Done on 2026-11-11 (PR 13). It had been judging sheets against things a sheet cannot hold (a mascot, teacher notes, font sizes) and scoring by feel. It now reports defects from a fixed list and code works out the score. A sheet approved first time takes about 45 to 72 seconds and $0.14; one sent back once takes about 90 seconds and $0.21. That is about a third less, not half: planning the sheet is now the slowest part.
+- **Fix the checker.** Done on 2026-11-11 (PR 13). It had been judging sheets against things a sheet cannot hold (a mascot, teacher notes, font sizes) and scoring by feel. It now reports defects from a fixed list and code works out the score. A sheet approved first time takes about 45 to 72 seconds and $0.14; one sent back once takes about 90 seconds and $0.21. That is about a third less, not half: planning the sheet is now the slowest part. Those figures were with Claude writing. Since 2026-11-18 GPT-6.1 Terra writes and Claude Sonnet still checks: about 80 to 90 seconds and $0.07 a sheet (13 sheets). The wait is not yet near one minute.
 - **Picture rows.** When a picture question uses a word with no picture, swap in a listed word with the same sound, or rewrite only that question, so no row prints as words.
 - **Topic boundary on a refine.** "Make it harder" must not take a sheet past the teacher's topic.
 
@@ -54,10 +58,10 @@ A teacher's life is not easier if they have to wait two minutes and then check t
 
 ### Step 3. Make it good enough for your own classroom (Claude builds, Brian uses)
 
-You teach 5th and 6th grade math and science, and your room is the cheapest place to learn what is wrong. Science sheets cannot show a labelled diagram yet.
+You teach 5th and 6th grade math and science, and your room is the cheapest place to learn what is wrong. Science sheets can show four labelled diagrams so far.
 
 - Give grade 6 a look. Done on 2026-11-11: grade 6 wears the 3-5 workbook look on sheets and slides (you said "Yes, use workbook").
-- Draw labelled diagrams, starting with the ones 5th and 6th grade science uses most (parts of a cell, a plant, the water cycle, layers of the Earth).
+- Draw labelled diagrams, starting with the ones 5th and 6th grade science uses most (parts of a cell, a plant, the water cycle, layers of the Earth). Done on 2026-11-19 for those four (Phases 48 and 49); you looked at a grade 5 water cycle sheet and a grade 6 plant cell sheet and said "Everything visually is looking better." Still to do: tell the writer which drawings exist, so a fresh sheet asks for one on purpose.
 - You use Lulia for your own classes for two weeks and note every sheet you would not hand out, and why.
 
 **Done when:** you have handed out Lulia sheets in your own classes for two weeks, and the list of sheets you rejected is short and understood.
@@ -76,7 +80,7 @@ My bet is morning work that builds itself from what the class was taught, becaus
 
 No other teacher can use Lulia until it is on AWS.
 
-**On hold since 2026-11-12.** Brian asked for the AWS plan to be saved and the setup held until he is convinced teachers would use Lulia. The plan, with what was found and what it would cost, is in `docs/AWS_DEPLOYMENT_PLAN.md`.
+**On hold since 2026-11-12.** Brian asked for the AWS plan to be saved and the setup held until he is convinced teachers would use Lulia. The plan, with what was found and what it would cost, is in `docs/AWS_DEPLOYMENT_PLAN.md`. One thing was created while the rest waits: the private bucket `lulia-backups`, holding a backup of the database from 2026-11-15. A restore on AWS would start from that file.
 
 - Write a current deployment checklist first. `docs/PRE_AWS_CHECKLIST.md` is out of date: it still says Azure is the target.
 - Deploy the API, the dashboard, the database and the storage buckets to AWS under the `lulia` profile. Check the sign-in hardening that is already on main (commit `e60566b`) against a real public address before any teacher is invited.
