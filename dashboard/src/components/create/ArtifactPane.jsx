@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck,
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
   Copy,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -49,6 +49,7 @@ function artifactMeta(artifact) {
     return bits.filter(Boolean).join(' · ');
   }
   if (artifact.version > 1) bits.push(`v${artifact.version}`);
+  if (artifact.look === 'ink_saver') bits.push('Ink saver');
   if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
   else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
   if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
@@ -56,6 +57,69 @@ function artifactMeta(artifact) {
     bits.push(`${nights} night${nights === 1 ? '' : 's'}`);
   }
   return bits.filter(Boolean).join(' · ');
+}
+
+// What each look is for, under its name in the Change look menu. The looks
+// themselves come from the server (sheet_looks.TEACHER_LOOKS) on the artifact.
+const LOOK_HINTS = {
+  retro_earth: 'The look for this grade',
+  ink_saver: 'Black and white, no fills',
+};
+
+/**
+ * "Change look": the same sheet in another look. No model call, so it is
+ * instant and the questions and the key cannot change. Each choice is a
+ * Create turn that stores a new version.
+ */
+function LookChip({ artifact, disabled, onLook }) {
+  const [open, setOpen] = useState(false);
+  const looks = artifact?.looks || [];
+  if (!looks.length || !onLook) return null;
+  const current = artifact.look || null;   // null: an older sheet in a theme the chip does not offer, so neither is ticked
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50 flex items-center gap-1"
+        style={{ background: 'white', border: '1px solid var(--coral)', color: 'var(--coral)' }}
+      >
+        <Palette className="w-3 h-3" /> Change look
+      </button>
+      {open && (
+        <span
+          role="menu"
+          className="absolute left-0 bottom-full mb-1.5 z-20 flex flex-col p-1 rounded-xl min-w-[210px]"
+          style={{ background: 'white', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(58,50,44,.16)' }}
+        >
+          {looks.map((look) => {
+            const on = look.id === current;
+            return (
+              <button
+                key={look.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                disabled={on}
+                onClick={() => { setOpen(false); onLook(look); }}
+                className="flex items-start gap-2 px-2.5 py-2 rounded-lg text-left"
+                style={{ background: on ? 'var(--cream)' : 'transparent', cursor: on ? 'default' : 'pointer' }}
+              >
+                <span className="w-4 pt-0.5 shrink-0">{on && <Check className="w-3.5 h-3.5" style={{ color: 'var(--sage)' }} />}</span>
+                <span className="flex flex-col">
+                  <span className="text-[12.5px] font-bold" style={{ color: 'var(--text-dark)' }}>{look.label}</span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-light)' }}>{LOOK_HINTS[look.id] || ''}</span>
+                </span>
+              </button>
+            );
+          })}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function StageStrip({ stage }) {
@@ -92,7 +156,7 @@ function StageStrip({ stage }) {
  */
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
-  onRefine, onSend, onCheckKey, onReport, className = '', style = {},
+  onRefine, onLook, onSend, onCheckKey, onReport, className = '', style = {},
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -359,6 +423,7 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
+          {!isDeck && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {artifact.class_id ? (

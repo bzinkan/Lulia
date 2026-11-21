@@ -2341,6 +2341,10 @@ def render_template(
         Complete HTML string
     """
     global _current_theme
+    # Ink saver (the "Change look" chip) is the grade's own page with its fills
+    # and colour taken out afterwards. A deck is shown on a screen: no ink saver.
+    ink_saver = theme == looks.INK_SAVER and template_id != "slide_deck"
+    theme = looks.base_theme(theme)
     # A grade-band look (tools/sheet_looks.py) is a theme chosen from the sheet's
     # grade: `meta` carries grade, subject and topic from the work order; a deck
     # carries its own. No grade, or a theme picked on purpose: the classic sheet.
@@ -2364,6 +2368,7 @@ def render_template(
     warm(content, theme)
     token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
     try:
-        return renderer(content, config, answer_key)
+        doc = renderer(content, config, answer_key)
     finally:
         looks.deactivate(token)
+    return looks.apply_ink_saver(doc) if ink_saver else doc

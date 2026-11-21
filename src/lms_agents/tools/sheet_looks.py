@@ -16,6 +16,13 @@ sheet renders the same every time. It applies when the theme is the default
 (`retro_earth`); a theme a teacher picked on purpose keeps the classic sheet.
 `SHEET_LOOKS=0` turns the looks off.
 
+A teacher can change the look of a sheet that is already made (Phase 51, the
+"Change look" chip on the Create page). The choices are `TEACHER_LOOKS`: the
+grade's own look, and `ink_saver`, the same page with every fill and colour
+taken out for a teacher who pays for toner. Ink saver is a stylesheet added
+after the render (`apply_ink_saver`), so the layout, the questions and the page
+count are the grade look's own. It is stored as the sheet's `design_theme`.
+
 The renderers call `activate()` around one render and read `current()` /
 `meta()`; the state is a ContextVar because durable steps render on worker
 threads. Grade, subject and topic come from the work order (`meta_from`).
@@ -31,6 +38,9 @@ from src.lms_agents.tools import sheet_art
 INK = "#3b2a1e"
 SPOT = "#2F7F8C"
 DEFAULT_THEMES = (None, "", "retro_earth")
+INK_SAVER = "ink_saver"
+# What the "Change look" chip offers, in order: {id: label}. The grade look is the default.
+TEACHER_LOOKS = {"retro_earth": "Colour", INK_SAVER: "Ink saver"}
 LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook"}
 TWO_COLUMN_STEM = {"cut_paper": 75}      # large type: a stem of up to three lines still sits two across
 PLAIN_KICKERS = {"worksheet", "quiz", "exit ticket", "task cards", "study guide", "homework packet", "answer key"}
@@ -61,6 +71,40 @@ def look_band(grade) -> str | None:
         return band
     g = str(grade or "").strip().upper().replace("GRADE", "").strip()
     return "g35" if g == "6" else None
+
+
+def base_theme(theme):
+    """The theme a render runs in. Ink saver is the default theme (so the grade
+    look applies) with a stylesheet on top; a deck never wears it."""
+    return "retro_earth" if theme == INK_SAVER else theme
+
+
+def look_label(theme) -> str:
+    return TEACHER_LOOKS.get(theme or "retro_earth", "Colour")
+
+
+_INK_SAVER_CSS = """
+<style id="ink-saver">
+/* Ink saver: the same page with no fills and no colour. Drawings keep their
+   shading as grey, because a shaded fraction bar means something. */
+*, *::before, *::after { color: #000 !important; background: transparent !important; background-image: none !important;
+  border-color: #000 !important; box-shadow: none !important; text-shadow: none !important; }
+html, body, .page { background: #fff !important; }
+svg, img { filter: grayscale(1) contrast(1.15); }
+.pic-flat { display: none !important; }
+.pic-ink { display: inline !important; }
+img.lk-art { display: none !important; }
+</style>
+"""
+
+
+def apply_ink_saver(html_doc: str) -> str:
+    """Add the ink saver stylesheet to a rendered sheet. Last in <head>, so it wins."""
+    if 'id="ink-saver"' in html_doc:
+        return html_doc
+    if "</head>" in html_doc:
+        return html_doc.replace("</head>", _INK_SAVER_CSS + "</head>", 1)
+    return _INK_SAVER_CSS + html_doc
 
 
 def meta_from(work_order) -> dict:

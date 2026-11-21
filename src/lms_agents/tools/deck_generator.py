@@ -318,12 +318,14 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
                     "source_assignment_id": source_id}
     deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
     new_content["deck"] = deck
-    student = deck_slides(new_content, work_order, source.get("design_theme") or "retro_earth", teacher=False)
+    from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
+    work_order["design_theme"] = base_theme(work_order.get("design_theme") or "retro_earth")
+    student = deck_slides(new_content, work_order, base_theme(source.get("design_theme") or "retro_earth"), teacher=False)
     deck["slide_count"] = len(student)
     new_content["deck"] = deck
     new_content["title"] = f"{deck['title']} — Slides" if not deck["title"].lower().endswith("slides") else deck["title"]
 
-    theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
+    theme = base_theme(source.get("design_theme") or work_order.get("design_theme") or "retro_earth")
     rubric = deepcopy(source.get("answer_key")) if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
     views = {
         "student_html": crew.render_python_view(DECK_TEMPLATE, new_content, rubric, theme, answer_key=False),

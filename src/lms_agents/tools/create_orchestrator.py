@@ -27,6 +27,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
+from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
 from src.lms_agents.tools.assignment_events import record as record_event
 from src.lms_agents.tools.standards_match import fallback_note, match_topic
 from src.lms_agents.tools.template_renderer import get_template_config
@@ -154,6 +155,25 @@ def looks_like_slides(text: str) -> bool:
     return bool(_SLIDES_RE.search(text or ""))
 
 
+# "ink saver", "black and white version", "no colour", "save ink"; and the way back.
+_INK_SAVER_RE = re.compile(
+    r"\b(?:ink[- ]?sav(?:er|ing)|sav(?:e|es|ing) (?:on )?(?:ink|toner)|black[- ](?:and|&|n)[- ]white|b ?& ?w|"
+    r"gr[ae]yscale|(?:no|without|less) (?:colou?r|ink))\b", re.IGNORECASE)
+_COLOUR_BACK_RE = re.compile(
+    r"\b(?:(?:back (?:to|in)|in|with|add|put) (?:the )?colou?r|colou?r (?:version|look|again|back)|"
+    r"(?:undo|remove|turn off|no|not) (?:the )?ink[- ]?saver)\b", re.IGNORECASE)
+
+
+def look_from_text(text: str) -> str | None:
+    """The look a message asks for, or None. Only looks the chip offers."""
+    t = text or ""
+    if _COLOUR_BACK_RE.search(t):
+        return "retro_earth"
+    if _INK_SAVER_RE.search(t):
+        return "ink_saver"
+    return None
+
+
 def looks_like_edit(text: str) -> bool:
     t = (text or "").strip()
     return bool(_EDIT_RE.search(t) or _EDIT_ANYWHERE_RE.search(t))
@@ -273,7 +293,7 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
-    "class_id, assigned_date, created_at, questions, file_paths, qa_report, "
+    "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
     "content_json->'deck'->>'slide_count' AS slide_count, "
     "(content_json IS NOT NULL) AS has_content"
 )
@@ -308,6 +328,9 @@ def _artifact_summary(row: dict) -> dict:
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
         "editable": bool(row.get("has_content")),
+        "look": (row.get("design_theme") or "retro_earth") if (row.get("design_theme") or "retro_earth") in TEACHER_LOOKS else None,
+        "looks": ([{"id": k, "label": v} for k, v in TEACHER_LOOKS.items()]
+                  if row.get("has_content") and row.get("output_template_id") not in ("slide_deck", "label_diagram") else []),
         "trust": trust_summary(row.get("qa_report"), has_content=bool(row.get("has_content")),
                                source=(fp.get("source") if isinstance(fp, dict) else None)),
         "error": error,
@@ -583,6 +606,7 @@ async def run_turn(
     shaped_like: str | None = None,
     diagram_id: str | None = None,
     parts: list[str] | None = None,
+    look: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -622,7 +646,7 @@ async def run_turn(
 
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
-        if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity"):
+        if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity", "look"):
             decided = action
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
@@ -630,6 +654,8 @@ async def run_turn(
             decided = "diagram_activity"   # no grade or subject needed: the drawing is the content
         elif ctx.get("pending") == "grade_subject":
             decided = "answer_grade_subject"
+        elif current and look_from_text(message):
+            decided, look = "look", look_from_text(message)   # a look change is never a model edit
         elif current and looks_like_slides(message):
             decided = "slides"
         elif current and looks_like_edit(message):
@@ -869,6 +895,39 @@ async def run_turn(
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
                 reply = _message("lulia", result.get("note") or "I could not make that change cleanly.", kind="info")
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
+        if decided == "look":
+            target = current
+            if not target:
+                raise CreateError("There is no sheet to change yet.")
+            if look not in TEACHER_LOOKS:
+                raise CreateError("Pick a look: " + ", ".join(TEACHER_LOOKS.values()) + ".")
+            if target.get("status") != "complete":
+                reply = _message("lulia", "Still making that one. Change its look once it is on the right.", kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            from src.lms_agents.tools.assignment_refiner import RefineUnavailable, change_look
+            try:
+                result = await asyncio.to_thread(change_look, source, teacher_id, look)
+            except (RefineUnavailable, ValueError) as exc:
+                reply = _message("lulia", str(exc), kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if result.get("applied"):
+                new_id = result["assignment_id"]
+                thread["artifact_ids"].append(new_id)
+                ctx["artifact_id"] = new_id
+                record_event("look", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
+                             look=look, thread_id=thread["thread_id"])
+                reply = _message("lulia", f"Done. {result.get('summary')} Nothing else changed. "
+                                          f"This is v{result.get('version')}; the earlier one is kept.",
+                                 kind="look", artifact_id=new_id)
+                artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+            else:
+                reply = _message("lulia", result.get("note") or "The look is unchanged.", kind="info")
             thread["messages"].append(reply)
             return _finish(conn, thread, ctx, reply, artifacts)
 
