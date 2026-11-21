@@ -450,7 +450,9 @@ _HAIKU_MEMO_MAX = 512
 def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
     """Stage 2: Haiku picks the codes of the pool that teach the topic, and may
     pick none. [] when no key, on any error, or when nothing fits."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    from src.lms_agents.tools.claude_client import llm_api_key
+
+    api_key = llm_api_key()
     if not api_key:
         return []
     candidates = ordered[:MATCH_HAIKU_POOL]

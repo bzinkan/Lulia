@@ -3,7 +3,7 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import re
@@ -318,7 +318,7 @@ async def suggest_standards(
     combined = "\n".join(content_texts[:20])  # Cap to avoid huge prompts
 
     # Ask Claude to identify standards
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
 

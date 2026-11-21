@@ -30,7 +30,7 @@ azure-storage-blob>=12.19,<13
 
 # LLM Providers (Claude, OpenAI for DALL-E)
 anthropic==0.42.*
-openai>=1.0
+openai>=2.0,<4  # Responses API (tools/openai_backend.py); the image ships 3.46
 
 # Document Processing
 PyMuPDF==1.25.*

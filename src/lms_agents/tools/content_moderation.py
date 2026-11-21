@@ -10,7 +10,7 @@ transcript.
 FAIL-CLOSED: on any error, parse failure, or ambiguity the content is routed to
 human REVIEW (held private), never auto-approved.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -81,7 +81,7 @@ def moderate_content(
         "Review this against your rules and output the JSON verdict."
     )
     try:
-        client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = get_client(api_key=llm_api_key())
         resp = client.messages.create(
             model=MODERATION_MODEL,
             max_tokens=300,

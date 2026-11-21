@@ -29,7 +29,7 @@ Invariants:
       fills NULL fields, never overwrites manually-set values.
 """
 from __future__ import annotations
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 
 import json
 import logging
@@ -205,7 +205,7 @@ Rules:
 
 
 def _call_haiku(prompt: str) -> Optional[dict]:
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         log.warning("ANTHROPIC_API_KEY not set — cannot classify video")
         return None

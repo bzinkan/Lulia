@@ -20,7 +20,7 @@ layout, templates, video length, lesson pacing.
 Falls back gracefully if a pack doesn't exist — the crew still runs, just
 without developmental constraints.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 import json
 import logging
@@ -638,7 +638,7 @@ def generate_brief(
     log.info(f"[PedagogyDirector] Generating brief via {pack_id}")
 
     if client is None:
-        client = get_client(api_key=os.environ.get("ANTHROPIC_API_KEY"))
+        client = get_client(api_key=llm_api_key())
 
     # Strip internal metadata before serializing the pack into the prompt
     prompt_pack = {k: v for k, v in pack.items() if not k.startswith("_")}

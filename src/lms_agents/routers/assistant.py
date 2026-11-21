@@ -2,7 +2,7 @@
 Assistant routes — parse natural language prompts into generation parameters,
 and list existing assignments for the "From Existing" picker.
 """
-from src.lms_agents.tools.claude_client import get_client, response_text
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
@@ -105,7 +105,7 @@ async def parse_intent(
     _teacher_id: str = Depends(require_teacher),
 ):
     """Parse a natural language prompt into generation parameters."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
@@ -186,7 +186,7 @@ async def generate_from_prompt(
     from starlette.testclient import TestClient
     # Just call parse_intent directly
     import anthropic as _a
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
@@ -399,7 +399,7 @@ async def topic_suggestions(
 
     activity_desc = _ACTIVITY_META.get(req.activity_type, req.activity_type)
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = llm_api_key()
     if not api_key:
         return {"suggestions": []}
 
