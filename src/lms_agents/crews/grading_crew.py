@@ -75,8 +75,18 @@ def _store_grades(submission_id: str, grades_list: list[dict]):
     conn.close()
 
 
-def _update_mastery(student_id: str | None, grades_list: list[dict], questions: list[dict]):
-    """Update student_mastery table with grading results."""
+def delete_submission(cur, submission_id: str) -> None:
+    """Remove one stored submission, its grades and the mastery rows it wrote.
+    On the caller's cursor: nothing is committed here."""
+    cur.execute("DELETE FROM student_mastery WHERE submission_id = %s::uuid", (submission_id,))
+    cur.execute("DELETE FROM grades WHERE submission_id = %s::uuid", (submission_id,))
+    cur.execute("DELETE FROM submissions WHERE submission_id = %s::uuid", (submission_id,))
+
+
+def _update_mastery(student_id: str | None, grades_list: list[dict], questions: list[dict],
+                    submission_id: str | None = None):
+    """Update student_mastery table with grading results. ``submission_id`` ties
+    the rows to the submission, so they go when it is replaced."""
     if not student_id:
         return
     # Group grades by standard
@@ -102,9 +112,9 @@ def _update_mastery(student_id: str | None, grades_list: list[dict], questions: 
         cur.execute(
             """INSERT INTO student_mastery
                (mastery_id, student_id, standard_id, total_questions,
-                correct_questions, mastery_percentage, trend)
-               VALUES (%s, %s::uuid, %s, %s, %s, %s, 'stable')""",
-            (str(uuid4()), student_id, std, data["total"], data["correct"], pct),
+                correct_questions, mastery_percentage, trend, submission_id)
+               VALUES (%s, %s::uuid, %s, %s, %s, %s, 'stable', %s::uuid)""",
+            (str(uuid4()), student_id, std, data["total"], data["correct"], pct, submission_id),
         )
     conn.commit()
     cur.close()
@@ -175,7 +185,7 @@ def grade_scan_pages(
         file_url, responses, confidence, flagged, status,
     )
     _store_grades(submission_id, grades_list)
-    _update_mastery(student_id, grades_list, questions)
+    _update_mastery(student_id, grades_list, questions, submission_id)
 
     total_earned = sum(g["points_earned"] for g in grades_list)
     total_possible = sum(g["points_possible"] for g in grades_list)
@@ -217,7 +227,7 @@ def grade_digital_submission(
         None, responses, None, None, "graded",
     )
     _store_grades(submission_id, grades_list)
-    _update_mastery(student_id, grades_list, questions)
+    _update_mastery(student_id, grades_list, questions, submission_id)
 
     total_earned = sum(g["points_earned"] for g in grades_list)
     total_possible = sum(g["points_possible"] for g in grades_list)
@@ -271,7 +281,7 @@ def grade_manual_submission(
         None, scores, None, None, "graded",
     )
     _store_grades(submission_id, grades_list)
-    _update_mastery(student_id, grades_list, questions)
+    _update_mastery(student_id, grades_list, questions, submission_id)
 
     total_earned = sum(g["points_earned"] for g in grades_list)
     total_possible = sum(g["points_possible"] for g in grades_list)

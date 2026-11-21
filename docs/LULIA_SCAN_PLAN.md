@@ -111,8 +111,10 @@ Separate repo `lulia-scan` (not in the app repo): CAD and print files, parts lis
 
 **Status (2026-11-21):** Stage 0 passed on screen (26 of 26 codes read after a simulated bad photocopy; the
 real copier test is Brian's to run). Stage 1 is built as Phase 52 on branch `claude/lulia-scan-stage1`,
-with two changes from the list above: files are uploaded through the API (multipart) rather than presigned
-URLs, and the scan code is the only thing stamped (no template change; the page prints at 93%).
+with one change from the list above: the scan code is the only thing stamped (no template change; the page
+prints at 93%). Added after the first build: a file can go straight to storage through a signed address
+(the multipart route stays for devices), a re-scan replaces the student's earlier copy and borrows a page it
+lacks from it, and an exit ticket can carry a code when it prints one to a page.
 
 ## Verification
 

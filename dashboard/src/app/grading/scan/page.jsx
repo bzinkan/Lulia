@@ -232,6 +232,16 @@ function Results({ batch, roster, onAssigned }) {
         ))}
       </div>
 
+      {s.replaced > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+          {s.replaced === 1 ? '1 paper was' : `${s.replaced} papers were`} scanned before. The new scan took the place of the earlier one.
+        </p>
+      )}
+      {batch.rescanned_later > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+          {batch.rescanned_later === 1 ? '1 paper from this stack was' : `${batch.rescanned_later} papers from this stack were`} scanned again later. The later scan holds the grade.
+        </p>
+      )}
       {(batch.missing || []).length > 0 && (
         <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
           <b style={{ color: 'var(--text-dark)' }}>Not in the stack:</b> {batch.missing.map((m) => m.label).join(', ')}
@@ -281,6 +291,25 @@ function Results({ batch, roster, onAssigned }) {
   );
 }
 
+// One scan goes straight to storage through a signed address, so a large PDF
+// never passes through the API. If storage cannot be reached from this browser,
+// the same file is sent through the API instead; the unused slot is dropped
+// when the batch is completed.
+async function sendScan(batchId, file) {
+  try {
+    const slot = await apiFetch(`/api/v1/scan-batches/${batchId}/uploads`, {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream' }),
+    });
+    const put = await fetch(slot.upload_url, { method: 'PUT', headers: slot.upload_headers || {}, body: file });
+    if (!put.ok) throw new Error(`Upload ${put.status}`);
+  } catch {
+    const form = new FormData();
+    form.append('file', file);
+    await apiUpload(`/api/v1/scan-batches/${batchId}/files`, form);
+  }
+}
+
 export default function ScanPage() {
   const { activeClassId, activeClass } = useClassContext();
   const [roster, setRoster] = useState([]);
@@ -322,9 +351,7 @@ export default function ScanPage() {
       const ordered = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       for (let i = 0; i < ordered.length; i++) {
         setProgress(`Sending ${i + 1} of ${ordered.length}`);
-        const form = new FormData();
-        form.append('file', ordered[i]);
-        await apiUpload(`/api/v1/scan-batches/${made.batch_id}/files`, form);
+        await sendScan(made.batch_id, ordered[i]);
       }
       await apiFetch(`/api/v1/scan-batches/${made.batch_id}/complete`, { method: 'POST' });
       setPhase('reading');

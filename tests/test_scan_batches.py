@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import time
 import uuid
 
 import httpx
@@ -286,7 +287,8 @@ SHEET_HTML = """<!DOCTYPE html><html><head><style>@page { size: letter; margin: 
 <div class="q pb">3. 6 + 6 = ______</div></body></html>"""
 
 
-def _new_assignment(teacher_id: str, class_id: str | None, template: str = "worksheet") -> str:
+def _new_assignment(teacher_id: str, class_id: str | None, template: str = "worksheet",
+                    html: str | None = None) -> str:
     aid = str(uuid.uuid4())
     questions = [{"question_number": n, "question_text": t, "answer": a, "standard_code": "1.OA.C.6"}
                  for n, t, a in ((1, "3 + 4", "7"), (2, "9 + 2", "11"), (3, "6 + 6", "12"))]
@@ -299,7 +301,7 @@ def _new_assignment(teacher_id: str, class_id: str | None, template: str = "work
         "questions, answer_key, status, file_paths, version) "
         "VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, 'print', %s, %s, 'ready', %s, 1)",
         (aid, teacher_id, class_id, "Adding Within 20", template, json.dumps(questions), json.dumps(key),
-         json.dumps({"student_html": SHEET_HTML})),
+         json.dumps({"student_html": html or SHEET_HTML})),
     )
     conn.commit()
     cur.close()
@@ -376,6 +378,8 @@ def test_a_paired_device_can_upload_and_nothing_else(world):
     page = si.jpeg(Image.new("L", (600, 800), 250))
     assert httpx.post(f"{API}/api/v1/scan-batches/{batch}/files", headers=dev, timeout=30,
                       files={"file": ("p1.jpg", page, "image/jpeg")}).json()["files"] == 1
+    slot = httpx.post(f"{API}/api/v1/scan-batches/{batch}/uploads", headers=dev, timeout=15, json={"filename": "p2.jpg"})
+    assert slot.status_code == 200 and slot.json()["files"] == 2
     status = httpx.get(f"{API}/api/v1/scan-batches/{batch}", headers=dev, timeout=15).json()
     assert status["status"] == "open" and status["source"] == "device" and "copies" not in status
     # a batch the teacher opened, the class list, the sheet, a teacher route: all closed to it
@@ -396,9 +400,63 @@ def test_a_paired_device_can_upload_and_nothing_else(world):
     assert httpx.post(f"{API}/api/v1/scan-batches", headers={"X-Lulia-Device": "nope"}, json={}, timeout=15).status_code == 401
 
 
-def test_codes_are_refused_where_one_code_could_cover_two_students(world):
-    ticket = _new_assignment(world["a"]["teacher_id"], world["class_id"], template="exit_ticket")
-    r = httpx.get(f"{API}/api/v1/assignments/{ticket}/coded-pdf", headers=_auth(world["a"]), timeout=30)
+def _ticket_html(grade: str | None = None) -> str:
+    from src.lms_agents.tools.template_renderer import render_template
+    content = {"title": "Adding Within 20", "instructions": "Answer each one.",
+               "questions": [{"question_number": n, "question_text": t, "answer": a}
+                             for n, t, a in ((1, "3 + 4", "7"), (2, "9 + 2", "11"), (3, "6 + 6", "12"))]}
+    return render_template("exit_ticket", content, meta={"grade": grade} if grade else None)
+
+
+def test_an_exit_ticket_is_coded_one_to_a_page(world):
+    """Two tickets share a printed page, and one code must never cover two
+    students: the coded copy keeps one ticket."""
+    for grade in (None, "4"):
+        html = _ticket_html(grade)
+        assert html.count(sc._TICKET_OPEN) == 2                    # the ordinary print: two to a page
+        one = sc.one_ticket(html)
+        assert one.count(sc._TICKET_OPEN) == 1 and sc._TICKET_CUT not in one
+        assert one.count("3 + 4") == 1 and sc.one_ticket(one) == one
+    with pytest.raises(sc.CodesUnavailable):                       # two tickets that are not the same ticket
+        sc.one_ticket(html.replace("3 + 4", "3 + 5", 1))
+    a = world["a"]
+    ticket = _new_assignment(a["teacher_id"], world["class_id"], template="exit_ticket", html=html)
+    r = httpx.get(f"{API}/api/v1/assignments/{ticket}/coded-pdf", headers=_auth(a), timeout=120)
+    assert r.status_code == 200 and r.json()["variant"] == "coded"
+    doc = fitz.open(stream=_stored_pdf(f"assignments/{ticket}/v1/coded.pdf"), filetype="pdf")
+    assert len(doc) == 1 and doc[0].get_text().count("9 + 2") == 1
+    assert si.read_page(_scan(doc[0], rotate=1.0))["status"] == "matched"
+
+
+@pytest.mark.parametrize("template", ["worksheet", "exit_ticket"])
+@pytest.mark.parametrize("grade", [None, "1", "4"])
+def test_the_blanked_box_reaches_the_line_the_name_is_written_on(template, grade):
+    """Each look puts the Name line somewhere else (beside the label, or under
+    it). Whatever the look, the box that is painted white before a model sees
+    the scan covers the label, the rule and the space a name is written in."""
+    from src.lms_agents.tools.assignment_pdf import html_to_pdf_bytes
+    from src.lms_agents.tools.template_renderer import render_template
+    content = {"title": "Adding Within 20", "instructions": "Answer each one.",
+               "questions": [{"question_number": n, "question_text": "3 + 4", "answer": "7"} for n in range(1, 4)]}
+    html = render_template(template, content, meta={"grade": grade} if grade else None)
+    page = fitz.open(stream=html_to_pdf_bytes(sc.one_ticket(html) if template == "exit_ticket" else html), filetype="pdf")[0]
+    label = min((r for r in page.search_for("Name") if r.y1 < page.rect.height * 0.4), key=lambda r: (r.y0, r.x0))
+    x0, y0, x1, y1 = sc.find_name_rect(page)
+    date = [r.x0 for r in page.search_for("Date") if abs(r.y0 - label.y0) < 6 and r.x0 > label.x1]
+    edge = min(date) if date else label.x0 + 250                      # the Date line beside it is not a name
+    rules = [d["rect"] for d in page.get_drawings()
+             if d["rect"].height < 3 and d["rect"].width > 40 and label.y1 - 2 < d["rect"].y0 < label.y1 + 32
+             and d["rect"].x1 > label.x0 and d["rect"].x0 < edge]
+    to_stamped = lambda y: sc.STRIP + y * sc.SCALE                    # noqa: E731
+    assert y0 <= to_stamped(label.y0 - 10) and y1 >= to_stamped(label.y1 + 8)
+    for rule in rules:
+        assert y1 >= to_stamped(rule.y1 + 6), (template, grade, rule)
+    assert x1 - x0 >= 60
+
+
+def test_codes_are_refused_for_a_deck_and_for_a_class_with_no_list(world):
+    deck = _new_assignment(world["a"]["teacher_id"], world["class_id"], template="slide_deck")
+    r = httpx.get(f"{API}/api/v1/assignments/{deck}/coded-pdf", headers=_auth(world["a"]), timeout=30)
     assert r.status_code == 409 and "not available" in r.json()["error"]
     empty = _new_class(world["a"])
     r = httpx.get(f"{API}/api/v1/assignments/{world['assignment_id']}/coded-pdf", headers=_auth(world["a"]),
@@ -461,7 +519,7 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
         "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
     summary = si.process_batch(batch)
     assert summary == {"pages": 9, "matched": 7, "blank": 1, "unreadable": 0, "unknown_code": 1, "duplicate": 0,
-                       "orphan": 0, "copies": 4, "submissions": 4, "needs_review": 2}
+                       "orphan": 0, "copies": 4, "submissions": 4, "needs_review": 2, "replaced": 0}
     assert [len(p) for p in sent] == [2, 2, 2, 1]
     # what the reader was sent has no strip and no code on it
     first = Image.open(io.BytesIO(sent[0][0])).convert("L")
@@ -500,3 +558,136 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
     assert httpx.post(f"{API}/api/v1/scan-batches/{batch}/complete", headers=_auth(a), timeout=15).status_code == 409
     assert httpx.post(f"{API}/api/v1/scan-batches/{batch}/files", headers=_auth(a), timeout=15,
                       files={"file": ("x.jpg", b"x", "image/jpeg")}).status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# 6. A copy scanned again, and a scan sent straight to storage
+# ---------------------------------------------------------------------------
+def _stub_reader(monkeypatch) -> list:
+    sent: list = []
+
+    def fake_reader(pages, questions):
+        sent.append(pages)
+        return {"responses": {"1": "7", "2": "11", "3": "12"}, "confidence": {"1": 0.9, "2": 0.9, "3": 0.9},
+                "flagged": [], "student_name": None}
+
+    monkeypatch.setattr(grading_crew, "process_pages_with_vision", fake_reader)
+    monkeypatch.setattr(grading_crew, "grade_question", lambda resp, correct: {
+        "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
+    return sent
+
+
+def _run_stack(a: dict, class_id: str, images) -> tuple[str, dict]:
+    batch = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), json={"class_id": class_id}, timeout=15).json()["batch_id"]
+    httpx.post(f"{API}/api/v1/scan-batches/{batch}/files", headers=_auth(a), timeout=60,
+               files={"file": ("stack.pdf", _pdf_of(images), "application/pdf")}).raise_for_status()
+    return batch, si.process_batch(batch)
+
+
+def _count(cur, sql: str, *args) -> int:
+    cur.execute(sql, args)
+    return cur.fetchone()[0]
+
+
+def test_a_rescan_takes_the_place_of_the_earlier_copy(world, monkeypatch):
+    """Sam's page 2 is missing from the first stack. Scanning only that page later
+    completes the copy from the stored page 1 and replaces the first submission:
+    one grade, one set of mastery rows. A copy the teacher corrected by hand is
+    never removed by a scan."""
+    a, class_id = world["a"], world["class_id"]
+    aid = _new_assignment(a["teacher_id"], class_id)
+    sam = world["students"][12]["student_id"]
+    conn = get_connection()
+    cur = conn.cursor()
+    code = sc.issue_code(conn, teacher_id=a["teacher_id"], assignment_id=aid, version=1, class_id=class_id, student_id=sam)
+    pdf, _ = sc.stamp_pdf(_source_pdf(2), [{"code": code, "label": "Sam  (#12)"}], "Adding Within 20")
+    doc = fitz.open(stream=pdf, filetype="pdf")
+    sent = _stub_reader(monkeypatch)
+    subs = "SELECT COUNT(*) FROM submissions WHERE assignment_id = %s::uuid AND student_id = %s::uuid"
+    mastery = "SELECT COUNT(*) FROM student_mastery WHERE student_id = %s::uuid"
+    mastery_before = _count(cur, mastery, sam)
+
+    first, s1 = _run_stack(a, class_id, [_scan(doc[0])])
+    assert (s1["submissions"], s1["needs_review"], s1["replaced"]) == (1, 1, 0)
+    second, s2 = _run_stack(a, class_id, [_scan(doc[1], rotate=1.0)])
+    assert (s2["submissions"], s2["needs_review"], s2["replaced"], s2["matched"]) == (1, 0, 1, 1)
+    assert [len(p) for p in sent] == [1, 2]                       # the second reading had both pages
+    conn.commit()
+    assert _count(cur, subs, aid, sam) == 1
+    assert _count(cur, mastery, sam) == mastery_before + 1
+
+    view = httpx.get(f"{API}/api/v1/scan-batches/{second}", headers=_auth(a), timeout=30).json()
+    assert [(c["status"], c["earned"], c["possible"]) for c in view["copies"]] == [("graded", 4.0, 4.0)]
+    assert "from the earlier scan" in view["copies"][0]["note"] and view["rescanned_later"] == 0
+    old = httpx.get(f"{API}/api/v1/scan-batches/{first}", headers=_auth(a), timeout=30).json()
+    assert old["copies"] == [] and old["problems"] == [] and old["rescanned_later"] == 1
+    assert sam not in [m["student_id"] for m in old["missing"]] and len(old["missing"]) == 2
+
+    # the teacher corrects a mark by hand: the next scan is kept beside it and sent for review
+    cur.execute("UPDATE grades SET teacher_override = true WHERE submission_id = %s::uuid AND question_number = 1",
+                (view["copies"][0]["submission_id"],))
+    conn.commit()
+    third, s3 = _run_stack(a, class_id, [_scan(doc[0]), _scan(doc[1])])
+    assert (s3["submissions"], s3["needs_review"], s3["replaced"]) == (1, 1, 0)
+    conn.commit()
+    assert _count(cur, subs, aid, sam) == 2
+    note = httpx.get(f"{API}/api/v1/scan-batches/{third}", headers=_auth(a), timeout=30).json()["copies"][0]["note"]
+    assert "corrected by hand" in note
+    # reading the same batch again does not add a third
+    assert si.process_batch(third)["submissions"] == 1
+    conn.commit()
+    assert _count(cur, subs, aid, sam) == 2
+    assert _count(cur, mastery, sam) == mastery_before + 2
+    cur.close()
+    conn.close()
+
+
+def test_a_scan_can_go_straight_to_storage(world, monkeypatch):
+    """The API signs a place to PUT each file and never sees the bytes, so it
+    checks storage when the batch is completed: a file that never arrived or is
+    over the limit is left out."""
+    from src.lms_agents.routers import scan_batches as sb
+    from src.lms_agents.tools import storage
+    a = world["a"]
+    bucket = si.scans_bucket()
+    batch = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), json={}, timeout=15).json()["batch_id"]
+    url = f"{API}/api/v1/scan-batches/{batch}/uploads"
+    slots = [httpx.post(url, headers=_auth(a), timeout=15, json={"filename": name, "content_type": "image/jpeg"}).json()
+             for name in ("page 1.jpg", "never sent.jpg", "too big.jpg")]
+    assert [s["files"] for s in slots] == [1, 2, 3]
+    assert all(s["upload_headers"] == {"Content-Type": "image/jpeg"} for s in slots)
+    assert all("Signature" in s["upload_url"] and "/in/000" in s["upload_url"] for s in slots)
+    public = os.environ.get("S3_PUBLIC_ENDPOINT")
+    if public and os.environ.get("S3_ENDPOINT"):
+        assert all(s["upload_url"].startswith(public.rstrip("/") + "/") for s in slots)   # an address the browser can reach
+    assert httpx.post(url, headers=_auth(world["b"]), json={}, timeout=15).status_code == 403
+
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT storage_key FROM scan_files WHERE batch_id = %s::uuid ORDER BY seq", (batch,))
+    keys = [r[0] for r in cur.fetchall()]
+    small = si.jpeg(Image.new("L", (600, 800), 250))
+    storage.put_bytes(bucket, keys[0], small, content_type="image/jpeg")           # what the browser's PUT does
+    storage.put_bytes(bucket, keys[2], small + bytes(64), content_type="image/jpeg")
+    assert storage.size(bucket, keys[0]) == len(small) and storage.size(bucket, keys[1]) is None
+    monkeypatch.setattr(sb, "MAX_FILE_BYTES", len(small))
+    kept, skipped = sb._drop_unusable_files(conn, batch)
+    assert kept == 1 and skipped == [{"filename": "never sent.jpg", "reason": "not_received"},
+                                     {"filename": "too big.jpg", "reason": "too_large"}]
+    assert storage.size(bucket, keys[2]) is None
+    cur.close()
+    conn.close()
+
+    done = httpx.post(f"{API}/api/v1/scan-batches/{batch}/complete", headers=_auth(a), timeout=30).json()
+    assert done["files"] == 1 and done["skipped"] == []
+    for _ in range(40):
+        view = httpx.get(f"{API}/api/v1/scan-batches/{batch}", headers=_auth(a), timeout=30).json()
+        if view["status"] != "processing":
+            break
+        time.sleep(0.5)
+    assert view["status"] == "done" and (view["summary"]["pages"], view["summary"]["blank"]) == (1, 1)
+
+    # nothing arrived at all: there is nothing to read
+    empty = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), json={}, timeout=15).json()["batch_id"]
+    httpx.post(f"{API}/api/v1/scan-batches/{empty}/uploads", headers=_auth(a), json={}, timeout=15).raise_for_status()
+    assert httpx.post(f"{API}/api/v1/scan-batches/{empty}/complete", headers=_auth(a), timeout=30).status_code == 409

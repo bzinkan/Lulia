@@ -11,6 +11,7 @@ the strip and the handwritten Name line have been painted white.
       -> page 1 of a master copy: read the class-number bubbles
       -> blank the strip and the Name line
       -> group pages into one copy per student -> grade each copy once
+      -> a student's earlier scan of the same sheet is replaced, not kept beside it
 
 Geometry comes from ``sheet_codes``, which printed it.
 """
@@ -315,6 +316,71 @@ def _insert_page(conn, batch_id: str, seq: int, **f) -> None:
     cur.close()
 
 
+# ---------------------------------------------------------------------------
+# A copy that was scanned before
+# ---------------------------------------------------------------------------
+REPLACED_NOTE = "This copy was scanned again later."
+
+
+def earlier_scans(cur, assignment_id: str, student_id: str, not_these: list[str]) -> list[dict]:
+    """The student's scanned copies of this sheet that are already stored, newest
+    first: ``{"submission_id", "corrected"}``. ``corrected`` means the teacher
+    changed a mark by hand, and such a copy is never removed by a scan."""
+    cur.execute(
+        """SELECT s.submission_id::text AS submission_id,
+                  EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = s.submission_id AND g.teacher_override) AS corrected
+           FROM submissions s
+           WHERE s.assignment_id = %s::uuid AND s.student_id = %s::uuid AND s.submission_method = 'scan_batch'
+             AND NOT (s.submission_id::text = ANY(%s))
+           ORDER BY s.created_at DESC""",
+        (assignment_id, student_id, list(not_these)),
+    )
+    return [dict(r) for r in cur.fetchall()]
+
+
+def earlier_pages(cur, submission_id: str, numbers: list[int]) -> dict[int, str]:
+    """``{page number: storage key}`` for the cleaned pages an earlier scan stored."""
+    if not numbers:
+        return {}
+    cur.execute(
+        "SELECT page_number, storage_key FROM scan_pages WHERE submission_id = %s::uuid "
+        "AND page_number = ANY(%s) AND storage_key IS NOT NULL ORDER BY seq",
+        (submission_id, list(numbers)),
+    )
+    out: dict[int, str] = {}
+    for r in cur.fetchall():
+        out.setdefault(r["page_number"], r["storage_key"])
+    return out
+
+
+def replace_scan(cur, submission_id: str) -> None:
+    """Take an earlier scanned copy out: its grades and mastery go, and its pages
+    stay in their batch marked as replaced (the stored images are kept)."""
+    from src.lms_agents.crews.grading_crew import delete_submission
+    cur.execute("UPDATE scan_pages SET submission_id = NULL, status = 'replaced', note = %s "
+                "WHERE submission_id = %s::uuid", (REPLACED_NOTE, submission_id))
+    delete_submission(cur, submission_id)
+
+
+def _clear_previous_run(conn, batch_id: str) -> None:
+    """Reading a batch again starts clean: what its last run stored goes first,
+    except a copy the teacher has corrected by hand."""
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.crews.grading_crew import delete_submission
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT DISTINCT p.submission_id::text AS submission_id FROM scan_pages p
+           WHERE p.batch_id = %s::uuid AND p.submission_id IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = p.submission_id AND g.teacher_override)""",
+        (batch_id,),
+    )
+    for r in cur.fetchall():
+        delete_submission(cur, r["submission_id"])
+    cur.execute("DELETE FROM scan_pages WHERE batch_id = %s::uuid", (batch_id,))
+    conn.commit()
+    cur.close()
+
+
 def process_batch(batch_id: str) -> dict:
     """Read, sort and grade every file of a batch. SYNC and long: run it off the
     request (FastAPI BackgroundTasks runs a sync function in the thread pool)."""
@@ -333,9 +399,8 @@ def process_batch(batch_id: str) -> dict:
         cur.execute("SELECT storage_key, filename FROM scan_files WHERE batch_id = %s::uuid ORDER BY seq, created_at",
                     (batch_id,))
         files = cur.fetchall()
-        cur.execute("DELETE FROM scan_pages WHERE batch_id = %s::uuid", (batch_id,))
-        conn.commit()
         cur.close()
+        _clear_previous_run(conn, batch_id)
         _set_status(conn, batch_id, "processing")
         summary = _process(conn, dict(batch), [dict(f) for f in files], storage)
         _set_status(conn, batch_id, "done", summary)
@@ -414,7 +479,8 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     conn.commit()
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    submissions, review, seen_students = 0, 0, set()
+    submissions, review, replaced, seen_students = 0, 0, 0, set()
+    stored_here: list[str] = []                 # this stack's own submissions are never "earlier"
     for n, copy in enumerate(copies, 1):
         info = codes[copy["code"]]
         note_bits: list[str] = []
@@ -450,36 +516,67 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
             student_name = f"Class number {copy['class_number']}"
         expected = max(p["pages"] for p in copy["pages"].values())
         missing = [i for i in range(1, expected + 1) if i not in copy["pages"]]
-        if missing:
-            note_bits.append("Missing page " + ", ".join(str(i) for i in missing) + ".")
         name_rect = (info.get("meta") or {}).get("name_rect")
-        ordered = [copy["pages"][i] for i in sorted(copy["pages"])]
-        keys, blobs = [], []
-        for p in ordered:
+        # sheets: page number -> (cleaned image, storage key, the scanned page or None when borrowed)
+        sheets: dict[int, tuple[bytes, str, dict | None]] = {}
+        for i in sorted(copy["pages"]):
+            p = copy["pages"][i]
             clean = jpeg(blank_private(p["upright"], name_rect, p["page"]))
             key = f"scan-batches/{batch_id}/copy{n:03d}/p{p['page']}.jpg"
             storage.put_bytes(bucket, key, clean, content_type="image/jpeg")
-            keys.append(key)
-            blobs.append(clean)
-        note = " ".join(note_bits) or None
+            sheets[i] = (clean, key, p)
+        # A copy this student handed in before: a page missing now is taken from it,
+        # and it is replaced once this one is graded.
+        earlier = earlier_scans(cur, copy["assignment_id"], student_id, stored_here) if student_id else []
+        info_bits: list[str] = []
+        if missing and earlier:
+            borrowed = []
+            for i, key in sorted(earlier_pages(cur, earlier[0]["submission_id"], missing).items()):
+                buf = io.BytesIO()
+                try:
+                    storage.get_to_fileobj(bucket, key, buf)
+                except Exception:  # noqa: BLE001 - a page that cannot be fetched stays missing
+                    continue
+                sheets[i] = (buf.getvalue(), key, None)
+                borrowed.append(i)
+            if borrowed:
+                missing = [i for i in missing if i not in borrowed]
+                info_bits.append("Page " + ", ".join(str(i) for i in borrowed) + " is from the earlier scan.")
+        if missing:
+            note_bits.append("Missing page " + ", ".join(str(i) for i in missing) + ".")
+        if any(e["corrected"] for e in earlier):
+            note_bits.append("An earlier scan of this copy has marks you corrected by hand, so both are kept.")
+        ordered = [sheets[i] for i in sorted(sheets)]
+        note = " ".join(note_bits + info_bits) or None
         submission_id, status = None, "matched"
         try:
-            result = grade_scan_pages(copy["assignment_id"], blobs, student_id=student_id, student_name=student_name,
-                                      file_url=keys[0], method="scan_batch", force_review=bool(note_bits))
+            result = grade_scan_pages(copy["assignment_id"], [s[0] for s in ordered], student_id=student_id,
+                                      student_name=student_name, file_url=ordered[0][1], method="scan_batch",
+                                      force_review=bool(note_bits))
             if result.get("error"):
                 raise RuntimeError(result["error"])
             submission_id = result["submission_id"]
+            stored_here.append(submission_id)
             submissions += 1
             review += result["status"] == "needs_review"
         except Exception as exc:  # noqa: BLE001 - one copy failing must not lose the rest
             log.exception(f"[scan_ingest] grading failed for copy {n} of batch {batch_id}")
             status, note = "failed", f"{note or ''} Grading failed: {exc}"[:240].strip()
-        for p, key in zip(ordered, keys):
-            counts["matched"] += 1
-            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
+        first_seq = min(p["seq"] for p in copy["pages"].values())
+        for i in sorted(sheets):
+            _, key, p = sheets[i]
+            if p is not None:
+                counts["matched"] += 1
+            _insert_page(conn, batch_id, p["seq"] if p else first_seq, code=copy["code"], page=i, pages=expected,
                          assignment_id=copy["assignment_id"], student_id=student_id,
                          class_number=copy["class_number"], status=status, note=note, storage_key=key,
                          submission_id=submission_id)
+        if submission_id:                       # only a copy that was graded takes the place of an earlier one
+            for e in earlier:
+                if not e["corrected"]:
+                    replace_scan(cur, e["submission_id"])
+                    replaced += 1
         conn.commit()
     cur.close()
-    return {**counts, "copies": len(copies), "submissions": submissions, "needs_review": int(review)}
+    return {**counts, "copies": len(copies), "submissions": submissions, "needs_review": int(review),
+            "replaced": replaced}

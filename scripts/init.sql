@@ -591,8 +591,10 @@ CREATE TABLE student_mastery (
     correct_questions INTEGER,
     mastery_percentage DECIMAL,
     last_assessed TIMESTAMP DEFAULT NOW(),
-    trend VARCHAR
+    trend VARCHAR,
+    submission_id UUID            -- the submission that wrote the row (alembic 0014); removed with it on a re-scan
 );
+CREATE INDEX idx_student_mastery_submission ON student_mastery(submission_id);
 
 -- ============================================
 -- ANALYTICS

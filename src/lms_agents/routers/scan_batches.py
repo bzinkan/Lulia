@@ -30,6 +30,7 @@ router = APIRouter(prefix="", tags=["Lulia Scan"])
 
 MAX_FILE_BYTES = 80 * 1024 * 1024
 MAX_FILES = 200
+UPLOAD_URL_SECONDS = 900
 PAIRING_MINUTES = 15
 
 
@@ -258,6 +259,74 @@ async def add_file(batch_id: UUID, file: UploadFile = File(...), actor: dict = D
     return {"batch_id": str(batch_id), "files": seq + 1}
 
 
+class UploadIn(BaseModel):
+    filename: Optional[str] = Field(None, max_length=200)
+    content_type: Optional[str] = Field(None, max_length=100)
+
+
+@router.post("/scan-batches/{batch_id}/uploads")
+async def start_upload(batch_id: UUID, body: UploadIn, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+    """A place to PUT one scanned PDF or page image straight into storage, so a
+    large scan never passes through the API. Send ``upload_headers`` exactly as
+    given. Order of asking is the order of the stack. A file that never arrives,
+    or is empty or over the size limit, is left out when the batch is completed."""
+    batch = _batch_for(conn, str(batch_id), actor)
+    if batch["status"] != "open":
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
+    seq = cur.fetchone()[0]
+    if seq >= MAX_FILES:
+        cur.close()
+        raise HTTPException(status_code=409, detail="This batch is full. Start another one.")
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", body.filename or "scan")[-80:]
+    key = f"scan-batches/{batch_id}/in/{seq:04d}_{safe}"
+    content_type = (body.content_type or "application/octet-stream").strip()
+    try:
+        signed = await asyncio.to_thread(storage.presigned_put, scan_ingest.scans_bucket(), key, content_type,
+                                         UPLOAD_URL_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        cur.close()
+        log.error(f"[scan] could not sign an upload for batch {batch_id}: {exc}")
+        raise HTTPException(status_code=502, detail="Could not prepare the upload.")
+    cur.execute(
+        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s)",
+        (str(batch_id), seq, key, body.filename, content_type),
+    )
+    conn.commit()
+    cur.close()
+    return {"batch_id": str(batch_id), "files": seq + 1, "upload_url": signed["url"],
+            "upload_headers": signed["headers"], "expires_in": UPLOAD_URL_SECONDS,
+            "max_bytes": MAX_FILE_BYTES}
+
+
+def _drop_unusable_files(conn, batch_id: str) -> tuple[int, list[dict]]:
+    """Check every file of a batch against storage (SYNC). A direct upload is not
+    seen by the API, so a file that never arrived, is empty or is over the limit
+    is dropped here. Returns ``(files kept, [{"filename", "reason"}])``."""
+    bucket = scan_ingest.scans_bucket()
+    cur = conn.cursor()
+    cur.execute("SELECT file_id::text, storage_key, filename FROM scan_files WHERE batch_id = %s::uuid ORDER BY seq",
+                (batch_id,))
+    kept, skipped = 0, []
+    for file_id, key, filename in cur.fetchall():
+        size = storage.size(bucket, key)
+        if size and size <= MAX_FILE_BYTES:
+            kept += 1
+            continue
+        reason = "too_large" if size else "not_received"
+        if size:
+            try:
+                storage.delete(bucket, key)
+            except Exception:  # noqa: BLE001 - the row goes either way
+                pass
+        cur.execute("DELETE FROM scan_files WHERE file_id = %s::uuid", (file_id,))
+        skipped.append({"filename": filename, "reason": reason})
+    conn.commit()
+    cur.close()
+    return kept, skipped
+
+
 @router.post("/scan-batches/{batch_id}/complete")
 async def complete_batch(batch_id: UUID, background: BackgroundTasks, actor: dict = Depends(scan_actor),
                          conn=Depends(get_db)):
@@ -265,20 +334,20 @@ async def complete_batch(batch_id: UUID, background: BackgroundTasks, actor: dic
     batch = _batch_for(conn, str(batch_id), actor)
     if batch["status"] == "processing":
         return {"batch_id": str(batch_id), "status": "processing"}
-    cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
-    count = cur.fetchone()[0]
-    if not count:
-        cur.close()
-        raise HTTPException(status_code=409, detail="Add at least one scan first.")
     if batch["status"] == "done":
-        cur.close()
         raise HTTPException(status_code=409, detail="This batch has already been graded.")
+    count, skipped = await asyncio.to_thread(_drop_unusable_files, conn, str(batch_id))
+    if not count:
+        detail = "Add at least one scan first."
+        if any(s["reason"] == "too_large" for s in skipped):
+            detail = "Every file was larger than 80 MB. Scan the stack in smaller parts."
+        raise HTTPException(status_code=409, detail=detail)
+    cur = conn.cursor()
     cur.execute("UPDATE scan_batches SET status = 'processing' WHERE batch_id = %s::uuid", (str(batch_id),))
     conn.commit()
     cur.close()
     background.add_task(scan_ingest.process_batch, str(batch_id))
-    return {"batch_id": str(batch_id), "status": "processing", "files": count}
+    return {"batch_id": str(batch_id), "status": "processing", "files": count, "skipped": skipped}
 
 
 def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
@@ -314,10 +383,15 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
     out["copies"] = copies
     cur.execute(
         "SELECT seq, status, note, code, page_number FROM scan_pages WHERE batch_id = %s::uuid "
-        "AND status NOT IN ('matched', 'blank') ORDER BY seq",
+        "AND status NOT IN ('matched', 'blank', 'replaced') ORDER BY seq",
         (batch["batch_id"],),
     )
     out["problems"] = [dict(r) for r in cur.fetchall()]
+    # Copies of this stack that a later scan took the place of: not graded here any more, and not missing.
+    cur.execute("SELECT DISTINCT student_id::text AS student_id FROM scan_pages WHERE batch_id = %s::uuid "
+                "AND status = 'replaced'", (batch["batch_id"],))
+    rescanned = {r["student_id"] for r in cur.fetchall()}
+    out["rescanned_later"] = len(rescanned)
     # Who is missing: the class list of the batch's class, or of the one class the personal copies came from.
     class_id = batch.get("class_id")
     if not class_id:
@@ -330,7 +404,7 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
         class_id = found[0] if len(found) == 1 else None
     out["missing"] = []
     if class_id and batch["status"] == "done":
-        seen = {c["student_id"] for c in copies if c["student_id"]}
+        seen = {c["student_id"] for c in copies if c["student_id"]} | {s for s in rescanned if s}
         out["missing"] = [{"student_id": s["student_id"], "label": sheet_codes.student_label(s)}
                           for s in sheet_codes.roster(conn, class_id) if s["student_id"] not in seen]
         out["roster_size"] = len(seen) + len(out["missing"])

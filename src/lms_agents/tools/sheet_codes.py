@@ -11,7 +11,7 @@ A coded copy is the ordinary student PDF with a strip stamped on every page:
 
 Nothing here touches a template: each rendered page is placed at ``SCALE`` under
 the strip with PyMuPDF, so every sheet-family document can carry a code and a
-page of a long sheet gets its own. The geometry constants are shared with
+page of a long sheet gets its own. An exit ticket is coded one ticket to a page. The geometry constants are shared with
 ``scan_ingest``, which reads the same positions back from a scan.
 
 Everything is in PDF points (72 to the inch) on a Letter page.
@@ -53,9 +53,13 @@ PREFIX = "LL1"
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
 _PAYLOAD_RE = re.compile(r"^LL1\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
 
-# Templates a code cannot go on yet: an exit ticket may print two copies to a page
-# (one code would then cover two students) and a deck is not handed in.
-UNCODED_TEMPLATES = ("exit_ticket", "slide_deck")
+# Templates a code cannot go on: a deck is not handed in.
+UNCODED_TEMPLATES = ("slide_deck",)
+
+# An exit ticket prints two copies to a page when they fit. One code would then
+# cover two students, so a coded ticket prints one copy to a page (`one_ticket`).
+_TICKET_OPEN = '<div class="half-page ticket">'
+_TICKET_CUT = '<div class="cut-line sheet-cut"></div>'
 
 
 class CodesUnavailable(RuntimeError):
@@ -160,7 +164,14 @@ def find_name_rect(src_page) -> list[float] | None:
     for d in src_page.search_for("Date"):
         if abs(d.y0 - hit.y0) < 6 and d.x0 > hit.x1:
             right = min(right, d.x0 - 4.0)
-    box = fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, hit.y1 + 9)
+    bottom = hit.y1 + 9
+    # A look may draw the write-on rule under the label instead of beside it; the
+    # name is then written between the two, so the box reaches past that rule.
+    for drawing in src_page.get_drawings():
+        r = drawing["rect"]
+        if r.height < 3 and r.width > 40 and hit.y1 - 2 < r.y0 < hit.y1 + 32 and r.x1 > hit.x0 and r.x0 < right:
+            bottom = max(bottom, r.y1 + 8)
+    box = fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, bottom)
     return [round(CONTENT_X0 + box.x0 * SCALE, 1), round(STRIP + box.y0 * SCALE, 1),
             round(CONTENT_X0 + box.x1 * SCALE, 1), round(STRIP + box.y1 * SCALE, 1)]
 
@@ -223,6 +234,25 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
 # ---------------------------------------------------------------------------
 # The coded PDF of a stored assignment
 # ---------------------------------------------------------------------------
+def one_ticket(html: str) -> str:
+    """The student page of an exit ticket with a single ticket on it.
+
+    `render_exit_ticket` prints the same ticket twice with a cut line between
+    when two fit; the second one is taken out here, so the stored page and the
+    templates stay as they are. A page that already holds one ticket comes back
+    unchanged. A page with two tickets in a shape this cannot take apart safely
+    is refused rather than coded for two students at once.
+    """
+    if html.count(_TICKET_OPEN) < 2:
+        return html
+    parts = html.split(_TICKET_CUT)
+    start = parts[0].find(_TICKET_OPEN)
+    ticket = parts[0][start:] if start >= 0 else ""
+    if len(parts) != 2 or html.count(_TICKET_OPEN) != 2 or not ticket or not parts[1].startswith(ticket):
+        raise CodesUnavailable("Scan codes are not available for this exit ticket: it prints two to a page.")
+    return parts[0] + parts[1][len(ticket):]
+
+
 def student_label(student: dict) -> str:
     name = (student.get("display_name") or "").strip()
     number = student.get("class_number")
@@ -260,6 +290,8 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     html = html_for(row, "student")
     if not html.strip():
         raise PdfUnavailable("This assignment has no rendered copy yet.")
+    if template == "exit_ticket":
+        html = one_ticket(html)
     version = int(row.get("version") or 1)
     students = roster(conn, class_id) if class_id else []
     if class_id and not students:
