@@ -12,7 +12,7 @@ Plan: `docs/LULIA_SCAN_PLAN.md` (a two-camera grader for about $200 of parts; so
 - **Privacy.** Before this, the whole page went to the vision model with the handwritten name on it and only a prompt line asking it to look away. Now the name is not in the image.
 - **Scan devices** (for the machine in later stages): `POST /scan-devices` gives a six-digit code good for 15 minutes; `POST /scan-devices/pair` trades it once for a token kept only as a hash. A device sends `X-Lulia-Device` and can create a batch, add files to its own batches, complete them and read counts; it is not a teacher session.
 - **Dashboard.** `/grading/scan` is now "Scan a stack": class list editor, print the master or the class set, upload the scan, then counts, who is missing, what needs review and a "Whose paper is this?" picker.
-- Schema: alembic `0013_lulia_scan` (+ `init.sql`): `students`, `sheet_codes`, `scan_batches`, `scan_files`, `scan_pages`, `scan_devices`. It revises 0011, as the calendar's 0012 does; whichever lands second must be re-pointed. `requirements.txt`: `segno`, `zxing-cpp`.
+- Schema: alembic `0013_lulia_scan` (+ `init.sql`): `students`, `sheet_codes`, `scan_batches`, `scan_files`, `scan_pages`, `scan_devices`. It follows the calendar's `0012_calendar_items`. `requirements.txt`: `segno`, `zxing-cpp`.
 - Measured: 26 of 26 codes read after simulated blur, fade, noise and skew at 150 dpi (0 of 26 before the code was enlarged and the second read added). One live run on a stored grade 1 sheet, two master copies of three pages, one upside down: both students matched by their bubbles and all 16 answers graded as written (typed digits, not real handwriting).
 - Not done: a real copier or phone scan, real handwriting, presigned uploads, re-scanning a student replaces nothing (a second submission is stored), the machine itself.
 - Tests: `tests/test_scan_batches.py` (22). Full suite 421 passed, 3 skipped.
@@ -25,9 +25,98 @@ Brian looked at the same stored sheets in five looks and asked for the chip and 
 - **Ink saver** is the grade's own page with every fill and colour taken out (`sheet_looks.apply_ink_saver`, a stylesheet added after the render). Drawings keep their shading as grey, pictures print in one colour, and the header art is left off. The layout and the page count are the colour sheet's own.
 - **No model call.** `assignment_refiner.change_look` renders the stored content again and stores a new row (`version` + 1, `source_assignment_id` = the original, `design_theme` = the look). The content, the answer key and the checker's report are copied through unchanged, and the original row is not touched.
 - **Create turn** `action: "look"` with `look`, and typed requests ("black and white version", "save ink", "back to colour") take the same route (`create_orchestrator.look_from_text`), never the model edit path.
-- A refine of an ink saver sheet stays ink saver. A deck made from one is a normal colour deck, and a deck or a fixed shelf copy has no chip.
+- A refine of an ink saver sheet stays ink saver. A deck made from one is a normal colour deck, and a deck, a fixed shelf copy or an online Label the Diagram activity (Phase 49) has no chip.
 - The three colour themes (`modern_clean`, `playful_primary`, `nature_earth`) are not offered: they render the classic sheet, which prints the teacher's worked example on a K-2 student copy and ran a grade 4 sheet to 3 pages instead of 2.
 - Tests: `tests/test_change_look.py` (14). Full suite 386 passed, 3 skipped.
+
+## Phase 50 — A calendar for the teacher's week (2026-11-20)
+- Why: Brian looked at the launch app and asked for a calendar: "ideally it would their weekly lesson plan and whatever they would like to put in it". The Phase 26 calendar was hidden in launch mode, showed a month of assignment chips and allowed one sticky note a day; the lesson a teacher approved in Next Week was not on it at all. He approved a mockup of the week view first (`docs/mockups/calendar_week_mockup.html`)
+- **The week view** (`dashboard/src/app/calendar/page.jsx`, rewritten). Monday to Friday, one column a day, opening on this week (next week once it is the weekend). Each school day shows the lesson from the approved Next Week plan (title, the first three steps with minutes, standard codes; "Whole lesson" opens every step), the materials made for that day (each opens its assignment), the day type (a chip to click; "Mark day" when it is an ordinary school day; no-school days are hatched), and the teacher's own items. Arrows move a week at a time; Month shows the same days small (lesson title, a dot per material or item) and a day opens its week. One column per day on a phone
+- **The teacher's own items**: notes, reminders, meetings and events, any number a day, with an optional start and end time and details. New table `calendar_items` (alembic `0012_calendar_items`, mirrored in `scripts/init.sql`). They belong to the teacher, not to a class, so a staff meeting shows on every class's calendar. The old one-note-a-day field (`school_calendar.notes`) is moved into the table as notes by the migration and cleared
+- **API** (`routers/teacher_calendar.py`, prefix `/teacher-calendar`; not `routers/calendar.py`, which is the curriculum calendar). `GET /days?start=&end=&class_id=` returns every day in the range with `school`, `lesson`, `materials`, `items` (62 days at most; without a class the lesson and materials are empty). `POST /items`, `PUT /items/{id}`, `DELETE /items/{id}`. All behind `require_teacher`; a class or an item that is someone else's is a 403. Day types still go through `PUT /manager/school-calendar/{date}`. No model call anywhere
+- **Where a lesson lands.** `lessons_by_date` puts a plan day on `week_start_date` + the weekday's index, the same rule `planning_crew` uses for the materials' `assigned_date`, so a lesson and its sheets are always on the same day. A unit plan's `weeks` follow each other seven days apart; a newer approved plan for the same day replaces an older one
+- **Which materials show.** Rows dated to the day, plus what was made from them later (a refined version, a slide deck: those rows have no date of their own). Of one sheet's versions in the same format only the newest shows
+- **Launch mode.** Calendar is in the launch nav after Next Week (`Sidebar.jsx`) and `/calendar` left `FULL_ONLY_PREFIXES` (`routeModes.js`). The dashboard's Today's Schedule links to it instead of `/planner`. `DayDetailModal.jsx` is gone (the calendar was its only user); the school-calendar upload and its review modal are unchanged
+- Checked in a browser on a dev copy of the dashboard against seeded data: the week with all four kinds of content, add / edit / delete an item, change a day type, the whole-lesson view, the month view, a phone-width page
+- Not done: Google Calendar sync (parked until AWS). Items do not repeat (no "every Tuesday"). Weekends are not shown, so an item cannot be put on one. The sticky note's handwriting font (Caveat) is requested in `globals.css` but the app's web fonts do not load in the dev build (the `@import` sits after the `@tailwind` lines, which is not this change), so notes fall back to the system cursive
+- Tests: `tests/test_teacher_calendar.py` (20: lessons from a plan, item add / edit / delete, the four kinds of content on a day, validation, tenant isolation)
+
+## Phase 49 — Label the Diagram: an online activity with dropdowns (2026-11-19)
+- Why: Brian turned down a drag-the-labels version of the library diagrams, because "kids usually have trouble with dragging". He suggested "drop down options with multiple choice answers".
+- **The activity** (`label_diagram`, "Label the Diagram" on the Interactive page):
+  - The student sees a library drawing in colour with numbered callouts.
+  - Each number has a dropdown of four words: the right one and three other parts of the same drawing.
+  - Choosing for a number lights it up on the drawing, and clicking a number on the drawing opens its dropdown.
+  - "Check my answers" turns the right numbers green and the wrong ones red, with the right word under each miss. That one check is what is submitted.
+  - The existing submit route grades it like every other activity.
+- **Layout:** a wide drawing (the cell, the water cycle) goes full width above the dropdowns, which sit in a grid. A tall one (the flowering plant) sits beside them. On a phone the drawing stacks on top and stays in view while the student scrolls the dropdowns.
+- **No model call anywhere** (`tools/diagram_activity.py`):
+  - The teacher picks a drawing and its parts on the Interactive page (`GET /interactive/diagrams`, `POST /interactive/diagram-activity`).
+  - A typed topic also works ("plant cell: nucleus, vacuole, chloroplast"; `/assistant/generate-from-prompt` with `template_id = label_diagram`).
+  - "Use existing assignment" also works when the sheet has a library diagram. That path keeps the sheet's labels and numbering, so the page and the paper agree.
+  - A request the library cannot draw gets the list of drawings there are.
+- **Fair choices:** `dropdown_choices` puts the labels in a ring in a hashed order, and each label's wrong choices are the labels that follow it. So every label is a wrong choice equally often, and the right answer moves round the four slots. On the 8-part cell, every word is a wrong choice 3 times and the answer sits in each slot twice. The same labels always give the same choices.
+- **Numbers start in reading order:** the left side top to bottom, then the right side.
+- **The drawing** is `visual_renderer.render_diagram_numbers`: the library drawing with numbered callouts only, with `data-n` on each leader and mark. It is drawn when the page is built and never stored in `content_json`. A sheet's render is unchanged.
+- **Refine:** none. A model rewrite would break the link between labels and parts, so `refine_activity` refuses this type and the dashboard shows no refine chips for it. Its answers are not edited either.
+- **Checked by hand** against a test API and the dashboard from this branch:
+  - An 8-part plant cell activity made from the picker; a water cycle activity made through the API.
+  - Both played through as a student; the submission was stored as 7 of 8 (87.5%).
+  - The picker, the error for an unknown topic, and the phone layout.
+- **Found, not fixed:** activity pages are served from storage (`localhost:9000` locally), but the API's CORS list (`CORS_ORIGINS`, default 3000 and 3001) does not include that address. So no activity of any type can store a student's score locally. The same will hold on AWS unless the activities' public address is in `CORS_ORIGINS`.
+- **On the Create page, so launch mode reaches it.** The Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`), so the activity is offered from Create too (`create_orchestrator._diagram_activity_turn`, action `diagram_activity`):
+  - A topic that names a library drawing ("parts of a plant cell") gets a "Label the plant cell online" button beside the sheet buttons, and a sentence saying so. Nothing is made until it is pressed.
+  - A typed request ("label the water cycle online", "a labeling activity for the plant cell: nucleus, vacuole") makes it at once. It is read without a model (`looks_like_label_online`: a labelling word, an on-screen word, no sheet format named), and it asks no grade or subject.
+  - A sheet whose diagram is a library drawing gets a "Label it online" chip. `GET /assignments/{id}` returns `label_online`, and the activity keeps the sheet's labels and numbering.
+  - A request the library cannot draw gets one button per drawing.
+  - The activity is its own artifact in the thread. Its row keeps the page's address (`file_paths.activity_url`, written by `diagram_activity.deploy`), and the pane shows the live page with Copy student link and Open. There is no print, no key tab and no chips. The trust line reads "Answers are the drawing's own labels".
+  - An edit or "make slides" with the activity on screen gets a note saying how to ask for other parts. Nothing is refined.
+  - Checked in launch mode against a test API: all four routes on 5th grade science, the activity played in the pane, the edit refused. The test rows and pages were removed afterwards.
+- Tests: `tests/test_diagram_activity.py` (44: 27, plus 17 for Create).
+
+## Phase 48 — Science diagrams from a drawn library (2026-11-19)
+- Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time
+- **Drawings are made once, offline.** `scripts/build_diagram_library.py`:
+  - `draft` calls the OpenAI Images API for plain black line art with no text in it, and records every call's tokens and cost in a ledger.
+  - `keep` cleans the chosen draft into ink on a transparent page.
+  - `grid` and `check` draw the hand-placed part anchors over the drawing, so a person can look before anything is committed.
+  - `colour` makes the colour copy.
+  - `spend` totals the ledger.
+- **Four drawings**, all from sunburst at high quality, with part anchors placed by hand in `src/lms_agents/assets/diagrams/manifest.json`:
+  - a plant cell with 14 parts (textbook organelles at Brian's request: nucleus with envelope and nucleolus, rough and smooth ER, Golgi with vesicles, chloroplasts, mitochondrion, ribosomes, vacuole)
+  - a flowering plant (10 parts)
+  - the water cycle (8)
+  - the Earth's layers (4)
+- **Lookup** (`tools/diagram_library.py`): a subject and its part aliases ("ER", "golgi body") are looked up in the manifest, and the PNG is checked against its sha256 and embedded as a data URI. `plan()` gives up, and the word-bank task prints as before, for:
+  - an unknown subject
+  - a label that is not a part
+  - two labels that name one part
+  - a missing or changed file
+- **Labels are drawn by code** (`visual_renderer._render_library_diagram`):
+  - Each label is a numbered callout: a dot on the part and a leader with a white halo.
+  - The student copy has a blank per number and an alphabetical word bank; the key prints each label as the content JSON spells it.
+  - Callouts are numbered in label order, so "step 2" in a question is `labels[1]`.
+  - Long names ("rough endoplasmic reticulum") wrap onto two lines, and callouts are spread so they never overlap.
+  - `answered_on_drawing` is true, so no extra write-on line goes under the drawing.
+  - `_visual_for` hides the labels for the `diagram` alias too.
+- **Colour.** The Images edit endpoint colours the kept drawing, and on the four drawings 96-100% of lines stayed within 3 px of where they were. So the anchors fit the colour copy too.
+  - A copy is kept only when at least 95% of its lines stay put. It is stored as a 64-colour palette PNG (40-106 KB).
+  - The renderer draws two layers: `.diagram-ink` is shown, and `.diagram-colour` is hidden by an SVG attribute.
+  - Sheets print the ink for the copier; slide decks switch to colour.
+- **Slides.** A library drawing sits full width under the text so the numbers can be read from the back of the room. A student practice slide shows numbers and a word bank, while the teacher deck and the teach slides show the labels. This fixed an older leak: practice slides used to print a labelled diagram's labels, which are the answers.
+- **Models compared** (gpt-image-2.6):
+  - sunburst high: about $0.043-0.054 an image, 24-31 s a call. It drew cleaner lines and followed the prompt more closely (leaves in pairs, sepals, organelles).
+  - flare: about $0.036 at medium and $0.042 at high, 6-8 s a call. Its detailed cell was rougher, with marks in the mitochondria that read like letters.
+  - No draft from either model had text in it.
+  - Both models drew the Earth wedge cutaway with the core off the Earth's centre in three tries, so the Earth is a flat cross-section of concentric layers instead.
+  - Colour copies cost about $0.057 each.
+  - Total: $1.17.
+- **Brian's look** (2026-11-19, after a grade 5 water cycle sheet and a grade 6 plant cell sheet and slides): "Everything visually is looking better." He turned down a drag-the-labels Google Slides version because kids usually have trouble dragging, so student tasks stay fill-in. He suggested dropdowns with multiple-choice answers for some.
+- Open:
+  - The Content Agent prompt does not list the library yet, so a generated sheet only uses a drawing when it happens to name a library subject and its parts. A stored grade 5 sheet asked for labels "A", "B", "C" and fell back.
+  - A tall drawing plus its question can leave half a page of white before it.
+  - The interactive Hotspot Labeling activity still asks Gemini for its diagram at run time.
+- Tests: `tests/test_diagram_library.py` (20). `tests/test_chat_first_phase4.py`'s fallback case now uses "animal cell", because "plant cell" draws the library picture.
 
 ## Phase 47 — OpenAI as a second provider for every text call (2026-11-18)
 - Why: Brian's ChatGPT Pro plan comes with $200 of OpenAI API credit a month (claimed in ChatGPT under Settings → Billing, for one API organization; unused credit does not roll over). Spending it on Lulia's model calls instead of paying Anthropic saves money while it lasts

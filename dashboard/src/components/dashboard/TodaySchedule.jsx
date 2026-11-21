@@ -10,7 +10,7 @@ import Link from 'next/link';
  *
  * Empty-state handling: a teacher who has no active plan for today — either
  * because they haven't approved one or because their week starts tomorrow —
- * sees the "no lessons today" empty state with a quick link to the planner.
+ * sees the "no lessons today" empty state with a quick link to the calendar.
  * This is by far the most common cold-start shape, so it needs to look
  * intentional instead of broken.
  */
@@ -58,11 +58,11 @@ export default function TodaySchedule({ data, loading }) {
           Today&apos;s Schedule
         </h2>
         <Link
-          href="/planner"
+          href="/calendar"
           className="text-[13px] font-semibold"
           style={{ color: 'var(--coral)' }}
         >
-          View full planner &rsaquo;
+          View the week &rsaquo;
         </Link>
       </div>
 
@@ -82,11 +82,11 @@ export default function TodaySchedule({ data, loading }) {
             No lessons planned for today.
           </div>
           <Link
-            href="/planner"
+            href="/calendar"
             className="inline-block mt-2 text-[13px] font-semibold"
             style={{ color: 'var(--coral)' }}
           >
-            Open the planner →
+            Open the calendar →
           </Link>
         </div>
       ) : (

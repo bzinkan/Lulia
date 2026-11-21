@@ -1,16 +1,14 @@
 """Lulia Scan stage 1: roster, sheet codes, scan batches, scan devices.
 
 Revision ID: 0013_lulia_scan
-Revises: 0011_chat_first_phase4
+Revises: 0012_calendar_items
 Create Date: 2026-11-21
 
 Stage 1 of docs/LULIA_SCAN_PLAN.md. A printed sheet carries a code that says
 which assignment (and, on a personal copy, which student) it is, so a scanned
 stack can grade itself.
 
-NOTE: `0012_calendar_items` (the week calendar, pull request 17) also revises
-0011. Whichever of the two lands second must point its `down_revision` at the
-other, or Alembic will see two heads.
+It follows `0012_calendar_items` (the week calendar), which landed first.
 
 Additive and idempotent. scripts/init.sql carries the same objects for fresh
 databases, where this revision then no-ops.
@@ -22,7 +20,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "0013_lulia_scan"
-down_revision: Union[str, Sequence[str], None] = "0011_chat_first_phase4"
+down_revision: Union[str, Sequence[str], None] = "0012_calendar_items"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

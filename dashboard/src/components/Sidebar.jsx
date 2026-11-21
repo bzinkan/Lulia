@@ -15,6 +15,8 @@ const navItems = [
   { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
+  // The teacher's week (Phase 50): the plan's lessons, the materials, day types, own items.
+  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
   // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.
   { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
   { label: 'Grades',      icon: 'check.png',      href: '/grades' },
@@ -23,7 +25,6 @@ const navItems = [
   // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
   { label: 'Worksheets',  iconComponent: FileText, href: '/library/worksheets', flag: 'worksheet_library' },
   { label: 'Billing',     icon: 'calculator.png', href: '/billing' },
-  { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar', full: true },
   { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
   { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt', full: true },
   { label: 'Community',   iconComponent: Users,  href: '/community', full: true },

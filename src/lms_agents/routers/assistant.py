@@ -181,6 +181,21 @@ async def generate_from_prompt(
         if not row:
             return JSONResponse({"error": "Class not found"}, status_code=404)
         assert_owner_or_403(authenticated_teacher_id, row[0])
+    # Label the Diagram is built from the diagram library without a model:
+    # the topic names a drawing (and maybe its parts after a colon).
+    if req.output_type == "interactive" and (req.template_id or "").strip() == "label_diagram":
+        from src.lms_agents.tools.diagram_activity import create_activity
+        result = create_activity(
+            teacher_id=req.teacher_id,
+            class_id=req.class_id,
+            topic=(req.topic or req.prompt or "").strip(),
+        )
+        if result.get("error"):
+            return JSONResponse(result, status_code=400)
+        return {
+            "assignment_id": result.get("assignment_id"),
+            "interactive": {k: v for k, v in result.items() if k != "assignment_id"},
+        }
     # Step 1: Parse intent
     intent_req = ParseIntentRequest(prompt=req.prompt, output_type=req.output_type)
     from starlette.testclient import TestClient

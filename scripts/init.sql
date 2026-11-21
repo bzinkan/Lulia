@@ -765,6 +765,23 @@ CREATE TABLE assignment_events (
 CREATE INDEX idx_assignment_events_teacher ON assignment_events(teacher_id, created_at DESC);
 CREATE INDEX idx_assignment_events_assignment ON assignment_events(assignment_id);
 
+-- Teacher calendar (Phase 50): what a teacher puts on their own calendar
+-- (notes, reminders, meetings, events; any number per day). Belongs to the
+-- teacher, not to a class. Mirrors alembic revision 0012_calendar_items.
+CREATE TABLE calendar_items (
+    item_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers ON DELETE CASCADE,
+    item_date DATE NOT NULL,
+    kind VARCHAR NOT NULL DEFAULT 'note',  -- note, reminder, meeting, event
+    title TEXT NOT NULL,
+    details TEXT,
+    start_time TIME,
+    end_time TIME,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_calendar_items_teacher_date ON calendar_items(teacher_id, item_date);
+
 -- ============================================
 -- INTERACTIVE ACTIVITIES
 -- ============================================
