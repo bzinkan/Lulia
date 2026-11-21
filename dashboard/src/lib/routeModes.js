@@ -25,8 +25,9 @@ export function isAdminRoute(pathname = '') {
 // Deliberately NOT listed: '/admin' (the super-admin console has its own auth
 // and must stay reachable in every mode) and '/accommodations' (a launch
 // surface, linked from AccountMenu and listed in the README).
+// '/calendar' left this list in Phase 50: the teacher's week is a launch surface.
 const FULL_ONLY_PREFIXES = [
-  '/analytics', '/calendar', '/clips', '/community', '/design',
+  '/analytics', '/clips', '/community', '/design',
   '/forms', '/interactive', '/my-uploads', '/prebuilt', '/slides', '/videos',
 ];
 

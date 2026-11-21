@@ -1,53 +1,280 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+// The teacher's calendar (Phase 50). A Monday-to-Friday week by default: each
+// school day shows the lesson from the approved Next Week plan, the materials
+// made for it, the day type, and the teacher's own notes, reminders, meetings
+// and events. The Month toggle shows the same days small; a day opens its week.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ChevronLeft, ChevronRight, Upload, Info } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload, Plus } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
-import DayDetailModal from '@/components/DayDetailModal';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
+import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
+import {
+  DAY_TYPE_BY_ID, ITEM_KIND_BY_ID, materialKind, iso, fromIso, addDays, mondayOf,
+  currentSchoolWeek, time12,
+} from '@/components/calendar/calendarShared';
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_TYPE_LABELS = {
-  school_day: null,
-  no_school: 'No school',
-  holiday: 'Holiday',
-  half_day: 'Half day',
-  professional_development: 'PD',
-  snow_day: 'Snow day',
-  break: 'Break',
-};
-const DAY_TYPE_COLORS = {
-  no_school: '#94A3B8',
-  holiday: '#EF4444',
-  half_day: '#E9B44C',
-  professional_development: '#8B5CF6',
-  snow_day: '#3B82F6',
-  break: '#F97316',
-};
+const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+const HATCH = 'repeating-linear-gradient(45deg, var(--cream), var(--cream) 7px, #F2E8D9 7px, #F2E8D9 14px)';
+const LABEL = 'text-[10px] font-extrabold uppercase tracking-wider mb-1.5';
 
-function firstOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
-function isoDate(d) {
-  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function weekLabel(monday) {
+  const fri = addDays(monday, 4);
+  const m = d => d.toLocaleDateString('en-US', { month: 'short' });
+  const left = `${m(monday)} ${monday.getDate()}`;
+  const right = monday.getMonth() === fri.getMonth() ? `${fri.getDate()}` : `${m(fri)} ${fri.getDate()}`;
+  return `${left} – ${right}, ${fri.getFullYear()}`;
 }
-function isSameDay(a, b) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+function DayTypeChip({ school, onClick }) {
+  const t = school && school.day_type !== 'school_day' ? DAY_TYPE_BY_ID[school.day_type] : null;
+  if (!t) {
+    return (
+      <button onClick={onClick} className="cal-quiet text-[10px] font-bold self-start"
+        style={{ color: 'var(--text-light)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
+        Mark day
+      </button>
+    );
+  }
+  return (
+    <button onClick={onClick} title="Change the day type"
+      className="self-start text-left text-[10px] font-extrabold px-2 py-[3px] rounded-full"
+      style={{ color: t.color, background: 'white', border: `1px solid ${t.color}`, cursor: 'pointer' }}>
+      {t.label}{school.label ? ` · ${school.label}` : ''}
+    </button>
+  );
+}
+
+function LessonCard({ lesson, onOpen }) {
+  const steps = lesson.procedures.slice(0, 3);
+  const more = lesson.procedures.length - steps.length;
+  return (
+    <button onClick={onOpen} className="cal-lesson w-full text-left rounded-xl px-2.5 py-2"
+      style={{ background: 'white', border: '1px solid var(--border)', borderLeft: '4px solid var(--sage)', cursor: 'pointer' }}>
+      <div className="font-serif text-[15px] leading-tight mb-1" style={{ color: 'var(--text-dark)' }}>{lesson.title}</div>
+      {lesson.objective && (
+        <p className="text-[12px] leading-snug mb-1.5" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
+      )}
+      {steps.map((p, i) => (
+        <div key={i} className="flex gap-1.5 text-[11px] leading-[1.5]" style={{ color: 'var(--text-mid)' }}>
+          <b className="font-bold whitespace-nowrap min-w-[40px]" style={{ color: 'var(--text-light)' }}>
+            {p.duration_minutes ? `${p.duration_minutes} min` : '·'}
+          </b>
+          <span className="min-w-0 break-words">{p.phase}</span>
+        </div>
+      ))}
+      {lesson.standards.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-1.5">
+          {lesson.standards.slice(0, 3).map(c => (
+            <span key={c} className="text-[9px] font-bold px-1.5 py-px rounded-md max-w-full truncate"
+              style={{ background: 'rgba(107,160,138,0.14)', color: '#4D7D69' }}>{c}</span>
+          ))}
+        </div>
+      )}
+      <div className="text-[11px] font-bold mt-1.5" style={{ color: 'var(--coral)' }}>
+        Whole lesson{more > 0 ? ` (${more} more step${more === 1 ? '' : 's'})` : ''} ›
+      </div>
+    </button>
+  );
+}
+
+function MaterialRow({ m }) {
+  const [letter, color, label] = materialKind(m.output_template_id);
+  return (
+    <Link href={`/assignments/${m.assignment_id}`} title={`${label}: ${m.title || ''}`}
+      className="cal-row flex items-center gap-2 rounded-[10px] px-2 py-1.5 mb-1.5"
+      style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+      <span className="w-[22px] h-[22px] rounded-[7px] flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0"
+        style={{ background: color }}>{letter}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[12px] font-bold truncate">{m.title || label}</span>
+        <span className="block text-[10px] font-semibold" style={{ color: 'var(--text-light)' }}>{label}</span>
+      </span>
+      <ChevronRight className="w-3.5 h-3.5 flex-shrink-0" style={{ color: 'var(--text-light)' }} />
+    </Link>
+  );
+}
+
+function OwnItem({ item, onClick }) {
+  const when = item.start_time
+    ? `${time12(item.start_time)}${item.end_time ? ` – ${time12(item.end_time)}` : ''}` : '';
+  if (item.kind === 'note') {
+    return (
+      <button onClick={onClick} className="block w-full text-left rounded-[10px] px-2.5 py-1.5 mb-1.5"
+        style={{
+          background: '#FFF5C4', border: '1px solid #E9D27A', color: 'var(--text-dark)', cursor: 'pointer',
+          fontFamily: "'Caveat', cursive, sans-serif", fontSize: 17, lineHeight: 1.2, transform: 'rotate(-0.6deg)',
+        }}>
+        {when && <span className="block text-[10px] font-extrabold" style={{ fontFamily: 'Nunito, sans-serif', color: '#9C7A1F' }}>{when}</span>}
+        <span className="break-words">{item.title}</span>
+      </button>
+    );
+  }
+  const k = ITEM_KIND_BY_ID[item.kind] || ITEM_KIND_BY_ID.event;
+  return (
+    <button onClick={onClick} className="cal-row block w-full text-left rounded-[10px] px-2 py-1.5 mb-1.5 text-[12px] leading-snug"
+      style={{ background: 'white', border: '1px solid var(--border)', borderLeft: `4px solid ${k.color}`, color: 'var(--text-dark)', cursor: 'pointer' }}>
+      <span className="block text-[10px] font-extrabold" style={{ color: k.color }}>
+        {when || k.label}
+      </span>
+      <span className="break-words font-semibold">{item.title}</span>
+      {item.details && <span className="block text-[11px] break-words" style={{ color: 'var(--text-mid)' }}>{item.details}</span>}
+    </button>
+  );
+}
+
+function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
+  const d = fromIso(day.date);
+  const off = day.school && !day.school.is_school_day;
+  return (
+    <section aria-label={d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+      className="flex flex-col gap-2.5 rounded-[18px] p-3 md:min-h-[430px] min-w-0"
+      style={{ background: off ? HATCH : 'var(--warm-card)', border: isToday ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
+      <div className="flex items-baseline justify-between">
+        <span className="text-[11px] font-extrabold uppercase tracking-wider"
+          style={{ color: isToday ? 'var(--coral)' : 'var(--text-light)' }}>
+          {d.toLocaleDateString('en-US', { weekday: 'short' })}{isToday ? ' · today' : ''}
+        </span>
+        <span className="font-serif text-[24px] leading-none" style={{ color: isToday ? 'var(--coral)' : 'var(--text-dark)' }}>
+          {d.getDate()}
+        </span>
+      </div>
+      <DayTypeChip school={day.school} onClick={onDayType} />
+
+      {off ? (
+        <div className="font-serif text-[18px] text-center my-4" style={{ color: 'var(--text-mid)' }}>No school</div>
+      ) : (
+        <div>
+          <div className={LABEL} style={{ color: 'var(--text-light)' }}>Lesson</div>
+          {day.lesson ? <LessonCard lesson={day.lesson} onOpen={onLesson} /> : (
+            <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>
+              No lesson planned.{' '}
+              <Link href="/next-week" className="not-italic font-bold" style={{ color: 'var(--coral)' }}>Plan it in Next Week ›</Link>
+            </p>
+          )}
+        </div>
+      )}
+
+      {(!off || day.materials.length > 0) && (
+        <div>
+          <div className={LABEL} style={{ color: 'var(--text-light)' }}>Materials</div>
+          {day.materials.length === 0
+            ? <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>Nothing made for this day.</p>
+            : day.materials.map(m => <MaterialRow key={m.assignment_id} m={m} />)}
+        </div>
+      )}
+
+      {day.items.length > 0 && (
+        <div>
+          <div className={LABEL} style={{ color: 'var(--text-light)' }}>Mine</div>
+          {day.items.map(it => <OwnItem key={it.item_id} item={it} onClick={() => onEditItem(it)} />)}
+        </div>
+      )}
+
+      <button onClick={onAdd}
+        className="cal-add mt-auto flex items-center justify-center gap-1 rounded-[10px] py-1.5 text-[12px] font-bold"
+        style={{ background: 'none', border: '1px dashed var(--border)', color: 'var(--text-light)', cursor: 'pointer' }}>
+        <Plus className="w-3.5 h-3.5" /> Add
+      </button>
+    </section>
+  );
+}
+
+function MonthCell({ day, inMonth, isToday, onOpen }) {
+  const d = fromIso(day.date);
+  const off = day.school && !day.school.is_school_day;
+  const t = day.school && day.school.day_type !== 'school_day' ? DAY_TYPE_BY_ID[day.school.day_type] : null;
+  const counts = [
+    day.materials.length ? `${day.materials.length} made` : null,
+    day.items.length ? `${day.items.length} mine` : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <button onClick={onOpen} title="Open this week"
+      className="cal-row min-h-[92px] p-1.5 text-left rounded-[10px] min-w-0 flex flex-col"
+      style={{
+        background: off ? HATCH : 'var(--warm-card)', opacity: inMonth ? 1 : 0.5, cursor: 'pointer',
+        border: isToday ? '2px solid var(--coral)' : '1px solid var(--border)',
+      }}>
+      <div className="flex items-center gap-1.5 min-w-0">
+        <b className="text-[12px]" style={{ color: isToday ? 'var(--coral)' : 'var(--text-dark)' }}>{d.getDate()}</b>
+        {t && <span className="text-[9px] font-extrabold truncate" style={{ color: t.color }}>{t.label}</span>}
+      </div>
+      {day.lesson && !off && (
+        <div className="text-[10px] font-bold leading-tight mt-1 line-clamp-2" style={{ color: 'var(--text-dark)' }}>
+          {day.lesson.title}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-[3px] mt-1">
+        {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id)[1] }} />)}
+        {day.items.map(it => <i key={it.item_id} className="w-[7px] h-[7px] rounded-full" style={{ background: (ITEM_KIND_BY_ID[it.kind] || ITEM_KIND_BY_ID.event).color }} />)}
+      </div>
+      {counts && <div className="text-[9px] mt-auto pt-0.5" style={{ color: 'var(--text-light)' }}>{counts}</div>}
+    </button>
+  );
 }
 
 export default function CalendarPage() {
   const { activeClassId, classes, teacherId } = useClassContext();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
-  const [monthStart, setMonthStart] = useState(() => firstOfMonth(new Date()));
-  const [data, setData] = useState(null);
+  const [view, setView] = useState('week');
+  const [monday, setMonday] = useState(() => currentSchoolWeek());   // week view anchor
+  const [month, setMonth] = useState(() => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), 1); });
+  const [days, setDays] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [inboxCount, setInboxCount] = useState(0);
-  const [selectedDate, setSelectedDate] = useState(null);
+  const [error, setError] = useState(null);
+  const [modal, setModal] = useState(null);       // {type: 'item'|'day'|'lesson', day, item?}
   const [uploading, setUploading] = useState(false);
   const [parsedCalendar, setParsedCalendar] = useState(null);
   const calUploadRef = useRef(null);
+  const todayIso = iso(new Date());
+
+  // The range on screen: one school week, or every school week touching the month.
+  const [rangeStart, rangeEnd] = useMemo(() => {
+    if (view === 'week') return [monday, addDays(monday, 4)];
+    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
+    return [mondayOf(month), addDays(mondayOf(last), 4)];
+  }, [view, monday, month]);
+  const startIso = iso(rangeStart), endIso = iso(rangeEnd);
+
+  const load = useCallback(async () => {
+    if (!teacherId) return;
+    setLoading(true); setError(null);
+    try {
+      const cls = activeClassId ? `&class_id=${activeClassId}` : '';
+      const data = await apiFetch(`/api/v1/teacher-calendar/days?start=${startIso}&end=${endIso}${cls}`);
+      setDays(data.days.filter(d => d.weekday !== 'sat' && d.weekday !== 'sun'));
+    } catch (e) {
+      setError('The calendar could not be loaded. Try again in a moment.');
+    } finally {
+      setLoading(false);
+    }
+  }, [teacherId, activeClassId, startIso, endIso]);
+
+  useEffect(() => { load(); }, [load]);
+
+  function shift(dir) {
+    if (view === 'week') setMonday(addDays(monday, 7 * dir));
+    else setMonth(new Date(month.getFullYear(), month.getMonth() + dir, 1));
+  }
+  function goToday() {
+    const t = new Date();
+    setMonday(currentSchoolWeek(t));
+    setMonth(new Date(t.getFullYear(), t.getMonth(), 1));
+  }
+  function switchView(next) {
+    if (next === view) return;
+    if (next === 'month') setMonth(new Date(monday.getFullYear(), monday.getMonth(), 1));
+    setDays(null);
+    setView(next);
+  }
+  function openWeekOf(dateIso) {
+    setMonday(mondayOf(fromIso(dateIso)));
+    setDays(null);
+    setView('week');
+  }
 
   async function handleCalendarUpload(file) {
     if (!file) return;
@@ -55,282 +282,150 @@ export default function CalendarPage() {
     const formData = new FormData();
     formData.append('file', file);
     try {
-      // Phase 1: parse only — modal handles review + save
-      const parsed = await apiUpload('/api/v1/upload/school-calendar/parse', formData);
-      setParsedCalendar(parsed);
+      setParsedCalendar(await apiUpload('/api/v1/upload/school-calendar/parse', formData));
     } catch (e) {
-      alert(`Parse failed: ${e.message}`);
+      setError('That file could not be read as a school calendar.');
     } finally {
       setUploading(false);
     }
   }
 
-  async function handleCalendarSaved() {
-    // Refetch the month so the new overlay shows immediately
-    if (activeClassId) {
-      const refreshed = await apiFetch(`/api/v1/manager/classes/${activeClassId}/calendar?month=${monthParam}&teacher_id=${teacherId}`);
-      setData(refreshed);
-    }
-  }
-
-  const monthLabel = monthStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const monthParam = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`;
-  const today = new Date();
-
-  useEffect(() => {
-    apiFetch('/api/v1/manager/grading-inbox/count')
-      .then(d => setInboxCount(d.count || 0))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (!activeClassId) return;
-    setLoading(true);
-    apiFetch(`/api/v1/manager/classes/${activeClassId}/calendar?month=${monthParam}&teacher_id=${teacherId}`)
-      .then(setData)
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [activeClassId, monthParam, teacherId]);
-
-  // Build the 6x7 grid: pad with days from prev/next month so every cell is filled
-  const cells = useMemo(() => {
-    const firstDayOfWeek = monthStart.getDay(); // Sun = 0
-    const daysInMonth = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate();
-    const out = [];
-    // Pad start
-    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
-      const d = new Date(monthStart); d.setDate(-i);
-      out.push({ date: d, inMonth: false });
-    }
-    // Month days
-    for (let i = 1; i <= daysInMonth; i++) {
-      const d = new Date(monthStart.getFullYear(), monthStart.getMonth(), i);
-      out.push({ date: d, inMonth: true });
-    }
-    // Pad end to fill 6 rows
-    while (out.length < 42) {
-      const last = out[out.length - 1].date;
-      const d = new Date(last); d.setDate(last.getDate() + 1);
-      out.push({ date: d, inMonth: false });
-    }
-    return out;
-  }, [monthStart]);
-
-  function shiftMonth(dir) {
-    const d = new Date(monthStart);
-    d.setMonth(d.getMonth() + dir);
-    setMonthStart(firstOfMonth(d));
-  }
-
-  function openDay(dateObj) {
-    setSelectedDate(isoDate(dateObj));
-  }
-
-  function onSchoolSaved(updated) {
-    // Patch the local data cache so the grid reflects the new status immediately
-    if (!data) return;
-    setData({
-      ...data,
-      days: {
-        ...data.days,
-        [updated.date]: {
-          assignments: data.days[updated.date]?.assignments || [],
-          school: {
-            day_type: updated.day_type,
-            label: updated.label,
-            notes: updated.notes,
-            is_school_day: updated.is_school_day,
-          },
-        },
-      },
-    });
-  }
-
-  const selectedDay = selectedDate && data?.days?.[selectedDate];
+  const rangeLabel = view === 'week'
+    ? weekLabel(monday)
+    : month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const shown = days && days.length && days[0].date === startIso ? days : null;
+  const navBtn = { color: 'var(--text-mid)', background: 'var(--cream)', border: '1px solid var(--border)', cursor: 'pointer' };
 
   return (
-    <div className="max-w-[1200px] mx-auto">
+    <div className="max-w-[1280px] mx-auto">
+      <style>{`
+        .cal-row, .cal-lesson, .cal-add, .cal-quiet { transition: border-color .15s, box-shadow .15s, color .15s; }
+        .cal-row:hover, .cal-lesson:hover { box-shadow: 0 2px 10px var(--shadow); }
+        .cal-add:hover, .cal-quiet:hover { color: var(--coral) !important; border-color: var(--coral) !important; }
+        .cal-row:focus-visible, .cal-lesson:focus-visible, .cal-add:focus-visible, .cal-quiet:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+      `}</style>
+
       {/* Header */}
-      <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
+      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <div
-            className="w-11 h-11 rounded-[12px] flex items-center justify-center"
-            style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}
-          >
+          <div className="w-11 h-11 rounded-[12px] flex items-center justify-center"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
             <Image src="/icons/calendar.png" alt="" width={32} height={32} />
           </div>
           <div>
-            <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>
-              Calendar
-            </h1>
+            <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>Calendar</h1>
             <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-              {activeClass ? `${activeClass.name} · ${monthLabel}` : monthLabel}
+              {activeClass ? `${activeClass.name} · ` : ''}{view === 'week' ? `Week of ${rangeLabel}` : rangeLabel}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative group">
-            <button
-              type="button"
-              className="w-6 h-6 rounded-full flex items-center justify-center"
-              style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)', cursor: 'help' }}
-              aria-label="What does uploading do?"
-            >
-              <Info className="w-3.5 h-3.5" />
-            </button>
-            <div
-              className="absolute right-0 top-full mt-2 w-72 p-3 rounded-xl text-[12px] z-20 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"
-              style={{ background: 'var(--text-dark)', color: 'white', boxShadow: '0 6px 20px rgba(0,0,0,0.2)', lineHeight: 1.45 }}
-            >
-              <strong className="block mb-1" style={{ color: 'var(--mustard, #E9B44C)' }}>What uploading does</strong>
-              Upload your district or school's yearly calendar (PDF, DOCX, CSV, or TXT).
-              Lulia reads it and extracts <strong>no-school days</strong> — holidays, PD days, breaks,
-              half days — then marks them on your Calendar.
-              <br /><br />
-              The <strong>Planner</strong> also uses this data: it skips non-school days when generating
-              a weekly plan, so assignments never land on a day off.
-              <br /><br />
-              You can also click any day on the Calendar to mark it a no-school day yourself.
-            </div>
-          </div>
-          <input
-            type="file"
-            ref={calUploadRef}
-            accept=".pdf,.docx,.csv,.txt"
-            className="hidden"
-            onChange={e => { if (e.target.files[0]) handleCalendarUpload(e.target.files[0]); e.target.value = ''; }}
-          />
-          <button
-            onClick={() => calUploadRef.current?.click()}
-            disabled={uploading}
-            className="flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-semibold disabled:opacity-50"
-            style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}
-          >
-            <Upload className="w-3.5 h-3.5" /> {uploading ? 'Uploading…' : 'Upload School Calendar'}
+        <div>
+          <input type="file" ref={calUploadRef} accept=".pdf,.docx,.csv,.txt" className="hidden"
+            onChange={e => { if (e.target.files[0]) handleCalendarUpload(e.target.files[0]); e.target.value = ''; }} />
+          <button onClick={() => calUploadRef.current?.click()} disabled={uploading}
+            title="Upload your school's yearly calendar (PDF, DOCX, CSV or TXT). Lulia marks the holidays, breaks, PD days and half days, and Next Week skips the days off."
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
+            style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)', cursor: 'pointer' }}>
+            <Upload className="w-3.5 h-3.5" /> {uploading ? 'Reading…' : 'Upload school calendar'}
           </button>
         </div>
       </div>
 
-      {/* Month nav */}
-      <div className="rounded-card p-3 mb-4 flex items-center gap-2"
+      {/* Range bar */}
+      <div className="rounded-card px-3 py-2.5 mb-3.5 flex items-center gap-2 flex-wrap"
         style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-        <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg"
-          style={{ color: 'var(--text-mid)', background: 'var(--cream)', border: '1px solid var(--border)', cursor: 'pointer' }}>
+        <button onClick={() => shift(-1)} className="p-1.5 rounded-lg" style={navBtn}
+          aria-label={view === 'week' ? 'Previous week' : 'Previous month'}>
           <ChevronLeft className="w-4 h-4" />
         </button>
-        <span className="text-[15px] font-semibold min-w-[140px] text-center" style={{ color: 'var(--text-dark)' }}>
-          {monthLabel}
-        </span>
-        <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-lg"
-          style={{ color: 'var(--text-mid)', background: 'var(--cream)', border: '1px solid var(--border)', cursor: 'pointer' }}>
+        <span className="text-[15px] font-bold min-w-[170px] text-center" style={{ color: 'var(--text-dark)' }}>{rangeLabel}</span>
+        <button onClick={() => shift(1)} className="p-1.5 rounded-lg" style={navBtn}
+          aria-label={view === 'week' ? 'Next week' : 'Next month'}>
           <ChevronRight className="w-4 h-4" />
         </button>
-        <button onClick={() => setMonthStart(firstOfMonth(new Date()))}
-          className="ml-2 px-2.5 py-1 rounded-lg text-[11px] font-semibold"
-          style={{ color: 'var(--coral)', background: 'var(--cream)', border: '1px solid var(--border)', cursor: 'pointer' }}>
-          Today
+        <button onClick={goToday} className="ml-1 px-2.5 py-1.5 rounded-lg text-[12px] font-bold"
+          style={{ ...navBtn, color: 'var(--coral)' }}>
+          {view === 'week' ? 'This week' : 'This month'}
         </button>
+        {loading && <span className="text-[11px]" style={{ color: 'var(--text-light)' }}>Loading…</span>}
+        <div className="ml-auto flex p-[3px] rounded-xl" role="group" aria-label="View"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+          {['week', 'month'].map(v => (
+            <button key={v} onClick={() => switchView(v)} aria-pressed={view === v}
+              className="px-3.5 py-1.5 rounded-[9px] text-[12px] font-bold"
+              style={{
+                background: view === v ? 'var(--coral)' : 'transparent', border: 'none', cursor: 'pointer',
+                color: view === v ? 'white' : 'var(--text-mid)',
+              }}>
+              {v === 'week' ? 'Week' : 'Month'}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Weekday header row */}
-      <div className="grid grid-cols-7 gap-1 mb-1">
-        {WEEKDAYS.map(w => (
-          <div key={w} className="text-center text-[10px] uppercase tracking-wider font-bold py-1"
-            style={{ color: 'var(--text-light)' }}>
-            {w}
+      {error && (
+        <div className="mb-3 p-3 rounded-xl text-[13px]"
+          style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid #EF4444', color: '#B91C1C' }}>
+          {error}
+        </div>
+      )}
+
+      {!shown ? (
+        !error && (
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+            {WEEKDAY_NAMES.map(n => (
+              <div key={n} className="rounded-[18px] h-[220px] animate-pulse" style={{ background: 'var(--border)', opacity: 0.35 }} />
+            ))}
           </div>
+        )
+      ) : view === 'week' ? (
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+          {shown.map(day => (
+            <DayColumn key={day.date} day={day} isToday={day.date === todayIso}
+              onAdd={() => setModal({ type: 'item', day })}
+              onEditItem={item => setModal({ type: 'item', day, item })}
+              onDayType={() => setModal({ type: 'day', day })}
+              onLesson={() => setModal({ type: 'lesson', day })} />
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-[18px] p-2" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+          <div className="grid grid-cols-5 gap-1">
+            {WEEKDAY_NAMES.map(n => (
+              <div key={n} className="text-center text-[10px] uppercase tracking-wider font-extrabold py-1"
+                style={{ color: 'var(--text-light)' }}>{n}</div>
+            ))}
+            {shown.map(day => (
+              <MonthCell key={day.date} day={day} isToday={day.date === todayIso}
+                inMonth={fromIso(day.date).getMonth() === month.getMonth()}
+                onOpen={() => openWeekOf(day.date)} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Legend */}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-[11px]" style={{ color: 'var(--text-mid)' }}>
+        {[['var(--sage)', 'Lesson from your Next Week plan'], ['#D86C52', 'Reminder'], ['#4E8C96', 'Meeting'],
+          ['#8C5A82', 'Event'], ['#E9C93F', 'Note']].map(([c, l]) => (
+          <span key={l} className="flex items-center gap-1.5">
+            <i className="inline-block w-[9px] h-[9px] rounded-[3px]" style={{ background: c }} />{l}
+          </span>
         ))}
       </div>
 
-      {/* Month grid */}
-      <div className="grid grid-cols-7 gap-1 rounded-card p-2"
-        style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-        {cells.map((cell, i) => {
-          const key = isoDate(cell.date);
-          const dayData = data?.days?.[key] || { assignments: [], school: null };
-          const isToday = isSameDay(cell.date, today);
-          const isNonSchool = dayData.school && !dayData.school.is_school_day;
-          const hasNote = !!dayData.school?.notes;
-          const typeLabel = dayData.school ? DAY_TYPE_LABELS[dayData.school.day_type] : null;
-          const typeColor = dayData.school ? DAY_TYPE_COLORS[dayData.school.day_type] : null;
-
-          return (
-            <button key={i} onClick={() => openDay(cell.date)}
-              className="relative min-h-[92px] p-2 text-left rounded-lg transition-colors"
-              style={{
-                background: isNonSchool
-                  ? 'repeating-linear-gradient(45deg, var(--cream), var(--cream) 6px, #F2E8D9 6px, #F2E8D9 12px)'
-                  : cell.inMonth ? 'var(--warm-card)' : '#FAF5EC',
-                border: isToday ? '2px solid var(--coral)' : '1px solid var(--border)',
-                opacity: cell.inMonth ? 1 : 0.55,
-                cursor: 'pointer',
-              }}>
-              {/* Date number */}
-              <div className="flex items-start justify-between mb-1">
-                <span className="text-[12px] font-bold"
-                  style={{ color: isToday ? 'var(--coral)' : cell.inMonth ? 'var(--text-dark)' : 'var(--text-light)' }}>
-                  {cell.date.getDate()}
-                </span>
-                <div className="flex items-center gap-1">
-                  {hasNote && (
-                    <Image src="/icons/postit.png" alt="note" width={32} height={32}
-                      style={{ marginTop: -6, marginRight: -4 }} />
-                  )}
-                  {typeLabel && (
-                    <span className="text-[8px] font-bold uppercase tracking-wide px-1 py-0.5 rounded"
-                      style={{ background: 'white', color: typeColor, border: `1px solid ${typeColor}` }}>
-                      {typeLabel}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Assignment chips */}
-              <div className="space-y-0.5">
-                {dayData.assignments.slice(0, 2).map(a => (
-                  <div key={a.assignment_id}
-                    className="text-[10px] px-1.5 py-0.5 rounded font-semibold truncate"
-                    style={{
-                      background: 'rgba(216,108,82,0.1)',
-                      color: 'var(--coral)',
-                      opacity: isNonSchool ? 0.5 : 1,
-                    }}>
-                    {(a.title || a.output_template_id || '').slice(0, 18)}
-                  </div>
-                ))}
-                {dayData.assignments.length > 2 && (
-                  <div className="text-[10px]" style={{ color: 'var(--text-light)' }}>
-                    +{dayData.assignments.length - 2} more
-                  </div>
-                )}
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {loading && (
-        <p className="text-center mt-3 text-[12px]" style={{ color: 'var(--text-light)' }}>Loading…</p>
+      {modal?.type === 'item' && (
+        <ItemModal date={modal.day.date} item={modal.item} onDone={load} onClose={() => setModal(null)} />
       )}
-
-      {selectedDate && (
-        <DayDetailModal
-          date={selectedDate}
-          assignments={selectedDay?.assignments || []}
-          school={selectedDay?.school || null}
-          teacherId={teacherId}
-          onSaved={onSchoolSaved}
-          onClose={() => setSelectedDate(null)}
-        />
+      {modal?.type === 'day' && (
+        <DayTypeModal date={modal.day.date} school={modal.day.school} onDone={load} onClose={() => setModal(null)} />
       )}
-
+      {modal?.type === 'lesson' && modal.day.lesson && (
+        <LessonModal date={modal.day.date} lesson={modal.day.lesson} onClose={() => setModal(null)} />
+      )}
       {parsedCalendar && (
-        <SchoolCalendarPreviewModal
-          parsed={parsedCalendar}
-          teacherId={teacherId}
-          onSaved={handleCalendarSaved}
-          onClose={() => setParsedCalendar(null)}
-        />
+        <SchoolCalendarPreviewModal parsed={parsedCalendar} teacherId={teacherId}
+          onSaved={load} onClose={() => setParsedCalendar(null)} />
       )}
     </div>
   );
