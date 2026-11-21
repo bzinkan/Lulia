@@ -905,6 +905,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         raise RefineUnavailable("Only a finished sheet can change its look.")
     if (source.get("output_template_id") or "") == "slide_deck":
         raise RefineUnavailable("Slides are for a screen, so they keep their colour. Change the look of the sheet they came from.")
+    if (source.get("output_template_id") or "") == "label_diagram":   # Label the Diagram (Phase 49): a live page, never printed
+        raise RefineUnavailable("This is an online activity, not a printed sheet, so it has no look to change.")
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise RefineUnavailable("This sheet is a fixed copy with no stored content, so its look cannot change.")

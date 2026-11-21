@@ -150,7 +150,9 @@ export default function InteractiveResult({ activity, onResult }) {
         )}
       </div>
 
-      {/* Refinement chips (Pattern C) */}
+      {/* Refinement chips (Pattern C); none for activities built from the
+          diagram library, which no model call makes or changes */}
+      {chips.length > 0 && (
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-[11px] font-bold uppercase tracking-wider"
@@ -232,6 +234,7 @@ export default function InteractiveResult({ activity, onResult }) {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -98,9 +98,9 @@ export default function TurnMessage({
                 onClick={() => onAction(a)}
                 className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
                 style={{
-                  background: a.type === 'save_class' ? 'var(--warm-card)' : 'var(--cream)',
-                  border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : 'var(--border)'}`,
-                  color: a.type === 'save_class' ? 'var(--sage)' : 'var(--text-mid)',
+                  background: a.type === 'save_class' || a.type === 'diagram_activity' ? 'var(--warm-card)' : 'var(--cream)',
+                  border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--border)'}`,
+                  color: a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--text-mid)',
                 }}
               >
                 {a.label}
@@ -132,7 +132,7 @@ export default function TurnMessage({
                   ? (artifact?.stage_label || 'Starting…')
                   : artifact?.status === 'failed'
                     ? 'Generation failed'
-                    : `${artifact?.template_label || 'Sheet'}${artifact?.version > 1 ? ` · v${artifact.version}` : ''}${artifact?.slide_count ? ` · ${artifact.slide_count} slides` : artifact?.question_count ? ` · ${artifact.question_count} questions` : ''}`}
+                    : `${artifact?.template_label || 'Sheet'}${artifact?.version > 1 ? ` · v${artifact.version}` : ''}${artifact?.slide_count ? ` · ${artifact.slide_count} slides` : artifact?.question_count ? ` · ${artifact.question_count} ${artifact?.output_template_id === 'label_diagram' ? 'parts' : 'questions'}` : ''}`}
               </span>
             </span>
           </button>

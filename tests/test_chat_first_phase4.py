@@ -126,7 +126,9 @@ def test_deck_reads_the_passage_before_teaching():
 def test_cer_frame_and_labeled_diagram_task():
     content = _content(4)
     content["scaffolds"]["cer_frame"] = copy.deepcopy(CER)
-    content["questions"][1]["visual"] = {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall", "vacuole"]}
+    # Not a diagram-library subject, so this is the word-bank task (a library
+    # drawing such as "plant cell" is covered by tests/test_diagram_library.py).
+    content["questions"][1]["visual"] = {"type": "labeled_diagram", "subject": "animal cell", "labels": ["nucleus", "cell membrane", "cytoplasm"]}
     student = tr.render_template("worksheet", content)
     key = tr.render_template("worksheet", content, answer_key=True)
     assert "Claim · Evidence · Reasoning" in student and student.count('class="cer-row"') == 3
@@ -134,8 +136,8 @@ def test_cer_frame_and_labeled_diagram_task():
     assert "Model answer" in key and "tilt points our half" in key and 'class="cer-row"' in key   # (apostrophes are HTML-escaped)
     assert student.index("Claim · Evidence") > student.rindex('class="qnum"')            # the frame comes after the questions
     # the student copy labels; the key shows the labels in place
-    assert "Label the plant cell" in student and "Word bank" in student and student.count("cell wall") == 1
-    assert "Diagram: plant cell" in key and "1.</span> nucleus" in key and "Word bank" not in key
+    assert "Label the animal cell" in student and "Word bank" in student and student.count("cell membrane") == 1
+    assert "Diagram: animal cell" in key and "1.</span> nucleus" in key and "Word bank" not in key
     top, bottom = tr._render_scaffolds(content, answer_key=False)
     assert "Worked Example" in top and "cer" in bottom
     assert "Word bank" in visual_renderer.render_visual({"type": "labeled_diagram", "subject": "x", "labels": ["a", "b"], "hide_labels": True})

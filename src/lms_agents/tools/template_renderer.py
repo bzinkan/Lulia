@@ -973,7 +973,7 @@ def _visual_for(q: dict, answer_key: bool):
     """The question's visual; a labeled diagram becomes a labeling task (numbered
     lines + word bank) on the student copy and shows its labels on the key."""
     v = q.get("visual") if isinstance(q, dict) else None
-    if isinstance(v, dict) and str(v.get("type") or "").lower() == "labeled_diagram" and v.get("labels") and not answer_key:
+    if isinstance(v, dict) and str(v.get("type") or "").lower() in ("labeled_diagram", "diagram") and v.get("labels") and not answer_key:
         return {**v, "hide_labels": True}
     # Mermaid diagrams hide their `blanks` by default (student-safe everywhere);
     # the key shows them.

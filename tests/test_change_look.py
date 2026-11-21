@@ -124,6 +124,8 @@ def test_change_look_back_to_colour_and_same_look_is_a_no_op(stored):
 def test_change_look_refuses_decks_fixed_copies_and_unknown_looks(stored):
     with pytest.raises(refiner.RefineUnavailable, match="Slides"):
         refiner.change_look(_row(output_template_id="slide_deck"), TEACHER_ID, "ink_saver")
+    with pytest.raises(refiner.RefineUnavailable, match="online activity"):
+        refiner.change_look(_row(output_template_id="label_diagram"), TEACHER_ID, "ink_saver")   # Label the Diagram (Phase 49)
     with pytest.raises(refiner.RefineUnavailable, match="fixed copy"):
         refiner.change_look(_row(content_json=None), TEACHER_ID, "ink_saver")
     with pytest.raises(refiner.RefineUnavailable, match="finished"):
@@ -209,6 +211,7 @@ def test_router_and_artifact_summary_know_the_look():
     assert s["look"] == "ink_saver" and [l["id"] for l in s["looks"]] == ["retro_earth", "ink_saver"]
     assert orch._artifact_summary({**row, "design_theme": None})["look"] == "retro_earth"
     assert orch._artifact_summary({**row, "output_template_id": "slide_deck"})["looks"] == []       # no chip on a deck
+    assert orch._artifact_summary({**row, "output_template_id": "label_diagram"})["looks"] == []    # nor on an online activity
     assert orch._artifact_summary({**row, "has_content": False})["looks"] == []                      # nor on a fixed shelf copy
     assert orch._artifact_summary({**row, "design_theme": "modern_clean"})["look"] is None            # an older themed sheet: neither is ticked
     assert "design_theme" in orch.ARTIFACT_COLUMNS

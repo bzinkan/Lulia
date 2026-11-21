@@ -8,9 +8,86 @@ Brian looked at the same stored sheets in five looks and asked for the chip and 
 - **Ink saver** is the grade's own page with every fill and colour taken out (`sheet_looks.apply_ink_saver`, a stylesheet added after the render). Drawings keep their shading as grey, pictures print in one colour, and the header art is left off. The layout and the page count are the colour sheet's own.
 - **No model call.** `assignment_refiner.change_look` renders the stored content again and stores a new row (`version` + 1, `source_assignment_id` = the original, `design_theme` = the look). The content, the answer key and the checker's report are copied through unchanged, and the original row is not touched.
 - **Create turn** `action: "look"` with `look`, and typed requests ("black and white version", "save ink", "back to colour") take the same route (`create_orchestrator.look_from_text`), never the model edit path.
-- A refine of an ink saver sheet stays ink saver. A deck made from one is a normal colour deck, and a deck or a fixed shelf copy has no chip.
+- A refine of an ink saver sheet stays ink saver. A deck made from one is a normal colour deck, and a deck, a fixed shelf copy or an online Label the Diagram activity (Phase 49) has no chip.
 - The three colour themes (`modern_clean`, `playful_primary`, `nature_earth`) are not offered: they render the classic sheet, which prints the teacher's worked example on a K-2 student copy and ran a grade 4 sheet to 3 pages instead of 2.
 - Tests: `tests/test_change_look.py` (14). Full suite 386 passed, 3 skipped.
+
+## Phase 49 — Label the Diagram: an online activity with dropdowns (2026-11-19)
+- Why: Brian turned down a drag-the-labels version of the library diagrams, because "kids usually have trouble with dragging". He suggested "drop down options with multiple choice answers".
+- **The activity** (`label_diagram`, "Label the Diagram" on the Interactive page):
+  - The student sees a library drawing in colour with numbered callouts.
+  - Each number has a dropdown of four words: the right one and three other parts of the same drawing.
+  - Choosing for a number lights it up on the drawing, and clicking a number on the drawing opens its dropdown.
+  - "Check my answers" turns the right numbers green and the wrong ones red, with the right word under each miss. That one check is what is submitted.
+  - The existing submit route grades it like every other activity.
+- **Layout:** a wide drawing (the cell, the water cycle) goes full width above the dropdowns, which sit in a grid. A tall one (the flowering plant) sits beside them. On a phone the drawing stacks on top and stays in view while the student scrolls the dropdowns.
+- **No model call anywhere** (`tools/diagram_activity.py`):
+  - The teacher picks a drawing and its parts on the Interactive page (`GET /interactive/diagrams`, `POST /interactive/diagram-activity`).
+  - A typed topic also works ("plant cell: nucleus, vacuole, chloroplast"; `/assistant/generate-from-prompt` with `template_id = label_diagram`).
+  - "Use existing assignment" also works when the sheet has a library diagram. That path keeps the sheet's labels and numbering, so the page and the paper agree.
+  - A request the library cannot draw gets the list of drawings there are.
+- **Fair choices:** `dropdown_choices` puts the labels in a ring in a hashed order, and each label's wrong choices are the labels that follow it. So every label is a wrong choice equally often, and the right answer moves round the four slots. On the 8-part cell, every word is a wrong choice 3 times and the answer sits in each slot twice. The same labels always give the same choices.
+- **Numbers start in reading order:** the left side top to bottom, then the right side.
+- **The drawing** is `visual_renderer.render_diagram_numbers`: the library drawing with numbered callouts only, with `data-n` on each leader and mark. It is drawn when the page is built and never stored in `content_json`. A sheet's render is unchanged.
+- **Refine:** none. A model rewrite would break the link between labels and parts, so `refine_activity` refuses this type and the dashboard shows no refine chips for it. Its answers are not edited either.
+- **Checked by hand** against a test API and the dashboard from this branch:
+  - An 8-part plant cell activity made from the picker; a water cycle activity made through the API.
+  - Both played through as a student; the submission was stored as 7 of 8 (87.5%).
+  - The picker, the error for an unknown topic, and the phone layout.
+- **Found, not fixed:** activity pages are served from storage (`localhost:9000` locally), but the API's CORS list (`CORS_ORIGINS`, default 3000 and 3001) does not include that address. So no activity of any type can store a student's score locally. The same will hold on AWS unless the activities' public address is in `CORS_ORIGINS`.
+- **On the Create page, so launch mode reaches it.** The Interactive page is full-product only (`LULIA_PRODUCT_MODE=full`), so the activity is offered from Create too (`create_orchestrator._diagram_activity_turn`, action `diagram_activity`):
+  - A topic that names a library drawing ("parts of a plant cell") gets a "Label the plant cell online" button beside the sheet buttons, and a sentence saying so. Nothing is made until it is pressed.
+  - A typed request ("label the water cycle online", "a labeling activity for the plant cell: nucleus, vacuole") makes it at once. It is read without a model (`looks_like_label_online`: a labelling word, an on-screen word, no sheet format named), and it asks no grade or subject.
+  - A sheet whose diagram is a library drawing gets a "Label it online" chip. `GET /assignments/{id}` returns `label_online`, and the activity keeps the sheet's labels and numbering.
+  - A request the library cannot draw gets one button per drawing.
+  - The activity is its own artifact in the thread. Its row keeps the page's address (`file_paths.activity_url`, written by `diagram_activity.deploy`), and the pane shows the live page with Copy student link and Open. There is no print, no key tab and no chips. The trust line reads "Answers are the drawing's own labels".
+  - An edit or "make slides" with the activity on screen gets a note saying how to ask for other parts. Nothing is refined.
+  - Checked in launch mode against a test API: all four routes on 5th grade science, the activity played in the pane, the edit refused. The test rows and pages were removed afterwards.
+- Tests: `tests/test_diagram_activity.py` (44: 27, plus 17 for Create).
+
+## Phase 48 — Science diagrams from a drawn library (2026-11-19)
+- Why: a grade 3-6 science sheet that asks a student to label a plant cell or the water cycle printed a word-bank task with no drawing. Nothing in the repo could draw one, and the rule from Phase 41 holds: nothing is generated at render time
+- **Drawings are made once, offline.** `scripts/build_diagram_library.py`:
+  - `draft` calls the OpenAI Images API for plain black line art with no text in it, and records every call's tokens and cost in a ledger.
+  - `keep` cleans the chosen draft into ink on a transparent page.
+  - `grid` and `check` draw the hand-placed part anchors over the drawing, so a person can look before anything is committed.
+  - `colour` makes the colour copy.
+  - `spend` totals the ledger.
+- **Four drawings**, all from sunburst at high quality, with part anchors placed by hand in `src/lms_agents/assets/diagrams/manifest.json`:
+  - a plant cell with 14 parts (textbook organelles at Brian's request: nucleus with envelope and nucleolus, rough and smooth ER, Golgi with vesicles, chloroplasts, mitochondrion, ribosomes, vacuole)
+  - a flowering plant (10 parts)
+  - the water cycle (8)
+  - the Earth's layers (4)
+- **Lookup** (`tools/diagram_library.py`): a subject and its part aliases ("ER", "golgi body") are looked up in the manifest, and the PNG is checked against its sha256 and embedded as a data URI. `plan()` gives up, and the word-bank task prints as before, for:
+  - an unknown subject
+  - a label that is not a part
+  - two labels that name one part
+  - a missing or changed file
+- **Labels are drawn by code** (`visual_renderer._render_library_diagram`):
+  - Each label is a numbered callout: a dot on the part and a leader with a white halo.
+  - The student copy has a blank per number and an alphabetical word bank; the key prints each label as the content JSON spells it.
+  - Callouts are numbered in label order, so "step 2" in a question is `labels[1]`.
+  - Long names ("rough endoplasmic reticulum") wrap onto two lines, and callouts are spread so they never overlap.
+  - `answered_on_drawing` is true, so no extra write-on line goes under the drawing.
+  - `_visual_for` hides the labels for the `diagram` alias too.
+- **Colour.** The Images edit endpoint colours the kept drawing, and on the four drawings 96-100% of lines stayed within 3 px of where they were. So the anchors fit the colour copy too.
+  - A copy is kept only when at least 95% of its lines stay put. It is stored as a 64-colour palette PNG (40-106 KB).
+  - The renderer draws two layers: `.diagram-ink` is shown, and `.diagram-colour` is hidden by an SVG attribute.
+  - Sheets print the ink for the copier; slide decks switch to colour.
+- **Slides.** A library drawing sits full width under the text so the numbers can be read from the back of the room. A student practice slide shows numbers and a word bank, while the teacher deck and the teach slides show the labels. This fixed an older leak: practice slides used to print a labelled diagram's labels, which are the answers.
+- **Models compared** (gpt-image-2.6):
+  - sunburst high: about $0.043-0.054 an image, 24-31 s a call. It drew cleaner lines and followed the prompt more closely (leaves in pairs, sepals, organelles).
+  - flare: about $0.036 at medium and $0.042 at high, 6-8 s a call. Its detailed cell was rougher, with marks in the mitochondria that read like letters.
+  - No draft from either model had text in it.
+  - Both models drew the Earth wedge cutaway with the core off the Earth's centre in three tries, so the Earth is a flat cross-section of concentric layers instead.
+  - Colour copies cost about $0.057 each.
+  - Total: $1.17.
+- **Brian's look** (2026-11-19, after a grade 5 water cycle sheet and a grade 6 plant cell sheet and slides): "Everything visually is looking better." He turned down a drag-the-labels Google Slides version because kids usually have trouble dragging, so student tasks stay fill-in. He suggested dropdowns with multiple-choice answers for some.
+- Open:
+  - The Content Agent prompt does not list the library yet, so a generated sheet only uses a drawing when it happens to name a library subject and its parts. A stored grade 5 sheet asked for labels "A", "B", "C" and fell back.
+  - A tall drawing plus its question can leave half a page of white before it.
+  - The interactive Hotspot Labeling activity still asks Gemini for its diagram at run time.
+- Tests: `tests/test_diagram_library.py` (20). `tests/test_chat_first_phase4.py`'s fallback case now uses "animal cell", because "plant cell" draws the library picture.
 
 ## Phase 47 — OpenAI as a second provider for every text call (2026-11-18)
 - Why: Brian's ChatGPT Pro plan comes with $200 of OpenAI API credit a month (claimed in ChatGPT under Settings → Billing, for one API organization; unused credit does not roll over). Spending it on Lulia's model calls instead of paying Anthropic saves money while it lasts
