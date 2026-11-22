@@ -373,10 +373,11 @@ REPLACED_NOTE = "This copy was scanned again later."
 def earlier_scans(cur, assignment_id: str, student_id: str, not_these: list[str]) -> list[dict]:
     """The student's scanned copies of this sheet that are already stored, newest
     first: ``{"submission_id", "corrected"}``. ``corrected`` means the teacher
-    changed a mark by hand, and such a copy is never removed by a scan."""
+    approved it or changed a mark by hand, and such a copy is never removed by a scan."""
     cur.execute(
         """SELECT s.submission_id::text AS submission_id,
-                  EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = s.submission_id AND g.teacher_override) AS corrected
+                  (s.approved_at IS NOT NULL OR EXISTS (SELECT 1 FROM grades g
+                      WHERE g.submission_id = s.submission_id AND g.teacher_override)) AS corrected
            FROM submissions s
            WHERE s.assignment_id = %s::uuid AND s.student_id = %s::uuid AND s.submission_method = 'scan_batch'
              AND NOT (s.submission_id::text = ANY(%s))
@@ -412,19 +413,21 @@ def replace_scan(cur, submission_id: str) -> None:
 
 def _clear_previous_run(conn, batch_id: str) -> None:
     """Reading a batch again starts clean: what its last run stored goes first,
-    except a copy the teacher has corrected by hand."""
+    except a copy the teacher has approved or corrected by hand, which keeps its pages."""
     from psycopg2.extras import RealDictCursor
     from src.lms_agents.crews.grading_crew import delete_submission
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT DISTINCT p.submission_id::text AS submission_id FROM scan_pages p
-           WHERE p.batch_id = %s::uuid AND p.submission_id IS NOT NULL
+           JOIN submissions s ON s.submission_id = p.submission_id
+           WHERE p.batch_id = %s::uuid AND s.approved_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = p.submission_id AND g.teacher_override)""",
         (batch_id,),
     )
     for r in cur.fetchall():
+        cur.execute("DELETE FROM scan_pages WHERE submission_id = %s::uuid", (r["submission_id"],))
         delete_submission(cur, r["submission_id"])
-    cur.execute("DELETE FROM scan_pages WHERE batch_id = %s::uuid", (batch_id,))
+    cur.execute("DELETE FROM scan_pages WHERE batch_id = %s::uuid AND submission_id IS NULL", (batch_id,))
     conn.commit()
     cur.close()
 
@@ -648,7 +651,7 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
     if missing:
         note_bits.append("Missing page " + ", ".join(str(i) for i in missing) + ".")
     if any(e["corrected"] for e in earlier):
-        note_bits.append("An earlier scan of this copy has marks you corrected by hand, so both are kept.")
+        note_bits.append("An earlier scan of this copy was approved or corrected by hand, so both are kept.")
     ordered = [sheets[i] for i in sorted(sheets)]
     note = " ".join(note_bits + info_bits) or None
     submission_id, status = None, "matched"

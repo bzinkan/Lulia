@@ -5,7 +5,8 @@ Chain: Intake → Read → Rules → Judge (only what the rules cannot prove) �
 Supports: scanned copies, digital quiz, manual entry
 
 Every answer is stored with a reason for the teacher and who decided it
-(``rules``, ``model``, ``none`` when nothing could, or ``teacher``).
+(``rules``, ``model``, ``none`` when nothing could, or ``teacher``). A graded paper
+is a draft: mastery is written when the teacher approves it (``grade_review``).
 """
 import logging
 from uuid import uuid4
@@ -16,6 +17,7 @@ from src.lms_agents.tools.answer_matcher import judge_answers, judge_model
 from src.lms_agents.tools.answer_rules import grading_key, key_is_usable, score_answer, tidy
 from src.lms_agents.tools.claude_client import llm_provider, split_provider
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.grade_review import approve as approve_paper
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.ocr_processor import process_pages_with_vision, reader_model
 
@@ -94,44 +96,6 @@ def delete_submission(cur, submission_id: str) -> None:
     cur.execute("DELETE FROM student_mastery WHERE submission_id = %s::uuid", (submission_id,))
     cur.execute("DELETE FROM grades WHERE submission_id = %s::uuid", (submission_id,))
     cur.execute("DELETE FROM submissions WHERE submission_id = %s::uuid", (submission_id,))
-
-
-def _update_mastery(student_id: str | None, grades_list: list[dict], questions: list[dict],
-                    submission_id: str | None = None):
-    """Update student_mastery table with grading results. ``submission_id`` ties
-    the rows to the submission, so they go when it is replaced."""
-    if not student_id:
-        return
-    # Group grades by standard
-    by_standard: dict[str, dict] = {}
-    for g in grades_list:
-        qnum = g["question_number"]
-        # Find the standard for this question
-        for q in questions:
-            if q.get("question_number") == qnum:
-                std = q.get("standard_code", "")
-                if std:
-                    if std not in by_standard:
-                        by_standard[std] = {"total": 0, "correct": 0}
-                    by_standard[std]["total"] += 1
-                    if g.get("points_earned", 0) >= g.get("points_possible", 1) * 0.7:
-                        by_standard[std]["correct"] += 1
-                break
-
-    conn = get_connection()
-    cur = conn.cursor()
-    for std, data in by_standard.items():
-        pct = round(data["correct"] / max(data["total"], 1) * 100, 1)
-        cur.execute(
-            """INSERT INTO student_mastery
-               (mastery_id, student_id, standard_id, total_questions,
-                correct_questions, mastery_percentage, trend, submission_id)
-               VALUES (%s, %s::uuid, %s, %s, %s, %s, 'stable', %s::uuid)""",
-            (str(uuid4()), student_id, std, data["total"], data["correct"], pct, submission_id),
-        )
-    conn.commit()
-    cur.close()
-    conn.close()
 
 
 def _resolved_model(model: str) -> str:
@@ -247,8 +211,6 @@ def grade_scan_pages(
         file_url, responses, confidence, flagged, status, grader, class_id,
     )
     _store_grades(submission_id, grades_list)
-    if not read_failed:         # a copy nobody could read says nothing about the student
-        _update_mastery(student_id, grades_list, _key_questions(key_items), submission_id)
 
     earned, possible, percentage = _totals(grades_list)
     return {
@@ -291,7 +253,6 @@ def grade_digital_submission(
         None, responses, None, flagged, status, grader, _class_of(student_id, assignment),
     )
     _store_grades(submission_id, grades_list)
-    _update_mastery(student_id, grades_list, _key_questions(key_items), submission_id)
 
     earned, possible, percentage = _totals(grades_list)
     return {
@@ -342,7 +303,15 @@ def grade_manual_submission(
         None, scores, None, None, "graded", None, _class_of(student_id, assignment),
     )
     _store_grades(submission_id, grades_list)
-    _update_mastery(student_id, grades_list, _key_questions(list(key_items.values())), submission_id)
+    if student_id:              # the teacher entered these marks, so they count now
+        conn = get_connection()
+        cur = conn.cursor()
+        try:
+            approve_paper(cur, submission_id, str(assignment.get("teacher_id")))
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
 
     earned, possible, percentage = _totals(grades_list)
     return {

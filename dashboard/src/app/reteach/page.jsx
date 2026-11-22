@@ -70,7 +70,7 @@ export default function ReteachPage() {
     setError(null);
     try {
       const [subs, recs] = await Promise.all([
-        apiFetch(`/api/v1/submissions?status=graded&class_id=${activeClassId}`),
+        apiFetch(`/api/v1/submissions?status=approved&limit=200&class_id=${activeClassId}`),
         apiFetch(`/api/v1/evidence-loop/classes/${activeClassId}/recommendations`),
       ]);
       setSubmissions(subs.submissions || []);

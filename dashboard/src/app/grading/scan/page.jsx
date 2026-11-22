@@ -218,10 +218,18 @@ function HeldStack({ held, classes, onResolve, busy }) {
   );
 }
 
+const STATE_PILL = {
+  needs_you: ['Needs you', { background: 'var(--amber-bg)', color: 'var(--amber)' }],
+  ready: ['Ready to approve', { background: 'rgba(78,140,150,0.12)', color: 'var(--teal)' }],
+  approved: ['Approved', { background: 'var(--green-bg)', color: 'var(--green-text)' }],
+};
+
 function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const s = batch.summary || {};
   const copies = batch.copies || [];
-  const review = copies.filter((c) => c.status === 'needs_review');
+  const review = copies.filter((c) => c.review_state === 'needs_you');
+  const clean = copies.filter((c) => c.review_state === 'ready');
+  const [approving, setApproving] = useState(false);
   const held = batch.held || [];
   const inStack = batch.classes || [];
   const total = batch.roster_size || copies.length;
@@ -235,6 +243,15 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       apiFetch(`/api/v1/classes/${id}/students`).then((d) => setRosters((r) => ({ ...r, [id]: d.students }))).catch(() => {});
     });
   }, [classKey]);
+
+  async function approveClean() {
+    setApproving(true);
+    try {
+      await apiFetch(`/api/v1/scan-batches/${batch.batch_id}/approve-clean`, { method: 'POST' });
+      onAssigned();
+    } catch { /* the papers stay as they were */ }
+    setApproving(false);
+  }
 
   async function assign(submissionId, studentId) {
     if (!studentId) return;
@@ -254,7 +271,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       <div className="flex flex-wrap gap-3">
         {[
           [`${copies.length} of ${total}`, 'papers read', 'var(--sage)'],
-          [String(review.length), 'need your review', review.length ? 'var(--mustard)' : 'var(--sage)'],
+          [String(review.length), 'need you', review.length ? 'var(--mustard)' : 'var(--sage)'],
           [String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
           [String((batch.problems || []).length), 'pages not matched', (batch.problems || []).length ? 'var(--coral)' : 'var(--sage)'],
         ].map(([n, label, color]) => (
@@ -310,7 +327,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           return (
             <div key={c.submission_id} className="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ border: '1px solid var(--border)', background: 'white' }}>
               <div className="flex-1 min-w-[180px]">
-                <div className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{c.student_name || 'Unknown student'}</div>
+                <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || 'Unknown student'}</Link>
                 <div className="text-xs" style={{ color: 'var(--text-light)' }}>{c.class_name ? `${c.class_name} · ` : ''}{c.assignment_title}</div>
                 {c.note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{c.note}</div>}
               </div>
@@ -324,18 +341,27 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
                   {list.map((st) => <option key={st.student_id} value={st.student_id}>{st.display_name ? `${st.display_name} (#${st.class_number})` : `Student ${st.class_number}`}</option>)}
                 </select>
               )}
-              <div className="text-sm font-bold" style={{ color: c.status === 'needs_review' ? 'var(--amber)' : 'var(--green-text)' }}>
+              <div className="text-sm font-bold" style={{ color: c.review_state === 'needs_you' ? 'var(--amber)' : 'var(--green-text)' }}>
                 {c.percentage === null ? '–' : `${c.percentage}%`} <span className="font-normal" style={{ color: 'var(--text-light)' }}>({c.earned}/{c.possible})</span>
               </div>
-              <span className="text-xs font-bold rounded-full px-2.5 py-1" style={c.status === 'needs_review'
-                ? { background: 'var(--amber-bg)', color: 'var(--amber)' } : { background: 'var(--green-bg)', color: 'var(--green-text)' }}>
-                {c.status === 'needs_review' ? 'Needs review' : 'Graded'}
+              <span className="text-xs font-bold rounded-full px-2.5 py-1" style={(STATE_PILL[c.review_state] || STATE_PILL.needs_you)[1]}>
+                {(STATE_PILL[c.review_state] || STATE_PILL.needs_you)[0]}
               </span>
             </div>
           );
         })}
       </div>
-      <Link href="/grades?filter=review" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades to review &rsaquo;</Link>
+      <div className="flex flex-wrap items-center gap-3">
+        {clean.length > 0 && (
+          <button style={{ ...button('var(--teal)'), opacity: approving ? 0.6 : 1 }} disabled={approving} onClick={approveClean}>
+            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
+          </button>
+        )}
+        {review.length > 0 && (
+          <Link href={`/grades/${review[0].submission_id}`} style={button('var(--coral)')}>Review the {review.length} that need you</Link>
+        )}
+        <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
+      </div>
     </div>
   );
 }

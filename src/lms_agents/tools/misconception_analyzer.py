@@ -120,6 +120,7 @@ def _fetch_low_scoring_grades(assignment_id: str) -> list[dict]:
                FROM grades g
                JOIN submissions s ON s.submission_id = g.submission_id
                WHERE s.assignment_id = %s::uuid
+                 AND s.approved_at IS NOT NULL
                  AND COALESCE(g.points_earned, 0) < COALESCE(g.points_possible, 1) * 0.7
                ORDER BY g.question_number ASC, s.created_at ASC""",
             (assignment_id,),

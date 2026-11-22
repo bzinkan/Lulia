@@ -1,4 +1,5 @@
 """Grading routes — submissions, grades, review."""
+import os
 from typing import Optional
 from uuid import UUID
 
@@ -6,9 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.grading_crew import grade_digital_submission, grade_manual_submission
+from src.lms_agents.tools import grade_review, storage
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 router = APIRouter(prefix="", tags=["Grading"])
@@ -47,6 +49,23 @@ def _assert_submission_owner(submission_id: str | UUID, teacher_id: str, conn) -
     cur.close()
     if not row:
         raise HTTPException(status_code=404, detail="Submission not found")
+    assert_owner_or_403(teacher_id, row[0])
+
+
+def _assert_student_owner(student_id: Optional[str], teacher_id: str, conn) -> None:
+    """A paper can only be recorded against the caller's own student."""
+    if not student_id:
+        return
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT c.teacher_id FROM students st JOIN classes c ON c.class_id = st.class_id "
+        "WHERE st.student_id::text = %s",
+        (str(student_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Student not found")
     assert_owner_or_403(teacher_id, row[0])
 
 
@@ -92,6 +111,7 @@ async def digital_submission(
 ):
     """Grade digital quiz responses."""
     _assert_assignment_owner(req.assignment_id, teacher_id, conn)
+    _assert_student_owner(req.student_id, teacher_id, conn)
     result = grade_digital_submission(
         assignment_id=req.assignment_id,
         responses=req.responses,
@@ -116,6 +136,7 @@ async def manual_submission(
 ):
     """Teacher enters scores directly."""
     _assert_assignment_owner(req.assignment_id, teacher_id, conn)
+    _assert_student_owner(req.student_id, teacher_id, conn)
     result = grade_manual_submission(
         assignment_id=req.assignment_id,
         scores=req.scores,
@@ -123,6 +144,27 @@ async def manual_submission(
         student_name=req.student_name,
     )
     return result
+
+
+@router.get("/submissions/needs-review")
+async def needs_review(
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """List papers flagged for the teacher."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT s.*, a.title as assignment_title
+           FROM submissions s
+           JOIN assignments a ON s.assignment_id = a.assignment_id
+           WHERE s.status = 'needs_review' AND s.approved_at IS NULL
+             AND a.teacher_id = %s::uuid
+           ORDER BY s.created_at DESC""",
+        (teacher_id,),
+    )
+    subs = [dict(r) for r in cur.fetchall()]
+    cur.close()
+    return {"submissions": subs}
 
 
 @router.get("/submissions/{submission_id}")
@@ -157,6 +199,7 @@ async def list_submissions(
     assignment_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     class_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=500),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
@@ -170,14 +213,20 @@ async def list_submissions(
         _assert_assignment_owner(assignment_id, teacher_id, conn)
         conditions.append("s.assignment_id = %s::uuid")
         params.append(assignment_id)
-    if status:
+    if status == "approved":
+        conditions.append("s.approved_at IS NOT NULL")
+    elif status == "ready":
+        conditions.append("s.approved_at IS NULL AND s.status = 'graded'")
+    elif status in ("needs_you", "needs_review"):
+        conditions.append("s.approved_at IS NULL AND s.status <> 'graded'")
+    elif status:
         conditions.append("s.status = %s")
         params.append(status)
     if class_id:
         conditions.append("COALESCE(s.class_id, a.class_id) = %s::uuid")
         params.append(class_id)
     where = f"WHERE {' AND '.join(conditions)}"
-    params.append(50)
+    params.append(limit)
     # assignment_title + percentage are what the Reteach page keys on. The
     # percentage is earned/possible across the submission's grades (NULL until
     # something is graded). GROUP BY the PK so `s.*` is legal in Postgres.
@@ -191,52 +240,176 @@ async def list_submissions(
         params,
     )
     subs = [dict(r) for r in cur.fetchall()]
+    for sub in subs:
+        sub["review_state"] = grade_review.review_state(sub.get("status"), sub.get("approved_at"))
     cur.close()
     return {"submissions": subs}
 
 
-@router.get("/submissions/needs-review")
-async def needs_review(
+# ---------------------------------------------------------------------------
+# Review: a grade is a draft until the teacher approves it
+# ---------------------------------------------------------------------------
+class GradeChange(BaseModel):
+    points_earned: Optional[float] = None
+    student_response: Optional[str] = Field(None, max_length=2000)
+
+
+class ApproveMany(BaseModel):
+    submission_ids: list[UUID] = Field(max_length=200)
+
+
+class KeyFix(BaseModel):
+    question_number: int
+    correct_answer: str = Field(min_length=1, max_length=400)
+
+
+def _review_queue(cur, sub: dict) -> list[str]:
+    """Papers of this sheet and class still waiting, the ones that need the teacher first."""
+    cur.execute(
+        """SELECT s.submission_id::text
+           FROM submissions s LEFT JOIN students st ON st.student_id = s.student_id
+           WHERE s.assignment_id = %s::uuid AND s.class_id IS NOT DISTINCT FROM %s::uuid AND s.approved_at IS NULL
+           ORDER BY (s.status = 'graded'), st.class_number NULLS LAST, s.created_at""",
+        (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
+    )
+    return [r["submission_id"] for r in cur.fetchall()]
+
+
+@router.get("/submissions/{submission_id}/review")
+async def review_submission(
+    submission_id: UUID,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """List submissions awaiting teacher review."""
+    """One paper for the teacher: the scanned pages (name blanked), and for each
+    question what Lulia read, the key, the mark and why."""
+    _assert_submission_owner(submission_id, teacher_id, conn)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT s.*, a.title as assignment_title
+        """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
+                  s.class_id::text, s.approved_at, s.submission_method, s.grader, a.title AS assignment_title,
+                  a.questions, a.answer_key, a.content_json, a.key_corrections, c.name AS class_name
            FROM submissions s
-           JOIN assignments a ON s.assignment_id = a.assignment_id
-           WHERE s.status = 'needs_review'
-             AND a.teacher_id = %s::uuid
-           ORDER BY s.created_at DESC""",
-        (teacher_id,),
+           JOIN assignments a ON a.assignment_id = s.assignment_id
+           LEFT JOIN classes c ON c.class_id = s.class_id
+           WHERE s.submission_id = %s::uuid""",
+        (str(submission_id),),
     )
-    subs = [dict(r) for r in cur.fetchall()]
+    sub = dict(cur.fetchone())
+    text_of = {item["question_number"]: item["question"].get("question_text") or ""
+               for item in grade_review.grading_key(sub)}
+    cur.execute(
+        """SELECT grade_id::text, question_number, student_response, correct_answer, points_earned, points_possible,
+                  ai_points, reason, decided_by, needs_review, teacher_override, read_confidence
+           FROM grades WHERE submission_id = %s::uuid ORDER BY question_number""",
+        (str(submission_id),),
+    )
+    questions = [{**dict(r), "question_text": text_of.get(r["question_number"], "")} for r in cur.fetchall()]
+    cur.execute("SELECT DISTINCT page_number, storage_key FROM scan_pages WHERE submission_id = %s::uuid "
+                "AND storage_key IS NOT NULL ORDER BY page_number", (str(submission_id),))
+    bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")
+    pages = [{"page": r["page_number"], "url": storage.presigned_get(bucket, r["storage_key"])} for r in cur.fetchall()]
+    queue = _review_queue(cur, sub)
+    here = queue.index(sub["submission_id"]) if sub["submission_id"] in queue else -1
+    after = [q for q in queue[here + 1:] + queue[:max(here, 0)] if q != sub["submission_id"]]
+    paper_blockers = [] if sub.get("approved_at") else grade_review.blockers(cur, sub)
     cur.close()
-    return {"submissions": subs}
+    earned = sum(float(q["points_earned"] or 0) for q in questions)
+    possible = sum(float(q["points_possible"] or 0) for q in questions)
+    for field in ("questions", "answer_key", "content_json", "key_corrections"):
+        sub.pop(field, None)
+    return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
+            "pages": pages, "grades": questions, "blockers": paper_blockers, "earned": round(earned, 2),
+            "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
+            "next_id": after[0] if after else None, "waiting": len(queue)}
 
 
-@router.put("/grades/{grade_id}")
-async def override_grade(
+@router.patch("/grades/{grade_id}")
+async def change_grade(
     grade_id: UUID,
-    points_earned: float = Query(...),
-    feedback: Optional[str] = Query(None),
+    body: GradeChange,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Teacher overrides a grade."""
+    """The teacher sets a mark, corrects what Lulia read, or both."""
     _assert_grade_owner(grade_id, teacher_id, conn)
-    cur = conn.cursor()
-    updates = ["points_earned = %s", "teacher_override = true"]
-    params = [points_earned]
-    if feedback:
-        updates.append("feedback = %s")
-        params.append(feedback)
-    params.append(str(grade_id))
-    cur.execute(
-        f"UPDATE grades SET {', '.join(updates)} WHERE grade_id = %s",
-        params,
-    )
-    conn.commit()
-    cur.close()
-    return {"grade_id": str(grade_id), "status": "overridden"}
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response)
+        conn.commit()
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    finally:
+        cur.close()
+    return out
+
+
+def _approve_one(conn, submission_id: str, teacher_id: str) -> dict:
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        out = grade_review.approve(cur, submission_id, teacher_id)
+        conn.commit()
+        return out
+    except grade_review.NotReady:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+
+
+@router.post("/submissions/approve")
+async def approve_many(body: ApproveMany, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Approve several papers. One that is not ready is skipped and named, never forced."""
+    approved, skipped = [], []
+    for submission_id in body.submission_ids:
+        _assert_submission_owner(submission_id, teacher_id, conn)
+        try:
+            _approve_one(conn, str(submission_id), teacher_id)
+            approved.append(str(submission_id))
+        except grade_review.NotReady as exc:
+            skipped.append({"submission_id": str(submission_id), "reasons": exc.reasons})
+    return {"approved": approved, "skipped": skipped}
+
+
+@router.post("/submissions/{submission_id}/approve")
+async def approve_submission(submission_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The teacher approves this paper, so it counts."""
+    _assert_submission_owner(submission_id, teacher_id, conn)
+    try:
+        return _approve_one(conn, str(submission_id), teacher_id)
+    except grade_review.NotReady as exc:
+        return JSONResponse({"error": str(exc), "blockers": exc.reasons}, status_code=409)
+
+
+@router.post("/submissions/{submission_id}/reopen")
+async def reopen_submission(submission_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Take an approved paper back to a draft."""
+    _assert_submission_owner(submission_id, teacher_id, conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        out = grade_review.reopen(cur, str(submission_id))
+        conn.commit()
+    finally:
+        cur.close()
+    return out
+
+
+@router.post("/assignments/{assignment_id}/key-fix")
+async def fix_answer_key(assignment_id: UUID, body: KeyFix, teacher_id: str = Depends(require_teacher),
+                         conn=Depends(get_db)):
+    """The key was wrong: use this answer and mark the waiting papers again, with no model."""
+    _assert_assignment_owner(str(assignment_id), teacher_id, conn)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        out = grade_review.fix_key(cur, str(assignment_id), body.question_number, body.correct_answer)
+        conn.commit()
+    except LookupError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=422, detail=str(exc))
+    finally:
+        cur.close()
+    return out

@@ -40,7 +40,7 @@ async def list_classes(
                   (SELECT COUNT(*) FROM assignments WHERE class_id = c.class_id) as assignment_count,
                   (SELECT COUNT(*) FROM submissions s
                    JOIN assignments a ON s.assignment_id = a.assignment_id
-                   WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.status = 'needs_review') as pending_review
+                   WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) as pending_review
            FROM classes c WHERE c.teacher_id = %s::uuid ORDER BY c.name""",
         (teacher_id,),
     )
@@ -283,7 +283,7 @@ async def grading_inbox(
            FROM submissions s
            JOIN assignments a ON s.assignment_id = a.assignment_id
            LEFT JOIN classes c ON COALESCE(s.class_id, a.class_id) = c.class_id
-           WHERE a.teacher_id = %s::uuid AND s.status IN ('needs_review', 'pending')
+           WHERE a.teacher_id = %s::uuid AND s.approved_at IS NULL
            ORDER BY s.created_at ASC""",
         (teacher_id,),
     )
@@ -321,7 +321,7 @@ async def inbox_count(
     cur.execute(
         """SELECT COUNT(*) as count FROM submissions s
            JOIN assignments a ON s.assignment_id = a.assignment_id
-           WHERE a.teacher_id = %s::uuid AND s.status IN ('needs_review', 'pending')""",
+           WHERE a.teacher_id = %s::uuid AND s.approved_at IS NULL""",
         (teacher_id,),
     )
     count = cur.fetchone()["count"]

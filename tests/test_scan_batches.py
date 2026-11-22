@@ -244,11 +244,11 @@ def test_every_page_of_a_copy_goes_to_the_reader_in_one_call(monkeypatch):
         "questions": [{"question_number": 1, "answer": "7", "standard_code": "1.OA.1"}], "answer_key": {}})
     monkeypatch.setattr(grading_crew, "_store_submission", lambda *a: stored.setdefault("sub", a) and "sub-1")
     monkeypatch.setattr(grading_crew, "_store_grades", lambda *a: None)
-    monkeypatch.setattr(grading_crew, "_update_mastery", lambda sid, *a: stored.setdefault("mastery", sid))
+    monkeypatch.setattr(grading_crew, "_class_of", lambda *a: None)
     out = grading_crew.grade_scan_pages("a1", [b"p1", b"p2"], student_id="s1", student_name="Student 7",
                                         method="scan_batch")
     assert seen["pages"] == [b"p1", b"p2"] and out["status"] == "graded" and out["percentage"] == 100.0
-    assert stored["sub"][1] == "s1" and stored["sub"][3] == "scan_batch" and stored["mastery"] == "s1"
+    assert stored["sub"][1] == "s1" and stored["sub"][3] == "scan_batch"
     # a missing page, or nothing read at all, goes to the teacher
     assert grading_crew.grade_scan_pages("a1", [b"p1"], force_review=True)["status"] == "needs_review"
     monkeypatch.setattr(grading_crew, "process_pages_with_vision",
@@ -539,7 +539,11 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
     # the other teacher's sheet got no submission out of this stack
     cur.execute("SELECT COUNT(*) FROM submissions WHERE assignment_id = %s::uuid", (theirs,))
     assert cur.fetchone()[0] == 0
-    # mastery rows for the students the stack identified
+    # a graded paper is a draft: its mastery is written when the teacher approves it
+    cur.execute("SELECT COUNT(*) FROM student_mastery WHERE student_id = %s::uuid", (maya["student_id"],))
+    assert cur.fetchone()[0] == 0
+    assert httpx.post(f"{API}/api/v1/submissions/{maya['submission_id']}/approve", headers=_auth(a), timeout=15).status_code == 200
+    conn.commit()
     cur.execute("SELECT COUNT(*) FROM student_mastery WHERE student_id = %s::uuid", (maya["student_id"],))
     assert cur.fetchone()[0] == 1
     cur.close()
@@ -611,7 +615,7 @@ def test_a_rescan_takes_the_place_of_the_earlier_copy(world, monkeypatch):
     assert [len(p) for p in sent] == [1, 2]                       # the second reading had both pages
     conn.commit()
     assert _count(cur, subs, aid, sam) == 1
-    assert _count(cur, mastery, sam) == mastery_before + 1
+    assert _count(cur, mastery, sam) == mastery_before            # a draft writes no mastery
 
     view = httpx.get(f"{API}/api/v1/scan-batches/{second}", headers=_auth(a), timeout=30).json()
     assert [(c["status"], c["earned"], c["possible"]) for c in view["copies"]] == [("graded", 4.0, 4.0)]
@@ -620,10 +624,14 @@ def test_a_rescan_takes_the_place_of_the_earlier_copy(world, monkeypatch):
     assert old["copies"] == [] and old["problems"] == [] and old["rescanned_later"] == 1
     assert sam not in [m["student_id"] for m in old["missing"]] and len(old["missing"]) == 2
 
-    # the teacher corrects a mark by hand: the next scan is kept beside it and sent for review
+    # the teacher corrects a mark by hand and approves: the next scan is kept beside it and sent for review
     cur.execute("UPDATE grades SET teacher_override = true WHERE submission_id = %s::uuid AND question_number = 1",
                 (view["copies"][0]["submission_id"],))
     conn.commit()
+    assert httpx.post(f"{API}/api/v1/submissions/{view['copies'][0]['submission_id']}/approve", headers=_auth(a),
+                      timeout=15).status_code == 200
+    conn.commit()
+    assert _count(cur, mastery, sam) == mastery_before + 1
     third, s3 = _run_stack(a, class_id, [_scan(doc[0]), _scan(doc[1])])
     assert (s3["submissions"], s3["needs_review"], s3["replaced"]) == (1, 1, 0)
     conn.commit()
@@ -634,7 +642,7 @@ def test_a_rescan_takes_the_place_of_the_earlier_copy(world, monkeypatch):
     assert si.process_batch(third)["submissions"] == 1
     conn.commit()
     assert _count(cur, subs, aid, sam) == 2
-    assert _count(cur, mastery, sam) == mastery_before + 2
+    assert _count(cur, mastery, sam) == mastery_before + 1        # only the approved copy counts
     cur.close()
     conn.close()
 

@@ -464,7 +464,8 @@ def grading_key(assignment: dict) -> list[dict]:
     A generated sheet keeps a rubric (``{"answer_key": [{question_number,
     correct_answer, ...}]}``), a shelf copy a plain list (``[{n, answer, points}]``
     joined on ``n``, because its stored content renumbers around art-only items),
-    and an accommodation copy only the answers on its questions. Returns
+    and an accommodation copy only the answers on its questions. A teacher's fix to
+    a wrong answer (``key_corrections``) wins over all of them. Returns
     ``[{question_number, question, correct_answer, acceptable_alternatives, points,
     scoring_notes}]`` in question order.
     """
@@ -484,6 +485,8 @@ def grading_key(assignment: dict) -> list[dict]:
         if number is not None:
             rubric.setdefault(number, entry)
 
+    corrections = assignment.get("key_corrections")
+    corrections = corrections if isinstance(corrections, dict) else {}
     out: list[dict] = []
     for index, question in enumerate(questions, start=1):
         number = _question_number(question.get("question_number"))
@@ -492,6 +495,8 @@ def grading_key(assignment: dict) -> list[dict]:
         answer = entry.get("correct_answer", entry.get("answer"))
         if not has_key(_answer_text(answer)):
             answer = question.get("answer", answer)
+        if str(number) in corrections:
+            answer = corrections[str(number)]
         alternatives = entry.get("acceptable_alternatives")
         out.append({
             "question_number": number,
