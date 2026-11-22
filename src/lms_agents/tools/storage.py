@@ -33,6 +33,7 @@ Interface
     exists(bucket, key)                                    -> bool
     public_url(bucket, key)                                -> str
     presigned_put(bucket, key, content_type=None, expires) -> {"url", "headers"}
+    size(bucket, key)                                      -> int | None
     read_public_bytes(url)                                 -> bytes | None
     list_containers()                                      -> list[str]
     backend_name()                                         -> "azure" | "s3"
@@ -123,6 +124,12 @@ def read_public_bytes(url: str) -> bytes | None:
     return _get().read_public_bytes(url)
 
 
+def size(bucket: str, key: str) -> int | None:
+    """Bytes stored at ``bucket/key``, or None when nothing is there. For a file
+    the browser or a device PUT directly, which the API never saw."""
+    return _get().size(bucket, key)
+
+
 def list_containers() -> list[str]:
     """List bucket/container names (health-check probe)."""
     return _get().list_containers()
@@ -149,6 +156,7 @@ class _Backend:
     def get_to_path(self, bucket, key, local_path): raise NotImplementedError
     def get_to_fileobj(self, bucket, key, fileobj): raise NotImplementedError
     def exists(self, bucket, key): raise NotImplementedError
+    def size(self, bucket, key): raise NotImplementedError
     def public_url(self, bucket, key): raise NotImplementedError
     def presigned_put(self, bucket, key, content_type=None, expires=3600): raise NotImplementedError
     def presigned_get(self, bucket, key, expires=900, download_name=None): return self.public_url(bucket, key)
@@ -199,6 +207,12 @@ class _AzureBackend(_Backend):
 
     def exists(self, bucket, key):
         return self._svc.get_blob_client(container=bucket, blob=key).exists()
+
+    def size(self, bucket, key):
+        try:
+            return int(self._svc.get_blob_client(container=bucket, blob=key).get_blob_properties().size)
+        except Exception:  # noqa: BLE001 - not there
+            return None
 
     def public_url(self, bucket, key):
         return f"{self._account_url}/{bucket}/{key}"
@@ -289,6 +303,25 @@ class _S3Backend(_Backend):
         except ClientError:
             return False
 
+    def size(self, bucket, key):
+        from botocore.exceptions import ClientError
+        try:
+            return int(self._client().head_object(Bucket=bucket, Key=key)["ContentLength"])
+        except ClientError:
+            return None
+
+    def _public_client(self):
+        """A client that signs for the address the browser (or a scan device) uses.
+        SigV4 includes the host, so a URL signed for the in-network MinIO name is
+        rejected once it is sent to the public one. On AWS both are unset."""
+        import boto3  # lazy import
+        return boto3.client(
+            "s3",
+            endpoint_url=self._public_endpoint() if os.environ.get("S3_ENDPOINT") else None,
+            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
+            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
+        )
+
     def _public_endpoint(self):
         return (os.environ.get("S3_PUBLIC_ENDPOINT")
                 or os.environ.get("S3_ENDPOINT")
@@ -301,7 +334,7 @@ class _S3Backend(_Backend):
         params = {"Bucket": bucket, "Key": key}
         if content_type:
             params["ContentType"] = content_type
-        url = self._client().generate_presigned_url("put_object", Params=params, ExpiresIn=expires)
+        url = self._public_client().generate_presigned_url("put_object", Params=params, ExpiresIn=expires)
         headers = {"Content-Type": content_type} if content_type else {}
         return {"url": url, "headers": headers}
 

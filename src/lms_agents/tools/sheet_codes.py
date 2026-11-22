@@ -11,7 +11,7 @@ A coded copy is the ordinary student PDF with a strip stamped on every page:
 
 Nothing here touches a template: each rendered page is placed at ``SCALE`` under
 the strip with PyMuPDF, so every sheet-family document can carry a code and a
-page of a long sheet gets its own. The geometry constants are shared with
+page of a long sheet gets its own. An exit ticket is coded one ticket to a page. The geometry constants are shared with
 ``scan_ingest``, which reads the same positions back from a scan.
 
 Everything is in PDF points (72 to the inch) on a Letter page.
@@ -53,9 +53,13 @@ PREFIX = "LL1"
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
 _PAYLOAD_RE = re.compile(r"^LL1\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
 
-# Templates a code cannot go on yet: an exit ticket may print two copies to a page
-# (one code would then cover two students) and a deck is not handed in.
-UNCODED_TEMPLATES = ("exit_ticket", "slide_deck")
+# Templates a code cannot go on: a deck is not handed in.
+UNCODED_TEMPLATES = ("slide_deck",)
+
+# An exit ticket prints two copies to a page when they fit. One code would then
+# cover two students, so a coded ticket prints one copy to a page (`one_ticket`).
+_TICKET_OPEN = '<div class="half-page ticket">'
+_TICKET_CUT = '<div class="cut-line sheet-cut"></div>'
 
 
 class CodesUnavailable(RuntimeError):
@@ -87,13 +91,22 @@ def parse_payload(text: str | None) -> tuple[str, int, int] | None:
 def issue_code(conn, *, teacher_id: str, assignment_id: str, version: int,
                class_id: str | None = None, student_id: str | None = None) -> str:
     """The code for (assignment, version, student); the same one every time.
-    ``student_id`` None is the master copy."""
+    ``student_id`` None is a copy anyone may fill in: the master (no class), or
+    a class's spare copies (``class_id`` given, so the bubbles are matched to
+    that class's list wherever the stack is scanned)."""
     cur = conn.cursor()
-    cur.execute(
-        "SELECT code FROM sheet_codes WHERE assignment_id = %s::uuid AND version = %s "
-        "AND student_id IS NOT DISTINCT FROM %s::uuid ORDER BY created_at LIMIT 1",
-        (str(assignment_id), int(version or 1), student_id),
-    )
+    if student_id:
+        cur.execute(
+            "SELECT code FROM sheet_codes WHERE assignment_id = %s::uuid AND version = %s "
+            "AND student_id = %s::uuid ORDER BY created_at LIMIT 1",
+            (str(assignment_id), int(version or 1), student_id),
+        )
+    else:
+        cur.execute(
+            "SELECT code FROM sheet_codes WHERE assignment_id = %s::uuid AND version = %s "
+            "AND student_id IS NULL AND class_id IS NOT DISTINCT FROM %s::uuid ORDER BY created_at LIMIT 1",
+            (str(assignment_id), int(version or 1), class_id),
+        )
     row = cur.fetchone()
     if row:
         cur.close()
@@ -160,19 +173,28 @@ def find_name_rect(src_page) -> list[float] | None:
     for d in src_page.search_for("Date"):
         if abs(d.y0 - hit.y0) < 6 and d.x0 > hit.x1:
             right = min(right, d.x0 - 4.0)
-    box = fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, hit.y1 + 9)
+    bottom = hit.y1 + 9
+    # A look may draw the write-on rule under the label instead of beside it; the
+    # name is then written between the two, so the box reaches past that rule.
+    for drawing in src_page.get_drawings():
+        r = drawing["rect"]
+        if r.height < 3 and r.width > 40 and hit.y1 - 2 < r.y0 < hit.y1 + 32 and r.x1 > hit.x0 and r.x0 < right:
+            bottom = max(bottom, r.y1 + 8)
+    box = fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, bottom)
     return [round(CONTENT_X0 + box.x0 * SCALE, 1), round(STRIP + box.y0 * SCALE, 1),
             round(CONTENT_X0 + box.x1 * SCALE, 1), round(STRIP + box.y1 * SCALE, 1)]
 
 
 def _stamp_page(page, *, code: str, page_no: int, pages: int, title: str,
-                label: str | None, bubbles: bool) -> None:
+                label: str | None, bubbles: bool, spare: bool = False) -> None:
     import fitz
     for cx, cy in MARK_CENTRES:
         page.draw_rect(fitz.Rect(cx - MARK / 2, cy - MARK / 2, cx + MARK / 2, cy + MARK / 2),
                        color=None, fill=(0, 0, 0))
     page.insert_image(fitz.Rect(*QR_RECT), stream=_qr_png(payload(code, page_no, pages)))
     head = f"Lulia Scan  \xb7  {_latin(title)[:60]}  \xb7  page {page_no} of {pages}"
+    if spare:
+        head += "  \xb7  spare copy"
     page.insert_text((36, 13), head, fontname="helv", fontsize=6.5, color=(0.35, 0.35, 0.35))
     if label:
         page.insert_text((36, 38), _latin(label)[:48], fontname="hebo", fontsize=12)
@@ -193,7 +215,7 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     """Stamp one copy of ``src_pdf`` per entry of ``copies`` and join them.
 
     A copy is ``{"code": str, "label": str | None}``; no label means a master copy
-    with the bubble grid on its first page. ``duplex`` pads a copy with an odd
+    with the bubble grid on its first page (``"spare": True`` says so in the strip). ``duplex`` pads a copy with an odd
     number of pages so the next student never starts on the back of this one.
     Returns ``(pdf_bytes, {"pages": n, "name_rect": [...] | None})``.
     """
@@ -211,7 +233,8 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
             page = out.new_page(width=PAGE_W, height=PAGE_H)
             page.show_pdf_page(fitz.Rect(CONTENT_X0, STRIP, CONTENT_X0 + PAGE_W * SCALE, PAGE_H), src, i)
             _stamp_page(page, code=copy["code"], page_no=i + 1, pages=n, title=title,
-                        label=copy.get("label"), bubbles=(i == 0 and not copy.get("label")))
+                        label=copy.get("label"), bubbles=(i == 0 and not copy.get("label")),
+                        spare=bool(copy.get("spare")))
         if duplex and n % 2:
             out.new_page(width=PAGE_W, height=PAGE_H)
     data = out.tobytes(garbage=3, deflate=True)
@@ -223,6 +246,25 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
 # ---------------------------------------------------------------------------
 # The coded PDF of a stored assignment
 # ---------------------------------------------------------------------------
+def one_ticket(html: str) -> str:
+    """The student page of an exit ticket with a single ticket on it.
+
+    `render_exit_ticket` prints the same ticket twice with a cut line between
+    when two fit; the second one is taken out here, so the stored page and the
+    templates stay as they are. A page that already holds one ticket comes back
+    unchanged. A page with two tickets in a shape this cannot take apart safely
+    is refused rather than coded for two students at once.
+    """
+    if html.count(_TICKET_OPEN) < 2:
+        return html
+    parts = html.split(_TICKET_CUT)
+    start = parts[0].find(_TICKET_OPEN)
+    ticket = parts[0][start:] if start >= 0 else ""
+    if len(parts) != 2 or html.count(_TICKET_OPEN) != 2 or not ticket or not parts[1].startswith(ticket):
+        raise CodesUnavailable("Scan codes are not available for this exit ticket: it prints two to a page.")
+    return parts[0] + parts[1][len(ticket):]
+
+
 def student_label(student: dict) -> str:
     name = (student.get("display_name") or "").strip()
     number = student.get("class_number")
@@ -243,12 +285,14 @@ def roster(conn, class_id: str) -> list[dict]:
 
 
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
-                     class_id: str | None = None, duplex: bool = False,
+                     class_id: str | None = None, duplex: bool = False, spares: int = 0,
                      download_name: str | None = None, force: bool = False) -> dict[str, Any]:
     """Render (or reuse) the coded PDF of ``row``.
 
     Without ``class_id``: the master copy (one code, bubble grid). With it: one
-    personal copy per student of that class. SYNC: call via asyncio.to_thread.
+    personal copy per student of that class, then ``spares`` extra copies with
+    the bubble grid for a student who lost theirs (a named copy must never go to
+    another student: its code is that student). SYNC: call via asyncio.to_thread.
     Returns ``{key, url, cached, variant, version, pages, copies}``.
     """
     from src.lms_agents.tools import storage
@@ -260,6 +304,8 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     html = html_for(row, "student")
     if not html.strip():
         raise PdfUnavailable("This assignment has no rendered copy yet.")
+    if template == "exit_ticket":
+        html = one_ticket(html)
     version = int(row.get("version") or 1)
     students = roster(conn, class_id) if class_id else []
     if class_id and not students:
@@ -267,7 +313,7 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
 
     if students:
         sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
-                                + [bool(duplex)]).encode()).hexdigest()[:10]
+                                + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
         variant, name = "class_set", f"class_set_{sig}.pdf"
     else:
         variant, name = "coded", "coded.pdf"
@@ -278,6 +324,10 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
                                       class_id=class_id, student_id=s["student_id"]),
                    "label": student_label(s)} for s in students]
+        if spares:
+            spare_code = issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
+                                    class_id=class_id)
+            copies += [{"code": spare_code, "label": None, "spare": True}] * int(spares)
     else:
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version),
                    "label": None}]
@@ -297,4 +347,4 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")
     url = storage.presigned_get(bucket, key, download_name=download_name)
     return {"key": key, "url": url, "cached": cached, "variant": variant, "version": version,
-            "pages": pages, "copies": len(copies)}
+            "pages": pages, "copies": len(copies), "spares": int(spares) if students else 0}

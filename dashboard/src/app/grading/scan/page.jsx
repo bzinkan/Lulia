@@ -11,7 +11,7 @@ import { useClassContext } from '@/components/ClassContext';
 // scanner or copier (or photograph the pages), and the stack grades itself.
 // The code says which sheet and which student each page is, so nothing is typed.
 
-const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards'];
+const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket'];
 
 const card = {
   background: 'var(--warm-card)',
@@ -129,25 +129,30 @@ function ClassList({ classId, onSaved }) {
   );
 }
 
-function PrintCard({ classId, rosterSize }) {
+function PrintCard({ classId, rosterSize, onSheets }) {
   const [items, setItems] = useState(null);
   const [assignmentId, setAssignmentId] = useState('');
   const [duplex, setDuplex] = useState(false);
+  const [spares, setSpares] = useState(3);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     apiFetch('/api/v1/assignments/mine?limit=200')
-      .then((d) => setItems((d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id)
-        && (!classId || !a.class_id || a.class_id === classId))))
+      .then((d) => {
+        const list = (d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id)
+          && (!classId || !a.class_id || a.class_id === classId));
+        setItems(list);
+        onSheets?.(list);
+      })
       .catch((e) => setError(message(e)));
-  }, [classId]);
+  }, [classId, onSheets]);
 
   async function open(kind) {
     setBusy(kind); setError(null);
     try {
       const q = new URLSearchParams({ download: 'true' });
-      if (kind === 'class') { q.set('class_id', classId); if (duplex) q.set('duplex', 'true'); }
+      if (kind === 'class') { q.set('class_id', classId); if (duplex) q.set('duplex', 'true'); if (spares > 0) q.set('spares', String(spares)); }
       const d = await apiFetch(`/api/v1/assignments/${assignmentId}/coded-pdf?${q}`);
       window.open(d.pdf_url, '_blank', 'noopener');
     } catch (e) { setError(message(e)); }
@@ -188,7 +193,17 @@ function PrintCard({ classId, rosterSize }) {
             <label className="text-xs flex items-center gap-1.5" style={{ color: 'var(--text-mid)' }}>
               <input type="checkbox" checked={duplex} onChange={(e) => setDuplex(e.target.checked)} /> I print on both sides
             </label>
+            <label className="text-xs flex items-center gap-1.5" style={{ color: 'var(--text-mid)' }}>
+              <input
+                aria-label="Spare copies" type="number" min="0" max="20" value={spares}
+                onChange={(e) => setSpares(Math.max(0, Math.min(20, parseInt(e.target.value, 10) || 0)))}
+                className="w-12 rounded-lg px-1 py-0.5 text-center outline-none" style={{ border: '1px solid var(--border)' }}
+              /> spare copies
+            </label>
           </div>
+          <p className="text-xs mt-2" style={{ color: 'var(--text-light)' }}>
+            Spares have no name: the student fills in their class number. Give a spare to a student who lost theirs, never another student&apos;s named copy.
+          </p>
         </div>
       </div>
       {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
@@ -232,6 +247,21 @@ function Results({ batch, roster, onAssigned }) {
         ))}
       </div>
 
+      {s.replaced > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+          {s.replaced === 1 ? '1 paper was' : `${s.replaced} papers were`} scanned before. The new scan took the place of the earlier one.
+        </p>
+      )}
+      {s.duplicate_files > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+          {s.duplicate_files === 1 ? '1 file was' : `${s.duplicate_files} files were`} sent twice and read once.
+        </p>
+      )}
+      {batch.rescanned_later > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+          {batch.rescanned_later === 1 ? '1 paper from this stack was' : `${batch.rescanned_later} papers from this stack were`} scanned again later. The later scan holds the grade.
+        </p>
+      )}
       {(batch.missing || []).length > 0 && (
         <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
           <b style={{ color: 'var(--text-dark)' }}>Not in the stack:</b> {batch.missing.map((m) => m.label).join(', ')}
@@ -281,6 +311,25 @@ function Results({ batch, roster, onAssigned }) {
   );
 }
 
+// One scan goes straight to storage through a signed address, so a large PDF
+// never passes through the API. If storage cannot be reached from this browser,
+// the same file is sent through the API instead; the unused slot is dropped
+// when the batch is completed.
+async function sendScan(batchId, file) {
+  try {
+    const slot = await apiFetch(`/api/v1/scan-batches/${batchId}/uploads`, {
+      method: 'POST',
+      body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream' }),
+    });
+    const put = await fetch(slot.upload_url, { method: 'PUT', headers: slot.upload_headers || {}, body: file });
+    if (!put.ok) throw new Error(`Upload ${put.status}`);
+  } catch {
+    const form = new FormData();
+    form.append('file', file);
+    await apiUpload(`/api/v1/scan-batches/${batchId}/files`, form);
+  }
+}
+
 export default function ScanPage() {
   const { activeClassId, activeClass } = useClassContext();
   const [roster, setRoster] = useState([]);
@@ -288,6 +337,8 @@ export default function ScanPage() {
   const [phase, setPhase] = useState('idle'); // idle | uploading | reading | done
   const [progress, setProgress] = useState('');
   const [error, setError] = useState(null);
+  const [sheets, setSheets] = useState([]);
+  const [stackSheet, setStackSheet] = useState('');
   const fileRef = useRef(null);
   const timer = useRef(null);
 
@@ -318,13 +369,11 @@ export default function ScanPage() {
     if (!files.length) return;
     setError(null); setBatch(null); setPhase('uploading');
     try {
-      const made = await apiFetch('/api/v1/scan-batches', { method: 'POST', body: JSON.stringify(activeClassId ? { class_id: activeClassId } : {}) });
+      const made = await apiFetch('/api/v1/scan-batches', { method: 'POST', body: JSON.stringify({ ...(activeClassId ? { class_id: activeClassId } : {}), ...(stackSheet ? { assignment_id: stackSheet } : {}) }) });
       const ordered = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       for (let i = 0; i < ordered.length; i++) {
         setProgress(`Sending ${i + 1} of ${ordered.length}`);
-        const form = new FormData();
-        form.append('file', ordered[i]);
-        await apiUpload(`/api/v1/scan-batches/${made.batch_id}/files`, form);
+        await sendScan(made.batch_id, ordered[i]);
       }
       await apiFetch(`/api/v1/scan-batches/${made.batch_id}/complete`, { method: 'POST' });
       setPhase('reading');
@@ -346,13 +395,25 @@ export default function ScanPage() {
       </div>
 
       {activeClassId && <ClassList classId={activeClassId} onSaved={setRoster} />}
-      <PrintCard classId={activeClassId} rosterSize={roster.length} />
+      <PrintCard classId={activeClassId} rosterSize={roster.length} onSheets={setSheets} />
 
       <div style={card} className="p-5">
         <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Upload className="w-5 h-5" style={{ color: 'var(--sage)' }} /> 2. Scan the stack</h2>
         <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
           Use the school copier&apos;s &ldquo;scan to PDF&rdquo; on both sides, any scanner, or photos of each page. Pages can be in any order and upside down.
         </p>
+        <label className="text-sm block mb-3" style={{ color: 'var(--text-mid)' }}>
+          What is in this stack?
+          <select
+            aria-label="Sheet in this stack" value={stackSheet} onChange={(e) => setStackSheet(e.target.value)} disabled={busy}
+            className="w-full rounded-xl px-3 py-2 text-sm outline-none mt-1"
+            style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
+          >
+            <option value="">Any of my sheets (the codes decide)</option>
+            {sheets.map((a) => <option key={a.assignment_id} value={a.assignment_id}>Only: {a.title}</option>)}
+          </select>
+          {stackSheet && <span className="text-xs block mt-1" style={{ color: 'var(--text-light)' }}>A page from any other sheet will be held and not graded.</span>}
+        </label>
         <input type="file" ref={fileRef} accept="image/*,.pdf" multiple className="hidden" onChange={(e) => handleFiles(Array.from(e.target.files || []))} />
         <button
           onClick={() => !busy && fileRef.current?.click()} disabled={busy}
