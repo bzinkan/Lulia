@@ -15,7 +15,7 @@ import secrets
 from typing import Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import RealDictCursor
@@ -160,13 +160,15 @@ async def coded_pdf(
     assignment_id: UUID,
     class_id: Optional[UUID] = None,
     duplex: bool = False,
+    spares: int = Query(0, ge=0, le=20),
     download: bool = False,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """The student copy with scan codes. Without ``class_id``: one master to
     photocopy (students fill in their class number). With it: a personal copy
-    for every student on that class list. Owner only."""
+    for every student on that class list, then ``spares`` extra copies with the
+    bubbles, for a student who lost theirs. Owner only."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, status, title, version, file_paths, output_template_id "
@@ -188,7 +190,8 @@ async def coded_pdf(
     try:
         info = await asyncio.to_thread(
             sheet_codes.ensure_coded_pdf, conn, str(assignment_id), dict(row), teacher_id=str(teacher_id),
-            class_id=str(class_id) if class_id else None, duplex=duplex, download_name=name,
+            class_id=str(class_id) if class_id else None, duplex=duplex, spares=spares if class_id else 0,
+            download_name=name,
         )
     except (PdfUnavailable, sheet_codes.CodesUnavailable) as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
@@ -196,7 +199,8 @@ async def coded_pdf(
         log.error(f"[scan] coded PDF failed for {assignment_id}: {exc}")
         return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
     return {"assignment_id": str(assignment_id), "variant": info["variant"], "version": info["version"],
-            "pdf_url": info["url"], "cached": info["cached"], "copies": info["copies"]}
+            "pdf_url": info["url"], "cached": info["cached"], "copies": info["copies"], "spares": info["spares"],
+            "storage_key": info["key"]}
 
 
 # ---------------------------------------------------------------------------

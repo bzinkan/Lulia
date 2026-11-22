@@ -1,5 +1,10 @@
 # Lulia Scan: a cheaper duplex worksheet grader
 
+> **Direction changed on 2026-11-21 (Brian).** The pilot uses a retail document scanner, not a custom machine.
+> The software below (Stage 1) is the product; the machine (stages 2 to 5, "The machine", the parts estimate)
+> is shelved and kept here as a record. Do not buy parts or start a `lulia-scan` hardware repo. The route now
+> is in "The retail-scanner route" at the end of this file.
+
 ## Context
 
 Brian has a build guide for a general worksheet grader (R5): a 30-sheet feeder, two cameras, a seven-tray
@@ -128,3 +133,35 @@ lacks from it, and an exit ticket can carry a code when it prints one to a page.
 
 Physical sorting, a touchscreen, printing from the machine, Google Classroom roster sync (parked until AWS),
 and drag-style student tasks. No student names are needed for the pilot.
+
+## The retail-scanner route (2026-11-21)
+
+Brian's implementation plan (a Word file of his, `Lulia_Scan_Implementation_Plan.docx`, not in the repo)
+replaces the custom machine with a duplex sheet-fed scanner for the pilot. It names the Canon R10 (20-sheet
+feeder), the Epson ES-400 II (50 sheets, TWAIN) and the Canon R30 as candidates; any scanner or copier that
+makes a readable PDF works for the first milestone. Reason: the feeder was the risk of the custom build
+(feedback 3 above), and a retail scanner already solves it.
+
+Milestones, in his order:
+
+| # | Build | Acceptance check | State |
+|---|---|---|---|
+| 1 | Coded PDF pilot: print a class set, scan real sheets | A 30-sheet batch is matched by its codes; a missing or unreadable page is flagged | Software built; real paper and handwriting untested |
+| 2 | Windows uploader (pairs through `scan-devices`, sends finished PDFs to a batch) and two downloads: the original PDF, a graded PDF per student | A wrong-assignment page is held; an upload retry gives one result; both downloads open | The two checks are built (below); the helper and the downloads are not |
+| 3 | Uncoded worksheets: rubric setup, packet grouping, roster suggestions, review | One-sheet duplex and multi-sheet sets grade; an unclear name stays unassigned | Not started |
+| 4 | Guided two-pass scanning for one-sided scanners (pair fronts and backs, reverse order, mismatch handling) | A reversed stack and a blank back stay aligned; a missing side pauses the batch | Not started |
+| 5 | A button in Lulia starts the scan on a verified TWAIN scanner | The batch moves from scanning to draft grades without leaving Lulia | Not started |
+
+Built for milestone 2 on 2026-11-21: a batch opened with an `assignment_id` holds pages whose code belongs to
+another sheet (`wrong_assignment`, not graded), and a file sent twice into one batch is read once (by content
+hash, at ingest).
+
+Cautions:
+
+- **Milestone 3 is the weak one.** A handwritten name cannot go to a model (decision 10), and local software
+  reads children's handwriting badly, so a name-based roster suggestion will often be wrong or empty. Divider
+  cards or class-number bubbles are the dependable way to say whose packet it is. Do not promise it for the pilot.
+- **File size.** 30 duplex sheets at 300 dpi grayscale may approach `MAX_FILE_BYTES` (80 MB). Measure one real
+  scan before the demo.
+- **There is no hosted instance.** A demo runs on Brian's machine until the AWS work is done.
+- The Windows helper is a desktop program: it belongs in its own repo, like the hardware files would have.

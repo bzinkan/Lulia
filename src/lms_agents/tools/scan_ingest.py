@@ -17,6 +17,7 @@ Geometry comes from ``sheet_codes``, which printed it.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
@@ -303,6 +304,14 @@ def _set_status(conn, batch_id: str, status: str, summary: dict | None = None) -
     cur.close()
 
 
+def _title(conn, assignment_id: str) -> str:
+    cur = conn.cursor()
+    cur.execute("SELECT title FROM assignments WHERE assignment_id = %s::uuid", (assignment_id,))
+    row = cur.fetchone()
+    cur.close()
+    return ((row[0] if row else None) or "another sheet")[:80]
+
+
 def _insert_page(conn, batch_id: str, seq: int, **f) -> None:
     cur = conn.cursor()
     cur.execute(
@@ -423,12 +432,20 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
 
     batch_id, bucket = batch["batch_id"], scans_bucket()
     counts = {"pages": 0, "matched": 0, "blank": 0, "unreadable": 0, "unknown_code": 0,
-              "duplicate": 0, "orphan": 0}
+              "duplicate": 0, "orphan": 0, "wrong_assignment": 0}
     read: list[dict] = []
     seq = 0
+    seen_files: set[str] = set()
+    duplicate_files = 0
     for f in files:
         buf = io.BytesIO()
         storage.get_to_fileobj(bucket, f["storage_key"], buf)
+        # The same file sent twice (a retried upload) is read once.
+        digest = hashlib.sha256(buf.getvalue()).hexdigest()
+        if digest in seen_files:
+            duplicate_files += 1
+            continue
+        seen_files.add(digest)
         try:
             images = page_images(buf.getvalue())
         except Exception as exc:  # noqa: BLE001 - one bad file must not stop the stack
@@ -463,6 +480,14 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
             counts["unknown_code"] += 1
             _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
                          status="unknown_code", note="This code is not one of your sheets.")
+            continue
+        # The teacher said which sheet this stack is: a page of another sheet is held, not graded.
+        if batch.get("assignment_id") and info["assignment_id"] != batch["assignment_id"]:
+            counts["wrong_assignment"] += 1
+            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
+                         assignment_id=info["assignment_id"], status="wrong_assignment",
+                         note=f"This page is from a different sheet ({_title(conn, info['assignment_id'])}). "
+                              "It was not graded.")
             continue
         if p["page"] == 1 and not info.get("student_id"):
             p["class_number"] = read_class_number(p["upright"])
@@ -579,4 +604,4 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
         conn.commit()
     cur.close()
     return {**counts, "copies": len(copies), "submissions": submissions, "needs_review": int(review),
-            "replaced": replaced}
+            "replaced": replaced, "duplicate_files": duplicate_files}

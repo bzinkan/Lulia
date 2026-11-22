@@ -25,6 +25,8 @@ Plan: `docs/LULIA_SCAN_PLAN.md` (a two-camera grader for about $200 of parts; so
 - **Found and fixed: the Name line in the workbook look.** There the name is written under its label, and the blanked box stopped about 6 pt above the rule, so the lower part of a handwritten name could have reached the reader. `find_name_rect` now reaches past a rule drawn under the label; tested for worksheet and exit ticket in all three looks. Coded PDFs stamped before this keep their old box until they are stamped again.
 - Tests: `tests/test_scan_batches.py` (31).
 
+**Direction change, same day: a retail scanner, not a custom machine.** Brian chose a duplex sheet-fed scanner for the pilot; stages 2 to 5 of the plan are shelved and `docs/LULIA_SCAN_PLAN.md` ends with the new milestones. Two checks his plan asks for are built: a batch opened with an `assignment_id` holds pages whose code is another sheet's (`wrong_assignment`, not graded; the scan page has a "What is in this stack?" picker), and a file sent twice into one batch is read once (content hash at ingest, `duplicate_files` in the summary). Exit tickets now appear in the page's print list. **Spare copies**: a class set can end with up to 20 spares (`spares` on `GET /assignments/{id}/coded-pdf`, 3 by default on the page) for students who lose theirs. A spare has no name; it carries a bubble code of its own tied to the class (`issue_code` with a class and no student), so whoever fills in their number is graded even when no class is chosen at scan time. Tests: `tests/test_scan_batches.py` (33).
+
 ## Phase 51 — Change look, with an ink saver (2026-11-20)
 
 Brian looked at the same stored sheets in five looks and asked for the chip and the ink saver.

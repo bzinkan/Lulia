@@ -519,7 +519,8 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
         "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
     summary = si.process_batch(batch)
     assert summary == {"pages": 9, "matched": 7, "blank": 1, "unreadable": 0, "unknown_code": 1, "duplicate": 0,
-                       "orphan": 0, "copies": 4, "submissions": 4, "needs_review": 2, "replaced": 0}
+                       "orphan": 0, "wrong_assignment": 0, "copies": 4, "submissions": 4, "needs_review": 2,
+                       "replaced": 0, "duplicate_files": 0}
     assert [len(p) for p in sent] == [2, 2, 2, 1]
     # what the reader was sent has no strip and no code on it
     first = Image.open(io.BytesIO(sent[0][0])).convert("L")
@@ -691,3 +692,69 @@ def test_a_scan_can_go_straight_to_storage(world, monkeypatch):
     empty = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), json={}, timeout=15).json()["batch_id"]
     httpx.post(f"{API}/api/v1/scan-batches/{empty}/uploads", headers=_auth(a), json={}, timeout=15).raise_for_status()
     assert httpx.post(f"{API}/api/v1/scan-batches/{empty}/complete", headers=_auth(a), timeout=30).status_code == 409
+
+
+def test_a_stack_for_one_sheet_holds_other_sheets_and_reads_a_repeated_file_once(world, monkeypatch):
+    """The teacher says which sheet the stack is. A page of another of their
+    sheets is held, not graded, and the same PDF sent twice (a retried upload)
+    gives one result."""
+    a, class_id = world["a"], world["class_id"]
+    mine, other = _new_assignment(a["teacher_id"], class_id), _new_assignment(a["teacher_id"], class_id)
+    conn = get_connection()
+    docs = []
+    for aid in (mine, other):
+        code = sc.issue_code(conn, teacher_id=a["teacher_id"], assignment_id=aid, version=1)
+        pdf, _ = sc.stamp_pdf(_source_pdf(1), [{"code": code, "label": None}], "Adding Within 20")
+        docs.append(fitz.open(stream=pdf, filetype="pdf"))
+    conn.close()
+    sent = _stub_reader(monkeypatch)
+    stack = _pdf_of([_scan(docs[0][0], number=4), _scan(docs[1][0], number=9)])
+    batch = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), timeout=15,
+                       json={"class_id": class_id, "assignment_id": mine}).json()["batch_id"]
+    for name in ("stack.pdf", "stack (1).pdf"):
+        httpx.post(f"{API}/api/v1/scan-batches/{batch}/files", headers=_auth(a), timeout=60,
+                   files={"file": (name, stack, "application/pdf")}).raise_for_status()
+    summary = si.process_batch(batch)
+    assert (summary["pages"], summary["duplicate_files"], summary["wrong_assignment"]) == (2, 1, 1)
+    assert (summary["submissions"], summary["needs_review"]) == (1, 0) and len(sent) == 1
+    view = httpx.get(f"{API}/api/v1/scan-batches/{batch}", headers=_auth(a), timeout=30).json()
+    assert [c["student_name"] for c in view["copies"]] == ["Maya R.  (#4)"]
+    assert [(p["status"], p["seq"]) for p in view["problems"]] == [("wrong_assignment", 2)]
+    assert "different sheet (Adding Within 20)" in view["problems"][0]["note"]
+    # with no sheet chosen, the codes decide and both are graded
+    _, free = _run_stack(a, class_id, [_scan(docs[0][0], number=4), _scan(docs[1][0], number=9)])
+    assert (free["wrong_assignment"], free["submissions"]) == (0, 2)
+
+
+def test_a_class_set_can_end_with_spare_copies_anyone_may_fill_in(world, monkeypatch):
+    """A teacher prints extras for students who lose theirs. A spare has no name:
+    it carries the class's own bubble code, so whoever fills in their number is
+    graded, even when the stack is scanned with no class chosen."""
+    a, class_id = world["a"], world["class_id"]
+    aid = _new_assignment(a["teacher_id"], None)                    # the sheet itself is filed under no class
+    url = f"{API}/api/v1/assignments/{aid}/coded-pdf"
+    made = httpx.get(url, headers=_auth(a), params={"class_id": class_id, "spares": 2}, timeout=120).json()
+    assert (made["variant"], made["copies"], made["spares"]) == ("class_set", 5, 2)
+    assert httpx.get(url, headers=_auth(a), params={"class_id": class_id, "spares": 21}, timeout=30).status_code == 422
+    # the master copy of the same sheet keeps its own code, tied to no class
+    assert httpx.get(url, headers=_auth(a), timeout=120).json()["copies"] == 1
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT class_id::text FROM sheet_codes WHERE assignment_id = %s::uuid AND student_id IS NULL "
+                "ORDER BY created_at", (aid,))
+    assert [r[0] for r in cur.fetchall()] == [class_id, None]      # one code for the spares, one for the master
+    cur.close()
+    conn.close()
+    doc = fitz.open(stream=_stored_pdf(made["storage_key"]), filetype="pdf")
+    assert len(doc) == 10                                           # three students and two spares, two pages each
+    assert "spare copy" not in doc[0].get_text() and "Maya R." in doc[0].get_text()
+    assert "spare copy" in doc[6].get_text() and "My class" in doc[6].get_text() and "spare copy" in doc[9].get_text()
+
+    _stub_reader(monkeypatch)
+    batch = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(a), json={}, timeout=15).json()["batch_id"]
+    httpx.post(f"{API}/api/v1/scan-batches/{batch}/files", headers=_auth(a), timeout=60,
+               files={"file": ("s.pdf", _pdf_of([_scan(doc[6], number=9), _scan(doc[7])]), "application/pdf")}).raise_for_status()
+    summary = si.process_batch(batch)
+    assert (summary["submissions"], summary["needs_review"]) == (1, 0)
+    view = httpx.get(f"{API}/api/v1/scan-batches/{batch}", headers=_auth(a), timeout=30).json()
+    assert view["copies"][0]["student_id"] == world["students"][9]["student_id"]
