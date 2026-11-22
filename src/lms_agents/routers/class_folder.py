@@ -1,0 +1,333 @@
+"""A folder for each class (Phase 56): its sheets, slides, scans, grades and students.
+
+Everything here is read from what already exists. A sheet belongs in a folder when
+it is filed in the class or was printed for it (``sheet_codes``), so one sheet can
+sit in two folders. A paper belongs to its own class (``submissions.class_id``).
+The gradebook counts approved papers only.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel
+
+from src.lms_agents.tools import sheet_codes
+from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
+from src.lms_agents.tools.db import get_connection as _pool_get_connection
+
+router = APIRouter(prefix="/class-folders", tags=["Class folders"])
+
+ACTIVITY_TEMPLATES = ("label_diagram",)
+
+
+def get_db():
+    conn = _pool_get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _class_or_404(cur, class_id: str, teacher_id: str) -> dict:
+    cur.execute(
+        "SELECT class_id::text, teacher_id, name, grade_level, subject, period, archived_at "
+        "FROM classes WHERE class_id = %s::uuid",
+        (class_id,),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Class not found")
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    return dict(row)
+
+
+def kind_of(template: Optional[str]) -> str:
+    if template == "slide_deck":
+        return "slides"
+    return "activity" if template in ACTIVITY_TEMPLATES else "sheet"
+
+
+def keep_current(rows: list[dict]) -> list[dict]:
+    """The newest version of each sheet, plus any older one that was actually printed
+    for this class or has papers: those are what the students really had. A deck is
+    made from a sheet, so it is kept apart from the sheet's own versions."""
+    by_id = {r["assignment_id"]: r for r in rows}
+
+    def root(row: dict) -> str:
+        seen = set()
+        while row.get("source_id") in by_id and row["assignment_id"] not in seen:
+            seen.add(row["assignment_id"])
+            row = by_id[row["source_id"]]
+        return row["assignment_id"]
+
+    newest: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        family = (root(row), kind_of(row.get("output_template_id")))
+        best = newest.get(family)
+        if best is None or (row.get("version") or 1, row["created_at"]) > (best.get("version") or 1, best["created_at"]):
+            newest[family] = row
+    keep = {r["assignment_id"] for r in newest.values()}
+    return [r for r in rows if r["assignment_id"] in keep or r.get("printed") or r.get("papers")]
+
+
+@router.get("")
+async def list_folders(teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Every class as a folder, and the sheets that are not in a class yet."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT c.class_id::text, c.name, c.grade_level, c.subject, c.period,
+                  (SELECT COUNT(*) FROM students st WHERE st.class_id = c.class_id AND st.active) AS students,
+                  (SELECT COUNT(*) FROM assignments a WHERE a.status IN ('complete', 'ready') AND a.teacher_id = c.teacher_id
+                     AND (a.class_id = c.class_id OR EXISTS (SELECT 1 FROM sheet_codes sc
+                          WHERE sc.assignment_id = a.assignment_id AND sc.class_id = c.class_id))) AS materials,
+                  (SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                     WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) AS waiting,
+                  (SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                     WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NOT NULL) AS approved
+           FROM classes c
+           WHERE c.teacher_id = %s::uuid AND c.archived_at IS NULL
+           ORDER BY c.name""",
+        (teacher_id,),
+    )
+    classes = [dict(r) for r in cur.fetchall()]
+    cur.execute(
+        """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
+                  a.source_assignment_id::text AS source_id
+           FROM assignments a
+           WHERE a.teacher_id = %s::uuid AND a.class_id IS NULL AND a.status IN ('complete', 'ready')
+             AND NOT EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id AND sc.class_id IS NOT NULL)
+           ORDER BY a.created_at DESC LIMIT 120""",
+        (teacher_id,),
+    )
+    unfiled = keep_current([dict(r) for r in cur.fetchall()])[:40]
+    cur.close()
+    for row in unfiled:
+        row["kind"] = kind_of(row.get("output_template_id"))
+    return {"classes": classes, "unfiled": unfiled}
+
+
+class FileIn(BaseModel):
+    assignment_id: UUID
+
+
+@router.post("/{class_id}/file")
+async def file_sheet(class_id: UUID, body: FileIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Put a sheet that is in no class into this one."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class_or_404(cur, str(class_id), teacher_id)
+        cur.execute("SELECT teacher_id, class_id FROM assignments WHERE assignment_id = %s::uuid",
+                    (str(body.assignment_id),))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Assignment not found")
+        assert_owner_or_403(teacher_id, row["teacher_id"])
+        if row["class_id"] and str(row["class_id"]) != str(class_id):
+            raise HTTPException(status_code=409, detail="This sheet is already filed in another class.")
+        cur.execute("UPDATE assignments SET class_id = %s::uuid WHERE assignment_id = %s::uuid",
+                    (str(class_id), str(body.assignment_id)))
+        conn.commit()
+    finally:
+        cur.close()
+    return {"assignment_id": str(body.assignment_id), "class_id": str(class_id), "class_name": cls["name"]}
+
+
+@router.get("/{class_id}")
+async def folder(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class_or_404(cur, str(class_id), teacher_id)
+        cur.execute("SELECT COUNT(*) AS n FROM students WHERE class_id = %s::uuid AND active", (str(class_id),))
+        students = cur.fetchone()["n"]
+        cur.execute(
+            """SELECT COUNT(*) FILTER (WHERE s.approved_at IS NULL) AS waiting,
+                      COUNT(*) FILTER (WHERE s.approved_at IS NOT NULL) AS approved
+               FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+               WHERE COALESCE(s.class_id, a.class_id) = %s::uuid""",
+            (str(class_id),),
+        )
+        papers = cur.fetchone()
+    finally:
+        cur.close()
+    return {"class_id": cls["class_id"], "name": cls["name"], "grade_level": cls["grade_level"],
+            "subject": cls["subject"], "period": cls["period"], "students": students,
+            "waiting": papers["waiting"], "approved": papers["approved"]}
+
+
+@router.get("/{class_id}/materials")
+async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Sheets, slides and activities filed in this class or printed for it."""
+    cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class_or_404(cur, cid, teacher_id)
+        cur.execute(
+            """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at, a.assigned_date,
+                      a.source_assignment_id::text AS source_id, a.class_id::text AS filed_class,
+                      EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
+                              AND sc.class_id = %s::uuid) AS printed,
+                      (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
+                         AND COALESCE(s.class_id, a.class_id) = %s::uuid) AS papers,
+                      (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
+                         AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.approved_at IS NULL) AS waiting
+               FROM assignments a
+               WHERE a.teacher_id = %s::uuid AND a.status IN ('complete', 'ready')
+                 AND (a.class_id = %s::uuid OR EXISTS (SELECT 1 FROM sheet_codes sc
+                      WHERE sc.assignment_id = a.assignment_id AND sc.class_id = %s::uuid))
+               ORDER BY a.created_at DESC LIMIT 400""",
+            (cid, cid, cid, teacher_id, cid, cid),
+        )
+        rows = keep_current([dict(r) for r in cur.fetchall()])
+    finally:
+        cur.close()
+    for row in rows:
+        row["kind"] = kind_of(row.get("output_template_id"))
+    return {"class_id": cid, "items": rows}
+
+
+@router.get("/{class_id}/scans")
+async def scans(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Stacks that put papers in this class."""
+    cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class_or_404(cur, cid, teacher_id)
+        cur.execute(
+            """SELECT b.batch_id::text, b.created_at, b.status,
+                      COUNT(DISTINCT s.submission_id) AS papers,
+                      COUNT(DISTINCT s.submission_id) FILTER (WHERE s.approved_at IS NULL) AS waiting,
+                      ARRAY_AGG(DISTINCT a.title) AS titles
+               FROM scan_batches b
+               JOIN scan_pages p ON p.batch_id = b.batch_id
+               JOIN submissions s ON s.submission_id = p.submission_id
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               WHERE b.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+               GROUP BY b.batch_id ORDER BY b.created_at DESC LIMIT 60""",
+            (teacher_id, cid),
+        )
+        items = [dict(r) for r in cur.fetchall()]
+    finally:
+        cur.close()
+    return {"class_id": cid, "items": items}
+
+
+@router.get("/{class_id}/grades")
+async def grades_by_sheet(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """One line per sheet: papers in, papers waiting, and the average of the approved ones."""
+    cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class_or_404(cur, cid, teacher_id)
+        cur.execute(
+            """WITH paper AS (
+                   SELECT s.submission_id, s.assignment_id, s.approved_at, s.created_at,
+                          SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
+                   FROM submissions s
+                   JOIN assignments a ON a.assignment_id = s.assignment_id
+                   LEFT JOIN grades g ON g.submission_id = s.submission_id
+                   WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+                   GROUP BY s.submission_id
+               )
+               SELECT p.assignment_id::text, a.title, COUNT(*) AS papers,
+                      COUNT(*) FILTER (WHERE p.approved_at IS NULL) AS waiting,
+                      COUNT(*) FILTER (WHERE p.approved_at IS NOT NULL) AS approved,
+                      ROUND(100.0 * SUM(p.earned) FILTER (WHERE p.approved_at IS NOT NULL)
+                            / NULLIF(SUM(p.possible) FILTER (WHERE p.approved_at IS NOT NULL), 0), 1) AS average,
+                      MAX(p.created_at) AS last_paper
+               FROM paper p JOIN assignments a ON a.assignment_id = p.assignment_id
+               GROUP BY p.assignment_id, a.title ORDER BY MAX(p.created_at) DESC""",
+            (teacher_id, cid),
+        )
+        items = [dict(r) for r in cur.fetchall()]
+    finally:
+        cur.close()
+    return {"class_id": cid, "items": items}
+
+
+# ---------------------------------------------------------------------------
+# The gradebook: so a teacher with no Classroom can still move grades anywhere
+# ---------------------------------------------------------------------------
+def safe_cell(value) -> str:
+    """A spreadsheet runs a cell that starts with one of these as a formula."""
+    text = "" if value is None else str(value)
+    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def _points(value: float) -> str:
+    return f"{value:g}"
+
+
+def gradebook_csv(roster: list[dict], papers: list[dict]) -> str:
+    """One row per student, one column per sheet, approved papers only. ``papers`` is
+    newest first, so a student with two approved papers on a sheet shows the newest."""
+    sheets: dict[str, dict] = {}
+    for paper in sorted(papers, key=lambda p: p["created_at"]):
+        sheet = sheets.setdefault(paper["assignment_id"], {"title": paper["title"], "date": paper["created_at"],
+                                                           "possible": 0.0})
+        sheet["possible"] = max(sheet["possible"], float(paper["possible"] or 0))
+    columns = list(sheets)
+    best: dict[tuple[str, str], dict] = {}
+    for paper in papers:
+        best.setdefault((paper["student_id"], paper["assignment_id"]), paper)
+
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    head = ["Class number", "Student"]
+    for key in columns:
+        sheet = sheets[key]
+        head.append(safe_cell(f"{sheet['title']} ({sheet['date']:%b} {sheet['date'].day}, {_points(sheet['possible'])} pts)"))
+    writer.writerow(head + ["Total earned", "Total possible", "Percent"])
+    for student in roster:
+        earned, possible, cells = 0.0, 0.0, []
+        for key in columns:
+            paper = best.get((student["student_id"], key))
+            if paper is None:
+                cells.append("")
+                continue
+            earned += float(paper["earned"] or 0)
+            possible += float(paper["possible"] or 0)
+            cells.append(_points(float(paper["earned"] or 0)))
+        number = student.get("class_number")
+        percent = f"{earned / possible * 100:.1f}" if possible else ""
+        writer.writerow([number if number is not None and number >= 0 else "",
+                         safe_cell((student.get("display_name") or "").strip() or f"Student {number}")]
+                        + cells + [_points(earned) if possible else "", _points(possible) if possible else "", percent])
+    return "﻿" + out.getvalue()
+
+
+@router.get("/{class_id}/gradebook.csv")
+async def gradebook(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class_or_404(cur, cid, teacher_id)
+        cur.execute(
+            """SELECT s.student_id::text, s.assignment_id::text, a.title, s.created_at,
+                      SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
+               FROM submissions s
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               JOIN grades g ON g.submission_id = s.submission_id
+               WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+                 AND s.approved_at IS NOT NULL AND s.student_id IS NOT NULL
+               GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC""",
+            (teacher_id, cid),
+        )
+        papers = [dict(r) for r in cur.fetchall()]
+        roster = sheet_codes.roster(conn, cid)
+        listed = {s["student_id"] for s in roster}
+        former = sorted({p["student_id"] for p in papers} - listed)
+        if former:                      # a student who has left keeps their marks in the file
+            cur.execute("SELECT student_id::text, class_number, display_name FROM students WHERE student_id = ANY(%s::uuid[])",
+                        (former,))
+            roster += [dict(r) for r in cur.fetchall()]
+    finally:
+        cur.close()
+    name = re.sub(r"[^A-Za-z0-9 _.-]+", " ", cls.get("name") or "class").strip()[:60] or "class"
+    return Response(gradebook_csv(roster, papers), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name} gradebook.csv"'})
