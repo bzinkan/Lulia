@@ -1,0 +1,15 @@
+title = "Lulia secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fixed CI-only values and documented placeholders, none of which open anything"
+paths = [
+  '''docker-compose\.ci\.yml''',
+  '''\.env\.example''',
+  '''package-lock\.json''',
+  '''infra/terraform/\.terraform\.lock\.hcl''',
+  '''data/''',
+  '''Worksheets/''',
+]

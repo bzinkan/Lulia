@@ -1,0 +1,123 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "ReadNetwork", "Effect": "Allow", "Action": "ec2:Describe*", "Resource": "*" },
+    {
+      "Sid": "BuildNetwork",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVpc", "ec2:DeleteVpc", "ec2:ModifyVpcAttribute", "ec2:CreateSubnet", "ec2:DeleteSubnet",
+        "ec2:ModifySubnetAttribute", "ec2:CreateInternetGateway", "ec2:AttachInternetGateway",
+        "ec2:DetachInternetGateway", "ec2:DeleteInternetGateway", "ec2:CreateRouteTable", "ec2:DeleteRouteTable",
+        "ec2:CreateRoute", "ec2:DeleteRoute", "ec2:ReplaceRoute", "ec2:AssociateRouteTable", "ec2:DisassociateRouteTable",
+        "ec2:CreateSecurityGroup", "ec2:DeleteSecurityGroup", "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:RevokeSecurityGroupEgress",
+        "ec2:ModifySecurityGroupRules"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "TagWhileCreating",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "ec2:CreateAction": [
+        "CreateVpc", "CreateSubnet", "CreateInternetGateway", "CreateRouteTable", "CreateSecurityGroup",
+        "AuthorizeSecurityGroupIngress", "AuthorizeSecurityGroupEgress"
+      ] } }
+    },
+    {
+      "Sid": "RetagOnlyLulia",
+      "Effect": "Allow",
+      "Action": ["ec2:CreateTags", "ec2:DeleteTags"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/Project": "Lulia" } }
+    },
+    {
+      "Sid": "NeverTouchAnotherProductsNetwork",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:Delete*", "ec2:Modify*", "ec2:Revoke*", "ec2:Authorize*", "ec2:ReplaceRoute", "ec2:CreateRoute",
+        "ec2:AttachInternetGateway", "ec2:DetachInternetGateway", "ec2:AssociateRouteTable", "ec2:DisassociateRouteTable"
+      ],
+      "Resource": [
+        "arn:aws:ec2:us-east-1:135775632425:vpc/*", "arn:aws:ec2:us-east-1:135775632425:subnet/*",
+        "arn:aws:ec2:us-east-1:135775632425:route-table/*", "arn:aws:ec2:us-east-1:135775632425:internet-gateway/*",
+        "arn:aws:ec2:us-east-1:135775632425:security-group/*"
+      ],
+      "Condition": { "StringNotEquals": { "aws:ResourceTag/Project": "Lulia" } }
+    },
+    {
+      "Sid": "NeverBuildInsideAnotherProductsNetwork",
+      "Effect": "Deny",
+      "Action": ["ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateSecurityGroup"],
+      "Resource": "arn:aws:ec2:us-east-1:135775632425:vpc/*",
+      "Condition": { "StringNotEquals": { "aws:ResourceTag/Project": "Lulia" } }
+    },
+    {
+      "Sid": "LoadBalancer",
+      "Effect": "Allow",
+      "Action": "elasticloadbalancing:*",
+      "Resource": [
+        "arn:aws:elasticloadbalancing:us-east-1:135775632425:loadbalancer/app/lulia-prod/*",
+        "arn:aws:elasticloadbalancing:us-east-1:135775632425:targetgroup/lulia-prod-*/*",
+        "arn:aws:elasticloadbalancing:us-east-1:135775632425:listener/app/lulia-prod/*",
+        "arn:aws:elasticloadbalancing:us-east-1:135775632425:listener-rule/app/lulia-prod/*"
+      ]
+    },
+    { "Sid": "ReadLoadBalancers", "Effect": "Allow", "Action": "elasticloadbalancing:Describe*", "Resource": "*" },
+    {
+      "Sid": "Containers",
+      "Effect": "Allow",
+      "Action": "ecs:*",
+      "Resource": [
+        "arn:aws:ecs:us-east-1:135775632425:cluster/lulia-prod",
+        "arn:aws:ecs:us-east-1:135775632425:service/lulia-prod/*",
+        "arn:aws:ecs:us-east-1:135775632425:task/lulia-prod/*",
+        "arn:aws:ecs:us-east-1:135775632425:task-definition/lulia-prod-*:*"
+      ]
+    },
+    {
+      "Sid": "ContainerDefinitions",
+      "Effect": "Allow",
+      "Action": ["ecs:Describe*", "ecs:List*", "ecs:RegisterTaskDefinition"],
+      "Resource": "*"
+    },
+    { "Sid": "ImagesLogin", "Effect": "Allow", "Action": ["ecr:GetAuthorizationToken", "ecr:DescribeRepositories"], "Resource": "*" },
+    { "Sid": "Images", "Effect": "Allow", "Action": "ecr:*", "Resource": "arn:aws:ecr:us-east-1:135775632425:repository/lulia-*" },
+    {
+      "Sid": "Database",
+      "Effect": "Allow",
+      "Action": "rds:*",
+      "Resource": [
+        "arn:aws:rds:us-east-1:135775632425:db:lulia-prod",
+        "arn:aws:rds:us-east-1:135775632425:pg:lulia-prod-*",
+        "arn:aws:rds:us-east-1:135775632425:subgrp:lulia-prod",
+        "arn:aws:rds:us-east-1:135775632425:snapshot:lulia-prod-*"
+      ]
+    },
+    { "Sid": "DatabaseOptions", "Effect": "Allow", "Action": ["rds:Describe*", "rds:ListTagsForResource"], "Resource": "*" },
+    {
+      "Sid": "DatabaseDefaults",
+      "Effect": "Allow",
+      "Action": "rds:CreateDBInstance",
+      "Resource": "arn:aws:rds:us-east-1:135775632425:og:default:postgres-16"
+    },
+    {
+      "Sid": "Cache",
+      "Effect": "Allow",
+      "Action": "elasticache:*",
+      "Resource": [
+        "arn:aws:elasticache:us-east-1:135775632425:replicationgroup:lulia-prod",
+        "arn:aws:elasticache:us-east-1:135775632425:cluster:lulia-prod-*",
+        "arn:aws:elasticache:us-east-1:135775632425:subnetgroup:lulia-prod"
+      ]
+    },
+    {
+      "Sid": "CacheOptions",
+      "Effect": "Allow",
+      "Action": ["elasticache:Describe*", "elasticache:ListTagsForResource", "elasticache:CreateReplicationGroup", "elasticache:CreateCacheCluster"],
+      "Resource": "*"
+    }
+  ]
+}

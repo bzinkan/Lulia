@@ -24,6 +24,7 @@ def get_redis() -> redis.Redis:
         _client = redis.Redis(
             host=os.environ.get("REDIS_HOST", "redis"),
             port=int(os.environ.get("REDIS_PORT", 6379)),
+            ssl=(os.environ.get("REDIS_TLS") or "").strip().lower() in ("1", "true", "yes", "on"),
             decode_responses=True,
         )
     return _client

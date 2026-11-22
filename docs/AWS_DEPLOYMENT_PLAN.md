@@ -1,74 +1,84 @@
 # Putting Lulia on AWS
 
-**Status: on hold.** Written 2026-11-12. Brian asked for this plan to be saved and the AWS setup held until he is convinced teachers would use Lulia. Nothing described here has been created. Do not start it without his word.
+**Status (2026-11-22): the deployment is written and tested locally. Nothing has been created in AWS yet** beyond the `lulia-worksheets` and `lulia-backups` buckets and the Route 53 zone for `lulialessonlab.com`, which still shows the Squarespace Coming Soon page. Brian applied the Lulia permissions on 2026-11-22, and a read-only `terraform plan` shows 144 resources to create and none changed or removed. Brian chose this flow after comparing it with SchoolPilot's: keep SchoolPilot's design, without its 7,000-line deploy script or its SOC 2 tooling.
 
-This replaces `docs/PRE_AWS_CHECKLIST.md` as the description of the target; that file still describes Azure.
+This replaces `docs/PRE_AWS_CHECKLIST.md`, which still describes Azure.
 
-## What was found
+## The release flow
 
-- **Azure.** Lulia never had a domain of its own there. It used the default addresses `ca-lulia-web-dev.…azurecontainerapps.io` and `ca-lulia-api-dev.…azurecontainerapps.io`. Azure was dropped on 2026-11-06 and must not be touched.
-- **AWS today.** Two buckets: `lulia-worksheets`, and `lulia-backups` (created 2026-11-15; private, versioned). The second holds `postgres/lulia_db_2026-11-15.dump`, a 6.07 GB `pg_dump -Fc` of the local database, read back end to end before upload; it is the file the "restore the database" step starts from. No compute, database, cache or address.
-- **Domain.** Brian owns `luliaclassplan.com`, registered at Squarespace, active, renewing 2027-05-29. Not yet known: whether a Squarespace site is live on it.
-- **Credits and budget.** The account has AWS credits (balance and expiry not checked). For the pilot Brian's answer on budget was "More if needed".
-- **The repo.** `Dockerfile` (API) and `dashboard/Dockerfile` (Next.js standalone) are ready. `.github/workflows/deploy.yml` is a placeholder. `infra/inngest-task-definition.json` is an old ECS task definition for self-hosted Inngest, and `docs/INNGEST.md` plans "Production (ECS Self-Hosted)". Redis is used by rate limiting and admin sign-in as well as the shelved games.
-- **What the Lulia identity can do** (`lulia-dev`, read-only probe on 2026-11-12, always with `--profile lulia`):
+Pull request → automatic tests → merge → press **Deploy** in GitHub → build → database snapshot → database update → gradual rollout → automatic test → automatic rollback if it fails.
 
-| Can see | Refused |
-|---|---|
-| S3, RDS, ECS, load balancers, CloudWatch Logs, IAM role names | ECR, ACM (certificates), Secrets Manager, Parameter Store, ElastiCache, Route 53, Budgets, Cost Explorer, its own IAM policies |
+- **Tests** (`.github/workflows/ci.yml`): the API suite on a clean database, the dashboard build, Terraform checks, the file gate's test and a secret scan.
+- **Deploy** (`.github/workflows/deploy.yml`) starts only by hand, only from `main`, only for a commit whose tests passed. GitHub signs in to AWS with a short-lived role, so no AWS keys are stored there.
+- **`infra/scripts/deploy.py`** snapshots the database (keeping the last five pre-deploy snapshots), runs migrations as a one-off task, rolls out the API and then the website, and runs `infra/scripts/smoke.py`. If anything after the migration fails, the services return to the previous version. A database change is not undone automatically; the snapshot named in the failure message is the way back.
 
-## The recommended setup
+## What runs
 
-Stage: a solo founder before revenue, with credits. The setup must need no server maintenance; everything is a managed service.
-
-| Part of Lulia | On AWS | Notes |
+| Part | On AWS | Size |
 |---|---|---|
-| Website (Next.js), API (FastAPI with Chromium), job runner (Inngest) | ECS Express Mode on Fargate, three services behind one shared load balancer | API about 1 vCPU and 3 GB because it renders PDFs; the other two 0.25 vCPU and 0.5 GB. Inngest stays self-hosted, as the repo already plans. |
-| Database | Aurora Serverless v2, PostgreSQL 16 with pgvector, one instance, 0.5 to 4 ACU | Daily automatic backups kept 7 days, deletion protection on. Measured 2026-11-15: the local database is 16 GB, and the `standards` table (all 50 states, with embeddings and their indexes) is 15 GB of it; everything else is under 1 GB. Loading only the states the pilot needs would cut it to a fraction. |
-| Files | S3: `lulia-uploads`, `lulia-generated`, `lulia-scans`, `lulia-templates`, `lulia-activities`, plus the existing `lulia-worksheets` | Block Public Access on; the code already serves files through presigned links. |
-| Rate limits, admin sign-in, Inngest state | ElastiCache Serverless (Valkey), smallest size | Check first whether rate limiting can run without Redis; if so this can wait. |
-| Keys and passwords | Secrets Manager, injected into the containers | The containers get an IAM task role for S3, Bedrock and Polly, so no AWS access keys live in the cloud. |
-| Images | ECR, built and pushed by GitHub Actions through an OIDC role | No long-lived keys in GitHub. |
-| Address and HTTPS | `app.luliaclassplan.com` (website) and `api.luliaclassplan.com` (API): an ACM certificate on the load balancer, and CNAME records added at Squarespace | The main address is left alone. Express Mode has no custom-domain field; the certificate and a host rule are added to its load balancer afterwards. |
-| Network | Default VPC, public subnets, security groups that let only the containers reach the database and cache | No NAT gateway. |
-| Guard rails | A budget alert, 30-day log retention, tags `Project=Lulia` and `Environment=prod` on everything | |
+| API (FastAPI with Chromium) | ECS Fargate | 1 vCPU, 3 GB |
+| Website (Next.js) | ECS Fargate | 0.25 vCPU, 0.5 GB |
+| Job runner (Inngest) | ECS Fargate, reached only inside Lulia's network | 0.5 vCPU, 1 GB |
+| Database | RDS PostgreSQL 16 with pgvector, private, TLS required, backups kept 14 days, deletion protection on | `db.t4g.medium` |
+| Cache | ElastiCache Redis 7.1 with TLS | `cache.t4g.micro` |
+| Files | S3 (`lulia-uploads`, `-generated`, `-scans`, `-templates`, `-activities`), all private | |
+| Public files | CloudFront at `files.lulialessonlab.com`, with a gate that serves only named folders and never scans, coded sheets or answer keys | |
+| Keys | SSM Parameter Store under `/lulia/prod/` | |
+| Addresses | `preview.`, `api.` and `files.lulialessonlab.com`; the main address moves last | |
+| Guard rails | Alarms and a $250 budget alert to email, 30-day logs, `Project=Lulia` tags | |
 
-### Left out on purpose, and when to add it
+Lulia has its own network, servers and database inside the shared account. `lulia-dev` can create only Lulia-named resources, cannot change another product's network, and every role it creates sits inside the `lulia-permissions-boundary` policy.
+
+## Private until the real scan test passes
+
+In production, sign-ups are closed to everyone except `SIGNUP_ALLOWED_EMAILS` until `SIGNUPS_OPEN=true`. The API refuses to start with unsafe settings (`tools/runtime_config.py`), hides its API docs and never migrates on boot.
+
+## The first deployment
+
+Steps marked **Brian** need his login or his word. Every `aws` command uses `--profile lulia`.
+
+1. **Brian:** check the AWS credit balance and expiry in the billing console.
+2. **Brian:** run the permission grant from a terminal signed in with a login that can change IAM.
+
+   ```powershell
+   .\infra\bootstrap\grant_access.ps1
+   ```
+
+3. Create the Terraform state bucket: `.\infra\bootstrap\create_state_bucket.ps1`.
+4. Copy `infra/terraform/terraform.tfvars.example` to `terraform.tfvars` (gitignored) and fill it in. Run Terraform through `infra/scripts/tf.ps1`, which uses Lulia's login: `.\infra\scripts\tf.ps1 init`, then `.\infra\scripts\tf.ps1 plan -out plan.tfplan`. Read the plan. **Brian** approves the spending, then `.\infra\scripts\tf.ps1 apply plan.tfplan`. Services start at zero, and the main address is not touched.
+5. **Brian:** run the grant again with the file CDN's id from the Terraform output, so later changes can reach that one distribution: `.\infra\bootstrap\grant_access.ps1 -CdnId <id>`.
+6. Copy the model keys into SSM: `python infra/scripts/push_secrets.py --admin-email <address>`.
+7. In GitHub, create the `production` environment with Brian as required reviewer, and set the variable `AWS_DEPLOY_ROLE_ARN` from the Terraform output.
+8. Merge to `main`, wait for the tests, and run **Deploy** with **prepare only** ticked. It builds the images and stops before the database.
+9. Load the shared data (below).
+10. Run **Deploy** normally, then test the real app at `https://preview.lulialessonlab.com`.
+11. **Brian** says go. Set `cutover_dns = true`, plan and apply. `lulialessonlab.com` now shows Lulia.
+
+## Loading the shared data
+
+`scripts/prod_seed.py` copies only what every teacher shares: standards for the chosen states plus the national set, the open textbooks (OpenStax, LibreTexts, Library of Congress), published prebuilt activities and feature flags. It never copies a teacher, class, student, sheet, grade or upload, and the test accounts stay local. Loading only adds rows, so a state can be added later by running it again. For Ohio plus the national set, the bundle is about 560 MB and the new database about 1.3 GB, against 16 GB for the local one.
+
+```powershell
+docker compose exec api python scripts/prod_seed.py export --out /tmp/seed --states OH
+```
+
+Copy `/tmp/seed` out of the container, upload it to `s3://lulia-backups/seed/<date>/` with `--profile lulia`, then start the load:
+
+```powershell
+python infra/scripts/run_seed.py --prefix seed/<date>
+```
+
+Not copied, and Brian's call before a wider launch: his own teaching archive and the K-8 reference samples. Generation still works without them, but the sheets lose those worked examples of shape (decision 22), and whether the samples may be used in a hosted product has not been checked.
+
+## Cost
+
+Roughly $150 to $180 a month at list prices, paid from credits while they last. This is an estimate, not a quote. Model calls are billed separately.
+
+## Left out on purpose
 
 | Left out | Add it when |
 |---|---|
 | A second database copy in another zone | Teachers are paying and would notice an hour of downtime |
 | A separate test environment | Someone other than Brian changes the code |
-| Private subnets, a NAT gateway, a web firewall | Before a public launch |
-| Autoscaling tuning, container insights | The pilot shows real load |
-
-### Cost
-
-Roughly $150 to $180 a month at list prices, paid from credits: containers about $57, load balancer about $25, database from about $50, cache under $10, public addresses about $18, storage, logs and secrets about $10. This is an estimate, not a quote, and the database is the part most likely to move. The Anthropic calls that write each sheet are billed separately, about $0.14 to $0.21 a sheet.
-
-When the credits end, this cost has to be carried by subscriptions: cap the database's top size before that day.
-
-## What only Brian can do
-
-1. Add permissions to `lulia-dev` for ECR, ACM, Secrets Manager and ElastiCache, and either create the three ECS roles (task execution, task, Express infrastructure) or allow `lulia-dev` to create and pass roles named `lulia-*`. The account is shared with other products, so the permissions should be limited to Lulia's names and tags.
-2. Check the credits balance and expiry in the billing console.
-3. Say whether a site is live on `luliaclassplan.com`.
-4. Add the DNS records at Squarespace when they are ready.
-
-## Order of work when this resumes
-
-1. Write the exact permission list for Brian; he applies it.
-2. Measure the local database and decide how much of the standards data to load.
-3. Create the storage, database, cache and secrets; restore the database.
-4. Build and push the two images; create the three services; check the default AWS address works end to end (sign up, make a sheet, print it).
-5. Add the certificate and the two addresses; Brian adds the DNS records.
-6. Replace the placeholder deploy workflow; set the budget alert.
-7. Retire `docs/PRE_AWS_CHECKLIST.md`.
-
-Estimate: two or three working sessions to a first working deployment once step 1 is done.
-
-## Sources checked on 2026-11-12
-
-- [Announcing Amazon ECS Express Mode](https://aws.amazon.com/about-aws/whats-new/2025/11/announcing-amazon-ecs-express-mode)
-- [Amazon ECS Express Mode overview](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/express-service-overview.html)
-- [Custom domain on an ECS Express Mode service (Classmethod)](https://dev.classmethod.jp/en/articles/ecs-express-mode-custom-domain-configuration/)
+| A web firewall | Before sign-ups open to the public |
+| Autoscaling | The pilot shows real load |

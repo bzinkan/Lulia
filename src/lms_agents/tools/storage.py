@@ -362,6 +362,11 @@ class _S3Backend(_Backend):
         try:
             pub = os.environ.get("S3_PUBLIC_ENDPOINT")
             internal = os.environ.get("S3_ENDPOINT")
+            if pub and not internal and url.startswith(pub.rstrip("/") + "/"):
+                # On AWS the public address is a CDN over private buckets: read the
+                # object itself with the task's role instead of going out and back.
+                bucket, _, key = url[len(pub.rstrip("/")) + 1:].partition("/")
+                return self._client().get_object(Bucket=bucket, Key=key.split("?")[0])["Body"].read()
             if pub and internal and url.startswith(pub):
                 url = internal + url[len(pub):]
             import httpx

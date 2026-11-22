@@ -1166,3 +1166,94 @@ CREATE TABLE IF NOT EXISTS lulia_usage (
     used INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (teacher_id, period, kind)
 );
+
+-- Tables that older migrate_*.py scripts made, or failed to make on an empty database.
+-- Taken from a working database so a fresh one matches it (the CI stack depends on this).
+CREATE TABLE openstax_catalog (
+    id integer NOT NULL,
+    repository_name text NOT NULL,
+    book_uuid text NOT NULL,
+    book_slug text NOT NULL,
+    style text,
+    license text,
+    last_synced_at timestamp without time zone DEFAULT now()
+);
+
+CREATE SEQUENCE openstax_catalog_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+ALTER SEQUENCE openstax_catalog_id_seq OWNED BY openstax_catalog.id;
+
+CREATE TABLE short_clips (
+    clip_id uuid NOT NULL,
+    teacher_id uuid NOT NULL,
+    class_id uuid,
+    prompt text NOT NULL,
+    topic_label character varying(255),
+    duration_sec integer NOT NULL,
+    aspect_ratio character varying(12) DEFAULT '16:9'::character varying NOT NULL,
+    video_uris text[],
+    primary_uri text,
+    segments integer DEFAULT 1 NOT NULL,
+    model character varying(64),
+    credits_charged integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    status text DEFAULT 'complete'::text NOT NULL
+);
+
+CREATE TABLE standard_activity_log (
+    log_id uuid DEFAULT uuid_generate_v4() NOT NULL,
+    class_id uuid NOT NULL,
+    teacher_id uuid NOT NULL,
+    standard_code character varying NOT NULL,
+    activity_type character varying NOT NULL,
+    source_id character varying,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+CREATE TABLE teacher_themes (
+    theme_id uuid DEFAULT uuid_generate_v4() NOT NULL,
+    teacher_id uuid NOT NULL,
+    name character varying(50) NOT NULL,
+    primary_color character varying(7) NOT NULL,
+    font_pairing character varying(20) DEFAULT 'classic'::character varying NOT NULL,
+    overrides jsonb DEFAULT '{}'::jsonb,
+    created_at timestamp without time zone DEFAULT now()
+);
+
+ALTER TABLE ONLY openstax_catalog ALTER COLUMN id SET DEFAULT nextval('openstax_catalog_id_seq'::regclass);
+
+ALTER TABLE ONLY openstax_catalog
+    ADD CONSTRAINT openstax_catalog_book_slug_key UNIQUE (book_slug);
+
+ALTER TABLE ONLY openstax_catalog
+    ADD CONSTRAINT openstax_catalog_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY short_clips
+    ADD CONSTRAINT short_clips_pkey PRIMARY KEY (clip_id);
+
+ALTER TABLE ONLY standard_activity_log
+    ADD CONSTRAINT standard_activity_log_pkey PRIMARY KEY (log_id);
+
+ALTER TABLE ONLY teacher_themes
+    ADD CONSTRAINT teacher_themes_pkey PRIMARY KEY (theme_id);
+
+CREATE INDEX idx_sal_class ON standard_activity_log USING btree (class_id);
+
+CREATE INDEX idx_sal_class_standard ON standard_activity_log USING btree (class_id, standard_code);
+
+CREATE INDEX idx_sal_standard ON standard_activity_log USING btree (standard_code);
+
+CREATE INDEX idx_sal_teacher ON standard_activity_log USING btree (teacher_id);
+
+CREATE INDEX idx_short_clips_class ON short_clips USING btree (class_id);
+
+CREATE INDEX idx_short_clips_teacher ON short_clips USING btree (teacher_id, created_at DESC);
+
+ALTER TABLE ONLY teacher_themes
+    ADD CONSTRAINT teacher_themes_teacher_id_fkey FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id);

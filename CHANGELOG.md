@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 58 — The AWS deployment, written and not yet applied (2026-11-22)
+
+Brian asked whether SchoolPilot's deploy flow suited Lulia, then chose its design without its 7,000-line script or SOC 2 tooling. **Nothing new exists in AWS yet.** Plan and runbook: `docs/AWS_DEPLOYMENT_PLAN.md`.
+
+- **The flow:** pull request, automatic tests, press Deploy in GitHub, build, database snapshot, database update, gradual rollout, smoke test, automatic rollback of the services on failure (`.github/workflows/ci.yml`, `deploy.yml`, `infra/scripts/deploy.py`, `smoke.py`). GitHub signs in with a short-lived role and stores no AWS keys.
+- **What it builds** (`infra/terraform`): Lulia's own network, ECS Fargate for the API, website and job runner, RDS PostgreSQL 16, Redis with TLS, private S3 buckets, CloudFront for public files behind a gate that blocks scans, coded sheets and answer keys, alarms and a $250 budget alert. The main address moves only when `cutover_dns` is set.
+- **Production guards** (`tools/runtime_config.py`): the API refuses to start with unsafe settings, hides its docs and never migrates on boot. Sign-ups are closed except `SIGNUP_ALLOWED_EMAILS`. The rate limiter can no longer be fooled by a forged `X-Forwarded-For`.
+- **Permissions** (`infra/bootstrap`): policies Brian applies himself. `lulia-dev` can build only `lulia-*` resources and cannot change another product's network, and every role sits inside a permissions boundary.
+- **Shared data** (`scripts/prod_seed.py`, `infra/scripts/run_seed.py`): standards for the chosen states plus the national set, open textbooks, published activities and feature flags, and never a teacher, class, student, sheet or grade. Ohio plus national is a 562 MB bundle and a 1.3 GB database, against 16 GB locally.
+- **A blank database now matches the working one:** a comparison found 21 columns only the working database had, including the standards search columns and share links. Alembic `0019_fresh_database_parity` adds them and changes nothing where they exist. `scripts/init.sql` gained four missing tables.
+- Checked locally: a clean stack (676 passed, 32 skipped), the dashboard build, Terraform validate, the file gate (10 served, 12 blocked), a secret scan, the seed on a blank database twice, and the API and job runner in production mode.
+- A read-only `terraform plan` against the real account (through `infra/scripts/tf.ps1`) shows 144 resources to create and none changed or removed. The Coming Soon records keep their current values.
+- Not checked: a real `terraform apply`, which is the only proof the permission lists are complete, and GitHub Actions itself.
+
 ## Phase 57 — Lulia alongside the teacher (2026-11-22)
 
 Stage 5 of the plan, built from the mockup Brian approved. Lulia opens with something true about the teacher's classes, and the next step is one tap away. Lulia reads and suggests; printing, filing and changing a grade always take the teacher's tap.
