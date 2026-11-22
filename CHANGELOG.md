@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 53 — A grader you can trust (2026-11-22)
+
+Stage 1 of the plan to make Lulia work alongside the teacher. Brian asked which model grades and to try GPT-6.2 Terra and Sol. The answer changed the job: the handwriting went to GPT-6.1 Terra, 197 of 217 stored questions went to GPT-6 Luna without the question, and the other 20 went to plain code, which is where the worst errors were (copying 2/4 on a "simplest form" question scored Correct, and so did 0.004 against a key of 0.003). GPT-6.2 Terra does not exist; the test compares `gpt-6.1-terra` with `gpt-6.2-sol`.
+
+- **Answer rules** (`tools/answer_rules.py`, no database or model). Numbers are exact fractions with no tolerance: fractions, mixed numbers, negatives, decimals, percents, known units. The form a question asks for (simplest form, mixed number, improper fraction, decimal, percent, fraction, units) is read from its words, and a form named only in the problem or missing from its own key is not a request. Asked-for form missing: no credit. Right value in a form nobody asked for (key 1/2, student 2/4): credit and a flag, by Brian's choice. A multiple-choice answer must be a real letter or the choice's text ("Because it is warm" no longer counts as B). A blank, a skipped question or an unclear read is flagged, never a silent zero. A mixed number read as a fraction ("1 1/2" as "11/2") is flagged.
+- **The judge** (`tools/answer_matcher.py`, rewritten). What the rules cannot prove goes to one call per copy with the whole question, key and scoring notes. The model picks full, partial or none and writes one sentence for the teacher; code turns that into points. Student text is marked as data, and the student's name is taken out. An answer nothing could decide scores 0 and is flagged. `ANTHROPIC_GRADE_MODEL` sets the model (default: the fast tier).
+- **A reason on every answer.** `grades` gains `reason` (for the teacher, never the student), `decided_by` (rules, model, none, teacher), `ai_points` and `read_confidence`; `submissions` gains `grader` (the models used). Schema: alembic `0015_grade_reasons` (+ `init.sql`), which also adds `submissions.class_id`, `approved_at` and `approved_by` for the next stages.
+- **One key shape** (`grading_key`). Generated rubrics, shelf lists (joined on their own numbers) and accommodation copies read the same way. Shelf copies were being graded against a blank key. A sheet with no usable key is stored for the teacher with no model call.
+- **The reader** copies answers as written and is told never to correct or solve them. One odd value now loses one answer instead of the whole page. A failed read writes no mastery. `OCR_IMAGE_DETAIL` sets the image detail on OpenAI (a refused value falls back to `auto`).
+- **Retired** `POST /submissions/upload`, which sent the Name line to the model (decision 10). It now answers 410 and points to scan batches. Manual scores stay within what a question is worth.
+- **The model test.** `scripts/grader_testkit.py` makes ten one-page 5th and 6th grade sheets, a list of what to write (80 answers: right, wrong, equal forms, blanks) and the truth. `scripts/grader_bakeoff.py` runs each reader setup and each judge and reports silent wrong grades first; it writes nothing to the database.
+- Measured: simulated handwriting only, so this shows the test works and does not choose a model. All four 150 dpi reader setups read 80 of 80 and all three judges marked 13 of 13 ($0.16 for the run). At list price a one-page copy cost $0.0038 on Terra and $0.0076 on Sol. Real handwriting is Brian's to run.
+- Tests: `tests/test_answer_rules.py` (new), `tests/test_scan_batches.py` updated.
+
 ## Phase 52 — Lulia Scan stage 1: a scanned stack grades itself (2026-11-21)
 
 Plan: `docs/LULIA_SCAN_PLAN.md` (a two-camera grader for about $200 of parts; software first, because a school copier's scan-to-PDF already works once sheets carry codes).
