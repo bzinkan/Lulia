@@ -183,11 +183,14 @@ def read_class_number(page) -> int | None:
     digits: list[int | None] = []
     for row, cy in enumerate(sc.BUBBLE_ROWS_Y):
         ink = [_bubble_ink(arr, sc.BUBBLE_X0 + d * sc.BUBBLE_STEP, cy) for d in range(10)]
+        # Measured against the row's empty bubbles, so a dark photocopy reads the same.
+        empty = sorted(ink)[4]
+        ink = [value - empty for value in ink]
         order = sorted(range(10), key=lambda d: -ink[d])
         best, second = ink[order[0]], ink[order[1]]
-        if best >= 0.33 and best - second >= 0.14:
+        if best >= 0.30 and best - second >= 0.14:
             digits.append(order[0])
-        elif row == 0 and best < 0.22:
+        elif row == 0 and best < 0.08:          # a faint mark is unknown, or #17 would file as #7
             digits.append(0)
         else:
             digits.append(None)
@@ -240,6 +243,32 @@ def read_page(img, dpi: int = DPI) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Pages -> one copy per student
 # ---------------------------------------------------------------------------
+def _unpaired_runs(pages: list[dict], codes: dict[str, dict]) -> set[int]:
+    """``seq`` of master-copy pages in a run of 2+ fronts directly followed by 2+
+    later pages of the same code: every back would land on the wrong child."""
+    by_code: dict[str, list[dict]] = {}
+    for p in sorted(pages, key=lambda x: x["seq"]):
+        if not codes[p["code"]].get("student_id"):
+            by_code.setdefault(p["code"], []).append(p)
+    held: set[int] = set()
+    for run in by_code.values():
+        i = 0
+        while i < len(run):
+            if run[i]["page"] != 1:
+                i += 1
+                continue
+            fronts_end = i
+            while fronts_end < len(run) and run[fronts_end]["page"] == 1:
+                fronts_end += 1
+            backs_end = fronts_end
+            while backs_end < len(run) and run[backs_end]["page"] != 1:
+                backs_end += 1
+            if fronts_end - i >= 2 and backs_end - fronts_end >= 2:
+                held.update(p["seq"] for p in run[i:backs_end])
+            i = max(backs_end, i + 1)
+    return held
+
+
 def group_pages(pages: list[dict], codes: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     """Sort matched pages into copies. Pure: ``pages`` are dicts with ``seq``,
     ``code``, ``page``, ``pages`` and (page 1 of a master) ``class_number``;
@@ -248,17 +277,24 @@ def group_pages(pages: list[dict], codes: dict[str, dict]) -> tuple[list[dict], 
     A personal code is one student's copy wherever its pages lie in the stack.
     A master code is shared by the class, so its later pages belong to the page 1
     scanned just before them; pages that arrive before any page 1 wait for the
-    next one. Returns ``(copies, leftovers)``: a copy is
+    next one. A run of fronts followed by a run of backs of one master (a one-sided
+    scanner) cannot be paired safely, so those pages are held, never guessed.
+    Returns ``(copies, leftovers)``: a copy is
     ``{"code", "assignment_id", "student_id", "class_number", "pages": {n: page}}``,
-    a leftover is a page with a ``status`` of ``duplicate`` or ``orphan``.
+    a leftover is a page with a ``status`` of ``duplicate``, ``orphan`` or
+    ``needs_pairing``.
     """
     copies: list[dict] = []
     leftovers: list[dict] = []
     personal: dict[str, dict] = {}
     open_master: dict[str, dict] = {}
     waiting: dict[str, list[dict]] = {}
+    held = _unpaired_runs(pages, codes)
     for p in sorted(pages, key=lambda x: x["seq"]):
         info = codes[p["code"]]
+        if p["seq"] in held:
+            leftovers.append({**p, "status": "needs_pairing"})
+            continue
         if info.get("student_id"):
             copy = personal.get(p["code"])
             if copy is None:
@@ -429,18 +465,36 @@ def process_batch(batch_id: str) -> dict:
         conn.close()
 
 
+def _only_class(conn, teacher_id: str) -> str | None:
+    """The teacher's class when there is exactly one, so there is nothing to ask."""
+    cur = conn.cursor()
+    cur.execute("SELECT class_id::text FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL LIMIT 2",
+                (teacher_id,))
+    rows = cur.fetchall()
+    cur.close()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def _beat(conn, batch_id: str) -> None:
+    """Say the batch is still being worked on, so a stopped one can be told apart."""
+    cur = conn.cursor()
+    cur.execute("UPDATE scan_batches SET heartbeat_at = NOW() WHERE batch_id = %s::uuid", (batch_id,))
+    cur.close()
+    conn.commit()
+
+
 def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     from psycopg2.extras import RealDictCursor
-    from src.lms_agents.crews.grading_crew import grade_scan_pages
 
     batch_id, bucket = batch["batch_id"], scans_bucket()
     counts = {"pages": 0, "matched": 0, "blank": 0, "unreadable": 0, "unknown_code": 0,
-              "duplicate": 0, "orphan": 0, "wrong_assignment": 0}
+              "duplicate": 0, "orphan": 0, "wrong_assignment": 0, "needs_pairing": 0, "needs_class": 0}
     read: list[dict] = []
     seq = 0
     seen_files: set[str] = set()
     duplicate_files = 0
     for f in files:
+        _beat(conn, batch_id)
         buf = io.BytesIO()
         storage.get_to_fileobj(bucket, f["storage_key"], buf)
         # The same file sent twice (a retried upload) is read once.
@@ -498,52 +552,25 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     conn.commit()
 
     copies, leftovers = group_pages(known, codes)
+    notes = {"duplicate": "This page was scanned twice.",
+             "needs_pairing": "This stack was scanned all fronts, then all backs, so Lulia cannot tell whose back is "
+                              "whose. Scan these sheets again with both sides at once.",
+             "orphan": "This page could not be matched to a student's first page."}
     for p in leftovers:
         counts[p["status"]] += 1
         _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
-                     assignment_id=codes[p["code"]]["assignment_id"], status=p["status"],
-                     note="This page was scanned twice." if p["status"] == "duplicate"
-                     else "This page could not be matched to a student's first page.")
+                     assignment_id=codes[p["code"]]["assignment_id"], status=p["status"], note=notes[p["status"]])
     conn.commit()
 
+    only_class = _only_class(conn, batch["teacher_id"])
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    submissions, review, replaced, seen_students = 0, 0, 0, set()
-    stored_here: list[str] = []                 # this stack's own submissions are never "earlier"
+    tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": []}
     for n, copy in enumerate(copies, 1):
+        _beat(conn, batch_id)
         info = codes[copy["code"]]
-        note_bits: list[str] = []
-        student_id, student_name = copy["student_id"], None
-        class_id = info.get("class_id") or batch.get("class_id")
-        if not student_id:
-            if not class_id:
-                cur.execute("SELECT class_id::text FROM assignments WHERE assignment_id = %s::uuid", (copy["assignment_id"],))
-                arow = cur.fetchone()
-                class_id = arow["class_id"] if arow else None
-            number = copy["class_number"]
-            if number is None:
-                note_bits.append("The class number was not filled in clearly.")
-            elif class_id:
-                cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid AND class_number = %s AND active",
-                            (class_id, number))
-                srow = cur.fetchone()
-                if srow:
-                    student_id = srow["student_id"]
-                else:
-                    note_bits.append(f"No student has class number {number}.")
-            else:
-                note_bits.append("This sheet is not filed under a class, so its class number has no list to match.")
-        if student_id:
-            cur.execute("SELECT class_number, display_name FROM students WHERE student_id = %s::uuid", (student_id,))
-            srow = cur.fetchone()
-            if srow:
-                student_name = sc.student_label(dict(srow))
-            if student_id in seen_students:
-                note_bits.append("A second copy for this student was in the stack.")
-            seen_students.add(student_id)
-        elif copy["class_number"] is not None:
-            student_name = f"Class number {copy['class_number']}"
-        expected = max(p["pages"] for p in copy["pages"].values())
-        missing = [i for i in range(1, expected + 1) if i not in copy["pages"]]
+        # The class comes from the code. A batch class is only there if someone chose
+        # it for this stack; the class open in the app is never used.
+        class_id = info.get("class_id") or batch.get("class_id") or only_class
         name_rect = (info.get("meta") or {}).get("name_rect")
         # sheets: page number -> (cleaned image, storage key, the scanned page or None when borrowed)
         sheets: dict[int, tuple[bytes, str, dict | None]] = {}
@@ -553,58 +580,163 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
             key = f"scan-batches/{batch_id}/copy{n:03d}/p{p['page']}.jpg"
             storage.put_bytes(bucket, key, clean, content_type="image/jpeg")
             sheets[i] = (clean, key, p)
-        # A copy this student handed in before: a page missing now is taken from it,
-        # and it is replaced once this one is graded.
-        earlier = earlier_scans(cur, copy["assignment_id"], student_id, stored_here) if student_id else []
-        info_bits: list[str] = []
-        if missing and earlier:
-            borrowed = []
-            for i, key in sorted(earlier_pages(cur, earlier[0]["submission_id"], missing).items()):
-                buf = io.BytesIO()
-                try:
-                    storage.get_to_fileobj(bucket, key, buf)
-                except Exception:  # noqa: BLE001 - a page that cannot be fetched stays missing
-                    continue
-                sheets[i] = (buf.getvalue(), key, None)
-                borrowed.append(i)
-            if borrowed:
-                missing = [i for i in missing if i not in borrowed]
-                info_bits.append("Page " + ", ".join(str(i) for i in borrowed) + " is from the earlier scan.")
-        if missing:
-            note_bits.append("Missing page " + ", ".join(str(i) for i in missing) + ".")
-        if any(e["corrected"] for e in earlier):
-            note_bits.append("An earlier scan of this copy has marks you corrected by hand, so both are kept.")
-        ordered = [sheets[i] for i in sorted(sheets)]
-        note = " ".join(note_bits + info_bits) or None
-        submission_id, status = None, "matched"
-        try:
-            result = grade_scan_pages(copy["assignment_id"], [s[0] for s in ordered], student_id=student_id,
-                                      student_name=student_name, file_url=ordered[0][1], method="scan_batch",
-                                      force_review=bool(note_bits))
-            if result.get("error"):
-                raise RuntimeError(result["error"])
-            submission_id = result["submission_id"]
-            stored_here.append(submission_id)
-            submissions += 1
-            review += result["status"] == "needs_review"
-        except Exception as exc:  # noqa: BLE001 - one copy failing must not lose the rest
-            log.exception(f"[scan_ingest] grading failed for copy {n} of batch {batch_id}")
-            status, note = "failed", f"{note or ''} Grading failed: {exc}"[:240].strip()
-        first_seq = min(p["seq"] for p in copy["pages"].values())
-        for i in sorted(sheets):
-            _, key, p = sheets[i]
-            if p is not None:
-                counts["matched"] += 1
-            _insert_page(conn, batch_id, p["seq"] if p else first_seq, code=copy["code"], page=i, pages=expected,
-                         assignment_id=copy["assignment_id"], student_id=student_id,
-                         class_number=copy["class_number"], status=status, note=note, storage_key=key,
-                         submission_id=submission_id)
-        if submission_id:                       # only a copy that was graded takes the place of an earlier one
-            for e in earlier:
-                if not e["corrected"]:
-                    replace_scan(cur, e["submission_id"])
-                    replaced += 1
-        conn.commit()
+        if not class_id and not copy["student_id"]:
+            counts["needs_class"] += 1              # an old master with no class on it: ask, then grade
+            for i, (_, key, p) in sorted(sheets.items()):
+                _insert_page(conn, batch_id, p["seq"], code=copy["code"], page=i, pages=p["pages"],
+                             assignment_id=copy["assignment_id"], class_number=copy["class_number"],
+                             status="needs_class", note="This sheet has no class on it. Say which class it is from.",
+                             storage_key=key)
+            conn.commit()
+            continue
+        _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally)
     cur.close()
-    return {**counts, "copies": len(copies), "submissions": submissions, "needs_review": int(review),
-            "replaced": replaced, "duplicate_files": duplicate_files}
+    return {**counts, "copies": len(copies), "submissions": tally["submissions"], "needs_review": int(tally["review"]),
+            "replaced": tally["replaced"], "duplicate_files": duplicate_files}
+
+
+def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info: dict, class_id: str | None,
+                sheets: dict, counts: dict, tally: dict) -> None:
+    """Match one copy to its student, grade it once and store its pages."""
+    from src.lms_agents.crews.grading_crew import grade_scan_pages
+
+    note_bits: list[str] = []
+    student_id, student_name = copy["student_id"], None
+    if not student_id:
+        number = copy["class_number"]
+        if number is None:
+            note_bits.append("The class number was not filled in clearly.")
+        else:
+            cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid AND class_number = %s AND active",
+                        (class_id, number))
+            srow = cur.fetchone()
+            if srow:
+                student_id = srow["student_id"]
+            else:
+                note_bits.append(f"No student has class number {number}.")
+    if student_id:
+        cur.execute("SELECT class_id::text, class_number, display_name FROM students WHERE student_id = %s::uuid",
+                    (student_id,))
+        srow = cur.fetchone()
+        if srow:
+            student_name = sc.student_label(dict(srow))
+            class_id = srow["class_id"]
+        if student_id in tally["seen"]:
+            note_bits.append("A second copy for this student was in the stack.")
+        tally["seen"].add(student_id)
+    elif copy["class_number"] is not None:
+        student_name = f"Class number {copy['class_number']}"
+    expected = max(p["pages"] for p in copy["pages"].values())
+    missing = [i for i in range(1, expected + 1) if i not in copy["pages"]]
+    # A copy this student handed in before: a page missing now is taken from it,
+    # and it is replaced once this one is graded.
+    earlier = earlier_scans(cur, copy["assignment_id"], student_id, tally["stored"]) if student_id else []
+    info_bits: list[str] = []
+    if missing and earlier:
+        borrowed = []
+        for i, key in sorted(earlier_pages(cur, earlier[0]["submission_id"], missing).items()):
+            buf = io.BytesIO()
+            try:
+                storage.get_to_fileobj(bucket, key, buf)
+            except Exception:  # noqa: BLE001 - a page that cannot be fetched stays missing
+                continue
+            sheets[i] = (buf.getvalue(), key, None)
+            borrowed.append(i)
+        if borrowed:
+            missing = [i for i in missing if i not in borrowed]
+            info_bits.append("Page " + ", ".join(str(i) for i in borrowed) + " is from the earlier scan.")
+    if missing:
+        note_bits.append("Missing page " + ", ".join(str(i) for i in missing) + ".")
+    if any(e["corrected"] for e in earlier):
+        note_bits.append("An earlier scan of this copy has marks you corrected by hand, so both are kept.")
+    ordered = [sheets[i] for i in sorted(sheets)]
+    note = " ".join(note_bits + info_bits) or None
+    submission_id, status = None, "matched"
+    try:
+        result = grade_scan_pages(copy["assignment_id"], [s[0] for s in ordered], student_id=student_id,
+                                  student_name=student_name, file_url=ordered[0][1], method="scan_batch",
+                                  force_review=bool(note_bits), class_id=class_id)
+        if result.get("error"):
+            raise RuntimeError(result["error"])
+        submission_id = result["submission_id"]
+        tally["stored"].append(submission_id)
+        tally["submissions"] += 1
+        tally["review"] += result["status"] == "needs_review"
+    except Exception as exc:  # noqa: BLE001 - one copy failing must not lose the rest
+        log.exception(f"[scan_ingest] grading failed for a copy of batch {batch_id}")
+        status, note = "failed", f"{note or ''} Grading failed: {exc}"[:240].strip()
+    first_seq = min(p["seq"] for p in copy["pages"].values())
+    for i in sorted(sheets):
+        _, key, p = sheets[i]
+        if p is not None:
+            counts["matched"] += 1
+        _insert_page(conn, batch_id, p["seq"] if p else first_seq, code=copy["code"], page=i, pages=expected,
+                     assignment_id=copy["assignment_id"], student_id=student_id,
+                     class_number=copy["class_number"], status=status, note=note, storage_key=key,
+                     submission_id=submission_id)
+    if submission_id:                       # only a copy that was graded takes the place of an earlier one
+        for e in earlier:
+            if not e["corrected"]:
+                replace_scan(cur, e["submission_id"])
+                tally["replaced"] += 1
+    conn.commit()
+
+
+def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
+    """The teacher said which class an old, class-less master stack is from: grade
+    the held copies now. SYNC and long: run it off the request."""
+    from psycopg2.extras import Json, RealDictCursor
+    from src.lms_agents.tools import storage
+    from src.lms_agents.tools.db import get_connection
+
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("SELECT summary FROM scan_batches WHERE batch_id = %s::uuid", (batch_id,))
+        batch = cur.fetchone()
+        cur.execute(
+            "SELECT seq, code, page_number, page_count, class_number, assignment_id::text, storage_key "
+            "FROM scan_pages WHERE batch_id = %s::uuid AND code = %s AND status = 'needs_class' ORDER BY seq",
+            (batch_id, code),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        info = sc.lookup_codes(conn, [code]).get(code) or {}
+        groups: dict[str, list[dict]] = {}
+        for row in rows:
+            groups.setdefault(row["storage_key"].rsplit("/", 1)[0], []).append(row)
+        cur.execute("DELETE FROM scan_pages WHERE batch_id = %s::uuid AND code = %s AND status = 'needs_class'",
+                    (batch_id, code))
+        conn.commit()
+        counts = {"matched": 0}
+        tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": []}
+        bucket = scans_bucket()
+        for group in groups.values():
+            _beat(conn, batch_id)
+            pages, sheets = {}, {}
+            for row in group:
+                buf = io.BytesIO()
+                storage.get_to_fileobj(bucket, row["storage_key"], buf)
+                page = {"seq": row["seq"], "page": row["page_number"], "pages": row["page_count"]}
+                pages[row["page_number"]] = page
+                sheets[row["page_number"]] = (buf.getvalue(), row["storage_key"], page)
+            first = next((r for r in group if r["page_number"] == 1), group[0])
+            copy = {"code": code, "assignment_id": first["assignment_id"], "student_id": None,
+                    "class_number": first["class_number"], "pages": pages}
+            _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally)
+        summary = dict((batch or {}).get("summary") or {})
+        summary["needs_class"] = max(0, int(summary.get("needs_class") or 0) - len(groups))
+        for field, value in (("matched", counts["matched"]), ("submissions", tally["submissions"]),
+                             ("needs_review", int(tally["review"])), ("replaced", tally["replaced"])):
+            summary[field] = int(summary.get(field) or 0) + value
+        cur.execute("UPDATE scan_batches SET status = 'done', summary = %s, completed_at = NOW() "
+                    "WHERE batch_id = %s::uuid", (Json(summary), batch_id))
+        conn.commit()
+        cur.close()
+        return summary
+    except Exception as exc:  # noqa: BLE001 - the batch must never stay "processing"
+        log.exception(f"[scan_ingest] resolving class failed for batch {batch_id}")
+        conn.rollback()
+        _set_status(conn, batch_id, "failed", {"error": str(exc)[:300]})
+        return {"error": str(exc)}
+    finally:
+        conn.close()

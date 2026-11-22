@@ -17,7 +17,7 @@ function hasFormat(worksheet, format) {
  */
 export default function WorksheetPreviewModal({
   worksheet, url, variant, loading, onVariantChange, onClose,
-  onDownload, onUse, classes, classId, onClassChange, using, message, error,
+  onDownload, onPrint, onUse, classes, classId, onClassChange, using, message, error,
 }) {
   useEffect(() => {
     function onKey(e) { if (e.key === 'Escape') onClose(); }
@@ -89,13 +89,13 @@ export default function WorksheetPreviewModal({
         </div>
 
         <footer className="px-5 py-3 flex flex-wrap items-center gap-2" style={{ background: 'var(--warm-card)', borderTop: '1px solid var(--border)' }}>
-          <button type="button" onClick={() => onDownload(worksheet, studentPdf ? 'student_pdf' : 'student_html', { open: true })} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold" style={btn()} title="Opens the student copy in a new tab for printing">
+          <button type="button" onClick={() => (onPrint ? onPrint(worksheet) : onDownload(worksheet, studentPdf ? 'student_pdf' : 'student_html', { open: true }))} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold" style={btn()} title="Opens the student copy in a new tab for printing">
             <Printer className="w-4 h-4" /> Print student copy
           </button>
           <button type="button" disabled={!teacherPdf} onClick={() => onDownload(worksheet, 'teacher_pdf')} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40" style={btn()}>
             <FileDown className="w-4 h-4" /> PDF with key
           </button>
-          <button type="button" disabled={!studentPdf} onClick={() => onDownload(worksheet, 'student_pdf')} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40" style={btn()}>
+          <button type="button" disabled={!studentPdf} onClick={() => (onPrint ? onPrint(worksheet, { download: true }) : onDownload(worksheet, 'student_pdf'))} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40" style={btn()}>
             <FileDown className="w-4 h-4" /> Student PDF
           </button>
           <button type="button" disabled={!docx} onClick={() => onDownload(worksheet, 'docx')} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40" style={btn()} title={docx ? 'Editable Word copy' : 'No Word copy for this sheet'}>

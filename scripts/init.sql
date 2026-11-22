@@ -1066,6 +1066,7 @@ CREATE TABLE sheet_codes (
 );
 
 CREATE INDEX idx_sheet_codes_assignment ON sheet_codes(assignment_id, version);
+CREATE INDEX idx_sheet_codes_class ON sheet_codes(class_id);
 
 CREATE TABLE scan_devices (
     device_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -1092,7 +1093,8 @@ CREATE TABLE scan_batches (
     status VARCHAR NOT NULL DEFAULT 'open',
     summary JSONB NOT NULL DEFAULT '{}',
     created_at TIMESTAMP DEFAULT NOW(),
-    completed_at TIMESTAMP
+    completed_at TIMESTAMP,
+    heartbeat_at TIMESTAMP        -- last sign of work, so a stopped batch can be noticed (alembic 0016)
 );
 
 CREATE INDEX idx_scan_batches_teacher ON scan_batches(teacher_id, created_at DESC);

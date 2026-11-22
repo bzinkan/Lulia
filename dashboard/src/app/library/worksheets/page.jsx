@@ -8,6 +8,7 @@ import { useClassContext } from '@/components/ClassContext';
 import WorksheetFilters from '@/components/worksheets/WorksheetFilters';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
+import PrintDialog from '@/components/PrintDialog';
 import {
   downloadWorksheet,
   fetchWorksheetLibraryEnabled,
@@ -19,6 +20,7 @@ import {
   openInNewTab,
   previewWorksheet,
   useWorksheetInClass,
+  worksheetCopyForClass,
 } from '@/lib/worksheetLibrary';
 
 const EMPTY_FILTERS = { grade_band: '', grade_level: '', subject: '', unit_title: '', activity_type: '', standard_code: '', q: '' };
@@ -49,6 +51,7 @@ function WorksheetLibraryPageInner() {
   const [classId, setClassId] = useState('');
   const [using, setUsing] = useState(null); // activity_id being used
   const [message, setMessage] = useState(null);
+  const [printing, setPrinting] = useState(null); // { worksheet, download } while the Print dialog is open
   const seededFromClass = useRef(false);
 
   useEffect(() => {
@@ -252,6 +255,7 @@ function WorksheetLibraryPageInner() {
                     worksheet={ws}
                     onPreview={w => openPreview(w, 'student')}
                     onDownload={download}
+                    onPrint={(w, opts) => setPrinting({ worksheet: w, download: !!opts?.download })}
                     onUse={useSheet}
                     busy={using === ws.activity_id}
                   />
@@ -285,12 +289,23 @@ function WorksheetLibraryPageInner() {
           onVariantChange={v => openPreview(preview.worksheet, v)}
           onClose={() => setPreview(null)}
           onDownload={download}
+          onPrint={(w, opts) => setPrinting({ worksheet: w, download: !!opts?.download })}
           onUse={useSheet}
           classes={classes}
           classId={classId}
           onClassChange={setClassId}
           using={using === preview.worksheet.activity_id}
           message={message}
+        />
+      )}
+
+      {printing && (
+        <PrintDialog
+          title={printing.worksheet.title}
+          defaultClassId={classId}
+          download={printing.download}
+          prepare={async (id) => (await worksheetCopyForClass(printing.worksheet.activity_id, id)).assignment_id}
+          onClose={() => setPrinting(null)}
         />
       )}
     </div>

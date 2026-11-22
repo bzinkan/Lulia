@@ -16,7 +16,7 @@ const STATUS_ICON = {
  */
 export default function TurnMessage({
   message, artifacts = {}, selectedArtifactId, busy,
-  onAction, onPreview, onUse, onDownload, onShowArtifact,
+  onAction, onPreview, onUse, onDownload, onPrint, onShowArtifact,
 }) {
   if (message.role === 'teacher') {
     return (
@@ -72,6 +72,7 @@ export default function TurnMessage({
                 onPreview={() => onPreview(ws)}
                 onUse={() => onUse(ws)}
                 onDownload={(w, format) => onDownload?.(w, format)}
+                onPrint={onPrint}
               />
             ))}
           </div>

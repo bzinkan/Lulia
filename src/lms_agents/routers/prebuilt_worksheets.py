@@ -437,6 +437,7 @@ async def download_worksheet(
 class UseRequest(BaseModel):
     class_id: Optional[str] = None
     title: Optional[str] = None
+    reuse: bool = False       # printing again: hand back this class's copy instead of making another
 
 
 @router.post("/{activity_id}/use")
@@ -460,6 +461,16 @@ async def use_worksheet(
             cur.execute("SELECT 1 FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid", (req.class_id, teacher_id))
             if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="Class not found")
+            if req.reuse:
+                cur.execute(
+                    "SELECT assignment_id::text FROM assignments WHERE teacher_id = %s::uuid AND class_id = %s::uuid "
+                    "AND file_paths->>'prebuilt_activity_id' = %s AND status = 'complete' "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (teacher_id, req.class_id, activity_id),
+                )
+                existing = cur.fetchone()
+                if existing:
+                    return {"assignment_id": existing[0], "reused": True}
         finally:
             cur.close()
 

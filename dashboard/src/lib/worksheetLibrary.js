@@ -152,6 +152,14 @@ export function useWorksheetInClass(activityId, { classId = null, title = null }
   });
 }
 
+/** This class's copy of a shelf sheet, for printing: reused if it already has one. */
+export function worksheetCopyForClass(activityId, classId) {
+  return apiFetch(`${BASE}/${encodeURIComponent(activityId)}/use`, {
+    method: 'POST',
+    body: JSON.stringify({ class_id: classId, reuse: true }),
+  });
+}
+
 /**
  * Open a presigned URL in a new tab without tripping popup blockers: the tab is
  * opened synchronously on the click, then pointed at the URL once it resolves.

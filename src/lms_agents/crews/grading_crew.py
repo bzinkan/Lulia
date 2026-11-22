@@ -41,9 +41,11 @@ def _store_submission(
     assignment_id: str, student_id: str | None, student_name: str | None,
     method: str, raw_file_url: str | None, ocr_responses: dict | None,
     confidence: dict | None, flagged: list | None, status: str,
-    grader: dict | None = None,
+    grader: dict | None = None, class_id: str | None = None,
 ) -> str:
-    """Store a submission record. ``grader`` names the models that read and judged it."""
+    """Store a submission record. ``grader`` names the models that read and judged
+    it; ``class_id`` is the class this paper belongs to, which a sheet printed for
+    two classes cannot say."""
     conn = get_connection()
     cur = conn.cursor()
     submission_id = str(uuid4())
@@ -51,11 +53,11 @@ def _store_submission(
         """INSERT INTO submissions
            (submission_id, assignment_id, student_id, student_name,
             submission_method, raw_file_url, ocr_responses, confidence_scores,
-            flagged_questions, status, grader)
-           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            flagged_questions, status, grader, class_id)
+           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid)""",
         (submission_id, assignment_id, student_id, student_name,
          method, raw_file_url, Json(ocr_responses or {}),
-         Json(confidence or {}), Json(flagged or []), status, Json(grader) if grader else None),
+         Json(confidence or {}), Json(flagged or []), status, Json(grader) if grader else None, class_id),
     )
     conn.commit()
     cur.close()
@@ -141,6 +143,21 @@ def _resolved_model(model: str) -> str:
     return bare or model
 
 
+def _class_of(student_id: str | None, assignment: dict) -> str | None:
+    """A paper's class: its student's, else the class the sheet is filed under."""
+    if student_id:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT class_id::text FROM students WHERE student_id::text = %s", (str(student_id),))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if row:
+            return row[0]
+    value = assignment.get("class_id")
+    return str(value) if value else None
+
+
 def _key_questions(key_items: list[dict]) -> list[dict]:
     return [{**item["question"], "question_number": item["question_number"]} for item in key_items]
 
@@ -160,12 +177,15 @@ def grade_scan_pages(
     *,
     method: str = "scan_batch",
     force_review: bool = False,
+    class_id: str | None = None,
 ) -> dict:
     """
     Grade ONE student's scanned copy: every page (front and back, or a packet)
     goes to the reader in one call. ``force_review`` sends the result to the
     teacher whatever the reader said (a page is missing, the student is unknown).
-    A sheet with no answer key is stored for the teacher without a model call.
+    ``class_id`` is the class the code on the page said; without one the student's
+    class is used. A sheet with no answer key is stored for the teacher without a
+    model call.
     """
     log.info(f"[Grading] Processing {len(pages)} scanned page(s) for assignment {assignment_id}")
 
@@ -174,6 +194,7 @@ def grade_scan_pages(
     if not assignment:
         return {"error": "Assignment not found"}
 
+    class_id = class_id or _class_of(student_id, assignment)
     key_items = grading_key(assignment)
     if not key_is_usable(key_items):
         grades_list = [{
@@ -183,7 +204,8 @@ def grade_scan_pages(
             "ai_points": 0.0, "read_confidence": None, "needs_review": True,
         } for item in key_items]
         submission_id = _store_submission(assignment_id, student_id, student_name, method, file_url,
-                                          {}, {}, [], "needs_review", {"reader": None, "judge": None, "no_key": True})
+                                          {}, {}, [], "needs_review", {"reader": None, "judge": None, "no_key": True},
+                                          class_id)
         _store_grades(submission_id, grades_list)
         earned, possible, percentage = _totals(grades_list)
         return {"submission_id": submission_id, "student_name": student_name, "status": "needs_review",
@@ -222,7 +244,7 @@ def grade_scan_pages(
     # Store
     submission_id = _store_submission(
         assignment_id, student_id, detected_name, method,
-        file_url, responses, confidence, flagged, status, grader,
+        file_url, responses, confidence, flagged, status, grader, class_id,
     )
     _store_grades(submission_id, grades_list)
     if not read_failed:         # a copy nobody could read says nothing about the student
@@ -266,7 +288,7 @@ def grade_digital_submission(
 
     submission_id = _store_submission(
         assignment_id, student_id, student_name, "digital",
-        None, responses, None, flagged, status, grader,
+        None, responses, None, flagged, status, grader, _class_of(student_id, assignment),
     )
     _store_grades(submission_id, grades_list)
     _update_mastery(student_id, grades_list, _key_questions(key_items), submission_id)
@@ -317,7 +339,7 @@ def grade_manual_submission(
 
     submission_id = _store_submission(
         assignment_id, student_id, student_name, "manual",
-        None, scores, None, None, "graded",
+        None, scores, None, None, "graded", None, _class_of(student_id, assignment),
     )
     _store_grades(submission_id, grades_list)
     _update_mastery(student_id, grades_list, _key_questions(list(key_items.values())), submission_id)

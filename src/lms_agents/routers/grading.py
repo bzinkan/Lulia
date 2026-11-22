@@ -161,8 +161,8 @@ async def list_submissions(
     conn=Depends(get_db),
 ):
     """List the teacher's submissions, optionally filtered by assignment, status,
-    and class/environment. Submissions link to a class via assignments.class_id,
-    so we JOIN assignments (also gives teacher-scoping)."""
+    and class/environment. A paper carries its own class (a sheet can be printed
+    for two); older rows fall back to the sheet's. The JOIN gives teacher-scoping."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     conditions = ["a.teacher_id = %s::uuid"]
     params = [teacher_id]
@@ -174,7 +174,7 @@ async def list_submissions(
         conditions.append("s.status = %s")
         params.append(status)
     if class_id:
-        conditions.append("a.class_id = %s::uuid")
+        conditions.append("COALESCE(s.class_id, a.class_id) = %s::uuid")
         params.append(class_id)
     where = f"WHERE {' AND '.join(conditions)}"
     params.append(50)

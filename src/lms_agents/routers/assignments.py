@@ -35,9 +35,30 @@ def get_db():
         conn.close()
 
 
+def _assert_class_owner(class_id: Optional[str], teacher_id: str) -> None:
+    """A sheet can only be filed under the caller's own class."""
+    if not class_id:
+        return
+    try:
+        UUID(str(class_id))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="That is not a class.")
+    conn = _pool_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s::uuid", (str(class_id),))
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Class not found")
+    assert_owner_or_403(teacher_id, row[0])
+
+
 class WorkOrder(BaseModel):
     work_order_id: str = "WO-001"
-    class_id: str = "00000000-0000-0000-0000-000000000010"
+    class_id: Optional[str] = None
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
     output_template_id: str = "worksheet"
     output_format: str = "html"
@@ -147,6 +168,7 @@ async def generate_assignment(
     """
     payload = work_order.model_dump()
     payload["teacher_id"] = teacher_id
+    _assert_class_owner(payload.get("class_id"), teacher_id)
     normalize_topic(payload)
 
     # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
@@ -252,6 +274,7 @@ async def upload_resource(
     from src.lms_agents.routers.upload import _extract_text_from_file
     from src.lms_agents.tools import storage
 
+    _assert_class_owner(class_id, teacher_id)
     filename = None
     content = None
     ctype = "application/octet-stream"
@@ -1005,6 +1028,7 @@ async def use_community_assignment(
     """Copy a community (public) assignment into the caller's own library so they
     can assign/print/customize it. Increments the source's use_count (popularity +
     the future credit-reward signal)."""
+    _assert_class_owner(req.class_id, teacher_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT teacher_id, visibility, title, output_template_id, output_format,

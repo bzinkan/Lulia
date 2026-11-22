@@ -1,5 +1,18 @@
 # Changelog
 
+## Phase 54 — Every print asks which class, and the code decides (2026-11-22)
+
+Stage 2 of the plan to make Lulia work alongside the teacher. A photocopied stack used to be matched to whichever class was open in the app, so a 5th grade stack scanned while 6th grade was selected put grades on the wrong students.
+
+- **One Print dialog** (`components/PrintDialog.jsx`) on the Create pane, the assignment page, the Scan page and the Library. It asks which class (the sheet's class first), one copy per student or one master to photocopy, spares and both sides, and remembers the last choice. A class with no list says how many students and gets numbers with no names. `POST /assignments/{id}/print` and `GET /assignments/{id}/print-options`.
+- **The code carries the class.** A master for a class gets its own code (`issue_code` with a class, cached per class). Printing an unfiled sheet files it there; a second class is recorded by its code. Answer keys and decks never carry a code; a sheet with no usable key prints plain and says why. Shelf copies can now be coded from their stored page.
+- **The class comes only from the code.** The Scan page no longer sends the open class. Old master copies with no class are held, with no model call, for a one-tap "Which class?" (`POST /scan-batches/{id}/resolve-class`); a teacher with one class is never asked. A mixed stack sorts itself and reports each class and who is missing from it.
+- **`submissions.class_id`** (alembic `0016_class_on_every_paper`, backfilled from the student, then the code, then the sheet). Class totals on Grades, the manager, the dashboard and analytics now follow the paper.
+- **Never the wrong child.** A stack scanned all fronts then all backs is held instead of pairing backs to the wrong students (`needs_pairing`). A faint tens bubble is unknown, so #17 cannot file as #7, and bubbles are measured against their row, so a dark photocopy still reads. Changing a name on the class list asks "same student or new student?", and a new child no longer inherits the old record.
+- **Privacy and safety.** PDFs with student names moved to the private scans bucket. A picture-only page, whose Name line cannot be found, is refused a code. Class ownership is checked on generate, upload and use, and the demo-class default is gone. A second click cannot start a stack twice, and a stack that stopped partway is marked failed so it can be retried.
+- Checked in the app with a test teacher: printing for 5th grade while 6th grade was open filed the sheet in 5th grade. Not yet tried on a real scanner.
+- Tests: `tests/test_print_for_class.py` (16). Full suite 600 passed, 4 skipped.
+
 ## Phase 53 — A grader you can trust (2026-11-22)
 
 Stage 1 of the plan to make Lulia work alongside the teacher. Brian asked which model grades and to try GPT-6.2 Terra and Sol. The answer changed the job: the handwriting went to GPT-6.1 Terra, 197 of 217 stored questions went to GPT-6 Luna without the question, and the other 20 went to plain code, which is where the worst errors were (copying 2/4 on a "simplest form" question scored Correct, and so did 0.004 against a key of 0.003). GPT-6.2 Terra does not exist; the test compares `gpt-6.1-terra` with `gpt-6.2-sol`.

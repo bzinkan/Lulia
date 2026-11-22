@@ -324,7 +324,7 @@ def _stored_pdf(key: str) -> bytes:
     from src.lms_agents.tools import storage
     from src.lms_agents.tools.assignment_pdf import bucket_name
     buf = io.BytesIO()
-    storage.get_to_fileobj(bucket_name(), key, buf)
+    storage.get_to_fileobj(si.scans_bucket() if key.startswith("coded/") else bucket_name(), key, buf)
     return buf.getvalue()
 
 
@@ -516,7 +516,8 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
     monkeypatch.setattr(grading_crew, "process_pages_with_vision", fake_reader)
     summary = si.process_batch(batch)
     assert summary == {"pages": 9, "matched": 7, "blank": 1, "unreadable": 0, "unknown_code": 1, "duplicate": 0,
-                       "orphan": 0, "wrong_assignment": 0, "copies": 4, "submissions": 4, "needs_review": 2,
+                       "orphan": 0, "wrong_assignment": 0, "needs_pairing": 0, "needs_class": 0,
+                       "copies": 4, "submissions": 4, "needs_review": 2,
                        "replaced": 0, "duplicate_files": 0}
     assert [len(p) for p in sent] == [2, 2, 2, 1]
     # what the reader was sent has no strip and no code on it
