@@ -306,8 +306,7 @@ async def dashboard_home(
                     "work_order_id": wo.get("work_order_id"),
                 })
 
-    # Pending grading: submissions awaiting teacher review on this teacher's
-    # assignments. "needs_review" and "pending" both count.
+    # Pending grading: papers waiting for the teacher's approval.
     pending_grading_count = 0
     if class_ids:
         cur.execute(
@@ -315,7 +314,7 @@ async def dashboard_home(
                FROM submissions sub
                JOIN assignments a ON sub.assignment_id = a.assignment_id
                WHERE a.teacher_id = %s::uuid
-                 AND sub.status IN ('pending', 'needs_review')""",
+                 AND sub.approved_at IS NULL""",
             (tid,),
         )
         row = cur.fetchone()

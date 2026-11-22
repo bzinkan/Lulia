@@ -454,6 +454,7 @@ CREATE TABLE system_errors (
 -- ============================================
 -- SUBMISSIONS & GRADING
 -- ============================================
+-- assignments.key_corrections (alembic 0017) is added after the table below.
 CREATE TABLE submissions (
     submission_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     assignment_id UUID REFERENCES assignments(assignment_id),
@@ -472,6 +473,7 @@ CREATE TABLE submissions (
     approved_by UUID
 );
 CREATE INDEX idx_submissions_class ON submissions(class_id);
+ALTER TABLE assignments ADD COLUMN IF NOT EXISTS key_corrections JSONB NOT NULL DEFAULT '{}';   -- a teacher's fix to a wrong key answer
 
 CREATE TABLE grades (
     grade_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

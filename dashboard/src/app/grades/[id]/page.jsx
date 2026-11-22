@@ -1,0 +1,290 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import {
+  AlertTriangle, ArrowLeft, Check, CheckCircle, KeyRound, Loader2, Pencil, RotateCcw, X,
+} from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+
+function errorText(err) {
+  const text = String(err?.message || err || '');
+  const match = text.match(/\{.*\}$/s);
+  if (match) {
+    try {
+      const body = JSON.parse(match[0]);
+      return body.error || body.detail || text;
+    } catch { /* fall through */ }
+  }
+  return text;
+}
+
+const DECIDED = {
+  rules: 'Checked by rule',
+  model: 'Judged by AI',
+  teacher: 'Your mark',
+  none: 'Needs your mark',
+};
+
+const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
+const smallBtn = {
+  border: '1px solid var(--border)', background: 'white', color: 'var(--text-mid)', borderRadius: 8,
+  padding: '3px 8px', fontSize: 12, fontWeight: 700,
+};
+const field = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
+
+function StatePill({ state }) {
+  const map = {
+    needs_you: { label: 'Needs you', bg: 'var(--amber-bg)', color: 'var(--amber)' },
+    ready: { label: 'Ready to approve', bg: 'rgba(78,140,150,0.12)', color: 'var(--teal)' },
+    approved: { label: 'Approved', bg: 'var(--green-bg)', color: 'var(--green-text)' },
+  };
+  const cfg = map[state] || map.needs_you;
+  return <span className="text-[12px] font-bold rounded-full px-2.5 py-1" style={{ background: cfg.bg, color: cfg.color }}>{cfg.label}</span>;
+}
+
+function Question({ grade, assignmentId, onChanged, setError }) {
+  const [editingRead, setEditingRead] = useState(false);
+  const [read, setRead] = useState(grade.student_response || '');
+  const [fixingKey, setFixingKey] = useState(false);
+  const [keyText, setKeyText] = useState(grade.correct_answer || '');
+  const [points, setPoints] = useState(String(Number(grade.points_earned ?? 0)));
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  const possible = Number(grade.points_possible || 1);
+
+  useEffect(() => {
+    setRead(grade.student_response || '');
+    setKeyText(grade.correct_answer || '');
+    setPoints(String(Number(grade.points_earned ?? 0)));
+  }, [grade]);
+
+  async function save(body) {
+    setBusy(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/grades/${grade.grade_id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      setEditingRead(false);
+      await onChanged();
+    } catch (e) {
+      setError(errorText(e));
+      setPoints(String(Number(grade.points_earned ?? 0)));
+    }
+    setBusy(false);
+  }
+
+  function savePoints(value) {
+    const n = Number(value);
+    if (value === '' || Number.isNaN(n)) { setPoints(String(Number(grade.points_earned ?? 0))); return; }
+    if (n !== Number(grade.points_earned)) save({ points_earned: n });
+  }
+
+  async function fixKey() {
+    setBusy(true); setError(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${assignmentId}/key-fix`, {
+        method: 'POST',
+        body: JSON.stringify({ question_number: grade.question_number, correct_answer: keyText.trim() }),
+      });
+      setFixingKey(false);
+      const parts = [`${r.rescored} waiting ${r.rescored === 1 ? 'paper' : 'papers'} marked again`];
+      if (r.kept_your_marks) parts.push(`${r.kept_your_marks} with your own mark left alone`);
+      if (r.approved_waiting) parts.push(`${r.approved_waiting} approved (reopen to apply)`);
+      setNote(`Key fixed. ${parts.join(', ')}.`);
+      await onChanged();
+    } catch (e) { setError(errorText(e)); }
+    setBusy(false);
+  }
+
+  const flagged = grade.needs_review || (grade.decided_by === 'none' && !grade.teacher_override);
+  const changed = grade.ai_points !== null && Number(grade.ai_points) !== Number(grade.points_earned);
+
+  return (
+    <article className="p-3.5" style={{ ...card, borderColor: flagged ? 'var(--mustard)' : 'var(--border)', borderWidth: flagged ? 1.5 : 1 }}>
+      <div className="flex items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <p className="text-[13.5px] font-semibold" style={{ color: 'var(--text-dark)' }}>
+            {grade.question_number}. {grade.question_text || 'Question'}
+          </p>
+          <div className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 mt-2 text-[13px]">
+            <span style={{ color: 'var(--text-light)' }}>Lulia read</span>
+            {editingRead ? (
+              <span className="flex flex-wrap items-center gap-1.5">
+                <input aria-label={`What the student wrote for question ${grade.question_number}`} value={read} onChange={(e) => setRead(e.target.value)} className="rounded-lg px-2 py-0.5 text-[13px] outline-none min-w-0" style={field} />
+                <button type="button" disabled={busy} style={smallBtn} onClick={() => save({ student_response: read })}><Check className="w-3 h-3 inline" /> Mark again</button>
+                <button type="button" aria-label="Cancel" style={smallBtn} onClick={() => { setEditingRead(false); setRead(grade.student_response || ''); }}><X className="w-3 h-3" /></button>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 min-w-0">
+                <b className="break-words" style={{ color: 'var(--text-dark)' }}>{grade.student_response || <em className="font-normal" style={{ color: 'var(--text-light)' }}>nothing</em>}</b>
+                <button type="button" aria-label={`Correct what Lulia read for question ${grade.question_number}`} title="Lulia misread this" onClick={() => setEditingRead(true)} style={{ color: 'var(--text-light)' }}><Pencil className="w-3 h-3" /></button>
+              </span>
+            )}
+            <span style={{ color: 'var(--text-light)' }}>Key</span>
+            {fixingKey ? (
+              <span className="flex flex-wrap items-center gap-1.5">
+                <input aria-label={`Right answer for question ${grade.question_number}`} value={keyText} onChange={(e) => setKeyText(e.target.value)} className="rounded-lg px-2 py-0.5 text-[13px] outline-none min-w-0" style={field} />
+                <button type="button" disabled={busy || !keyText.trim()} style={smallBtn} onClick={fixKey}>Fix for this sheet</button>
+                <button type="button" aria-label="Cancel" style={smallBtn} onClick={() => { setFixingKey(false); setKeyText(grade.correct_answer || ''); }}><X className="w-3 h-3" /></button>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="break-words" style={{ color: 'var(--text-dark)' }}>{grade.correct_answer || '—'}</span>
+                <button type="button" aria-label={`The key is wrong for question ${grade.question_number}`} title="The key is wrong" onClick={() => setFixingKey(true)} style={{ color: 'var(--text-light)' }}><KeyRound className="w-3 h-3" /></button>
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="flex items-center justify-end gap-1">
+            <input
+              aria-label={`Points for question ${grade.question_number}`} type="number" min="0" max={possible} step="0.5" value={points} disabled={busy}
+              onChange={(e) => setPoints(e.target.value)} onBlur={(e) => savePoints(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              className="w-14 rounded-lg px-1.5 py-1 text-[14px] font-bold text-center outline-none" style={field}
+            />
+            <span className="text-[13px]" style={{ color: 'var(--text-mid)' }}>/ {possible}</span>
+          </div>
+          <div className="flex justify-end gap-1 mt-1.5">
+            <button type="button" disabled={busy} style={smallBtn} onClick={() => { setPoints('0'); savePoints('0'); }}>None</button>
+            <button type="button" disabled={busy} style={smallBtn} onClick={() => { setPoints(String(possible)); savePoints(String(possible)); }}>Full</button>
+          </div>
+        </div>
+      </div>
+      {grade.reason && (
+        <p className="text-[12.5px] mt-2 pt-2 flex items-start gap-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed var(--border)' }}>
+          {flagged && <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} />}
+          <span>
+            <b style={{ color: 'var(--text-light)' }}>{DECIDED[grade.decided_by] || 'Why'}:</b> {grade.reason}
+            {changed && <span style={{ color: 'var(--text-light)' }}> Lulia first gave {Number(grade.ai_points)}.</span>}
+          </span>
+        </p>
+      )}
+      {note && <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--green-text)' }}>{note}</p>}
+    </article>
+  );
+}
+
+/** One paper: the scan beside each question, what Lulia read, the key, the mark and why. */
+export default function ReviewPaper() {
+  const { id } = useParams();
+  const router = useRouter();
+  const [paper, setPaper] = useState(null);
+  const [roster, setRoster] = useState([]);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(null);
+
+  const load = useCallback(async () => {
+    const d = await apiFetch(`/api/v1/submissions/${id}/review`);
+    setPaper(d);
+    return d;
+  }, [id]);
+
+  useEffect(() => {
+    setPaper(null);
+    load().catch((e) => setError(errorText(e)));
+  }, [load]);
+
+  const needsStudent = paper && !paper.student_id && paper.class_id;
+  useEffect(() => {
+    if (!needsStudent) return;
+    apiFetch(`/api/v1/classes/${paper.class_id}/students`).then((d) => setRoster(d.students || [])).catch(() => setRoster([]));
+  }, [needsStudent, paper?.class_id]);
+
+  async function act(name, path, then) {
+    setBusy(name); setError(null);
+    try {
+      await apiFetch(path, { method: 'POST' });
+      if (then) then(); else await load();
+    } catch (e) {
+      setError(errorText(e));
+      await load().catch(() => {});
+    }
+    setBusy(null);
+  }
+
+  async function whose(studentId) {
+    if (!studentId) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/submissions/${id}/student`, { method: 'PUT', body: JSON.stringify({ student_id: studentId }) });
+      await load();
+    } catch (e) { setError(errorText(e)); }
+  }
+
+  if (!paper) {
+    return (
+      <div className="max-w-[1200px] mx-auto py-16 flex items-center justify-center gap-2 text-[14px]" style={{ color: error ? 'var(--red)' : 'var(--text-mid)' }}>
+        {error || <><Loader2 className="w-5 h-5 animate-spin" /> Opening the paper…</>}
+      </div>
+    );
+  }
+
+  const approved = paper.review_state === 'approved';
+  const blocked = (paper.blockers || []).length > 0;
+  const next = () => router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+
+  return (
+    <div className="max-w-[1200px] mx-auto">
+      <Link href="/grades" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
+        <ArrowLeft className="w-4 h-4" /> Grades
+      </Link>
+
+      <header className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="flex-1 min-w-[220px]">
+          <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+        </div>
+        <div className="text-right">
+          <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{paper.percentage == null ? '–' : `${paper.percentage}%`}</div>
+          <div className="text-[12px]" style={{ color: 'var(--text-light)' }}>{paper.earned} of {paper.possible} points</div>
+        </div>
+        <StatePill state={paper.review_state} />
+        {approved ? (
+          <button type="button" disabled={!!busy} onClick={() => act('reopen', `/api/v1/submissions/${id}/reopen`)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+            {busy === 'reopen' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Reopen
+          </button>
+        ) : (
+          <>
+            <button type="button" disabled={!!busy || blocked} onClick={() => act('approve', `/api/v1/submissions/${id}/approve`)} className="rounded-xl px-3.5 py-2 text-[13px] font-bold disabled:opacity-50" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+              Approve
+            </button>
+            <button type="button" disabled={!!busy || blocked} onClick={() => act('approve-next', `/api/v1/submissions/${id}/approve`, next)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold text-white disabled:opacity-50" style={{ background: 'var(--coral)' }}>
+              {busy === 'approve-next' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+              {paper.next_id ? 'Approve and next' : 'Approve and finish'}
+            </button>
+          </>
+        )}
+      </header>
+
+      {error && <p className="text-[13px] mb-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
+      {blocked && (
+        <div className="mb-3 rounded-xl px-3.5 py-2.5 text-[13px]" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
+          <b>Before this can count:</b> {paper.blockers.join(' ')}
+          {needsStudent && roster.length > 0 && (
+            <select aria-label="Whose paper is this?" defaultValue="" onChange={(e) => whose(e.target.value)} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field}>
+              <option value="">Whose paper is this?</option>
+              {roster.map((s) => <option key={s.student_id} value={s.student_id}>{s.display_name ? `${s.display_name} (#${s.class_number})` : `Student ${s.class_number}`}</option>)}
+            </select>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <section aria-label="The scanned paper" className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
+          {(paper.pages || []).length === 0 && (
+            <div className="p-8 text-center text-[13px]" style={{ ...card, color: 'var(--text-light)' }}>No scanned page for this paper.</div>
+          )}
+          {(paper.pages || []).map((p) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={p.page} src={p.url} alt={`Scanned page ${p.page}, with the name removed`} className="w-full rounded-xl bg-white" style={{ border: '1px solid var(--border)' }} />
+          ))}
+        </section>
+        <section aria-label="Questions and marks" className="space-y-2.5">
+          {(paper.grades || []).map((g) => (
+            <Question key={g.grade_id} grade={g} assignmentId={paper.assignment_id} onChanged={load} setError={setError} />
+          ))}
+        </section>
+      </div>
+    </div>
+  );
+}

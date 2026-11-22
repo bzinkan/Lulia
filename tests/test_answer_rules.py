@@ -310,22 +310,21 @@ def test_a_read_with_no_confidence_is_not_sure(monkeypatch):
 
 
 def _grading_world(monkeypatch, reading, assignment=None):
-    stored: dict = {"mastery": []}
+    stored: dict = {}
     monkeypatch.setattr(grading_crew, "process_pages_with_vision", lambda pages, questions: reading)
     monkeypatch.setattr(grading_crew, "judge_answers", lambda *a, **k: {})
     monkeypatch.setattr(grading_crew, "_get_assignment", lambda aid: assignment or {
         "questions": [{"question_number": 1, "answer": "7", "standard_code": "1.OA.1"}], "answer_key": {}})
     monkeypatch.setattr(grading_crew, "_store_submission", lambda *a: stored.setdefault("sub", a) and "sub-1")
     monkeypatch.setattr(grading_crew, "_store_grades", lambda sid, grades: stored.setdefault("grades", grades))
-    monkeypatch.setattr(grading_crew, "_update_mastery", lambda *a: stored["mastery"].append(a))
     monkeypatch.setattr(grading_crew, "_class_of", lambda *a: None)
     return stored
 
 
-def test_a_failed_read_writes_no_mastery_and_goes_to_the_teacher(monkeypatch):
+def test_a_failed_read_goes_to_the_teacher(monkeypatch):
     stored = _grading_world(monkeypatch, {"responses": {}, "confidence": {}, "flagged": [], "failed": True})
     out = grading_crew.grade_scan_pages("a1", [b"p"], student_id="s1", student_name="Student 7")
-    assert out["status"] == "needs_review" and stored["mastery"] == []
+    assert out["status"] == "needs_review"
     assert stored["grades"][0]["decided_by"] == "none" and "could not read" in stored["grades"][0]["reason"]
 
 
@@ -337,7 +336,7 @@ def test_a_sheet_with_no_key_is_never_read(monkeypatch):
                                               "answer_key": None})
     monkeypatch.setattr(grading_crew, "process_pages_with_vision", no_reader)
     out = grading_crew.grade_scan_pages("a1", [b"p"], student_id="s1")
-    assert out["status"] == "needs_review" and out["no_key"] and stored["mastery"] == []
+    assert out["status"] == "needs_review" and out["no_key"]
     assert "no answer key" in stored["grades"][0]["reason"]
 
 
@@ -349,4 +348,3 @@ def test_a_clean_copy_records_the_models_that_graded_it(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
     out = grading_crew.grade_scan_pages("a1", [b"p"], student_id="s1")
     assert out["status"] == "graded" and stored["sub"][9] == {"reader": "gpt-6.1-terra", "judge": None}
-    assert len(stored["mastery"]) == 1

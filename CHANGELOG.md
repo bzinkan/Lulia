@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 55 — Draft grades and teacher review (2026-11-22)
+
+Stage 3 of the plan to make Lulia work alongside the teacher. Brian: every grade waits for the teacher's approval, and the reasons are for the teacher, who can change any mark.
+
+- **A grade is a draft** (`tools/grade_review.py`). A paper is Needs you, Ready to approve or Approved (`submissions.approved_at`). Mastery is written only on approval, in one transaction, and follows any later change. Reteach reads approved papers only. Manual marks are the teacher's own and count at once.
+- **The review screen** (`/grades/[id]`): the scanned page, name removed, beside each question with what Lulia read, the key, the mark and why. The teacher can change a mark, correct what Lulia read (it is marked again by rule), approve and move to the next paper, or reopen one. Lulia's first score is kept.
+- **Grades** is now Needs you, Ready to approve, Approved and All, and every row opens its paper. "Approve the N" takes only papers with nothing flagged, on Grades and after a scan (`POST /scan-batches/{id}/approve-clean`).
+- **A wrong key is fixed once.** `POST /assignments/{id}/key-fix` stores the right answer (`assignments.key_corrections`) and marks every waiting paper again from what was already read, with no model. A mark the teacher set is left alone, and approved papers wait until reopened. Later scans use the fix.
+- **Nothing is lost.** A re-scan never removes an approved or hand-corrected paper, only one paper per student and sheet can count, and an answer nothing could mark blocks approval until the teacher marks it.
+- Routes: `GET /submissions/{id}/review`, `PATCH /grades/{id}` (range-checked; replaces the old query-string `PUT`), `POST /submissions/{id}/approve` and `/reopen`, `POST /submissions/approve`. `/submissions/needs-review` works again. A paper can only be recorded against the teacher's own student.
+- Schema: alembic `0017_approve_grades`: papers already marked graded count as approved, and mastery rows of unapproved papers are removed (approval writes them again).
+- Checked in the app with a test teacher and a stubbed reader: changed a mark, approved, moved to the next paper, and the stored mastery followed.
+- Tests: `tests/test_grade_review.py` (13). Full suite 613 passed, 4 skipped.
+
 ## Phase 54 — Every print asks which class, and the code decides (2026-11-22)
 
 Stage 2 of the plan to make Lulia work alongside the teacher. A photocopied stack used to be matched to whichever class was open in the app, so a 5th grade stack scanned while 6th grade was selected put grades on the wrong students.

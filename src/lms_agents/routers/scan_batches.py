@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import scan_ingest, sheet_codes, storage
+from src.lms_agents.tools import grade_review, scan_ingest, sheet_codes, storage
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -526,7 +526,7 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
         return out
     cur.execute(
         """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
-                  s.class_id::text AS class_id, cl.name AS class_name, a.title AS assignment_title,
+                  s.approved_at, s.class_id::text AS class_id, cl.name AS class_name, a.title AS assignment_title,
                   COALESCE(SUM(g.points_earned), 0) AS earned, COALESCE(SUM(g.points_possible), 0) AS possible,
                   (SELECT MIN(p.note) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS note,
                   (SELECT MIN(p.seq) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS first_seq
@@ -546,6 +546,7 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
                        "assignment_title": r["assignment_title"], "student_id": r["student_id"],
                        "student_name": r["student_name"], "status": r["status"], "note": r["note"],
                        "class_id": r["class_id"], "class_name": r["class_name"],
+                       "review_state": grade_review.review_state(r["status"], r["approved_at"]),
                        "earned": round(earned, 1), "possible": round(possible, 1),
                        "percentage": round(earned / possible * 100, 1) if possible else None})
     out["copies"] = copies
@@ -622,6 +623,32 @@ async def list_batches(limit: int = 20, teacher_id: str = Depends(require_teache
     items = [{**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None} for r in cur.fetchall()]
     cur.close()
     return {"items": items}
+
+
+@router.post("/scan-batches/{batch_id}/approve-clean")
+async def approve_clean(batch_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Approve the papers of this stack that have nothing flagged. The teacher asked
+    for this by name; anything that needs them stays where it is."""
+    _batch_for(conn, str(batch_id), {"teacher_id": teacher_id, "device_id": None})
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT DISTINCT s.submission_id::text AS submission_id FROM submissions s
+           JOIN scan_pages p ON p.submission_id = s.submission_id
+           WHERE p.batch_id = %s::uuid AND s.status = 'graded' AND s.approved_at IS NULL""",
+        (str(batch_id),),
+    )
+    ids = [r["submission_id"] for r in cur.fetchall()]
+    approved, skipped = 0, 0
+    for submission_id in ids:
+        try:
+            grade_review.approve(cur, submission_id, teacher_id)
+            conn.commit()
+            approved += 1
+        except grade_review.NotReady:
+            conn.rollback()
+            skipped += 1
+    cur.close()
+    return {"batch_id": str(batch_id), "approved": approved, "skipped": skipped}
 
 
 class AssignStudentIn(BaseModel):

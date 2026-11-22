@@ -1,26 +1,30 @@
 'use client';
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { CheckCircle, AlertTriangle, Camera, FileText, Clock } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { CheckCircle, AlertTriangle, Camera, Clock, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 
+// A grade is a draft until the teacher approves it.
 const TABS = [
-  { id: 'review', label: 'Needs Review', status: 'needs_review' },
-  { id: 'pending', label: 'Pending', status: 'pending' },
-  { id: 'graded', label: 'Graded', status: 'graded' },
+  { id: 'review', label: 'Needs you', status: 'needs_you' },
+  { id: 'ready', label: 'Ready to approve', status: 'ready' },
+  { id: 'approved', label: 'Approved', status: 'approved' },
   { id: 'all', label: 'All', status: null },
 ];
 
 function GradesInner() {
   const params = useSearchParams();
+  const router = useRouter();
   const { activeClassId } = useClassContext();
-  const initialTab = params.get('filter') || 'review';
+  const initialTab = TABS.some(t => t.id === params.get('filter')) ? params.get('filter') : 'review';
   const [tab, setTab] = useState(initialTab);
   const [submissions, setSubmissions] = useState([]);
-  const [counts, setCounts] = useState({ review: 0, pending: 0, graded: 0 });
+  const [counts, setCounts] = useState({ review: 0, ready: 0, approved: 0 });
   const [loading, setLoading] = useState(true);
+  const [approving, setApproving] = useState(false);
+  const [notice, setNotice] = useState(null);
 
   useEffect(() => { load(); }, [tab, activeClassId]);
 
@@ -31,22 +35,29 @@ function GradesInner() {
       // Scope to the active environment (class). /grades is class-scoped, so
       // activeClassId is set; guard anyway.
       const clsParam = activeClassId ? `class_id=${activeClassId}` : '';
-      const qs = [t?.status ? `status=${t.status}` : '', clsParam].filter(Boolean).join('&');
-      const q = qs ? `?${qs}` : '';
-      const data = await apiFetch(`/api/v1/submissions${q}`);
-      setSubmissions(data.submissions || []);
-      // Lightweight count update from current page only — good enough for v1
-      if (tab === 'all' || tab === 'review') {
-        const all = await apiFetch(`/api/v1/submissions${clsParam ? `?${clsParam}` : ''}`);
-        const items = all.submissions || [];
-        setCounts({
-          review: items.filter(s => s.status === 'needs_review').length,
-          pending: items.filter(s => s.status === 'pending').length,
-          graded: items.filter(s => s.status === 'graded').length,
-        });
-      }
+      const all = await apiFetch(`/api/v1/submissions?limit=500${clsParam ? `&${clsParam}` : ''}`);
+      const items = all.submissions || [];
+      setSubmissions(t?.status ? items.filter(s => s.review_state === t.status) : items);
+      setCounts({
+        review: items.filter(s => s.review_state === 'needs_you').length,
+        ready: items.filter(s => s.review_state === 'ready').length,
+        approved: items.filter(s => s.review_state === 'approved').length,
+      });
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
+  }
+
+  async function approveReady() {
+    const ids = submissions.filter(s => s.review_state === 'ready').map(s => s.submission_id).slice(0, 200);
+    if (!ids.length) return;
+    setApproving(true); setNotice(null);
+    try {
+      const r = await apiFetch('/api/v1/submissions/approve', { method: 'POST', body: JSON.stringify({ submission_ids: ids }) });
+      const left = r.skipped?.length ? ` ${r.skipped.length} still need${r.skipped.length === 1 ? 's' : ''} you.` : '';
+      setNotice(`${r.approved.length} ${r.approved.length === 1 ? 'paper' : 'papers'} approved.${left}`);
+      await load();
+    } catch (e) { setNotice(e.message); }
+    setApproving(false);
   }
 
   return (
@@ -56,7 +67,7 @@ function GradesInner() {
         <div>
           <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>Grades</h1>
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
-            Review submissions and manage grades
+            Lulia drafts every grade. Nothing counts until you approve it.
           </p>
         </div>
         <Link href="/grading/scan"
@@ -91,6 +102,21 @@ function GradesInner() {
         })}
       </div>
 
+      {tab === 'ready' && submissions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl px-4 py-3" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+          <p className="flex-1 min-w-[220px] text-[13px]" style={{ color: 'var(--text-mid)' }}>
+            Lulia found nothing to question on these. Open any of them to check, or approve them together.
+          </p>
+          <button type="button" disabled={approving} onClick={approveReady}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-bold text-white disabled:opacity-60"
+            style={{ background: 'var(--teal)' }}>
+            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+            Approve the {submissions.length}
+          </button>
+        </div>
+      )}
+      {notice && <p className="text-[13px] mb-3 font-semibold" style={{ color: 'var(--green-text)' }}>{notice}</p>}
+
       {/* Submissions */}
       {loading ? (
         <div className="space-y-2">
@@ -104,12 +130,12 @@ function GradesInner() {
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <CheckCircle className="w-12 h-12 mx-auto mb-3" style={{ color: 'var(--sage)', opacity: 0.4 }} />
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>
-            {tab === 'review' ? 'All caught up!' : 'No submissions yet'}
+            {tab === 'review' || tab === 'ready' ? 'All caught up!' : 'No papers yet'}
           </h3>
           <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>
-            {tab === 'review'
-              ? 'Nothing needs your review right now.'
-              : 'Upload student work to get started.'}
+            {tab === 'review' || tab === 'ready'
+              ? 'Nothing is waiting for you here.'
+              : 'Scan a stack to get started.'}
           </p>
           <Link href="/grading/scan"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold text-white"
@@ -134,10 +160,11 @@ function GradesInner() {
                 <tr key={s.submission_id}
                   className="cursor-pointer transition-colors"
                   style={{ borderBottom: '1px solid var(--border)' }}
+                  onClick={() => router.push(`/grades/${s.submission_id}`)}
                   onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
                   onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
                   <td className="px-4 py-3 text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>
-                    {s.student_name || 'Unknown'}
+                    <Link href={`/grades/${s.submission_id}`} onClick={e => e.stopPropagation()}>{s.student_name || 'Unknown'}</Link>
                   </td>
                   <td className="px-4 py-3 text-[12px]" style={{ color: 'var(--text-mid)' }}>
                     {s.assignment_title || '—'}
@@ -146,7 +173,7 @@ function GradesInner() {
                     {s.submission_method || s.item_type || '—'}
                   </td>
                   <td className="px-4 py-3">
-                    <StatusPill status={s.status} />
+                    <StatusPill state={s.review_state} />
                   </td>
                   <td className="px-4 py-3 text-[13px] font-bold" style={{ color: 'var(--coral)' }}>
                     {s.percentage != null ? `${s.percentage}%` : '—'}
@@ -164,13 +191,13 @@ function GradesInner() {
   );
 }
 
-function StatusPill({ status }) {
+function StatusPill({ state }) {
   const map = {
-    needs_review: { Icon: AlertTriangle, color: '#F59E0B', bg: 'rgba(245,158,11,0.1)', label: 'Needs Review' },
-    pending:      { Icon: Clock,         color: '#3B82F6', bg: 'rgba(59,130,246,0.1)', label: 'Pending' },
-    graded:       { Icon: CheckCircle,   color: '#16A34A', bg: 'rgba(22,163,74,0.1)',  label: 'Graded' },
+    needs_you: { Icon: AlertTriangle, color: '#B45309', bg: 'rgba(245,158,11,0.12)', label: 'Needs you' },
+    ready:     { Icon: Clock,         color: 'var(--teal)', bg: 'rgba(78,140,150,0.12)', label: 'Ready to approve' },
+    approved:  { Icon: CheckCircle,   color: '#16A34A', bg: 'rgba(22,163,74,0.1)',  label: 'Approved' },
   };
-  const cfg = map[status] || { Icon: FileText, color: 'var(--text-light)', bg: 'var(--cream)', label: status || 'unknown' };
+  const cfg = map[state] || map.needs_you;
   const { Icon } = cfg;
   return (
     <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full"

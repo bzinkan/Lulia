@@ -1,0 +1,267 @@
+"""A grade is a draft until the teacher approves it (Phase 55).
+
+Lulia reads and marks a paper; nothing counts until the teacher says so. Approving
+writes the paper's mastery in the caller's transaction, so a paper and its mastery
+cannot disagree. Every function works on the caller's cursor and commits nothing.
+
+A paper is ``needs_you`` (flagged, or something only the teacher can settle),
+``ready`` (clean, waiting for approval) or ``approved``.
+"""
+from __future__ import annotations
+
+from typing import Optional
+from uuid import uuid4
+
+from psycopg2.extras import Json
+
+from src.lms_agents.tools.answer_rules import grading_key, has_key, score_answer, tidy
+
+CREDIT_LINE = 0.7               # a question counts as correct for mastery at this share of its points
+
+
+class NotReady(ValueError):
+    """The paper cannot be approved yet. ``reasons`` says what is left."""
+
+    def __init__(self, reasons: list[str]):
+        super().__init__(" ".join(reasons))
+        self.reasons = reasons
+
+
+def review_state(status: Optional[str], approved_at) -> str:
+    if approved_at:
+        return "approved"
+    return "ready" if status == "graded" else "needs_you"
+
+
+# ---------------------------------------------------------------------------
+# Mastery
+# ---------------------------------------------------------------------------
+def mastery_rows(grades: list[dict], questions: list[dict]) -> list[tuple[str, int, int, float]]:
+    """``(standard, total, correct, percent)`` per standard on this paper."""
+    standard_of = {q.get("question_number"): q.get("standard_code") for q in questions}
+    by_standard: dict[str, list[int]] = {}
+    for grade in grades:
+        standard = standard_of.get(grade["question_number"])
+        if not standard:
+            continue
+        tally = by_standard.setdefault(standard, [0, 0])
+        tally[0] += 1
+        if float(grade.get("points_earned") or 0) >= float(grade.get("points_possible") or 1) * CREDIT_LINE:
+            tally[1] += 1
+    return [(s, t, c, round(c / max(t, 1) * 100, 1)) for s, (t, c) in by_standard.items()]
+
+
+def _assignment(cur, assignment_id: str) -> dict:
+    cur.execute("SELECT teacher_id, questions, answer_key, content_json, key_corrections "
+                "FROM assignments WHERE assignment_id = %s::uuid", (assignment_id,))
+    row = cur.fetchone()
+    return _as_dict(cur, row) or {}
+
+
+def _as_dict(cur, row) -> Optional[dict]:
+    if row is None or isinstance(row, dict):
+        return row
+    return {column.name: value for column, value in zip(cur.description, row)}
+
+
+def _grades(cur, submission_id: str) -> list[dict]:
+    cur.execute("SELECT grade_id::text, question_number, student_response, points_earned, points_possible, "
+                "read_confidence, decided_by, teacher_override, needs_review, correct_answer "
+                "FROM grades WHERE submission_id = %s::uuid ORDER BY question_number", (submission_id,))
+    return [_as_dict(cur, row) for row in cur.fetchall()]
+
+
+def write_mastery(cur, paper: dict) -> int:
+    """Replace this paper's mastery rows with what its grades say now."""
+    cur.execute("DELETE FROM student_mastery WHERE submission_id = %s::uuid", (paper["submission_id"],))
+    if not paper.get("student_id"):
+        return 0
+    items = grading_key(_assignment(cur, paper["assignment_id"]))
+    questions = [{**item["question"], "question_number": item["question_number"]} for item in items]
+    rows = mastery_rows(_grades(cur, paper["submission_id"]), questions)
+    for standard, total, correct, percent in rows:
+        cur.execute(
+            """INSERT INTO student_mastery
+               (mastery_id, student_id, standard_id, total_questions, correct_questions,
+                mastery_percentage, trend, submission_id)
+               VALUES (%s, %s::uuid, %s, %s, %s, %s, 'stable', %s::uuid)""",
+            (str(uuid4()), paper["student_id"], standard, total, correct, percent, paper["submission_id"]),
+        )
+    return len(rows)
+
+
+# ---------------------------------------------------------------------------
+# Approving
+# ---------------------------------------------------------------------------
+def _paper(cur, submission_id: str) -> dict:
+    cur.execute(
+        "SELECT submission_id::text, assignment_id::text, student_id::text, status, approved_at, submission_method "
+        "FROM submissions WHERE submission_id = %s::uuid FOR UPDATE",
+        (submission_id,),
+    )
+    row = _as_dict(cur, cur.fetchone())
+    if not row:
+        raise LookupError("Submission not found")
+    return row
+
+
+def blockers(cur, paper: dict) -> list[str]:
+    """What must be settled before this paper can count."""
+    reasons: list[str] = []
+    if not paper.get("student_id"):
+        reasons.append("Say whose paper this is.")
+    cur.execute("SELECT COUNT(*) AS n FROM grades WHERE submission_id = %s::uuid "
+                "AND decided_by = 'none' AND NOT teacher_override", (paper["submission_id"],))
+    row = cur.fetchone()
+    open_marks = row["n"] if isinstance(row, dict) else row[0]
+    if open_marks:
+        reasons.append(f"{open_marks} answer{'' if open_marks == 1 else 's'} still need{'s' if open_marks == 1 else ''} your mark.")
+    if paper.get("student_id") and paper.get("submission_method") == "scan_batch":
+        cur.execute(
+            "SELECT 1 FROM submissions WHERE assignment_id = %s::uuid AND student_id = %s::uuid "
+            "AND submission_method = 'scan_batch' AND approved_at IS NOT NULL AND submission_id <> %s::uuid LIMIT 1",
+            (paper["assignment_id"], paper["student_id"], paper["submission_id"]),
+        )
+        if cur.fetchone():
+            reasons.append("This student already has an approved paper for this sheet. Reopen that one first.")
+    return reasons
+
+
+def approve(cur, submission_id: str, teacher_id: str) -> dict:
+    """Make a paper count. Raises ``NotReady`` with what is left to settle."""
+    paper = _paper(cur, submission_id)
+    if paper.get("approved_at"):
+        return {"submission_id": submission_id, "review_state": "approved", "already": True}
+    reasons = blockers(cur, paper)
+    if reasons:
+        raise NotReady(reasons)
+    cur.execute("UPDATE submissions SET approved_at = NOW(), approved_by = %s::uuid, status = 'graded' "
+                "WHERE submission_id = %s::uuid", (teacher_id, submission_id))
+    write_mastery(cur, paper)
+    return {"submission_id": submission_id, "review_state": "approved", "already": False}
+
+
+def reopen(cur, submission_id: str) -> dict:
+    """Take a paper back to a draft. Its mastery goes, and any key fix made since is applied."""
+    paper = _paper(cur, submission_id)
+    cur.execute("DELETE FROM student_mastery WHERE submission_id = %s::uuid", (submission_id,))
+    item_by_number = {i["question_number"]: i for i in grading_key(_assignment(cur, paper["assignment_id"]))}
+    for grade in _grades(cur, submission_id):
+        item = item_by_number.get(grade["question_number"])
+        if item and not grade["teacher_override"] and has_key(item["correct_answer"]) \
+                and tidy(item["correct_answer"]) != tidy(grade["correct_answer"]):
+            _rescore(cur, grade, item)
+    cur.execute("SELECT BOOL_OR(needs_review) AS flagged FROM grades WHERE submission_id = %s::uuid", (submission_id,))
+    row = cur.fetchone()
+    flagged = row["flagged"] if isinstance(row, dict) else row[0]
+    status = "needs_review" if flagged else "graded"
+    cur.execute("UPDATE submissions SET approved_at = NULL, approved_by = NULL, status = %s "
+                "WHERE submission_id = %s::uuid", (status, submission_id))
+    return {"submission_id": submission_id, "review_state": review_state(status, None)}
+
+
+# ---------------------------------------------------------------------------
+# Changing a mark
+# ---------------------------------------------------------------------------
+def _rescore(cur, grade: dict, item: dict) -> bool:
+    """Mark one stored answer again from its stored reading, with no model.
+    True when it is flagged for the teacher."""
+    confidence = float(grade["read_confidence"]) if grade.get("read_confidence") is not None else None
+    verdict = score_answer(item["question"], item, grade["student_response"], confidence)
+    if verdict["share"] is None:
+        share, decided_by, review = 0.0, "none", True
+        reason = "The key changed and Lulia cannot mark this answer by rule, so it needs you."
+    else:
+        share, decided_by, review, reason = verdict["share"], "rules", verdict["needs_review"], verdict["reason"]
+    points = round(share * float(grade["points_possible"] or 1), 2)
+    cur.execute(
+        "UPDATE grades SET points_earned = %s, ai_points = %s, correct_answer = %s, reason = %s, feedback = %s, "
+        "decided_by = %s, needs_review = %s WHERE grade_id = %s::uuid",
+        (points, points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
+    )
+    return bool(review)
+
+
+def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Optional[str] = None) -> dict:
+    """The teacher sets a mark, corrects what Lulia read, or both. Lulia's first score
+    stays in ``ai_points``. A corrected reading is marked again by the rules unless a
+    score came with it. An approved paper's mastery follows the change."""
+    cur.execute(
+        """SELECT g.grade_id::text, g.submission_id::text, g.question_number, g.student_response, g.points_earned,
+                  g.points_possible, s.assignment_id::text, s.student_id::text, s.approved_at
+           FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+           WHERE g.grade_id = %s::uuid FOR UPDATE OF g, s""",
+        (grade_id,),
+    )
+    grade = _as_dict(cur, cur.fetchone())
+    if not grade:
+        raise LookupError("Grade not found")
+    possible = float(grade["points_possible"] or 1)
+    if points is not None and not 0 <= points <= possible:
+        raise ValueError(f"The mark must be between 0 and {possible:g}.")
+
+    response, reason, decided_by, flagged = grade["student_response"], None, "teacher", False
+    if read is not None:
+        response = read
+        items = {i["question_number"]: i for i in grading_key(_assignment(cur, grade["assignment_id"]))}
+        item = items.get(grade["question_number"])
+        verdict = score_answer(item["question"], item, read) if item else {"share": None, "reason": ""}
+        if points is None and verdict["share"] is not None:
+            points = round(verdict["share"] * possible, 2)
+            flagged = bool(verdict.get("needs_review"))
+            reason = f"You corrected what Lulia read. {verdict['reason']}"
+        elif points is None:
+            points, decided_by, flagged = float(grade["points_earned"] or 0), "none", True
+            reason = "You corrected what Lulia read. Lulia cannot mark this by rule, so enter the mark."
+    if points is None:
+        raise ValueError("Give a mark or a corrected reading.")
+
+    cur.execute(
+        "UPDATE grades SET points_earned = %s, student_response = %s, reason = COALESCE(%s, reason), "
+        "feedback = COALESCE(%s, feedback), decided_by = %s, needs_review = %s, "
+        "teacher_override = (%s <> 'none') WHERE grade_id = %s::uuid",
+        (points, response, reason, reason, decided_by, flagged, decided_by, grade_id),
+    )
+    if grade.get("approved_at"):
+        write_mastery(cur, {"submission_id": grade["submission_id"], "assignment_id": grade["assignment_id"],
+                            "student_id": grade["student_id"]})
+    return {"grade_id": grade_id, "submission_id": grade["submission_id"], "points_earned": points,
+            "points_possible": possible, "student_response": response, "decided_by": decided_by,
+            "needs_review": flagged, "reason": reason}
+
+
+def fix_key(cur, assignment_id: str, question_number: int, answer: str) -> dict:
+    """The key itself was wrong. Store the right answer and mark every draft again
+    from what was already read, with no model. A mark the teacher set is left alone,
+    and approved papers wait until they are reopened."""
+    answer = " ".join(str(answer).split())
+    if not has_key(answer):
+        raise ValueError("Give the right answer.")
+    cur.execute("SELECT 1 FROM assignments WHERE assignment_id = %s::uuid FOR UPDATE", (assignment_id,))
+    cur.execute("UPDATE assignments SET key_corrections = COALESCE(key_corrections, '{}'::jsonb) || %s "
+                "WHERE assignment_id = %s::uuid", (Json({str(question_number): answer}), assignment_id))
+    items = {i["question_number"]: i for i in grading_key(_assignment(cur, assignment_id))}
+    item = items.get(question_number)
+    if not item:
+        raise LookupError("That question is not on this sheet.")
+    cur.execute(
+        """SELECT g.grade_id::text, g.submission_id::text, g.student_response, g.points_possible, g.read_confidence,
+                  g.teacher_override, s.approved_at
+           FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+           WHERE s.assignment_id = %s::uuid AND g.question_number = %s FOR UPDATE OF g""",
+        (assignment_id, question_number),
+    )
+    rescored, kept, approved = 0, 0, 0
+    for grade in [_as_dict(cur, row) for row in cur.fetchall()]:
+        if grade["approved_at"]:
+            approved += 1
+        elif grade["teacher_override"]:
+            kept += 1
+        else:
+            flagged = _rescore(cur, grade, item)
+            if flagged:
+                cur.execute("UPDATE submissions SET status = 'needs_review' WHERE submission_id = %s::uuid",
+                            (grade["submission_id"],))
+            rescored += 1
+    return {"question_number": question_number, "correct_answer": answer, "rescored": rescored,
+            "kept_your_marks": kept, "approved_waiting": approved}
