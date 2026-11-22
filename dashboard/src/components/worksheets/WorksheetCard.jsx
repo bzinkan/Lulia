@@ -27,7 +27,7 @@ const gradeLabelOf = worksheet => (worksheet.grade_level === 'K' ? 'Kindergarten
  * PDF / DOCX / Use). `compact` renders the small strip card used by Print & Go:
  * type badge, "questions · minutes", title, code, Preview + Use.
  */
-export default function WorksheetCard({ worksheet, onPreview, onDownload, onUse, busy, compact = false }) {
+export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrint, onUse, busy, compact = false }) {
   const accent = TYPE_COLORS[worksheet.activity_type] || 'var(--teal)';
   const pdfFormat = hasFormat(worksheet, 'student_pdf') ? 'student_pdf' : hasFormat(worksheet, 'teacher_pdf') ? 'teacher_pdf' : null;
   const docx = hasFormat(worksheet, 'docx');
@@ -155,7 +155,11 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onUse,
         <button
           type="button"
           disabled={!pdfFormat}
-          onClick={() => pdfFormat && onDownload(worksheet, pdfFormat)}
+          onClick={() => {
+            if (!pdfFormat) return;
+            if (pdfFormat === 'student_pdf' && onPrint) onPrint(worksheet, { download: true });
+            else onDownload(worksheet, pdfFormat);
+          }}
           className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[12px] font-bold disabled:opacity-40"
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
           title={pdfFormat === 'student_pdf' ? 'Student PDF' : 'PDF with answer key'}

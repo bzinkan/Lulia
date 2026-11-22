@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import re
 import secrets
 from typing import Any
@@ -227,6 +228,11 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     if n > 99:
         raise CodesUnavailable("This assignment is too long for scan codes.")
     name_rect = find_name_rect(src[0])
+    if name_rect is None and not src[0].get_text().strip():
+        # A page that is only a picture may have a Name line nobody can locate, and
+        # a scan of it would reach the reader with the child's name on it.
+        src.close()
+        raise CodesUnavailable("This sheet is a picture, so Lulia cannot find its Name line to keep it private.")
     out = fitz.open()
     for copy in copies:
         for i in range(n):
@@ -268,6 +274,8 @@ def one_ticket(html: str) -> str:
 def student_label(student: dict) -> str:
     name = (student.get("display_name") or "").strip()
     number = student.get("class_number")
+    if number is not None and number < 0:       # a former student whose number went to someone new
+        return name or "Former student"
     return f"{name}  (#{number})" if name else f"Student {number}"
 
 
@@ -284,43 +292,78 @@ def roster(conn, class_id: str) -> list[dict]:
     return rows
 
 
+def print_block(row: dict) -> str | None:
+    """Why this sheet prints without a scan code, or None when it can carry one."""
+    from src.lms_agents.tools.answer_rules import grading_key, key_is_usable
+
+    if (row.get("output_template_id") or "") in UNCODED_TEMPLATES:
+        return "Slides are not handed in, so they print without a scan code."
+    if not key_is_usable(grading_key(row)):
+        return "This sheet has no answer key Lulia can grade from, so it prints without a scan code."
+    return None
+
+
+def _source_pdf(row: dict, template: str) -> bytes:
+    """The student page as a PDF. A shelf copy keeps its page as a stored file."""
+    from src.lms_agents.tools import storage
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable, html_for, html_to_pdf_bytes
+
+    html = html_for(row, "student")
+    if html.strip():
+        return html_to_pdf_bytes(one_ticket(html) if template == "exit_ticket" else html)
+    paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+    if paths.get("pdf_url"):
+        data = storage.read_public_bytes(paths["pdf_url"])
+        if data:
+            return data
+    if paths.get("asset_url"):
+        data = storage.read_public_bytes(paths["asset_url"])
+        if data:
+            return html_to_pdf_bytes(data.decode("utf-8", "replace"))
+    raise PdfUnavailable("This assignment has no rendered copy yet.")
+
+
+def _has_student_page(row: dict) -> bool:
+    from src.lms_agents.tools.assignment_pdf import html_for
+
+    paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
+    return bool(html_for(row, "student").strip() or paths.get("pdf_url") or paths.get("asset_url"))
+
+
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
-                     class_id: str | None = None, duplex: bool = False, spares: int = 0,
-                     download_name: str | None = None, force: bool = False) -> dict[str, Any]:
+                     class_id: str | None = None, kind: str | None = None, duplex: bool = False,
+                     spares: int = 0, download_name: str | None = None, force: bool = False) -> dict[str, Any]:
     """Render (or reuse) the coded PDF of ``row``.
 
-    Without ``class_id``: the master copy (one code, bubble grid). With it: one
-    personal copy per student of that class, then ``spares`` extra copies with
-    the bubble grid for a student who lost theirs (a named copy must never go to
-    another student: its code is that student). SYNC: call via asyncio.to_thread.
-    Returns ``{key, url, cached, variant, version, pages, copies}``.
+    ``kind="class_set"`` (the default with a class): one personal copy per student,
+    then ``spares`` extra copies with the bubble grid for a student who lost theirs
+    (a named copy must never go to another student: its code is that student).
+    ``kind="master"``: one copy with the bubble grid to photocopy. With a class its
+    code carries that class, so the stack files itself wherever it is scanned.
+    Copies with names on them are stored in the private scans bucket.
+    SYNC: call via asyncio.to_thread.
+    Returns ``{key, bucket, url, cached, variant, version, pages, copies, spares}``.
     """
     from src.lms_agents.tools import storage
-    from src.lms_agents.tools.assignment_pdf import PdfUnavailable, bucket_name, html_for, html_to_pdf_bytes
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable, bucket_name
 
     template = row.get("output_template_id") or ""
     if template in UNCODED_TEMPLATES:
         raise CodesUnavailable("Scan codes are not available for this kind of sheet yet.")
-    html = html_for(row, "student")
-    if not html.strip():
+    if not _has_student_page(row):
         raise PdfUnavailable("This assignment has no rendered copy yet.")
-    if template == "exit_ticket":
-        html = one_ticket(html)
     version = int(row.get("version") or 1)
-    students = roster(conn, class_id) if class_id else []
-    if class_id and not students:
+    kind = kind or ("class_set" if class_id else "master")
+    students = roster(conn, class_id) if class_id and kind == "class_set" else []
+    if kind == "class_set" and not students:
         raise CodesUnavailable("This class has no students yet. Add the class list first.")
 
-    if students:
+    if kind == "class_set":
         sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
                                 + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
-        variant, name = "class_set", f"class_set_{sig}.pdf"
-    else:
-        variant, name = "coded", "coded.pdf"
-    key = f"assignments/{assignment_id}/v{version}/{name}"
-    bucket = bucket_name()
-
-    if students:
+        variant = "class_set"
+        key = f"coded/{assignment_id}/v{version}/class_set_{sig}.pdf"
+        bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")     # names: never a public bucket
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
                                       class_id=class_id, student_id=s["student_id"]),
                    "label": student_label(s)} for s in students]
@@ -329,13 +372,18 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
                                     class_id=class_id)
             copies += [{"code": spare_code, "label": None, "spare": True}] * int(spares)
     else:
-        copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version),
+        variant = "class_master" if class_id else "coded"
+        name = f"class_master_{class_id}{'_duplex' if duplex else ''}.pdf" if class_id else "coded.pdf"
+        key = f"assignments/{assignment_id}/v{version}/{name}"
+        bucket = bucket_name()
+        copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
+                                      class_id=class_id),
                    "label": None}]
 
     cached = (not force) and storage.exists(bucket, key)
     pages = None
     if not cached:
-        pdf, meta = stamp_pdf(html_to_pdf_bytes(html), copies, row.get("title") or "", duplex=duplex)
+        pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex)
         storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json
@@ -346,5 +394,5 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         cur.close()
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")
     url = storage.presigned_get(bucket, key, download_name=download_name)
-    return {"key": key, "url": url, "cached": cached, "variant": variant, "version": version,
+    return {"key": key, "bucket": bucket, "url": url, "cached": cached, "variant": variant, "version": version,
             "pages": pages, "copies": len(copies), "spares": int(spares) if students else 0}

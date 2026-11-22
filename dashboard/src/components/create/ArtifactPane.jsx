@@ -6,6 +6,7 @@ import {
   Copy,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import PrintDialog from '@/components/PrintDialog';
 
 export const STAGES = [
   { id: 'brief', label: 'Reading the standards' },
@@ -165,23 +166,37 @@ export default function ArtifactPane({
   const [reporting, setReporting] = useState(false);
   const [reportText, setReportText] = useState('');
   const [reportQ, setReportQ] = useState('');
+  const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
 
   // Print (Phase 4): a sheet nobody has checked yet gets its answer key checked
   // first, then prints either way; the verdict shows on the trust line.
-  async function printStudent() {
+  async function checkKeyFirst() {
     const trust = artifact?.trust;
-    if (trust && !trust.key_checked && trust.can_check && onCheckKey) {
-      setBusy('checking'); setNotice(null);
-      try {
-        const t = await onCheckKey(artifact.assignment_id);
-        if (t?.key_problems) setNotice(`${t.key_problems} answer${t.key_problems === 1 ? '' : 's'} may be wrong. Check the key before handing this out.`);
-      } catch (e) {
-        setNotice(`Could not check the key (${e.message}). Printing anyway.`);
-      } finally {
-        setBusy(null);
+    if (!trust || trust.key_checked || !trust.can_check || !onCheckKey) return null;
+    try {
+      const t = await onCheckKey(artifact.assignment_id);
+      if (t?.key_problems) {
+        const text = `${t.key_problems} answer${t.key_problems === 1 ? '' : 's'} may be wrong. Check the key before handing this out.`;
+        setNotice(text);
+        return text;
       }
+    } catch (e) {
+      const text = `Could not check the key (${e.message}). Printing anyway.`;
+      setNotice(text);
+      return text;
     }
-    return openPdf('student');
+    return null;
+  }
+
+  // Every student copy prints for a class, so its scan code can file the stack.
+  // A deck is not handed in and prints as it is.
+  async function printStudent() {
+    if (artifact?.output_template_id === 'slide_deck') {
+      await checkKeyFirst();
+      return openPdf('student');
+    }
+    setNotice(null);
+    return setPrinting({ download: false });
   }
 
   async function submitReport() {
@@ -301,6 +316,16 @@ export default function ArtifactPane({
 
   return (
     <section className={shell} style={shellStyle}>
+      {printing && (
+        <PrintDialog
+          assignmentId={artifact.assignment_id}
+          title={artifact.title}
+          defaultClassId={threadClassId}
+          download={printing.download}
+          beforePrint={checkKeyFirst}
+          onClose={() => setPrinting(null)}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
@@ -334,7 +359,7 @@ export default function ArtifactPane({
           {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
           {busy === 'checking' ? 'Checking the key…' : 'Print'}
         </button>
-        <button type="button" disabled={!!busy} onClick={() => openPdf(tab, { download: true })} className={btn} style={btnStyle}>
+        <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
           {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
         </button>
         {isDeck && (

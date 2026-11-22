@@ -6,6 +6,7 @@ import {
   ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import PrintDialog from '@/components/PrintDialog';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -41,6 +42,7 @@ export default function AssignmentDetail() {
   const [refineText, setRefineText] = useState('');
   const [refining, setRefining] = useState(false);
   const [refineNote, setRefineNote] = useState(null);
+  const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
 
   useEffect(() => {
     async function load() {
@@ -166,12 +168,24 @@ export default function AssignmentDetail() {
   const safeTitle = (assignment.title || 'assignment').replace(/[\\/:*?"<>|]+/g, ' ').trim();
   const isDeck = assignment.output_template_id === 'slide_deck';
   const slideCount = assignment.content_json?.deck?.slide_count;
+  // A shelf copy keeps its student page as a stored file instead of inline HTML.
+  const hasStudentCopy = !!(studentHtml || assignment.file_paths?.pdf_url || assignment.file_paths?.asset_url);
+  // Every student copy prints for a class; a deck is not handed in and prints as it is.
+  const printStudent = (options = {}) => (isDeck ? openPdf('student', options) : setPrinting({ download: !!options.download }));
 
   const btn = 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3 py-2 rounded-lg font-medium text-sm transition-colors flex items-center gap-2 disabled:opacity-50';
   const toggle = (active) => `px-3 py-1.5 text-sm font-medium flex items-center gap-1 ${active ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`;
 
   return (
     <div>
+      {printing && (
+        <PrintDialog
+          assignmentId={params.id}
+          title={assignment.title}
+          download={printing.download}
+          onClose={() => setPrinting(null)}
+        />
+      )}
       <Link href="/calendar" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 mb-4">
         <ArrowLeft className="w-4 h-4" />
         Back to Calendar
@@ -211,7 +225,7 @@ export default function AssignmentDetail() {
               PowerPoint
             </button>
           )}
-          <button type="button" disabled={!studentHtml || !!busy} onClick={() => openPdf('student')} className={btn}>
+          <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Print
           </button>
@@ -219,7 +233,7 @@ export default function AssignmentDetail() {
             {busy === 'teacher-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             PDF with key
           </button>
-          <button type="button" disabled={!studentHtml || !!busy} onClick={() => openPdf('student', { download: true })} className={btn}>
+          <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent({ download: true })} className={btn}>
             {busy === 'student-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             Student PDF
           </button>

@@ -209,7 +209,7 @@ async def dashboard_home(
             """SELECT COUNT(DISTINCT sub.student_id) AS n
                FROM submissions sub
                JOIN assignments a ON sub.assignment_id = a.assignment_id
-               WHERE a.class_id = ANY(%s::uuid[])
+               WHERE COALESCE(sub.class_id, a.class_id) = ANY(%s::uuid[])
                  AND sub.student_id IS NOT NULL""",
             (class_ids,),
         )
@@ -241,7 +241,7 @@ async def dashboard_home(
                  SELECT DISTINCT sub.student_id
                  FROM submissions sub
                  JOIN assignments a ON sub.assignment_id = a.assignment_id
-                 WHERE a.class_id = ANY(%s::uuid[])
+                 WHERE COALESCE(sub.class_id, a.class_id) = ANY(%s::uuid[])
                    AND sub.student_id IS NOT NULL
                )""",
             (class_ids,),

@@ -38,7 +38,7 @@ def aggregate_class_data(class_id: str) -> dict:
            WHERE sm.student_id IN (
                SELECT DISTINCT sub.student_id FROM submissions sub
                JOIN assignments a ON sub.assignment_id = a.assignment_id
-               WHERE a.class_id = %s AND sub.student_id IS NOT NULL
+               WHERE COALESCE(sub.class_id, a.class_id) = %s AND sub.student_id IS NOT NULL
            )
            ORDER BY sm.standard_id""",
         (class_id,),
@@ -101,7 +101,7 @@ def aggregate_class_data(class_id: str) -> dict:
     cur.execute(
         """SELECT COUNT(*) as total FROM submissions sub
            JOIN assignments a ON sub.assignment_id = a.assignment_id
-           WHERE a.class_id = %s""",
+           WHERE COALESCE(sub.class_id, a.class_id) = %s""",
         (class_id,),
     )
     total_submissions = cur.fetchone()["total"]

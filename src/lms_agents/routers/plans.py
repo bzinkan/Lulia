@@ -69,7 +69,7 @@ def get_db_conn():
 
 
 class SuggestPlanRequest(BaseModel):
-    class_id: str = "00000000-0000-0000-0000-000000000010"
+    class_id: str | None = None
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
     duration_type: str = "week"
     selected_days: list[str] | None = None
@@ -104,6 +104,8 @@ async def suggest_plan(
         except ValueError:
             return JSONResponse({"error": "Invalid date format"}, status_code=400)
 
+    if not req.class_id:
+        return JSONResponse({"error": "Choose a class first."}, status_code=422)
     req.teacher_id = teacher_id
     conn_check = get_db_conn()
     cur_check = conn_check.cursor()

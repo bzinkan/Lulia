@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Send, Loader2, Sparkles } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
-import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError } from '@/lib/worksheetLibrary';
+import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
+import PrintDialog from '@/components/PrintDialog';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -66,6 +67,7 @@ export default function CreatePage() {
   const [busyCard, setBusyCard] = useState(null);
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [printingCard, setPrintingCard] = useState(null); // a shelf card in the Print dialog
   const listRef = useRef(null);
 
   const loadThreads = useCallback(async () => {
@@ -330,6 +332,7 @@ export default function CreatePage() {
               onPreview={onPreview}
               onUse={onUse}
               onDownload={onDownload}
+              onPrint={(w, opts) => setPrintingCard({ worksheet: w, download: !!opts?.download })}
               onShowArtifact={setArtifactId}
             />
           ))}
@@ -381,6 +384,16 @@ export default function CreatePage() {
         style={{ height: paneHeight }}
       />
 
+      {printingCard && (
+        <PrintDialog
+          title={printingCard.worksheet.title}
+          defaultClassId={threadClassId || activeClassId || ''}
+          download={printingCard.download}
+          prepare={async (id) => (await worksheetCopyForClass(printingCard.worksheet.activity_id, id)).assignment_id}
+          onClose={() => setPrintingCard(null)}
+        />
+      )}
+
       {preview && (
         <WorksheetPreviewModal
           worksheet={preview.worksheet}
@@ -391,6 +404,7 @@ export default function CreatePage() {
           onVariantChange={(v) => onPreview(preview.worksheet, v)}
           onClose={() => setPreview(null)}
           onDownload={(ws, format) => onDownload(ws, format)}
+          onPrint={(w, opts) => setPrintingCard({ worksheet: w, download: !!opts?.download })}
           onUse={() => onUse(preview.worksheet)}
           classes={classes}
           classId={threadClassId || activeClassId || ''}

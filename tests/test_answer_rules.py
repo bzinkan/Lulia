@@ -318,6 +318,7 @@ def _grading_world(monkeypatch, reading, assignment=None):
     monkeypatch.setattr(grading_crew, "_store_submission", lambda *a: stored.setdefault("sub", a) and "sub-1")
     monkeypatch.setattr(grading_crew, "_store_grades", lambda sid, grades: stored.setdefault("grades", grades))
     monkeypatch.setattr(grading_crew, "_update_mastery", lambda *a: stored["mastery"].append(a))
+    monkeypatch.setattr(grading_crew, "_class_of", lambda *a: None)
     return stored
 
 
@@ -347,5 +348,5 @@ def test_a_clean_copy_records_the_models_that_graded_it(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_OCR_MODEL", raising=False)
     monkeypatch.setenv("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
     out = grading_crew.grade_scan_pages("a1", [b"p"], student_id="s1")
-    assert out["status"] == "graded" and stored["sub"][-1] == {"reader": "gpt-6.1-terra", "judge": None}
+    assert out["status"] == "graded" and stored["sub"][9] == {"reader": "gpt-6.1-terra", "judge": None}
     assert len(stored["mastery"]) == 1
