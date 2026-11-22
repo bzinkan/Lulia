@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 56 — A folder for each class (2026-11-22)
+
+Stage 4 of the plan to make Lulia work alongside the teacher. Brian: "need to have class folders."
+
+- **Classes is in the menu.** `/classes` is a grid of folders with each class's sheets, students and papers waiting. `/classes/[id]` is one class's folder. The address decides the class: opening a folder moves the tab bar to it, and picking another class in the tab bar opens that class's folder.
+- **Five tabs.** This week (the calendar's lessons and materials), Materials (sheets, slides and activities filed in the class or printed for it, with Print), Scans (each stack, opening its results), Grades (per sheet, with each paper one click away) and Students (the class list, moved here from the Scan page).
+- **Not in a class yet.** A tray on `/classes` files a loose sheet in one choice. A sheet already filed in another class is refused, because printing for a second class is how a sheet joins it.
+- **A gradebook file.** `GET /class-folders/{id}/gradebook.csv` has one row per student and one column per sheet, approved papers only, the newest paper when a student has two. It opens in Excel or Google Sheets, so a teacher with no Classroom can still move grades to the school's system. A cell that starts like a formula is made plain text.
+- `routers/class_folder.py` reads existing tables: no migration and no model call.
+- Checked in the app with a test teacher: the folder grid, every tab, switching class from the tab bar, the gradebook file and a stack's results opened from Scans.
+- Tests: `tests/test_class_folders.py` (7). Full suite 620 passed, 4 skipped.
+
 ## Phase 55 — Draft grades and teacher review (2026-11-22)
 
 Stage 3 of the plan to make Lulia work alongside the teacher. Brian: every grade waits for the teacher's approval, and the reasons are for the teacher, who can change any mark.
