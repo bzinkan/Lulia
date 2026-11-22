@@ -34,6 +34,8 @@ openai>=2.0,<4  # Responses API (tools/openai_backend.py); the image ships 3.46
 
 # Document Processing
 PyMuPDF==1.25.*
+segno==1.6.*          # Lulia Scan: QR codes on printed sheets
+zxing-cpp>=2,<4      # Lulia Scan: reading those codes back from a scan
 python-docx==1.1.*
 beautifulsoup4==4.12.*
 lxml>=5.0

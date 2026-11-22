@@ -1,0 +1,472 @@
+"""Lulia Scan stage 1 routes: class list, coded PDFs, scan batches, scan devices.
+
+A teacher (JWT) can do everything here for their own classes and sheets. A paired
+scan device sends ``X-Lulia-Device: <token>`` instead and can only create a
+batch, add files to its own batches, complete them and read their status; it is
+never a teacher session (``require_teacher`` does not accept its token).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import secrets
+from typing import Optional
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel, Field
+
+from src.lms_agents.tools import scan_ingest, sheet_codes, storage
+from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
+from src.lms_agents.tools.db import get_connection as _pool_get_connection
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="", tags=["Lulia Scan"])
+
+MAX_FILE_BYTES = 80 * 1024 * 1024
+MAX_FILES = 200
+PAIRING_MINUTES = 15
+
+
+def get_db():
+    conn = _pool_get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Who is calling
+# ---------------------------------------------------------------------------
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def scan_actor(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    x_lulia_device: Optional[str] = Header(None),
+    conn=Depends(get_db),
+) -> dict:
+    """``{"teacher_id", "device_id"}``: a paired device by its token, else a teacher."""
+    if x_lulia_device:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE scan_devices SET last_seen_at = NOW() WHERE token_hash = %s AND NOT revoked "
+            "RETURNING device_id::text, teacher_id::text",
+            (_hash(x_lulia_device.strip()),),
+        )
+        row = cur.fetchone()
+        conn.commit()
+        cur.close()
+        if not row:
+            raise HTTPException(status_code=401, detail="Unknown or revoked device")
+        return {"teacher_id": row[1], "device_id": row[0]}
+    return {"teacher_id": await require_teacher(request, creds), "device_id": None}
+
+
+def _assert_class_owner(conn, class_id: str, teacher_id: str) -> None:
+    cur = conn.cursor()
+    cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s::uuid", (str(class_id),))
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Class not found")
+    assert_owner_or_403(teacher_id, row[0])
+
+
+def _assert_assignment_owner(conn, assignment_id: str, teacher_id: str) -> None:
+    cur = conn.cursor()
+    cur.execute("SELECT teacher_id FROM assignments WHERE assignment_id = %s::uuid", (str(assignment_id),))
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    assert_owner_or_403(teacher_id, row[0])
+
+
+def _batch_for(conn, batch_id: str, actor: dict) -> dict:
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, device_id::text, "
+        "source, status, summary, created_at, completed_at FROM scan_batches WHERE batch_id = %s::uuid",
+        (str(batch_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    assert_owner_or_403(actor["teacher_id"], row["teacher_id"])
+    if actor["device_id"] and row["device_id"] != actor["device_id"]:
+        raise HTTPException(status_code=403, detail="You do not have access to this resource")
+    return dict(row)
+
+
+# ---------------------------------------------------------------------------
+# Class list
+# ---------------------------------------------------------------------------
+class StudentIn(BaseModel):
+    class_number: int = Field(ge=0, le=99)
+    display_name: Optional[str] = Field(None, max_length=80)
+
+
+class RosterIn(BaseModel):
+    students: list[StudentIn] = Field(max_length=99)
+
+
+@router.get("/classes/{class_id}/students")
+async def list_students(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    _assert_class_owner(conn, str(class_id), teacher_id)
+    return {"class_id": str(class_id), "students": sheet_codes.roster(conn, str(class_id))}
+
+
+@router.put("/classes/{class_id}/students")
+async def save_students(class_id: UUID, body: RosterIn, teacher_id: str = Depends(require_teacher),
+                        conn=Depends(get_db)):
+    """Save the whole class list. A number keeps its student (and so its scan codes
+    and mastery) when only the name changes; a number left out is retired, not
+    deleted. A name is optional: a class can run on numbers alone."""
+    _assert_class_owner(conn, str(class_id), teacher_id)
+    numbers = [s.class_number for s in body.students]
+    if len(set(numbers)) != len(numbers):
+        raise HTTPException(status_code=422, detail="Two students have the same class number.")
+    cur = conn.cursor()
+    for s in body.students:
+        name = (s.display_name or "").strip() or None
+        cur.execute(
+            "INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s::uuid, %s, %s, true) "
+            "ON CONFLICT (class_id, class_number) DO UPDATE SET display_name = EXCLUDED.display_name, active = true",
+            (str(class_id), s.class_number, name),
+        )
+    cur.execute("UPDATE students SET active = false WHERE class_id = %s::uuid AND NOT (class_number = ANY(%s))",
+                (str(class_id), numbers))
+    conn.commit()
+    cur.close()
+    return {"class_id": str(class_id), "students": sheet_codes.roster(conn, str(class_id))}
+
+
+# ---------------------------------------------------------------------------
+# Coded PDFs
+# ---------------------------------------------------------------------------
+@router.get("/assignments/{assignment_id}/coded-pdf")
+async def coded_pdf(
+    assignment_id: UUID,
+    class_id: Optional[UUID] = None,
+    duplex: bool = False,
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """The student copy with scan codes. Without ``class_id``: one master to
+    photocopy (students fill in their class number). With it: a personal copy
+    for every student on that class list. Owner only."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, status, title, version, file_paths, output_template_id "
+        "FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    if class_id:
+        _assert_class_owner(conn, str(class_id), teacher_id)
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable
+    name = None
+    if download:
+        safe = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
+        name = f"{safe} - {'Class set' if class_id else 'Master'} with scan codes.pdf"
+    try:
+        info = await asyncio.to_thread(
+            sheet_codes.ensure_coded_pdf, conn, str(assignment_id), dict(row), teacher_id=str(teacher_id),
+            class_id=str(class_id) if class_id else None, duplex=duplex, download_name=name,
+        )
+    except (PdfUnavailable, sheet_codes.CodesUnavailable) as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface render/storage failures as 502
+        log.error(f"[scan] coded PDF failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
+    return {"assignment_id": str(assignment_id), "variant": info["variant"], "version": info["version"],
+            "pdf_url": info["url"], "cached": info["cached"], "copies": info["copies"]}
+
+
+# ---------------------------------------------------------------------------
+# Batches
+# ---------------------------------------------------------------------------
+class BatchIn(BaseModel):
+    class_id: Optional[UUID] = None
+    assignment_id: Optional[UUID] = None
+
+
+@router.post("/scan-batches")
+async def create_batch(body: BatchIn, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+    """Open a batch. Neither id is needed: the codes say what each sheet is. A
+    class tells a master copy's class numbers which list to match."""
+    if body.class_id:
+        _assert_class_owner(conn, str(body.class_id), actor["teacher_id"])
+    if body.assignment_id:
+        _assert_assignment_owner(conn, str(body.assignment_id), actor["teacher_id"])
+    batch_id = str(uuid4())
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO scan_batches (batch_id, teacher_id, class_id, assignment_id, device_id, source) "
+        "VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s)",
+        (batch_id, actor["teacher_id"], str(body.class_id) if body.class_id else None,
+         str(body.assignment_id) if body.assignment_id else None, actor["device_id"],
+         "device" if actor["device_id"] else "upload"),
+    )
+    conn.commit()
+    cur.close()
+    return {"batch_id": batch_id, "status": "open"}
+
+
+@router.post("/scan-batches/{batch_id}/files")
+async def add_file(batch_id: UUID, file: UploadFile = File(...), actor: dict = Depends(scan_actor),
+                   conn=Depends(get_db)):
+    """Add one scanned PDF or page image. Order of upload is the order of the stack."""
+    batch = _batch_for(conn, str(batch_id), actor)
+    if batch["status"] != "open":
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=422, detail="The file is empty.")
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="The file is larger than 80 MB.")
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
+    seq = cur.fetchone()[0]
+    if seq >= MAX_FILES:
+        cur.close()
+        raise HTTPException(status_code=409, detail="This batch is full. Start another one.")
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", file.filename or "scan")[-80:]
+    key = f"scan-batches/{batch_id}/in/{seq:04d}_{safe}"
+    await asyncio.to_thread(storage.put_bytes, scan_ingest.scans_bucket(), key, data, file.content_type)
+    cur.execute(
+        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s)",
+        (str(batch_id), seq, key, file.filename, file.content_type),
+    )
+    conn.commit()
+    cur.close()
+    return {"batch_id": str(batch_id), "files": seq + 1}
+
+
+@router.post("/scan-batches/{batch_id}/complete")
+async def complete_batch(batch_id: UUID, background: BackgroundTasks, actor: dict = Depends(scan_actor),
+                         conn=Depends(get_db)):
+    """The stack is in: read it and grade it in the background. Poll the batch."""
+    batch = _batch_for(conn, str(batch_id), actor)
+    if batch["status"] == "processing":
+        return {"batch_id": str(batch_id), "status": "processing"}
+    cur = conn.cursor()
+    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
+    count = cur.fetchone()[0]
+    if not count:
+        cur.close()
+        raise HTTPException(status_code=409, detail="Add at least one scan first.")
+    if batch["status"] == "done":
+        cur.close()
+        raise HTTPException(status_code=409, detail="This batch has already been graded.")
+    cur.execute("UPDATE scan_batches SET status = 'processing' WHERE batch_id = %s::uuid", (str(batch_id),))
+    conn.commit()
+    cur.close()
+    background.add_task(scan_ingest.process_batch, str(batch_id))
+    return {"batch_id": str(batch_id), "status": "processing", "files": count}
+
+
+def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    out = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in batch.items() if k != "teacher_id"}
+    cur.execute("SELECT COUNT(*) AS n FROM scan_files WHERE batch_id = %s::uuid", (batch["batch_id"],))
+    out["files"] = cur.fetchone()["n"]
+    if for_device:          # a device learns counts, never names or scores
+        cur.close()
+        return out
+    cur.execute(
+        """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
+                  a.title AS assignment_title,
+                  COALESCE(SUM(g.points_earned), 0) AS earned, COALESCE(SUM(g.points_possible), 0) AS possible,
+                  (SELECT MIN(p.note) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS note,
+                  (SELECT MIN(p.seq) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS first_seq
+           FROM submissions s
+           JOIN assignments a ON a.assignment_id = s.assignment_id
+           LEFT JOIN grades g ON g.submission_id = s.submission_id
+           WHERE s.submission_id IN (SELECT submission_id FROM scan_pages WHERE batch_id = %s::uuid
+                                     AND submission_id IS NOT NULL)
+           GROUP BY s.submission_id, a.title ORDER BY first_seq""",
+        (batch["batch_id"],),
+    )
+    copies = []
+    for r in cur.fetchall():
+        earned, possible = float(r["earned"]), float(r["possible"])
+        copies.append({"submission_id": r["submission_id"], "assignment_id": r["assignment_id"],
+                       "assignment_title": r["assignment_title"], "student_id": r["student_id"],
+                       "student_name": r["student_name"], "status": r["status"], "note": r["note"],
+                       "earned": round(earned, 1), "possible": round(possible, 1),
+                       "percentage": round(earned / possible * 100, 1) if possible else None})
+    out["copies"] = copies
+    cur.execute(
+        "SELECT seq, status, note, code, page_number FROM scan_pages WHERE batch_id = %s::uuid "
+        "AND status NOT IN ('matched', 'blank') ORDER BY seq",
+        (batch["batch_id"],),
+    )
+    out["problems"] = [dict(r) for r in cur.fetchall()]
+    # Who is missing: the class list of the batch's class, or of the one class the personal copies came from.
+    class_id = batch.get("class_id")
+    if not class_id:
+        cur.execute(
+            "SELECT DISTINCT c.class_id::text FROM scan_pages p JOIN sheet_codes c ON c.code = p.code "
+            "WHERE p.batch_id = %s::uuid AND c.class_id IS NOT NULL",
+            (batch["batch_id"],),
+        )
+        found = [r["class_id"] for r in cur.fetchall()]
+        class_id = found[0] if len(found) == 1 else None
+    out["missing"] = []
+    if class_id and batch["status"] == "done":
+        seen = {c["student_id"] for c in copies if c["student_id"]}
+        out["missing"] = [{"student_id": s["student_id"], "label": sheet_codes.student_label(s)}
+                          for s in sheet_codes.roster(conn, class_id) if s["student_id"] not in seen]
+        out["roster_size"] = len(seen) + len(out["missing"])
+    cur.close()
+    return out
+
+
+@router.get("/scan-batches/{batch_id}")
+async def get_batch(batch_id: UUID, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+    batch = _batch_for(conn, str(batch_id), actor)
+    return _batch_view(conn, batch, for_device=bool(actor["device_id"]))
+
+
+@router.get("/scan-batches")
+async def list_batches(limit: int = 20, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT batch_id::text, class_id::text, source, status, summary, created_at FROM scan_batches "
+        "WHERE teacher_id = %s::uuid ORDER BY created_at DESC LIMIT %s",
+        (teacher_id, max(1, min(limit, 100))),
+    )
+    items = [{**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None} for r in cur.fetchall()]
+    cur.close()
+    return {"items": items}
+
+
+class AssignStudentIn(BaseModel):
+    student_id: UUID
+
+
+@router.put("/submissions/{submission_id}/student")
+async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id: str = Depends(require_teacher),
+                         conn=Depends(get_db)):
+    """Say whose paper a scanned copy is, when its class number could not be read."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT a.teacher_id FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id "
+        "WHERE s.submission_id = %s::uuid",
+        (str(submission_id),),
+    )
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        raise HTTPException(status_code=404, detail="Submission not found")
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    cur.execute(
+        "SELECT st.student_id::text, st.class_number, st.display_name, c.teacher_id FROM students st "
+        "JOIN classes c ON c.class_id = st.class_id WHERE st.student_id = %s::uuid",
+        (str(body.student_id),),
+    )
+    student = cur.fetchone()
+    if not student:
+        cur.close()
+        raise HTTPException(status_code=404, detail="Student not found")
+    assert_owner_or_403(teacher_id, student["teacher_id"])
+    label = sheet_codes.student_label(dict(student))
+    cur.execute("UPDATE submissions SET student_id = %s::uuid, student_name = %s WHERE submission_id = %s::uuid",
+                (student["student_id"], label, str(submission_id)))
+    cur.execute("UPDATE scan_pages SET student_id = %s::uuid WHERE submission_id = %s::uuid",
+                (student["student_id"], str(submission_id)))
+    conn.commit()
+    cur.close()
+    return {"submission_id": str(submission_id), "student_id": student["student_id"], "student_name": label}
+
+
+# ---------------------------------------------------------------------------
+# Devices
+# ---------------------------------------------------------------------------
+class DeviceIn(BaseModel):
+    name: Optional[str] = Field(None, max_length=60)
+
+
+class PairIn(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+@router.post("/scan-devices")
+async def add_device(body: DeviceIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Start pairing a scanner: returns a six-digit code good for 15 minutes."""
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    device_id = str(uuid4())
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO scan_devices (device_id, teacher_id, name, pairing_code, pairing_expires) "
+        f"VALUES (%s::uuid, %s::uuid, %s, %s, NOW() + INTERVAL '{PAIRING_MINUTES} minutes')",
+        (device_id, teacher_id, (body.name or "Lulia Scan").strip(), code),
+    )
+    conn.commit()
+    cur.close()
+    return {"device_id": device_id, "pairing_code": code, "expires_in_minutes": PAIRING_MINUTES}
+
+
+@router.post("/scan-devices/pair")
+async def pair_device(body: PairIn, conn=Depends(get_db)):
+    """The scanner trades the code for its token. The code works once; the token
+    is shown once and only its hash is kept."""
+    cur = conn.cursor()
+    token = secrets.token_urlsafe(32)
+    cur.execute(
+        "UPDATE scan_devices SET token_hash = %s, pairing_code = NULL, pairing_expires = NULL, paired_at = NOW() "
+        "WHERE pairing_code = %s AND pairing_expires > NOW() AND NOT revoked AND token_hash IS NULL "
+        "RETURNING device_id::text",
+        (_hash(token), body.code.strip()),
+    )
+    row = cur.fetchone()
+    conn.commit()
+    cur.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="That pairing code is wrong or has run out.")
+    return {"device_id": row[0], "token": token}
+
+
+@router.get("/scan-devices")
+async def list_devices(teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT device_id::text, name, (token_hash IS NOT NULL) AS paired, revoked, paired_at, last_seen_at "
+        "FROM scan_devices WHERE teacher_id = %s::uuid ORDER BY created_at DESC",
+        (teacher_id,),
+    )
+    items = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(r).items()} for r in cur.fetchall()]
+    cur.close()
+    return {"items": items}
+
+
+@router.delete("/scan-devices/{device_id}")
+async def revoke_device(device_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cur = conn.cursor()
+    cur.execute("SELECT teacher_id FROM scan_devices WHERE device_id = %s::uuid", (str(device_id),))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        raise HTTPException(status_code=404, detail="Device not found")
+    assert_owner_or_403(teacher_id, row[0])
+    cur.execute("UPDATE scan_devices SET revoked = true, pairing_code = NULL WHERE device_id = %s::uuid",
+                (str(device_id),))
+    conn.commit()
+    cur.close()
+    return {"device_id": str(device_id), "revoked": True}
