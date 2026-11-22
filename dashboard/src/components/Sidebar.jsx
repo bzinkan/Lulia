@@ -3,7 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText, FolderOpen, ScanLine } from 'lucide-react';
+import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText, FolderOpen } from 'lucide-react';
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
@@ -21,8 +21,8 @@ const navItems = [
   { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
   // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.
   { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
-  { label: 'Scan',        iconComponent: ScanLine, href: '/grading/scan' },
-  { label: 'Grades',      icon: 'check.png',      href: '/grades' },
+  // Scan a stack is a button on Grades and in each class folder, so its page lights up Grades.
+  { label: 'Grades',      icon: 'check.png',      href: '/grades', match: ['/grades', '/grading'] },
   { label: 'Reteach',     icon: 'lightbulb.png',  href: '/reteach' },
   { label: 'Library',     iconComponent: Upload,  href: '/library' },
   // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
