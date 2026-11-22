@@ -127,10 +127,11 @@ def _system_to_instructions(system: Any) -> tuple[str | None, str | None]:
 
 def _image_part(block: dict) -> dict:
     src = block.get("source") or {}
+    detail = block.get("detail") or "auto"     # a caller may ask for "high" or "original" (the scan reader)
     if src.get("type") == "url":
-        return {"type": "input_image", "image_url": src.get("url"), "detail": "auto"}
+        return {"type": "input_image", "image_url": src.get("url"), "detail": detail}
     media = src.get("media_type") or "image/jpeg"
-    return {"type": "input_image", "image_url": f"data:{media};base64,{src.get('data', '')}", "detail": "auto"}
+    return {"type": "input_image", "image_url": f"data:{media};base64,{src.get('data', '')}", "detail": detail}
 
 
 def _document_part(block: dict) -> dict:
@@ -396,6 +397,16 @@ def _adjust_after_refusal(params: dict, message: str) -> bool:
         params.pop("prompt_cache_key")
         learned["no_cache_key"] = True
         return True
+    if "detail" in msg:
+        changed = False
+        for item in params.get("input") or []:
+            content = item.get("content") if isinstance(item, dict) else None
+            for part in content if isinstance(content, list) else []:
+                if part.get("type") == "input_image" and part.get("detail") not in (None, "auto"):
+                    part["detail"] = "auto"
+                    changed = True
+        if changed:
+            return True
     if "reasoning" in msg and "reasoning" in params:
         effort = (params["reasoning"] or {}).get("effort")
         if effort == "none":

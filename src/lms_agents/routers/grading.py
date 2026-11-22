@@ -1,20 +1,15 @@
 """Grading routes — submissions, grades, review."""
-import os
 from typing import Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
-from psycopg2.extras import Json, RealDictCursor
+from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
 
-from src.lms_agents.crews.grading_crew import (
-    grade_scan_submission, grade_digital_submission, grade_manual_submission,
-)
+from src.lms_agents.crews.grading_crew import grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
-from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="", tags=["Grading"])
 
@@ -73,35 +68,13 @@ def _assert_grade_owner(grade_id: str | UUID, teacher_id: str, conn) -> None:
 
 
 @router.post("/submissions/upload")
-async def upload_submission(
-    assignment_id: str = Form(...),
-    file: UploadFile = File(...),
-    student_id: Optional[str] = Form(None),
-    student_name: Optional[str] = Form(None),
-    teacher_id: str = Depends(require_teacher),
-    conn=Depends(get_db),
-):
-    """Upload a scanned image/PDF for grading."""
-    _assert_assignment_owner(assignment_id, teacher_id, conn)
-    content = await file.read()
-
-    # Save to MinIO
-    file_url = None
-    try:
-        key = f"scans/{uuid4()}/{file.filename}"
-        storage.put_bytes(os.environ.get("S3_BUCKET_SCANS", "lulia-scans"), key, content)
-        file_url = key
-    except Exception:
-        pass  # Non-critical — file just won't be stored
-
-    result = grade_scan_submission(
-        assignment_id=assignment_id,
-        image_bytes=content,
-        student_id=student_id,
-        student_name=student_name,
-        file_url=file_url,
+async def upload_submission(teacher_id: str = Depends(require_teacher)):
+    """Retired. This route sent a whole page, Name line included, to the reader
+    (decision 10). A scan now goes through a batch, which blanks it first."""
+    return JSONResponse(
+        {"error": "Send scans through a scan batch (POST /scan-batches), which removes the Name line first."},
+        status_code=410,
     )
-    return result
 
 
 class DigitalSubmission(BaseModel):

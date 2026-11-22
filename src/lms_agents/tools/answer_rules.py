@@ -1,0 +1,509 @@
+"""What plain code can prove about a student's answer (Phase 53).
+
+``score_answer`` compares one read answer with the key and decides only what it
+can prove: numbers are exact fractions with no tolerance, the form a question
+asks for is read from the question's own words, and a multiple-choice answer has
+to be a real letter or the choice's own text. Anything else comes back with
+``share`` None and goes to the judge (``answer_matcher.judge_answers``).
+
+A right value in a form nobody asked for (key 1/2, student wrote 2/4) gets credit
+and a flag, so the teacher decides (Brian, 2026-11-22). If the question asks for
+the form, the other form gets no credit.
+
+Every result carries a sentence for the TEACHER saying why. It is never shown to
+a student. No database, no model, no student names.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from fractions import Fraction
+from math import gcd
+from typing import Any, Optional
+
+READ_SURE = 0.7                 # below this the reader is not sure what the page says
+
+_VULGAR = {
+    "½": "1/2", "⅓": "1/3", "⅔": "2/3", "¼": "1/4", "¾": "3/4", "⅕": "1/5",
+    "⅖": "2/5", "⅗": "3/5", "⅘": "4/5", "⅙": "1/6", "⅚": "5/6", "⅐": "1/7",
+    "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8", "⅑": "1/9", "⅒": "1/10",
+}
+_PLAIN_MARKS = str.maketrans({"−": "-", "–": "-", "‐": "-", "‑": "-", "⁄": "/", "∕": "/"})
+
+_BLANK_WORDS = {"blank", "no answer", "no response", "unanswered", "n/a", "left blank", "nothing written"}
+_OPEN_KEYS = {"open response", "answers will vary", "answer will vary", "answers vary", "varies", "student answers vary"}
+_SAME_WORD_GROUPS = ({"t", "true"}, {"f", "false"}, {"y", "yes"}, {"n", "no"})
+_OPPOSITE_GROUPS = (({"t", "true"}, {"f", "false"}), ({"y", "yes"}, {"n", "no"}))
+_SYMBOLS = {"<", ">", "=", "≤", "≥", "≠"}
+
+_UNITS = {
+    "in": ("in", "inch", "inches"), "ft": ("ft", "foot", "feet"), "yd": ("yd", "yard", "yards"),
+    "mi": ("mi", "mile", "miles"),
+    "mm": ("mm", "millimeter", "millimeters", "millimetre", "millimetres"),
+    "cm": ("cm", "centimeter", "centimeters", "centimetre", "centimetres"),
+    "m": ("m", "meter", "meters", "metre", "metres"),
+    "km": ("km", "kilometer", "kilometers", "kilometre", "kilometres"),
+    "oz": ("oz", "ounce", "ounces"), "lb": ("lb", "lbs", "pound", "pounds"), "ton": ("ton", "tons"),
+    "mg": ("mg", "milligram", "milligrams"), "g": ("g", "gram", "grams"), "kg": ("kg", "kilogram", "kilograms"),
+    "ml": ("ml", "milliliter", "milliliters", "millilitre", "millilitres"),
+    "l": ("l", "liter", "liters", "litre", "litres"),
+    "cup": ("cup", "cups"), "pt": ("pt", "pint", "pints"), "qt": ("qt", "quart", "quarts"),
+    "gal": ("gal", "gallon", "gallons"),
+    "sec": ("s", "sec", "secs", "second", "seconds"), "min": ("min", "mins", "minute", "minutes"),
+    "hr": ("h", "hr", "hrs", "hour", "hours"), "day": ("day", "days"), "week": ("wk", "week", "weeks"),
+    "month": ("month", "months"), "year": ("yr", "yrs", "year", "years"),
+    "deg": ("°", "deg", "degree", "degrees"), "dollar": ("dollar", "dollars"),
+    "cent": ("¢", "cent", "cents"), "unit": ("unit", "units"),
+}
+_UNIT_LOOKUP = {name: canon for canon, names in _UNITS.items() for name in names}
+
+_DIGITS = r"\d{1,3}(?:,\d{3})+|\d+"
+_MIXED_RE = re.compile(rf"([-+]?)\s*({_DIGITS})(?:\s+and\s+|\s+|-)(\d+)\s*/\s*(\d+)", re.I)
+_FRACTION_RE = re.compile(rf"([-+]?)\s*({_DIGITS})\s*/\s*(\d+)")
+_DECIMAL_RE = re.compile(rf"([-+]?)\s*({_DIGITS})?\.(\d+)")
+_WHOLE_RE = re.compile(rf"([-+]?)\s*({_DIGITS})")
+_LETTER_RE = re.compile(r"^\(?([A-Ha-h])\)?[.):]?$")
+_LETTER_TEXT_RE = re.compile(r"^\(?([A-Ha-h])[.):]\s+(.+)$")
+_CHOICE_MARK_RE = re.compile(r"(?:(?<=\s)|^|(?<=\())([A-H])[.)]\s+")
+
+_ASKS = {
+    "simplest": re.compile(r"simplest\s+(?:form|terms)|lowest\s+terms|\bsimplif(?:y|ied)\b"
+                           r"|\breduced?\s+(?:the\s+|your\s+|this\s+)?(?:fraction|answer)|\breduced\s+form", re.I),
+    "mixed": re.compile(r"\b(?:as|to|into|in)\s+(?:a\s+)?mixed\s+(?:number|numeral)"
+                        r"|\bwrite\b[^.?!]*\bmixed\s+(?:number|numeral)", re.I),
+    "improper": re.compile(r"\b(?:as|to|into)\s+(?:an\s+)?improper\s+fraction"
+                           r"|\bwrite\b[^.?!]*\bimproper\s+fraction", re.I),
+    "decimal": re.compile(r"\b(?:as|to|into|in)\s+(?:a\s+)?decimal\b|\bdecimal\s+form\b"
+                          r"|\b(?:what|which)\s+decimal\b|\bwrite\b[^.?!]*\bdecimal\b", re.I),
+    "percent": re.compile(r"\b(?:as|to|into)\s+(?:a\s+)?percent(?:age)?\b|\bpercent\s+form\b"
+                          r"|\b(?:what|which)\s+percent\b", re.I),
+    "fraction": re.compile(r"\b(?:as|to|into)\s+(?:a\s+)?fraction\b|\bfraction\s+form\b"
+                           r"|\b(?:what|which)\s+fraction\b|\bwrite\b[^.?!]*\bfraction\b", re.I),
+}
+_FORM_WORDS = {"simplest": "simplest form", "mixed": "a mixed number", "improper": "an improper fraction",
+               "decimal": "a decimal", "percent": "a percent", "fraction": "a fraction"}
+_ASKS_UNITS_RE = re.compile(r"\b(?:include|with|label|write|show)\b[^.?!]*\bunits?\b", re.I)
+
+
+# ---------------------------------------------------------------------------
+# Reading text
+# ---------------------------------------------------------------------------
+def tidy(value: Any) -> str:
+    """The answer as one clean line: plain minus and slash, no trailing punctuation."""
+    if value is None:
+        return ""
+    text = str(value)
+    for mark, plain in _VULGAR.items():
+        text = text.replace(mark, f" {plain}")
+    return " ".join(text.translate(_PLAIN_MARKS).split()).rstrip(" .,;:!?")
+
+
+def _norm(text: Any) -> str:
+    """Words for comparing: no case, quotes, punctuation or leading article."""
+    value = re.sub("[\"'`“”‘’]", "", str(text or "").lower())
+    value = re.sub(r"[,;:!?()\[\]]", " ", value)
+    value = " ".join(value.split()).strip(" .")
+    return re.sub(r"^(?:the|a|an)\s+", "", value)
+
+
+def has_key(answer: Any) -> bool:
+    """True when the key states an answer ("(open response)" is not one)."""
+    norm = _norm(answer)
+    return bool(norm) and norm not in _OPEN_KEYS
+
+
+def _answer_text(value: Any) -> str:
+    """A stored answer as text: shelf keys can hold a list or a dict of pairs."""
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        return ", ".join(f"{k}: {v}" for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_answer_text(v) for v in value)
+    return str(value).strip()
+
+
+# ---------------------------------------------------------------------------
+# Numbers
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Number:
+    value: Fraction
+    form: str                   # whole, decimal, fraction, mixed or percent
+    unit: str = ""              # canonical unit, "" when none
+    top: int = 0                # as written, for fractions and mixed numbers
+    bottom: int = 1
+    whole: int = 0
+    places: int = 0             # digits after the point, for decimals
+
+
+def canon_unit(text: str) -> Optional[str]:
+    """``cm2`` for "square centimeters", None for anything that is not a known unit."""
+    unit = text.lower().replace("²", "2").replace("³", "3").strip(" .")
+    power = ""
+    square = re.match(r"(?:sq\.?|square)\s+(.+)", unit)
+    cubic = re.match(r"(?:cu\.?|cubic)\s+(.+)", unit)
+    if square:
+        power, unit = "2", square.group(1)
+    elif cubic:
+        power, unit = "3", cubic.group(1)
+    elif len(unit) > 1 and unit[-1] in "23":
+        power, unit = unit[-1], unit[:-1].strip()
+    base = _UNIT_LOOKUP.get(unit)
+    return f"{base}{power}" if base else None
+
+
+def _int(digits: str) -> int:
+    return int(digits.replace(",", ""))
+
+
+def _leading_number(text: str) -> tuple[Optional[Number], str]:
+    match = _MIXED_RE.match(text)
+    if match:
+        sign, whole, top, bottom = match.groups()
+        if int(bottom) == 0:
+            return None, ""
+        value = _int(whole) + Fraction(int(top), int(bottom))
+        return (Number(-value if sign == "-" else value, "mixed", top=int(top), bottom=int(bottom), whole=_int(whole)),
+                text[match.end():])
+    match = _FRACTION_RE.match(text)
+    if match:
+        sign, top, bottom = match.groups()
+        if int(bottom) == 0:
+            return None, ""
+        value = Fraction(_int(top), int(bottom))
+        return Number(-value if sign == "-" else value, "fraction", top=_int(top), bottom=int(bottom)), text[match.end():]
+    match = _DECIMAL_RE.match(text)
+    if match:
+        sign, whole, part = match.groups()
+        value = Fraction(f"{_int(whole) if whole else 0}.{part}")
+        return Number(-value if sign == "-" else value, "decimal", places=len(part)), text[match.end():]
+    match = _WHOLE_RE.match(text)
+    if match:
+        sign, whole = match.groups()
+        value = Fraction(_int(whole))
+        return Number(-value if sign == "-" else value, "whole"), text[match.end():]
+    return None, ""
+
+
+def parse_number(value: Any) -> Optional[Number]:
+    """One number with an optional known unit, or None for anything else."""
+    text = re.sub(r"^[a-z]\s*=\s*", "", tidy(value), flags=re.I)
+    if not text:
+        return None
+    money = text.startswith("$")
+    if money:
+        text = text[1:].lstrip()
+    number, rest = _leading_number(text)
+    if number is None:
+        return None
+    rest = rest.strip()
+    if money:
+        return replace(number, unit="dollar") if not rest else None
+    if rest.lower() in ("%", "percent"):
+        return replace(number, value=number.value / 100, form="percent")
+    if not rest:
+        return number
+    unit = canon_unit(rest)
+    return replace(number, unit=unit) if unit else None
+
+
+def _lowest(number: Number) -> bool:
+    return gcd(abs(number.top), number.bottom) == 1
+
+
+def _meets(number: Number, form: str) -> bool:
+    if form == "simplest":
+        if number.form == "fraction":
+            return number.bottom != 1 and _lowest(number)
+        if number.form == "mixed":
+            return number.top < number.bottom and _lowest(number)
+        return number.form == "whole"
+    if form == "mixed":
+        return number.form == "whole" or (number.form == "mixed" and number.top < number.bottom)
+    if form == "improper":
+        return number.form == "fraction" and abs(number.top) >= number.bottom
+    if form == "decimal":
+        return number.form in ("decimal", "whole")
+    if form == "percent":
+        return number.form == "percent"
+    if form == "fraction":
+        return number.form in ("fraction", "mixed")
+    return True
+
+
+def forms_asked(question_text: str, key: Optional[Number] = None) -> list[str]:
+    """The forms the question asks for. A form its own key does not have is a word
+    in the problem, not a request ("write the decimal 0.5 as a fraction")."""
+    asked = [form for form, pattern in _ASKS.items() if pattern.search(question_text or "")]
+    return [form for form in asked if key is None or _meets(key, form)]
+
+
+def _written_alike(a: Number, b: Number) -> bool:
+    plain = ("whole", "decimal")
+    if a.form in plain and b.form in plain:
+        return True
+    if a.form != b.form:
+        return False
+    if a.form == "fraction":
+        return (a.top, a.bottom) == (b.top, b.bottom)
+    if a.form == "mixed":
+        return (a.whole, a.top, a.bottom) == (b.whole, b.top, b.bottom)
+    return True
+
+
+def _rounds_to(exact: Number, shown: Number) -> bool:
+    """A fraction and a decimal of at least two places that it rounds to (1/3, 0.33)."""
+    if shown.form != "decimal" or shown.places < 2 or exact.form not in ("fraction", "mixed"):
+        return False
+    scale = 10 ** shown.places
+    scaled = exact.value * scale
+    floor = scaled.numerator // scaled.denominator
+    nearest = floor + (1 if scaled - floor >= Fraction(1, 2) else 0)
+    return Fraction(nearest, scale) == shown.value
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"\s+", "", tidy(text))
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+def _decided(share: float, reason: str, review: bool = False) -> dict:
+    return {"share": share, "decided_by": "rules", "reason": reason, "needs_review": review}
+
+
+def _undecided(review: bool = False, note: str = "") -> dict:
+    return {"share": None, "decided_by": None, "reason": note, "needs_review": review}
+
+
+# ---------------------------------------------------------------------------
+# Comparing
+# ---------------------------------------------------------------------------
+def _compare_units(question_text: str, key_text: str, read: str, key: Number, got: Number) -> Optional[dict]:
+    """Credit for a right number with its unit in question, or None when the units agree."""
+    if key.unit and got.unit and key.unit != got.unit:
+        return _undecided(note="The number and unit differ from the key.")
+    if key.unit and not got.unit:
+        if key.unit == "dollar":
+            return None
+        if _ASKS_UNITS_RE.search(question_text or ""):
+            return _decided(0.0, f'Read "{read}". The number is right, but the question asks for the unit ({key_text}).')
+        return _decided(1.0, f'Read "{read}". The number matches {key_text}, but the unit is missing. Credit given.', True)
+    if got.unit and not key.unit:
+        named = {_UNIT_LOOKUP[w] for w in re.findall("[a-z°]+", (question_text or "").lower())
+                 if w in _UNIT_LOOKUP and len(w) > 2}
+        base = got.unit.rstrip("23")
+        if named and base not in named:
+            return _decided(1.0, f'Read "{read}". The number matches the key, but the question uses a different unit. '
+                                 "Credit given.", True)
+    return None
+
+
+def _compare_numbers(question_text: str, key_text: str, read: str, key: Number, got: Number) -> dict:
+    if got.value == key.value:
+        for form in forms_asked(question_text, key):
+            if not _meets(got, form):
+                return _decided(0.0, f'Read "{read}". It equals {key_text}, but the question asks for {_FORM_WORDS[form]}.')
+        by_unit = _compare_units(question_text, key_text, read, key, got)
+        if by_unit:
+            return by_unit
+        if not _written_alike(key, got):
+            return _decided(1.0, f'Read "{read}". It equals the key, {key_text}, but is written differently. Credit given.',
+                            True)
+        return _decided(1.0, f'Read "{read}", which equals the key.')
+
+    # The same number with or without its percent sign.
+    if key.form == "percent" and got.form in ("whole", "decimal") and got.value == key.value * 100:
+        return _decided(1.0, f'Read "{read}". It matches {key_text} but has no percent sign. Credit given.', True)
+    if got.form == "percent" and key.form in ("whole", "decimal") and got.value * 100 == key.value:
+        if "percent" in forms_asked(question_text):
+            return _decided(1.0, f'Read "{read}", which equals the key.')
+        return _decided(1.0, f'Read "{read}". It matches {key_text} but adds a percent sign. Credit given.', True)
+
+    # A mixed number written close together reads as a fraction ("1 1/2" as "11/2").
+    if {key.form, got.form} == {"mixed", "fraction"} and _squeeze(key_text) == _squeeze(read):
+        return _decided(1.0, f'Read "{read}", which could be {key_text} written close together. Check the page.', True)
+    if _rounds_to(got, key) or _rounds_to(key, got):
+        return _decided(1.0, f'Read "{read}". It rounds to the key, {key_text}. Credit given.', True)
+    if key.unit and got.unit and key.unit != got.unit:
+        return _undecided(note="The number and unit differ from the key.")
+    return _decided(0.0, f'Read "{read}". The key is {key_text}.')
+
+
+def _choices(question: dict) -> dict[str, str]:
+    """``{"A": "text", ...}`` from lettered choices in the question, else its options."""
+    text = str(question.get("question_text") or "")
+    marks, want = [], "A"
+    for mark in _CHOICE_MARK_RE.finditer(text):
+        if mark.group(1) == want:
+            marks.append(mark)
+            want = chr(ord(want) + 1)
+    if len(marks) >= 2:
+        return {m.group(1): tidy(text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))])
+                for i, m in enumerate(marks)}
+    visual = question.get("visual") if isinstance(question.get("visual"), dict) else {}
+    out: dict[str, str] = {}
+    for index, option in enumerate(question.get("options") or visual.get("options") or []):
+        label = option if isinstance(option, str) else (option or {}).get("label") or (option or {}).get("text") \
+            if isinstance(option, (str, dict)) else None
+        if label and index < 8:
+            out[chr(65 + index)] = tidy(re.sub(r"^\(?[A-H][.)]\s+", "", str(label)))
+    return out
+
+
+def _letter_of(read: str) -> Optional[str]:
+    match = _LETTER_RE.match(read) or _LETTER_TEXT_RE.match(read)
+    return match.group(1).upper() if match else None
+
+
+def _compare_choice(question: dict, key_text: str, read: str) -> Optional[dict]:
+    choices = _choices(question)
+    picked = _letter_of(read)
+    key_match = _LETTER_RE.match(key_text)
+    if key_match:
+        key_letter = key_match.group(1).upper()
+        if picked:
+            if picked == key_letter:
+                return _decided(1.0, f'Chose {picked}, which matches the key.')
+            return _decided(0.0, f"Chose {picked}. The key is {key_letter}.")
+        for letter, text in choices.items():
+            if text and _norm(read) == _norm(text):
+                if letter == key_letter:
+                    return _decided(1.0, f'Read "{read}", which is choice {letter}, the key.')
+                return _decided(0.0, f'Read "{read}", which is choice {letter}. The key is {key_letter}.')
+        return None
+    if choices:
+        key_letter = next((l for l, t in choices.items() if t and _norm(t) == _norm(key_text)), None)
+        if key_letter:
+            if picked and picked in choices:
+                if picked == key_letter:
+                    return _decided(1.0, f"Chose {picked}, which is the key: {key_text}.")
+                return _decided(0.0, f"Chose {picked}. The key is {key_letter}: {key_text}.")
+            for letter, text in choices.items():
+                if letter != key_letter and text and _norm(read) == _norm(text):
+                    return _decided(0.0, f'Read "{read}", which is choice {letter}. The key is {key_text}.')
+    return None
+
+
+def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
+    if not has_key(key_text):
+        return _undecided(True, "This question has no key answer.")
+    question_text = str(question.get("question_text") or "")
+    if _norm(read) == _norm(key_text):
+        return _decided(1.0, f'Read "{read}", which matches the key.')
+    alternatives = [_answer_text(a) for a in (key_item.get("acceptable_alternatives") or []) if _answer_text(a)]
+    if any(_norm(read) == _norm(a) for a in alternatives):
+        return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
+
+    got_word, key_word = _norm(read), _norm(key_text)
+    if any(got_word in group and key_word in group for group in _SAME_WORD_GROUPS):
+        return _decided(1.0, f'Read "{read}", which matches the key, {key_text}.')
+    if any((got_word in a and key_word in b) or (got_word in b and key_word in a) for a, b in _OPPOSITE_GROUPS):
+        return _decided(0.0, f'Read "{read}". The key is {key_text}.')
+    if read in _SYMBOLS and key_text.strip() in _SYMBOLS:
+        return _decided(0.0, f'Read "{read}". The key is {key_text.strip()}.')
+
+    choice = _compare_choice(question, key_text, read)
+    if choice:
+        return choice
+
+    got = parse_number(read)
+    if got is not None:
+        for alternative in alternatives:
+            other = parse_number(alternative)
+            if other is not None and other.value == got.value and other.unit == got.unit:
+                return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
+    key_number = parse_number(key_text)
+    if got is not None and key_number is not None:
+        return _compare_numbers(question_text, key_text, read, key_number, got)
+    return _undecided()
+
+
+def score_answer(question: dict, key_item: dict, response: Any, confidence: Optional[float] = None) -> dict:
+    """``{"share", "decided_by", "reason", "needs_review"}`` for one answer.
+
+    ``share`` is 0 to 1, or None when plain code cannot prove it and the judge
+    must look. ``confidence`` is the reader's (None for a typed answer, which has
+    no reading to doubt). A blank, a skipped question or an unclear read is
+    flagged, never a silent zero.
+    """
+    read = tidy(response)
+    if not read or _norm(read) in _BLANK_WORDS:
+        return _decided(0.0, "Lulia found no answer here. Check the page in case it is written lightly.", True)
+    key_text = _answer_text(key_item.get("correct_answer"))
+    result = _decide(question or {}, key_item or {}, key_text, read)
+    if confidence is not None and confidence < READ_SURE:
+        note = "Lulia was not sure it read this correctly."
+        result = {**result, "needs_review": True, "reason": f"{result['reason']} {note}".strip()}
+    return result
+
+
+# ---------------------------------------------------------------------------
+# One key, whatever shape it was stored in
+# ---------------------------------------------------------------------------
+def _question_number(value: Any) -> Optional[int]:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _points(value: Any) -> float:
+    try:
+        points = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return points if points > 0 else 1.0
+
+
+def grading_key(assignment: dict) -> list[dict]:
+    """One entry per question, the same way for every kind of sheet.
+
+    A generated sheet keeps a rubric (``{"answer_key": [{question_number,
+    correct_answer, ...}]}``), a shelf copy a plain list (``[{n, answer, points}]``
+    joined on ``n``, because its stored content renumbers around art-only items),
+    and an accommodation copy only the answers on its questions. Returns
+    ``[{question_number, question, correct_answer, acceptable_alternatives, points,
+    scoring_notes}]`` in question order.
+    """
+    questions = assignment.get("questions")
+    if not isinstance(questions, list) or not questions:
+        content = assignment.get("content_json")
+        questions = content.get("questions") if isinstance(content, dict) else None
+    questions = [q for q in (questions or []) if isinstance(q, dict)]
+
+    stored = assignment.get("answer_key")
+    entries = stored.get("answer_key") if isinstance(stored, dict) else stored
+    rubric: dict[int, dict] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        number = _question_number(entry.get("question_number", entry.get("n")))
+        if number is not None:
+            rubric.setdefault(number, entry)
+
+    out: list[dict] = []
+    for index, question in enumerate(questions, start=1):
+        number = _question_number(question.get("question_number"))
+        number = index if number is None else number
+        entry = rubric.get(number, {})
+        answer = entry.get("correct_answer", entry.get("answer"))
+        if not has_key(_answer_text(answer)):
+            answer = question.get("answer", answer)
+        alternatives = entry.get("acceptable_alternatives")
+        out.append({
+            "question_number": number,
+            "question": question,
+            "correct_answer": _answer_text(answer),
+            "acceptable_alternatives": alternatives if isinstance(alternatives, list) else [],
+            "points": _points(entry.get("points", question.get("points"))),
+            "scoring_notes": str(entry.get("scoring_notes") or ""),
+        })
+    return out
+
+
+def key_is_usable(items: list[dict]) -> bool:
+    """False when no question has an answer to grade against."""
+    return any(has_key(item.get("correct_answer")) for item in items)

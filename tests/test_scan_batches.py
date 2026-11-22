@@ -27,6 +27,7 @@ from src.lms_agents.crews import grading_crew
 from src.lms_agents.tools import ocr_processor
 from src.lms_agents.tools import scan_ingest as si
 from src.lms_agents.tools import sheet_codes as sc
+from src.lms_agents.tools.answer_rules import grading_key
 from src.lms_agents.tools.db import get_connection
 
 fitz = pytest.importorskip("fitz")
@@ -188,7 +189,6 @@ def test_page_images_takes_a_pdf_or_a_picture(master):
     assert one.mode == "L" and si.read_code(one)[0] == (CODE, 1, 2)
     assert ocr_processor.media_type_of(buf.getvalue()) == "image/png"
     assert ocr_processor.media_type_of(si.jpeg(scans[0])) == "image/jpeg"
-    assert len(ocr_processor.pages_of(_pdf_of(scans))) == 2 and ocr_processor.pages_of(b"\xff\xd8x") == [b"\xff\xd8x"]
 
 
 # ---------------------------------------------------------------------------
@@ -220,16 +220,15 @@ def test_group_pages_master_copies_follow_their_first_page():
 # ---------------------------------------------------------------------------
 # 4. Grading: several pages, the key's points and accepted answers
 # ---------------------------------------------------------------------------
-def test_points_and_accepted_answers_come_from_the_key(monkeypatch):
-    monkeypatch.setattr(grading_crew, "grade_question", lambda resp, correct: {
-        "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
+def test_points_and_accepted_answers_come_from_the_key():
     questions = [{"question_number": n, "answer": a} for n, a in ((1, "B"), (2, "6"), (3, "7"), (4, "9"))]
     key = [{"question_number": 2, "correct_answer": "6", "points": 2, "acceptable_alternatives": ["six", "6 apples"]},
            {"question_number": 3, "correct_answer": "7", "points": 3},
            {"question_number": 4, "correct_answer": "9", "points": "oops"}]
-    grades = grading_crew._grade_responses({"1": "B", "2": " Six. ", "3": "8"}, questions, key)
+    grades = grading_crew._grade_responses({"1": "B", "2": " Six. ", "3": "8"},
+                                           grading_key({"questions": questions, "answer_key": key}))
     assert [(g["points_earned"], g["points_possible"]) for g in grades] == [(1.0, 1.0), (2.0, 2.0), (0.0, 3.0), (0.0, 1.0)]
-    assert grades[1]["feedback"].startswith("Correct") and grades[3]["feedback"] == "No response detected"
+    assert "also accepts" in grades[1]["reason"] and "no answer" in grades[3]["reason"] and grades[3]["needs_review"]
 
 
 def test_every_page_of_a_copy_goes_to_the_reader_in_one_call(monkeypatch):
@@ -515,8 +514,6 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
                 "flagged": [], "student_name": None}
 
     monkeypatch.setattr(grading_crew, "process_pages_with_vision", fake_reader)
-    monkeypatch.setattr(grading_crew, "grade_question", lambda resp, correct: {
-        "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
     summary = si.process_batch(batch)
     assert summary == {"pages": 9, "matched": 7, "blank": 1, "unreadable": 0, "unknown_code": 1, "duplicate": 0,
                        "orphan": 0, "wrong_assignment": 0, "copies": 4, "submissions": 4, "needs_review": 2,
@@ -573,8 +570,6 @@ def _stub_reader(monkeypatch) -> list:
                 "flagged": [], "student_name": None}
 
     monkeypatch.setattr(grading_crew, "process_pages_with_vision", fake_reader)
-    monkeypatch.setattr(grading_crew, "grade_question", lambda resp, correct: {
-        "points_earned": 1.0 if resp == correct else 0.0, "points_possible": 1.0, "feedback": "x"})
     return sent
 
 

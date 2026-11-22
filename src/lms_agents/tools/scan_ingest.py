@@ -42,7 +42,7 @@ def scans_bucket() -> str:
 # ---------------------------------------------------------------------------
 # Files -> page images
 # ---------------------------------------------------------------------------
-def page_images(data: bytes) -> list:
+def page_images(data: bytes, dpi: int = DPI) -> list:
     """One grey PIL image per page of an uploaded PDF or image."""
     from PIL import Image, ImageOps
     if data[:5] == b"%PDF-":
@@ -51,7 +51,7 @@ def page_images(data: bytes) -> list:
         try:
             out = []
             for pg in doc:
-                pix = pg.get_pixmap(dpi=DPI, colorspace=fitz.csGRAY)
+                pix = pg.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY)
                 out.append(Image.frombytes("L", (pix.width, pix.height), pix.samples))
             return out
         finally:
@@ -155,12 +155,14 @@ def place_page(img, quad: list[tuple[float, float]]) -> tuple[np.ndarray, int]:
     return (_fit(src, dst) if found else m), found
 
 
-def redraw(img, m: np.ndarray):
-    """The page upright at 150 dpi, whatever way it went through the scanner."""
+def redraw(img, m: np.ndarray, dpi: int = DPI):
+    """The page upright at ``dpi``, whatever way it went through the scanner."""
     from PIL import Image
-    k = 1.0 / K
+    scale = dpi / 72.0
+    k = 1.0 / scale
     data = (m[0, 0] * k, m[0, 1] * k, m[0, 2], m[1, 0] * k, m[1, 1] * k, m[1, 2])
-    return img.transform((OUT_W, OUT_H), Image.AFFINE, data, resample=Image.BICUBIC, fillcolor=255)
+    size = (round(sc.PAGE_W * scale), round(sc.PAGE_H * scale))
+    return img.transform(size, Image.AFFINE, data, resample=Image.BICUBIC, fillcolor=255)
 
 
 # ---------------------------------------------------------------------------
@@ -194,14 +196,15 @@ def read_class_number(page) -> int | None:
     return digits[0] * 10 + digits[1]
 
 
-def blank_private(page, name_rect: list[float] | None, page_no: int):
+def blank_private(page, name_rect: list[float] | None, page_no: int, dpi: int = DPI):
     """White out what could name the student: the strip, and the Name line on page 1."""
     from PIL import ImageDraw
+    scale = dpi / 72.0
     out = page.copy()
     draw = ImageDraw.Draw(out)
-    draw.rectangle([0, 0, OUT_W, round(sc.STRIP * K)], fill=255)
+    draw.rectangle([0, 0, out.width, round(sc.STRIP * scale)], fill=255)
     if page_no == 1 and name_rect and len(name_rect) == 4:
-        x0, y0, x1, y1 = (v * K for v in name_rect)
+        x0, y0, x1, y1 = (v * scale for v in name_rect)
         draw.rectangle([x0 - 6, y0 - 6, x1 + 6, y1 + 6], fill=255)
     return out
 
@@ -219,7 +222,7 @@ def jpeg(img, quality: int = 82) -> bytes:
     return buf.getvalue()
 
 
-def read_page(img) -> dict[str, Any]:
+def read_page(img, dpi: int = DPI) -> dict[str, Any]:
     """Everything code can tell about one scanned page (no database, no model).
 
     ``{"status": "matched", "code", "page", "pages", "upright", "marks"}``, or
@@ -231,7 +234,7 @@ def read_page(img) -> dict[str, Any]:
     (code, page, pages), quad = hit
     m, marks = place_page(img, quad)
     return {"status": "matched", "code": code, "page": page, "pages": pages,
-            "upright": redraw(img, m), "marks": marks}
+            "upright": redraw(img, m, dpi), "marks": marks}
 
 
 # ---------------------------------------------------------------------------

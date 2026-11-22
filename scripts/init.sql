@@ -465,8 +465,13 @@ CREATE TABLE submissions (
     confidence_scores JSONB,
     flagged_questions JSONB,
     status VARCHAR DEFAULT 'pending',
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    grader JSONB,                 -- the models that read and judged it (alembic 0015)
+    class_id UUID,                -- the class this paper belongs to; a sheet can be printed for two
+    approved_at TIMESTAMP,        -- the teacher approved this paper's grades
+    approved_by UUID
 );
+CREATE INDEX idx_submissions_class ON submissions(class_id);
 
 CREATE TABLE grades (
     grade_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -478,8 +483,13 @@ CREATE TABLE grades (
     points_possible DECIMAL,
     feedback TEXT,
     needs_review BOOLEAN DEFAULT false,
-    teacher_override BOOLEAN DEFAULT false
+    teacher_override BOOLEAN DEFAULT false,
+    reason TEXT,                  -- why Lulia marked it this way; for the teacher only (alembic 0015)
+    decided_by VARCHAR,           -- rules, model, none or teacher
+    ai_points DECIMAL,            -- the score Lulia first gave, kept when the teacher changes it
+    read_confidence DECIMAL       -- how sure the reader was of this answer
 );
+CREATE INDEX idx_grades_submission ON grades(submission_id);
 
 -- ============================================
 -- LAUNCH ROADMAP: DNA, QUALITY, RETEACH
