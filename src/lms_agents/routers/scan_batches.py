@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import grade_review, scan_ingest, sheet_codes, storage
+from src.lms_agents.tools import grade_review, lulia_watchers, scan_ingest, sheet_codes, storage
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -281,6 +281,11 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
     from src.lms_agents.tools.assignment_events import record as record_event
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
 
+    if row.get("status") == "prepared":     # printing a draft Lulia prepared is keeping it
+        from src.lms_agents.tools.lulia_drafts import keep
+        keep(conn, str(teacher_id), aid)
+        row["status"] = "complete"
+
     cur = conn.cursor(cursor_factory=RealDictCursor)
     if body.student_count and not sheet_codes.roster(conn, class_id):
         for number in range(1, body.student_count + 1):
@@ -327,6 +332,7 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
     record_event("pdf", assignment_id=aid, teacher_id=str(teacher_id), conn=conn, variant="student",
                  download=bool(body.download), cached=info.get("cached"), coded=reason is None,
                  print_kind=body.kind if reason is None else "plain", class_id=class_id)
+    lulia_watchers.touch_quietly(conn, teacher_id)
     return {"assignment_id": aid, "class_id": class_id, "class_name": class_name, "coded": reason is None,
             "reason": reason, "kind": body.kind if reason is None else "plain", "filed": filed,
             "copies": info.get("copies"), "spares": info.get("spares", 0), "pdf_url": info["url"]}
@@ -648,6 +654,7 @@ async def approve_clean(batch_id: UUID, teacher_id: str = Depends(require_teache
             conn.rollback()
             skipped += 1
     cur.close()
+    lulia_watchers.touch_quietly(conn, teacher_id)
     return {"batch_id": str(batch_id), "approved": approved, "skipped": skipped}
 
 

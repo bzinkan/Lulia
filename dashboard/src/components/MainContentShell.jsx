@@ -18,5 +18,7 @@ export default function MainContentShell({ children, mode }) {
   } else {
     cls = 'md:ml-[240px] pt-14 md:pt-0 min-h-screen relative z-10';
   }
-  return <main className={cls}>{children}</main>;
+  // The Lulia panel, when docked, takes its width from the page (--lulia-dock).
+  const style = mode === 'environment' && !isStandaloneRoute(pathname) ? { marginRight: 'var(--lulia-dock, 0px)' } : undefined;
+  return <main className={cls} style={style}>{children}</main>;
 }

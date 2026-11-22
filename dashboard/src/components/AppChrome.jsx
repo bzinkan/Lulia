@@ -3,7 +3,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { useClassContext } from './ClassContext';
 import Sidebar from './Sidebar';
-import ChatSidebar from './ChatSidebar';
+import LuliaPanel from './lulia/LuliaPanel';
+import { LuliaProvider } from './lulia/LuliaContext';
 import AppShell from './AppShell';
 import HomeTopBar from './HomeTopBar';
 import MainContentShell from './MainContentShell';
@@ -13,7 +14,7 @@ import { isClassScopedRoute, isClassOptionalRoute, isAdminRoute, PICKER_ROUTE } 
  * Decides the chrome for an authenticated+onboarded teacher:
  *   - Environment mode (a class-scoped route WITH an active environment, or
  *     /admin which keeps its own chrome): full feature Sidebar + ClassTabBar +
- *     content + ChatSidebar.
+ *     content + the Lulia panel.
  *   - Home mode (the /environments picker + global routes, or no active
  *     environment): slim HomeTopBar, no feature sidebar.
  * A class-scoped route hit with NO active environment is bounced to the picker.
@@ -54,14 +55,13 @@ export default function AppChrome({ children }) {
 
   if (inEnvironment) {
     return (
-      <>
+      <LuliaProvider enabled={!admin}>
         <Sidebar />
         <MainContentShell mode="environment">
           <AppShell>{children}</AppShell>
         </MainContentShell>
-        {/* The Q&A bubble would sit over the Create page's artifact pane. */}
-        {!optional && <ChatSidebar />}
-      </>
+        {!admin && <LuliaPanel />}
+      </LuliaProvider>
     );
   }
 

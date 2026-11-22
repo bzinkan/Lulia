@@ -12,14 +12,20 @@ import ClassMastery from '@/components/dashboard/ClassMastery';
 import RecentActivity from '@/components/dashboard/RecentActivity';
 import UpcomingCard from '@/components/dashboard/UpcomingCard';
 import ReadyMadeThisWeek from '@/components/dashboard/ReadyMadeThisWeek';
+import LuliaToday from '@/components/lulia/LuliaToday';
+import { useLulia } from '@/components/lulia/LuliaContext';
 
 export default function DashboardPage() {
   useScrollReveal();
   const { data, loading } = useDashboardHome();
   const { activeClass } = useClassContext();
+  const lulia = useLulia();
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto">
+      {/* Lulia's morning note and what is waiting */}
+      <LuliaToday />
+
       {/* Active environment header */}
       {activeClass && (
         <div className="reveal">
@@ -33,10 +39,12 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Hero banner */}
-      <div className="reveal">
-        <HeroBanner data={data} loading={loading} />
-      </div>
+      {/* The older greeting, only when Lulia's note could not load: never two greetings. */}
+      {!lulia?.today && lulia?.failed && (
+        <div className="reveal">
+          <HeroBanner data={data} loading={loading} />
+        </div>
+      )}
 
       {/* Stats grid */}
       <div className="reveal">

@@ -218,7 +218,8 @@ async def enqueue_generation(payload: dict) -> str:
     now so the client's poll terminates cleanly. Shared by POST /generate and
     the Create page's "make" turn. Raises launch_limits.DailyCapReached when
     the free-launch cap on fresh drafts is used up (chat-first plan, decision 4)."""
-    if payload.get("teacher_id"):
+    # A draft Lulia prepares has its own weekly cap and never uses up the teacher's day.
+    if payload.get("teacher_id") and not payload.get("prepared"):
         from src.lms_agents.tools.launch_limits import check_fresh_cap
         check_fresh_cap(str(payload["teacher_id"]))
     assignment_id = create_pending_assignment(payload)

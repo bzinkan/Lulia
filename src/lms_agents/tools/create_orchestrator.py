@@ -422,7 +422,7 @@ def save_thread(conn, thread: dict) -> None:
 def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT) -> list[dict]:
     cur.execute(
         "SELECT thread_id, title, class_id, artifact_ids, updated_at FROM create_threads "
-        "WHERE teacher_id = %s::uuid ORDER BY updated_at DESC LIMIT %s",
+        "WHERE teacher_id = %s::uuid AND NOT (context ? 'prepared') ORDER BY updated_at DESC LIMIT %s",
         (str(teacher_id), int(limit)),
     )
     out = []
@@ -607,6 +607,7 @@ async def run_turn(
     diagram_id: str | None = None,
     parts: list[str] | None = None,
     look: str | None = None,
+    prepared: bool = False,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -816,6 +817,8 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if prepared:      # Lulia is preparing this one: it counts for nothing until kept
+                payload["prepared"] = True
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:

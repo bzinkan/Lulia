@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 57 — Lulia alongside the teacher (2026-11-22)
+
+Stage 5 of the plan, built from the mockup Brian approved. Lulia opens with something true about the teacher's classes, and the next step is one tap away. Lulia reads and suggests; printing, filing and changing a grade always take the teacher's tap.
+
+- **Morning note** at the top of the Dashboard: up to five lines written by code, in the teacher's timezone (`teachers.timezone`, set by the browser).
+- **Waiting for you** (`lulia_items`, `tools/lulia_watchers.py`, no model): a stack waiting and who is missing from it, a mistake a class shares, tomorrow's lesson with no sheet or not printed, next week not planned, a class with no list. Watchers run after a scan, a print or an approval and on the first open of the day. Not now brings an item back tomorrow, and a key stops anything dealt with from being raised again.
+- **Shared mistakes** are counted from approved papers only: at least 5 papers, and 3 students and a quarter of the class with the same wrong answer (2/4 and 1/2 count as one). One cheap model call, once per item, names the likely mistake from the question, the key and the wrong answer.
+- **Make a reteach** runs the Create path on tap from stored fields, never free text, and shows the sheet to look at, print or discard. A lesson with no sheet offers a fitting shelf sheet, or makes one.
+- **Lulia panel** on every page replaces the chat bubble: the list, an ask box and the settings switch. `tools/chat_assistant.py` and `routers/chat.py` are gone.
+- **Ask box** (`tools/lulia_ask.py`): a working tool loop over six read-only tools, each bound to the teacher in code. It has no tool that writes. Student names become class-number tokens before any model call and come back only in the reply (`tools/roster_privacy.py`). It runs off the event loop, with a daily per-teacher limit on model calls (`LULIA_ASK_DAILY_CAP`, 40).
+- **Prepared drafts**: a settings switch, off by default, lets Lulia prepare reteach drafts, at most `LULIA_PREPARE_WEEKLY_CAP` (3) a week. A prepared draft has status `prepared`: it is not listed, not charged, not counted as taught and not in the no-repeat history until the teacher keeps or prints it (`assignment_crew.record_made`).
+- Schema: alembic `0018_lulia_alongside`.
+- Checked in the app with a made-up teacher and made-up classwork: the note, the list, Not now and back, the ask box with a live model, a real reteach made, previewed and printed, and one real prepared draft that stayed uncounted until kept. The durable (Inngest) route for a prepared draft is covered by code and tests, because the running Inngest service calls the main checkout.
+- Tests: `tests/test_lulia_alongside.py` (18). Full suite 636 passed, 4 skipped.
+
 ## Phase 56 — A folder for each class (2026-11-22)
 
 Stage 4 of the plan to make Lulia work alongside the teacher. Brian: "need to have class folders."

@@ -10,7 +10,7 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.grading_crew import grade_digital_submission, grade_manual_submission
-from src.lms_agents.tools import grade_review, storage
+from src.lms_agents.tools import grade_review, lulia_watchers, storage
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 router = APIRouter(prefix="", tags=["Grading"])
@@ -336,6 +336,7 @@ async def change_grade(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response)
+        lulia_watchers.touch(cur, teacher_id)
         conn.commit()
     except ValueError as exc:
         conn.rollback()
@@ -349,6 +350,7 @@ def _approve_one(conn, submission_id: str, teacher_id: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         out = grade_review.approve(cur, submission_id, teacher_id)
+        lulia_watchers.touch(cur, teacher_id)
         conn.commit()
         return out
     except grade_review.NotReady:
@@ -389,6 +391,7 @@ async def reopen_submission(submission_id: UUID, teacher_id: str = Depends(requi
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         out = grade_review.reopen(cur, str(submission_id))
+        lulia_watchers.touch(cur, teacher_id)
         conn.commit()
     finally:
         cur.close()
@@ -403,6 +406,7 @@ async def fix_answer_key(assignment_id: UUID, body: KeyFix, teacher_id: str = De
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         out = grade_review.fix_key(cur, str(assignment_id), body.question_number, body.correct_answer)
+        lulia_watchers.touch(cur, teacher_id)
         conn.commit()
     except LookupError as exc:
         conn.rollback()
