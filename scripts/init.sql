@@ -1129,3 +1129,40 @@ CREATE TABLE scan_pages (
 );
 
 CREATE INDEX idx_scan_pages_batch ON scan_pages(batch_id, seq);
+
+-- Lulia alongside the teacher (Phase 57, alembic 0018): the Waiting list, limits, prepared drafts.
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS timezone VARCHAR;
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS lulia_checked_at TIMESTAMPTZ;
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS lulia_prepare_drafts BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE assignments ADD COLUMN IF NOT EXISTS prepared_at TIMESTAMPTZ;
+ALTER TABLE assignments ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS lulia_items (
+    item_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(class_id) ON DELETE CASCADE,
+    kind VARCHAR NOT NULL,
+    repeat_key VARCHAR NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    note_line TEXT,
+    action JSONB NOT NULL DEFAULT '{}',
+    facts JSONB NOT NULL DEFAULT '{}',
+    rank INTEGER NOT NULL DEFAULT 100,
+    status VARCHAR NOT NULL DEFAULT 'open',
+    snooze_until DATE,
+    draft_assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE SET NULL,
+    draft_thread_id UUID,
+    draft_by VARCHAR,
+    draft_claimed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (teacher_id, repeat_key)
+);
+CREATE INDEX IF NOT EXISTS idx_lulia_items_list ON lulia_items(teacher_id, status, rank);
+CREATE TABLE IF NOT EXISTS lulia_usage (
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    period DATE NOT NULL,
+    kind VARCHAR NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (teacher_id, period, kind)
+);

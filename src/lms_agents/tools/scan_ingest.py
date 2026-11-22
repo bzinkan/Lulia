@@ -331,6 +331,12 @@ def group_pages(pages: list[dict], codes: dict[str, dict]) -> tuple[list[dict], 
 # ---------------------------------------------------------------------------
 # The job
 # ---------------------------------------------------------------------------
+def _list_is_stale(cur, batch_id: str) -> None:
+    """New papers: Lulia's list reads the classes again on the next open."""
+    cur.execute("UPDATE teachers t SET lulia_checked_at = NULL FROM scan_batches b "
+                "WHERE b.batch_id = %s::uuid AND t.teacher_id = b.teacher_id", (batch_id,))
+
+
 def _set_status(conn, batch_id: str, status: str, summary: dict | None = None) -> None:
     from psycopg2.extras import Json
     cur = conn.cursor()
@@ -339,6 +345,7 @@ def _set_status(conn, batch_id: str, status: str, summary: dict | None = None) -
     else:
         cur.execute("UPDATE scan_batches SET status = %s, summary = %s, completed_at = NOW() "
                     "WHERE batch_id = %s::uuid", (status, Json(summary), batch_id))
+    _list_is_stale(cur, batch_id)
     conn.commit()
     cur.close()
 
@@ -733,6 +740,7 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
             summary[field] = int(summary.get(field) or 0) + value
         cur.execute("UPDATE scan_batches SET status = 'done', summary = %s, completed_at = NOW() "
                     "WHERE batch_id = %s::uuid", (Json(summary), batch_id))
+        _list_is_stale(cur, batch_id)
         conn.commit()
         cur.close()
         return summary

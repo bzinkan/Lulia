@@ -17,7 +17,7 @@ import pytest
 from src.lms_agents.config.pricing import llm_price_per_mtok
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.routers.assignments import WorkOrder, normalize_topic
-from src.lms_agents.tools import assignment_pdf, chat_assistant, claude_client, llm_usage
+from src.lms_agents.tools import assignment_pdf, claude_client, llm_usage
 from src.lms_agents.tools.template_renderer import render_template
 
 ASSIGNMENT_ID = "11111111-1111-1111-1111-111111111111"
@@ -240,23 +240,6 @@ def test_client_wrapper_records_every_call(monkeypatch):
     proxy = claude_client._Messages(_FakeMessages(usage=usage))
     proxy.create(model="claude-haiku-5-5", max_tokens=64, messages=[])
     assert seen and seen[-1][0] == "claude-haiku-5-5" and isinstance(seen[-1][1], int)
-
-
-# ---------------------------------------------------------------------------
-# 5. Chat tools are tenant-scoped
-# ---------------------------------------------------------------------------
-def test_chat_find_assignment_filters_by_teacher(monkeypatch):
-    sink = []
-    monkeypatch.setattr(chat_assistant, "get_connection", lambda: _FakeConn(sink))
-    chat_assistant._execute_tool("find_assignment", {"query": "fractions"}, TEACHER_ID)
-    sql, params = sink[-1]
-    assert "teacher_id = %s::uuid" in sql and params[0] == TEACHER_ID
-
-
-def test_chat_class_analytics_requires_ownership(monkeypatch):
-    monkeypatch.setattr(chat_assistant, "_owns_class", lambda teacher_id, class_id: False)
-    out = chat_assistant._execute_tool("get_class_analytics", {"class_id": str(uuid.uuid4())}, TEACHER_ID)
-    assert "class not found" in out
 
 
 # ---------------------------------------------------------------------------

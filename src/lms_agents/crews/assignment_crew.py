@@ -2534,25 +2534,19 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
                            meta=meta_from(work_order))
 
 
-def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
-                        qa_output, format_output, assignment_id=None, pedagogy_brief=None) -> dict:
-    """Phase 4: persist + non-fatal post-hooks (class intel, generation history)
-    + assemble the result dict (incl. accommodation versions). Mirrors the tail
-    of run_assignment_crew."""
-    assignment_id = _store_assignment(
-        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
-        pedagogy_brief=pedagogy_brief,
-    )
-
+def record_made(work_order: dict, assignment_id: str, standard_codes: list[str], content: dict) -> None:
+    """A sheet now counts: class intelligence, the standards log, the curriculum position
+    and the no-repeat history. Runs when a sheet is finished, or when a prepared draft is
+    kept. Never fails the caller."""
+    class_id = work_order.get("class_id")
+    teacher_id = work_order.get("teacher_id", "")
     try:
         from src.lms_agents.tools.class_intelligence import (
             auto_extract_from_assignment, log_standards_batch, auto_advance_position,
         )
-        class_id = work_order.get("class_id")
-        teacher_id = work_order.get("teacher_id", "")
         if class_id and assignment_id:
             auto_extract_from_assignment(class_id, assignment_id)
-        standard_codes = [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")]
+        # Always-on standard activity logging: fires even without a curriculum.
         if standard_codes and (class_id or teacher_id):
             log_standards_batch(
                 class_id=class_id or "no_class", teacher_id=teacher_id,
@@ -2567,13 +2561,28 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     try:
         from src.lms_agents.tools.generation_history import store_generation
         store_generation(
-            teacher_id=work_order.get("teacher_id", ""), assignment_id=assignment_id,
-            standard_codes=[s["code"] for s in curriculum_output.get("standards", [])],
-            output_template_id=work_order.get("output_template_id", ""), content=content_output,
-            class_id=work_order.get("class_id"),
+            teacher_id=teacher_id, assignment_id=assignment_id, standard_codes=standard_codes,
+            output_template_id=work_order.get("output_template_id", ""), content=content,
+            class_id=class_id,
         )
     except Exception as e:
         log.warning(f"Failed to store generation history: {e}")
+
+
+def finalize_assignment(work_order, curriculum_output, content_output, rubric_output,
+                        qa_output, format_output, assignment_id=None, pedagogy_brief=None) -> dict:
+    """Phase 4: persist + non-fatal post-hooks (class intel, generation history)
+    + assemble the result dict (incl. accommodation versions). Mirrors the tail
+    of run_assignment_crew."""
+    assignment_id = _store_assignment(
+        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
+        pedagogy_brief=pedagogy_brief,
+    )
+
+    # A draft Lulia prepared without being asked counts for nothing until it is kept.
+    if not work_order.get("prepared"):
+        record_made(work_order, assignment_id,
+                    [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")], content_output)
 
     result = {
         "assignment_id": assignment_id,
@@ -2817,48 +2826,10 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         pedagogy_brief=pedagogy_brief,
     )
 
-    # Auto-extract class intelligence (non-fatal)
-    try:
-        from src.lms_agents.tools.class_intelligence import (
-            auto_extract_from_assignment,
-            log_standards_batch,
-            auto_advance_position,
-        )
-        class_id = work_order.get("class_id")
-        teacher_id = work_order.get("teacher_id", "")
-        if class_id and assignment_id:
-            auto_extract_from_assignment(class_id, assignment_id)
-
-        # Always-on standard activity logging — fires even without a curriculum
-        standard_codes = [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")]
-        if standard_codes and (class_id or teacher_id):
-            log_standards_batch(
-                class_id=class_id or "no_class",
-                teacher_id=teacher_id,
-                standard_codes=standard_codes,
-                activity_type="assignment_generated",
-                source_id=assignment_id,
-            )
-
-        # Auto-advance curriculum position if class has a curriculum
-        if class_id:
-            auto_advance_position(class_id)
-    except Exception as e:
-        log.warning(f"[ClassIntel] Auto-extraction hook failed (non-fatal): {e}")
-
-    # Store in Generation History (no-repeat system)
-    from src.lms_agents.tools.generation_history import store_generation
-    try:
-        store_generation(
-            teacher_id=work_order.get("teacher_id", ""),
-            assignment_id=assignment_id,
-            standard_codes=[s["code"] for s in curriculum_output.get("standards", [])],
-            output_template_id=work_order.get("output_template_id", ""),
-            content=content_output,
-            class_id=work_order.get("class_id"),
-        )
-    except Exception as e:
-        log.warning(f"Failed to store generation history: {e}")
+    # A draft Lulia prepared without being asked counts for nothing until it is kept.
+    if not work_order.get("prepared"):
+        record_made(work_order, assignment_id,
+                    [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")], content_output)
 
     result = {
         "assignment_id": assignment_id,
@@ -3019,8 +2990,9 @@ def create_pending_assignment(work_order: dict) -> str:
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 plan_id, output_template_id, output_format, design_theme,
-                standards_ids, status, source_assignment_id, work_order)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid, %s)""",
+                standards_ids, status, source_assignment_id, prepared_at, work_order)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid,
+                       CASE WHEN %s THEN NOW() END, %s)""",
             (
                 assignment_id,
                 work_order.get("class_id"),
@@ -3033,6 +3005,7 @@ def create_pending_assignment(work_order: dict) -> str:
                 work_order.get("design_theme", "retro_earth"),
                 Json(work_order.get("standards_ids", [])),
                 work_order.get("source_assignment_id"),
+                bool(work_order.get("prepared")),
                 Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe),
             ),
         )
@@ -3108,7 +3081,7 @@ def _store_assignment(
                    SET title=%s, output_template_id=%s, standards_ids=%s,
                        questions=%s, answer_key=%s, qa_report=%s,
                        file_paths=%s, content_json=%s, work_order=%s,
-                       pack_id=%s, renderer=%s, status='complete', stage=NULL,
+                       pack_id=%s, renderer=%s, status=%s, stage=NULL,
                        plan_id=COALESCE(plan_id, %s::uuid)
                    WHERE assignment_id=%s""",
                 (
@@ -3123,6 +3096,7 @@ def _store_assignment(
                     work_order_json,
                     pack_id,
                     renderer,
+                    "prepared" if work_order.get("prepared") else "complete",
                     work_order.get("plan_id"),
                     assignment_id,
                 ),

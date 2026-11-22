@@ -18,7 +18,7 @@ DEFAULT_CAP = 10
 FRESH_DRAFTS_TODAY_SQL = (
     "SELECT COUNT(*) FROM assignments "
     "WHERE teacher_id = %s::uuid AND created_at >= date_trunc('day', NOW()) "
-    "AND source_assignment_id IS NULL AND status IN ('generating', 'complete') "
+    "AND source_assignment_id IS NULL AND status IN ('generating', 'complete') AND prepared_at IS NULL "
     "AND COALESCE(output_template_id, '') <> 'slide_deck' "
     "AND COALESCE(file_paths->>'source', '') <> 'worksheet_library'"
 )

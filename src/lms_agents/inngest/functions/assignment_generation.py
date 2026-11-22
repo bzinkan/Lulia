@@ -92,7 +92,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         from src.lms_agents.tools.credit_manager import (
             credits_enforced, charge_credits, estimate_cost,
         )
-        if not credits_enforced():
+        # A teacher is never charged for a draft they did not ask for.
+        if not credits_enforced() or wo.get("prepared"):
             return {"enforced": False, "charged": False}
         teacher_id = wo.get("teacher_id")
         cost = estimate_cost(
@@ -166,6 +167,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # Use the best attempt's work_order (it carries any content-agent template /
     # question-count mutations) for the remaining steps.
     eff_wo = best.get("work_order") or wo
+    if wo.get("prepared"):
+        eff_wo = {**eff_wo, "prepared": True}
 
     # Phase 3: render the worksheet HTML. The student view and the answer key are
     # rendered as SEPARATE steps — each is a large Gemini call, and the two
