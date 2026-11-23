@@ -6,15 +6,14 @@ row with a bcrypt password_hash; login returns a JWT the dashboard stores
 as the Authorization Bearer token. `/me` round-trips the token to the
 teacher record so the dashboard can hydrate the current user on app boot.
 
-Google OAuth endpoints kept as stubs — Google sign-in flows through the
-existing OAuth handlers in `routers/google_oauth.py` (per CLAUDE.md decision
-6/19/21). They will eventually issue the same JWT.
+Google sign-in lives in `routers/google_signin.py` and issues the same JWT. Once
+Google is set up in production, it is the only way in (`password_signin_enabled`).
 """
 import os
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, EmailStr, Field
 
@@ -22,7 +21,9 @@ from src.lms_agents.tools.auth import (
     decode_token, hash_password, make_token, require_teacher, verify_password,
 )
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.runtime_config import signups_open_for
+from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.runtime_config import google_signin_configured, password_signin_enabled
+from src.lms_agents.tools.signup_access import can_administer, may_create_account
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -62,6 +63,7 @@ class MeResponse(BaseModel):
     tier: str | None = None
     state_code: str | None = None
     onboarding_complete: bool | None = None
+    is_super_admin: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -69,23 +71,33 @@ class MeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 EMAIL_RE = re.compile(r"^[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}$", re.IGNORECASE)
+USE_GOOGLE = "Please use Continue with Google."
+
+
+@router.get("/providers")
+async def providers():
+    """Which ways of signing in this deployment offers. Public."""
+    return {"google": google_signin_configured(), "password": password_signin_enabled()}
 
 
 @router.post("/register", response_model=TokenResponse)
-async def register(req: RegisterRequest):
+@limiter.limit("10/minute")
+async def register(request: Request, req: RegisterRequest):
     """
     Email/password registration. Returns a JWT the client stores as
     Authorization Bearer for subsequent API calls.
     """
+    if not password_signin_enabled():
+        raise HTTPException(status_code=403, detail=USE_GOOGLE)
     email = req.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Invalid email")
-    if not signups_open_for(email):
-        raise HTTPException(status_code=403, detail="Lulia is in a private pilot, so new accounts are closed for now.")
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
+        if not may_create_account(cur, email):
+            raise HTTPException(status_code=403, detail="New accounts aren't available right now.")
         cur.execute("SELECT teacher_id FROM teachers WHERE email = %s", (email,))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail="Email already registered")
@@ -112,14 +124,17 @@ async def register(req: RegisterRequest):
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(req: LoginRequest):
+@limiter.limit("20/minute")
+async def login(request: Request, req: LoginRequest):
     """Verify email/password, return a JWT."""
+    if not password_signin_enabled():
+        raise HTTPException(status_code=403, detail=USE_GOOGLE)
     email = req.email.strip().lower()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT teacher_id, email, name, password_hash
+            """SELECT teacher_id, email, name, password_hash, account_status
                FROM teachers WHERE email = %s""",
             (email,),
         )
@@ -132,6 +147,8 @@ async def login(req: LoginRequest):
         # Same response shape for "no such user" and "wrong password" so
         # callers can't enumerate accounts.
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if row.get("account_status") == "suspended":
+        raise HTTPException(status_code=403, detail="account_suspended")
 
     token = make_token(str(row["teacher_id"]), row["email"])
     return TokenResponse(
@@ -147,7 +164,8 @@ async def me(teacher_id: str = Depends(require_teacher)):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT teacher_id, email, name, tier, state_code, onboarding_complete
+            """SELECT teacher_id, email, name, tier, state_code, onboarding_complete,
+                      google_sub, google_hd
                FROM teachers WHERE teacher_id = %s::uuid""",
             (teacher_id,),
         )
@@ -164,15 +182,5 @@ async def me(teacher_id: str = Depends(require_teacher)):
         tier=row.get("tier"),
         state_code=row.get("state_code"),
         onboarding_complete=row.get("onboarding_complete"),
+        is_super_admin=can_administer(row["email"], row.get("google_sub"), row.get("google_hd")),
     )
-
-
-# Google OAuth stubs preserved — real flow lives in routers/google_oauth.py.
-@router.get("/google")
-async def google_auth():
-    return {"status": "stub — see routers/google_oauth.py for the real flow"}
-
-
-@router.get("/google/callback")
-async def google_callback(code: str = "", state: str = ""):
-    return {"status": "stub — see routers/google_oauth.py for the real flow"}

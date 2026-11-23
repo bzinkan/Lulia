@@ -1,6 +1,6 @@
 # Putting Lulia on AWS
 
-**Status (2026-11-22): the deployment is written and tested locally. Nothing has been created in AWS yet** beyond the `lulia-worksheets` and `lulia-backups` buckets and the Route 53 zone for `lulialessonlab.com`, which still shows the Squarespace Coming Soon page. Brian applied the Lulia permissions on 2026-11-22, and a read-only `terraform plan` shows 144 resources to create and none changed or removed. Brian chose this flow after comparing it with SchoolPilot's: keep SchoolPilot's design, without its 7,000-line deploy script or its SOC 2 tooling.
+**Status (2026-11-22): live at `https://lulialessonlab.com`, with Google sign-in and sign-up open to anyone.** Every step below is done except step 5 (Brian's CDN grant), which is needed only before a future change to the file CDN. To put Coming Soon back, set `cutover_dns = false`, then plan and apply. Brian chose this flow after comparing it with SchoolPilot's: keep SchoolPilot's design, without its 7,000-line deploy script or its SOC 2 tooling.
 
 This replaces `docs/PRE_AWS_CHECKLIST.md`, which still describes Azure.
 
@@ -29,9 +29,9 @@ Pull request → automatic tests → merge → press **Deploy** in GitHub → bu
 
 Lulia has its own network, servers and database inside the shared account. `lulia-dev` can create only Lulia-named resources, cannot change another product's network, and every role it creates sits inside the `lulia-permissions-boundary` policy.
 
-## Private until the real scan test passes
+## Sign-up and production safety
 
-In production, sign-ups are closed to everyone except `SIGNUP_ALLOWED_EMAILS` until `SIGNUPS_OPEN=true`. The API refuses to start with unsafe settings (`tools/runtime_config.py`), hides its API docs and never migrates on boot.
+Sign-up is open in production (`SIGNUPS_OPEN=true`), and the Super Admin can switch it to approval. The API refuses to start with unsafe settings (`tools/runtime_config.py`), hides its API docs and never migrates on boot.
 
 ## The first deployment
 
@@ -80,5 +80,5 @@ Roughly $150 to $180 a month at list prices, paid from credits while they last. 
 |---|---|
 | A second database copy in another zone | Teachers are paying and would notice an hour of downtime |
 | A separate test environment | Someone other than Brian changes the code |
-| A web firewall | Before sign-ups open to the public |
-| Autoscaling | The pilot shows real load |
+| A web firewall | Before Lulia is promoted publicly |
+| Autoscaling | Real use shows the load |

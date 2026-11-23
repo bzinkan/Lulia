@@ -129,7 +129,11 @@ export default function LandingPage() {
       </section>
 
       <footer className="px-6 py-8 text-center text-[12px]" style={{ color: 'var(--text-light, #A8A29E)' }}>
-        &copy; {2026} Lulia Lesson Lab. Built for teachers.
+        <p>&copy; {2026} Lulia Lesson Lab. Built for teachers.</p>
+        <p className="mt-2 flex justify-center gap-4">
+          <Link href="/privacy" className="hover:underline">Privacy</Link>
+          <Link href="/terms" className="hover:underline">Terms</Link>
+        </p>
       </footer>
     </div>
   );

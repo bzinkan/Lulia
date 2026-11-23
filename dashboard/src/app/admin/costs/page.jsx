@@ -1,47 +1,47 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { DollarSign } from 'lucide-react';
+import Link from 'next/link';
 import { adminFetch } from '@/lib/admin';
+import { Card, Empty, ErrorNote, Loading, PageTitle, Row, Stat, money } from '@/components/admin/AdminUI';
 
 export default function AdminCosts() {
   const [costs, setCosts] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    adminFetch('/api/v1/admin/costs')
-      .then(setCosts)
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    adminFetch('/api/v1/admin/costs').then(setCosts).catch((e) => setError(e.message));
   }, []);
 
-  if (loading || !costs) return <div className="animate-pulse space-y-4">{[1,2,3].map(i => <div key={i} className="h-24 bg-white/50 rounded-[14px]" />)}</div>;
-
-  const items = [
-    { label: 'Anthropic (Claude)', value: costs.anthropic_cost_mtd, color: '#F97316' },
-    { label: 'Gemini (Google)', value: costs.gemini_cost_mtd, color: '#2563EB' },
-    { label: 'Bedrock (AWS)', value: costs.bedrock_cost_mtd, color: '#7C3AED' },
-    { label: 'AWS Infrastructure', value: costs.aws_infra_cost_mtd, color: '#059669' },
-  ];
+  if (!costs) return error ? <ErrorNote>{error}</ErrorNote> : <Loading />;
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Cost Tracking</h1>
+      <PageTitle title="Costs" subtitle="AI spend is recorded call by call. AWS is a fixed estimate; your AWS bill has the real number." />
 
-      {/* Total */}
-      <div className="bg-white rounded-[14px] p-6 mb-6 text-center" style={{ border: '1px solid #E7E5E4' }}>
-        <p className="text-[10px] uppercase tracking-wider text-gray-400 mb-1">Total Cost (Month to Date)</p>
-        <p className="text-4xl font-bold text-orange-500">${costs.total_cost_mtd}</p>
-        <p className="text-sm text-gray-500 mt-1">${costs.cost_per_teacher}/teacher · {costs.generations_mtd} generations</p>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <Stat label="AI this month" value={money(costs.ai_cost_month)} hint={`${costs.ai_calls_month} calls`} dot="coral" />
+        <Stat label="AI per sheet" value={costs.ai_cost_per_sheet === null ? '—' : money(costs.ai_cost_per_sheet)} hint={`${costs.sheets_month} sheets this month`} dot="teal" />
+        <Stat label="AWS estimate" value={`$${costs.aws_monthly_estimate}`} hint="per month, before credits" dot="mustard" />
+        <Stat label="Estimated total" value={money(Number(costs.ai_cost_month) + costs.aws_monthly_estimate)} hint="this month, before credits" dot="sage" />
       </div>
 
-      {/* Breakdown */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {items.map(item => (
-          <div key={item.label} className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-            <p className="text-[10px] uppercase tracking-wider text-gray-400 mb-1">{item.label}</p>
-            <p className="text-xl font-bold" style={{ color: item.color }}>${item.value}</p>
-          </div>
-        ))}
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Card title="Top teachers by AI cost">
+          {costs.top_teachers.length === 0 ? <Empty>No AI use this month.</Empty> : (
+            costs.top_teachers.map((t) => (
+              <Row key={t.teacher_id}
+                label={<Link href={`/admin/teachers/${t.teacher_id}`} className="hover:underline">{t.name}</Link>}
+                value={money(t.cost)} />
+            ))
+          )}
+        </Card>
+        <Card title="By AI model">
+          {costs.by_model.length === 0 ? <Empty>No AI use this month.</Empty> : (
+            costs.by_model.map((m) => (
+              <Row key={m.model} label={`${m.model} (${m.calls})`} value={money(m.cost)} />
+            ))
+          )}
+        </Card>
       </div>
     </div>
   );

@@ -27,6 +27,14 @@ CREATE TABLE teachers (
     -- Auth + onboarding (Phase: email/password signup + onboarding wizard)
     password_hash TEXT,
     onboarding_complete BOOLEAN DEFAULT false,
+    -- Who may be here (Phase 59). google_sub is Google's permanent id for the person.
+    account_status VARCHAR NOT NULL DEFAULT 'active' CONSTRAINT teachers_account_status_check
+        CHECK (account_status IN ('active', 'suspended')),
+    suspended_at TIMESTAMPTZ,
+    suspended_reason TEXT,
+    google_sub VARCHAR,
+    google_hd VARCHAR,
+    last_active_at TIMESTAMPTZ,
     school_name VARCHAR,          -- captured in the onboarding "School info" step
     -- Billing / credits (Phase 15: Stripe). These were added to the app code in
     -- Phase 15 but never to the schema; consolidated here so fresh installs work.
@@ -426,6 +434,34 @@ CREATE TABLE share_links (
 -- ============================================
 -- ADMIN AUDIT LOG
 -- ============================================
+CREATE UNIQUE INDEX idx_teachers_google_sub ON teachers (google_sub) WHERE google_sub IS NOT NULL;
+CREATE INDEX idx_teachers_last_active ON teachers (last_active_at DESC);
+
+-- People who asked to join and have no account yet (Phase 59).
+CREATE TABLE signup_requests (
+    request_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email VARCHAR NOT NULL UNIQUE,
+    name VARCHAR,
+    google_sub VARCHAR,
+    status VARCHAR NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined')),
+    source VARCHAR NOT NULL DEFAULT 'google' CHECK (source IN ('google', 'invite')),
+    note TEXT,
+    attempts INT NOT NULL DEFAULT 1,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at TIMESTAMPTZ,
+    decided_by VARCHAR,
+    teacher_id UUID REFERENCES teachers(teacher_id) ON DELETE SET NULL
+);
+CREATE INDEX idx_signup_requests_status ON signup_requests (status, requested_at DESC);
+
+CREATE TABLE platform_settings (
+    key VARCHAR PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by VARCHAR
+);
+
 CREATE TABLE admin_audit_log (
     log_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     admin_email VARCHAR NOT NULL,

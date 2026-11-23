@@ -1,8 +1,23 @@
 # Changelog
 
-## Phase 58 — The AWS deployment, written and not yet applied (2026-11-22)
+## Phase 59 — Google sign-in and a Super Admin for individual teachers (2026-11-22)
 
-Brian asked whether SchoolPilot's deploy flow suited Lulia, then chose its design without its 7,000-line script or SOC 2 tooling. **Nothing new exists in AWS yet.** Plan and runbook: `docs/AWS_DEPLOYMENT_PLAN.md`.
+Brian asked for Google sign-in through his SchoolPilot account and a Super Admin for sign-ups, modelled on SchoolPilot's but suited to Lulia. Lulia gets its own Google Cloud project under that account, so teachers never see SchoolPilot's name. Setup steps: `docs/GOOGLE_SIGNIN_SETUP.md`.
+
+- **Continue with Google** (`routers/google_signin.py`, `tools/google_signin.py`): the server-side OpenID Connect flow with state, nonce, PKCE, a browser-bound cookie and a one-time code in the URL fragment. It asks only for name, email and profile. Production offers only Google once real keys are set.
+- **Who gets in** (`tools/signup_access.py`, `signup_requests`, `platform_settings`): anyone can sign up and start right away (Brian: "a regular production level sign in and sign up"). The Super Admin can switch to approval, and then a new person waits with no account until approved or invited. Identity is Google's permanent `sub`; linking to a verified email removes any old password.
+- **Super Admin:** Today (who is waiting, real activity, first sheets, AI spend, problems), Sign-ups, Teachers (search, last active, sheets, AI cost, suspend and restore), Costs from `llm_usage`, Errors grouped by kind, Health and Audit. Only `SUPER_ADMIN_EMAILS` can enter, through a Google sign-in under 12 hours old, and a company address must match Google's `hd`. Billing, Moderation, Announcements and Features are out of the menu until they are needed.
+- **`/privacy` and `/terms`**, written from what Lulia actually does. They need Brian's review and a public support address.
+- **Security fixes in what was already live:** the teacher detail route sent password hashes and Canva tokens to the browser; Suspend changed a label nothing checked (`teachers.account_status` is now enforced on every request); admin login was one password with no attempt limit, and it revealed which addresses were admins; the impersonate button issued a token nothing accepted, so it is gone; "active teachers" counted new sign-ups. The Classroom callback trusted a teacher id in the URL: its state is now signed and single-use, and the connection stays off in production.
+- Schema: alembic `0020_signups_and_access`.
+- Sign-in and sign-up have attempt limits, and the release smoke test no longer tries to register. Checked on a clean stack (730+ tests) and in a browser on desktop and phone with made-up accounts: approve, decline, invite, the open switch, suspend and restore, a suspended teacher being signed out, and the Google redirect's parameters and refusals.
+- Google's token step uses a stand-in in the automated tests, so the first real sign-in is checked on the live site after release.
+- Tests: `tests/test_google_signin.py`.
+
+
+## Phase 58 — Lulia on AWS (2026-11-22)
+
+Brian asked whether SchoolPilot's deploy flow suited Lulia, then chose its design without its 7,000-line script or SOC 2 tooling. Brian approved the build on free credits, and Lulia now runs at `https://lulialessonlab.com`, with sign-ups closed to everyone except him. Plan and runbook: `docs/AWS_DEPLOYMENT_PLAN.md`.
 
 - **The flow:** pull request, automatic tests, press Deploy in GitHub, build, database snapshot, database update, gradual rollout, smoke test, automatic rollback of the services on failure (`.github/workflows/ci.yml`, `deploy.yml`, `infra/scripts/deploy.py`, `smoke.py`). GitHub signs in with a short-lived role and stores no AWS keys.
 - **What it builds** (`infra/terraform`): Lulia's own network, ECS Fargate for the API, website and job runner, RDS PostgreSQL 16, Redis with TLS, private S3 buckets, CloudFront for public files behind a gate that blocks scans, coded sheets and answer keys, alarms and a $250 budget alert. The main address moves only when `cutover_dns` is set.
@@ -11,8 +26,8 @@ Brian asked whether SchoolPilot's deploy flow suited Lulia, then chose its desig
 - **Shared data** (`scripts/prod_seed.py`, `infra/scripts/run_seed.py`): standards for the chosen states plus the national set, open textbooks, published activities and feature flags, and never a teacher, class, student, sheet or grade. Ohio plus national is a 562 MB bundle and a 1.3 GB database, against 16 GB locally.
 - **A blank database now matches the working one:** a comparison found 21 columns only the working database had, including the standards search columns and share links. Alembic `0019_fresh_database_parity` adds them and changes nothing where they exist. `scripts/init.sql` gained four missing tables.
 - Checked locally: a clean stack (676 passed, 32 skipped), the dashboard build, Terraform validate, the file gate (10 served, 12 blocked), a secret scan, the seed on a blank database twice, and the API and job runner in production mode.
-- A read-only `terraform plan` against the real account (through `infra/scripts/tf.ps1`) shows 144 resources to create and none changed or removed. The Coming Soon records keep their current values.
-- Not checked: a real `terraform apply`, which is the only proof the permission lists are complete, and GitHub Actions itself.
+- Built on the real account: 144 resources created, none changed or removed. The main address moved from Coming Soon to the app at Brian's word. The shared data loaded (62,102 standards, 42,022 textbook chunks), and the first release passed its smoke test. A check inside production passed the database, standards search, cache, all five buckets, the file gate, PDF printing, the worksheet shelf, all three AI tiers and the job runner (12 functions).
+- Not checked yet: a real teacher making, printing, scanning and grading a sheet in production.
 
 ## Phase 57 — Lulia alongside the teacher (2026-11-22)
 

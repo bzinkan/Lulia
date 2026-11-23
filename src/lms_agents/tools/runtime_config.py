@@ -14,6 +14,7 @@ PROD_NAMES = ("production", "prod", "staging", "stage")
 TRUTHY = ("1", "true", "yes", "on")
 WEAK_ADMIN_PASSWORDS = ("admin", "password", "change-me-in-production")
 SAFE_DB_SSL = ("require", "verify-ca", "verify-full")
+UNSET_VALUES = ("unset", "your-", "change-me", "placeholder")
 
 
 def _env(environ: Mapping[str, str] | None) -> Mapping[str, str]:
@@ -73,6 +74,12 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
         problems.append("TRUSTED_PROXY_HOPS must be 1 behind the load balancer")
     if _value(env, "DB_SSLMODE").lower() not in SAFE_DB_SSL:
         problems.append("DB_SSLMODE must be require, verify-ca or verify-full")
+    if google_signin_configured(env):
+        sign_in = [o.strip() for o in _value(env, "SIGNIN_ORIGINS").split(",") if o.strip()]
+        if not sign_in or not all(_is_public_https(o) for o in sign_in):
+            problems.append("SIGNIN_ORIGINS must list the public https sites people sign in from")
+        if not _is_public_https(_value(env, "API_URL")):
+            problems.append("API_URL must be the public https API address for Google's callback")
     return problems
 
 
@@ -85,15 +92,53 @@ def validate_runtime_config(environ: Mapping[str, str] | None = None) -> None:
         raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
 
 
-def signups_open_for(email: str, environ: Mapping[str, str] | None = None) -> bool:
-    """Who may create an account. Production is closed unless SIGNUPS_OPEN says otherwise,
-    apart from the addresses in SIGNUP_ALLOWED_EMAILS."""
+def _is_set(value: str) -> bool:
+    return bool(value) and not value.lower().startswith(UNSET_VALUES)
+
+
+def google_signin_configured(environ: Mapping[str, str] | None = None) -> bool:
+    env = _env(environ)
+    return _is_set(_value(env, "GOOGLE_OAUTH_CLIENT_ID")) and _is_set(_value(env, "GOOGLE_OAUTH_CLIENT_SECRET"))
+
+
+def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Production moves to Google alone the moment Google is set up. Local runs keep passwords."""
+    env = _env(environ)
+    return not (is_production(env) and google_signin_configured(env))
+
+
+def classroom_connect_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Connecting Google Classroom stays off in production until that feature is finished."""
+    env = _env(environ)
+    return not is_production(env) or _value(env, "GOOGLE_CLASSROOM_ENABLED").lower() in TRUTHY
+
+
+def signin_origins(environ: Mapping[str, str] | None = None) -> list[str]:
+    """The sites a finished Google sign-in may return to. Never the public files address."""
+    env = _env(environ)
+    listed = [o.strip().rstrip("/") for o in _value(env, "SIGNIN_ORIGINS").split(",") if o.strip()]
+    if listed:
+        return listed
+    dashboard = _value(env, "DASHBOARD_URL").rstrip("/")
+    return [dashboard] if dashboard else ["http://localhost:3001"]
+
+
+def signups_open_by_default(environ: Mapping[str, str] | None = None) -> bool:
+    """The starting point. The Super Admin's switch, once used, takes over (signup_access)."""
     env = _env(environ)
     flag = _value(env, "SIGNUPS_OPEN").lower()
     if flag:
-        if flag in TRUTHY:
-            return True
-    elif not is_production(env):
-        return True
+        return flag in TRUTHY
+    return not is_production(env)
+
+
+def signup_email_listed(email: str, environ: Mapping[str, str] | None = None) -> bool:
+    env = _env(environ)
     allowed = {e.strip().lower() for e in _value(env, "SIGNUP_ALLOWED_EMAILS").split(",") if e.strip()}
     return (email or "").strip().lower() in allowed
+
+
+def signups_open_for(email: str, environ: Mapping[str, str] | None = None) -> bool:
+    """Who may create an account, from settings alone."""
+    env = _env(environ)
+    return signups_open_by_default(env) or signup_email_listed(email, env)

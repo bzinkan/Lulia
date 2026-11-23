@@ -7,7 +7,7 @@ Logs every admin action to admin_audit_log.
 Session storage
 ---------------
 Sessions live in Redis keyed by token, with a TTL that matches the logical
-expiry (8h for admin, 30min for impersonation). This was previously an
+expiry (8h). This was previously an
 in-process dict, which broke the moment you ran more than one API task
 behind a load balancer — a token minted on task A would fail validation
 on task B.
@@ -48,12 +48,9 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _ADMIN_SESSION_TTL = 8 * 60 * 60       # 8 hours
-_IMPERSONATION_TTL = 30 * 60           # 30 minutes
 _ADMIN_PREFIX = "admin:session:"
-_IMPERSONATION_PREFIX = "admin:impersonate:"
 
 _fallback_admin: dict[str, dict] = {}
-_fallback_impersonation: dict[str, dict] = {}
 _fallback_lock = threading.Lock()
 
 
@@ -206,6 +203,10 @@ def require_admin(x_admin_token: str = Header(None, alias="X-Admin-Token")) -> d
     session = validate_admin_token(x_admin_token)
     if not session:
         raise HTTPException(status_code=403, detail="Invalid or expired admin token")
+    # Taking an address off the list ends that person's admin session too.
+    if not is_super_admin(session.get("email", "")):
+        revoke_admin_session(x_admin_token)
+        raise HTTPException(status_code=403, detail="Invalid or expired admin token")
     return session
 
 
@@ -237,46 +238,5 @@ def log_admin_action(
         conn.close()
 
 
-# ---------------------------------------------------------------------------
-# Impersonation
-# ---------------------------------------------------------------------------
-
-def create_impersonation_token(admin_email: str, teacher_id: str) -> str:
-    """Create a short-lived impersonation token."""
-    token = f"imp_{uuid4()}"
-    _store_session(
-        _IMPERSONATION_PREFIX,
-        token,
-        {
-            "admin_email": admin_email,
-            "teacher_id": teacher_id,
-            "created_at": _now_iso(),
-        },
-        _IMPERSONATION_TTL,
-        _fallback_impersonation,
-    )
-    log_admin_action(admin_email, "impersonate_start", "teacher", teacher_id)
-    return token
-
-
-def validate_impersonation(token: str) -> dict | None:
-    """Validate an impersonation token."""
-    return _load_session(_IMPERSONATION_PREFIX, token, _fallback_impersonation)
-
-
-def end_impersonation(token: str) -> None:
-    """End an impersonation session."""
-    session = validate_impersonation(token)
-    _delete_session(_IMPERSONATION_PREFIX, token, _fallback_impersonation)
-    if session:
-        log_admin_action(
-            session["admin_email"], "impersonate_end",
-            "teacher", session.get("teacher_id"),
-        )
-
-
-# Backwards-compat aliases: some callers previously imported the bare dicts
-# directly. Route those reads through the proper accessors so nothing breaks
-# during a transitional commit. Prefer the explicit functions above.
+# Backwards-compat alias: some callers previously imported the bare dict directly.
 _admin_sessions: dict[str, Any] = _fallback_admin  # noqa: N816 — legacy name
-_impersonation_tokens: dict[str, Any] = _fallback_impersonation  # noqa: N816

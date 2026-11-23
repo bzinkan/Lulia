@@ -93,6 +93,8 @@ variable "external_secret_names" {
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "GOOGLE_GEMINI_API_KEY",
+    "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_OAUTH_CLIENT_SECRET",
     "SUPER_ADMIN_EMAILS",
     "SIGNUP_ALLOWED_EMAILS",
   ]

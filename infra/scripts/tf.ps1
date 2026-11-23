@@ -13,7 +13,10 @@ if ($process -match '\s') { throw 'The credential script path has a space, which
 $who = & aws sts get-caller-identity --profile lulia --query Arn --output text
 if ($who -notlike '*:user/lulia-dev') { throw "Refusing: this is not Lulia's AWS login ($who)." }
 
-foreach ($name in 'AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN') {
+# Put the shell's AWS settings back afterwards, because this script shares its process.
+$saved = @{}
+foreach ($name in 'AWS_CONFIG_FILE', 'AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN') {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }
 
@@ -36,5 +39,12 @@ try {
     $code = $LASTEXITCODE
 } finally {
     Remove-Item $config -ErrorAction SilentlyContinue
+    foreach ($name in $saved.Keys) {
+        if ($null -eq $saved[$name]) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item "Env:$name" $saved[$name]
+        }
+    }
 }
 exit $code

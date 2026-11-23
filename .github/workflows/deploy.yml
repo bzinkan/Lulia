@@ -71,6 +71,7 @@ jobs:
       - name: Build and push the website
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
           image="$REGISTRY/lulia-dashboard:$GITHUB_SHA"
           if aws ecr describe-images --repository-name lulia-dashboard --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
@@ -79,6 +80,7 @@ jobs:
             docker build --pull -t "$image" \
               --build-arg NEXT_PUBLIC_API_URL="$SITE_API_URL" \
               --build-arg NEXT_PUBLIC_S3_PUBLIC_URL="$SITE_FILES_URL/lulia-generated" \
+              --build-arg NEXT_PUBLIC_SUPPORT_EMAIL="$SUPPORT_EMAIL" \
               dashboard
             docker push "$image"
           fi

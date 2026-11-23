@@ -43,6 +43,13 @@ export async function apiFetch(path, options = {}) {
 
   if (!res.ok) {
     const text = await res.text();
+    // A suspended account: end this session and say why on the sign-in page.
+    if (res.status === 403 && text.includes('account_suspended')) {
+      clearAuthToken();
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.href = '/login?google=suspended';
+      }
+    }
     throw new Error(`API ${res.status}: ${text}`);
   }
   return res.json();

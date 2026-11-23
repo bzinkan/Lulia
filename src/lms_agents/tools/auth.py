@@ -30,6 +30,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
+from src.lms_agents.tools.account_access import account_status
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -125,8 +127,8 @@ def verify_password(plaintext: str, hashed: str) -> bool:
 # JWT
 # ---------------------------------------------------------------------------
 
-def make_token(teacher_id: str, email: str) -> str:
-    """Issue a session JWT. Returns the encoded string."""
+def make_token(teacher_id: str, email: str, *, idp: str | None = None) -> str:
+    """Issue a session JWT. `idp` records how the person proved who they are."""
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(teacher_id),
@@ -134,6 +136,8 @@ def make_token(teacher_id: str, email: str) -> str:
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=JWT_EXP_HOURS)).timestamp()),
     }
+    if idp:
+        payload["idp"] = idp
     return jwt.encode(payload, _jwt_secret(), algorithm=JWT_ALG)
 
 
@@ -175,7 +179,11 @@ async def require_teacher(
     if creds and creds.credentials:
         claims = decode_token(creds.credentials)
         if claims and claims.get("sub"):
-            return str(claims["sub"])
+            teacher_id = str(claims["sub"])
+            # A session token outlives a suspension unless it is checked here.
+            if account_status(teacher_id) == "suspended":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account_suspended")
+            return teacher_id
         # Header was present but invalid — fail loudly even in dev.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

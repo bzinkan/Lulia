@@ -197,10 +197,11 @@ from src.lms_agents.routers import (
     grading, analytics, classroom, calendar, credits,
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
-    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia,
+    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(google_signin.router, prefix="/api/v1")  # Phase 59
 app.include_router(plans.router, prefix="/api/v1")
 app.include_router(upload.router, prefix="/api/v1")
 app.include_router(upload_validate.router, prefix="/api/v1")
@@ -222,6 +223,7 @@ app.include_router(lulia.router, prefix="/api/v1")  # Phase 57: the note, the li
 app.include_router(standards.router, prefix="/api/v1")
 app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(history.router, prefix="/api/v1")
+app.include_router(admin_signups.router, prefix="/api/v1")  # Phase 59
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(videos.router, prefix="/api/v1")
 app.include_router(clips.router, prefix="/api/v1")
