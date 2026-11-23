@@ -515,6 +515,76 @@ def test_admin_pages_answer(client, google_on, people):
     assert "00000000-0000-0000-0000-000000000000" not in listed.text
 
 
+def test_the_super_admin_is_not_counted_as_a_teacher(client, google_on, people, monkeypatch):
+    owner, school_account = people("owner"), people("school")
+    owner_id = make_password_teacher(owner)
+    school_id = make_password_teacher(school_account)
+    query_one(
+        "UPDATE teachers SET last_active_at = NOW() WHERE teacher_id = ANY(%s::uuid[]) RETURNING 1",
+        ([owner_id, school_id],),
+    )
+    headers = {"X-Admin-Token": admin_auth.create_admin_session(ADMIN)}
+    before = client.get("/api/v1/admin/today", headers=headers).json()["teachers"]
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAILS", f"{ADMIN}, {owner.upper()}")
+    after = client.get("/api/v1/admin/today", headers=headers).json()["teachers"]
+    for count in ("total", "new_7d", "active_24h", "active_7d"):
+        assert after[count] == before[count] - 1, count
+
+    listed = client.get("/api/v1/admin/teachers", params={"limit": 200}, headers=headers).json()
+    assert owner_id not in {t["teacher_id"] for t in listed["teachers"]}
+    assert school_id in {t["teacher_id"] for t in listed["teachers"]}, "their school account is a normal teacher"
+    joined = client.get("/api/v1/admin/signups", headers=headers).json()["joined"]
+    assert owner_id not in {t["teacher_id"] for t in joined}
+    assert school_id in {t["teacher_id"] for t in joined}
+    assert client.get(f"/api/v1/admin/teachers/{owner_id}", headers=headers).status_code == 200
+
+
+def test_the_super_admins_own_work_is_not_counted_as_teaching(client, google_on, people, monkeypatch):
+    owner = people("owner")
+    owner_id = make_password_teacher(owner)
+    assignment_id, submission_id = str(uuid4()), str(uuid4())
+    headers = {"X-Admin-Token": admin_auth.create_admin_session(ADMIN)}
+    try:
+        query_one(
+            """INSERT INTO assignments (assignment_id, teacher_id, title, output_format, output_template_id, status)
+               VALUES (%s, %s, 'Owner test sheet', 'pdf', 'worksheet', 'complete') RETURNING 1""",
+            (assignment_id, owner_id),
+        )
+        query_one(
+            "INSERT INTO submissions (submission_id, assignment_id, status) VALUES (%s, %s, 'needs_review') RETURNING 1",
+            (submission_id, assignment_id),
+        )
+        query_one(
+            "INSERT INTO llm_usage (teacher_id, model, cost_usd) VALUES (%s, 'test-model', 50) RETURNING 1",
+            (owner_id,),
+        )
+        before = client.get("/api/v1/admin/today", headers=headers).json()
+        costs_before = client.get("/api/v1/admin/costs", headers=headers).json()
+        assert owner_id in {t["teacher_id"] for t in costs_before["top_teachers"]}
+
+        monkeypatch.setenv("SUPER_ADMIN_EMAILS", f"{ADMIN},{owner}")
+        after = client.get("/api/v1/admin/today", headers=headers).json()
+        costs_after = client.get("/api/v1/admin/costs", headers=headers).json()
+        assert after["sheets"]["sheets_24h"] == before["sheets"]["sheets_24h"] - 1
+        assert after["sheets"]["sheets_7d"] == before["sheets"]["sheets_7d"] - 1
+        assert after["papers"]["waiting_review"] == before["papers"]["waiting_review"] - 1
+        assert after["ai_spend_month"] == before["ai_spend_month"], "what the owner spends is still real money"
+        assert costs_after["ai_cost_month"] == costs_before["ai_cost_month"]
+        assert owner_id not in {t["teacher_id"] for t in costs_after["top_teachers"]}
+    finally:
+        conn = get_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("DELETE FROM llm_usage WHERE teacher_id = %s", (owner_id,))
+            cur.execute("DELETE FROM submissions WHERE submission_id = %s", (submission_id,))
+            cur.execute("DELETE FROM assignments WHERE assignment_id = %s", (assignment_id,))
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
+
+
 # ------------------------------------------------------------------ the Classroom connection
 
 def test_classroom_state_is_signed_and_single_use():
