@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 60 — Curriculum units from a state's own topics (2026-11-23)
+
+Brian chose One Unit for 6th grade science in Ohio on the live site, pressed Generate, and nothing appeared. He also asked to choose which Ohio unit to build.
+
+- **Why nothing appeared:** the unit was built and saved, but the page shows a curriculum only when `class_intelligence.has_curriculum` is set, and a new class has no such row, so the update changed nothing. `mark_has_curriculum` now creates or updates it in the transaction that saves the units. Uploaded pacing guides had the same fault and use the same fix.
+- **Real standards only** (`tools/curriculum_units.py`, no model): Ohio grade 6 science went to the model as 395 rows, including computer science, grades 6-8 literacy, alternate-assessment ladders, headings and placeholder codes. It is now Ohio's 13 standards. Grade 5 and 6 math are 26 and 29.
+- **Unit picker:** One Unit lists the state's own topics for the class's grade and subject (6th science: Rocks, Minerals and Soil; Matter and Motion; Cellular to Multicellular), with the teacher's state filled in and units already added marked. `GET /classes/{id}/intelligence/curriculum/units`.
+- **Building:** one unit keeps exactly its topic's standards, and the model only describes it. A full year is planned by the model and `settle_year` holds it to every real standard exactly once. If the model fails, the state's topics are the units. A grade band that spans several courses, as high school does, is built one unit at a time.
+- **Rebuilding:** a full year replaces generated units, one unit replaces only the unit it repeats and keeps its place and status, and an uploaded pacing guide is never removed. A unit hidden by the old fault is replaced the next time that class generates.
+- **Progress and errors:** the dialog says what it is doing and shows a plain message when something fails. Generation runs on a worker thread, so it no longer holds up other teachers' requests, and its model calls are recorded against the teacher.
+- Checked with the real model on Brian's four classes (grade 5 and 6 math and science): every standard placed exactly once, 6.5 to 9.8 seconds, $0.0154 for five calls. Clicked through in a browser on a clean stack with Ohio's standards.
+- Not checked: uploading a real pacing guide through the Library, and the quality of ELA, social studies and high school unit lists, which were only read through. Other states are not loaded in production.
+- Tests: `tests/test_curriculum_units.py`.
+
+
 ## Phase 59 — Google sign-in and a Super Admin for individual teachers (2026-11-22)
 
 Brian asked for Google sign-in through his SchoolPilot account and a Super Admin for sign-ups, modelled on SchoolPilot's but suited to Lulia. Lulia gets its own Google Cloud project under that account, so teachers never see SchoolPilot's name. Setup steps: `docs/GOOGLE_SIGNIN_SETUP.md`. A Super Admin account is the owner, not a teacher (Brian, 2026-11-22): `admin_metrics.teachers_only` leaves it out of the teacher and classroom numbers and lists, while its AI spending stays in the money totals. His own classes will use a separate school account.

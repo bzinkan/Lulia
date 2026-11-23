@@ -6,9 +6,26 @@ import Link from 'next/link';
 import { Loader2, ChevronDown, ChevronRight, Check, SkipForward, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import { useAuth } from '@/components/AuthContext';
+
+const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
+
+function plainError(error) {
+  const fallback = "Lulia couldn't do that. Check your connection and try again.";
+  const match = String(error?.message || '').match(/^API \d+: ([\s\S]*)$/);
+  if (!match) return fallback;
+  try {
+    const body = JSON.parse(match[1]);
+    const message = body.error || body.detail;
+    return typeof message === 'string' ? message : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export default function CurriculumPage() {
   const { activeClassId, classes } = useClassContext();
+  const { teacher } = useAuth();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
   const [coverage, setCoverage] = useState(null);
@@ -20,11 +37,43 @@ export default function CurriculumPage() {
   const [showGenerate, setShowGenerate] = useState(false);
   const [genState, setGenState] = useState('');
   const [genScope, setGenScope] = useState('full_year');
+  const [genUnitId, setGenUnitId] = useState('');
+  const [unitOptions, setUnitOptions] = useState(null);
+  const [unitsLoading, setUnitsLoading] = useState(false);
+  const [genError, setGenError] = useState('');
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
     if (activeClassId) loadData();
   }, [activeClassId]);
+
+  // The units on offer are the chosen state's own topics for this class.
+  useEffect(() => {
+    if (!showGenerate || !genState || !activeClassId) {
+      setUnitOptions(null);
+      return undefined;
+    }
+    let stale = false;
+    setUnitsLoading(true);
+    setUnitOptions(null);
+    setGenError('');
+    apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/units?state_code=${encodeURIComponent(genState)}`)
+      .then(data => {
+        if (stale) return;
+        setUnitOptions(data);
+        setGenUnitId(current => (data.units.some(u => u.unit_id === current) ? current : ''));
+        if (!data.full_year_available) setGenScope('one_unit');
+      })
+      .catch(e => {
+        if (!stale) setGenError(plainError(e));
+      })
+      .finally(() => {
+        if (!stale) setUnitsLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [showGenerate, genState, activeClassId]);
 
   async function loadData() {
     setLoading(true);
@@ -42,23 +91,37 @@ export default function CurriculumPage() {
     }
   }
 
+  function openGenerate() {
+    setGenError('');
+    setGenUnitId('');
+    setGenScope(coverage?.has_curriculum ? 'one_unit' : 'full_year');
+    setGenState(current => current || teacher?.state_code || '');
+    setShowGenerate(true);
+  }
+
+  const unitChoices = unitOptions?.units || [];
+  const chosenUnit = unitChoices.find(u => u.unit_id === genUnitId);
+  const canGenerate = unitChoices.length > 0 && (
+    genScope === 'full_year' ? unitOptions.full_year_available : Boolean(chosenUnit)
+  );
+
   async function handleGenerate() {
-    if (!genState || !activeClass) return;
+    if (!canGenerate || generating) return;
     setGenerating(true);
+    setGenError('');
     try {
       await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/generate`, {
         method: 'POST',
         body: JSON.stringify({
-          grade_level: activeClass.grade_level || '4',
-          subject: activeClass.subject || 'Math',
           state_code: genState,
           scope: genScope,
+          unit_id: genScope === 'one_unit' ? genUnitId : null,
         }),
       });
       setShowGenerate(false);
-      loadData();
+      await loadData();
     } catch (e) {
-      console.error(e);
+      setGenError(plainError(e));
     } finally {
       setGenerating(false);
     }
@@ -148,7 +211,7 @@ export default function CurriculumPage() {
               Upload Pacing Guide
             </Link>
             <button
-              onClick={() => setShowGenerate(true)}
+              onClick={openGenerate}
               className="px-6 py-3 rounded-xl font-semibold text-[14px] text-white"
               style={{ background: 'var(--coral)' }}
             >
@@ -174,44 +237,55 @@ export default function CurriculumPage() {
       {showGenerate && (
         <div
           className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
-          onClick={() => setShowGenerate(false)}
+          onClick={() => { if (!generating) setShowGenerate(false); }}
         >
           <div
-            className="rounded-card p-6 w-full max-w-md mx-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="generate-curriculum-title"
+            className="rounded-card p-6 w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto"
             style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
             onClick={e => e.stopPropagation()}
           >
-            <h3 className="font-serif text-[20px] mb-4" style={{ color: 'var(--text-dark)' }}>
+            <h3 id="generate-curriculum-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
               Generate Curriculum
             </h3>
+            <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>
+              For {activeClass?.name || 'this class'}
+            </p>
 
-            <label className="block text-[12px] font-semibold mb-1" style={{ color: 'var(--text-mid)' }}>
+            <label htmlFor="curriculum-state" className="block text-[12px] font-semibold mb-1" style={{ color: 'var(--text-mid)' }}>
               State
             </label>
             <select
+              id="curriculum-state"
               value={genState}
+              disabled={generating}
               onChange={e => setGenState(e.target.value)}
               className="w-full rounded-xl px-3 py-2 text-[14px] mb-4"
               style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
             >
               <option value="">Select your state...</option>
-              {['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'].map(s => (
+              {STATES.map(s => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
 
-            <label className="block text-[12px] font-semibold mb-1" style={{ color: 'var(--text-mid)' }}>
+            <div className="block text-[12px] font-semibold mb-1" style={{ color: 'var(--text-mid)' }}>
               Scope
-            </label>
-            <div className="flex gap-3 mb-6">
+            </div>
+            <div className="flex gap-3 mb-4">
               {[
-                { id: 'full_year', label: 'Full Year', desc: 'Complete scope & sequence' },
-                { id: 'next_unit', label: 'One Unit', desc: 'Just the first unit to start' },
+                { id: 'full_year', label: 'Full Year', desc: 'Every unit, in teaching order', off: unitOptions && !unitOptions.full_year_available },
+                { id: 'one_unit', label: 'One Unit', desc: 'Choose one unit to build', off: false },
               ].map(opt => (
                 <button
                   key={opt.id}
+                  type="button"
+                  aria-pressed={genScope === opt.id}
+                  disabled={generating || opt.off}
                   onClick={() => setGenScope(opt.id)}
-                  className="flex-1 p-3 rounded-xl text-left"
+                  className="flex-1 p-3 rounded-xl text-left disabled:opacity-50"
                   style={{
                     border: genScope === opt.id ? '2px solid var(--coral)' : '1px solid var(--border)',
                     background: genScope === opt.id ? 'var(--cream)' : 'white',
@@ -223,27 +297,120 @@ export default function CurriculumPage() {
               ))}
             </div>
 
+            {unitsLoading && (
+              <div className="flex items-center gap-2 text-[13px] mb-4" role="status" style={{ color: 'var(--text-mid)' }}>
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading {genState} units...
+              </div>
+            )}
+
+            {unitOptions?.note && (
+              <p className="text-[12px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+                {unitOptions.note}
+              </p>
+            )}
+
+            {unitOptions && unitChoices.length === 0 && (
+              <p className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
+                Lulia doesn&apos;t have {genState} standards for this class yet. Choose another state or upload a pacing guide.
+              </p>
+            )}
+
+            {unitOptions && !unitOptions.full_year_available && unitChoices.length > 0 && (
+              <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
+                These standards span several courses, so build one unit at a time.
+              </p>
+            )}
+
+            {genScope === 'one_unit' && unitChoices.length > 0 && (
+              <fieldset className="mb-4" disabled={generating}>
+                <legend className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-mid)' }}>
+                  Which unit?
+                </legend>
+                <div className="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+                  {unitChoices.map(unit => {
+                    const selected = unit.unit_id === genUnitId;
+                    return (
+                      <label
+                        key={unit.unit_id}
+                        className="flex items-start gap-2 p-3 rounded-xl cursor-pointer focus-within:ring-2"
+                        style={{
+                          border: selected ? '2px solid var(--coral)' : '1px solid var(--border)',
+                          background: selected ? 'var(--cream)' : 'white',
+                        }}
+                      >
+                        <input
+                          type="radio"
+                          name="curriculum-unit"
+                          value={unit.unit_id}
+                          checked={selected}
+                          onChange={() => setGenUnitId(unit.unit_id)}
+                          className="mt-0.5"
+                          style={{ accentColor: 'var(--coral)' }}
+                        />
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{unit.name}</span>
+                          <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
+                            {unit.strand ? `${unit.strand} · ` : ''}{unit.standards_count} {unit.standards_count === 1 ? 'standard' : 'standards'}
+                          </span>
+                        </span>
+                        {unit.in_curriculum && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--green-bg, #DCFCE7)', color: 'var(--green-text, #16A34A)' }}>
+                            Added
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+                {chosenUnit?.in_curriculum && (
+                  <p className="text-[12px] mt-2" style={{ color: 'var(--text-mid)' }}>
+                    This rebuilds the unit you already have. Your progress stays.
+                  </p>
+                )}
+              </fieldset>
+            )}
+
+            {genScope === 'full_year' && coverage?.has_curriculum && (
+              <p className="text-[12px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+                This replaces the units Lulia built for this class. Anything you uploaded and your standards progress stay.
+              </p>
+            )}
+
+            {genError && (
+              <p role="alert" className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--red-bg, #FEF2F2)', color: 'var(--red, #B91C1C)' }}>
+                {genError}
+              </p>
+            )}
+
             <div className="flex gap-3">
               <button
+                type="button"
                 onClick={handleGenerate}
-                disabled={!genState || generating}
+                disabled={!canGenerate || generating}
                 className="flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-white disabled:opacity-50"
                 style={{ background: 'var(--coral)' }}
               >
                 {generating ? (
                   <span className="flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Generating...
+                    <Loader2 className="w-4 h-4 animate-spin" /> {genScope === 'full_year' ? 'Building your year...' : 'Building your unit...'}
                   </span>
                 ) : 'Generate'}
               </button>
               <button
+                type="button"
+                disabled={generating}
                 onClick={() => setShowGenerate(false)}
-                className="px-4 py-2.5 rounded-xl font-semibold text-[14px]"
+                className="px-4 py-2.5 rounded-xl font-semibold text-[14px] disabled:opacity-50"
                 style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}
               >
                 Cancel
               </button>
             </div>
+            {generating && (
+              <p role="status" className="text-[12px] text-center mt-2" style={{ color: 'var(--text-light)' }}>
+                This can take up to a minute.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -398,7 +565,7 @@ export default function CurriculumPage() {
           {/* Add unit / generate next */}
           <div className="flex gap-3 mt-4">
             <button
-              onClick={() => setShowGenerate(true)}
+              onClick={openGenerate}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
               style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}
             >

@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from psycopg2.extras import Json
 
+from src.lms_agents.tools.class_intelligence import mark_has_curriculum
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.knowledge_ingestion import (
     extract_pdf, extract_docx, extract_text, chunk_sections, ingest_file,
@@ -152,6 +153,7 @@ def store_calendar_entries(
             )
             stored += 1
 
+        mark_has_curriculum(cur, class_id)
         conn.commit()
         log.info(f"  Stored {stored} calendar entries for class {class_id}")
     except Exception:
