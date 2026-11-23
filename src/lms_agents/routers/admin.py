@@ -17,12 +17,12 @@ from src.lms_agents.tools.admin_auth import (
     require_admin, is_super_admin, create_admin_session, log_admin_action,
 )
 from src.lms_agents.tools.account_access import forget as forget_account
-from src.lms_agents.tools.admin_metrics import cost_summary, error_groups, today_snapshot
+from src.lms_agents.tools.admin_metrics import cost_summary, error_groups, teachers_only, today_snapshot
 from src.lms_agents.tools.auth import decode_token
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import google_signin_configured, password_signin_enabled
-from src.lms_agents.tools.signup_access import SYSTEM_TEACHER, can_administer
+from src.lms_agents.tools.signup_access import can_administer
 from src.lms_agents.tools import storage
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -168,8 +168,8 @@ async def list_teachers(
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        conditions = ["t.teacher_id <> %s::uuid"]
-        params: list = [SYSTEM_TEACHER]
+        only_teachers, params = teachers_only()
+        conditions = [only_teachers]
         if search:
             conditions.append("(t.name ILIKE %s OR t.email ILIKE %s)")
             params.extend([f"%{search}%", f"%{search}%"])

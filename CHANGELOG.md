@@ -2,7 +2,7 @@
 
 ## Phase 59 — Google sign-in and a Super Admin for individual teachers (2026-11-22)
 
-Brian asked for Google sign-in through his SchoolPilot account and a Super Admin for sign-ups, modelled on SchoolPilot's but suited to Lulia. Lulia gets its own Google Cloud project under that account, so teachers never see SchoolPilot's name. Setup steps: `docs/GOOGLE_SIGNIN_SETUP.md`.
+Brian asked for Google sign-in through his SchoolPilot account and a Super Admin for sign-ups, modelled on SchoolPilot's but suited to Lulia. Lulia gets its own Google Cloud project under that account, so teachers never see SchoolPilot's name. Setup steps: `docs/GOOGLE_SIGNIN_SETUP.md`. A Super Admin account is the owner, not a teacher (Brian, 2026-11-22): `admin_metrics.teachers_only` leaves it out of the teacher and classroom numbers and lists, while its AI spending stays in the money totals. His own classes will use a separate school account.
 
 - **Continue with Google** (`routers/google_signin.py`, `tools/google_signin.py`): the server-side OpenID Connect flow with state, nonce, PKCE, a browser-bound cookie and a one-time code in the URL fragment. It asks only for name, email and profile. Production offers only Google once real keys are set.
 - **Who gets in** (`tools/signup_access.py`, `signup_requests`, `platform_settings`): anyone can sign up and start right away (Brian: "a regular production level sign in and sign up"). The Super Admin can switch to approval, and then a new person waits with no account until approved or invited. Identity is Google's permanent `sub`; linking to a verified email removes any old password.

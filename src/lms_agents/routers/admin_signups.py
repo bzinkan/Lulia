@@ -10,8 +10,9 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.admin_auth import log_admin_action, require_admin
+from src.lms_agents.tools.admin_metrics import teachers_only
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.signup_access import SYSTEM_TEACHER, normalize_email, set_signups_open, signups_are_open
+from src.lms_agents.tools.signup_access import normalize_email, set_signups_open, signups_are_open
 
 router = APIRouter(prefix="/admin/signups", tags=["Admin"])
 
@@ -57,17 +58,18 @@ async def list_signups(
         cur.execute("SELECT status, COUNT(*) AS n FROM signup_requests GROUP BY status")
         counts = {name: 0 for name in STATUSES}
         counts.update({r["status"]: r["n"] for r in cur.fetchall()})
+        only_teachers, teacher_params = teachers_only()
         cur.execute(
-            """SELECT t.teacher_id, t.name, t.email, t.state_code, t.school_name, t.auth_provider,
-                      t.account_status, t.created_at, t.last_active_at,
-                      (SELECT COUNT(*) FROM assignments a
-                        WHERE a.teacher_id = t.teacher_id AND a.status = 'complete') AS sheets
-                 FROM teachers t WHERE t.teacher_id <> %s::uuid
-                ORDER BY t.created_at DESC NULLS LAST LIMIT 25""",
-            (SYSTEM_TEACHER,),
+            f"""SELECT t.teacher_id, t.name, t.email, t.state_code, t.school_name, t.auth_provider,
+                       t.account_status, t.created_at, t.last_active_at,
+                       (SELECT COUNT(*) FROM assignments a
+                         WHERE a.teacher_id = t.teacher_id AND a.status = 'complete') AS sheets
+                  FROM teachers t WHERE {only_teachers}
+                 ORDER BY t.created_at DESC NULLS LAST LIMIT 25""",
+            teacher_params,
         )
         joined = [dict(r) for r in cur.fetchall()]
-        cur.execute("SELECT COUNT(*) AS n FROM teachers WHERE teacher_id <> %s::uuid", (SYSTEM_TEACHER,))
+        cur.execute(f"SELECT COUNT(*) AS n FROM teachers t WHERE {only_teachers}", teacher_params)
         counts["joined"] = cur.fetchone()["n"]
         return {"requests": requests, "joined": joined, "counts": counts, "signups_open": signups_are_open(cur)}
     finally:
