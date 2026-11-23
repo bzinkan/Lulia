@@ -1293,3 +1293,12 @@ CREATE INDEX idx_short_clips_teacher ON short_clips USING btree (teacher_id, cre
 
 ALTER TABLE ONLY teacher_themes
     ADD CONSTRAINT teacher_themes_teacher_id_fkey FOREIGN KEY (teacher_id) REFERENCES teachers(teacher_id);
+
+-- Phase 61: which standards a teacher has marked as taught, per class.
+CREATE TABLE class_standards_taught (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    standard_code VARCHAR NOT NULL,
+    taught_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    taught_by UUID REFERENCES teachers(teacher_id) ON DELETE SET NULL,
+    PRIMARY KEY (class_id, standard_code)
+);

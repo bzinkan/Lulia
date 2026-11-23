@@ -608,6 +608,7 @@ async def run_turn(
     parts: list[str] | None = None,
     look: str | None = None,
     prepared: bool = False,
+    standard_code: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -647,7 +648,7 @@ async def run_turn(
 
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
-        if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity", "look"):
+        if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity", "look", "from_standard"):
             decided = action
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
@@ -695,6 +696,28 @@ async def run_turn(
                 decided = "find"   # shelf before generation; make only once the options are on screen
                 ctx["make_after_find"] = True
 
+        # A standard chosen on the Curriculum page is the match. The shelf still comes first.
+        pinned_codes: list[dict] | None = None
+        if decided == "from_standard":
+            if not cls:
+                raise CreateError("Choose a class first.")
+            from src.lms_agents.tools.class_standards import class_standard, topic_from_wording
+            from src.lms_agents.tools.worksheet_library import normalize_standard_code
+            standard = class_standard(str(cls["class_id"]), (standard_code or "").strip())
+            if not standard:
+                raise CreateError("That standard is not in this class's curriculum.")
+            topic = topic_from_wording(standard["description"]) or standard["code"]
+            pinned_codes = [{
+                "code": standard["code"],
+                "short": normalize_standard_code(standard["code"]) or standard["code"],
+                "description": standard["description"],
+                "standard_id": None,
+            }]
+            ctx.pop("codes_note", None)
+            if not thread.get("title"):
+                thread["title"] = _title_for(topic)
+            decided, intent = "find", {"topic": topic, "template_id": template_id or "worksheet"}
+
         reply: dict
         # 3. Grade and subject are needed before standards mean anything.
         if decided in ("find", "make") and not (ctx.get("grade") and ctx.get("subject")):
@@ -738,7 +761,7 @@ async def run_turn(
             ctx["template_id"] = template_id or intent.get("template_id") or template_from_text(message) or ctx.get("template_id") or "worksheet"
             if question_count or intent.get("question_count") or count_from_text(message):
                 ctx["question_count"] = question_count or intent.get("question_count") or count_from_text(message)
-            codes = match_codes(cur, topic, ctx, teacher_id)
+            codes = pinned_codes if pinned_codes is not None else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
             cards = shelf_cards(conn, teacher_id, [c["code"] for c in codes], ctx.get("grade"), ctx.get("subject"))
             # Shelf before generation. When the shelf has nothing and the teacher

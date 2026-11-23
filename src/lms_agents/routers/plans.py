@@ -88,8 +88,10 @@ class ModifyPlanRequest(BaseModel):
     weeks: list[dict] | None = None       # multi-week (unit) edits — keeps the stored weeks[] in sync
 
 
+# Plain `def`: FastAPI runs it on a worker thread, because the planner's model calls
+# take over a minute and must not stop the server answering anyone else.
 @router.post("/suggest")
-async def suggest_plan(
+def suggest_plan(
     req: SuggestPlanRequest,
     teacher_id: str = Depends(require_teacher),
 ):

@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.tools import create_orchestrator as orch
 from src.lms_agents.tools.auth import require_teacher
@@ -36,7 +36,7 @@ def get_db():
 
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
-TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "diagram_activity", "look")
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "diagram_activity", "look", "from_standard")
 
 
 class TurnRequest(BaseModel):
@@ -52,6 +52,7 @@ class TurnRequest(BaseModel):
     diagram_id: Optional[str] = None        # diagram_activity: the library drawing to label online
     parts: Optional[List[str]] = None       # diagram_activity: which of its parts (default: all)
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
+    standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
 
 
 class SendRequest(BaseModel):
@@ -103,7 +104,7 @@ async def post_turn(
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
-            diagram_id=req.diagram_id, parts=req.parts, look=req.look,
+            diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

@@ -1,5 +1,33 @@
 # Changelog
 
+## Phase 62 — Next Week covers what the teacher chose (2026-11-23)
+
+Brian was teaching Cellular to Multicellular, and his Next Week preview was about soil on a schoolyard slope. He had no way to choose the unit or tell Lulia what he wanted instead.
+
+- **Why it ignored his unit:** the planner only read curriculum rows dated to the week, and generated units have no dates. It was told there was no curriculum and chose its own topic.
+- **What are we covering?** Next Week opens on the current unit with the standards not yet taught selected. The teacher can change the unit or standards and add a note (`GET /next-week/focus`, `tools/week_focus.py`). A class with no curriculum picks from its state's topics or describes the week. Code checks the choice and holds every day to it.
+- **Tell Lulia what to change:** a general or specific message revises the preview (`POST /next-week/{id}/revise`, `tools/plan_reviser.py`). The model returns only the days it changed, every other day is copied through, named days limit the change, each day keeps its minutes, and Undo restores the week. Nothing is built until the teacher approves.
+- **Materials follow the lesson:** each day has a plain topic that becomes its sheet's Topic. A day the teacher changed, or a plan with a note, is made fresh instead of being swapped for a shelf sheet.
+- **Clearer days:** each card shows its standards and format, and opens the full lesson.
+- **A live outage risk fixed:** the preview ran on the server's event loop. One 81-second preview stopped the API answering health checks and ECS replaced it. Preview, revise and the older `/plans/suggest` now run on worker threads. During a real preview, 228 health checks all passed, the slowest in 0.016 seconds.
+- **Privacy:** notes and messages go through `roster_privacy` before any model call, and stored days never keep a student token.
+- Checked with the real model in a browser on a clean stack with Ohio's standards: a focused week with a note, a one-day change that left the other four days identical, undo, and a whole-week change (84 seconds). A real sheet built from the revised Wednesday stayed on its topic and passed the checker ($0.049). The two changes cost $0.030.
+- Not checked: pressing Approve & build through the job runner on this stack. One day's material was built directly instead.
+- Tests: `tests/test_week_focus.py`.
+
+
+## Phase 61 — A panel for each standard, and taught means taught (2026-11-23)
+
+Brian clicked a standard on the Curriculum page and nothing happened. The rows only showed a code, and their circles turned green by themselves as soon as a sheet was made, so a class could move to the next unit before anything was taught.
+
+- **The panel:** each standard now shows its wording in the list. Clicking it opens what it says, the sheets made for it in this class, Make a sheet and Mark as taught (`GET /classes/{id}/intelligence/curriculum/standards`, `tools/class_standards.py`). A refined sheet replaces its earlier version in the list, and a prepared draft is not listed until kept.
+- **Taught means taught:** only the teacher's tap writes `class_standards_taught` (alembic `0021_standards_taught`, `PUT .../curriculum/standards/taught`). Progress, the standards still to teach and the class's position read it. Nothing was backfilled, because a sheet made is not a lesson taught. A unit moves on when all of its standards are taught, and Undo reopens it.
+- **Make a sheet** opens Create on that standard (action `from_standard`). The code is pinned, the standard's first sentence is the Topic, and the shelf still comes first.
+- A unit with no standards no longer moves on by itself.
+- Checked in a browser on a clean stack with Ohio's standards: the circle, the panel, Mark as taught, Undo and Make a sheet. One real sheet made from 6.LS.2 (5 questions, approved by the checker, $0.049) appeared in the panel and left progress unchanged.
+- Tests: `tests/test_class_standards.py`.
+
+
 ## Phase 60 — Curriculum units from a state's own topics (2026-11-23)
 
 Brian chose One Unit for 6th grade science in Ohio on the live site, pressed Generate, and nothing appeared. He also asked to choose which Ohio unit to build.

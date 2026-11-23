@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight, BookOpen, CalendarDays, CheckCircle, FileText, Loader2,
-  ImagePlus, Languages, ListPlus, RefreshCw, Scissors, ShieldCheck, Sparkles,
-  Upload, Wand2,
+  ImagePlus, Languages, ListPlus, RefreshCw, Scissors, Send, ShieldCheck, Sparkles,
+  Undo2, Upload, Wand2, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -26,6 +26,43 @@ const ARTIFACT_ACTIONS = [
   { id: 'add_word_bank', label: 'Add word bank', icon: ListPlus },
   { id: 'add_ell_support', label: 'Add ELL support', icon: Languages },
 ];
+
+const TEMPLATE_LABELS = {
+  worksheet: 'Worksheet',
+  morning_work: 'Morning work',
+  homework_packet: 'Homework packet',
+  quiz_test: 'Quiz',
+  exit_ticket: 'Exit ticket',
+  slides: 'Slides',
+  interactive: 'Interactive',
+};
+
+const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
+
+function templateLabel(id) {
+  return TEMPLATE_LABELS[id] || String(id || 'Material').replace(/_/g, ' ');
+}
+
+function plainError(error) {
+  const fallback = "Lulia couldn't do that. Check your connection and try again.";
+  const message = String(error?.message || '');
+  const match = message.match(/^API \d+: ([\s\S]*)$/);
+  if (!match) return message || fallback;
+  try {
+    const body = JSON.parse(match[1]);
+    const said = body.error || body.detail;
+    return typeof said === 'string' ? said : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// What is left to teach in a unit. A finished unit offers all of it again.
+function defaultCodes(unit) {
+  if (!unit) return [];
+  const left = unit.standards.filter(s => !s.taught).map(s => s.code);
+  return left.length ? left : unit.standards.map(s => s.code);
+}
 
 // All week math is done in LOCAL calendar days. Mixing a local getDay() with
 // toISOString() (UTC) shifted week_start by a day for every teacher west of UTC.
@@ -63,14 +100,113 @@ export default function NextWeekPage() {
   const [artifactBusy, setArtifactBusy] = useState({});
   const [error, setError] = useState(null);
 
+  // What the week covers
+  const [focus, setFocus] = useState(null);
+  const [unitId, setUnitId] = useState('');
+  const [pickedCodes, setPickedCodes] = useState([]);
+  const [note, setNote] = useState('');
+
+  // Reading a day and asking for changes
+  const [openDay, setOpenDay] = useState(null);
+  const [chatInput, setChatInput] = useState('');
+  const [revising, setRevising] = useState(false);
+  const [changedDays, setChangedDays] = useState([]);
+  const chatRef = useRef(null);
+
   useEffect(() => {
     if (!activeClassId) return;
+    setPlan(null); setPack(null); setError(null); setNote(''); setOpenDay(null); setChangedDays([]);
     loadDna();
+    loadFocus();
   }, [activeClassId]);
+
+  useEffect(() => {
+    const el = chatRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [plan?.chat?.length, revising]);
 
   const dnaSummary = dna?.summary_json;
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
   const generatedAssignments = pack?.assignments || plan?.generation_progress?.assignments || [];
+  const focusUnits = focus?.units || [];
+  const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
+  const focusReady = chosenUnit
+    ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
+    : note.trim().length > 0;
+  const canPreview = !busy && !revising && focus !== null && include.length > 0 && focusReady;
+  const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
+  const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
+
+  async function loadFocus() {
+    setFocus(null);
+    try {
+      const data = await apiFetch(`/api/v1/next-week/focus?class_id=${encodeURIComponent(activeClassId)}`);
+      setFocus(data);
+      const unit = data.units.find(u => u.unit_id === data.current_unit_id) || null;
+      setUnitId(unit?.unit_id || '');
+      setPickedCodes(defaultCodes(unit));
+    } catch {
+      setFocus({ source: 'none', units: [], current_unit_id: null });
+      setUnitId('');
+      setPickedCodes([]);
+    }
+  }
+
+  function chooseUnit(id) {
+    const unit = focusUnits.find(u => u.unit_id === id) || null;
+    setUnitId(id);
+    setPickedCodes(defaultCodes(unit));
+  }
+
+  function toggleCode(code) {
+    setPickedCodes(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
+  }
+
+  function applyRevision(result) {
+    setPlan(prev => ({
+      ...prev,
+      daily_plans: result.daily_plans,
+      chat: result.chat,
+      can_undo: result.can_undo,
+      revision: result.revision,
+    }));
+    setChangedDays(result.changed_days || []);
+  }
+
+  async function reviseWeek(event) {
+    event?.preventDefault?.();
+    const message = chatInput.trim();
+    if (!message || !canRevise || revising) return;
+    const before = plan.chat || [];
+    setRevising(true); setError(null); setChatInput('');
+    setPlan(prev => ({ ...prev, chat: [...before, { role: 'teacher', text: message }] }));
+    try {
+      const result = await apiFetch(`/api/v1/next-week/${plan.plan_id}/revise`, {
+        method: 'POST',
+        body: JSON.stringify({ message }),
+      });
+      applyRevision(result);
+    } catch (e) {
+      setPlan(prev => ({ ...prev, chat: before }));
+      setChatInput(message);
+      setError(plainError(e));
+    } finally {
+      setRevising(false);
+    }
+  }
+
+  async function undoRevision() {
+    if (!canRevise || revising) return;
+    setRevising(true); setError(null);
+    try {
+      const result = await apiFetch(`/api/v1/next-week/${plan.plan_id}/undo`, { method: 'POST' });
+      applyRevision(result);
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setRevising(false);
+    }
+  }
 
   async function loadDna() {
     try {
@@ -99,8 +235,8 @@ export default function NextWeekPage() {
   }
 
   async function preview() {
-    if (!activeClassId) return;
-    setBusy(true); setError(null); setPlan(null); setPack(null);
+    if (!activeClassId || !canPreview) return;
+    setBusy(true); setError(null); setPlan(null); setPack(null); setChangedDays([]); setOpenDay(null);
     try {
       const data = await apiFetch('/api/v1/next-week/preview', {
         method: 'POST',
@@ -110,18 +246,21 @@ export default function NextWeekPage() {
           days,
           include,
           content_source: 'curriculum',
+          unit_id: unitId || null,
+          standards: chosenUnit ? pickedCodes : [],
+          note: note.trim() || null,
         }),
       });
       setPlan(data);
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setBusy(false);
     }
   }
 
   async function approve() {
-    if (!plan?.plan_id) return;
+    if (!plan?.plan_id || revising) return;
     setApproving(true); setError(null);
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
@@ -210,7 +349,7 @@ export default function NextWeekPage() {
   }
 
   return (
-    <div className="max-w-[1120px] mx-auto space-y-6">
+    <div className="max-w-[1120px] mx-auto space-y-6 pb-24">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
           <h1 className="font-serif text-[28px]" style={{ color: 'var(--text-dark)' }}>
@@ -226,11 +365,12 @@ export default function NextWeekPage() {
             style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
             <Upload className="w-4 h-4" /> Add materials
           </Link>
-          <button onClick={preview} disabled={busy || include.length === 0}
+          <button onClick={preview} disabled={!canPreview}
+            title={focusReady ? undefined : 'Choose what this week covers first'}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
             style={{ background: 'var(--coral)' }}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            Build preview
+            {busy ? 'Building your week...' : 'Build preview'}
           </button>
         </div>
       </div>
@@ -241,6 +381,98 @@ export default function NextWeekPage() {
         </div>
       )}
 
+      <section aria-labelledby="week-focus-title" className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+        <h2 id="week-focus-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
+          What are we covering?
+        </h2>
+        <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
+          {focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
+          {focus?.source === 'state' && `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`}
+          {focus?.source === 'none' && 'Tell Lulia what you are teaching this week.'}
+          {focus === null && 'Loading your units...'}
+        </p>
+        {focus?.note && (
+          <p className="text-[12px] rounded-lg px-3 py-2 mt-3" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+            {focus.note}
+          </p>
+        )}
+
+        {focus && (
+          <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
+            <div>
+              {focusUnits.length > 0 && (
+                <>
+                  <label htmlFor="week-unit" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
+                    Unit
+                  </label>
+                  <select id="week-unit" value={unitId} disabled={busy} onChange={e => chooseUnit(e.target.value)}
+                    className="w-full rounded-xl px-3 py-2 text-[14px]"
+                    style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                    {focus.source !== 'curriculum' && <option value="">Choose a unit...</option>}
+                    {focusUnits.map(unit => (
+                      <option key={unit.unit_id} value={unit.unit_id}>
+                        {unit.name}{unit.unit_id === focus.current_unit_id ? ' (current)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+
+              {chosenUnit && chosenUnit.standards.length > 0 && (
+                <fieldset className="mt-3" disabled={busy}>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+                      Standards for this week
+                    </legend>
+                    <div className="flex gap-3 text-[12px] font-semibold">
+                      <button type="button" onClick={() => setPickedCodes(chosenUnit.standards.map(s => s.code))} style={{ color: 'var(--coral)' }}>
+                        All
+                      </button>
+                      <button type="button" onClick={() => setPickedCodes([])} style={{ color: 'var(--text-mid)' }}>
+                        None
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-1">
+                    {chosenUnit.standards.map(standard => {
+                      const picked = pickedCodes.includes(standard.code);
+                      return (
+                        <label key={standard.code} className="flex items-start gap-2 rounded-xl px-3 py-2 cursor-pointer focus-within:ring-2"
+                          style={{ background: picked ? 'var(--cream)' : 'white', border: picked ? '1px solid var(--coral)' : '1px solid var(--border)' }}>
+                          <input type="checkbox" checked={picked} onChange={() => toggleCode(standard.code)} className="mt-0.5" style={{ accentColor: 'var(--coral)' }} />
+                          <span className="text-[11px] font-mono font-bold flex-shrink-0 mt-0.5" style={{ color: 'var(--text-mid)' }}>{standard.code}</span>
+                          <span className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+                            {standard.description || 'Wording not on file'}
+                          </span>
+                          {standard.taught && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--green-bg, #DCFCE7)', color: 'var(--green-text, #16A34A)' }}>
+                              Taught
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {pickedCodes.length === 0 && (
+                    <p className="text-[12px] mt-2" style={{ color: 'var(--text-mid)' }}>Choose at least one standard.</p>
+                  )}
+                </fieldset>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="week-note" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
+                {focusUnits.length > 0 ? 'Anything else for this week? (optional)' : 'What are you covering?'}
+              </label>
+              <textarea id="week-note" value={note} disabled={busy} maxLength={600} rows={5} onChange={e => setNote(e.target.value)}
+                placeholder="For example: microscope lab on Wednesday, no homework on Friday."
+                className="w-full rounded-xl px-3 py-2 text-[13px] resize-none"
+                style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+            </div>
+          </div>
+        )}
+      </section>
+
       <section className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4">
         <div className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <div className="flex items-start justify-between gap-3">
@@ -249,7 +481,7 @@ export default function NextWeekPage() {
                 What Lulia learned
               </h2>
               <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
-                This pack uses your curriculum position, uploaded examples, and class context.
+                This pack uses what you chose above, your uploaded examples, and class context.
               </p>
             </div>
             <button onClick={analyzeDna} disabled={busy}
@@ -327,7 +559,7 @@ export default function NextWeekPage() {
                 Review the week, then approve to build materials.
               </p>
             </div>
-            <button onClick={approve} disabled={approving}
+            <button onClick={approve} disabled={approving || revising}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
               style={{ background: 'var(--sage)' }}>
               {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
@@ -335,29 +567,154 @@ export default function NextWeekPage() {
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
-            {dailyPlans.map(day => (
-              <div key={`${day.day}-${day.date}`} className="rounded-xl p-4" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
-                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
-                  {day.day} {day.date ? `· ${day.date}` : ''}
-                </div>
-                <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
-                  {day.title || 'Lesson day'}
-                </h3>
-                <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
-                  {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
-                </p>
-                <div className="flex flex-wrap gap-1 mt-3">
-                  {(day.work_orders || []).map((wo, idx) => (
-                    <span key={idx} className="text-[10px] px-2 py-0.5 rounded-full"
-                      style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                      {wo.output_template_id}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
+            {dailyPlans.map(day => {
+              const changed = changedDays.includes(String(day.day || '').toLowerCase().slice(0, 3));
+              return (
+                <button key={`${day.day}-${day.date}`} type="button" onClick={() => setOpenDay(day.day)}
+                  aria-label={`Open ${DAY_LABELS[day.day] || day.day}: ${day.title || 'Lesson day'}`}
+                  className="rounded-xl p-4 text-left transition-colors hover:bg-black/5"
+                  style={{ background: 'var(--cream)', border: changed ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+                      {day.day} {day.date ? `· ${day.date}` : ''}
+                    </div>
+                    {changed && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ background: 'var(--coral)' }}>
+                        CHANGED
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                    {day.title || 'Lesson day'}
+                  </h3>
+                  <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
+                    {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
+                  </p>
+                  {(day.standards || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-3">
+                      {day.standards.map(code => (
+                        <span key={code} className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'white', color: 'var(--text-mid)' }}>
+                          {code}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {(day.work_orders || []).map((wo, idx) => (
+                      <span key={idx} className="text-[10px] px-2 py-0.5 rounded-full"
+                        style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                        {templateLabel(wo.output_template_id)}
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
           </div>
+
+          {canRevise && (
+            <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
+              <div className="flex flex-wrap items-center gap-3 mb-2">
+                <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>
+                  Tell Lulia what to change
+                </h3>
+                {plan.can_undo && (
+                  <button type="button" onClick={undoRevision} disabled={revising}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-bold disabled:opacity-50"
+                    style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                    <Undo2 className="w-3.5 h-3.5" /> Undo last change
+                  </button>
+                )}
+              </div>
+
+              {((plan.chat || []).length > 0 || revising) && (
+                <div ref={chatRef} aria-live="polite" className="space-y-2 max-h-[220px] overflow-y-auto mb-3 pr-1">
+                  {(plan.chat || []).map((entry, index) => (
+                    <div key={index} className={`flex ${entry.role === 'teacher' ? 'justify-end' : 'justify-start'}`}>
+                      <p className="max-w-[80%] rounded-xl px-3 py-2 text-[13px]"
+                        style={entry.role === 'teacher'
+                          ? { background: 'var(--coral)', color: 'white' }
+                          : { background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}>
+                        {entry.text}
+                      </p>
+                    </div>
+                  ))}
+                  {revising && (
+                    <div className="flex items-center gap-2 text-[13px]" role="status" style={{ color: 'var(--text-mid)' }}>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Lulia is updating your week. A big change can take a minute.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <form onSubmit={reviseWeek} className="flex gap-2">
+                <label htmlFor="week-change" className="sr-only">Tell Lulia what to change</label>
+                <input id="week-change" value={chatInput} maxLength={600} disabled={revising}
+                  onChange={e => setChatInput(e.target.value)}
+                  placeholder='Try "make it more hands-on" or "change Wednesday to a microscope lab"'
+                  className="flex-1 min-w-0 rounded-xl px-3 py-2.5 text-[13px]"
+                  style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+                <button type="submit" disabled={revising || !chatInput.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
+                  style={{ background: 'var(--coral)' }}>
+                  <Send className="w-4 h-4" /> Send
+                </button>
+              </form>
+              <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>
+                Lulia changes only what you ask. Nothing is built until you approve.
+              </p>
+            </div>
+          )}
         </section>
+      )}
+
+      {shownDay && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setOpenDay(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="day-title"
+            className="rounded-card p-6 w-full max-w-2xl mx-4 max-h-[88vh] overflow-y-auto"
+            style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
+            onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+                  {DAY_LABELS[shownDay.day] || shownDay.day} {shownDay.date ? `· ${shownDay.date}` : ''}
+                </div>
+                <h3 id="day-title" className="font-serif text-[22px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                  {shownDay.title || 'Lesson day'}
+                </h3>
+                {shownDay.topic && shownDay.topic !== shownDay.title && (
+                  <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{shownDay.topic}</p>
+                )}
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setOpenDay(null)} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5 mt-3">
+              {(shownDay.standards || []).map(code => (
+                <span key={code} className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
+                  {code}
+                </span>
+              ))}
+              {(shownDay.work_orders || []).map((wo, idx) => (
+                <span key={idx} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                  {templateLabel(wo.output_template_id)}
+                </span>
+              ))}
+            </div>
+            <ol className="mt-4 space-y-3">
+              {(shownDay.procedures || []).map((step, index) => (
+                <li key={index} className="rounded-xl px-4 py-3" style={{ background: 'var(--cream)' }}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{step.phase}</span>
+                    <span className="text-[12px] flex-shrink-0" style={{ color: 'var(--text-light)' }}>{step.duration_minutes} min</span>
+                  </div>
+                  <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{step.description}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
       )}
 
       {(approving || generatedAssignments.length > 0) && (

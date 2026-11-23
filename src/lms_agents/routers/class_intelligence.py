@@ -22,6 +22,7 @@ from src.lms_agents.tools.class_intelligence import (
     get_standards_coverage,
     override_position,
 )
+from src.lms_agents.tools.class_standards import set_standard_taught, standards_for_class
 from src.lms_agents.tools.curriculum_generator import generate_curriculum_from_standards, units_for_class
 
 log = logging.getLogger(__name__)
@@ -240,6 +241,37 @@ async def curriculum_jump_endpoint(class_id: str, req: PositionOverrideRequest):
     except Exception as e:
         log.error(f"[ClassIntel API] Position jump failed: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+class StandardTaughtRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=120)
+    taught: bool
+
+
+@router.get("/curriculum/standards")
+def curriculum_standards_endpoint(class_id: str):
+    """Each standard in this class's curriculum: its wording, its sheets, and whether it is taught."""
+    try:
+        return standards_for_class(class_id)
+    except Exception as e:
+        log.error(f"[ClassIntel API] Curriculum standards failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load these standards. Try again."}, status_code=500)
+
+
+@router.put("/curriculum/standards/taught")
+def standard_taught_endpoint(
+    class_id: str,
+    req: StandardTaughtRequest,
+    teacher_id: str = Depends(require_teacher),
+):
+    """The teacher marks a standard as taught, or takes the mark back."""
+    try:
+        return set_standard_taught(class_id, teacher_id, req.code, req.taught)
+    except LookupError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except Exception as e:
+        log.error(f"[ClassIntel API] Marking a standard failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't save that. Try again."}, status_code=500)
 
 
 class GenerateCurriculumRequest(BaseModel):
