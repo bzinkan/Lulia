@@ -42,6 +42,15 @@ def _ensure_row(cur, conn, class_id: str) -> None:
         log.info(f"[ClassIntel] Initialized intelligence row for class {class_id}")
 
 
+def _taught_codes(cur, class_id: str) -> set[str]:
+    """The standards the teacher has marked as taught. A sheet being made is not one of them."""
+    cur.execute(
+        "SELECT standard_code FROM class_standards_taught WHERE class_id = %s::uuid",
+        (str(class_id),),
+    )
+    return {row["standard_code"] if isinstance(row, dict) else row[0] for row in cur.fetchall()}
+
+
 def mark_has_curriculum(cur, class_id: str) -> None:
     """Marks a class as having a curriculum, in the transaction that saved its units.
 
@@ -444,7 +453,7 @@ def rebuild_ai_context(class_id: str) -> str:
                 c = s.get("code", "")
                 tp = s.get("times_practiced", 1)
                 codes.append(f"{c} ({tp}x practiced)" if tp > 1 else c)
-            parts.append(f"Standards covered this year: {', '.join(codes)}")
+            parts.append(f"Standards practiced on sheets this year: {', '.join(codes)}")
 
         # Standards in progress
         in_prog = row.get("standards_in_progress") or []
@@ -749,14 +758,8 @@ def get_current_curriculum_context(class_id: str) -> dict | None:
         if not units:
             return None
 
-        # Get covered standards from class_intelligence
-        covered_raw = intel.get("standards_covered") or []
-        covered = set()
-        for item in covered_raw:
-            if isinstance(item, dict):
-                covered.add(item.get("code", ""))
-            elif isinstance(item, str):
-                covered.add(item)
+        # A standard counts once the teacher has marked it taught, not when a sheet is made.
+        covered = _taught_codes(cur, class_id)
 
         # Determine current unit
         current_unit = None
@@ -848,15 +851,15 @@ def override_position(class_id: str, target_calendar_id: str) -> None:
 
 def auto_advance_position(class_id: str) -> None:
     """
-    Called after standards_covered changes. If the current unit is fully covered,
+    Called after a sheet is made or a standard is marked. If the current unit is fully taught,
     advance current_calendar_id to the next unit with uncovered standards.
     """
     ctx = get_current_curriculum_context(class_id)
     if not ctx:
         return
 
-    # If current unit still has uncovered standards, don't advance
-    if ctx.get("standards_to_teach"):
+    # A unit moves on only when every standard is taught. A unit with no standards never does.
+    if ctx.get("standards_to_teach") or not ctx.get("standards_already_covered_in_unit"):
         return
 
     # Current unit is fully covered — find the next unit with gaps
@@ -871,18 +874,7 @@ def auto_advance_position(class_id: str) -> None:
         )
         units = [dict(r) for r in cur.fetchall()]
 
-        intel_cur = conn.cursor(cursor_factory=RealDictCursor)
-        intel_cur.execute("SELECT standards_covered FROM class_intelligence WHERE class_id = %s", (class_id,))
-        intel = intel_cur.fetchone()
-        intel_cur.close()
-
-        covered_raw = (intel or {}).get("standards_covered") or []
-        covered = set()
-        for item in covered_raw:
-            if isinstance(item, dict):
-                covered.add(item.get("code", ""))
-            elif isinstance(item, str):
-                covered.add(item)
+        covered = _taught_codes(cur, class_id)
 
         # Mark current unit as completed
         current_cal_id = ctx.get("current_calendar_id")
@@ -937,8 +929,8 @@ def get_standards_coverage(class_id: str) -> dict:
     """
     Get standards coverage for a class — works WITH or WITHOUT a curriculum.
 
-    Without curriculum: flat list of covered standard codes from activity log.
-    With curriculum: grouped by unit with per-unit completion percentages.
+    Without curriculum: flat list of standards with sheets, from the activity log.
+    With curriculum: grouped by unit, and a standard counts once the teacher marks it taught.
     """
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -962,6 +954,7 @@ def get_standards_coverage(class_id: str) -> dict:
         has_curriculum = (intel or {}).get("has_curriculum", False)
 
         if has_curriculum:
+            taught = _taught_codes(cur, class_id)
             # Get curriculum units
             cur.execute(
                 """SELECT calendar_id, unit_name, topic, standards_scheduled,
@@ -976,7 +969,7 @@ def get_standards_coverage(class_id: str) -> dict:
             total_covered = 0
             for row in cur.fetchall():
                 unit_stds = _extract_standard_codes(row["standards_scheduled"])
-                unit_covered = [s for s in unit_stds if s in covered_codes]
+                unit_covered = [s for s in unit_stds if s in taught]
                 total_stds += len(unit_stds)
                 total_covered += len(unit_covered)
                 units.append({
@@ -988,7 +981,7 @@ def get_standards_coverage(class_id: str) -> dict:
                     "standards_total": len(unit_stds),
                     "standards_covered": len(unit_covered),
                     "standards_list": [
-                        {"code": s, "covered": s in covered_codes}
+                        {"code": s, "covered": s in taught}
                         for s in unit_stds
                     ],
                     "pct": round(len(unit_covered) / max(len(unit_stds), 1) * 100, 1),

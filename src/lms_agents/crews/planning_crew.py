@@ -31,6 +31,8 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
+from src.lms_agents.tools import week_focus
+from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +170,7 @@ def run_planner(
     custom_prompt: str | None = None,
     standards_input: str | None = None,
     period_length_minutes: int | None = None,
+    focus: dict | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -179,6 +182,8 @@ def run_planner(
             or 'custom' (free-form prompt). Defaults to 'curriculum'.
         custom_prompt: teacher's description of what to teach (when content_source='custom').
         standards_input: comma-separated standard codes (when content_source='standards').
+        focus: the unit, standards and note the teacher chose (tools/week_focus). It wins over
+            the calendar, and the finished plan is held to it.
 
     Returns a complete plan JSON with daily_plans and work_orders.
     """
@@ -228,9 +233,32 @@ def run_planner(
     else:
         calendar_context = "\nNo curriculum calendar entries for this week."
 
+    # Generated units have no dates, so a week with no dated row uses the class's current unit.
+    if focus is None and not calendar and content_source in (None, "curriculum"):
+        focus = week_focus.current_unit_focus(class_id)
+
+    hidden_note = ""
+    if focus and focus.get("note"):
+        roster_conn = get_connection()
+        roster_cur = roster_conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            hidden_note = load_roster(roster_cur, teacher_id).hide(focus["note"])   # decision 10
+        finally:
+            roster_cur.close()
+            roster_conn.close()
+
     # Handle content source — what should the planner teach?
     standards = []  # Initialize to empty list for all paths
-    if content_source == 'custom' and custom_prompt:
+    if focus:
+        standards = focus["standards"]
+        standards_from_calendar = [s["code"] for s in standards]
+        standards_text = week_focus.standards_text(focus) or "No listed standards. Follow the teacher's choice below."
+        calendar_context = (
+            f"\nThe teacher chose this week's unit: {focus['unit_name']}"
+            if focus.get("unit_name") else "\nThe teacher described this week in their own words below."
+        )
+        log.info(f"[Planner] Using the teacher's focus: {focus.get('unit_name')} ({len(standards)} standards)")
+    elif content_source == 'custom' and custom_prompt:
         # Teacher specified what to teach via free-form prompt
         standards_text = f"TEACHER'S CUSTOM FOCUS: {custom_prompt}"
         standards_from_calendar = []  # Don't use calendar standards
@@ -305,6 +333,7 @@ def run_planner(
             "output_template_id": "lesson_plan",
             "question_count": 0,
             "difficulty_distribution": {},
+            "topic": week_focus.brief_topic(focus, hidden_note) if focus else None,
         },
         curriculum_output={"standards": standards, "subject": subject, "grade_level": grade},
         kb_chunks=None,
@@ -374,7 +403,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-
+{week_focus.prompt_section(focus, hidden_note) if focus else ''}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -528,6 +557,10 @@ Respond with ONLY the JSON object."""
     plan_data["subject"] = subject
     plan_data["pedagogy_brief"] = pedagogy_brief
     plan_data["pedagogy_pack_id"] = (pedagogy_brief or {}).get("_pack_id")
+    if focus:
+        plan_data["daily_plans"] = week_focus.hold_days_to_focus(plan_data.get("daily_plans"), focus)
+        plan_data["focus"] = focus
+        plan_data["revision"] = 0
 
     # Store plan in database
     plan_id = _store_plan(
@@ -844,6 +877,7 @@ def _build_plan_work_orders(
     accommodation_versions is mapped to engine profile ids so the durable
     finalize step regenerates accommodation copies."""
     materials = []
+    teacher_note = bool((plan_data.get("focus") or {}).get("note"))
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
         for i, wo in enumerate(dp.get("work_orders", [])):
@@ -875,7 +909,12 @@ def _build_plan_work_orders(
                 "refinement_config": wo_config,
                 "accommodation_versions": accommodation_profiles,
             }
-            materials.append({"day": day, "template": template, "work_order": work_order})
+            # A focused plan's material is written from that day's topic, and what the teacher
+            # asked for by name is made fresh instead of being swapped for a shelf sheet.
+            if dp.get("topic"):
+                work_order["topic"] = dp["topic"]
+            fresh = teacher_note or bool(wo_config.get("teacher_changed"))
+            materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 
 
@@ -943,7 +982,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
     materials, slim = [], []
     for b in built:
         attached = None
-        if material_source() == "library":
+        if material_source() == "library" and not b.get("fresh"):
             attached = _attach_library_material(b["work_order"], b["day"], plan_id)
 
         if attached and attached.get("assignment_id"):

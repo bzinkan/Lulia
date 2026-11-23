@@ -69,6 +69,7 @@ export default function CreatePage() {
   const [preview, setPreview] = useState(null);
   const [printingCard, setPrintingCard] = useState(null); // a shelf card in the Print dialog
   const listRef = useRef(null);
+  const startedFromStandard = useRef(false);
 
   const loadThreads = useCallback(async () => {
     try {
@@ -104,10 +105,22 @@ export default function CreatePage() {
 
   useEffect(() => {
     loadThreads();
+    // "Make a sheet" on the Curriculum page opens a new thread on that standard, once.
+    const query = new URLSearchParams(window.location.search);
+    const standard = query.get('standard');
+    const classId = query.get('class');
+    if (standard && classId && !startedFromStandard.current) {
+      startedFromStandard.current = true;
+      window.history.replaceState(null, '', '/create');
+      resetThread();
+      sendTurn({ thread_id: null, class_id: classId, artifact_id: null, action: 'from_standard', standard_code: standard });
+      return;
+    }
+    if (startedFromStandard.current) return;
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
     if (last) openThread(last, { quiet: true });
-  }, [loadThreads, openThread]);
+  }, [loadThreads, openThread, resetThread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the newest turn in view.
   useEffect(() => {

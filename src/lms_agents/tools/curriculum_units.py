@@ -218,6 +218,45 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
     return [dict(r) for r in cur.fetchall()]
 
 
+def standard_wordings(
+    codes: Iterable[str],
+    state_code: Optional[str],
+    grade_level: Optional[str],
+    subject: Optional[str],
+) -> dict[str, str]:
+    """The text of each code: the state's current wording first, then any active framework."""
+    wanted = {code for code in codes if is_real_code(code)}
+    if not wanted:
+        return {}
+    found: dict[str, str] = {}
+    if state_code and grade_level and subject:
+        for standard in load_state_units(state_code, grade_level, subject)["standards"]:
+            if standard["code"] in wanted:
+                found[standard["code"]] = standard["description"]
+    missing = wanted - found.keys()
+    if not missing:
+        return found
+
+    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            f"""SELECT DISTINCT ON (s.code) s.code, s.description
+                  FROM standards s
+                  JOIN standards_frameworks f ON f.framework_id = s.framework_id
+                 WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
+                 ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
+            (sorted(missing), *grade_params, state_code),
+        )
+        for row in cur.fetchall():
+            found[row["code"]] = _one_line(row["description"])
+    finally:
+        cur.close()
+        conn.close()
+    return found
+
+
 def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
     """The units a teacher can choose from. A state that is not loaded falls back to Common Core and says so."""
     canonical = standards_subject(subject) or subject

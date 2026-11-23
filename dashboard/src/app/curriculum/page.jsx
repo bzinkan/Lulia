@@ -23,6 +23,12 @@ function plainError(error) {
   }
 }
 
+function shortDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export default function CurriculumPage() {
   const { activeClassId, classes } = useClassContext();
   const { teacher } = useAuth();
@@ -32,6 +38,12 @@ export default function CurriculumPage() {
   const [position, setPosition] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expandedUnit, setExpandedUnit] = useState(null);
+
+  // One standard: its wording, sheets and taught mark
+  const [standards, setStandards] = useState({});
+  const [openCode, setOpenCode] = useState(null);
+  const [markingCode, setMarkingCode] = useState(null);
+  const [standardError, setStandardError] = useState('');
 
   // Generate form state
   const [showGenerate, setShowGenerate] = useState(false);
@@ -44,6 +56,8 @@ export default function CurriculumPage() {
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
+    setOpenCode(null);
+    setStandardError('');
     if (activeClassId) loadData();
   }, [activeClassId]);
 
@@ -75,8 +89,8 @@ export default function CurriculumPage() {
     };
   }, [showGenerate, genState, activeClassId]);
 
-  async function loadData() {
-    setLoading(true);
+  async function loadData({ quiet = false } = {}) {
+    if (!quiet) setLoading(true);
     try {
       const [gapsData, posData] = await Promise.all([
         apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/gaps`),
@@ -84,10 +98,33 @@ export default function CurriculumPage() {
       ]);
       setCoverage(gapsData);
       setPosition(posData);
+      if (gapsData?.has_curriculum) {
+        const detail = await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/standards`);
+        setStandards(detail.standards || {});
+      } else {
+        setStandards({});
+      }
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
+    }
+  }
+
+  async function setStandardTaught(code, taught) {
+    if (markingCode) return;
+    setMarkingCode(code);
+    setStandardError('');
+    try {
+      await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/standards/taught`, {
+        method: 'PUT',
+        body: JSON.stringify({ code, taught }),
+      });
+      await loadData({ quiet: true });
+    } catch (e) {
+      setStandardError(plainError(e));
+    } finally {
+      setMarkingCode(null);
     }
   }
 
@@ -162,6 +199,12 @@ export default function CurriculumPage() {
   }
 
   const hasCurriculum = coverage?.has_curriculum;
+  const openStandard = openCode
+    ? (standards[openCode] || { code: openCode, description: null, taught: false, taught_at: null, sheets: [], sheets_count: 0 })
+    : null;
+  const openUnitName = openCode
+    ? coverage?.units?.find(u => u.standards_list?.some(s => s.code === openCode))?.unit_name
+    : null;
 
   return (
     <div className="max-w-[900px] mx-auto">
@@ -181,7 +224,7 @@ export default function CurriculumPage() {
               {coverage.year_progress_pct}%
             </div>
             <div className="text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>
-              {coverage.total_covered} / {coverage.total_standards} standards
+              {coverage.total_covered} / {coverage.total_standards} standards taught
             </div>
           </div>
         )}
@@ -223,10 +266,10 @@ export default function CurriculumPage() {
           {coverage?.total_covered > 0 && (
             <div className="mt-6 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
               <p className="text-[12px] font-semibold" style={{ color: 'var(--text-light)' }}>
-                Even without a curriculum, we&apos;ve tracked your standards usage:
+                Even without a curriculum, Lulia keeps track of your sheets:
               </p>
               <p className="text-[14px] font-bold mt-1" style={{ color: 'var(--sage)' }}>
-                {coverage.total_covered} standards covered so far this year
+                {coverage.total_covered} {coverage.total_covered === 1 ? 'standard has' : 'standards have'} sheets so far this year
               </p>
             </div>
           )}
@@ -415,9 +458,135 @@ export default function CurriculumPage() {
         </div>
       )}
 
+      {/* One standard: what it says, its sheets, and whether it is taught */}
+      {openStandard && (
+        <div
+          className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
+          onClick={() => setOpenCode(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="standard-title"
+            className="rounded-card p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto"
+            style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 mb-3">
+              <span
+                className="text-[12px] font-mono font-bold px-2 py-0.5 rounded"
+                style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}
+              >
+                {openStandard.code}
+              </span>
+              {openUnitName && (
+                <span className="text-[12px] truncate" style={{ color: 'var(--text-light)' }}>{openUnitName}</span>
+              )}
+            </div>
+            <h3 id="standard-title" className="font-serif text-[19px] leading-snug mb-5" style={{ color: 'var(--text-dark)' }}>
+              {openStandard.description || "Lulia doesn't have the wording for this standard yet."}
+            </h3>
+
+            {openStandard.taught ? (
+              <div
+                className="flex items-center gap-2 rounded-xl px-3 py-2.5 mb-5"
+                style={{ background: 'var(--green-bg, #DCFCE7)' }}
+              >
+                <Check className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--green-text, #16A34A)' }} />
+                <span className="flex-1 text-[13px] font-semibold" style={{ color: 'var(--green-text, #16A34A)' }}>
+                  Taught {shortDate(openStandard.taught_at)}
+                </span>
+                <button
+                  type="button"
+                  disabled={markingCode === openStandard.code}
+                  onClick={() => setStandardTaught(openStandard.code, false)}
+                  className="text-[12px] font-semibold underline disabled:opacity-50"
+                  style={{ color: 'var(--text-mid)' }}
+                >
+                  Undo
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={markingCode === openStandard.code}
+                onClick={() => setStandardTaught(openStandard.code, true)}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px] text-white mb-5 disabled:opacity-50"
+                style={{ background: 'var(--sage)' }}
+              >
+                {markingCode === openStandard.code
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : <Check className="w-4 h-4" />}
+                Mark as taught
+              </button>
+            )}
+
+            <div className="text-[12px] font-semibold mb-2" style={{ color: 'var(--text-mid)' }}>
+              Sheets for this standard
+            </div>
+            {openStandard.sheets.length > 0 ? (
+              <div className="space-y-2 mb-5">
+                {openStandard.sheets.map(sheet => (
+                  <Link
+                    key={sheet.assignment_id}
+                    href={`/assignments/${sheet.assignment_id}`}
+                    className="flex items-center gap-2 rounded-xl px-3 py-2"
+                    style={{ background: 'white', border: '1px solid var(--border)' }}
+                  >
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[13px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>{sheet.title}</span>
+                      <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
+                        {[sheet.template_label, shortDate(sheet.created_at)].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <ChevronRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--text-light)' }} />
+                  </Link>
+                ))}
+                {openStandard.sheets_count > openStandard.sheets.length && (
+                  <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                    And {openStandard.sheets_count - openStandard.sheets.length} more
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[13px] mb-5" style={{ color: 'var(--text-light)' }}>No sheets yet.</p>
+            )}
+
+            {standardError && (
+              <p role="alert" className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--red-bg, #FEF2F2)', color: 'var(--red, #B91C1C)' }}>
+                {standardError}
+              </p>
+            )}
+
+            <div className="flex gap-3">
+              <Link
+                href={`/create?class=${encodeURIComponent(activeClassId)}&standard=${encodeURIComponent(openStandard.code)}`}
+                className="flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-white text-center"
+                style={{ background: 'var(--coral)' }}
+              >
+                Make a sheet
+              </Link>
+              <button
+                type="button"
+                onClick={() => setOpenCode(null)}
+                className="px-4 py-2.5 rounded-xl font-semibold text-[14px]"
+                style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Curriculum units list */}
       {hasCurriculum && coverage.units && (
         <div className="space-y-3">
+          {standardError && !openCode && (
+            <p role="alert" className="text-[13px] rounded-lg px-3 py-2" style={{ background: 'var(--red-bg, #FEF2F2)', color: 'var(--red, #B91C1C)' }}>
+              {standardError}
+            </p>
+          )}
           {coverage.units.map((unit, i) => {
             const isExpanded = expandedUnit === unit.calendar_id;
             const isCurrent = position?.has_curriculum &&
@@ -494,7 +663,7 @@ export default function CurriculumPage() {
                       <div className="text-[13px] font-bold" style={{
                         color: isComplete ? 'var(--green-text, #16A34A)' : 'var(--text-dark)'
                       }}>
-                        {unit.standards_covered}/{unit.standards_total}
+                        {unit.standards_covered}/{unit.standards_total} taught
                       </div>
                     </div>
                     <div className="w-[60px] h-2 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
@@ -518,30 +687,57 @@ export default function CurriculumPage() {
                 {isExpanded && (
                   <div className="px-4 pb-4" style={{ borderTop: '1px solid var(--border)' }}>
                     <div className="space-y-2 mt-3">
-                      {unit.standards_list?.map(std => (
-                        <div key={std.code} className="flex items-center gap-2 py-1">
-                          <div
-                            className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0"
-                            style={{
-                              background: std.covered ? 'var(--green-bg, #DCFCE7)' : 'var(--cream)',
-                              border: std.covered ? 'none' : '1px solid var(--border)',
-                            }}
-                          >
-                            {std.covered && (
-                              <Check className="w-3 h-3" style={{ color: 'var(--green-text, #16A34A)' }} />
-                            )}
+                      {unit.standards_list?.map(std => {
+                        const detail = standards[std.code];
+                        const sheetCount = detail?.sheets_count || 0;
+                        return (
+                          <div key={std.code} className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={std.covered}
+                              aria-label={std.covered ? `Mark ${std.code} as not taught` : `Mark ${std.code} as taught`}
+                              title={std.covered ? 'Taught. Click to undo.' : 'Mark as taught'}
+                              disabled={markingCode === std.code}
+                              onClick={() => setStandardTaught(std.code, !std.covered)}
+                              className="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 disabled:opacity-50"
+                              style={{
+                                background: std.covered ? 'var(--green-bg, #DCFCE7)' : 'var(--cream)',
+                                border: std.covered ? 'none' : '1px solid var(--border)',
+                              }}
+                            >
+                              {std.covered && (
+                                <Check className="w-3.5 h-3.5" style={{ color: 'var(--green-text, #16A34A)' }} />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setStandardError(''); setOpenCode(std.code); }}
+                              aria-label={`Open ${std.code}`}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left rounded-lg px-1.5 py-1 transition-colors hover:bg-black/5"
+                            >
+                              <span
+                                className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded flex-shrink-0"
+                                style={{
+                                  background: std.covered ? 'var(--green-bg, #DCFCE7)' : 'var(--cream)',
+                                  color: std.covered ? 'var(--green-text, #16A34A)' : 'var(--text-mid)',
+                                }}
+                              >
+                                {std.code}
+                              </span>
+                              <span className="flex-1 min-w-0 text-[13px] truncate" style={{ color: 'var(--text-mid)' }}>
+                                {detail?.description || ''}
+                              </span>
+                              {sheetCount > 0 && (
+                                <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--text-light)' }}>
+                                  {sheetCount} {sheetCount === 1 ? 'sheet' : 'sheets'}
+                                </span>
+                              )}
+                              <ChevronRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--text-light)' }} />
+                            </button>
                           </div>
-                          <span
-                            className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded"
-                            style={{
-                              background: std.covered ? 'var(--green-bg, #DCFCE7)' : 'var(--cream)',
-                              color: std.covered ? 'var(--green-text, #16A34A)' : 'var(--text-mid)',
-                            }}
-                          >
-                            {std.code}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* Unit actions */}
