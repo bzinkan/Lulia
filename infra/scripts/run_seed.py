@@ -28,6 +28,7 @@ def seed_command(prefix: str) -> list[str]:
 def main() -> int:
     import boto3
 
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # task logs can hold characters Windows cannot print
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", required=True)
     args = parser.parse_args()
@@ -50,18 +51,24 @@ def main() -> int:
         print("No real image yet. Run the Deploy workflow with 'prepare only' first.", file=sys.stderr)
         return 2
 
-    role = f"arn:aws:iam::{identity['Account']}:role/{NAME}-seed"
-    started = ecs.run_task(
-        cluster=NAME, taskDefinition=definition["taskDefinitionArn"], launchType="FARGATE", count=1,
-        networkConfiguration=network, startedBy="seed",
-        overrides={"taskRoleArn": role, "containerOverrides": [{"name": "migrate", "command": command}]},
-    )
-    if not started.get("tasks"):
-        print(f"The task did not start: {started.get('failures')}", file=sys.stderr)
-        return 1
-    task_arn = started["tasks"][0]["taskArn"]
+    # Never two loads at once: if one is already running, follow it.
+    running = ecs.list_tasks(cluster=NAME, startedBy="seed", desiredStatus="RUNNING")["taskArns"]
+    if running:
+        task_arn = running[0]
+        print(f"following the seed already running: {task_arn.rsplit('/', 1)[-1]}")
+    else:
+        role = f"arn:aws:iam::{identity['Account']}:role/{NAME}-seed"
+        started = ecs.run_task(
+            cluster=NAME, taskDefinition=definition["taskDefinitionArn"], launchType="FARGATE", count=1,
+            networkConfiguration=network, startedBy="seed",
+            overrides={"taskRoleArn": role, "containerOverrides": [{"name": "migrate", "command": command}]},
+        )
+        if not started.get("tasks"):
+            print(f"The task did not start: {started.get('failures')}", file=sys.stderr)
+            return 1
+        task_arn = started["tasks"][0]["taskArn"]
+        print(f"started {task_arn.rsplit('/', 1)[-1]}")
     task_id = task_arn.rsplit("/", 1)[-1]
-    print(f"started {task_id}")
 
     deadline = time.monotonic() + TIMEOUT_SECONDS
     token = None

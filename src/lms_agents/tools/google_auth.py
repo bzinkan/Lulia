@@ -6,15 +6,20 @@ Tokens are encrypted with AES-256 before storing in teachers.google_credentials_
 import json
 import logging
 import os
+import secrets
 from base64 import b64decode, b64encode
+from datetime import datetime, timedelta, timezone
 
 from cryptography.fernet import Fernet
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
+from jose import JWTError, jwt
 
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
+
+CONNECT_PURPOSE = "google_classroom_connect"
 
 SCOPES = [
     "https://www.googleapis.com/auth/classroom.coursework.students",
@@ -74,14 +79,47 @@ def get_oauth_flow(redirect_uri: str | None = None) -> Flow:
     return flow
 
 
+def sign_connect_state(teacher_id: str) -> str:
+    """A short-lived signed state. The callback has no session, so it trusts only this."""
+    from src.lms_agents.tools.auth import _jwt_secret, JWT_ALG
+
+    now = datetime.now(timezone.utc)
+    claims = {
+        "purpose": CONNECT_PURPOSE,
+        "teacher_id": str(teacher_id),
+        "jti": secrets.token_urlsafe(16),
+        "exp": int((now + timedelta(minutes=10)).timestamp()),
+    }
+    return jwt.encode(claims, _jwt_secret(), algorithm=JWT_ALG)
+
+
+def read_connect_state(state: str) -> str | None:
+    """The teacher this state was issued to, once. Forged, expired or reused returns None."""
+    from src.lms_agents.tools.auth import _jwt_secret, JWT_ALG
+    from src.lms_agents.tools.redis_client import get_redis
+
+    try:
+        claims = jwt.decode(state or "", _jwt_secret(), algorithms=[JWT_ALG])
+    except JWTError:
+        return None
+    if claims.get("purpose") != CONNECT_PURPOSE or not claims.get("teacher_id") or not claims.get("jti"):
+        return None
+    try:
+        first_use = get_redis().set(f"google_connect:used:{claims['jti']}", "1", nx=True, ex=900)
+    except Exception as exc:  # noqa: BLE001 - without Redis a replay cannot be ruled out
+        log.warning("google_connect_state_unavailable", extra={"error": type(exc).__name__})
+        return None
+    return str(claims["teacher_id"]) if first_use else None
+
+
 def get_auth_url(teacher_id: str) -> str:
-    """Generate the OAuth consent URL. State carries teacher_id."""
+    """Generate the OAuth consent URL with a signed, single-use state."""
     flow = get_oauth_flow()
     url, _ = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
-        state=teacher_id,
+        state=sign_connect_state(teacher_id),
     )
     return url
 
@@ -108,7 +146,7 @@ def handle_callback(code: str, teacher_id: str) -> dict:
     cur = conn.cursor()
     cur.execute(
         """UPDATE teachers
-           SET google_credentials_encrypted = %s, auth_provider = 'google'
+           SET google_credentials_encrypted = %s
            WHERE teacher_id = %s""",
         (encrypted, teacher_id),
     )

@@ -4,22 +4,23 @@ import { useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ClassProvider } from './ClassContext';
 import AppChrome from './AppChrome';
-import { isFullOnlyRoute, isStandaloneRoute } from '@/lib/routeModes';
+import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute } from '@/lib/routeModes';
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
  *
- *   /, /login         → public, bare (no app chrome). Always allowed.
+ *   /, /login, /auth/done, /privacy, /terms → public, bare (no app chrome). Always allowed.
  *   /onboarding       → bare. Require auth (→ /login). If already onboarded → /dashboard.
  *   /join, /play/*    → bare standalone (student/game surfaces). Allowed.
  *   everything else   → full app chrome. Require auth (→ /login). If not
- *                       onboarded → /onboarding.
+ *                       onboarded → /onboarding. /admin skips onboarding: a super
+ *                       admin need not be a teacher.
  *
  * While auth is still loading we show a tiny splash so we never flash the
  * wrong layout (e.g. the dashboard chrome before a redirect to /login).
  */
-const PUBLIC_ROUTES = new Set(['/', '/login']);
+const PUBLIC_ROUTES = new Set(['/', '/login', '/auth/done', '/privacy', '/terms']);
 
 export default function ChromeGate({ children }) {
   const pathname = usePathname() || '';
@@ -61,7 +62,7 @@ export default function ChromeGate({ children }) {
 
     // App routes: require auth, then require completed onboarding.
     if (!authed) { router.replace('/login'); return; }
-    if (!teacher?.onboarding_complete) { router.replace('/onboarding'); return; }
+    if (!teacher?.onboarding_complete && !isAdminRoute(pathname)) { router.replace('/onboarding'); return; }
   }, [loading, authed, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, modeResolved, productMode]);
 
   // Splash while we resolve identity on protected routes (avoid layout flash).

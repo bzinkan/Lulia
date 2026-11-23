@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import secrets
 import sys
 import time
 from typing import Callable
@@ -38,10 +37,9 @@ def check_public(client: httpx.Client, site: str, api: str, files: str) -> None:
 
 
 def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
-    stranger = f"smoke-{secrets.token_hex(6)}@lulia.example"
-    signup = client.post(f"{api}/api/v1/auth/register",
-                         json={"email": stranger, "password": secrets.token_urlsafe(16), "name": "Smoke Test"})
-    expect(signup.status_code == 403, f"Sign-up is open to strangers ({signup.status_code}).")
+    # Sign-up is open, so this must never try to register: that would create a real account.
+    ways_in = client.get(f"{api}/api/v1/auth/providers")
+    expect(ways_in.status_code == 200 and any(ways_in.json().values()), "No way to sign in is available.")
     me = client.get(f"{api}/api/v1/auth/me")
     expect(me.status_code == 401, f"An anonymous caller got {me.status_code} from /auth/me.")
     bypass = client.get(f"{api}/api/v1/class-folders", params={"teacher_id": "00000000-0000-0000-0000-000000000001"})
@@ -93,7 +91,7 @@ def main() -> int:
             with_retries(lambda: check_public(client, site, api, files))
             print("ok: website, API and database are up, and the API map is private")
             with_retries(lambda: check_closed_doors(client, api, files))
-            print("ok: sign-ups are closed, login is required, private files are blocked")
+            print("ok: sign-in is available, login is required, private files are blocked")
             if email and password and assignment:
                 with_retries(lambda: check_signed_in(client, api, email, password, assignment), attempts=3)
                 print("ok: signed in and rendered a real PDF")

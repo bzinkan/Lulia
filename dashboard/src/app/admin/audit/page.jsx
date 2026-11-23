@@ -1,46 +1,69 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { FileText } from 'lucide-react';
 import { adminFetch } from '@/lib/admin';
+import { Card, Empty, ErrorNote, Loading, PageTitle, timeAgo } from '@/components/admin/AdminUI';
+
+const ACTIONS = {
+  admin_login: 'Signed in to admin',
+  signup_approved: 'Approved a sign-up',
+  signup_declined: 'Declined a sign-up',
+  signup_reopened: 'Moved a sign-up to waiting',
+  signup_invited: 'Invited a teacher',
+  signups_opened: 'Opened sign-ups to everyone',
+  signups_closed: 'Returned sign-ups to approval',
+  suspend_teacher: 'Suspended a teacher',
+  unsuspend_teacher: 'Restored a teacher',
+};
+
+function detail(log) {
+  const m = log.metadata || {};
+  if (m.email) return m.email;
+  if (m.method) return `with ${m.method}`;
+  if (m.reason) return m.reason;
+  if (log.target_type === 'teacher' && log.target_id) return `Teacher ${log.target_id.slice(0, 8)}`;
+  return '';
+}
 
 export default function AdminAudit() {
-  const [logs, setLogs] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    adminFetch('/api/v1/admin/audit?limit=100')
-      .then(d => setLogs(d.audit_log || []))
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    adminFetch('/api/v1/admin/audit?limit=200')
+      .then((d) => setLogs(d.audit_log || []))
+      .catch((e) => setError(e.message));
   }, []);
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Admin Audit Log</h1>
-      <div className="bg-white rounded-[14px] overflow-hidden" style={{ border: '1px solid #E7E5E4' }}>
-        {!loading && logs.length === 0 ? (
-          <div className="p-8 text-center text-gray-400">No audit entries yet</div>
-        ) : (
-          <table className="w-full text-sm">
-            <thead><tr className="border-b" style={{ borderColor: '#F5F5F4' }}>
-              <th className="text-left px-4 py-3 text-[10px] uppercase tracking-wider text-gray-400">Admin</th>
-              <th className="text-left px-4 py-3 text-[10px] uppercase tracking-wider text-gray-400">Action</th>
-              <th className="text-left px-4 py-3 text-[10px] uppercase tracking-wider text-gray-400">Target</th>
-              <th className="text-left px-4 py-3 text-[10px] uppercase tracking-wider text-gray-400">Time</th>
-            </tr></thead>
-            <tbody className="divide-y" style={{ borderColor: '#F5F5F4' }}>
-              {logs.map(l => (
-                <tr key={l.log_id} className={`hover:bg-orange-50/30 ${l.action.includes('impersonate') ? 'bg-amber-50/50' : ''}`}>
-                  <td className="px-4 py-3 text-gray-800">{l.admin_email}</td>
-                  <td className="px-4 py-3"><span className={`text-xs px-2 py-0.5 rounded-full font-medium ${l.action.includes('impersonate') ? 'bg-amber-100 text-amber-700' : l.action.includes('suspend') ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-600'}`}>{l.action}</span></td>
-                  <td className="px-4 py-3 text-gray-500 text-xs">{l.target_type ? `${l.target_type}: ${l.target_id?.slice(0, 8)}...` : '—'}</td>
-                  <td className="px-4 py-3 text-xs text-gray-400">{l.created_at ? new Date(l.created_at).toLocaleString() : ''}</td>
+      <PageTitle title="Audit log" subtitle="Every admin action, newest first." />
+      <ErrorNote>{error}</ErrorNote>
+      {logs === null && !error ? <Loading /> : (
+        <Card className="overflow-x-auto !p-0">
+          {(logs || []).length === 0 ? <Empty>No admin actions yet.</Empty> : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                  {['When', 'Who', 'What', 'Detail'].map((h) => (
+                    <th key={h} scope="col" className="text-left px-4 py-3 text-xs font-bold">{h}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody>
+                {logs.map((l) => (
+                  <tr key={l.log_id} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td className="px-4 py-3 text-xs whitespace-nowrap" style={{ color: 'var(--text-light)' }}
+                      title={l.created_at ? new Date(l.created_at).toLocaleString() : ''}>{timeAgo(l.created_at)}</td>
+                    <td className="px-4 py-3" style={{ color: 'var(--text-mid)' }}>{l.admin_email}</td>
+                    <td className="px-4 py-3 font-bold" style={{ color: 'var(--text-dark)' }}>{ACTIONS[l.action] || l.action}</td>
+                    <td className="px-4 py-3 text-xs" style={{ color: 'var(--text-mid)' }}>{detail(l)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

@@ -1,107 +1,130 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Users, Zap, Calendar, AlertTriangle, DollarSign, Database, FileText, BarChart3 } from 'lucide-react';
-import { adminFetch, getAdminToken, setAdminToken } from '@/lib/admin';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { adminFetch } from '@/lib/admin';
+import { Button, Card, Empty, ErrorNote, Loading, PageTitle, Row, Stat, money, timeAgo } from '@/components/admin/AdminUI';
 
-export default function AdminOverview() {
-  const router = useRouter();
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [showLogin, setShowLogin] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
+export default function AdminToday() {
+  const [data, setData] = useState(null);
+  const [waiting, setWaiting] = useState([]);
+  const [joined, setJoined] = useState([]);
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
-  useEffect(() => {
-    if (!getAdminToken()) { setShowLogin(true); setLoading(false); return; }
-    loadStats();
+  const load = useCallback(async () => {
+    try {
+      const [today, signups] = await Promise.all([
+        adminFetch('/api/v1/admin/today'),
+        adminFetch('/api/v1/admin/signups?status=pending&limit=5'),
+      ]);
+      setData(today);
+      setWaiting(signups.requests || []);
+      setJoined((signups.joined || []).slice(0, 5));
+    } catch (e) { setError(e.message); }
   }, []);
 
-  async function loadStats() {
+  useEffect(() => { load(); }, [load]);
+
+  async function decide(id, action) {
+    setBusyId(id); setError('');
     try {
-      const data = await adminFetch('/api/v1/admin/overview');
-      setStats(data);
-    } catch (e) {
-      setShowLogin(true);
-    } finally { setLoading(false); }
+      await adminFetch(`/api/v1/admin/signups/${id}/${action}`, { method: 'POST', body: '{}' });
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setBusyId(null); }
   }
 
-  async function handleLogin() {
-    setLoginError('');
-    try {
-      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-      const res = await fetch(`${API}/api/v1/admin/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!res.ok) { setLoginError('Invalid credentials'); return; }
-      const data = await res.json();
-      setAdminToken(data.token);
-      setShowLogin(false);
-      loadStats();
-    } catch (e) { setLoginError(e.message); }
-  }
+  if (!data) return error ? <ErrorNote>{error}</ErrorNote> : <Loading />;
 
-  if (showLogin) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="bg-white rounded-[14px] p-8 w-full max-w-sm" style={{ border: '1px solid #E7E5E4' }}>
-          <h2 className="text-xl font-semibold text-center mb-6" style={{ fontFamily: "'DM Serif Display', serif" }}>Admin Login</h2>
-          <div className="space-y-3">
-            <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-orange-300" />
-            <input value={password} onChange={e => setPassword(e.target.value)} type="password" placeholder="Password" className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-orange-300" onKeyDown={e => e.key === 'Enter' && handleLogin()} />
-            {loginError && <p className="text-xs text-red-500">{loginError}</p>}
-            <button onClick={handleLogin} className="w-full bg-orange-500 hover:bg-orange-600 text-white py-2.5 rounded-xl font-medium text-sm">Sign In</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (loading || !stats) return <div className="animate-pulse space-y-4">{[1,2,3].map(i => <div key={i} className="h-24 bg-white/50 rounded-[14px]" />)}</div>;
-
-  const cards = [
-    { label: 'Total Teachers', value: stats.total_teachers, icon: Users, color: '#F97316' },
-    { label: 'Active (7d)', value: stats.active_teachers_7d, icon: Users, color: '#22C55E' },
-    { label: 'Generations Today', value: stats.generations_today, icon: Zap, color: '#F97316' },
-    { label: 'Generations (Week)', value: stats.generations_this_week, icon: Zap, color: '#FB923C' },
-    { label: 'Plans (Week)', value: stats.plans_this_week, icon: Calendar, color: '#7C3AED' },
-    { label: 'Errors (24h)', value: stats.errors_24h, icon: AlertTriangle, color: stats.errors_24h > 0 ? '#EF4444' : '#22C55E' },
-    { label: 'KB Sources', value: stats.kb_sources_total, icon: Database, color: '#2563EB' },
-    { label: 'Revenue MTD', value: `$${stats.revenue_mtd}`, icon: DollarSign, color: '#059669' },
-  ];
+  const { teachers, sheets, papers, errors } = data;
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Overview</h1>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        {cards.map(c => (
-          <div key={c.label} className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-            <div className="flex items-center gap-2 mb-1">
-              <c.icon className="w-4 h-4" style={{ color: c.color }} />
-              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-medium">{c.label}</span>
-            </div>
-            <p className="text-2xl font-bold" style={{ color: '#1C1917' }}>{c.value}</p>
-          </div>
-        ))}
+      <PageTitle title="Today" subtitle={today}>
+        <span className="text-xs font-bold px-2.5 py-1 rounded-full"
+          style={data.signups_open
+            ? { background: '#E3F0EA', color: '#3E6B59' }
+            : { background: '#FBF3DD', color: '#7A5B12' }}>
+          Sign-up {data.signups_open ? 'open' : 'by approval'}
+        </span>
+      </PageTitle>
+      <ErrorNote>{error}</ErrorNote>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        {data.signups_waiting > 0 || !data.signups_open
+          ? <Stat label="Waiting for you" value={data.signups_waiting} hint="sign-ups to review" dot="mustard" />
+          : <Stat label="New this week" value={teachers.new_7d} hint={`${teachers.total} teachers in all`} dot="mustard" />}
+        <Stat label="Active this week" value={teachers.active_7d} hint={`of ${teachers.total} teachers`} dot="sage" />
+        <Stat label="Made a sheet" value={teachers.made_a_sheet} hint={`of ${teachers.total} teachers`} dot="teal" />
+        <Stat label="AI spend this month" value={money(data.ai_spend_month)} hint={`${money(data.ai_spend_24h)} in the last 24 hours`} dot="coral" />
       </div>
 
-      {/* Quick totals */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-          <h3 className="text-sm font-semibold mb-2" style={{ fontFamily: "'DM Serif Display', serif" }}>Total Generations</h3>
-          <p className="text-3xl font-bold text-orange-500">{stats.generations_total}</p>
-        </div>
-        <div className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-          <h3 className="text-sm font-semibold mb-2" style={{ fontFamily: "'DM Serif Display', serif" }}>Total Plans</h3>
-          <p className="text-3xl font-bold text-purple-500">{stats.plans_total}</p>
-        </div>
-        <div className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-          <h3 className="text-sm font-semibold mb-2" style={{ fontFamily: "'DM Serif Display', serif" }}>KB Chunks</h3>
-          <p className="text-3xl font-bold text-blue-500">{stats.kb_chunks_total}</p>
-        </div>
+      <div className="grid lg:grid-cols-3 gap-4">
+        <Card className="lg:col-span-2" title={waiting.length > 0 ? 'Waiting to join' : 'Newest teachers'}
+          action={<Link href="/admin/signups" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>See all ›</Link>}>
+          {waiting.length === 0 ? (
+            joined.length === 0 ? <Empty>Nobody has signed up yet.</Empty> : (
+              <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                {joined.map((t) => (
+                  <li key={t.teacher_id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <Link href={`/admin/teachers/${t.teacher_id}`} className="block text-sm font-bold truncate hover:underline"
+                        style={{ color: 'var(--text-dark)' }}>{t.name}</Link>
+                      <p className="text-xs truncate" style={{ color: 'var(--text-light)' }}>{t.email} · joined {timeAgo(t.created_at)}</p>
+                    </div>
+                    <span className="text-xs font-bold whitespace-nowrap" style={{ color: 'var(--text-mid)' }}>
+                      {t.sheets} {Number(t.sheets) === 1 ? 'sheet' : 'sheets'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : (
+            <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+              {waiting.map((r) => (
+                <li key={r.request_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold truncate" style={{ color: 'var(--text-dark)' }}>{r.name || r.email}</p>
+                    <p className="text-xs truncate" style={{ color: 'var(--text-light)' }}>{r.email} · {timeAgo(r.requested_at)}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button tone="good" disabled={busyId === r.request_id} onClick={() => decide(r.request_id, 'approve')}>Approve</Button>
+                    <Button tone="danger" disabled={busyId === r.request_id} onClick={() => decide(r.request_id, 'decline')}>Decline</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="Needs a look">
+          <Row label="Errors, last 24 hours" value={errors.errors_24h} />
+          <Row label="Different kinds" value={errors.kinds_24h} />
+          <Row label="Papers awaiting review" value={papers.waiting_review} />
+          <Row label="Suspended teachers" value={teachers.suspended} />
+          {errors.errors_24h > 0 && (
+            <Link href="/admin/errors" className="block mt-2 text-sm font-bold" style={{ color: 'var(--coral)' }}>Open errors ›</Link>
+          )}
+        </Card>
+
+        <Card title="Teachers">
+          <Row label="Total" value={teachers.total} />
+          <Row label="New this week" value={teachers.new_7d} />
+          <Row label="Active, last 24 hours" value={teachers.active_24h} />
+        </Card>
+
+        <Card title="Classroom work">
+          <Row label="Sheets, last 24 hours" value={sheets.sheets_24h} />
+          <Row label="Sheets this week" value={sheets.sheets_7d} />
+          <Row label="Papers approved this week" value={papers.approved_7d} />
+        </Card>
+
+        <Card title="Money">
+          <Row label="AI, last 24 hours" value={money(data.ai_spend_24h)} />
+          <Row label="AI this month" value={money(data.ai_spend_month)} />
+          <Link href="/admin/costs" className="block mt-2 text-sm font-bold" style={{ color: 'var(--coral)' }}>See costs ›</Link>
+        </Card>
       </div>
     </div>
   );

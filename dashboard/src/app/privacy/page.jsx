@@ -1,0 +1,72 @@
+import LegalPage, { ContactLine, LegalList, LegalSection } from '@/components/LegalPage';
+
+export const metadata = {
+  title: 'Privacy Policy | Lulia Lesson Lab',
+  description: 'What Lulia Lesson Lab collects, how it is used, and the choices you have.',
+};
+
+export default function PrivacyPage() {
+  return (
+    <LegalPage
+      title="Privacy Policy"
+      intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
+    >
+      <LegalSection title="What we collect">
+        <p><strong>Your account.</strong> Your name, email address and Google account ID when you sign in with Google, plus details you give us such as your state, school, grades and subjects.</p>
+        <p><strong>What you make and upload.</strong> Classes, lesson plans, worksheets, slides, calendar notes and files you add to Lulia.</p>
+        <p><strong>Student information you choose to add.</strong> This can include class lists with student names and class numbers, scanned papers, handwritten answers, grades, feedback and accommodation notes. If you share an online activity, it also stores the name a student types and their answers. Students do not need Lulia accounts.</p>
+        <p><strong>Technical information.</strong> Sign-in and activity times, error reports, security logs that may include an IP address, and how much AI processing your account uses.</p>
+        <p><strong>Payments.</strong> Lulia is currently free. If paid plans begin, Stripe will process payments, and we will not store your full card number.</p>
+      </LegalSection>
+
+      <LegalSection title="How we use it">
+        <LegalList items={[
+          'To run Lulia: sign you in, make and store your materials, read scanned papers and draft grades for you to review.',
+          'To keep Lulia safe and working: prevent misuse, fix errors and monitor costs and reliability.',
+          'To support you when you ask for help.',
+          'To tell you about important changes to the service.',
+        ]} />
+        <p>We do not use student work to train AI models.</p>
+      </LegalSection>
+
+      <LegalSection title="Google sign-in">
+        <p>When you continue with Google, Lulia receives only your name, email address, profile information and Google account ID. We use them to create and secure your account. Signing in does not give Lulia access to your Gmail, Drive, Calendar or Google Classroom.</p>
+        <p>Lulia&apos;s use and transfer of information received from Google APIs will adhere to the <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+      </LegalSection>
+
+      <LegalSection title="AI and student names">
+        <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers its Name line and code strip. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent.</p>
+        <p>These protections cannot catch everything. A student might write a name somewhere else on a page, and anything you type into a chat box or topic is sent to an AI service. Please do not type student names or other private student details into those boxes.</p>
+      </LegalSection>
+
+      <LegalSection title="Who helps us run Lulia">
+        <p>We share information with these providers only as needed to run the service:</p>
+        <LegalList items={[
+          'Amazon Web Services: hosting, databases, file storage, search and speech features.',
+          'OpenAI and Anthropic: writing and checking materials, reading scanned answers and answering questions.',
+          'Google: sign-in, web fonts and some AI features.',
+          'Stripe: payments, if paid plans begin.',
+        ]} />
+        <p>We may also disclose information if the law requires it, or to protect the safety of people or the service.</p>
+      </LegalSection>
+
+      <LegalSection title="Teachers and student privacy">
+        <p>You decide what student information to put in Lulia. Please follow your school&apos;s rules and any laws that apply to you before adding it. Lulia is built for adult educators and is not meant to be used directly by children, apart from online activities a teacher shares with their class.</p>
+      </LegalSection>
+
+      <LegalSection title="How long we keep it and how it is protected">
+        <p>We keep your information while your account is open. If you ask us to delete your account, we will delete your information from our active systems, and remaining copies will be removed as our backups expire, unless we must keep something by law.</p>
+        <p>Information is encrypted in transit and when stored, and access is limited. No system is perfectly secure, so please tell us right away if you think your account has been misused.</p>
+      </LegalSection>
+
+      <LegalSection title="Your choices">
+        <p>You can ask us to show you, correct, export or delete your information. Depending on where you live, you may have other privacy rights. A parent or student with a request about student information should usually contact the teacher or school first, and we will work with them.</p>
+      </LegalSection>
+
+      <LegalSection title="Changes and contact">
+        <p>If we make an important change to this policy, we will update this page and tell you in Lulia or by email.</p>
+        <p>Questions or requests: <ContactLine />.</p>
+      </LegalSection>
+    </LegalPage>
+  );
+}

@@ -10,6 +10,7 @@ locals {
     AUTO_MIGRATE           = "false"
     CORS_ORIGINS           = "${local.app_url},${local.preview_url},${local.files_url}"
     DASHBOARD_URL          = local.app_url
+    SIGNIN_ORIGINS         = "${local.app_url},${local.preview_url}"
     API_URL                = local.api_url
     DB_HOST                = aws_db_instance.main.address
     DB_PORT                = "5432"
@@ -36,7 +37,7 @@ locals {
     LULIA_PRODUCT_MODE       = "launch"
     LULIA_MATERIAL_SOURCE    = "library"
     LULIA_BILLING_ENABLED    = "0"
-    SIGNUPS_OPEN             = "false"
+    SIGNUPS_OPEN             = "true"
     WORKSHEET_RENDERER       = "python"
     LLM_PROVIDER             = "openai"
     OPENAI_MAIN_MODEL        = "gpt-6.1-terra"
@@ -148,6 +149,12 @@ resource "aws_service_discovery_service" "internal" {
   }
 
   health_check_custom_config {}
+
+  # AWS stores a default inside this block, and a difference here would replace the
+  # service and take the app's internal address away while it runs.
+  lifecycle {
+    ignore_changes = [health_check_custom_config]
+  }
 }
 
 resource "aws_ecs_task_definition" "api" {

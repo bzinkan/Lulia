@@ -12,9 +12,9 @@ import { isClassScopedRoute, isClassOptionalRoute, isAdminRoute, PICKER_ROUTE } 
 
 /**
  * Decides the chrome for an authenticated+onboarded teacher:
- *   - Environment mode (a class-scoped route WITH an active environment, or
- *     /admin which keeps its own chrome): full feature Sidebar + ClassTabBar +
- *     content + the Lulia panel.
+ *   - /admin: only its own frame. A super admin may have no classes at all.
+ *   - Environment mode (a class-scoped route WITH an active environment):
+ *     full feature Sidebar + ClassTabBar + content + the Lulia panel.
  *   - Home mode (the /environments picker + global routes, or no active
  *     environment): slim HomeTopBar, no feature sidebar.
  * A class-scoped route hit with NO active environment is bounced to the picker.
@@ -47,20 +47,22 @@ export default function AppChrome({ children }) {
     if (needsEnv) router.replace(PICKER_ROUTE);
   }, [loading, needsEnv, router]);
 
+  if (admin) return <>{children}</>;
+
   // Splash while classes resolve so we never flash Home chrome before the stored
   // environment restores (this is what delivers auto-enter-last on login).
   if (loading || needsEnv) return <Splash />;
 
-  const inEnvironment = admin || optional || (scoped && !!activeClass);
+  const inEnvironment = optional || (scoped && !!activeClass);
 
   if (inEnvironment) {
     return (
-      <LuliaProvider enabled={!admin}>
+      <LuliaProvider enabled>
         <Sidebar />
         <MainContentShell mode="environment">
           <AppShell>{children}</AppShell>
         </MainContentShell>
-        {!admin && <LuliaPanel />}
+        <LuliaPanel />
       </LuliaProvider>
     );
   }

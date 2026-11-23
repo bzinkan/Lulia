@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from src.lms_agents.tools.google_auth import (
-    get_auth_url, handle_callback, is_connected, revoke_credentials,
+    get_auth_url, handle_callback, is_connected, read_connect_state, revoke_credentials,
 )
+from src.lms_agents.tools.runtime_config import classroom_connect_enabled
 from src.lms_agents.tools.google_classroom import (
     list_courses, list_students, create_topic, push_assignment_to_classroom,
 )
@@ -26,18 +27,25 @@ async def start_auth(
     teacher_id: str = Depends(require_teacher),
 ):
     """Redirect to Google consent screen."""
+    if not classroom_connect_enabled():
+        return JSONResponse({"error": "Google Classroom is not available yet"}, status_code=404)
     url = get_auth_url(teacher_id)
     return RedirectResponse(url)
 
 
 @router.get("/auth/callback")
 async def auth_callback(code: str = "", state: str = ""):
-    """Handle OAuth callback from Google."""
+    """Handle OAuth callback from Google. Only a state this server signed names a teacher."""
+    if not classroom_connect_enabled():
+        return JSONResponse({"error": "Google Classroom is not available yet"}, status_code=404)
     if not code:
         return JSONResponse({"error": "No auth code"}, status_code=400)
-    result = handle_callback(code, state)
-    # Redirect back to dashboard settings
-    return RedirectResponse(f"http://localhost:3001/settings?google=connected")
+    teacher_id = read_connect_state(state)
+    if not teacher_id:
+        return JSONResponse({"error": "This connection link is not valid. Please try again."}, status_code=400)
+    handle_callback(code, teacher_id)
+    dashboard = (os.environ.get("DASHBOARD_URL") or "http://localhost:3001").rstrip("/")
+    return RedirectResponse(f"{dashboard}/settings?google=connected")
 
 
 @router.get("/status")
