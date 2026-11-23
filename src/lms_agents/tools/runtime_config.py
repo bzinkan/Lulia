@@ -1,0 +1,99 @@
+"""What a production process must have before it serves anyone.
+
+Local Docker runs with friendly defaults: a MinIO address, a dev admin password and
+migrations on boot. Each of those would be a hole on a public address, so a production
+or staging process refuses to start until they are set properly, and says which.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from urllib.parse import urlparse
+
+PROD_NAMES = ("production", "prod", "staging", "stage")
+TRUTHY = ("1", "true", "yes", "on")
+WEAK_ADMIN_PASSWORDS = ("admin", "password", "change-me-in-production")
+SAFE_DB_SSL = ("require", "verify-ca", "verify-full")
+
+
+def _env(environ: Mapping[str, str] | None) -> Mapping[str, str]:
+    return os.environ if environ is None else environ
+
+
+def _value(environ: Mapping[str, str], name: str) -> str:
+    return (environ.get(name) or "").strip()
+
+
+def is_production(environ: Mapping[str, str] | None = None) -> bool:
+    env = _env(environ)
+    return (_value(env, "ENVIRONMENT") or _value(env, "ENV")).lower() in PROD_NAMES
+
+
+def _is_public_https(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and bool(host) and host not in ("localhost", "127.0.0.1", "::1")
+
+
+def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Every setting that would make this process unsafe on a public address."""
+    env = _env(environ)
+    problems: list[str] = []
+
+    if _value(env, "AUTO_MIGRATE").lower() != "false":
+        problems.append("AUTO_MIGRATE must be false: migrations run as their own release step")
+
+    admin = _value(env, "ADMIN_PASSWORD")
+    if len(admin) < 16 or admin.lower() in WEAK_ADMIN_PASSWORDS:
+        problems.append("ADMIN_PASSWORD must be a private value of at least 16 characters")
+    if not _value(env, "TOKEN_ENCRYPTION_KEY"):
+        problems.append("TOKEN_ENCRYPTION_KEY is unset")
+
+    origins = [o.strip() for o in _value(env, "CORS_ORIGINS").split(",") if o.strip()]
+    if not origins or not all(_is_public_https(o) for o in origins):
+        problems.append("CORS_ORIGINS must list only public https origins")
+
+    if not _is_public_https(_value(env, "S3_PUBLIC_ENDPOINT")):
+        problems.append("S3_PUBLIC_ENDPOINT must be the public https address for shared files")
+    for name in ("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY"):
+        if _value(env, name):
+            problems.append(f"{name} must be unset: production storage uses the task's IAM role")
+
+    if _value(env, "INNGEST_DEV").lower() in TRUTHY:
+        problems.append("INNGEST_DEV must be off")
+    for name in ("INNGEST_BASE_URL", "INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"):
+        if not _value(env, name):
+            problems.append(f"{name} is unset")
+
+    if not _value(env, "RATE_LIMIT_STORAGE_URI").startswith("rediss://"):
+        problems.append("RATE_LIMIT_STORAGE_URI must be a TLS Redis address (rediss://)")
+    if _value(env, "RATE_LIMIT_ENABLED").lower() == "false":
+        problems.append("RATE_LIMIT_ENABLED must not be false")
+    if _value(env, "TRUSTED_PROXY_HOPS") != "1":
+        problems.append("TRUSTED_PROXY_HOPS must be 1 behind the load balancer")
+    if _value(env, "DB_SSLMODE").lower() not in SAFE_DB_SSL:
+        problems.append("DB_SSLMODE must be require, verify-ca or verify-full")
+    return problems
+
+
+def validate_runtime_config(environ: Mapping[str, str] | None = None) -> None:
+    """Stop a production process that is not safe to serve. Local runs are untouched."""
+    if not is_production(environ):
+        return
+    problems = production_problems(environ)
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+
+
+def signups_open_for(email: str, environ: Mapping[str, str] | None = None) -> bool:
+    """Who may create an account. Production is closed unless SIGNUPS_OPEN says otherwise,
+    apart from the addresses in SIGNUP_ALLOWED_EMAILS."""
+    env = _env(environ)
+    flag = _value(env, "SIGNUPS_OPEN").lower()
+    if flag:
+        if flag in TRUTHY:
+            return True
+    elif not is_production(env):
+        return True
+    allowed = {e.strip().lower() for e in _value(env, "SIGNUP_ALLOWED_EMAILS").split(",") if e.strip()}
+    return (email or "").strip().lower() in allowed

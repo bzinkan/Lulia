@@ -11,7 +11,8 @@ from src.lms_agents.tools.observability import (
     register_exception_handlers,
 )
 from src.lms_agents.tools.rate_limit import limiter, RateLimitExceeded
-from src.lms_agents.tools.auth import validate_auth_config
+from src.lms_agents.tools.auth import is_prod_like_env, validate_auth_config
+from src.lms_agents.tools.runtime_config import validate_runtime_config
 from slowapi import _rate_limit_exceeded_handler
 
 # Configure structured logging BEFORE creating the FastAPI app so imports that
@@ -23,8 +24,10 @@ app = FastAPI(
     title="Lulia Lesson Lab API",
     description="Personal curriculum engine for individual teachers",
     version="0.1.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    # The interactive API map is for local work; a public address does not publish it.
+    docs_url=None if is_prod_like_env() else "/docs",
+    redoc_url=None if is_prod_like_env() else "/redoc",
+    openapi_url=None if is_prod_like_env() else "/openapi.json",
 )
 
 
@@ -38,6 +41,7 @@ async def check_auth_config():
     gets as far as running migrations.
     """
     validate_auth_config()
+    validate_runtime_config()
 
 
 @app.on_event("startup")
@@ -53,8 +57,12 @@ async def run_pending_migrations():
          after today. Alembic is the forward path; migrate_*.py is frozen.
 
     Controlled by AUTO_MIGRATE env var (default on).
-    Set FAIL_ON_MIGRATION_ERROR=true in prod to hard-fail on bad migrations.
+    Local only: in production a release migrates once, before new code goes live
+    (scripts/run_release_migrations.py), so tasks starting together never race.
     """
+    if is_prod_like_env():
+        log.info("[boot] production: migrations run as their own release step")
+        return
     if os.environ.get("AUTO_MIGRATE", "true").lower() != "true":
         log.info("[boot] AUTO_MIGRATE disabled, skipping migrations")
         return

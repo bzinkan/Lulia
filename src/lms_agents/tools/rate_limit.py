@@ -16,8 +16,9 @@ Storage:
 
 Key function:
     - If an authenticated teacher is on the request (future), prefer
-      `teacher:{id}`. For now we key on client IP, trusting X-Forwarded-For
-      when behind ALB.
+      `teacher:{id}`. For now we key on client IP. X-Forwarded-For is read only
+      when TRUSTED_PROXY_HOPS says how many proxies we run (1 behind the ALB),
+      counting from the right: anything further left is whatever the client sent.
 
 Disable switch:
     - RATE_LIMIT_ENABLED=false turns all limits off (useful for load tests
@@ -34,11 +35,16 @@ from slowapi.util import get_remote_address
 
 
 def _client_key(request: Request) -> str:
-    # Prefer the left-most X-Forwarded-For when behind ALB (the client IP).
-    # Falls back to the direct peer IP otherwise.
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
+    # Each trusted proxy appends the address it saw, so the client is the entry
+    # that many places from the right. A left-most read could be forged per request.
+    try:
+        hops = int(os.environ.get("TRUSTED_PROXY_HOPS", "0"))
+    except ValueError:
+        hops = 0
+    if hops > 0:
+        chain = [part.strip() for part in request.headers.get("x-forwarded-for", "").split(",") if part.strip()]
+        if len(chain) >= hops:
+            return chain[-hops]
     return get_remote_address(request)
 
 

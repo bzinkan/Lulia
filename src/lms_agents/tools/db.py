@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 
 def _db_kwargs() -> dict[str, Any]:
-    return dict(
+    kwargs: dict[str, Any] = dict(
         host=os.environ.get("DB_HOST", "db"),
         port=int(os.environ.get("DB_PORT", 5432)),
         dbname=os.environ.get("DB_NAME", "lulia"),
@@ -53,6 +53,9 @@ def _db_kwargs() -> dict[str, Any]:
         # `SET LOCAL statement_timeout = ...` when they know a job is slow.
         options=f"-c statement_timeout={os.environ.get('DB_STATEMENT_TIMEOUT_MS', '30000')}",
     )
+    if os.environ.get("DB_SSLMODE"):
+        kwargs["sslmode"] = os.environ["DB_SSLMODE"]
+    return kwargs
 
 
 _pool: _psycopg_pool.ThreadedConnectionPool | None = None

@@ -79,3 +79,9 @@ Worksheets/_tools/demo/
 Worksheets/_tools/*.html
 Worksheets/_tools/*.pdf
 Worksheets/derived/
+
+# Terraform: providers, state and private settings
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/terraform.tfvars
+infra/terraform/*.tfplan

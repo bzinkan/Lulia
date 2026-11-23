@@ -1,0 +1,109 @@
+"""After a release: is Lulia up, and are its doors closed where they should be?
+
+No model is called and nothing a teacher can see is changed. With SMOKE_EMAIL,
+SMOKE_PASSWORD and SMOKE_ASSIGNMENT_ID set it also signs in and renders a real PDF,
+which proves the database, Chromium and file storage together.
+
+    python infra/scripts/smoke.py --site https://... --api https://... --files https://...
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import secrets
+import sys
+import time
+from typing import Callable
+
+import httpx
+
+
+class SmokeFailed(RuntimeError):
+    pass
+
+
+def expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise SmokeFailed(message)
+
+
+def check_public(client: httpx.Client, site: str, api: str, files: str) -> None:
+    home = client.get(f"{site}/")
+    expect(home.status_code == 200 and "Lulia" in home.text, f"The website answered {home.status_code}.")
+    expect(client.get(f"{api}/health").status_code == 200, "The API is not up.")
+    ready = client.get(f"{api}/ready")
+    expect(ready.status_code == 200, f"The API cannot reach its database ({ready.status_code}).")
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        expect(client.get(f"{api}{path}").status_code == 404, f"{path} is public.")
+
+
+def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
+    stranger = f"smoke-{secrets.token_hex(6)}@lulia.example"
+    signup = client.post(f"{api}/api/v1/auth/register",
+                         json={"email": stranger, "password": secrets.token_urlsafe(16), "name": "Smoke Test"})
+    expect(signup.status_code == 403, f"Sign-up is open to strangers ({signup.status_code}).")
+    me = client.get(f"{api}/api/v1/auth/me")
+    expect(me.status_code == 401, f"An anonymous caller got {me.status_code} from /auth/me.")
+    bypass = client.get(f"{api}/api/v1/class-folders", params={"teacher_id": "00000000-0000-0000-0000-000000000001"})
+    expect(bypass.status_code == 401, f"The development login bypass is on ({bypass.status_code}).")
+    for path in ("lulia-generated/assignments/x/v1/teacher.pdf", "lulia-generated/coded/x/v1/set.pdf",
+                 "lulia-scans/batch/page.jpg"):
+        private = client.get(f"{files}/{path}")
+        expect(private.status_code == 403, f"{path} answered {private.status_code} on the public file address.")
+
+
+def check_signed_in(client: httpx.Client, api: str, email: str, password: str, assignment_id: str) -> None:
+    login = client.post(f"{api}/api/v1/auth/login", json={"email": email, "password": password})
+    expect(login.status_code == 200, f"The smoke account could not sign in ({login.status_code}).")
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    expect(client.get(f"{api}/api/v1/auth/me", headers=headers).status_code == 200, "/auth/me failed when signed in.")
+    expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
+    pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
+    expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
+    url = pdf.json().get("url")
+    expect(bool(url), "The PDF answer had no link.")
+    stored = client.get(url, timeout=60)
+    expect(stored.status_code == 200 and stored.content[:4] == b"%PDF", "The PDF link did not return a PDF.")
+
+
+def with_retries(step: Callable[[], None], attempts: int = 6, wait: float = 10, sleep=time.sleep) -> None:
+    """Load balancers and DNS can take a moment after a rollout."""
+    for attempt in range(1, attempts + 1):
+        try:
+            step()
+            return
+        except (SmokeFailed, httpx.HTTPError) as exc:
+            if attempt == attempts:
+                raise SmokeFailed(str(exc)) from exc
+            print(f"  not yet ({exc}); trying again")
+            sleep(wait)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--site", required=True)
+    parser.add_argument("--api", required=True)
+    parser.add_argument("--files", required=True)
+    args = parser.parse_args()
+    site, api, files = (u.rstrip("/") for u in (args.site, args.api, args.files))
+    email, password, assignment = (os.environ.get(k) for k in ("SMOKE_EMAIL", "SMOKE_PASSWORD", "SMOKE_ASSIGNMENT_ID"))
+
+    with httpx.Client(timeout=30, follow_redirects=True, headers={"User-Agent": "lulia-smoke-test"}) as client:
+        try:
+            with_retries(lambda: check_public(client, site, api, files))
+            print("ok: website, API and database are up, and the API map is private")
+            with_retries(lambda: check_closed_doors(client, api, files))
+            print("ok: sign-ups are closed, login is required, private files are blocked")
+            if email and password and assignment:
+                with_retries(lambda: check_signed_in(client, api, email, password, assignment), attempts=3)
+                print("ok: signed in and rendered a real PDF")
+            else:
+                print("skipped: signed-in check (no smoke account set up yet)")
+        except SmokeFailed as exc:
+            print(f"SMOKE TEST FAILED: {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

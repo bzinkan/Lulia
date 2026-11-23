@@ -1,0 +1,204 @@
+"""The release script stops before touching anything if it can, and rolls back if it cannot."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if not (ROOT / "infra").exists():
+    pytest.skip("infra/ is not in this image", allow_module_level=True)
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "infra" / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+deploy = _load("deploy")
+push_secrets = _load("push_secrets")
+SHA = "a" * 40
+
+
+class FakeEcs:
+    def __init__(self, *, migrate_exit=0, fail_service=None, first_release=False):
+        self.migrate_exit, self.fail_service = migrate_exit, fail_service
+        self.updates, self.registered, self.ran = [], [], []
+        desired = 0 if first_release else 1
+        self.services = {
+            name: {"serviceName": name, "taskDefinition": f"arn:td/lulia-prod-{name}:7", "desiredCount": desired,
+                   "networkConfiguration": {"awsvpcConfiguration": {"subnets": ["s"], "securityGroups": ["g"]}},
+                   "deployments": [{"status": "PRIMARY", "rolloutState": "COMPLETED", "runningCount": desired,
+                                    "desiredCount": desired}]}
+            for name in ("api", "dashboard", "inngest")
+        }
+
+    def describe_services(self, cluster, services):
+        return {"services": [self.services[services[0]]]}
+
+    def describe_task_definition(self, taskDefinition):
+        container = taskDefinition.rsplit("-", 1)[-1]
+        return {"taskDefinition": {
+            "family": taskDefinition, "taskDefinitionArn": "arn:old", "revision": 7, "status": "ACTIVE",
+            "requiresAttributes": [], "compatibilities": ["FARGATE"], "registeredAt": "x", "registeredBy": "y",
+            "cpu": "1024", "containerDefinitions": [{"name": container, "image": "old", "environment": []}],
+        }}
+
+    def register_task_definition(self, **definition):
+        self.registered.append(definition)
+        return {"taskDefinition": {"taskDefinitionArn": f"arn:td/{definition['family']}:8"}}
+
+    def run_task(self, **kwargs):
+        self.ran.append(kwargs)
+        return {"tasks": [{"taskArn": "arn:task/lulia-prod/t1"}]}
+
+    def describe_tasks(self, cluster, tasks):
+        return {"tasks": [{"lastStatus": "STOPPED", "stoppedReason": "done",
+                           "containers": [{"name": "migrate", "exitCode": self.migrate_exit}]}]}
+
+    def update_service(self, cluster, service, desiredCount=None, taskDefinition=None):
+        self.updates.append((service, taskDefinition, desiredCount))
+        state = "FAILED" if service == self.fail_service and taskDefinition and taskDefinition.endswith(":8") else "COMPLETED"
+        target = self.services[service]
+        if taskDefinition:
+            target["taskDefinition"] = taskDefinition
+        target["desiredCount"] = desiredCount if desiredCount is not None else target["desiredCount"]
+        target["deployments"] = [{"status": "PRIMARY", "rolloutState": state, "runningCount": target["desiredCount"],
+                                  "desiredCount": target["desiredCount"]}]
+
+
+class FakeRds:
+    def __init__(self):
+        self.created, self.deleted = [], []
+
+    def create_db_snapshot(self, DBSnapshotIdentifier, DBInstanceIdentifier):
+        self.created.append(DBSnapshotIdentifier)
+
+    def describe_db_snapshots(self, **kwargs):
+        return {"DBSnapshots": [{"DBSnapshotIdentifier": self.created[-1], "Status": "available",
+                                 "SnapshotCreateTime": datetime.now(timezone.utc)}]}
+
+    def delete_db_snapshot(self, DBSnapshotIdentifier):
+        self.deleted.append(DBSnapshotIdentifier)
+
+
+class FakeLogs:
+    def get_log_events(self, **kwargs):
+        return {"events": [{"message": "migration step finished"}]}
+
+
+def release(ecs, smoke=lambda: None):
+    return deploy.Release(ecs, FakeRds(), FakeLogs(), SHA, f"r/lulia-api:{SHA}", f"r/lulia-dashboard:{SHA}", smoke,
+                          say=lambda _: None, sleep=lambda _: None)
+
+
+def test_a_good_release_runs_in_order():
+    ecs, events = FakeEcs(), []
+    run = release(ecs, smoke=lambda: events.append(list(ecs.updates)))
+    run.run()
+    assert run.rds.created and run.rds.created[0].startswith(f"lulia-prod-predeploy-{SHA[:12]}-")
+    assert len(ecs.ran) == 1 and ecs.ran[0]["taskDefinition"] == "arn:td/lulia-prod-migrate:8"
+    assert [u[0] for u in ecs.updates] == ["api", "dashboard"]
+    assert events == [ecs.updates]                                     # smoke ran after both were live
+
+
+def test_new_definitions_carry_only_what_ecs_accepts():
+    ecs = FakeEcs()
+    release(ecs).run()
+    for definition in ecs.registered:
+        assert not set(definition) & set(deploy.READ_ONLY_FIELDS)
+    images = {d["containerDefinitions"][0]["name"]: d["containerDefinitions"][0]["image"] for d in ecs.registered}
+    assert images == {"api": f"r/lulia-api:{SHA}", "dashboard": f"r/lulia-dashboard:{SHA}", "migrate": f"r/lulia-api:{SHA}"}
+
+
+def test_a_failed_migration_changes_no_service():
+    ecs = FakeEcs(migrate_exit=1)
+    with pytest.raises(deploy.ReleaseFailed, match="Migrations failed"):
+        release(ecs).run()
+    assert ecs.updates == []
+
+
+def test_a_failed_rollout_returns_what_was_changed():
+    ecs = FakeEcs(fail_service="dashboard")
+    with pytest.raises(deploy.ReleaseFailed, match="rolled back"):
+        release(ecs).run()
+    assert ecs.updates[-2:] == [("dashboard", "arn:td/lulia-prod-dashboard:7", 1), ("api", "arn:td/lulia-prod-api:7", 1)]
+
+
+def test_a_failed_smoke_test_rolls_both_back():
+    ecs = FakeEcs()
+
+    def bad():
+        raise RuntimeError("smoke failed")
+    with pytest.raises(deploy.ReleaseFailed, match="Database snapshot"):
+        release(ecs, smoke=bad).run()
+    assert ecs.services["api"]["taskDefinition"].endswith(":7") and ecs.services["dashboard"]["taskDefinition"].endswith(":7")
+
+
+def test_the_first_release_starts_everything_and_a_failed_one_goes_back_to_zero():
+    ecs = FakeEcs(first_release=True)
+    release(ecs).run()
+    assert ("inngest", None, 1) in ecs.updates and ecs.services["api"]["desiredCount"] == 1
+    ecs = FakeEcs(first_release=True)
+
+    def bad():
+        raise RuntimeError("smoke failed")
+    with pytest.raises(deploy.ReleaseFailed):
+        release(ecs, smoke=bad).run()
+    assert ecs.services["api"]["desiredCount"] == 0 and ecs.services["dashboard"]["desiredCount"] == 0
+
+
+def test_only_old_predeploy_snapshots_are_removed():
+    now = datetime(2026, 11, 22, tzinfo=timezone.utc)
+    snapshots = [{"DBSnapshotIdentifier": f"lulia-prod-predeploy-{i}", "Status": "available",
+                  "SnapshotCreateTime": now - timedelta(days=i)} for i in range(7)]
+    snapshots += [{"DBSnapshotIdentifier": "lulia-prod-keep-me", "Status": "available",
+                   "SnapshotCreateTime": now - timedelta(days=99)},
+                  {"DBSnapshotIdentifier": "lulia-prod-predeploy-busy", "Status": "creating",
+                   "SnapshotCreateTime": now - timedelta(days=99)}]
+    assert deploy.snapshots_to_delete(snapshots, keep=5) == ["lulia-prod-predeploy-5", "lulia-prod-predeploy-6"]
+
+
+@pytest.mark.parametrize("deployments, state", [
+    ([{"status": "PRIMARY", "rolloutState": "COMPLETED", "runningCount": 1, "desiredCount": 1}], "COMPLETED"),
+    ([{"status": "PRIMARY", "rolloutState": "COMPLETED", "runningCount": 0, "desiredCount": 1}], "IN_PROGRESS"),
+    ([{"status": "PRIMARY", "rolloutState": "IN_PROGRESS", "runningCount": 1, "desiredCount": 1}], "IN_PROGRESS"),
+    ([{"status": "PRIMARY", "rolloutState": "FAILED", "runningCount": 0, "desiredCount": 1}], "FAILED"),
+    ([], "IN_PROGRESS"),
+])
+def test_rollout_state(deployments, state):
+    assert deploy.rollout_state({"deployments": deployments}) == state
+
+
+def test_only_a_full_commit_id_can_be_released():
+    assert deploy.valid_sha(SHA)
+    for bad in ("", "abc123", "A" * 40, SHA + "0", "latest"):
+        assert not deploy.valid_sha(bad)
+
+
+def test_placeholders_are_never_sent_as_secrets(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text('OPENAI_API_KEY="sk-real"\nANTHROPIC_API_KEY=your-anthropic-api-key\n# GOOGLE_GEMINI_API_KEY=x\n', encoding="utf-8")
+    wanted, missing = push_secrets.plan(push_secrets.read_env_files(env), "Teacher@Example.com")
+    assert wanted["OPENAI_API_KEY"] == "sk-real" and wanted["SIGNUP_ALLOWED_EMAILS"] == "teacher@example.com"
+    assert set(missing) == {"ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY"}
+
+
+def test_ci_never_reads_a_real_secret():
+    text = (ROOT / "docker-compose.ci.yml").read_text(encoding="utf-8")
+    assert "env_file" not in text and "${" not in text and "ports:" not in text
+
+
+def test_workflows_cannot_deploy_on_their_own():
+    deploy_flow = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    trigger = deploy_flow.split("permissions:")[0]
+    assert "workflow_dispatch" in trigger and "push:" not in trigger and "pull_request" not in trigger
+    assert "AWS_ACCESS_KEY" not in deploy_flow and "environment: production" in deploy_flow
+    assert json is not None

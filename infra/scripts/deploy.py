@@ -1,0 +1,277 @@
+"""Release one commit of Lulia to production.
+
+Order: snapshot the database, run migrations as a one-off task, roll out the API, then
+the website, start the job runner, run the smoke test. A failure before the rollout
+changes nothing that is serving. A failure after it puts both services back on the
+versions they were running. The database is not rolled back, so migrations must stay
+compatible with the previous release; the snapshot is there for a manual restore.
+
+    python infra/scripts/deploy.py --sha <40-character commit>
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Optional
+
+NAME = "lulia-prod"
+REGION = "us-east-1"
+ROLLOUT = ("api", "dashboard")
+SNAPSHOTS_KEPT = 5
+SERVICE_TIMEOUT = 25 * 60
+MIGRATION_TIMEOUT = 60 * 60
+SNAPSHOT_TIMEOUT = 45 * 60
+POLL_SECONDS = 15
+
+# Fields ECS returns on a task definition but refuses when registering one.
+READ_ONLY_FIELDS = (
+    "taskDefinitionArn", "revision", "status", "requiresAttributes", "compatibilities",
+    "registeredAt", "registeredBy", "deregisteredAt",
+)
+
+
+class ReleaseFailed(RuntimeError):
+    """The release stopped. The message says what is running now."""
+
+
+def valid_sha(sha: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-f]{40}", sha or ""))
+
+
+def with_image(task_definition: dict, container: str, image: str) -> dict:
+    """A copy of a task definition, ready to register, running ``image``."""
+    out = {k: v for k, v in task_definition.items() if k not in READ_ONLY_FIELDS}
+    out["containerDefinitions"] = [dict(c) for c in task_definition["containerDefinitions"]]
+    found = False
+    for definition in out["containerDefinitions"]:
+        if definition["name"] == container:
+            definition["image"] = image
+            found = True
+    if not found:
+        raise ReleaseFailed(f"No container named {container} in {task_definition.get('family')}.")
+    return out
+
+
+def snapshot_name(sha: str, now: datetime) -> str:
+    return f"{NAME}-predeploy-{sha[:12]}-{now.strftime('%Y%m%d%H%M%S')}"
+
+
+def snapshots_to_delete(snapshots: list[dict], keep: int = SNAPSHOTS_KEPT) -> list[str]:
+    """Older pre-deploy snapshots. Daily automated backups are never touched."""
+    ours = [s for s in snapshots
+            if s["DBSnapshotIdentifier"].startswith(f"{NAME}-predeploy-") and s.get("Status") == "available"]
+    ours.sort(key=lambda s: s["SnapshotCreateTime"], reverse=True)
+    return [s["DBSnapshotIdentifier"] for s in ours[keep:]]
+
+
+def rollout_state(service: dict) -> str:
+    """COMPLETED, FAILED or IN_PROGRESS for the service's newest deployment."""
+    primary = next((d for d in service.get("deployments", []) if d.get("status") == "PRIMARY"), None)
+    if primary is None:
+        return "IN_PROGRESS"
+    state = primary.get("rolloutState")
+    if state == "FAILED":
+        return "FAILED"
+    if state == "COMPLETED" and primary.get("runningCount") == primary.get("desiredCount"):
+        return "COMPLETED"
+    return "IN_PROGRESS"
+
+
+@dataclass
+class Previous:
+    task_definition: str
+    desired: int
+
+
+class Release:
+    def __init__(self, ecs, rds, logs, sha: str, api_image: str, dashboard_image: str,
+                 smoke: Callable[[], None], *, say: Callable[[str], None] = print,
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
+        self.ecs, self.rds, self.logs = ecs, rds, logs
+        self.sha = sha
+        self.images = {"api": api_image, "dashboard": dashboard_image, "migrate": api_image}
+        self.smoke = smoke
+        self.say, self.sleep, self.clock = say, sleep, clock
+
+    # -- reads ---------------------------------------------------------------
+    def _service(self, name: str) -> dict:
+        found = self.ecs.describe_services(cluster=NAME, services=[name])["services"]
+        if not found:
+            raise ReleaseFailed(f"Service {name} does not exist. Has Terraform been applied?")
+        return found[0]
+
+    def _register(self, family_suffix: str, container: str) -> str:
+        family = f"{NAME}-{family_suffix}"
+        current = self.ecs.describe_task_definition(taskDefinition=family)["taskDefinition"]
+        new = self.ecs.register_task_definition(**with_image(current, container, self.images[container]))
+        arn = new["taskDefinition"]["taskDefinitionArn"]
+        self.say(f"registered {arn.rsplit('/', 1)[-1]}")
+        return arn
+
+    # -- steps ---------------------------------------------------------------
+    def snapshot(self) -> str:
+        name = snapshot_name(self.sha, datetime.now(timezone.utc))
+        self.say(f"snapshotting the database as {name}")
+        self.rds.create_db_snapshot(DBSnapshotIdentifier=name, DBInstanceIdentifier=NAME)
+        deadline = self.clock() + SNAPSHOT_TIMEOUT
+        while True:
+            found = self.rds.describe_db_snapshots(DBSnapshotIdentifier=name)["DBSnapshots"][0]
+            if found["Status"] == "available":
+                break
+            if found["Status"] in ("failed", "deleted") or self.clock() > deadline:
+                raise ReleaseFailed(f"The database snapshot did not finish ({found['Status']}). Nothing was changed.")
+            self.sleep(POLL_SECONDS)
+        snapshots = self.rds.describe_db_snapshots(DBInstanceIdentifier=NAME, SnapshotType="manual")["DBSnapshots"]
+        for old in snapshots_to_delete(snapshots):
+            self.rds.delete_db_snapshot(DBSnapshotIdentifier=old)
+            self.say(f"removed old snapshot {old}")
+        return name
+
+    def migrate(self, task_definition: str, network: dict) -> None:
+        self.say("running database migrations")
+        started = self.ecs.run_task(
+            cluster=NAME, taskDefinition=task_definition, launchType="FARGATE", count=1,
+            networkConfiguration=network, startedBy=f"release-{self.sha[:12]}",
+        )
+        if not started.get("tasks"):
+            raise ReleaseFailed(f"The migration task did not start: {started.get('failures')}. Nothing was changed.")
+        task_arn = started["tasks"][0]["taskArn"]
+        deadline = self.clock() + MIGRATION_TIMEOUT
+        while True:
+            task = self.ecs.describe_tasks(cluster=NAME, tasks=[task_arn])["tasks"][0]
+            if task["lastStatus"] == "STOPPED":
+                break
+            if self.clock() > deadline:
+                raise ReleaseFailed("Migrations ran past the time limit. No service was updated.")
+            self.sleep(POLL_SECONDS)
+        self._print_migration_log(task_arn)
+        code = next((c.get("exitCode") for c in task["containers"] if c["name"] == "migrate"), None)
+        if code != 0:
+            raise ReleaseFailed(f"Migrations failed (exit {code}: {task.get('stoppedReason')}). No service was updated.")
+        self.say("migrations finished")
+
+    def _print_migration_log(self, task_arn: str) -> None:
+        try:
+            stream = f"migrate/migrate/{task_arn.rsplit('/', 1)[-1]}"
+            events = self.logs.get_log_events(logGroupName=f"/ecs/{NAME}/migrate", logStreamName=stream, limit=40)
+            for event in events["events"]:
+                self.say(f"  {event['message']}")
+        except Exception as exc:  # noqa: BLE001 - a missing log never decides a release
+            self.say(f"could not read the migration log: {exc}")
+
+    def _wait_stable(self, name: str) -> None:
+        deadline = self.clock() + SERVICE_TIMEOUT
+        while True:
+            state = rollout_state(self._service(name))
+            if state == "COMPLETED":
+                self.say(f"{name} is healthy")
+                return
+            if state == "FAILED":
+                raise ReleaseFailed(f"{name} failed its rollout, and ECS returned it to the previous version.")
+            if self.clock() > deadline:
+                raise ReleaseFailed(f"{name} did not become healthy in time.")
+            self.sleep(POLL_SECONDS)
+
+    def _roll_back(self, name: str, previous: Previous) -> None:
+        self.say(f"rolling {name} back to {previous.task_definition.rsplit('/', 1)[-1]}")
+        self.ecs.update_service(cluster=NAME, service=name, taskDefinition=previous.task_definition,
+                                desiredCount=previous.desired)
+        if previous.desired:
+            self._wait_stable(name)
+
+    def prepare(self) -> None:
+        """First release only: put the new image in the migration task and stop, so the seed can run."""
+        self._service("api")
+        self._register("migrate", "migrate")
+        self.say("image ready. Load the seed, then run Deploy again without 'prepare only'.")
+
+    def run(self) -> None:
+        before = {}
+        for name in ROLLOUT:
+            service = self._service(name)
+            before[name] = Previous(service["taskDefinition"], int(service.get("desiredCount") or 0))
+        network = self._service("api")["networkConfiguration"]
+
+        targets = {name: self._register(name, name) for name in ROLLOUT}
+        migration = self._register("migrate", "migrate")
+        snapshot = self.snapshot()
+        self.migrate(migration, network)
+
+        changed: list[str] = []
+        try:
+            for name in ROLLOUT:
+                self.say(f"rolling out {name}")
+                changed.append(name)
+                self.ecs.update_service(cluster=NAME, service=name, taskDefinition=targets[name],
+                                        desiredCount=max(before[name].desired, 1))
+                self._wait_stable(name)
+            job_runner = self._service("inngest")
+            if not job_runner.get("desiredCount"):
+                self.ecs.update_service(cluster=NAME, service="inngest", desiredCount=1)
+                self._wait_stable("inngest")
+            self.say("running the smoke test")
+            self.smoke()
+        except Exception as exc:
+            self.say(f"release failed: {exc}")
+            for name in reversed(changed):
+                try:
+                    self._roll_back(name, before[name])
+                except Exception as back:  # noqa: BLE001 - keep trying the other service
+                    self.say(f"could not roll {name} back: {back}")
+            raise ReleaseFailed(f"{exc} Services were rolled back. Database snapshot: {snapshot}.") from exc
+        self.say(f"released {self.sha[:12]}")
+
+
+def run_smoke(ssm, site_url: str, api_url: str, files_url: str) -> None:
+    """The smoke test, with the test account's details if one has been set up."""
+    env = os.environ.copy()
+    for name in ("SMOKE_EMAIL", "SMOKE_PASSWORD", "SMOKE_ASSIGNMENT_ID"):
+        try:
+            value = ssm.get_parameter(Name=f"/lulia/prod/{name}", WithDecryption=True)["Parameter"]["Value"]
+            env[name] = value
+        except Exception:  # noqa: BLE001 - the signed-in part is then reported as skipped
+            env.pop(name, None)
+    script = Path(__file__).with_name("smoke.py")
+    subprocess.run([sys.executable, str(script), "--site", site_url, "--api", api_url, "--files", files_url],
+                   check=True, env=env)
+
+
+def main() -> int:
+    import boto3
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--registry", required=True, help="the account's ECR registry host")
+    parser.add_argument("--site", default="https://preview.lulialessonlab.com")
+    parser.add_argument("--api", default="https://api.lulialessonlab.com")
+    parser.add_argument("--files", default="https://files.lulialessonlab.com")
+    parser.add_argument("--prepare-only", action="store_true", help="first release: stop before the database")
+    args = parser.parse_args()
+    if not valid_sha(args.sha):
+        print("--sha must be a full commit id", file=sys.stderr)
+        return 2
+
+    session = boto3.Session(region_name=REGION)
+    ssm = session.client("ssm")
+    release = Release(
+        session.client("ecs"), session.client("rds"), session.client("logs"), args.sha,
+        f"{args.registry}/lulia-api:{args.sha}", f"{args.registry}/lulia-dashboard:{args.sha}",
+        lambda: run_smoke(ssm, args.site, args.api, args.files),
+    )
+    try:
+        release.prepare() if args.prepare_only else release.run()
+    except ReleaseFailed as exc:
+        print(f"RELEASE FAILED: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

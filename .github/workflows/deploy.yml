@@ -1,11 +1,100 @@
 name: Deploy
+
+# Only ever started by hand, from the Actions tab, on main.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      prepare_only:
+        description: "First release only: build the images and stop, so the seed can be loaded"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  SITE_API_URL: https://api.lulialessonlab.com
+  SITE_FILES_URL: https://files.lulialessonlab.com
+
 jobs:
-  build-and-deploy:
+  deploy:
+    name: Release to production
     runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 120
     steps:
+      - name: Only main can be released
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Releases come from main, not ${GITHUB_REF}."
+          exit 1
+
       - uses: actions/checkout@v4
-      - name: Placeholder
-        run: echo "CI/CD pipeline to be configured"
+
+      - name: Require passing tests for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --status completed \
+            --limit 1 --json conclusion --jq '.[0].conclusion // "none"')
+          echo "CI for this commit: $result"
+          test "$result" = "success"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 7200
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the API
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          image="$REGISTRY/lulia-api:$GITHUB_SHA"
+          if aws ecr describe-images --repository-name lulia-api --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Already built: $image"
+          else
+            docker build --pull -t "$image" .
+            docker push "$image"
+          fi
+
+      - name: Build and push the website
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          image="$REGISTRY/lulia-dashboard:$GITHUB_SHA"
+          if aws ecr describe-images --repository-name lulia-dashboard --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Already built: $image"
+          else
+            docker build --pull -t "$image" \
+              --build-arg NEXT_PUBLIC_API_URL="$SITE_API_URL" \
+              --build-arg NEXT_PUBLIC_S3_PUBLIC_URL="$SITE_FILES_URL/lulia-generated" \
+              dashboard
+            docker push "$image"
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install release tools
+        run: python -m pip install --quiet "boto3==1.35.*" "httpx>=0.27,<1"
+
+      - name: Snapshot, migrate, roll out, smoke test
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          PREPARE_ONLY: ${{ inputs.prepare_only }}
+        run: |
+          flags=()
+          if [ "$PREPARE_ONLY" = "true" ]; then flags+=(--prepare-only); fi
+          python infra/scripts/deploy.py --sha "$GITHUB_SHA" --registry "$REGISTRY" "${flags[@]}"

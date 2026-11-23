@@ -1,0 +1,110 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LuliaFiles",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation"],
+      "Resource": [
+        "arn:aws:s3:::lulia-uploads", "arn:aws:s3:::lulia-uploads/*",
+        "arn:aws:s3:::lulia-generated", "arn:aws:s3:::lulia-generated/*",
+        "arn:aws:s3:::lulia-scans", "arn:aws:s3:::lulia-scans/*",
+        "arn:aws:s3:::lulia-templates", "arn:aws:s3:::lulia-templates/*",
+        "arn:aws:s3:::lulia-activities", "arn:aws:s3:::lulia-activities/*",
+        "arn:aws:s3:::lulia-worksheets", "arn:aws:s3:::lulia-worksheets/*"
+      ]
+    },
+    {
+      "Sid": "LuliaSeedRead",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::lulia-backups/seed/*"
+    },
+    {
+      "Sid": "AiAndSpeech",
+      "Effect": "Allow",
+      "Action": ["polly:SynthesizeSpeech", "transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Embeddings",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0"
+    },
+    {
+      "Sid": "LuliaSecrets",
+      "Effect": "Allow",
+      "Action": ["ssm:GetParameter", "ssm:GetParameters"],
+      "Resource": "arn:aws:ssm:us-east-1:135775632425:parameter/lulia/*"
+    },
+    {
+      "Sid": "DecryptThroughParameterStore",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "kms:ViaService": "ssm.us-east-1.amazonaws.com" } }
+    },
+    {
+      "Sid": "ImagesLogin",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "LuliaImages",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImages",
+        "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"
+      ],
+      "Resource": "arn:aws:ecr:us-east-1:135775632425:repository/lulia-*"
+    },
+    {
+      "Sid": "LuliaLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents", "logs:GetLogEvents"],
+      "Resource": "arn:aws:logs:us-east-1:135775632425:log-group:/ecs/lulia-*"
+    },
+    {
+      "Sid": "ReleaseDefinitions",
+      "Effect": "Allow",
+      "Action": ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReleaseServices",
+      "Effect": "Allow",
+      "Action": ["ecs:DescribeServices", "ecs:UpdateService"],
+      "Resource": "arn:aws:ecs:us-east-1:135775632425:service/lulia-prod/*"
+    },
+    {
+      "Sid": "ReleaseMigrationTask",
+      "Effect": "Allow",
+      "Action": "ecs:RunTask",
+      "Resource": "arn:aws:ecs:us-east-1:135775632425:task-definition/lulia-prod-*:*"
+    },
+    {
+      "Sid": "ReleaseTaskStatus",
+      "Effect": "Allow",
+      "Action": "ecs:DescribeTasks",
+      "Resource": "arn:aws:ecs:us-east-1:135775632425:task/lulia-prod/*"
+    },
+    {
+      "Sid": "PassLuliaRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::135775632425:role/lulia-prod-*",
+      "Condition": { "StringEquals": { "iam:PassedToService": "ecs-tasks.amazonaws.com" } }
+    },
+    {
+      "Sid": "LuliaSnapshots",
+      "Effect": "Allow",
+      "Action": ["rds:AddTagsToResource", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot", "rds:DescribeDBSnapshots"],
+      "Resource": [
+        "arn:aws:rds:us-east-1:135775632425:db:lulia-prod",
+        "arn:aws:rds:us-east-1:135775632425:snapshot:lulia-prod-predeploy-*"
+      ]
+    }
+  ]
+}

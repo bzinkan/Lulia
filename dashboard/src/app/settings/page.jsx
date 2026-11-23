@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { Settings, Link2, CheckCircle, XCircle, ExternalLink, Calendar, Palette } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { API_BASE, apiFetch } from '@/lib/api';
 
 export default function SettingsWrapper() {
   return <Suspense fallback={<div className="animate-pulse h-96 bg-gray-200 rounded-[14px]" />}><SettingsPage /></Suspense>;
@@ -36,7 +36,7 @@ function SettingsPage() {
   }
 
   async function handleConnect() {
-    window.location.href = 'http://localhost:8000/api/v1/classroom/auth/start';
+    window.location.href = `${API_BASE}/api/v1/classroom/auth/start`;
   }
 
   async function handleDisconnect() {
@@ -45,7 +45,7 @@ function SettingsPage() {
   }
 
   async function handleCanvaConnect() {
-    window.location.href = 'http://127.0.0.1:8000/api/v1/canva/auth/start';
+    window.location.href = `${API_BASE}/api/v1/canva/auth/start`;
   }
 
   async function handleCanvaDisconnect() {

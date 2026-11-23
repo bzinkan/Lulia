@@ -1,0 +1,131 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Buckets",
+      "Effect": "Allow",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::lulia-uploads", "arn:aws:s3:::lulia-uploads/*",
+        "arn:aws:s3:::lulia-generated", "arn:aws:s3:::lulia-generated/*",
+        "arn:aws:s3:::lulia-scans", "arn:aws:s3:::lulia-scans/*",
+        "arn:aws:s3:::lulia-templates", "arn:aws:s3:::lulia-templates/*",
+        "arn:aws:s3:::lulia-activities", "arn:aws:s3:::lulia-activities/*",
+        "arn:aws:s3:::lulia-terraform-state", "arn:aws:s3:::lulia-terraform-state/*"
+      ]
+    },
+    {
+      "Sid": "SeedUpload",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::lulia-backups/seed/*"
+    },
+    {
+      "Sid": "FilesCdn",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateDistribution", "cloudfront:CreateDistributionWithTags", "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig", "cloudfront:ListDistributions", "cloudfront:ListTagsForResource",
+        "cloudfront:TagResource", "cloudfront:CreateOriginAccessControl", "cloudfront:GetOriginAccessControl",
+        "cloudfront:ListOriginAccessControls", "cloudfront:CreateCachePolicy", "cloudfront:GetCachePolicy",
+        "cloudfront:ListCachePolicies", "cloudfront:ListFunctions"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CdnFunction",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateFunction", "cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction",
+        "cloudfront:PublishFunction", "cloudfront:DeleteFunction"
+      ],
+      "Resource": "arn:aws:cloudfront::135775632425:function/lulia-prod-*"
+    },
+    {
+      "Sid": "Certificates",
+      "Effect": "Allow",
+      "Action": ["acm:RequestCertificate", "acm:DescribeCertificate", "acm:ListCertificates", "acm:ListTagsForCertificate", "acm:AddTagsToCertificate"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Secrets",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter", "ssm:GetParameter", "ssm:GetParameters", "ssm:DeleteParameter", "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource", "ssm:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ssm:us-east-1:135775632425:parameter/lulia/*"
+    },
+    { "Sid": "SecretNames", "Effect": "Allow", "Action": "ssm:DescribeParameters", "Resource": "*" },
+    {
+      "Sid": "SecretEncryption",
+      "Effect": "Allow",
+      "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "kms:ViaService": "ssm.us-east-1.amazonaws.com" } }
+    },
+    { "Sid": "Logs", "Effect": "Allow", "Action": "logs:*", "Resource": "arn:aws:logs:us-east-1:135775632425:log-group:/ecs/lulia-*" },
+    { "Sid": "ReadLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*" },
+    { "Sid": "Alarms", "Effect": "Allow", "Action": "cloudwatch:*", "Resource": "arn:aws:cloudwatch:us-east-1:135775632425:alarm:lulia-prod-*" },
+    { "Sid": "ReadAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": "*" },
+    { "Sid": "Alerts", "Effect": "Allow", "Action": "sns:*", "Resource": "arn:aws:sns:us-east-1:135775632425:lulia-prod-*" },
+    { "Sid": "Budget", "Effect": "Allow", "Action": ["budgets:ViewBudget", "budgets:ModifyBudget", "budgets:ListTagsForResource", "budgets:TagResource"], "Resource": "arn:aws:budgets::135775632425:budget/lulia-prod-*" },
+    {
+      "Sid": "InternalNames",
+      "Effect": "Allow",
+      "Action": [
+        "servicediscovery:CreatePrivateDnsNamespace", "servicediscovery:CreateService", "servicediscovery:GetNamespace",
+        "servicediscovery:GetOperation", "servicediscovery:GetService", "servicediscovery:ListNamespaces",
+        "servicediscovery:ListServices", "servicediscovery:ListTagsForResource", "servicediscovery:TagResource"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "InternalNamesZone",
+      "Effect": "Allow",
+      "Action": ["route53:CreateHostedZone", "route53:GetHostedZone", "route53:ListHostedZones", "route53:ListHostedZonesByName", "route53:ListHostedZonesByVPC", "route53:GetChange", "route53:ListTagsForResource"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CreateRolesInsideTheBoundary",
+      "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:PutRolePermissionsBoundary"],
+      "Resource": "arn:aws:iam::135775632425:role/lulia-prod-*",
+      "Condition": { "StringEquals": { "iam:PermissionsBoundary": "arn:aws:iam::135775632425:policy/lulia-permissions-boundary" } }
+    },
+    {
+      "Sid": "ManageLuliaRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole", "iam:DeleteRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy", "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": "arn:aws:iam::135775632425:role/lulia-prod-*"
+    },
+    {
+      "Sid": "OnlyTheEcsExecutionPolicy",
+      "Effect": "Allow",
+      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Resource": "arn:aws:iam::135775632425:role/lulia-prod-*",
+      "Condition": { "ArnEquals": { "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy" } }
+    },
+    {
+      "Sid": "PassLuliaRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::135775632425:role/lulia-prod-*",
+      "Condition": { "StringEquals": { "iam:PassedToService": "ecs-tasks.amazonaws.com" } }
+    },
+    {
+      "Sid": "ServiceRoles",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "iam:AWSServiceName": [
+        "ecs.amazonaws.com", "elasticloadbalancing.amazonaws.com", "rds.amazonaws.com",
+        "elasticache.amazonaws.com", "servicediscovery.amazonaws.com"
+      ] } }
+    }
+  ]
+}

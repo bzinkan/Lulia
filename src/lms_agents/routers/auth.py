@@ -22,6 +22,7 @@ from src.lms_agents.tools.auth import (
     decode_token, hash_password, make_token, require_teacher, verify_password,
 )
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.runtime_config import signups_open_for
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -79,6 +80,8 @@ async def register(req: RegisterRequest):
     email = req.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Invalid email")
+    if not signups_open_for(email):
+        raise HTTPException(status_code=403, detail="Lulia is in a private pilot, so new accounts are closed for now.")
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
