@@ -42,6 +42,37 @@ def _ensure_row(cur, conn, class_id: str) -> None:
         log.info(f"[ClassIntel] Initialized intelligence row for class {class_id}")
 
 
+def mark_has_curriculum(cur, class_id: str) -> None:
+    """Marks a class as having a curriculum, in the transaction that saved its units.
+
+    A new class has no class_intelligence row, so this inserts one. A position that
+    no longer points at one of the class's units moves to the first unit.
+    """
+    cur.execute(
+        """INSERT INTO class_intelligence (class_id, has_curriculum, current_calendar_id)
+           SELECT %(class_id)s::uuid, true, (
+               SELECT calendar_id FROM curriculum_calendar
+                WHERE class_id = %(class_id)s::uuid
+                ORDER BY COALESCE(sort_order, week_number), calendar_id
+                LIMIT 1
+           )
+           ON CONFLICT (class_id) DO UPDATE SET
+               has_curriculum = true,
+               position_source = CASE
+                   WHEN EXISTS (SELECT 1 FROM curriculum_calendar cc
+                                 WHERE cc.calendar_id = class_intelligence.current_calendar_id
+                                   AND cc.class_id = class_intelligence.class_id)
+                   THEN class_intelligence.position_source ELSE 'auto' END,
+               current_calendar_id = CASE
+                   WHEN EXISTS (SELECT 1 FROM curriculum_calendar cc
+                                 WHERE cc.calendar_id = class_intelligence.current_calendar_id
+                                   AND cc.class_id = class_intelligence.class_id)
+                   THEN class_intelligence.current_calendar_id
+                   ELSE EXCLUDED.current_calendar_id END""",
+        {"class_id": class_id},
+    )
+
+
 def _fetch_row(cur, class_id: str) -> dict:
     """Fetch the full class_intelligence row as a dict."""
     cur.execute(

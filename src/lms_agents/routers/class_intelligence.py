@@ -1,10 +1,10 @@
 """Class Intelligence API — per-class context accumulation endpoints."""
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 from src.lms_agents.tools.db import get_connection
@@ -22,7 +22,7 @@ from src.lms_agents.tools.class_intelligence import (
     get_standards_coverage,
     override_position,
 )
-from src.lms_agents.tools.curriculum_generator import generate_curriculum_from_standards
+from src.lms_agents.tools.curriculum_generator import generate_curriculum_from_standards, units_for_class
 
 log = logging.getLogger(__name__)
 
@@ -243,26 +243,56 @@ async def curriculum_jump_endpoint(class_id: str, req: PositionOverrideRequest):
 
 
 class GenerateCurriculumRequest(BaseModel):
-    grade_level: str
-    subject: str
-    state_code: str
-    scope: str = "full_year"  # "full_year" or "next_unit"
+    state_code: str = Field(min_length=2, max_length=2)
+    scope: Literal["full_year", "one_unit"] = "full_year"
+    unit_id: Optional[str] = Field(default=None, max_length=200)
+
+
+def _class_grade_and_subject(class_id: str) -> tuple[str, str]:
+    """A curriculum is for the class's own grade and subject, never a default."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT grade_level, subject FROM classes WHERE class_id = %s::uuid", (class_id,))
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    grade, subject = (str(row[0] or "").strip(), str(row[1] or "").strip()) if row else ("", "")
+    if not grade or not subject:
+        raise HTTPException(status_code=400, detail="Add a grade and subject to this class first.")
+    return grade, subject
+
+
+# These two are plain `def` so FastAPI runs them on a worker thread: the model call
+# must not hold up every other teacher's requests.
+@router.get("/curriculum/units")
+def curriculum_units_endpoint(class_id: str, state_code: str = Query(min_length=2, max_length=2)):
+    """The state's own topics for this class's grade and subject. No model call."""
+    grade, subject = _class_grade_and_subject(class_id)
+    try:
+        return units_for_class(class_id, grade, subject, state_code.upper())
+    except Exception as e:
+        log.error(f"[ClassIntel API] Curriculum units failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load the units. Try again."}, status_code=500)
 
 
 @router.post("/curriculum/generate")
-async def generate_curriculum_endpoint(class_id: str, req: GenerateCurriculumRequest):
-    """
-    Generate a curriculum from state standards for this class.
-
-    The teacher picks grade + subject + state, and the system builds a
-    scope & sequence using the standards already loaded in the database.
-    """
+def generate_curriculum_endpoint(
+    class_id: str,
+    req: GenerateCurriculumRequest,
+    teacher_id: str = Depends(require_teacher),
+):
+    """Build one unit or a full year from the state's standards for this class."""
+    grade, subject = _class_grade_and_subject(class_id)
     try:
         result = generate_curriculum_from_standards(
-            grade_level=req.grade_level,
-            subject=req.subject,
-            state_code=req.state_code,
+            grade_level=grade,
+            subject=subject,
+            state_code=req.state_code.upper(),
             scope=req.scope,
+            unit_id=req.unit_id,
+            teacher_id=teacher_id,
             class_id=class_id,
         )
         if result.get("error"):
@@ -270,4 +300,4 @@ async def generate_curriculum_endpoint(class_id: str, req: GenerateCurriculumReq
         return result
     except Exception as e:
         log.error(f"[ClassIntel API] Curriculum generation failed: {e}")
-        return JSONResponse({"error": str(e)}, status_code=500)
+        return JSONResponse({"error": "Lulia couldn't build that curriculum. Try again."}, status_code=500)
