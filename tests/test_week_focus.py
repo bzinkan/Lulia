@@ -184,6 +184,37 @@ def test_days_are_held_to_the_chosen_standards():
     assert fallback[0]["standards"] == ["A.1", "A.2"]
 
 
+def test_a_standard_no_day_teaches_is_reported():
+    days = [_day("mon", "Cells", ("A.1",))]
+    assert week_focus.missing_standards(days, FOCUS) == ["A.2"]
+    days[0]["procedures"][1]["standards_addressed"] = ["A.2"]
+    assert week_focus.missing_standards(days, FOCUS) == []
+
+
+def test_every_checked_standard_is_asked_for_and_a_borrowed_one_is_named():
+    focus = {**FOCUS, "standards": [{"code": "A.1", "description": "One"},
+                                    {"code": "B.6", "description": "Six", "other_grade": True}]}
+    section = week_focus.prompt_section(focus)
+    assert "Teach each one on at least one day" in section
+    assert "B.6 come from another grade" in section
+
+
+def test_checked_standards_are_not_narrowed_by_a_topic():
+    assert week_focus.brief_topic(FOCUS) is None
+    assert week_focus.brief_topic({"unit_name": None, "standards": [], "note": "review"}, "review") == "review"
+    assert "outranks the Pedagogy Brief" in week_focus.prompt_section(FOCUS)
+
+
+def test_a_change_updates_what_is_still_missing(course):
+    focus = {**FOCUS, "standards": [{"code": "A.1", "description": "One"}, {"code": "A.2", "description": "Two"}]}
+    plan_id = _stored_plan(course, days=[_day("mon", "Monday", ("A.1",))], focus=focus)
+    model = FakeModel({"reply": "Added it.", "days": [_day("mon", "Both", ("A.1", "A.2"))]})
+    result = revise_preview(plan_id, course["teacher"]["teacher_id"], "add A.2 on Monday", client=model)
+    assert result["focus_missing"] == []
+    undone = undo_preview(plan_id, course["teacher"]["teacher_id"])
+    assert undone["focus_missing"] == ["A.2"]
+
+
 def test_a_days_topic_reaches_its_sheet_and_a_named_change_is_made_fresh():
     plain, changed = _day("mon", "Plant cells"), _day("wed", "Microscope lab")
     changed["work_orders"][0]["config"]["teacher_changed"] = True

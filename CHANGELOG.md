@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 63 — Teachers' own units (2026-11-23)
+
+Brian teaches 5th grade math in Modules that do not line up with Ohio's five domains, and asked how teachers could set up their own units.
+
+- **Add units in their own words:** Curriculum offers one unit or a pasted list (`POST .../curriculum/own-units/draft`, `tools/custom_units.py`). One cheap call suggests standards from a closed list of the class's grade and the grades beside it, invented codes are dropped, and nothing is stored until the teacher saves. If the model fails, the units still appear and the teacher can search.
+- **Real classrooms:** a unit can mix domains, borrow from another grade with a label (Brian's GCF and LCM are 6.NS.4), and share a standard with another unit. A shared standard has one taught mark, counts once in the class total, and each unit shows where else it appears.
+- **Safe to change:** any unit can be renamed, edited, moved or deleted. An edited generated unit becomes the teacher's, Full Year never replaces a teacher's unit, and deleting a unit keeps sheets and taught marks. "Teaching this now" sets the current unit.
+- **Across the app:** the new units appear in Next Week, the standard panel and Make a sheet. The current unit is now found by its id, because teachers can give two units the same name.
+- **Checked standards now bind in Next Week:** in the first real test the Pedagogy Brief excluded 6.NS.4 and 5.NF.3 although the teacher had checked them. A week with checked standards no longer gives the brief a Topic to narrow them with, the planner is told they outrank it, and the preview names any checked standard no day teaches.
+- **Privacy:** typed units go through `roster_privacy` before the model call, and a student's name cannot be saved in a unit because units reach the planner.
+- Checked in a browser with the real model on a clean stack with Ohio's standards, using Brian's modules: division matched 5.NBT.6, expressions 5.OA.1-2, volume 5.MD.3-5, and fractions the 5.NF standards plus a labelled 6.NS.4. A week on Module 6 then taught all four checked standards, and a real sheet for 6.NS.4 passed the checker ($0.077).
+- Not checked: Approve & build through the job runner on the test stack. One day's material was built directly instead.
+- Tests: `tests/test_custom_units.py`, `tests/test_week_focus.py`.
+
+
 ## Phase 62 — Next Week covers what the teacher chose (2026-11-23)
 
 Brian was teaching Cellular to Multicellular, and his Next Week preview was about soil on a schoolyard slope. He had no way to choose the unit or tell Lulia what he wanted instead.

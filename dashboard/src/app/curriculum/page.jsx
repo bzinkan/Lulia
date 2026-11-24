@@ -3,10 +3,11 @@
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Loader2, ChevronDown, ChevronRight, Check, SkipForward, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Loader2, ChevronDown, ChevronRight, Check, Pencil, SkipForward, Plus, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
+import OwnUnitsDialog, { gradeLabel } from '@/components/OwnUnitsDialog';
 
 const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
 
@@ -45,6 +46,10 @@ export default function CurriculumPage() {
   const [markingCode, setMarkingCode] = useState(null);
   const [standardError, setStandardError] = useState('');
 
+  // The teacher's own units: null, or { mode, unit }
+  const [ownUnits, setOwnUnits] = useState(null);
+  const [movingUnit, setMovingUnit] = useState(null);
+
   // Generate form state
   const [showGenerate, setShowGenerate] = useState(false);
   const [genState, setGenState] = useState('');
@@ -57,6 +62,7 @@ export default function CurriculumPage() {
 
   useEffect(() => {
     setOpenCode(null);
+    setOwnUnits(null);
     setStandardError('');
     if (activeClassId) loadData();
   }, [activeClassId]);
@@ -170,10 +176,36 @@ export default function CurriculumPage() {
         method: 'POST',
         body: JSON.stringify({ target_calendar_id: calendarId }),
       });
-      loadData();
+      await loadData({ quiet: true });
     } catch (e) {
-      console.error(e);
+      setStandardError(plainError(e));
     }
+  }
+
+  async function moveUnit(index, change) {
+    const units = coverage?.units || [];
+    const target = index + change;
+    if (movingUnit || target < 0 || target >= units.length) return;
+    const ordered = units.map(u => u.calendar_id);
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    setMovingUnit(units[index].calendar_id);
+    setStandardError('');
+    try {
+      await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/own-units/order`, {
+        method: 'PUT',
+        body: JSON.stringify({ calendar_ids: ordered }),
+      });
+      await loadData({ quiet: true });
+    } catch (e) {
+      setStandardError(plainError(e));
+    } finally {
+      setMovingUnit(null);
+    }
+  }
+
+  async function afterOwnUnitsSaved() {
+    await loadData({ quiet: true });
+    setOwnUnits(null);
   }
 
   if (!activeClassId) {
@@ -203,7 +235,7 @@ export default function CurriculumPage() {
     ? (standards[openCode] || { code: openCode, description: null, taught: false, taught_at: null, sheets: [], sheets_count: 0 })
     : null;
   const openUnitName = openCode
-    ? coverage?.units?.find(u => u.standards_list?.some(s => s.code === openCode))?.unit_name
+    ? (coverage?.units || []).filter(u => u.standards_list?.some(s => s.code === openCode)).map(u => u.unit_name).join(' · ') || null
     : null;
 
   return (
@@ -241,11 +273,19 @@ export default function CurriculumPage() {
             Set Up Your Curriculum
           </h2>
           <p className="text-[14px] mb-6 max-w-md mx-auto" style={{ color: 'var(--text-mid)' }}>
-            Upload your school&apos;s pacing guide, or let Lulia generate one from your state standards.
-            You can always edit, rearrange, and adjust later.
+            Add your own units, upload your school&apos;s pacing guide, or let Lulia generate one from your
+            state standards. You can always edit, rearrange, and adjust later.
           </p>
 
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          <div className="flex flex-col sm:flex-row flex-wrap gap-4 justify-center">
+            <button
+              type="button"
+              onClick={() => setOwnUnits({ mode: 'list', unit: null })}
+              className="px-6 py-3 rounded-xl font-semibold text-[14px] text-white"
+              style={{ background: 'var(--teal, #4E8C96)' }}
+            >
+              Add My Own Units
+            </button>
             <Link
               href="/library"
               className="px-6 py-3 rounded-xl font-semibold text-[14px] text-white"
@@ -482,6 +522,11 @@ export default function CurriculumPage() {
               {openUnitName && (
                 <span className="text-[12px] truncate" style={{ color: 'var(--text-light)' }}>{openUnitName}</span>
               )}
+              {openStandard.other_grade && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+                  {gradeLabel(openStandard.grade_level)}
+                </span>
+              )}
             </div>
             <h3 id="standard-title" className="font-serif text-[19px] leading-snug mb-5" style={{ color: 'var(--text-dark)' }}>
               {openStandard.description || "Lulia doesn't have the wording for this standard yet."}
@@ -590,7 +635,7 @@ export default function CurriculumPage() {
           {coverage.units.map((unit, i) => {
             const isExpanded = expandedUnit === unit.calendar_id;
             const isCurrent = position?.has_curriculum &&
-              position?.current_unit === unit.unit_name;
+              position?.current_calendar_id === unit.calendar_id;
             const isComplete = unit.pct === 100;
 
             return (
@@ -690,6 +735,9 @@ export default function CurriculumPage() {
                       {unit.standards_list?.map(std => {
                         const detail = standards[std.code];
                         const sheetCount = detail?.sheets_count || 0;
+                        const alsoIn = coverage.units
+                          .filter(u => u.calendar_id !== unit.calendar_id && u.standards_list?.some(s => s.code === std.code))
+                          .map(u => u.unit_name);
                         return (
                           <div key={std.code} className="flex items-center gap-2">
                             <button
@@ -728,6 +776,16 @@ export default function CurriculumPage() {
                               <span className="flex-1 min-w-0 text-[13px] truncate" style={{ color: 'var(--text-mid)' }}>
                                 {detail?.description || ''}
                               </span>
+                              {detail?.other_grade && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+                                  {gradeLabel(detail.grade_level)}
+                                </span>
+                              )}
+                              {alsoIn.length > 0 && (
+                                <span className="text-[11px] flex-shrink-0 max-w-[150px] truncate" title={`Also in ${alsoIn.join(', ')}`} style={{ color: 'var(--text-light)' }}>
+                                  Also in {alsoIn.join(', ')}
+                                </span>
+                              )}
                               {sheetCount > 0 && (
                                 <span className="text-[11px] flex-shrink-0" style={{ color: 'var(--text-light)' }}>
                                   {sheetCount} {sheetCount === 1 ? 'sheet' : 'sheets'}
@@ -741,17 +799,44 @@ export default function CurriculumPage() {
                     </div>
 
                     {/* Unit actions */}
-                    {!isCurrent && !isComplete && (
-                      <div className="flex gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+                    <div className="flex flex-wrap gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+                      {!isCurrent && (
                         <button
+                          type="button"
                           onClick={() => handleJump(unit.calendar_id)}
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold"
                           style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}
                         >
-                          <SkipForward className="w-3.5 h-3.5" /> Jump to this unit
+                          <SkipForward className="w-3.5 h-3.5" /> Teaching this now
                         </button>
-                      </div>
-                    )}
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOwnUnits({ mode: 'one', unit })}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold"
+                        style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={i === 0 || Boolean(movingUnit)}
+                        onClick={() => moveUnit(i, -1)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
+                        style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" /> Move up
+                      </button>
+                      <button
+                        type="button"
+                        disabled={i === coverage.units.length - 1 || Boolean(movingUnit)}
+                        onClick={() => moveUnit(i, 1)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold disabled:opacity-40"
+                        style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" /> Move down
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -759,16 +844,38 @@ export default function CurriculumPage() {
           })}
 
           {/* Add unit / generate next */}
-          <div className="flex gap-3 mt-4">
+          <div className="flex flex-wrap gap-3 mt-4">
             <button
-              onClick={openGenerate}
+              type="button"
+              onClick={() => setOwnUnits({ mode: 'one', unit: null })}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
               style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}
             >
-              <Plus className="w-4 h-4" /> Add / Generate Unit
+              <Plus className="w-4 h-4" /> Add my own unit
+            </button>
+            <button
+              type="button"
+              onClick={openGenerate}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
+              style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
+            >
+              <Sparkles className="w-4 h-4" /> Generate from state standards
             </button>
           </div>
         </div>
+      )}
+
+      {ownUnits && (
+        <OwnUnitsDialog
+          key={ownUnits.unit?.calendar_id || ownUnits.mode}
+          classId={activeClassId}
+          classLabel={activeClass?.name}
+          startMode={ownUnits.mode}
+          unit={ownUnits.unit}
+          knownStandards={standards}
+          onClose={() => setOwnUnits(null)}
+          onSaved={afterOwnUnitsSaved}
+        />
       )}
     </div>
   );

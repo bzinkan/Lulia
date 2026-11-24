@@ -1,8 +1,9 @@
 """Class Intelligence API — per-class context accumulation endpoints."""
 import logging
 from typing import Literal, Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,22 @@ from src.lms_agents.tools.class_intelligence import (
 )
 from src.lms_agents.tools.class_standards import set_standard_taught, standards_for_class
 from src.lms_agents.tools.curriculum_generator import generate_curriculum_from_standards, units_for_class
+from src.lms_agents.tools.custom_units import (
+    MAX_NAME_CHARS,
+    MAX_STANDARDS_PER_UNIT,
+    MAX_SUMMARY_CHARS,
+    MAX_TEXT_CHARS,
+    MAX_UNITS_PER_CLASS,
+    MAX_UNITS_PER_LIST,
+    UnitProblem,
+    delete_unit,
+    draft_units,
+    reorder_units,
+    save_units,
+    unit_catalog,
+    update_unit,
+)
+from src.lms_agents.tools.rate_limit import limiter
 
 log = logging.getLogger(__name__)
 
@@ -272,6 +289,94 @@ def standard_taught_endpoint(
     except Exception as e:
         log.error(f"[ClassIntel API] Marking a standard failed: {e}")
         return JSONResponse({"error": "Lulia couldn't save that. Try again."}, status_code=500)
+
+
+class OwnUnitRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=MAX_NAME_CHARS * 2)
+    summary: str = Field(default="", max_length=MAX_SUMMARY_CHARS * 2)
+    standards: list[str] = Field(default_factory=list, max_length=MAX_STANDARDS_PER_UNIT * 2)
+
+
+class OwnUnitsRequest(BaseModel):
+    units: list[OwnUnitRequest] = Field(min_length=1, max_length=MAX_UNITS_PER_LIST)
+
+
+class DraftUnitsRequest(BaseModel):
+    text: str = Field(default="", max_length=MAX_TEXT_CHARS)
+    name: Optional[str] = Field(default=None, max_length=MAX_NAME_CHARS * 2)
+    single: bool = False
+
+
+class UnitOrderRequest(BaseModel):
+    calendar_ids: list[UUID] = Field(min_length=1, max_length=MAX_UNITS_PER_CLASS * 3)
+
+
+@router.get("/curriculum/catalog")
+def curriculum_catalog_endpoint(class_id: str):
+    """The standards a teacher can put in a unit: this grade and the grades beside it. No model call."""
+    try:
+        return unit_catalog(class_id)
+    except Exception as e:
+        log.error(f"[ClassIntel API] Unit catalog failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load the standards. Try again."}, status_code=500)
+
+
+@router.post("/curriculum/own-units/draft")
+@limiter.limit("20/minute")
+def draft_own_units_endpoint(
+    request: Request,
+    class_id: str,
+    req: DraftUnitsRequest,
+    teacher_id: str = Depends(require_teacher),
+):
+    """Suggests standards for the teacher's units. Nothing is saved."""
+    try:
+        return draft_units(class_id, teacher_id, req.text, name=req.name, single=req.single)
+    except UnitProblem as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@router.post("/curriculum/own-units")
+def save_own_units_endpoint(class_id: str, req: OwnUnitsRequest, teacher_id: str = Depends(require_teacher)):
+    """Adds the teacher's units to this class."""
+    try:
+        return {"units": save_units(class_id, teacher_id, [u.model_dump() for u in req.units])}
+    except UnitProblem as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@router.put("/curriculum/own-units/order")
+def order_own_units_endpoint(class_id: str, req: UnitOrderRequest):
+    """Puts this class's units in the teacher's order."""
+    try:
+        return reorder_units(class_id, [str(c) for c in req.calendar_ids])
+    except UnitProblem as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
+
+
+@router.put("/curriculum/own-units/{calendar_id}")
+def update_own_unit_endpoint(
+    class_id: str,
+    calendar_id: UUID,
+    req: OwnUnitRequest,
+    teacher_id: str = Depends(require_teacher),
+):
+    """Renames a unit or changes its standards."""
+    try:
+        return update_unit(class_id, teacher_id, str(calendar_id), req.model_dump())
+    except UnitProblem as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except LookupError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+
+
+@router.delete("/curriculum/own-units/{calendar_id}")
+def delete_own_unit_endpoint(class_id: str, calendar_id: UUID):
+    """Removes a unit. Sheets and taught marks stay."""
+    try:
+        return delete_unit(class_id, str(calendar_id))
+    except LookupError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
 
 
 class GenerateCurriculumRequest(BaseModel):

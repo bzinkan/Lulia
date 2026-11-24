@@ -10,6 +10,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import QualityScorecard from '@/components/QualityScorecard';
+import { gradeLabel } from '@/components/OwnUnitsDialog';
 
 const MATERIALS = [
   { id: 'worksheet', label: 'Worksheet', icon: FileText },
@@ -169,6 +170,7 @@ export default function NextWeekPage() {
       chat: result.chat,
       can_undo: result.can_undo,
       revision: result.revision,
+      focus_missing: result.focus_missing,
     }));
     setChangedDays(result.changed_days || []);
   }
@@ -444,6 +446,11 @@ export default function NextWeekPage() {
                           <span className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--text-dark)' }}>
                             {standard.description || 'Wording not on file'}
                           </span>
+                          {standard.other_grade && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+                              {gradeLabel(standard.grade_level)}
+                            </span>
+                          )}
                           {standard.taught && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--green-bg, #DCFCE7)', color: 'var(--green-text, #16A34A)' }}>
                               Taught
@@ -611,6 +618,12 @@ export default function NextWeekPage() {
               );
             })}
           </div>
+
+          {(plan?.focus_missing || []).length > 0 && (
+            <p role="status" className="text-[13px] rounded-lg px-3 py-2 mt-4" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
+              Not in this week yet: <span className="font-mono font-bold">{plan.focus_missing.join(', ')}</span>. Tell Lulia where to add {plan.focus_missing.length === 1 ? 'it' : 'them'}.
+            </p>
+          )}
 
           {canRevise && (
             <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>

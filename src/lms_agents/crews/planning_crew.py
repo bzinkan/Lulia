@@ -558,6 +558,8 @@ Respond with ONLY the JSON object."""
     plan_data["pedagogy_brief"] = pedagogy_brief
     plan_data["pedagogy_pack_id"] = (pedagogy_brief or {}).get("_pack_id")
     if focus:
+        # Measured before the hold, which gives a day with no valid standard all of them.
+        plan_data["focus_missing"] = week_focus.missing_standards(plan_data.get("daily_plans"), focus)
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(plan_data.get("daily_plans"), focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0

@@ -17,7 +17,7 @@ from typing import Any, Iterable, Optional
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.grade_levels import grade_overlap_sql
+from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
 from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, standards_subject
 
 _PLACEHOLDER_CODE = re.compile(r"^\[\d+\]$")
@@ -218,43 +218,84 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
     return [dict(r) for r in cur.fetchall()]
 
 
+def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
+    """Whether a standard's grade label ("6", "6-8", "K-2") includes the class's grade."""
+    if not label or not grade:
+        return True
+    label, grade = str(label).strip(), str(grade).strip()
+    if label.upper() == grade.upper():
+        return True
+    wanted = grade_to_int(grade)
+    span = re.fullmatch(r"(K|\d{1,2})-(\d{1,2}|[A-Za-z].*)", label, re.IGNORECASE)
+    if wanted is None or not span:
+        return False
+    low = 0 if span.group(1).upper() == "K" else int(span.group(1))
+    high = int(span.group(2)) if span.group(2).isdigit() else 12
+    return low <= wanted <= high
+
+
+def _rows_for_codes(codes: set[str], grade_level: Optional[str], state_code: Optional[str]) -> list[dict]:
+    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            f"""SELECT DISTINCT ON (s.code) s.code, s.description, s.grade_level
+                  FROM standards s
+                  JOIN standards_frameworks f ON f.framework_id = s.framework_id
+                 WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
+                 ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
+            (sorted(codes), *grade_params, state_code),
+        )
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def standard_details(
+    codes: Iterable[str],
+    state_code: Optional[str],
+    grade_level: Optional[str],
+    subject: Optional[str],
+) -> dict[str, dict]:
+    """Each code's wording and grade: the state's current edition first, then any active framework.
+    A unit can borrow from another grade, so a code outside the class's grade is still found."""
+    wanted = {code for code in codes if is_real_code(code)}
+    if not wanted:
+        return {}
+    found: dict[str, dict] = {}
+
+    def from_state(grade: str) -> None:
+        for standard in load_state_units(state_code, grade, subject)["standards"]:
+            if standard["code"] in wanted:
+                found[standard["code"]] = {"description": standard["description"], "grade_level": standard.get("grade_level")}
+
+    if state_code and grade_level and subject:
+        from_state(grade_level)
+    if wanted - found.keys() and grade_level:
+        for row in _rows_for_codes(wanted - found.keys(), grade_level, state_code):
+            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"]}
+    missing = wanted - found.keys()
+    if missing:
+        rows = _rows_for_codes(missing, None, state_code)
+        for row in rows:
+            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"]}
+        if state_code and subject:
+            for grade in {row["grade_level"] for row in rows if row.get("grade_level")}:
+                from_state(grade)
+    return found
+
+
 def standard_wordings(
     codes: Iterable[str],
     state_code: Optional[str],
     grade_level: Optional[str],
     subject: Optional[str],
 ) -> dict[str, str]:
-    """The text of each code: the state's current wording first, then any active framework."""
-    wanted = {code for code in codes if is_real_code(code)}
-    if not wanted:
-        return {}
-    found: dict[str, str] = {}
-    if state_code and grade_level and subject:
-        for standard in load_state_units(state_code, grade_level, subject)["standards"]:
-            if standard["code"] in wanted:
-                found[standard["code"]] = standard["description"]
-    missing = wanted - found.keys()
-    if not missing:
-        return found
-
-    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute(
-            f"""SELECT DISTINCT ON (s.code) s.code, s.description
-                  FROM standards s
-                  JOIN standards_frameworks f ON f.framework_id = s.framework_id
-                 WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
-                 ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
-            (sorted(missing), *grade_params, state_code),
-        )
-        for row in cur.fetchall():
-            found[row["code"]] = _one_line(row["description"])
-    finally:
-        cur.close()
-        conn.close()
-    return found
+    """The text of each code."""
+    details = standard_details(codes, state_code, grade_level, subject)
+    return {code: detail["description"] for code, detail in details.items()}
 
 
 def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
