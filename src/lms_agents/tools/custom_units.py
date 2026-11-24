@@ -43,6 +43,7 @@ MAX_CANDIDATES = 400
 _GRADES = ["K", *[str(n) for n in range(1, 13)]]
 _UNIT_START = re.compile(r"(?:,\s*|;\s*|\s+)(?=(?:module|unit|chapter|topic)\s+\d)", re.IGNORECASE)
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
+_UNIT_NUMBER = re.compile(r"^\s*(?:module|unit|chapter|topic)\s+\d+\s*[:.)\u2010-\u2015-]?\s*", re.IGNORECASE)
 NO_SUGGESTION = "Lulia couldn't suggest standards right now. You can search and add them."
 
 
@@ -52,6 +53,13 @@ class UnitProblem(ValueError):
 
 def _one_line(text: Any, limit: int) -> str:
     return re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()[:limit]
+
+
+def _unit_key(name: Any) -> str:
+    """A unit name compared loosely: case, dashes, spacing and a leading "Unit 3:" don't matter."""
+    text = _UNIT_NUMBER.sub("", name if isinstance(name, str) else "")
+    text = re.sub(r"[\u2010-\u2015\u2212-]", " ", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def _nearby_grades(grade: str) -> list[str]:
@@ -80,18 +88,30 @@ def _class_row(cur, class_id: str) -> dict:
 
 
 def unit_catalog(class_id: str) -> dict:
-    """The standards a unit can use: this grade first, then the grades on either side."""
+    """The standards a unit can use: this grade first, then the grades on either side.
+
+    `state_units` are the state's own units for the class's grade, offered as the grey suggestion
+    in the units box; `in_class` marks one the class already has under the same name.
+    """
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         info = _class_row(cur, class_id)
+        cur.execute(
+            """SELECT cc.unit_name FROM curriculum_calendar cc
+                 JOIN class_intelligence ci ON ci.class_id = cc.class_id
+                WHERE cc.class_id = %s::uuid AND ci.has_curriculum""",
+            (class_id,),
+        )
+        existing = {_unit_key(row["unit_name"]) for row in cur.fetchall()}
     finally:
         cur.close()
         conn.close()
     grade = str(info.get("grade_level") or "").strip()
     subject = str(info.get("subject") or "").strip()
     state = info.get("state_code")
-    base = {"class_grade": grade, "subject": subject, "state_code": state, "note": None, "standards": []}
+    base = {"class_grade": grade, "subject": subject, "state_code": state, "note": None,
+            "standards": [], "state_units": []}
     if not grade or not subject:
         return {**base, "note": "Add a grade and subject to this class first."}
     if not state:
@@ -103,6 +123,14 @@ def unit_catalog(class_id: str) -> dict:
         loaded = load_state_units(state, nearby, subject)
         if index == 0:
             base["note"] = loaded["note"]
+            base["state_units"] = [
+                {
+                    "name": unit["name"],
+                    "codes": [s["code"] for s in unit["standards"]],
+                    "in_class": _unit_key(unit["name"]) in existing,
+                }
+                for unit in loaded["units"]
+            ]
         for unit in loaded["units"]:
             for standard in unit["standards"]:
                 if standard["code"] in seen:
@@ -217,15 +245,25 @@ def draft_units(
 
     catalog = unit_catalog(class_id)
     known = [s["code"] for s in catalog["standards"]]
-    picks = _suggest(entries, catalog, teacher_id, client=client) if known else None
+    # A listed unit named like one of the state's units gets that unit's standards, with no model call.
+    by_name = {} if single else {_unit_key(u["name"]): set(u["codes"]) for u in catalog["state_units"]}
+    fixed = {i: by_name[_unit_key(e["name"])] for i, e in enumerate(entries) if _unit_key(e["name"]) in by_name}
+    open_entries = [i for i in range(len(entries)) if i not in fixed]
+    picks: Optional[dict[int, list[str]]] = None
+    if not open_entries:
+        picks = {}
+    elif known:
+        asked = _suggest([entries[i] for i in open_entries], catalog, teacher_id, client=client)
+        if asked is not None:
+            picks = {open_entries[n]: codes for n, codes in asked.items() if 0 <= n < len(open_entries)}
     units = []
     for index, entry in enumerate(entries):
-        chosen = set((picks or {}).get(index) or [])
-        units.append({
-            "name": entry["name"],
-            "summary": entry["summary"],
-            "codes": [code for code in known if code in chosen][:MAX_SUGGESTED],
-        })
+        if index in fixed:
+            codes = [code for code in known if code in fixed[index]][:MAX_STANDARDS_PER_UNIT]
+        else:
+            chosen = set((picks or {}).get(index) or [])
+            codes = [code for code in known if code in chosen][:MAX_SUGGESTED]
+        units.append({"name": entry["name"], "summary": entry["summary"], "codes": codes})
     note = catalog["note"] or (None if picks is not None else NO_SUGGESTION)
     return {"units": units, "suggested": picks is not None, "note": note}
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 64 — Tab fills the units box (2026-11-24)
+
+Brian asked that the grey text in the "Your units" box be typed in with Tab, as in an AI chat box. That text was a fixed example taken from his own 5th grade math modules, so every class showed it, science included.
+
+- **The grey text fits the class:** it is now the state's units for the class's grade that the class does not have yet (`state_units` with `in_class` on `GET .../curriculum/catalog`). Tab in the empty box, or the "Tab" hint under it, types the list. A second Tab moves on as usual, and a class with no suggestion shows a plain instruction.
+- **A state unit keeps its own standards:** a listed line named like one of the state's units ("Geometry", "Unit 4: Number and Operations - Fractions") gets that unit's standards with no model call. Only the other lines go to the model, and a list of state units alone makes no call.
+- Checked in a browser on a clean stack with Ohio's standards: 6th grade science offered its three units, and after two were saved only "Matter and Motion" remained. 5th grade math offered its five domains, and a mixed list sent only "Module 2: Two-digit division" to the model (5.NBT.6, $0.00025).
+- Tests: `tests/test_custom_units.py`.
+
+
 ## Phase 63 — Teachers' own units (2026-11-23)
 
 Brian teaches 5th grade math in Modules that do not line up with Ohio's five domains, and asked how teachers could set up their own units.
