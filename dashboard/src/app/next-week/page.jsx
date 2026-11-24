@@ -472,14 +472,12 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
             </button>
           )}
           <Link href="/library"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
-            style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+            className="action-secondary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             <Upload className="w-4 h-4" /> Add materials
           </Link>
           <button onClick={preview} disabled={!canPreview}
             title={focusReady ? undefined : usePacing ? 'Choose at least one lesson' : 'Choose what this week covers first'}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
-            style={{ background: 'var(--coral)' }}>
+            className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             {busy ? 'Building your week...' : 'Build preview'}
           </button>
@@ -698,8 +696,7 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
               </p>
             </div>
             <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
-              style={{ background: 'var(--sage)' }}>
+              className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
               {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
               Approve & build
             </button>
@@ -804,8 +801,7 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
                   className="flex-1 min-w-0 rounded-xl px-3 py-2.5 text-[13px]"
                   style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
                 <button type="submit" disabled={revising || !chatInput.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
-                  style={{ background: 'var(--coral)' }}>
+                  className="action-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold">
                   <Send className="w-4 h-4" /> Send
                 </button>
               </form>
@@ -922,8 +918,7 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
                       </Link>
                       <button onClick={() => approveArtifact(item.assignment_id)}
                         disabled={!qualityPassed || artifactBusy[`${item.assignment_id}:approve`]}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold text-white disabled:opacity-50"
-                        style={{ background: qualityPassed ? 'var(--sage)' : 'var(--text-light)' }}>
+                        className="action-primary inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold">
                         {artifactBusy[`${item.assignment_id}:approve`] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
                         {qualityPassed ? 'Approve' : 'Needs quality'}
                       </button>

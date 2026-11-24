@@ -1,36 +1,48 @@
 'use client';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Settings, CreditCard, Accessibility, GraduationCap, Grid3x3, LogOut, ChevronDown } from 'lucide-react';
+import { LogOut, ChevronDown } from 'lucide-react';
 import { useAuth } from './AuthContext';
 
 // Global items + logout. Reachable in BOTH chrome modes: the HomeTopBar (top-right)
 // and the Sidebar footer (inside an environment), so settings/billing are never
 // stranded. variant controls which direction the menu opens.
 const LINKS = [
-  { label: 'All environments', href: '/environments', icon: Grid3x3 },
-  { label: 'Manage classes', href: '/classes', icon: GraduationCap },
-  { label: 'Accommodations', href: '/accommodations', icon: Accessibility },
-  { label: 'Billing', href: '/billing', icon: CreditCard },
-  { label: 'Settings', href: '/settings', icon: Settings },
+  { label: 'All environments', href: '/environments', icon: 'environments.svg' },
+  { label: 'Manage classes', href: '/classes', icon: 'classes.png' },
+  { label: 'Accommodations', href: '/accommodations', icon: 'accommodations.svg' },
+  { label: 'Billing', href: '/billing', icon: 'calculator.png' },
+  { label: 'Settings', href: '/settings', icon: 'settings.png' },
 ];
 
-export default function AccountMenu({ variant = 'topbar' }) {
+const rowClasses = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold hover:bg-[var(--cream)] focus-visible:bg-[var(--cream)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--action-focus)]';
+
+export default function AccountMenu({ variant = 'topbar', onNavigate }) {
   const { teacher, logout } = useAuth();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const trigger = useRef(null);
+  const panelId = useId();
 
   useEffect(() => {
-    function onClick(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
-    if (open) document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
+    if (!open) return;
+    function outside(event) {
+      if (!ref.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
 
-  function handleLogout() {
+  function closeForNavigation() {
     setOpen(false);
+    onNavigate?.();
+  }
+
+  function handleLogout() {
+    closeForNavigation();
     logout?.();
     router.replace('/login');
   }
@@ -42,22 +54,38 @@ export default function AccountMenu({ variant = 'topbar' }) {
   const fromSidebar = variant === 'sidebar';
 
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
+    <div ref={ref} className="relative min-w-0"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (open && event.key === 'Escape') {
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={trigger}
+        type="button"
+        aria-label={`Account menu for ${name}`}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 px-2 py-1.5 rounded-xl"
+        className="max-w-full flex items-center gap-2 px-2 py-1.5 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--action-focus)]"
         style={{ width: fromSidebar ? '100%' : 'auto', background: open ? 'var(--cream)' : 'transparent', cursor: 'pointer', border: 'none' }}
       >
         <Image src="/icons/avatar.png" alt="" width={36} height={36} className="rounded-full" style={{ border: '2px solid var(--border)' }} />
-        <div style={{ textAlign: 'left', lineHeight: 1.15, flex: fromSidebar ? 1 : 'none' }}>
-          <div className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{name}</div>
-          <div className="text-[11px]" style={{ color: 'var(--text-light)' }}>{sub}</div>
-        </div>
-        <ChevronDown className="w-4 h-4" style={{ color: 'var(--text-light)' }} />
+        <span className="min-w-0 truncate text-left leading-tight" style={{ flexGrow: fromSidebar ? 1 : 0 }}>
+          <span className="block truncate text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{name}</span>
+          <span className="block truncate text-[11px]" style={{ color: 'var(--text-mid)' }}>{sub}</span>
+        </span>
+        <ChevronDown aria-hidden="true" className={`w-4 h-4 shrink-0 ${fromSidebar !== open ? 'rotate-180' : ''}`} style={{ color: 'var(--text-mid)' }} />
       </button>
 
       {open && (
-        <div style={{
+        <nav id={panelId} aria-label="Account" className="p-1" style={{
           position: 'absolute',
           right: fromSidebar ? 'auto' : 0,
           left: fromSidebar ? 0 : 'auto',
@@ -65,27 +93,24 @@ export default function AccountMenu({ variant = 'topbar' }) {
           bottom: fromSidebar ? '100%' : 'auto',
           marginTop: fromSidebar ? 0 : 8,
           marginBottom: fromSidebar ? 8 : 0,
-          minWidth: 220, background: 'var(--warm-card)', borderRadius: 12,
+          width: 220, maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100dvh - 84px)',
+          background: 'var(--warm-card)', borderRadius: 12,
           border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)',
-          zIndex: 60, overflow: 'hidden',
+          zIndex: 60, overflowY: 'auto',
         }}>
           {LINKS.map(l => (
-            <Link key={l.href} href={l.href} onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 px-4 py-2.5 text-sm"
-              style={{ color: 'var(--text-dark)' }}
-              onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-              <l.icon className="w-4 h-4" style={{ color: 'var(--text-light)' }} /> {l.label}
+            <Link key={l.href} href={l.href} onClick={closeForNavigation}
+              className={rowClasses} style={{ color: 'var(--text-dark)' }}>
+              <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />
+              {l.label}
             </Link>
           ))}
-          <button onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm"
-            style={{ color: '#EF4444', background: 'transparent', border: 'none', borderTop: '1px solid var(--border)', cursor: 'pointer' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-            <LogOut className="w-4 h-4" /> Log out
+          <hr className="my-1 border-[var(--border)]" />
+          <button type="button" onClick={handleLogout} className={rowClasses} style={{ color: 'var(--action-terracotta)' }}>
+            <span className="w-6 h-6 flex items-center justify-center"><LogOut className="w-4 h-4" aria-hidden="true" /></span>
+            Log out
           </button>
-        </div>
+        </nav>
       )}
     </div>
   );

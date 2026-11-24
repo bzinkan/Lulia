@@ -77,8 +77,7 @@ export default function CurriculumPickerModal({ classId, onSelect, onClose }) {
               </p>
               <Link
                 href="/curriculum"
-                className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white"
-                style={{ background: 'var(--coral)' }}
+                className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold"
                 onClick={onClose}
               >
                 Set Up Curriculum

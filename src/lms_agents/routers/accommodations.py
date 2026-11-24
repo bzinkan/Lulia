@@ -83,7 +83,7 @@ async def update_profile(
     cur.execute(
         """UPDATE accommodation_profiles
            SET name = %s, type = %s, modifications = %s
-           WHERE profile_id = %s AND teacher_id = %s::uuid""",
+           WHERE profile_id = %s AND teacher_id = %s::uuid AND is_default IS NOT TRUE""",
         (req.name, req.type, Json(req.modifications), str(profile_id), teacher_id),
     )
     if cur.rowcount == 0:
@@ -103,11 +103,14 @@ async def delete_profile(
     """Delete a custom profile."""
     cur = conn.cursor()
     cur.execute(
-        "DELETE FROM accommodation_profiles WHERE profile_id = %s AND teacher_id = %s::uuid",
+        "DELETE FROM accommodation_profiles WHERE profile_id = %s AND teacher_id = %s::uuid AND is_default IS NOT TRUE",
         (str(profile_id), teacher_id),
     )
+    deleted = cur.rowcount
     conn.commit()
     cur.close()
+    if not deleted:
+        return JSONResponse({"error": "Profile not found"}, status_code=404)
     return {"status": "deleted"}
 
 

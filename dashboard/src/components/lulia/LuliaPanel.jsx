@@ -98,7 +98,7 @@ function AskBox() {
           className="flex-1 min-w-0 min-h-[44px] rounded-xl px-3 text-[13.5px] outline-none"
           style={{ border: '1px solid #B8A898', background: 'white', color: 'var(--text-dark)' }}
         />
-        <Primary color="#38707B" type="submit" aria-label="Ask" disabled={sending || !text.trim()} className="!px-3.5">
+        <Primary type="submit" aria-label="Ask" disabled={sending || !text.trim()} className="!px-3.5">
           {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
         </Primary>
       </form>
@@ -184,8 +184,7 @@ export default function LuliaPanel() {
         type="button"
         onClick={() => toggle(true)}
         aria-label={`Open Lulia. ${waitingLine(items.length)}.`}
-        className="fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-white text-[13px] font-extrabold shadow-lg"
-        style={{ background: '#B9513A' }}
+        className="action-primary fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-[13px] font-extrabold shadow-lg"
       >
         <Sparkles className="w-4 h-4" /> Lulia
         {items.length > 0 && <span className="min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-[11.5px]" style={{ background: 'white', color: '#8F3D2B' }}>{items.length}</span>}

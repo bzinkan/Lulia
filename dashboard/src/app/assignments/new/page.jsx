@@ -349,7 +349,7 @@ export default function NewAssignment() {
             <button
               onClick={handleGenerate}
               disabled={generating}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white px-4 py-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-2"
+              className="action-primary w-full px-4 py-3 rounded-lg font-medium text-sm transition-colors flex items-center justify-center gap-2"
             >
               {generating ? (
                 <>
@@ -383,7 +383,7 @@ export default function NewAssignment() {
           <div className="flex gap-3">
             <button
               onClick={() => router.push(`/assignments/${result.assignment_id}`)}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium text-sm transition-colors"
+              className="action-primary px-4 py-2 rounded-lg font-medium text-sm transition-colors"
             >
               View Full Assignment
             </button>
@@ -408,7 +408,7 @@ export default function NewAssignment() {
                 <button
                   onClick={handleShare}
                   disabled={!ownsRights || shareState === 'sharing'}
-                  className="bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white px-3 py-2 rounded-lg font-medium text-sm transition-colors"
+                  className="action-primary px-3 py-2 rounded-lg font-medium text-sm transition-colors"
                 >
                   {shareState === 'sharing' ? 'Sharing…' : 'Confirm share'}
                 </button>

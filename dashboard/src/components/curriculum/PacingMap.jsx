@@ -11,8 +11,7 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
 
 const secondaryButton = 'rounded-xl border px-3 py-1.5 text-[13px] font-semibold disabled:opacity-50';
 const secondaryStyle = { borderColor: 'var(--border)', background: 'white', color: 'var(--text-dark)' };
-const primaryButton = 'rounded-xl px-4 py-2 text-[13px] font-bold text-white disabled:opacity-50';
-const primaryStyle = { background: 'var(--coral)' };
+const primaryButton = 'action-primary rounded-xl px-4 py-2 text-[13px] font-bold';
 const panelStyle = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 const labelClass = 'block text-[12px] font-semibold';
 const inputClass = 'mt-1 w-full rounded-lg border bg-white px-3 py-2 text-[14px] font-normal';
@@ -240,7 +239,7 @@ function PacingEditor({ draft, setDraft, busy, issues, notice, onSave, onCancel,
           </button>
           <div className="flex gap-2">
             <button type="button" className={secondaryButton} style={secondaryStyle} onClick={onCancel}>Cancel</button>
-            <button type="submit" className={primaryButton} style={primaryStyle}
+            <button type="submit" className={primaryButton}
               disabled={!draft.units.length || draft.units.some(unit => !unit.lessons.length)}>Save pacing map</button>
           </div>
         </div>
@@ -441,7 +440,7 @@ export default function PacingMap({ classId }) {
           )}
         </div>
         {map && !draft && (
-          <button type="button" className={primaryButton} style={primaryStyle} disabled={busy}
+          <button type="button" className={primaryButton} disabled={busy}
             onClick={() => {
               setError('');
               setNotice('');

@@ -282,7 +282,7 @@ export default function AssignmentDetail() {
             <button
               type="submit"
               disabled={refining || !refineText.trim()}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 disabled:opacity-50"
+              className="action-primary px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
             >
               {refining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {refining ? 'Refining…' : 'Refine'}

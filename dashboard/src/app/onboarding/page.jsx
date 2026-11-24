@@ -128,7 +128,7 @@ export default function OnboardingPage() {
                 Let&rsquo;s set up your account. It takes about a minute — we&rsquo;ll confirm your
                 standards, then optionally create your first class so your dashboard is ready to go.
               </p>
-              <button onClick={() => setStep(1)} className="btn-primary">
+              <button onClick={() => setStep(1)} className="action-primary btn-primary">
                 Let&rsquo;s go <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -168,7 +168,7 @@ export default function OnboardingPage() {
               {error && <Err msg={error} />}
               <div className="flex justify-between mt-6">
                 <button onClick={() => setStep(0)} className="btn-ghost">Back</button>
-                <button onClick={saveSchoolInfo} disabled={busy || !name.trim() || !stateCode} className="btn-primary">
+                <button onClick={saveSchoolInfo} disabled={busy || !name.trim() || !stateCode} className="action-primary btn-primary">
                   {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Continue <ArrowRight className="w-4 h-4" /></>}
                 </button>
               </div>
@@ -211,7 +211,7 @@ export default function OnboardingPage() {
               {error && <Err msg={error} />}
               <div className="flex items-center justify-between mt-6">
                 <button onClick={() => setStep(3)} className="btn-ghost">Skip for now</button>
-                <button onClick={createFirstClass} disabled={busy} className="btn-primary">
+                <button onClick={createFirstClass} disabled={busy} className="action-primary btn-primary">
                   {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Create class <ArrowRight className="w-4 h-4" /></>}
                 </button>
               </div>
@@ -232,7 +232,7 @@ export default function OnboardingPage() {
                 Your account is ready. Let&rsquo;s head to your dashboard and plan your first week.
               </p>
               {error && <Err msg={error} />}
-              <button onClick={finish} disabled={busy} className="btn-primary mx-auto">
+              <button onClick={finish} disabled={busy} className="action-primary btn-primary mx-auto">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Go to dashboard <ArrowRight className="w-4 h-4" /></>}
               </button>
             </div>
@@ -260,12 +260,10 @@ export default function OnboardingPage() {
         }
         :global(.btn-primary) {
           display: inline-flex; align-items: center; gap: 8px;
-          background: var(--coral, #D86C52); color: white;
           border: none; border-radius: 12px;
           padding: 10px 20px; font-size: 15px; font-weight: 700;
           cursor: pointer;
         }
-        :global(.btn-primary:disabled) { opacity: 0.55; cursor: not-allowed; }
         :global(.btn-ghost) {
           background: transparent; border: 1px solid var(--border, #E7E5E4);
           border-radius: 12px; padding: 10px 18px; font-size: 14px;

@@ -90,7 +90,7 @@ export default function ClassesPage() {
           <FolderOpen className="w-12 h-12 mx-auto mb-3" style={{ color: 'var(--teal)', opacity: 0.5 }} />
           <h2 className="font-serif text-[20px] mb-1" style={{ color: 'var(--text-dark)' }}>No classes yet</h2>
           <p className="text-[13.5px] mb-4" style={{ color: 'var(--text-mid)' }}>Add your first class and it gets a folder.</p>
-          <Link href="/environments" className="inline-block px-4 py-2 rounded-xl text-[13px] font-bold text-white" style={{ background: 'var(--teal)' }}>Add a class</Link>
+          <Link href="/environments" className="action-primary inline-block px-4 py-2 rounded-xl text-[13px] font-bold">Add a class</Link>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

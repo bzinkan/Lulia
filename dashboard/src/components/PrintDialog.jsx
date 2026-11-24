@@ -186,7 +186,7 @@ export default function PrintDialog({
             {result.filed && <p className="text-[12.5px]" style={{ color: 'var(--text-light)' }}>This sheet is now filed in {result.class_name}.</p>}
             {note && <p className="text-[12.5px] rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>{note}</p>}
             <div className="flex items-center gap-2 pt-1">
-              <a href={result.pdf_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold text-white" style={{ background: 'var(--teal)' }}>
+              <a href={result.pdf_url} target="_blank" rel="noopener noreferrer" className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold">
                 <ExternalLink className="w-4 h-4" /> Open the PDF
               </a>
               <button type="button" onClick={onClose} className="rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)' }}>Done</button>
@@ -195,7 +195,7 @@ export default function PrintDialog({
         ) : classes.length === 0 ? (
           <div className="px-5 py-5">
             <p className="text-[13.5px] mb-3" style={{ color: 'var(--text-mid)' }}>Add a class first, so this sheet knows where its papers belong.</p>
-            <Link href="/environments" className="inline-block rounded-xl px-3.5 py-2 text-[13px] font-bold text-white" style={{ background: 'var(--teal)' }}>Add a class</Link>
+            <Link href="/environments" className="action-primary inline-block rounded-xl px-3.5 py-2 text-[13px] font-bold">Add a class</Link>
           </div>
         ) : (
           <div className="px-5 py-4 space-y-4">
@@ -269,8 +269,7 @@ export default function PrintDialog({
 
             <button
               type="button" disabled={!ready} onClick={submit}
-              className="w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-[14px] font-extrabold text-white disabled:opacity-50"
-              style={{ background: 'var(--coral)' }}
+              className="action-primary w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-[14px] font-extrabold"
             >
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
               {busy ? 'Getting it ready…' : download ? 'Download PDF' : 'Print'}

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { createContext, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useClassContext } from './ClassContext';
 import { isStandaloneRoute, isClassOptionalRoute } from '@/lib/routeModes';
@@ -8,9 +8,12 @@ import ClassFormModal from './ClassFormModal';
 import Image from 'next/image';
 import { Plus } from 'lucide-react';
 
+export const ClassMenuActions = createContext(null);
+
 function AppShellInner({ children }) {
   const { classes, activeClassId, loading, createClass, updateClass, archiveClass } = useClassContext();
-  const classOptional = isClassOptionalRoute(usePathname() || '');
+  const pathname = usePathname() || '';
+  const classOptional = isClassOptionalRoute(pathname);
   const [showModal, setShowModal] = useState(false);
   const [editClass, setEditClass] = useState(null);
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(null);
@@ -36,7 +39,7 @@ function AppShellInner({ children }) {
   return (
     <>
       {/* Class Tab Bar */}
-      {!loading && classes.length > 0 && (
+      {!loading && classes.length > 0 && pathname !== '/create' && (
         <ClassTabBar
           onCreateClick={() => { setEditClass(null); setShowModal(true); }}
           onEditClick={handleEditClick}
@@ -56,11 +59,10 @@ function AppShellInner({ children }) {
           <p style={{ fontSize: 13, color: 'var(--text-mid)', maxWidth: 480, margin: '0 auto 16px', lineHeight: 1.5 }}>
             Create your first class to get started. Each class keeps its own standards, curriculum, and materials separate so Lulia&apos;s AI stays focused on the right grade and subject.
           </p>
-          <button onClick={() => { setEditClass(null); setShowModal(true); }}
+          <button className="action-primary" onClick={() => { setEditClass(null); setShowModal(true); }}
             style={{
               padding: '10px 24px', borderRadius: 10, border: 'none',
-              background: 'var(--coral)', color: 'white', cursor: 'pointer',
-              fontSize: 14, fontWeight: 600,
+              cursor: 'pointer', fontSize: 14, fontWeight: 600,
               display: 'inline-flex', alignItems: 'center', gap: 8,
             }}>
             <Plus style={{ width: 16, height: 16 }} /> Create your first class
@@ -69,9 +71,12 @@ function AppShellInner({ children }) {
       )}
 
       {/* Main content */}
-      <div className="p-6">
-        {children}
-      </div>
+      <ClassMenuActions.Provider value={{
+        add: () => { setEditClass(null); setShowModal(true); },
+        edit: handleEditClick,
+      }}>
+        <div className={pathname === '/create' ? 'p-3 sm:p-6' : 'p-6'}>{children}</div>
+      </ClassMenuActions.Provider>
 
       {/* Create/Edit modal */}
       {showModal && (

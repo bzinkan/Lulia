@@ -279,8 +279,7 @@ export default function StandardsPickerModal({
             </button>
             <button onClick={handleConfirm}
               disabled={selected.size === 0}
-              className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white disabled:opacity-50"
-              style={{ background: 'var(--coral)' }}>
+              className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold">
               Confirm Selection
             </button>
           </div>

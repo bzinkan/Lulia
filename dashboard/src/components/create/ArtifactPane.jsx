@@ -324,7 +324,7 @@ export default function ArtifactPane({
         </div>
         {isActivity ? (
           <>
-            <button type="button" disabled={!activityUrl} onClick={copyStudentLink} className={btn} style={{ ...btnStyle, background: 'var(--teal)', color: 'white', border: 'none' }}>
+            <button type="button" disabled={!activityUrl} onClick={copyStudentLink} className={`action-primary ${btn}`} style={{ border: 'none' }}>
               <Copy className="w-3.5 h-3.5" /> Copy student link
             </button>
             {activityUrl && (
@@ -452,8 +452,8 @@ export default function ArtifactPane({
                 type="button"
                 disabled={sending || !(sendClass || threadClassId)}
                 onClick={() => onSend(sendClass || threadClassId)}
-                className={btn}
-                style={{ ...btnStyle, background: 'var(--sage)', color: 'white', border: 'none' }}
+                className={`action-primary ${btn}`}
+                style={{ border: 'none' }}
               >
                 <Send className="w-3.5 h-3.5" /> Send to class
               </button>
@@ -492,7 +492,7 @@ export default function ArtifactPane({
                 className="w-24 rounded-lg px-2 py-1.5 text-[12px]"
                 style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
               />
-              <button type="submit" disabled={!!busy || !reportText.trim()} className={btn} style={{ ...btnStyle, background: 'var(--coral)', color: 'white', border: 'none' }}>
+              <button type="submit" disabled={!!busy || !reportText.trim()} className={`action-primary ${btn}`} style={{ border: 'none' }}>
                 {busy === 'report' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />} Send report
               </button>
               <button type="button" onClick={() => setReporting(false)} className="text-[12px]" style={{ color: 'var(--text-light)' }}>Cancel</button>

@@ -68,7 +68,7 @@ export default function TurnMessage({
                 key={ws.activity_id}
                 compact
                 worksheet={ws}
-                busy={busy === ws.activity_id}
+                busy={!!busy}
                 onPreview={() => onPreview(ws)}
                 onUse={() => onUse(ws)}
                 onDownload={(w, format) => onDownload?.(w, format)}
@@ -85,8 +85,7 @@ export default function TurnMessage({
                 type="button"
                 disabled={!!busy}
                 onClick={() => onAction(primary)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold text-white disabled:opacity-60"
-                style={{ background: 'var(--coral)', boxShadow: '0 3px 10px rgba(216,108,82,0.3)' }}
+                className="action-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
               >
                 <Sparkles className="w-3.5 h-3.5" /> {primary.label}
               </button>
@@ -113,6 +112,7 @@ export default function TurnMessage({
         {message.artifact_id && (
           <button
             type="button"
+            disabled={!!busy}
             onClick={() => onShowArtifact(message.artifact_id)}
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-left transition-colors"
             style={{

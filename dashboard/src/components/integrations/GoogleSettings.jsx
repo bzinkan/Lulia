@@ -13,7 +13,7 @@ const services = [
 ];
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50';
-const primary = 'rounded-xl bg-orange-600 px-3 py-2 text-sm font-medium text-white hover:bg-orange-700 disabled:opacity-50';
+const primary = 'action-primary rounded-xl px-3 py-2 text-sm font-medium';
 
 function callbackNotice() {
   const url = new URL(window.location.href);

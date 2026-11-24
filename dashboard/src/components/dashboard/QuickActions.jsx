@@ -8,7 +8,7 @@ const actions = [
   { label: 'Next Week',        icon: 'planner.png',   href: '/next-week', accent: 'var(--coral)' },
   { label: 'Upload Materials', icon: 'document.png',  href: '/library',   accent: 'var(--sage)' },
   { label: 'Create',           icon: 'pen.png',       href: '/create',    accent: 'var(--teal)' },
-  { label: 'Reteach',          icon: 'lightbulb.png', href: '/reteach',   accent: 'var(--mustard)' },
+  { label: 'Reteach',          icon: 'reteach.svg',   href: '/reteach',   accent: 'var(--mustard)' },
   // Shown only when the worksheet_library feature flag is on for this teacher.
   { label: 'Worksheets',       icon: 'document.png',  href: '/library/worksheets', accent: 'var(--teal)', flag: 'worksheet_library' },
 ];

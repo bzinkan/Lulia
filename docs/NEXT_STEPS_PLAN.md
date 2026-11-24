@@ -32,6 +32,8 @@ Three rules for choosing work:
 
 ## The steps
 
+The [dashboard adjustments plan](DASHBOARD_ADJUSTMENTS_PLAN.md) records the approved Create workspace, searchable thread history, Accommodations, account navigation, classroom icons and Billing & Credits.
+
 Steps 1 and 2 run at the same time. Each later step waits for what the earlier ones show.
 
 ### Step 1. Find out what teachers think (Brian, about an hour in all)
