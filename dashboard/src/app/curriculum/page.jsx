@@ -7,6 +7,7 @@ import { Loader2, ChevronDown, ChevronRight, Check, SkipForward, Plus } from 'lu
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
+import PacingMap from '@/components/curriculum/PacingMap';
 
 const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
 
@@ -229,6 +230,8 @@ export default function CurriculumPage() {
           </div>
         )}
       </div>
+
+      <PacingMap key={activeClassId} classId={activeClassId} />
 
       {/* No curriculum — show setup options */}
       {!hasCurriculum && (

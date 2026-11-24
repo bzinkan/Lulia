@@ -1,0 +1,52 @@
+import PacingLessonReference from './PacingLessonReference.jsx';
+
+const schoolDate = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
+});
+
+export default function PacingSchedule({ pacing, slots, onLessonChange, disabled }) {
+  const lessonsById = new Map(pacing.lessons.map(lesson => [lesson.id, lesson]));
+  const choices = pacing.lessons.map(lesson => (
+    <option key={lesson.id} value={lesson.id}>
+      {lesson.unit_name ? `${lesson.unit_name} · ` : ''}{lesson.title}{lesson.kind === 'assessment' ? ' (assessment)' : ''}
+    </option>
+  ));
+
+  if (!slots.length) {
+    return <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>There are no teaching days on the calendar this week.</p>;
+  }
+
+  return (
+    <fieldset disabled={disabled} className="space-y-2">
+      <legend className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-mid)' }}>Lessons by day</legend>
+      {slots.map(slot => {
+        const lesson = lessonsById.get(slot.lesson_id);
+        return (
+          <div key={slot.date} className="grid sm:grid-cols-[minmax(74px,auto)_1fr] gap-2 rounded-xl p-2.5"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+            <label htmlFor={`pacing-${slot.date}`} className="self-start pt-1.5 text-[12px] font-bold" style={{ color: 'var(--text-dark)' }}>
+              {schoolDate.format(new Date(`${slot.date}T00:00:00Z`))}
+            </label>
+            <div className="min-w-0">
+              <select id={`pacing-${slot.date}`} value={slot.lesson_id ?? ''} onChange={event => onLessonChange(slot.date, event.target.value || null)}
+                className="w-full rounded-lg px-2.5 py-1.5 text-[13px]"
+                style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                <option value="">No lesson planned</option>
+                {choices}
+              </select>
+              {lesson && (
+                <div className="mt-1.5 space-y-1">
+                  <PacingLessonReference lesson={lesson} />
+                  {lesson.objective && <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>}
+                  {lesson.target_standards?.length > 0 && (
+                    <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>Targets {lesson.target_standards.join(', ')}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}

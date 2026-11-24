@@ -4,7 +4,7 @@ This is a launch-mode wrapper over the existing planner. It keeps the old plan
 engine as the source of truth while giving the dashboard a product-specific
 surface for "next week's ready-to-teach pack."
 """
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -15,16 +15,30 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
+from src.lms_agents.tools import pacing_week
+from src.lms_agents.tools.class_pacing import load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools.plan_reviser import MAX_MESSAGE_CHARS, PlanProblem, revise_preview, undo_preview
 from src.lms_agents.tools.rate_limit import limiter
-from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, focus_options, resolve_focus
+from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
+from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
 
 router = APIRouter(prefix="/next-week", tags=["Next Week"])
 
 DEFAULT_INCLUDE = ["worksheet", "quiz_test"]
-DAY_IDS = ["mon", "tue", "wed", "thu", "fri"]
+DAY_IDS = list(pacing_week.WEEKDAYS)
+
+
+class PacedDay(BaseModel):
+    date: date
+    lesson_id: UUID
+
+
+class PacingSelection(BaseModel):
+    revision: int = Field(ge=1)
+    days: list[PacedDay] = Field(min_length=1, max_length=5)
 
 
 class NextWeekPreviewRequest(BaseModel):
@@ -40,6 +54,7 @@ class NextWeekPreviewRequest(BaseModel):
     unit_id: str | None = Field(default=None, max_length=200)
     standards: list[str] | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
+    pacing: PacingSelection | None = None
 
 
 class NextWeekApproveRequest(BaseModel):
@@ -116,11 +131,31 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     return merged
 
 
+def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> dict | None:
+    if week_start is None or week_start.weekday() != 0 or not is_feature_enabled(teacher_id, "class_pacing"):
+        return None
+    pacing_map = load_pacing(class_id)
+    if not pacing_map or not pacing_map["revision"]:
+        return None
+    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+    result = pacing_week.pacing_options(pacing_map, [
+        week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible
+    ])
+    return result if result["lessons"] else None
+
+
 @router.get("/focus")
-def next_week_focus(class_id: UUID = Query(...), teacher_id: str = Depends(require_teacher)):
+def next_week_focus(
+    class_id: UUID = Query(...), week_start: date | None = Query(None),
+    teacher_id: str = Depends(require_teacher),
+):
     """The units and standards this class can cover next week. No model call."""
     _class_for_teacher(str(class_id), teacher_id)
-    return focus_options(str(class_id))
+    options = focus_options(str(class_id))
+    pacing = _pacing_options(str(class_id), teacher_id, week_start)
+    if pacing is not None:
+        options["pacing"] = pacing
+    return options
 
 
 # Plain `def` on the routes that call a model: FastAPI runs them on a worker thread. A preview
@@ -139,7 +174,33 @@ def preview_next_week(
             return JSONResponse({"error": "Invalid week_start date"}, status_code=400)
 
     focus = None
-    if req.unit_id or req.standards or (req.note or "").strip():
+    selected_days = DAY_IDS[: req.days]
+    if req.pacing is not None:
+        if week_start is None or week_start.weekday() != 0:
+            return JSONResponse({"error": "Choose the Monday of the week you want to plan."}, status_code=400)
+        options = _pacing_options(req.class_id, teacher_id, week_start)
+        if options is None:
+            return JSONResponse({"error": "This class's pacing map is unavailable. Refresh your choices."}, status_code=409)
+        try:
+            refs = pacing_week.resolve_pacing(options, req.pacing.revision, [
+                {"date": day.date.isoformat(), "lesson_id": str(day.lesson_id)} for day in req.pacing.days
+            ])
+        except pacing_week.PacingConflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        codes = list(dict.fromkeys(code for ref in refs.values() for code in ref.get("target_standards") or []))
+        descriptions = pacing_standard_wordings(req.class_id, teacher_id, codes) if codes else {}
+        if set(codes) - descriptions.keys():
+            return JSONResponse({"error": "A lesson's standards changed. Check the class pacing map."}, status_code=409)
+        focus = {
+            "note": clean_note(req.note),
+            "standards": [{"code": code, "description": descriptions[code]} for code in codes],
+            "pacing_revision": options["revision"],
+            "pacing_days": refs,
+        }
+        selected_days = list(refs)
+    elif req.unit_id or req.standards or (req.note or "").strip():
         try:
             focus = resolve_focus(req.class_id, req.unit_id, req.standards, req.note)
         except FocusProblem as exc:
@@ -149,7 +210,7 @@ def preview_next_week(
         class_id=req.class_id,
         teacher_id=teacher_id,
         duration_type="week",
-        selected_days=DAY_IDS[: req.days],
+        selected_days=selected_days,
         week_start_date=week_start,
         design_theme="modern_clean",
         material_types=_safe_include(req.include),
@@ -160,11 +221,11 @@ def preview_next_week(
         focus=focus,
     )
     if result.get("error"):
-        return JSONResponse(result, status_code=400)
+        return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
     result["product_flow"] = "next_week_pack"
     result["launch_defaults"] = {
         "video_excluded": True,
-        "material_strategy": "hybrid_library_first",
+        "material_strategy": "fresh" if req.pacing is not None else "hybrid_library_first",
     }
     return result
 

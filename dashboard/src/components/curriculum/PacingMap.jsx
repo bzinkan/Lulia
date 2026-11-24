@@ -1,0 +1,453 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import PacingLessonReference from '@/components/PacingLessonReference';
+import { createPacingDraft, moveEntry, pacingSaveBody } from './pacingDraft.mjs';
+
+const secondaryButton = 'rounded-xl border px-3 py-1.5 text-[13px] font-semibold disabled:opacity-50';
+const secondaryStyle = { borderColor: 'var(--border)', background: 'white', color: 'var(--text-dark)' };
+const primaryButton = 'rounded-xl px-4 py-2 text-[13px] font-bold text-white disabled:opacity-50';
+const primaryStyle = { background: 'var(--coral)' };
+const panelStyle = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
+const labelClass = 'block text-[12px] font-semibold';
+const inputClass = 'mt-1 w-full rounded-lg border bg-white px-3 py-2 text-[14px] font-normal';
+const inputStyle = { borderColor: 'var(--border)', color: 'var(--text-dark)' };
+const labelStyle = { color: 'var(--text-mid)' };
+const csvHeader = 'unit,title,objective,periods,target_standards,review_standards,hmh_url,kind';
+
+function errorText(error) {
+  const match = String(error?.message || '').match(/^API (\d+): ([\s\S]*)$/);
+  if (match?.[1] === '409') return 'This pacing map changed in another tab. Reload the saved map and try again.';
+  if (match) {
+    try {
+      const { detail, error: message } = JSON.parse(match[2]);
+      if (typeof detail === 'string') return detail;
+      if (typeof message === 'string') return message;
+      if (Array.isArray(detail)) return detail.map(item => item.msg).join(' ');
+    } catch {
+      // The connection can return a plain-text error page.
+    }
+  }
+  return 'Lulia could not load or save pacing. Check your connection and try again.';
+}
+
+function Input({ label, value, onChange, ...props }) {
+  return (
+    <label className={labelClass} style={labelStyle}>
+      {label}
+      <input {...props} value={value ?? ''} onChange={event => onChange(event.target.value)}
+        className={inputClass} style={inputStyle} />
+    </label>
+  );
+}
+
+function Reorder({ label, index, length, onMove }) {
+  return (
+    <div className="flex gap-1 shrink-0">
+      <button type="button" className={secondaryButton} style={secondaryStyle}
+        aria-label={`Move ${label} earlier`} disabled={index === 0} onClick={() => onMove(-1)}>
+        <ArrowUp className="w-4 h-4" aria-hidden="true" />
+      </button>
+      <button type="button" className={secondaryButton} style={secondaryStyle}
+        aria-label={`Move ${label} later`} disabled={index === length - 1} onClick={() => onMove(1)}>
+        <ArrowDown className="w-4 h-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function EditLesson({ lesson, index, length, onChange, onMove, onRemove }) {
+  return (
+    <fieldset className="min-w-0 space-y-3 rounded-xl border p-3" style={inputStyle}>
+      <legend className="px-1 text-[12px] font-semibold" style={labelStyle}>
+        Lesson {index + 1}{lesson.archived ? ' · Archived' : ''}
+      </legend>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-40 flex-1">
+          <Input label="Lesson title" required value={lesson.title} onChange={title => onChange({ title })} maxLength={160} />
+        </div>
+        <Reorder label={lesson.title || `lesson ${index + 1}`} index={index} length={length} onMove={onMove} />
+        <button type="button" className={secondaryButton} style={secondaryStyle}
+          onClick={lesson.id ? () => onChange({ archived: !lesson.archived }) : onRemove}>
+          {lesson.id ? (lesson.archived ? 'Restore lesson' : 'Archive lesson') : 'Remove lesson'}
+        </button>
+      </div>
+      <label className={labelClass} style={labelStyle}>
+        Your lesson objective
+        <textarea className={inputClass} style={inputStyle} required maxLength={600} rows={2}
+          value={lesson.objective} onChange={event => onChange({ objective: event.target.value })} />
+      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Input label="Estimated periods" type="number" min="1" max="30" step="1" required value={lesson.periods}
+          onChange={periods => onChange({ periods })} />
+        <label className={labelClass} style={labelStyle}>
+          Lesson type
+          <select className={inputClass} style={inputStyle} value={lesson.kind}
+            onChange={event => onChange({ kind: event.target.value })}>
+            <option value="lesson">Instruction or investigation</option>
+            <option value="assessment">Assessment</option>
+          </select>
+        </label>
+        <Input label="Target standards" value={lesson.target_standards} placeholder="6.NS.1"
+          onChange={target_standards => onChange({ target_standards })} />
+        <Input label="Review standards (optional)" value={lesson.review_standards} placeholder="5.NF.4a, 5.NBT.7"
+          onChange={review_standards => onChange({ review_standards })} />
+      </div>
+      <Input label="HMH lesson link (optional)" type="url" maxLength={250} value={lesson.hmh_url}
+        onChange={hmh_url => onChange({ hmh_url })} />
+    </fieldset>
+  );
+}
+
+function StarterCsv({ busy, onPreview }) {
+  const lastRead = useRef(0);
+  const [csvText, setCsvText] = useState('');
+  const [fileError, setFileError] = useState('');
+
+  async function readFile(file) {
+    const readId = ++lastRead.current;
+    if (!file) return;
+    setFileError('');
+    try {
+      if (file.size > 1000000) {
+        setFileError('Choose a CSV file under 1 MB.');
+        return;
+      }
+      const contents = await file.text();
+      if (readId !== lastRead.current) return;
+      if (contents.length > 250000) {
+        setFileError('This CSV has more than 250,000 characters. Split the guide into a smaller starter file.');
+        return;
+      }
+      setCsvText(contents);
+    } catch {
+      if (readId === lastRead.current) setFileError('Lulia could not read this CSV. Try choosing it again or paste its text.');
+    }
+  }
+
+  return (
+    <details className="rounded-xl border p-3" style={secondaryStyle}>
+      <summary className="cursor-pointer text-[14px] font-bold">Start from a CSV</summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-[12px]" style={labelStyle}>
+          Use one row per lesson. Start with unit, title, objective, and periods. Optional columns are target_standards,
+          review_standards, hmh_url, and kind (lesson or assessment). Quote a list of standards if it includes commas.
+        </p>
+        <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(csvHeader + '\n')}`} download="lulia-pacing-template.csv"
+          className="inline-block text-[13px] font-semibold underline underline-offset-2" style={{ color: 'var(--text-dark)' }}>
+          Download starter CSV
+        </a>
+        <input type="file" accept=".csv,text/csv" aria-label="Choose a CSV file" className="block max-w-full text-[13px]"
+          disabled={busy} onChange={event => readFile(event.target.files?.[0])} />
+        {fileError && <p role="alert" className="text-[13px] text-red-800">{fileError}</p>}
+        <label className={labelClass} style={labelStyle}>
+          CSV contents
+          <textarea className={inputClass + ' font-mono'} style={inputStyle} rows={3} maxLength={250000} value={csvText}
+            onChange={event => {
+              lastRead.current += 1;
+              setCsvText(event.target.value);
+              setFileError('');
+            }} />
+        </label>
+        <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy || !csvText.trim() || csvText.length > 250000}
+          onClick={() => onPreview(csvText)}>Review CSV</button>
+      </div>
+    </details>
+  );
+}
+
+function PacingEditor({ draft, setDraft, busy, issues, notice, onSave, onCancel, onPreview, nextDraftKey }) {
+  function updateUnit(unitIndex, update) {
+    setDraft(current => ({
+      ...current,
+      units: current.units.map((unit, index) => index === unitIndex ? update(unit) : unit),
+    }));
+  }
+
+  function addLesson(unitIndex) {
+    const lesson = {
+      draftKey: nextDraftKey(), title: '', objective: '', periods: 1, kind: 'lesson',
+      target_standards: '', review_standards: '', hmh_url: '', archived: false,
+    };
+    updateUnit(unitIndex, unit => ({ ...unit, lessons: [...unit.lessons, lesson] }));
+  }
+
+  return (
+    <form onSubmit={onSave}>
+      <fieldset disabled={busy} className="min-w-0 space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Program" placeholder="Into Math Grade 6" required maxLength={160} value={draft.program}
+            onChange={program => setDraft(current => ({ ...current, program }))} />
+          <Input label="Edition or school guide" placeholder="Enter the edition your class uses" required maxLength={120} value={draft.edition}
+            onChange={edition => setDraft(current => ({ ...current, edition }))} />
+        </div>
+        {draft.revision === 0 && !draft.units.length && <StarterCsv busy={busy} onPreview={onPreview} />}
+        {!draft.units.length && issues.length > 0 && (
+          <ul className="list-disc space-y-1 rounded-xl bg-red-50 px-7 py-3 text-[13px] text-red-800" role="alert">
+            {issues.map(({ row, message }, index) => (
+              <li key={index}>{row > 0 ? `Row ${row}. ` : ''}{message}</li>
+            ))}
+          </ul>
+        )}
+        {notice && <p className="text-[13px]" role="status" style={labelStyle}>{notice}</p>}
+        {draft.units.map((unit, unitIndex) => (
+          <section key={unit.draftKey} aria-label={unit.name || `Unit ${unitIndex + 1}`}
+            className="space-y-3 rounded-xl border px-4 py-3" style={secondaryStyle}>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-40 flex-1">
+                <Input label="Unit name" value={unit.name} required maxLength={160}
+                  onChange={name => updateUnit(unitIndex, oldUnit => ({ ...oldUnit, name }))} />
+              </div>
+              <Reorder label={unit.name || `unit ${unitIndex + 1}`} index={unitIndex} length={draft.units.length}
+                onMove={delta => setDraft(current => ({ ...current, units: moveEntry(current.units, unitIndex, delta) }))} />
+              {!unit.id && !unit.lessons.some(lesson => lesson.id) && (
+                <button type="button" className={secondaryButton} style={secondaryStyle}
+                  onClick={() => setDraft(current => ({
+                    ...current, units: current.units.filter(item => item.draftKey !== unit.draftKey),
+                  }))}>
+                  Remove unit
+                </button>
+              )}
+            </div>
+            {unit.lessons.map((lesson, lessonIndex) => (
+              <EditLesson key={lesson.draftKey} lesson={lesson} index={lessonIndex} length={unit.lessons.length}
+                onMove={delta => updateUnit(unitIndex, current => ({ ...current, lessons: moveEntry(current.lessons, lessonIndex, delta) }))}
+                onChange={fields => updateUnit(unitIndex, current => ({
+                  ...current,
+                  lessons: current.lessons.map(item => item.draftKey === lesson.draftKey ? { ...item, ...fields } : item),
+                }))}
+                onRemove={() => updateUnit(unitIndex, current => ({
+                  ...current, lessons: current.lessons.filter(item => item.draftKey !== lesson.draftKey),
+                }))} />
+            ))}
+            <button type="button" className={secondaryButton} style={secondaryStyle} onClick={() => addLesson(unitIndex)}>
+              Add lesson
+            </button>
+          </section>
+        ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button type="button" className={`${secondaryButton} inline-flex items-center gap-1`} style={secondaryStyle}
+            onClick={() => {
+              const unit = { draftKey: nextDraftKey(), name: '', lessons: [] };
+              setDraft(current => ({ ...current, units: [...current.units, unit] }));
+            }}>
+            <Plus className="w-4 h-4" aria-hidden="true" /> Add unit
+          </button>
+          <div className="flex gap-2">
+            <button type="button" className={secondaryButton} style={secondaryStyle} onClick={onCancel}>Cancel</button>
+            <button type="submit" className={primaryButton} style={primaryStyle}
+              disabled={!draft.units.length || draft.units.some(unit => !unit.lessons.length)}>Save pacing map</button>
+          </div>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+function SavedLesson({ program, edition, unitName, lesson, busy, onProgress }) {
+  const count = lesson.periods_taught ?? 0;
+  const pending = lesson.status === 'pending';
+  const progressLabel = lesson.status === 'completed' ? 'Completed'
+    : lesson.status === 'skipped' ? 'Skipped'
+    : `${count} of ${lesson.periods} estimated periods taught`;
+
+  return (
+    <li className="space-y-2 border-t py-3" style={{ borderColor: 'var(--border)' }}>
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <h4 className="text-[14px] font-bold" style={{ color: 'var(--text-dark)' }}>{lesson.title}</h4>
+        <span className="text-[12px] font-semibold" style={labelStyle}>{progressLabel}</span>
+      </div>
+      <p className="text-[13px] break-words" style={labelStyle}>{lesson.objective}</p>
+      <PacingLessonReference lesson={{ ...lesson, program, edition, unit_name: unitName }} />
+      {lesson.target_standards?.length > 0 && (
+        <p className="text-[12px]" style={labelStyle}>Targets {lesson.target_standards.join(', ')}</p>
+      )}
+      {lesson.review_standards?.length > 0 && (
+        <p className="text-[12px]" style={labelStyle}>Reviews {lesson.review_standards.join(', ')}</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {pending ? (
+          <>
+            <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy || count >= 365}
+              aria-label={`Record a period for ${lesson.title}`} onClick={() => onProgress(count + 1, 'pending')}>Record period</button>
+            {count > 0 && (
+              <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
+                aria-label={`Undo a period for ${lesson.title}`} onClick={() => onProgress(count - 1, 'pending')}>Undo period</button>
+            )}
+            <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
+              aria-label={`Mark ${lesson.title} complete`} onClick={() => onProgress(count, 'completed')}>Mark complete</button>
+            <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
+              aria-label={`Skip ${lesson.title}`} onClick={() => onProgress(count, 'skipped')}>Skip lesson</button>
+          </>
+        ) : (
+          <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
+            aria-label={`Resume ${lesson.title}`} onClick={() => onProgress(count, 'pending')}>Resume lesson</button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export default function PacingMap({ classId }) {
+  const path = `/api/v1/classes/${classId}/pacing`;
+  const sequence = useRef(0);
+  const [map, setMap] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [loadingError, setLoadingError] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [issues, setIssues] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch(path, { signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setMap(data);
+        setLoadingError('');
+      })
+      .catch(err => {
+        if (!controller.signal.aborted && !/^API 404:/.test(err.message)) setLoadingError(errorText(err));
+      });
+    return () => controller.abort();
+  }, [path, reload]);
+
+  function nextDraftKey() {
+    sequence.current += 1;
+    return `new-${sequence.current}`;
+  }
+
+  function closeDraft() {
+    setDraft(null);
+    setError('');
+    setIssues([]);
+    setNotice('');
+  }
+
+  async function previewCsv(csvText) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setIssues([]);
+    setNotice('');
+    try {
+      const result = await apiFetch(`${path}/import-preview`, {
+        method: 'POST', body: JSON.stringify({ csv_text: csvText }),
+      });
+      if (result.errors.length) {
+        setIssues(result.errors);
+        return;
+      }
+      setDraft(createPacingDraft({ ...draft, units: result.units }, nextDraftKey, { imported: true }));
+      setNotice('Review the imported lessons and make any changes before saving.');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setMap(await apiFetch(path, { method: 'PUT', body: JSON.stringify(pacingSaveBody(draft)) }));
+      closeDraft();
+      setNotice('Pacing map saved.');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function recordProgress(lesson, periodsTaught, status) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await apiFetch(`${path}/progress/${lesson.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ revision: map.revision, periods_taught: periodsTaught, status }),
+      });
+      setMap(updated);
+      setNotice('Lesson progress saved.');
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!map && !loadingError) return null;
+  const activeUnits = map?.units.filter(unit => unit.lessons.some(lesson => !lesson.archived)) || [];
+
+  return (
+    <section className="mb-6 rounded-card p-5 sm:p-6" style={panelStyle} aria-labelledby="pacing-map-title">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="pacing-map-title" className="font-serif text-[23px]" style={{ color: 'var(--text-dark)' }}>Pacing map</h2>
+          {map && !draft && (
+            <p className="text-[13px]" style={labelStyle}>
+              {map.revision ? [map.program, map.edition].filter(Boolean).join(' · ')
+                : 'Add the lessons your class teaches in order. Next Week uses them to suggest a plan.'}
+            </p>
+          )}
+        </div>
+        {map && !draft && (
+          <button type="button" className={primaryButton} style={primaryStyle} disabled={busy}
+            onClick={() => {
+              setError('');
+              setNotice('');
+              setDraft(createPacingDraft(map, nextDraftKey));
+            }}>
+            {map.revision ? 'Edit pacing map' : 'Add pacing map'}
+          </button>
+        )}
+      </header>
+      {(error || loadingError) && (
+        <p className="mb-3 text-[13px] text-red-800" role="alert">
+          {error || loadingError}{' '}
+          {(loadingError || error.startsWith('This pacing map changed')) && (
+            <button type="button" className="font-semibold underline" disabled={busy}
+              onClick={() => {
+                closeDraft();
+                setLoadingError('');
+                setReload(value => value + 1);
+              }}>{draft ? 'Discard draft and reload' : 'Reload pacing map'}</button>
+          )}
+        </p>
+      )}
+      {busy && <p className="mb-3 text-[13px]" style={labelStyle} role="status">Working on your pacing map…</p>}
+      {draft ? (
+        <PacingEditor draft={draft} setDraft={setDraft} busy={busy} issues={issues} notice={notice}
+          onSave={save} onCancel={closeDraft} onPreview={previewCsv} nextDraftKey={nextDraftKey} />
+      ) : map && (
+        <>
+          {notice && <p className="mb-3 text-[13px]" style={labelStyle} role="status">{notice}</p>}
+          {map.revision > 0 && !activeUnits.length && (
+            <p className="text-[13px]" style={labelStyle}>Edit the map to add or restore lessons.</p>
+          )}
+          {activeUnits.map((unit, index) => (
+            <details key={unit.id} open={index === 0} className="mb-2 rounded-xl border px-4 py-2" style={secondaryStyle}>
+              <summary className="cursor-pointer py-2 text-[14px] font-bold">{unit.name}</summary>
+              <ul>
+                {unit.lessons.filter(lesson => !lesson.archived).map(lesson => (
+                  <SavedLesson key={lesson.id} program={map.program} edition={map.edition} unitName={unit.name} lesson={lesson} busy={busy}
+                    onProgress={(count, status) => recordProgress(lesson, count, status)} />
+                ))}
+              </ul>
+            </details>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}

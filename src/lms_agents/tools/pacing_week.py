@@ -1,0 +1,132 @@
+"""Choose dates and bind each generated day to its teacher-selected pacing lesson."""
+
+from copy import deepcopy
+from datetime import date
+
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
+
+
+class PacingConflict(ValueError):
+    """A saved map or school calendar changed while the teacher planned."""
+
+
+def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
+    lessons = [
+        {**lesson, "unit_name": unit["name"]}
+        for unit in pacing_map["units"]
+        for lesson in unit["lessons"]
+        if not lesson.get("archived")
+    ]
+    pending_slots = []
+    for lesson in lessons:
+        if lesson["status"] == "pending":
+            remaining = max(1, lesson["periods"] - lesson["periods_taught"])
+            pending_slots.extend([lesson["id"]] * min(remaining, len(eligible_dates)))
+            if len(pending_slots) >= len(eligible_dates):
+                break
+    return {
+        "revision": pacing_map["revision"],
+        "program": pacing_map["program"],
+        "edition": pacing_map["edition"],
+        "lessons": lessons,
+        "days": [
+            {"date": day.isoformat(), "lesson_id": pending_slots[index] if index < len(pending_slots) else None}
+            for index, day in enumerate(eligible_dates)
+        ],
+    }
+
+
+def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
+    if revision != options["revision"]:
+        raise PacingConflict("The pacing map changed. Review the new week before building a preview.")
+    lessons = {lesson["id"]: lesson for lesson in options["lessons"]}
+    counters = {lesson_id: lesson.get("periods_taught", 0) for lesson_id, lesson in lessons.items()}
+    eligible = {item["date"] for item in options["days"]}
+    picked: dict[str, dict] = {}
+    for slot in sorted(slots, key=lambda item: item["date"]):
+        day = slot["date"]
+        lesson = lessons.get(slot["lesson_id"])
+        if day not in eligible:
+            raise PacingConflict("The school days changed. Review the available dates before building a preview.")
+        if lesson is None:
+            raise PacingConflict("A lesson is no longer available. Review your choices before building a preview.")
+        if day in picked:
+            raise ValueError("Choose one lesson for each school day.")
+        counters[lesson["id"]] += 1
+        picked[day] = {
+            "date": day, "lesson_id": lesson["id"], "program": options["program"], "edition": options["edition"],
+            "period_number": counters[lesson["id"]], "estimated_periods": lesson["periods"],
+            **{key: deepcopy(lesson.get(key)) for key in (
+                "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
+            )},
+        }
+    if not picked:
+        raise ValueError("Choose at least one day and lesson.")
+    return {WEEKDAYS[date.fromisoformat(day).weekday()]: ref for day, ref in picked.items()}
+
+
+def pacing_model_days(refs: dict, hide) -> dict:
+    """Allow only instructional fields into model prompts."""
+    return {
+        day: {
+            "date": ref["date"],
+            "title": hide(ref["title"]),
+            "objective": hide(ref.get("objective") or ""),
+            "kind": ref.get("kind") or "lesson",
+            "period_number": ref["period_number"],
+            "estimated_periods": ref["estimated_periods"],
+            "target_standards": ref.get("target_standards") or [],
+            "review_standards": ref.get("review_standards") or [],
+        }
+        for day, ref in refs.items()
+    }
+
+
+def bind_pacing_day(day: dict, ref: dict, instructional: dict) -> dict:
+    """Fix the model's day, citations, and material scope to the saved lesson."""
+    day = deepcopy(day)
+    codes = ref.get("target_standards") or []
+    day.update({
+        "date": ref["date"],
+        "topic": instructional["title"],
+        "objective": instructional["objective"],
+        "standards": list(codes),
+        "pacing_lesson": deepcopy(ref),
+    })
+    for phase in day.get("procedures") or []:
+        proposed = phase.get("standards_addressed") or []
+        phase["standards_addressed"] = [code for code in codes if code in proposed] or list(codes)
+    for order in day.get("work_orders") or []:
+        order["standards_ids"] = list(codes)
+        if ref.get("kind") != "assessment":
+            for key in ("output_template_id", "variant"):
+                if order.get(key) == "quiz_test":
+                    order[key] = "exit_ticket"
+    return day
+
+
+def order_pacing_days(days: list[dict], refs: dict, period_minutes: int) -> list[dict]:
+    """Return exactly the requested dates in order, or reject an incomplete preview."""
+    by_key = {}
+    for day in days:
+        if not isinstance(day, dict):
+            raise ValueError("Lulia returned an incomplete pacing preview. Build the preview again.")
+        key = str(day.get("day") or "").strip().lower()[:3]
+        if key not in refs or key in by_key:
+            raise ValueError("Lulia missed a scheduled lesson. Build the preview again.")
+        phases = day.get("procedures")
+        if not isinstance(phases, list) or not phases or any(
+            not isinstance(phase, dict) or type(phase.get("duration_minutes")) is not int
+            or phase["duration_minutes"] < 1 for phase in phases
+        ) or sum(phase["duration_minutes"] for phase in phases) != period_minutes:
+            raise ValueError("Lulia returned a lesson whose minutes did not fit. Build the preview again.")
+        orders = day.get("work_orders")
+        if not isinstance(orders, list) or not orders or any(
+            not isinstance(order, dict) or not isinstance(order.get("config", {}), dict)
+            or not isinstance(order.get("accommodations", []), list) for order in orders
+        ):
+            raise ValueError("Lulia returned a lesson without materials. Build the preview again.")
+        by_key[key] = {**day, "day": key}
+    if by_key.keys() != refs.keys():
+        raise ValueError("Lulia missed a scheduled lesson. Build the preview again.")
+    return [by_key[key] for key in refs]
