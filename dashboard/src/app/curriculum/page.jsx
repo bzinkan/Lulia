@@ -291,15 +291,13 @@ export default function CurriculumPage() {
             </button>
             <Link
               href="/library"
-              className="px-6 py-3 rounded-xl font-semibold text-[14px] text-white"
-              style={{ background: 'var(--sage)' }}
+              className="action-secondary px-6 py-3 rounded-xl font-semibold text-[14px]"
             >
               Upload Pacing Guide
             </Link>
             <button
               onClick={openGenerate}
-              className="px-6 py-3 rounded-xl font-semibold text-[14px] text-white"
-              style={{ background: 'var(--coral)' }}
+              className="action-primary px-6 py-3 rounded-xl font-semibold text-[14px]"
             >
               Generate From State Standards
             </button>
@@ -473,8 +471,7 @@ export default function CurriculumPage() {
                 type="button"
                 onClick={handleGenerate}
                 disabled={!canGenerate || generating}
-                className="flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-white disabled:opacity-50"
-                style={{ background: 'var(--coral)' }}
+                className="action-primary flex-1 py-2.5 rounded-xl font-semibold text-[14px]"
               >
                 {generating ? (
                   <span className="flex items-center justify-center gap-2">
@@ -609,8 +606,7 @@ export default function CurriculumPage() {
             <div className="flex gap-3">
               <Link
                 href={`/create?class=${encodeURIComponent(activeClassId)}&standard=${encodeURIComponent(openStandard.code)}`}
-                className="flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-white text-center"
-                style={{ background: 'var(--coral)' }}
+                className="action-primary flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-center"
               >
                 Make a sheet
               </Link>

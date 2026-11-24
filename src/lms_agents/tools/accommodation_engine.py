@@ -16,7 +16,7 @@ import logging
 import os
 import re
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anthropic
 from psycopg2.extras import Json, RealDictCursor
@@ -92,21 +92,24 @@ DEFAULT_PROFILES = {
 
 
 def get_profile(profile_id: str, teacher_id: str | None = None) -> dict | None:
-    """Get a profile by ID — checks custom DB profiles first, then defaults."""
-    if teacher_id:
-        conn = get_connection()
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute(
-            "SELECT * FROM accommodation_profiles WHERE profile_id = %s",
-            (profile_id,),
-        )
-        row = cur.fetchone()
-        cur.close()
+    """Resolve a built-in key or the teacher's own custom UUID."""
+    if profile_id in DEFAULT_PROFILES:
+        return DEFAULT_PROFILES[profile_id]
+    if not teacher_id:
+        return None
+    try:
+        custom_id = str(UUID(str(profile_id)))
+    except ValueError:
+        return None
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("SELECT * FROM accommodation_profiles WHERE profile_id = %s AND teacher_id = %s",
+                        (custom_id, teacher_id))
+            row = cur.fetchone()
+            return dict(row) if row else None
+    finally:
         conn.close()
-        if row:
-            return dict(row)
-
-    return DEFAULT_PROFILES.get(profile_id)
 
 
 def get_all_profiles(teacher_id: str) -> list[dict]:
@@ -122,7 +125,7 @@ def get_all_profiles(teacher_id: str) -> list[dict]:
         (teacher_id,),
     )
     for row in cur.fetchall():
-        profiles.append({**dict(row), "is_default": False})
+        profiles.append(dict(row))
     cur.close()
     conn.close()
     return profiles

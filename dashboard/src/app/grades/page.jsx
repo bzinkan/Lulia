@@ -71,8 +71,7 @@ function GradesInner() {
           </p>
         </div>
         <Link href="/grading/scan"
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold text-white"
-          style={{ background: 'var(--coral)' }}>
+          className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
           <Camera className="w-4 h-4" /> Scan &amp; Grade
         </Link>
       </div>
@@ -108,8 +107,7 @@ function GradesInner() {
             Lulia found nothing to question on these. Open any of them to check, or approve them together.
           </p>
           <button type="button" disabled={approving} onClick={approveReady}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-bold text-white disabled:opacity-60"
-            style={{ background: 'var(--teal)' }}>
+            className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-bold">
             {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
             Approve the {submissions.length}
           </button>
@@ -138,8 +136,7 @@ function GradesInner() {
               : 'Scan a stack to get started.'}
           </p>
           <Link href="/grading/scan"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold text-white"
-            style={{ background: 'var(--coral)' }}>
+            className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
             <Camera className="w-4 h-4" /> Scan &amp; Grade
           </Link>
         </div>

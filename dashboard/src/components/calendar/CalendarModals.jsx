@@ -57,8 +57,8 @@ function CancelSave({ onClose, onSave, saving, disabled }) {
         Cancel
       </button>
       <button onClick={onSave} disabled={saving || disabled}
-        className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white flex items-center gap-2 disabled:opacity-50"
-        style={{ background: 'var(--sage)', border: 'none', cursor: 'pointer' }}>
+        className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold flex items-center gap-2"
+        style={{ border: 'none', cursor: 'pointer' }}>
         {saving && <Loader2 className="w-4 h-4 animate-spin" />} Save
       </button>
     </>

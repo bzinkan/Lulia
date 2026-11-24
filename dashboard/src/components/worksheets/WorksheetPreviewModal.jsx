@@ -121,7 +121,7 @@ export default function WorksheetPreviewModal({
                 <option key={c.class_id} value={c.class_id}>{c.name || c.class_name || `${c.grade_level ?? ''} ${c.subject ?? ''}`.trim()}</option>
               ))}
             </select>
-            <button type="button" disabled={using} onClick={() => onUse(worksheet)} className="flex items-center gap-1 rounded-lg px-4 py-1.5 text-[13px] font-extrabold text-white disabled:opacity-60" style={{ background: 'var(--coral)' }}>
+            <button type="button" disabled={using} onClick={() => onUse(worksheet)} className="action-primary flex items-center gap-1 rounded-lg px-4 py-1.5 text-[13px] font-extrabold">
               {using ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Use this worksheet
             </button>
           </div>

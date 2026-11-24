@@ -198,8 +198,8 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
               style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1px solid #E7E5E4', background: 'white', cursor: 'pointer', fontSize: 13, fontFamily: "'DM Sans'", color: '#78716C' }}>
               Cancel
             </button>
-            <button type="submit" disabled={saving || !name.trim()}
-              style={{ flex: 2, padding: '10px 0', borderRadius: 10, border: 'none', background: saving ? '#FDBA74' : '#F97316', color: 'white', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: "'DM Sans'", display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <button className="action-primary" type="submit" disabled={saving || !name.trim()}
+              style={{ flex: 2, padding: '10px 0', borderRadius: 10, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: "'DM Sans'", display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               {saving && <Loader2 style={{ width: 14, height: 14 }} className="animate-spin" />}
               {isEdit ? 'Save Changes' : 'Create Class'}
             </button>

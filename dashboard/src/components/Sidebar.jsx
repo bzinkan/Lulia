@@ -3,7 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText, FolderOpen } from 'lucide-react';
+import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
@@ -14,7 +14,7 @@ import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
 const navItems = [
   { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
   // A folder for each class (Phase 56): its sheets, scans, grades and students.
-  { label: 'Classes',     iconComponent: FolderOpen, href: '/classes' },
+  { label: 'Classes',     icon: 'classes.png',    href: '/classes' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
   { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
   // The teacher's week (Phase 50): the plan's lessons, the materials, day types, own items.
@@ -23,8 +23,8 @@ const navItems = [
   { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
   // Scan a stack is a button on Grades and in each class folder, so its page lights up Grades.
   { label: 'Grades',      icon: 'check.png',      href: '/grades', match: ['/grades', '/grading'] },
-  { label: 'Reteach',     icon: 'lightbulb.png',  href: '/reteach' },
-  { label: 'Library',     iconComponent: Upload,  href: '/library' },
+  { label: 'Reteach',     icon: 'reteach.svg',    href: '/reteach' },
+  { label: 'Library',     icon: 'library.png',    href: '/library' },
   // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
   { label: 'Worksheets',  iconComponent: FileText, href: '/library/worksheets', flag: 'worksheet_library' },
   { label: 'Billing',     icon: 'calculator.png', href: '/billing' },
@@ -62,17 +62,13 @@ export default function Sidebar() {
         style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
       >
         <Link href="/dashboard" className="flex items-center gap-2">
-          <div
-            className="w-8 h-8 rounded-[10px] flex items-center justify-center font-serif font-bold text-white text-sm"
-            style={{ background: 'linear-gradient(135deg, var(--coral), var(--coral-light))' }}
-          >
-            L
-          </div>
+          <Image src="/icon.svg" alt="" width={32} height={32} />
           <span className="font-serif text-lg" style={{ color: 'var(--text-dark)' }}>
             Lulia
           </span>
         </Link>
-        <button onClick={() => setOpen(!open)} className="p-2" style={{ color: 'var(--text-mid)' }}>
+        <button type="button" onClick={() => setOpen(!open)} aria-label={open ? 'Close navigation' : 'Open navigation'}
+          aria-controls="teacher-sidebar" aria-expanded={open} className="p-2" style={{ color: 'var(--text-mid)' }}>
           {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
@@ -82,11 +78,12 @@ export default function Sidebar() {
 
       {/* Sidebar */}
       <aside
+        id="teacher-sidebar"
         className={`
           fixed top-0 left-0 h-full w-[240px] z-40
           transform transition-transform duration-200
-          md:translate-x-0
-          ${open ? 'translate-x-0' : '-translate-x-full'}
+          md:visible md:translate-x-0
+          ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}
         `}
         style={{
           background: 'var(--warm-card)',
@@ -97,15 +94,7 @@ export default function Sidebar() {
         {/* Logo */}
         <div className="px-5 pt-6 pb-5">
           <Link href="/dashboard" className="flex items-center gap-3">
-            <div
-              className="w-[42px] h-[42px] rounded-[12px] flex items-center justify-center font-serif font-extrabold text-white text-[22px]"
-              style={{
-                background: 'linear-gradient(135deg, var(--coral), var(--coral-light))',
-                boxShadow: '0 3px 10px rgba(216, 108, 82, 0.3)',
-              }}
-            >
-              L
-            </div>
+            <Image src="/icon.svg" alt="" width={42} height={42} />
             <div>
               <span className="font-serif text-[26px] leading-none" style={{ color: 'var(--text-dark)' }}>
                 Lulia
@@ -139,18 +128,19 @@ export default function Sidebar() {
                   key={item.href}
                   href={item.href}
                   onClick={() => setOpen(false)}
-                  className="icon-hover hover-slide flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] font-semibold"
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`icon-hover hover-slide relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] ${isActive ? 'font-extrabold' : 'font-semibold'}`}
                   style={isActive
                     ? {
-                        background: 'linear-gradient(135deg, var(--coral), var(--coral-light))',
-                        color: '#FFFFFF',
-                        boxShadow: '0 3px 12px rgba(216, 108, 82, 0.35)',
+                        background: '#F8E3D6',
+                        color: 'var(--text-dark)',
                       }
                     : {
                         color: 'var(--text-mid)',
                       }
                   }
                 >
+                  {isActive && <span aria-hidden="true" className="absolute left-0 h-[18px] w-[3px] rounded-full bg-[#AE533E]" />}
                   {item.icon ? (
                     <span
                       className={item.animate === 'printer' ? 'printer-anim' : ''}
@@ -170,7 +160,7 @@ export default function Sidebar() {
                       {item.iconComponent && (
                         <item.iconComponent
                           className="w-[20px] h-[20px] lucide-fallback"
-                          style={{ color: isActive ? '#FFFFFF' : 'var(--coral)', display: 'none' }}
+                          style={{ color: isActive ? 'var(--text-dark)' : 'var(--coral)', display: 'none' }}
                           strokeWidth={2.25}
                         />
                       )}
@@ -182,12 +172,12 @@ export default function Sidebar() {
                         width: 32, height: 32,
                         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                         borderRadius: 8,
-                        background: isActive ? 'rgba(255,255,255,0.18)' : 'var(--cream)',
+                        background: isActive ? 'transparent' : 'var(--cream)',
                       }}
                     >
                       <item.iconComponent
                         className="w-[18px] h-[18px]"
-                        style={{ color: isActive ? '#FFFFFF' : 'var(--coral)' }}
+                        style={{ color: isActive ? 'var(--text-dark)' : 'var(--coral)' }}
                         strokeWidth={2.25}
                       />
                     </span>
@@ -204,7 +194,7 @@ export default function Sidebar() {
           className="absolute bottom-0 left-0 right-0 px-3 py-3"
           style={{ borderTop: '1px solid var(--border)' }}
         >
-          <AccountMenu variant="sidebar" />
+          <AccountMenu variant="sidebar" onNavigate={() => setOpen(false)} />
         </div>
       </aside>
     </>

@@ -8,12 +8,10 @@ import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import { problemText, useLulia } from './LuliaContext';
 
-const CORAL = '#B9513A';        // the palette's coral and teal, dark enough for white text
-const TEAL = '#38707B';
 const BASE = 'min-h-[44px] rounded-xl font-bold text-[13.5px] inline-flex items-center justify-center gap-1.5 disabled:opacity-60';
 
-export function Primary({ color = CORAL, className = '', ...props }) {
-  return <button type="button" className={`${BASE} px-4 text-white ${className}`} style={{ background: color }} {...props} />;
+export function Primary({ className = '', ...props }) {
+  return <button type="button" className={`action-primary ${BASE} px-4 ${className}`} {...props} />;
 }
 
 export function Quiet({ className = '', ...props }) {
@@ -144,7 +142,7 @@ export default function ItemCard({ item, compact = false }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Primary color={TEAL} disabled={busy} onClick={() => setPrinting({ id: draft.assignment_id, title: draft.title, finish: true })}>
+            <Primary disabled={busy} onClick={() => setPrinting({ id: draft.assignment_id, title: draft.title, finish: true })}>
               Print for {className}
             </Primary>
             <Quiet onClick={() => setPreviewing(true)}>Look at it</Quiet>

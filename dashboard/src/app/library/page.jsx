@@ -545,8 +545,7 @@ function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
           </label>
           <div className="flex gap-2">
             <button onClick={save}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-bold text-white"
-              style={{ background: 'var(--sage)' }}>
+              className="action-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-bold">
               <Save className="w-4 h-4" /> Save
             </button>
             <button onClick={() => setEditing(false)}

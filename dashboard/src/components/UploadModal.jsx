@@ -146,7 +146,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
           <button
             onClick={submit}
             disabled={busy}
-            className="inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-medium"
+            className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
             {shareToCommunity ? 'Upload & share' : 'Upload'}

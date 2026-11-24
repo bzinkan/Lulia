@@ -1,128 +1,111 @@
 'use client';
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { Zap, CreditCard, TrendingUp, ArrowUpRight, ShoppingCart } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
 
-const TIER_NAMES = { free: 'Free', basic: 'Basic', plus: 'Plus', premium: 'Premium', max: 'Max' };
-const TIER_COLORS = { free: '#A8A29E', basic: '#F97316', plus: '#7C3AED', premium: '#059669', max: '#2563EB' };
+import { useEffect, useState } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import styles from '@/components/AccountPages.module.css';
+
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const quantity = new Intl.NumberFormat('en-US');
 
 export default function BillingPage() {
-  const [billing, setBilling] = useState(null);
-  const [usage, setUsage] = useState(null);
-  const [packs, setPacks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+  const [checkout, setCheckout] = useState('');
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
+    let active = true;
+    setLoadError(false);
     Promise.all([
-      apiFetch('/api/v1/billing/me').then(setBilling),
-      apiFetch('/api/v1/billing/usage').then(setUsage),
-      apiFetch('/api/v1/billing/credit-packs').then(d => setPacks(d.packs || [])),
-    ]).catch(console.error).finally(() => setLoading(false));
-  }, []);
+      apiFetch('/api/v1/billing/me'), apiFetch('/api/v1/billing/credit-packs'), apiFetch('/api/v1/billing/usage'),
+    ]).then(([billing, catalog, usage]) => {
+      if (active) setData({ billing, packs: catalog.packs, usage: usage.usage });
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [attempt]);
 
-  async function handleUpgrade(tier) {
-    const res = await apiFetch('/api/v1/billing/checkout/subscription', {
-      method: 'POST', body: JSON.stringify({ tier }),
-    });
-    if (res.checkout_url) window.location.href = res.checkout_url;
+  async function openCheckout(path, body) {
+    if (checkout) return;
+    setCheckout(body?.pack_id || path);
+    setActionError('');
+    try {
+      const response = await apiFetch('/api/v1/billing/' + path, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
+      const url = response.checkout_url || response.portal_url;
+      if (!url) throw new Error('Missing billing URL');
+      window.location.assign(url);
+    } catch {
+      setActionError(body?.pack_id ? 'This pack could not be opened at the displayed price. Please try again later.' : 'Could not open billing. Please try again.');
+      setCheckout('');
+    }
   }
 
-  async function handleBuyCredits(packId) {
-    const res = await apiFetch('/api/v1/billing/checkout/credits', {
-      method: 'POST', body: JSON.stringify({ pack_id: packId }),
-    });
-    if (res.checkout_url) window.location.href = res.checkout_url;
-  }
-
-  async function handlePortal() {
-    const res = await apiFetch('/api/v1/billing/portal', { method: 'POST' });
-    if (res.portal_url) window.location.href = res.portal_url;
-  }
-
-  if (loading) return <div className="animate-pulse space-y-4">{[1,2,3].map(i => <div key={i} className="h-24 bg-white/50 rounded-[14px]" />)}</div>;
-
-  const tier = billing?.tier || 'free';
-  const balance = billing?.credit_balance || 0;
-  const monthly = billing?.credits_per_month || 25;
-  const usedPct = monthly > 0 ? Math.min(((monthly - balance) / monthly) * 100, 100) : 0;
-
+  const billing = data?.billing;
+  const monthly = billing?.credits_per_month;
+  const remaining = billing?.credit_balance;
+  const manageSubscription = billing?.tier !== 'free' && billing?.has_billing_account;
+  const packPurchasesAvailable = data?.packs.some(pack => pack.checkout_available);
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Billing & Credits</h1>
-      </div>
-
-      {/* Current Plan */}
-      <div className="bg-white rounded-[14px] p-6 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <span className="text-[10px] uppercase tracking-wider text-gray-400">Current Plan</span>
-            <h2 className="text-2xl font-bold" style={{ color: TIER_COLORS[tier], fontFamily: "'DM Serif Display', serif" }}>
-              {TIER_NAMES[tier]}
-            </h2>
-          </div>
-          <div className="flex gap-2">
-            {tier !== 'max' && (
-              <button onClick={() => handleUpgrade(tier === 'free' ? 'basic' : tier === 'basic' ? 'plus' : tier === 'plus' ? 'premium' : 'max')}
-                className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-1">
-                <ArrowUpRight className="w-4 h-4" /> Upgrade
-              </button>
-            )}
-            {tier !== 'free' && (
-              <button onClick={handlePortal} className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2 rounded-xl text-sm font-medium">
-                Manage Subscription
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Credit bar */}
-        <div className="mb-2">
-          <div className="flex justify-between text-sm mb-1">
-            <span className="text-gray-600">Credits this month</span>
-            <span className="font-semibold" style={{ color: TIER_COLORS[tier] }}>{balance} / {monthly === -1 ? '∞' : monthly}</span>
-          </div>
-          {monthly > 0 && (
-            <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full rounded-full transition-all" style={{ width: `${100 - usedPct}%`, background: TIER_COLORS[tier] }} />
+    <div className={styles.workspace}>
+      <header className={styles.header}>
+        <div className={styles.heading}><img src="/icons/calculator.png" alt="" /><div>
+          <h1 className={styles.title}>Billing &amp; Credits</h1><p className={styles.lead}>Check your monthly allowance or add a one-time credit pack.</p>
+        </div></div>
+        {billing && <div className={styles.actions}>
+          {billing.upgrade_tier && !manageSubscription && <button className={'action-primary ' + styles.button}
+            disabled={!!checkout || !billing.upgrade_checkout_available}
+            onClick={() => openCheckout('checkout/subscription', { tier: billing.upgrade_tier })}>
+            Upgrade plan <ArrowUpRight size={16} aria-hidden="true" />
+          </button>}
+          {manageSubscription && <button className={'action-secondary ' + styles.button}
+            disabled={!!checkout} onClick={() => openCheckout('portal')}>Manage subscription</button>}
+        </div>}
+      </header>
+      {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+      {loadError ? <div role="alert">Could not load billing. <button className={styles.rowButton} onClick={() => setAttempt(n => n + 1)}>Try again</button></div> :
+        !data ? <p role="status">Loading billing…</p> : <>
+          <section className={styles.plan} aria-label="Plan and credit balance">
+            <div className={styles.planBlock}>
+              <p className={styles.planLabel}>Current plan</p>
+              <p className={styles.planValue} style={{ textTransform: 'capitalize' }}>{billing.tier || 'Free'}</p>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Usage breakdown */}
-      {usage?.usage?.length > 0 && (
-        <div className="bg-white rounded-[14px] p-6 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-          <h3 className="text-sm font-semibold mb-3" style={{ fontFamily: "'DM Serif Display', serif" }}>This Month's Usage</h3>
-          <div className="space-y-2">
-            {usage.usage.map(u => (
-              <div key={u.reference_type} className="flex items-center justify-between text-sm">
-                <span className="text-gray-600 capitalize">{(u.reference_type || 'other').replace('_', ' ')}</span>
-                <span className="font-medium text-gray-800">{u.credits_used} credits ({u.count} items)</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Credit Packs */}
-      <h3 className="text-lg font-semibold mb-3" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Buy More Credits</h3>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        {packs.map(p => (
-          <div key={p.id} className="bg-white rounded-[14px] p-4 text-center" style={{ border: '1px solid #E7E5E4' }}>
-            <Zap className="w-6 h-6 text-orange-400 mx-auto mb-2" />
-            <p className="text-lg font-bold text-gray-800">{p.credits}</p>
-            <p className="text-xs text-gray-400 mb-1">credits</p>
-            <p className="text-sm font-semibold text-orange-500">${(p.price_cents / 100).toFixed(2)}</p>
-            {p.savings && <p className="text-[10px] text-green-600 font-medium">Save {p.savings}</p>}
-            <button onClick={() => handleBuyCredits(p.id)}
-              className="mt-2 w-full bg-orange-50 text-orange-700 border border-orange-200 py-1.5 rounded-lg text-xs font-medium hover:bg-orange-100">
-              Buy Now
-            </button>
-          </div>
-        ))}
-      </div>
+            <div className={styles.planBlock}>
+              <p className={styles.planLabel}>Monthly credits remaining</p>
+              <p className={styles.planValue}>{monthly < 0 ? 'Unlimited' : monthly === 0 && remaining > 0 ? quantity.format(remaining) : quantity.format(remaining) + ' of ' + quantity.format(monthly)}</p>
+              {monthly > 0 && <div className={styles.meter} aria-hidden="true">
+                <span style={{ width: Math.max(0, Math.min(100, 100 * remaining / monthly)) + '%' }} />
+              </div>}
+              {monthly === 0 && <p className={styles.hint}>This plan includes no monthly credit allowance.</p>}
+              <p className={styles.hint}>Purchased and earned credits remaining: <strong>{quantity.format(billing.credits_purchased)}</strong></p>
+            </div>
+          </section>
+          <section className={styles.section}>
+            <div className={styles.sectionHeading}><h2>Buy more credits</h2></div>
+            <p className={styles.hint}>Purchased credits carry over between billing cycles.</p>
+            <div className={styles.packs}>
+              {data.packs.map(pack => <article className={styles.pack} key={pack.id}>
+                <h3>{quantity.format(pack.credits)} <small>credits</small></h3>
+                <p className={styles.price}>{currency.format(pack.price_cents / 100)}</p>
+                {pack.savings && <p className={styles.hint}>Save {pack.savings}</p>}
+                <button className={'action-secondary ' + styles.button} disabled={!!checkout || !pack.checkout_available}
+                  onClick={() => openCheckout('checkout/credits', { pack_id: pack.id })}>
+                  {checkout === pack.id ? 'Opening checkout…' : 'Buy ' + quantity.format(pack.credits) + ' credits'}
+                </button>
+              </article>)}
+            </div>
+            {!packPurchasesAvailable && <p className={styles.hint + ' mt-3'}>Credit purchases are currently unavailable.</p>}
+          </section>
+          {data.usage.length > 0 && <section className={styles.section}>
+            <div className={styles.sectionHeading}><h2>This month’s usage</h2></div>
+            <ul className={styles.panel}>
+              {data.usage.map(row => <li className={styles.usageRow} key={row.reference_type || 'other'}>
+                <span className="capitalize">{(row.reference_type || 'Other').replaceAll('_', ' ')}</span>
+                <strong>{quantity.format(row.credits_used)} credits · {row.count} {Number(row.count) === 1 ? 'item' : 'items'}</strong>
+              </li>)}
+            </ul>
+          </section>}
+        </>}
     </div>
   );
 }

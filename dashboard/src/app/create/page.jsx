@@ -1,10 +1,13 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, Loader2, Sparkles } from 'lucide-react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Send, Loader2, Plus, FileText } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
+import { ClassMenuActions } from '@/components/AppShell';
+import { classStarters } from '@/components/create/classStarters';
+import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
@@ -36,24 +39,12 @@ function trustFrom(a) {
     label,
   };
 }
-const STARTERS = [
-  'Comparing fractions with unlike denominators',
-  'Main idea and supporting details',
-  'What plants need to grow',
-  'Exit ticket on telling time to the minute',
-];
-
-/**
- * Create (chat-first Phase 2): the launch front door. Thread on the left,
- * artifact on the right. Every reply is a thing: matched standards, shelf
- * cards, a "make a fresh worksheet" button, or the sheet itself. Edits go
- * through the Phase 1 refine; generation through the durable crew, with the
- * stage shown while it runs. Works without a class: the first reply asks
- * grade and subject and offers to save them as one.
- */
 export default function CreatePage() {
-  const { classes, activeClassId, setActiveClassId, refreshClasses } = useClassContext();
-  const [threads, setThreads] = useState([]);
+  const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses } = useClassContext();
+  const classMenu = useContext(ClassMenuActions);
+  const [revision, setRevision] = useState(0);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [threadId, setThreadId] = useState(null);
   const [threadTitle, setThreadTitle] = useState(null);
   const [threadClassId, setThreadClassId] = useState(null);
@@ -69,58 +60,80 @@ export default function CreatePage() {
   const [preview, setPreview] = useState(null);
   const [printingCard, setPrintingCard] = useState(null); // a shelf card in the Print dialog
   const listRef = useRef(null);
-  const startedFromStandard = useRef(false);
+  const initialized = useRef(false);
+  const selection = useRef(0);
+  const observedClass = useRef(activeClassId);
+  const previousClass = useRef(activeClassId);
+  const heading = useRef(null);
+  const composer = useRef(null);
+  const operationBusy = useRef(false);
 
-  const loadThreads = useCallback(async () => {
-    try {
-      const r = await apiFetch('/api/v1/create/threads');
-      setThreads(r.threads || []);
-    } catch { /* rail is a convenience */ }
-  }, []);
+  function syncClass(id) {
+    observedClass.current = id;
+    setActiveClassId(id);
+  }
 
   const resetThread = useCallback(() => {
+    selection.current += 1;
+    operationBusy.current = false;
+    setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
     setError(null);
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
-  // `quiet` is for the restore on load: a remembered thread that is gone (or
-  // belongs to whoever used this browser before) just starts fresh, no banner.
-  const openThread = useCallback(async (id, { quiet = false } = {}) => {
-    setError(null);
+  async function openThread(id, { restoring = false } = {}) {
+    const token = ++selection.current;
+    setOpening(true); setError(null);
     try {
       const t = await apiFetch(`/api/v1/create/threads/${id}`);
-      setThreadId(t.thread_id); setThreadTitle(t.title); setThreadClassId(t.class_id);
+      if (token !== selection.current) return;
+      if (restoring && (t.class_id || null) !== activeClassId) return;
+      const savedClass = t.class_id || null;
+      // Archived class threads remain available without activating an archived environment.
+      if (!savedClass || classes.some(c => c.class_id === savedClass)) syncClass(savedClass);
+      setThreadId(t.thread_id); setThreadTitle(t.title); setThreadClassId(savedClass);
       setMessages(t.messages || []); setContext(t.context || {}); setArtifacts(t.artifacts || {});
       const ids = t.artifact_ids || [];
       setArtifactId(t.context?.artifact_id || ids[ids.length - 1] || null);
-      setAssignment(null);
+      setAssignment(null); setSheetOpen(false); setInput('');
       try { window.localStorage.setItem(LAST_THREAD_KEY, t.thread_id); } catch { /* ignore */ }
+      if (!restoring) requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
-      resetThread();
-      if (!quiet) setError(friendlyError(e, 'Could not open that thread.'));
+      if (token === selection.current && !restoring) setError(friendlyError(e, 'Could not open that thread.'));
+    } finally {
+      if (token === selection.current) setOpening(false);
     }
-  }, [resetThread]);
+  }
 
   useEffect(() => {
-    loadThreads();
-    // "Make a sheet" on the Curriculum page opens a new thread on that standard, once.
+    // Also handles creating or archiving a class through the shared class dialog.
+    if (previousClass.current === activeClassId) return;
+    previousClass.current = activeClassId;
+    if (observedClass.current !== activeClassId) {
+      observedClass.current = activeClassId;
+      resetThread();
+    }
+  }, [activeClassId, resetThread]);
+
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
     const query = new URLSearchParams(window.location.search);
     const standard = query.get('standard');
     const classId = query.get('class');
-    if (standard && classId && !startedFromStandard.current) {
-      startedFromStandard.current = true;
+    if (standard && classId) {
       window.history.replaceState(null, '', '/create');
       resetThread();
+      syncClass(classId);
       sendTurn({ thread_id: null, class_id: classId, artifact_id: null, action: 'from_standard', standard_code: standard });
       return;
     }
-    if (startedFromStandard.current) return;
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
-    if (last) openThread(last, { quiet: true });
-  }, [loadThreads, openThread, resetThread]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (last) openThread(last, { restoring: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the newest turn in view.
   useEffect(() => {
@@ -175,40 +188,53 @@ export default function CreatePage() {
   }, [artifactId, artifacts[artifactId]?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function sendTurn(body) {
-    if (sending) return;
+    if (operationBusy.current || opening) return;
+    operationBusy.current = true;
+    const token = selection.current;
     setSending(true); setError(null);
     if (body.message) setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'teacher', text: body.message }]);
     try {
       const r = await apiFetch('/api/v1/create/turns', {
         method: 'POST',
         body: JSON.stringify({
-          thread_id: threadId, class_id: threadClassId || activeClassId || null,
+          thread_id: threadId, class_id: threadId ? null : activeClassId || null,
           artifact_id: artifactId || null,   // edits apply to the sheet on screen, not just the latest
           ...body,
         }),
       });
+      if (token !== selection.current) return;
       setThreadId(r.thread_id); setThreadTitle(r.title); setThreadClassId(r.class_id);
       setContext(r.context || {});
       setArtifacts((prev) => ({ ...prev, ...(r.artifacts || {}) }));
       setMessages((prev) => [...prev, r.message]);
-      if (r.message?.artifact_id) setArtifactId(r.message.artifact_id);
+      if (r.message?.artifact_id) {
+        setArtifactId(r.message.artifact_id);
+        setSheetOpen(true);
+      }
       if (r.message?.kind === 'save_class' && r.class_id) {
         await refreshClasses?.();
-        setActiveClassId?.(r.class_id);
+        if (token !== selection.current) return;
+        syncClass(r.class_id);
       }
       try { window.localStorage.setItem(LAST_THREAD_KEY, r.thread_id); } catch { /* ignore */ }
-      loadThreads();
+      setRevision(n => n + 1);
     } catch (e) {
-      setError(friendlyError(e, 'That turn did not go through.'));
+      if (token === selection.current) {
+        setError(friendlyError(e, 'That turn did not go through.'));
+        if (body.message) {
+          setInput(body.message);
+          setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
+        }
+      }
     } finally {
-      setSending(false);
+      if (token === selection.current) { operationBusy.current = false; setSending(false); }
     }
   }
 
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim();
-    if (!text) return;
+    if (!text || operationBusy.current || opening) return;
     setInput('');
     sendTurn({ message: text });
   }
@@ -267,7 +293,8 @@ export default function CreatePage() {
   }
 
   async function onSend(classId) {
-    if (!threadId || !artifactId) return;
+    if (!threadId || !artifactId || opening || operationBusy.current) return;
+    operationBusy.current = true;
     setSending(true); setError(null);
     try {
       const r = await apiFetch(`/api/v1/create/threads/${threadId}/send`, {
@@ -278,129 +305,122 @@ export default function CreatePage() {
     } catch (e) {
       setError(friendlyError(e, 'Could not send that to the class.'));
     } finally {
+      operationBusy.current = false;
       setSending(false);
     }
   }
 
   const currentArtifact = artifactId ? artifacts[artifactId] : null;
-  const classLabel = context.class_name || (context.grade && context.subject ? `Grade ${context.grade} ${context.subject}` : null);
-  const paneHeight = 'calc(100vh - 150px)';
+  const scope = (threadId ? threadClassId : activeClassId) || 'none';
+  const busy = sending || opening;
+  const fresh = !threadId && !messages.length && !sending;
+  const viewing = !!artifactId && sheetOpen;
+  const starters = classStarters(activeClass);
+
+  function selectClass(value) {
+    if (value === 'add') return classMenu?.add();
+    if (value === 'edit' || value === 'archive') return classMenu?.edit(activeClassId, value);
+    resetThread();
+    syncClass(value === 'none' ? null : value);
+  }
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4" style={{ minHeight: 480 }}>
-      <ThreadRail
-        threads={threads}
-        activeId={threadId}
-        onSelect={openThread}
-        onNew={resetThread}
-        className="lg:w-[220px] lg:shrink-0 max-h-[200px] lg:max-h-none"
-      />
+    <div className="cw-workspace">
+      <header className="cw-toolbar">
+        <label htmlFor="cw-class">Create</label>
+        <select id="cw-class" aria-label="Current class" value={scope} disabled={busy} onChange={e => selectClass(e.target.value)}>
+          {scope === 'none' && <option value="none">No class</option>}
+          {classes.map(c => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+          {scope !== 'none' && !classes.some(c => c.class_id === scope) && <option value={scope}>{context.class_name || 'Archived class'}</option>}
+          <option value="add">Add a class…</option>
+          {scope === activeClassId && activeClass && <optgroup label="Current class"><option value="edit">Edit class details…</option><option value="archive">Archive class…</option></optgroup>}
+        </select>
+        <button type="button" className="cw-button cw-new" disabled={busy}
+          onClick={() => { resetThread(); requestAnimationFrame(() => composer.current?.focus()); }}><Plus size={15} /> New thread</button>
+      </header>
 
-      <section
-        className="flex-1 min-w-0 rounded-card flex flex-col overflow-hidden"
-        style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', height: paneHeight, minHeight: 480 }}
-      >
-        <div className="flex items-center gap-2 px-4 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
-          <Sparkles className="w-4 h-4" style={{ color: 'var(--coral)' }} />
-          <h1 className="font-serif text-[18px] truncate" style={{ color: 'var(--text-dark)' }}>
-            {threadTitle || 'What are you teaching?'}
-          </h1>
-          {classLabel && (
-            <span className="ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0" style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
-              {classLabel}
-            </span>
-          )}
-        </div>
+      <div className={`cw-layout${viewing ? ' cw-viewing' : ''}`}>
+        <section className="cw-panel cw-chat">
+          <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || 'What are you teaching?'}</h1>
+          {fresh && <p className="cw-intro">Start with a skill, a standard code, or what you said in class today.</p>}
+          <div ref={listRef} className="cw-messages" hidden={fresh && !error}>
+            {messages.map((m) => (
+              <TurnMessage
+                key={m.id}
+                message={m}
+                artifacts={artifacts}
+                selectedArtifactId={artifactId}
+                busy={busyCard || (busy ? 'turn' : null)}
+                onAction={onAction}
+                onPreview={onPreview}
+                onUse={onUse}
+                onDownload={onDownload}
+                onPrint={(w, opts) => setPrintingCard({ worksheet: w, download: !!opts?.download })}
+                onShowArtifact={id => { setArtifactId(id); setSheetOpen(true); }}
+              />
+            ))}
+            {sending && (
+              <div className="flex items-center gap-1.5 px-1" style={{ color: 'var(--text-light)' }}>
+                <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)' }} />
+                <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '150ms' }} />
+                <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '300ms' }} />
+              </div>
+            )}
+            {error && (
+              <div className="text-[12.5px] rounded-lg px-3 py-2" style={{ background: 'var(--red-bg)', color: 'var(--red)' }}>{error}</div>
+            )}
+          </div>
 
-        <div ref={listRef} className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
-          {messages.length === 0 && (
-            <div className="my-auto text-center">
-              <h2 className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>Tell me the topic. I bring the sheet.</h2>
-              <p className="text-[13px] mt-1 mb-4" style={{ color: 'var(--text-mid)' }}>
-                A skill, a standard code, or what you said in class today. Ready-made sheets first; a fresh one on request.
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {STARTERS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => sendTurn({ message: s })}
-                    className="px-3 py-1.5 rounded-full text-[12.5px] font-bold"
-                    style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}
-                  >
-                    {s}
-                  </button>
-                ))}
+          <form onSubmit={submit} className="cw-composer">
+            <textarea ref={composer} aria-label={fresh ? 'Lesson topic' : 'Follow-up message'} value={input}
+              onChange={e => setInput(e.target.value)} disabled={busy}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
+              }}
+              placeholder={fresh ? `e.g. ${starters[0].toLowerCase()}` : 'Ask a follow-up or say what to change'} />
+            <div className="cw-composer-foot">
+              {fresh && <span>Ready-made sheets first</span>}
+              <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim()}>
+                {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                {fresh ? 'Find a sheet' : 'Send'}
+              </button>
+            </div>
+          </form>
+          {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
+            <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
+          </div>}
+        </section>
+        <aside className="cw-side" aria-label="Threads and worksheet">
+          <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
+          <section className="cw-sheet">
+            <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
+              <div><h2>Worksheet preview</h2>
+                {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
+                  {viewing ? 'Hide sheet' : 'View saved sheet'}
+                </button> : <p>{threadId ? 'This thread has no saved worksheet yet.' : 'Your sheet appears here when it’s ready.'}</p>}
               </div>
             </div>
-          )}
-          {messages.map((m) => (
-            <TurnMessage
-              key={m.id}
-              message={m}
-              artifacts={artifacts}
-              selectedArtifactId={artifactId}
-              busy={busyCard || (sending ? 'turn' : null)}
-              onAction={onAction}
-              onPreview={onPreview}
-              onUse={onUse}
-              onDownload={onDownload}
-              onPrint={(w, opts) => setPrintingCard({ worksheet: w, download: !!opts?.download })}
-              onShowArtifact={setArtifactId}
-            />
-          ))}
-          {sending && (
-            <div className="flex items-center gap-1.5 px-1" style={{ color: 'var(--text-light)' }}>
-              <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)' }} />
-              <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '150ms' }} />
-              <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '300ms' }} />
-            </div>
-          )}
-          {error && (
-            <div className="text-[12.5px] rounded-lg px-3 py-2" style={{ background: 'var(--red-bg)', color: 'var(--red)' }}>{error}</div>
-          )}
-        </div>
-
-        <form onSubmit={submit} className="flex items-center gap-2 px-3 py-2.5" style={{ borderTop: '1px solid var(--border)' }}>
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={currentArtifact?.status === 'complete' ? 'Say what to change, or start a new topic' : 'e.g. comparing fractions · 4.NF.A.2 · exit ticket on telling time'}
-            disabled={sending}
-            className="flex-1 rounded-xl px-3 py-2.5 text-[13.5px] outline-none"
-            style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
-          />
-          <button
-            type="submit"
-            disabled={sending || !input.trim()}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-[13px] font-extrabold text-white disabled:opacity-50"
-            style={{ background: 'var(--coral)', boxShadow: '0 4px 14px rgba(216,108,82,0.3)' }}
-          >
-            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Send
-          </button>
-        </form>
-      </section>
-
-      <ArtifactPane
-        artifact={currentArtifact}
-        assignment={assignment && assignment.assignment_id === artifactId ? assignment : null}
-        classes={classes}
-        threadClassId={threadClassId}
-        sending={sending}
-        onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
-        onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
-        onSend={onSend}
-        onCheckKey={onCheckKey}
-        onReport={onReport}
-        className="lg:w-[46%] lg:shrink-0"
-        style={{ height: paneHeight }}
-      />
+            {viewing && <ArtifactPane
+              artifact={currentArtifact}
+              assignment={assignment && assignment.assignment_id === artifactId ? assignment : null}
+              classes={classes}
+              threadClassId={threadClassId}
+              sending={busy}
+              onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
+              onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
+              onSend={onSend}
+              onCheckKey={onCheckKey}
+              onReport={onReport}
+              className="cw-artifact"
+            />}
+          </section>
+        </aside>
+      </div>
 
       {printingCard && (
         <PrintDialog
           title={printingCard.worksheet.title}
-          defaultClassId={threadClassId || activeClassId || ''}
+          defaultClassId={(threadId ? threadClassId : activeClassId) || ''}
           download={printingCard.download}
           prepare={async (id) => (await worksheetCopyForClass(printingCard.worksheet.activity_id, id)).assignment_id}
           onClose={() => setPrintingCard(null)}
@@ -420,7 +440,7 @@ export default function CreatePage() {
           onPrint={(w, opts) => setPrintingCard({ worksheet: w, download: !!opts?.download })}
           onUse={() => onUse(preview.worksheet)}
           classes={classes}
-          classId={threadClassId || activeClassId || ''}
+          classId={(threadId ? threadClassId : activeClassId) || ''}
           onClassChange={() => {}}
           using={busyCard === preview.worksheet.activity_id}
         />

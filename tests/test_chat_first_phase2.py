@@ -397,7 +397,7 @@ def test_thread_queries_are_tenant_scoped():
         orch.load_thread(cur, TEACHER_ID, str(uuid.uuid4()))
     assert "teacher_id = %s::uuid" in sink[-1][0] and sink[-1][1][1] == TEACHER_ID
     orch.list_threads(cur, TEACHER_ID)
-    assert "WHERE teacher_id = %s::uuid" in sink[-1][0]
+    assert "WHERE t.teacher_id = %s::uuid" in sink[-1][0] and sink[-1][1][0] == TEACHER_ID
     orch.load_artifacts(cur, TEACHER_ID, [ARTIFACT_ID])
     assert "teacher_id = %s::uuid" in sink[-1][0] and "ANY(%s::uuid[])" in sink[-1][0]
     conn = _Conn(sink)

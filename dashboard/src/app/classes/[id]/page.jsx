@@ -156,7 +156,7 @@ function Scans({ classId }) {
   if (!data) return <Loading />;
   if (data.items.length === 0) {
     return (
-      <Empty action={<Link href="/grading/scan" className="inline-block mt-3 px-4 py-2 rounded-xl text-[13px] font-bold text-white" style={{ background: 'var(--coral)' }}>Scan a stack</Link>}>
+      <Empty action={<Link href="/grading/scan" className="action-primary inline-block mt-3 px-4 py-2 rounded-xl text-[13px] font-bold">Scan a stack</Link>}>
         No stacks scanned for this class yet.
       </Empty>
     );
@@ -297,7 +297,7 @@ export default function ClassFolder() {
             {folder.waiting} {folder.waiting === 1 ? 'paper' : 'papers'} to approve
           </button>
         )}
-        <Link href="/grading/scan" className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold text-white" style={{ background: 'var(--coral)' }}>
+        <Link href="/grading/scan" className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold">
           <ScanLine className="w-4 h-4" /> Scan a stack
         </Link>
       </header>

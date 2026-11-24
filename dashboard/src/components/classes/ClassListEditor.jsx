@@ -11,7 +11,7 @@ const ghost = {
   padding: '8px 12px', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6,
 };
 const primary = {
-  background: 'var(--teal)', color: 'white', borderRadius: 12, padding: '9px 14px', fontWeight: 700, fontSize: 13,
+  borderRadius: 12, padding: '9px 14px', fontWeight: 700, fontSize: 13,
   display: 'inline-flex', alignItems: 'center', gap: 6,
 };
 
@@ -111,7 +111,7 @@ export default function ClassListEditor({ classId, onSaved }) {
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <button style={ghost} onClick={() => addRows(1)}><Plus className="w-4 h-4" /> Add a student</button>
             {rows.length === 0 && <button style={ghost} onClick={() => addRows(25)}>Number 1 to 25</button>}
-            <button style={{ ...primary, opacity: dirty && !saving && !unanswered ? 1 : 0.5 }} disabled={!dirty || saving || unanswered} onClick={save}>
+            <button className="action-primary" style={primary} disabled={!dirty || saving || unanswered} onClick={save}>
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Save list
             </button>
           </div>

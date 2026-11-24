@@ -413,15 +413,13 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
         <div className="flex items-center gap-3 mt-5">
           {mode === 'list' && !reviewing ? (
             <button type="button" onClick={draftList} disabled={Boolean(busy) || !listText.trim()}
-              className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px] text-white disabled:opacity-50"
-              style={{ background: 'var(--coral)' }}>
+              className="action-primary flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px]">
               {busy === 'draft' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {busy === 'draft' ? 'Drafting your units...' : 'Draft my units'}
             </button>
           ) : (
             <button type="button" onClick={save} disabled={!canSave}
-              className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px] text-white disabled:opacity-50"
-              style={{ background: 'var(--coral)' }}>
+              className="action-primary flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px]">
               {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               {isEdit ? 'Save changes' : reviewing ? `Save ${drafts.length} ${drafts.length === 1 ? 'unit' : 'units'}` : 'Save unit'}
             </button>

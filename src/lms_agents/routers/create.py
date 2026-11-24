@@ -10,10 +10,11 @@ model from the live annotation, and a postponed one turns the body into a
 query parameter.)
 """
 import logging
-from typing import List, Optional
+from datetime import datetime
+from typing import Annotated, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
@@ -62,11 +63,32 @@ class SendRequest(BaseModel):
 
 
 @router.get("/threads")
-async def list_threads(teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """The teacher's last 20 threads, newest first (the left rail)."""
+async def list_threads(teacher_id: str = Depends(require_teacher), conn=Depends(get_db), *,
+                       limit: Annotated[int, Query(ge=1, le=100)] = orch.THREAD_LIMIT,
+                       class_id: Optional[str] = None, q: Annotated[str, Query(max_length=300)] = "",
+                       cursor: Annotated[Optional[str], Query(max_length=120)] = None):
+    """Search this teacher's history, newest first. Use class_id=none for unfiled threads."""
+    if class_id is not None and class_id != "none":
+        try:
+            class_id = str(UUID(class_id))
+        except ValueError:
+            raise HTTPException(422, "Invalid class filter")
+    before = None
+    if cursor is not None:
+        try:
+            timestamp, thread_id = cursor.split("~")
+            before = (datetime.fromisoformat(timestamp), str(UUID(thread_id)))
+        except ValueError:
+            raise HTTPException(422, "Invalid thread cursor")
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        return {"threads": orch.list_threads(cur, teacher_id)}
+        rows = orch.list_threads(cur, teacher_id, limit + 1, class_id=class_id, title_query=q, before=before)
+        page = rows[:limit]
+        next_cursor = None
+        if len(rows) > limit:
+            last = page[-1]
+            next_cursor = f"{last['updated_at']}~{last['thread_id']}"
+        return {"threads": page, "next_cursor": next_cursor}
     finally:
         cur.close()
 
