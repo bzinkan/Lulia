@@ -11,6 +11,8 @@ import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import QualityScorecard from '@/components/QualityScorecard';
 import { gradeLabel } from '@/components/OwnUnitsDialog';
+import PacingLessonReference from '@/components/PacingLessonReference';
+import PacingSchedule from '@/components/PacingSchedule';
 
 const MATERIALS = [
   { id: 'worksheet', label: 'Worksheet', icon: FileText },
@@ -93,6 +95,12 @@ export default function NextWeekPage() {
   const [weekStart, setWeekStart] = useState(() => monday(new Date()));
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
+
+  return <ClassNextWeek key={activeClassId} activeClassId={activeClassId} activeClass={activeClass}
+    weekStart={weekStart} setWeekStart={setWeekStart} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
+}
+
+function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, days, setDays, include, setInclude }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -106,6 +114,10 @@ export default function NextWeekPage() {
   const [unitId, setUnitId] = useState('');
   const [pickedCodes, setPickedCodes] = useState([]);
   const [note, setNote] = useState('');
+  const [preferPacing, setPreferPacing] = useState(true);
+  const [lessonChoices, setLessonChoices] = useState({});
+  const [focusRefresh, setFocusRefresh] = useState(0);
+  const weekDate = iso(weekStart);
 
   // Reading a day and asking for changes
   const [openDay, setOpenDay] = useState(null);
@@ -113,13 +125,34 @@ export default function NextWeekPage() {
   const [revising, setRevising] = useState(false);
   const [changedDays, setChangedDays] = useState([]);
   const chatRef = useRef(null);
+  const classIsOpen = useRef(false);
+
+  useEffect(() => {
+    classIsOpen.current = true;
+    if (activeClassId) loadDna();
+    return () => { classIsOpen.current = false; };
+  }, [activeClassId]);
 
   useEffect(() => {
     if (!activeClassId) return;
-    setPlan(null); setPack(null); setError(null); setNote(''); setOpenDay(null); setChangedDays([]);
-    loadDna();
-    loadFocus();
-  }, [activeClassId]);
+    const request = new AbortController();
+    setFocus(null);
+    setLessonChoices({});
+    const params = new URLSearchParams({ class_id: activeClassId, week_start: weekDate });
+    apiFetch(`/api/v1/next-week/focus?${params}`, { signal: request.signal }).then(data => {
+      if (request.signal.aborted) return;
+      const unit = data.units.find(item => item.unit_id === data.current_unit_id);
+      setFocus(data);
+      setUnitId(unit?.unit_id || '');
+      setPickedCodes(defaultCodes(unit));
+    }).catch(() => {
+      if (request.signal.aborted) return;
+      setFocus({ source: 'none', units: [], current_unit_id: null });
+      setUnitId('');
+      setPickedCodes([]);
+    });
+    return () => request.abort();
+  }, [activeClassId, weekDate, focusRefresh]);
 
   useEffect(() => {
     const el = chatRef.current;
@@ -128,29 +161,54 @@ export default function NextWeekPage() {
 
   const dnaSummary = dna?.summary_json;
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
+  const pacedPreview = dailyPlans.some(day => day.pacing_lesson);
   const generatedAssignments = pack?.assignments || plan?.generation_progress?.assignments || [];
   const focusUnits = focus?.units || [];
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
-  const focusReady = chosenUnit
+  const pacing = focus?.pacing;
+  const usePacing = Boolean(pacing && preferPacing);
+  const availableDayCount = usePacing ? pacing.days.length : 5;
+  const selectedDayCount = Math.min(days, availableDayCount);
+  const pacingSlots = usePacing ? pacing.days.slice(0, selectedDayCount).map(slot => ({
+    date: slot.date,
+    lesson_id: Object.hasOwn(lessonChoices, slot.date) ? lessonChoices[slot.date] : slot.lesson_id,
+  })) : [];
+  const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
+  const legacyReady = chosenUnit
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
     : note.trim().length > 0;
-  const canPreview = !busy && !revising && focus !== null && include.length > 0 && focusReady;
+  const focusReady = usePacing ? selectedPacingSlots.length > 0 : legacyReady;
+  const planningBusy = busy || revising || approving;
+  const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
 
-  async function loadFocus() {
+  function resetPreview() {
+    setPlan(null);
+    setPack(null);
+    setChangedDays([]);
+    setOpenDay(null);
+    setChatInput('');
+  }
+
+  function changePacedLesson(date, lessonId) {
+    setLessonChoices(prev => ({ ...prev, [date]: lessonId }));
+    resetPreview();
+  }
+
+  function changeFocusMode() {
+    setPreferPacing(value => !value);
+    resetPreview();
+  }
+
+  function changeWeek(value) {
+    if (!value) return;
+    const next = monday(fromInput(value));
+    if (iso(next) === weekDate) return;
+
     setFocus(null);
-    try {
-      const data = await apiFetch(`/api/v1/next-week/focus?class_id=${encodeURIComponent(activeClassId)}`);
-      setFocus(data);
-      const unit = data.units.find(u => u.unit_id === data.current_unit_id) || null;
-      setUnitId(unit?.unit_id || '');
-      setPickedCodes(defaultCodes(unit));
-    } catch {
-      setFocus({ source: 'none', units: [], current_unit_id: null });
-      setUnitId('');
-      setPickedCodes([]);
-    }
+    setWeekStart(next);
+    resetPreview();
   }
 
   function chooseUnit(id) {
@@ -238,24 +296,31 @@ export default function NextWeekPage() {
 
   async function preview() {
     if (!activeClassId || !canPreview) return;
-    setBusy(true); setError(null); setPlan(null); setPack(null); setChangedDays([]); setOpenDay(null);
+    setBusy(true); setError(null); resetPreview();
     try {
       const data = await apiFetch('/api/v1/next-week/preview', {
         method: 'POST',
         body: JSON.stringify({
           class_id: activeClassId,
-          week_start: iso(weekStart),
-          days,
+          week_start: weekDate,
+          days: selectedDayCount,
           include,
           content_source: 'curriculum',
-          unit_id: unitId || null,
-          standards: chosenUnit ? pickedCodes : [],
           note: note.trim() || null,
+          ...(usePacing
+            ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
+            : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
         }),
       });
       setPlan(data);
     } catch (e) {
-      setError(plainError(e));
+      if (usePacing && /^API 409:/.test(e.message)) {
+        setError(plainError(e));
+        setFocus(null);
+        setFocusRefresh(value => value + 1);
+      } else {
+        setError(plainError(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -279,8 +344,10 @@ export default function NextWeekPage() {
   async function poll(planId) {
     for (let i = 0; i < 120; i++) {
       await new Promise(r => setTimeout(r, 3000));
+      if (!classIsOpen.current) return;
       try {
         const data = await apiFetch(`/api/v1/next-week/${planId}`);
+        if (!classIsOpen.current) return;
         setPack(data);
         if (['complete', 'partial', 'failed'].includes(data.status)) {
           setApproving(false);
@@ -358,7 +425,7 @@ export default function NextWeekPage() {
             Next Week
           </h1>
           <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-            {activeClass?.name} · {weekLabel} · Library-first, quality-checked pack
+            {activeClass?.name} · {weekLabel} · {usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}
           </p>
         </div>
         <div className="flex gap-2">
@@ -368,7 +435,7 @@ export default function NextWeekPage() {
             <Upload className="w-4 h-4" /> Add materials
           </Link>
           <button onClick={preview} disabled={!canPreview}
-            title={focusReady ? undefined : 'Choose what this week covers first'}
+            title={focusReady ? undefined : usePacing ? 'Choose at least one lesson' : 'Choose what this week covers first'}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
             style={{ background: 'var(--coral)' }}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
@@ -378,22 +445,33 @@ export default function NextWeekPage() {
       </div>
 
       {error && (
-        <div className="rounded-card p-4 text-[13px]" style={{ background: '#FEF2F2', color: '#B91C1C', border: '1px solid #EF4444' }}>
+        <div role="alert" className="rounded-card p-4 text-[13px]" style={{ background: '#FEF2F2', color: '#B91C1C', border: '1px solid #EF4444' }}>
           {error}
         </div>
       )}
 
       <section aria-labelledby="week-focus-title" className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-        <h2 id="week-focus-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
-          What are we covering?
-        </h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="week-focus-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
+            What are we covering?
+          </h2>
+          {pacing && (
+            <button type="button" disabled={planningBusy} onClick={changeFocusMode}
+              className="text-[13px] font-bold underline underline-offset-2 disabled:opacity-50" style={{ color: 'var(--coral)' }}>
+              {usePacing ? 'Plan by unit or standards' : 'Use the pacing map'}
+            </button>
+          )}
+        </div>
         <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
-          {focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
-          {focus?.source === 'state' && `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`}
-          {focus?.source === 'none' && 'Tell Lulia what you are teaching this week.'}
+          {usePacing && `${[pacing.program, pacing.edition].filter(Boolean).join(' · ')}. Choose a lesson for each day you want to plan. For multi-day lessons, choose the same lesson again.`}
+          {!usePacing && focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
+          {!usePacing && focus?.source === 'state' && (pacing
+            ? `Choose from ${focus.state_code}'s units for this class.`
+            : `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`)}
+          {!usePacing && focus?.source === 'none' && 'Tell Lulia what you are teaching this week.'}
           {focus === null && 'Loading your units...'}
         </p>
-        {focus?.note && (
+        {!usePacing && focus?.note && (
           <p className="text-[12px] rounded-lg px-3 py-2 mt-3" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
             {focus.note}
           </p>
@@ -401,7 +479,9 @@ export default function NextWeekPage() {
 
         {focus && (
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
-            <div>
+            {usePacing ? (
+              <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy} />
+            ) : <div>
               {focusUnits.length > 0 && (
                 <>
                   <label htmlFor="week-unit" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
@@ -465,13 +545,13 @@ export default function NextWeekPage() {
                   )}
                 </fieldset>
               )}
-            </div>
+            </div>}
 
             <div>
               <label htmlFor="week-note" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
-                {focusUnits.length > 0 ? 'Anything else for this week? (optional)' : 'What are you covering?'}
+                {usePacing || focusUnits.length > 0 ? 'Anything else for this week? (optional)' : 'What are you covering?'}
               </label>
-              <textarea id="week-note" value={note} disabled={busy} maxLength={600} rows={5} onChange={e => setNote(e.target.value)}
+              <textarea id="week-note" value={note} disabled={planningBusy} maxLength={600} rows={5} onChange={e => setNote(e.target.value)}
                 placeholder="For example: microscope lab on Wednesday, no homework on Friday."
                 className="w-full rounded-xl px-3 py-2 text-[13px] resize-none"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
@@ -523,16 +603,18 @@ export default function NextWeekPage() {
           <div className="grid grid-cols-2 gap-3 mt-4">
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
               Week start
-              <input type="date" value={iso(weekStart)} onChange={e => e.target.value && setWeekStart(monday(fromInput(e.target.value)))}
+              <input type="date" value={weekDate} disabled={planningBusy} onChange={e => changeWeek(e.target.value)}
                 className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
             </label>
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
               Teaching days
-              <select value={days} onChange={e => setDays(Number(e.target.value))}
+              <select value={selectedDayCount} disabled={planningBusy || availableDayCount === 0}
+                onChange={e => { setDays(Number(e.target.value)); resetPreview(); }}
                 className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
-                {[1,2,3,4,5].map(d => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}
+                {availableDayCount === 0 && <option value={0}>0 days</option>}
+                {[1, 2, 3, 4, 5].slice(0, availableDayCount).map(d => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}
               </select>
             </label>
           </div>
@@ -566,7 +648,7 @@ export default function NextWeekPage() {
                 Review the week, then approve to build materials.
               </p>
             </div>
-            <button onClick={approve} disabled={approving || revising}
+            <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white disabled:opacity-50"
               style={{ background: 'var(--sage)' }}>
               {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
@@ -594,6 +676,9 @@ export default function NextWeekPage() {
                   <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
                     {day.title || 'Lesson day'}
                   </h3>
+                  {day.pacing_lesson && day.pacing_lesson.title !== day.title && (
+                    <p className="text-[12px] mt-1 font-bold" style={{ color: 'var(--text-mid)' }}>{day.pacing_lesson.title}</p>
+                  )}
                   <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
                     {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
                   </p>
@@ -664,7 +749,9 @@ export default function NextWeekPage() {
                 <label htmlFor="week-change" className="sr-only">Tell Lulia what to change</label>
                 <input id="week-change" value={chatInput} maxLength={600} disabled={revising}
                   onChange={e => setChatInput(e.target.value)}
-                  placeholder='Try "make it more hands-on" or "change Wednesday to a microscope lab"'
+                  placeholder={pacedPreview
+                    ? 'Try "make Tuesday more hands-on"'
+                    : 'Try "make it more hands-on" or "change Wednesday to a microscope lab"'}
                   className="flex-1 min-w-0 rounded-xl px-3 py-2.5 text-[13px]"
                   style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
                 <button type="submit" disabled={revising || !chatInput.trim()}
@@ -674,7 +761,9 @@ export default function NextWeekPage() {
                 </button>
               </form>
               <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>
-                Lulia changes only what you ask. Nothing is built until you approve.
+                {pacedPreview
+                  ? 'To reschedule a lesson, adjust Lessons by day and build a new preview.'
+                  : 'Lulia changes only what you ask. Nothing is built until you approve.'}
               </p>
             </div>
           )}
@@ -703,6 +792,11 @@ export default function NextWeekPage() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {shownDay.pacing_lesson && (
+              <div className="mt-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
+                <PacingLessonReference lesson={shownDay.pacing_lesson} />
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5 mt-3">
               {(shownDay.standards || []).map(code => (
                 <span key={code} className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>

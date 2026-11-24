@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import week_focus
+from src.lms_agents.tools import pacing_week, week_focus
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
@@ -222,6 +222,10 @@ def run_planner(
     except Exception as e:
         log.warning(f"[Planner] School calendar check failed (non-fatal): {e}")
 
+    if focus and focus.get("pacing_days") and set(days) != focus["pacing_days"].keys():
+        return {"error": "The school days changed. Review the available dates before building a preview.",
+                "pacing_conflict": True}
+
     # Get curriculum calendar for context
     calendar = _get_calendar_week(class_id, week_start)
     calendar_context = ""
@@ -237,12 +241,28 @@ def run_planner(
     if focus is None and not calendar and content_source in (None, "curriculum"):
         focus = week_focus.current_unit_focus(class_id)
 
+    paced = bool(focus and focus.get("pacing_days"))
     hidden_note = ""
-    if focus and focus.get("note"):
+    pacing_prompt = ""
+    if focus and (focus.get("note") or paced):
         roster_conn = get_connection()
         roster_cur = roster_conn.cursor(cursor_factory=RealDictCursor)
         try:
-            hidden_note = load_roster(roster_cur, teacher_id).hide(focus["note"])   # decision 10
+            roster = load_roster(roster_cur, teacher_id)
+            hidden_note = roster.hide(focus.get("note") or "")
+            if paced:
+                instruction = pacing_week.pacing_model_days(focus["pacing_days"], roster.hide)
+                focus = {**focus, "pacing_instruction": week_focus.scrub_students(instruction)}
+                pacing_prompt = (
+                    "TEACHER'S PACING MAP. Use the assigned lesson on each date and its own objective and "
+                    "target standards. Review standards are prerequisites only. Use the period number and "
+                    "estimated total to continue a lesson in progress. If the estimate is exceeded, use the day for "
+                    "follow-up. Work from the objective and create original examples. "
+                    "Use a quiz or larger assessment only if kind is assessment. On other days a short "
+                    "formative exit ticket is appropriate.\n"
+                    + json.dumps(instruction, ensure_ascii=False)
+                    + (f"\nTeacher's note (within the scheduled lessons): {hidden_note}" if hidden_note else "")
+                )
         finally:
             roster_cur.close()
             roster_conn.close()
@@ -253,10 +273,13 @@ def run_planner(
         standards = focus["standards"]
         standards_from_calendar = [s["code"] for s in standards]
         standards_text = week_focus.standards_text(focus) or "No listed standards. Follow the teacher's choice below."
-        calendar_context = (
-            f"\nThe teacher chose this week's unit: {focus['unit_name']}"
-            if focus.get("unit_name") else "\nThe teacher described this week in their own words below."
-        )
+        if paced:
+            calendar_context = "\nFollow the dated lesson selections below."
+        else:
+            calendar_context = (
+                f"\nThe teacher chose this week's unit: {focus['unit_name']}"
+                if focus.get("unit_name") else "\nThe teacher described this week in their own words below."
+            )
         log.info(f"[Planner] Using the teacher's focus: {focus.get('unit_name')} ({len(standards)} standards)")
     elif content_source == 'custom' and custom_prompt:
         # Teacher specified what to teach via free-form prompt
@@ -325,6 +348,10 @@ def run_planner(
         # Default: subject-aware templates
         available_templates = SUBJECT_TEMPLATES.get(subject, SUBJECT_TEMPLATES["Mathematics"])
 
+    brief_topic = week_focus.brief_topic(focus, hidden_note) if focus else None
+    if paced:
+        brief_topic = " / ".join(dict.fromkeys(day["title"] for day in focus["pacing_instruction"].values()))
+
     # Generate Pedagogy Brief for grade-band-appropriate lesson structure
     pedagogy_brief = generate_brief(
         work_order={
@@ -333,7 +360,7 @@ def run_planner(
             "output_template_id": "lesson_plan",
             "question_count": 0,
             "difficulty_distribution": {},
-            "topic": week_focus.brief_topic(focus, hidden_note) if focus else None,
+            "topic": brief_topic,
         },
         curriculum_output={"standards": standards, "subject": subject, "grade_level": grade},
         kb_chunks=None,
@@ -390,6 +417,18 @@ def run_planner(
         f"must match its phase structure, transition cadence, and manipulatives requirement."
     )
 
+    focus_prompt = week_focus.prompt_section(focus, hidden_note) if focus else ""
+    assessment_instructions = """- FULL COVERAGE: across the week, address ALL listed standards at grade-level depth; do not silently drop a
+  standard on any day. Spiral/re-teach where it helps.
+- SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
+  argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards."""
+    if paced:
+        focus_prompt = pacing_prompt
+        assessment_instructions = (
+            "- Follow each scheduled lesson's own targets on its date. Schedule a summative assessment only on a "
+            "lesson marked assessment. End other days with a check that fits that lesson."
+        )
+
     user = f"""Create a {duration_type} lesson plan for:
 
 CLASS: {class_info.get('name', 'Class')}
@@ -403,7 +442,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{week_focus.prompt_section(focus, hidden_note) if focus else ''}
+{focus_prompt}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -516,10 +555,7 @@ NON-NEGOTIABLE QUALITY REQUIREMENTS (a plan that violates any of these is reject
   leave a work_order's scope unspecified.
 - SCOPE FITS TIME: each work_order's scope must be completable within that day's student work time. A 12-question
   quiz plus an essay does NOT fit a 10-minute block.
-- FULL COVERAGE: across the week, address ALL listed standards at grade-level depth; do not silently drop a
-  standard on any day. Spiral/re-teach where it helps.
-- SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
-  argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards.
+{assessment_instructions}
 
 Respond with ONLY the JSON object."""
 
@@ -558,9 +594,18 @@ Respond with ONLY the JSON object."""
     plan_data["pedagogy_brief"] = pedagogy_brief
     plan_data["pedagogy_pack_id"] = (pedagogy_brief or {}).get("_pack_id")
     if focus:
+        daily_plans = plan_data.get("daily_plans")
+        if paced:
+            try:
+                daily_plans = pacing_week.order_pacing_days(
+                    daily_plans if isinstance(daily_plans, list) else [],
+                    focus["pacing_days"], period_len,
+                )
+            except ValueError as exc:
+                return {"error": str(exc)}
         # Measured before the hold, which gives a day with no valid standard all of them.
-        plan_data["focus_missing"] = week_focus.missing_standards(plan_data.get("daily_plans"), focus)
-        plan_data["daily_plans"] = week_focus.hold_days_to_focus(plan_data.get("daily_plans"), focus)
+        plan_data["focus_missing"] = week_focus.missing_standards(daily_plans, focus)
+        plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0
 
@@ -882,6 +927,7 @@ def _build_plan_work_orders(
     teacher_note = bool((plan_data.get("focus") or {}).get("note"))
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
+        paced = bool(dp.get("pacing_lesson"))
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
             variant = wo.get("variant")
@@ -915,7 +961,12 @@ def _build_plan_work_orders(
             # asked for by name is made fresh instead of being swapped for a shelf sheet.
             if dp.get("topic"):
                 work_order["topic"] = dp["topic"]
-            fresh = teacher_note or bool(wo_config.get("teacher_changed"))
+            if paced:
+                if dp.get("objective"):
+                    work_order["topic"] = f"{dp['topic']}. Learning objective: {dp['objective']}"
+                work_order["standards_origin"] = "pacing"
+                work_order["_assigned_date"] = dp["date"]
+            fresh = paced or teacher_note or bool(wo_config.get("teacher_changed"))
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 
@@ -1009,7 +1060,11 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
             })
             continue
 
-        aid = create_pending_assignment(b["work_order"])
+        assigned_date = b["work_order"].get("_assigned_date")
+        if assigned_date:
+            aid = create_pending_assignment(b["work_order"], assigned_date=assigned_date)
+        else:
+            aid = create_pending_assignment(b["work_order"])
         materials.append({
             "assignment_id": aid, "day": b["day"],
             "template": b["template"], "work_order": b["work_order"],

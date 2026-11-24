@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from src.lms_agents.crews import planning_crew
+from src.lms_agents.routers import next_week, teacher_calendar
 from src.lms_agents.tools import plan_reviser, week_focus
 from src.lms_agents.tools.plan_reviser import apply_changes, named_days, revise_preview, undo_preview
 from src.lms_agents.tools.week_focus import FocusProblem, hold_days_to_focus, resolve_focus
@@ -226,6 +228,87 @@ def test_a_days_topic_reaches_its_sheet_and_a_named_change_is_made_fresh():
         str(uuid.uuid4()), {"daily_plans": [plain], "focus": {"note": "lab on Monday"}},
         str(uuid.uuid4()), str(uuid.uuid4()), "Science", "6")
     assert with_note[0]["fresh"] is True
+
+
+def test_paced_preview_uses_school_days_and_preserves_lesson_through_revision(course, monkeypatch):
+    teacher = course["teacher"]
+    class_id = course["class_id"]
+    teacher_id = teacher["teacher_id"]
+    _roster(teacher, class_id, [(7, "Zandria")])
+    _sql("INSERT INTO teacher_feature_overrides VALUES (%s::uuid, 'class_pacing', true)", teacher_id)
+    _sql(
+        """INSERT INTO school_calendar (teacher_id, school_year, date, day_type)
+           VALUES (%s::uuid, '2026-2027', '2026-11-30', 'holiday')""",
+        teacher_id,
+    )
+    url = "https://www.hmhco.com/ui/#/discover/IM_NL20_G6"
+    lessons = []
+    for title, objective, periods in [
+        ("Observe cells", "Give Zandria time to compare evidence", 2),
+        ("Model membranes", "Explain the membrane's function", 1),
+    ]:
+        lessons.append({
+            "title": title, "objective": objective, "periods": periods, "hmh_url": url,
+            "target_standards": [], "review_standards": [], "kind": "lesson",
+        })
+    path = f"{API}/api/v1/classes/{class_id}/pacing"
+    saved = httpx.put(path, headers=_auth(teacher), json={
+        "revision": 0, "program": "Into Science pilot", "edition": "2026",
+        "units": [{"name": "Cells", "lessons": lessons}],
+    }, timeout=15)
+    saved.raise_for_status()
+    first, second = saved.json()["units"][0]["lessons"]
+
+    monday = date(2026, 11, 30)
+    options = next_week.next_week_focus(uuid.UUID(class_id), monday, teacher_id)
+    assert options["pacing"]["days"][:3] == [
+        {"date": "2026-12-01", "lesson_id": first["id"]},
+        {"date": "2026-12-02", "lesson_id": first["id"]},
+        {"date": "2026-12-03", "lesson_id": second["id"]},
+    ]
+    model = FakeModel({"daily_plans": [_day("tue", codes=("WRONG.1",)), _day("thu", codes=("WRONG.1",))]})
+    monkeypatch.setattr(planning_crew, "_get_client", lambda: model)
+    monkeypatch.setattr(planning_crew, "generate_brief", lambda **kwargs: None)
+    request = next_week.NextWeekPreviewRequest(
+        class_id=class_id, week_start=str(monday), period_length_minutes=50,
+        pacing={"revision": 1, "days": [options["pacing"]["days"][0], options["pacing"]["days"][2]]},
+    )
+    preview = next_week.preview_next_week(request, teacher_id)
+    prompt = model.sent[0]["messages"][0]["content"]
+    assert "compare evidence" in prompt and "Model membranes" in prompt
+    assert "Zandria" not in prompt and url not in prompt and first["id"] not in prompt
+    assert "FINAL day must be a summative" not in prompt
+    assert [(day["date"], day["topic"], day["standards"]) for day in preview["daily_plans"]] == [
+        ("2026-12-01", "Observe cells", []), ("2026-12-03", "Model membranes", []),
+    ]
+    assert teacher_calendar.lessons_by_date(
+        [{"plan_id": preview["plan_id"], "status": "approved", "week_start_date": monday, "plan_data": preview}],
+        monday, date(2026, 12, 4),
+    )["2026-12-01"]["pacing_lesson"]["hmh_url"] == url
+
+    revision_model = FakeModel({"days": [_day("tue", "More modeling")]})
+    revised = revise_preview(preview["plan_id"], teacher_id, "Change Tuesday", client=revision_model)
+    revised_prompt = revision_model.sent[0]["messages"][0]["content"]
+    assert "compare evidence" in revised_prompt
+    assert "Zandria" not in revised_prompt and url not in revised_prompt and first["id"] not in revised_prompt
+    assert revised["daily_plans"][0]["pacing_lesson"]["lesson_id"] == first["id"]
+    assert revised["daily_plans"][1] == preview["daily_plans"][1]
+    built = planning_crew._build_plan_work_orders(
+        preview["plan_id"], _plan_data(preview["plan_id"]), class_id, teacher_id, "Science", "6",
+    )
+    assert all(item["fresh"] and item["work_order"]["standards_origin"] == "pacing" for item in built)
+    assert "compare evidence" in built[0]["work_order"]["topic"] and "Zandria" not in built[0]["work_order"]["topic"]
+    assert "membrane's function" in built[1]["work_order"]["topic"]
+    plan_id = preview["plan_id"]
+    forbidden_edit = httpx.put(f"{API}/api/v1/plans/{plan_id}/modify", headers=_auth(teacher),
+                              json={"daily_plans": [_day("fri")]}, timeout=15)
+    assert forbidden_edit.status_code == 409
+    materials = planning_crew.prepare_plan_materials(plan_id)["materials"]
+    assert planning_crew.prepare_plan_materials(plan_id)["materials"] == materials
+    ids = [material["assignment_id"] for material in materials]
+    assert _sql(
+        "SELECT assigned_date FROM assignments WHERE assignment_id = ANY(%s::uuid[]) ORDER BY assigned_date", ids,
+    ) == [(date(2026, 12, 1),), (date(2026, 12, 3),)]
 
 
 # ------------------------------------------------------------------ telling Lulia what to change

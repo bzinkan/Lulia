@@ -202,11 +202,19 @@ async def modify_plan(
         cur.execute(
             f"""UPDATE lesson_plans
                 SET plan_data = {expr}, status = 'suggested'
-                WHERE plan_id = %s AND teacher_id = %s::uuid""",
+                WHERE plan_id = %s AND teacher_id = %s::uuid
+                  AND plan_data #> '{{focus,pacing_days}}' IS NULL""",
             params,
         )
         if cur.rowcount == 0:
+            cur.execute(
+                "SELECT 1 FROM lesson_plans WHERE plan_id = %s AND teacher_id = %s::uuid",
+                (str(plan_id), teacher_id),
+            )
+            exists = cur.fetchone()
             cur.close()
+            if exists:
+                return JSONResponse({"error": "Edit this paced plan in Next Week."}, status_code=409)
             return JSONResponse({"error": "Plan not found"}, status_code=404)
     conn.commit()
     cur.close()

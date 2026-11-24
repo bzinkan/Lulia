@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import PacingLessonReference from '@/components/PacingLessonReference';
 import { DAY_TYPES, ITEM_KINDS, apiError, longDate } from './calendarShared';
 
 function Shell({ title, subtitle, onClose, children, footer }) {
@@ -198,6 +199,11 @@ export function LessonModal({ date, lesson, onClose }) {
   const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
   return (
     <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>
+      {lesson.pacing_lesson && (
+        <div className="mb-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
+          <PacingLessonReference lesson={lesson.pacing_lesson} />
+        </div>
+      )}
       {lesson.objective && (
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
       )}

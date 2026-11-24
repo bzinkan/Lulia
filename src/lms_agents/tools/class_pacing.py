@@ -1,0 +1,351 @@
+"""Teacher-owned pacing metadata. Imports never store a file or call a model."""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from contextlib import closing, contextmanager
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from src.lms_agents.tools.grade_levels import grade_overlap_sql
+from src.lms_agents.tools.standards_match import CODE_KEY_SQL, code_key, standards_subject
+
+FEATURE_KEY = "class_pacing"
+MAX_CSV_CHARS = 250_000
+MAX_CSV_LESSONS = 500
+MAX_UNITS = 100
+MAX_LESSONS = 1_000
+MAX_PERIODS = 30
+_CSV_REQUIRED = {"unit", "title", "objective", "periods"}
+_CSV_FIELDS = _CSV_REQUIRED | {"target_standards", "review_standards", "hmh_url", "kind"}
+_ED_FRAGMENT = re.compile(
+    r"/(?:discover/[A-Za-z0-9_-]+|allResources/[A-Za-z0-9_-]+/pCID/[A-Fa-f0-9]{32})"
+)
+
+
+class PacingProblem(ValueError):
+    def __init__(self, message: str, status_code: int = 422):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _required_text(value: str, field: str, limit: int) -> str:
+    value = " ".join(value.split())
+    if not value or len(value) > limit:
+        raise PacingProblem(f"{field} must contain 1 to {limit} characters.")
+    return value
+
+
+def safe_hmh_url(value: str | None) -> str | None:
+    """Allow a normal Ed bookmark only, with neither URL credentials nor queries."""
+    if not value or not (value := value.strip()):
+        return None
+    if not re.fullmatch(r"[!-~]+", value) or "\\" in value:
+        raise PacingProblem("Use a link to an HMH Ed lesson or program.")
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        raise PacingProblem("Use a link to an HMH Ed lesson or program.") from None
+    if (
+        url.scheme != "https"
+        or url.netloc.lower() not in {"hmhco.com", "www.hmhco.com"}
+        or url.path != "/ui/"
+        or "?" in value
+        or not _ED_FRAGMENT.fullmatch(url.fragment)
+    ):
+        raise PacingProblem("Use a link to an HMH Ed lesson or program.")
+    return value
+
+
+def _codes(values: list[str]) -> list[str]:
+    values = list(dict.fromkeys(value.strip() for value in values if value.strip()))
+    if len(values) > 20 or any(len(value) > 80 for value in values):
+        raise PacingProblem("Enter at most 20 standards codes, up to 80 characters each.")
+    return values
+
+
+def _lesson(value: dict) -> dict:
+    periods = value["periods"]
+    if not 1 <= periods <= MAX_PERIODS:
+        raise PacingProblem(f"Estimated periods must be between 1 and {MAX_PERIODS}.")
+    kind = value.get("kind") or "lesson"
+    if kind not in {"lesson", "assessment"}:
+        raise PacingProblem("Kind must be lesson or assessment.")
+    return {
+        "id": value.get("id") or str(uuid4()),
+        "title": _required_text(value["title"], "Lesson title", 160),
+        "objective": _required_text(value["objective"], "Objective", 600),
+        "periods": periods,
+        "target_standards": _codes(value.get("target_standards", [])),
+        "review_standards": _codes(value.get("review_standards", [])),
+        "hmh_url": safe_hmh_url(value.get("hmh_url")),
+        "kind": kind,
+        "archived": value.get("archived", False),
+    }
+
+
+def _csv_row(row: dict) -> tuple[str, dict]:
+    try:
+        periods = int(row["periods"].strip())
+    except ValueError:
+        raise PacingProblem("Estimated periods must be a whole number.") from None
+    name = _required_text(row["unit"], "Unit name", 160)
+    lesson = _lesson({
+        **row,
+        "periods": periods,
+        "kind": row.get("kind", "").strip().lower(),
+        "target_standards": re.split(r"[,;]", row.get("target_standards", "")),
+        "review_standards": re.split(r"[,;]", row.get("review_standards", "")),
+    })
+    return name, lesson
+
+
+def parse_import(csv_text: str, validate_standards=None) -> dict:
+    """Parse an editable draft. Invalid rows are reported by source line."""
+    units: dict[str, dict] = {}
+    errors = []
+    reader = csv.reader(io.StringIO(csv_text.removeprefix("\ufeff")), strict=True)
+    try:
+        fields = [field.strip().lower() for field in next(reader, [])]
+        if len(fields) != len(set(fields)) or not _CSV_REQUIRED <= set(fields) <= _CSV_FIELDS:
+            return {"units": [], "errors": [{"row": 1, "message":
+                "Use the starter CSV columns. Unit, title, objective, and periods are required."}]}
+        next_row = reader.line_num + 1
+        lesson_count = 0
+        for values in reader:
+            row_number, next_row = next_row, reader.line_num + 1
+            if not values:
+                continue
+            lesson_count += 1
+            if lesson_count > MAX_CSV_LESSONS:
+                errors.append({"row": row_number, "message": f"Import up to {MAX_CSV_LESSONS} lessons at a time."})
+                break
+            try:
+                if len(values) != len(fields):
+                    raise PacingProblem("Check that the row has the same columns as the header.")
+                name, lesson = _csv_row(dict(zip(fields, values)))
+                key = name.casefold()
+                if key not in units:
+                    if len(units) >= MAX_UNITS:
+                        raise PacingProblem(f"A pacing map holds up to {MAX_UNITS} units.")
+                    units[key] = {"id": str(uuid4()), "name": name, "lessons": []}
+                units[key]["lessons"].append((row_number, lesson))
+            except PacingProblem as exc:
+                errors.append({"row": row_number, "message": str(exc)})
+    except csv.Error:
+        errors.append({"row": max(1, reader.line_num), "message": "Check the CSV quotation marks and column breaks."})
+
+    if validate_standards:
+        validate_standards(units, errors)
+    result = [{**unit, "lessons": [lesson for _, lesson in unit["lessons"]]}
+              for unit in units.values() if unit["lessons"]]
+    if not result and not errors:
+        errors.append({"row": 2, "message": "Enter at least one lesson."})
+    return {"units": result, "errors": sorted(errors, key=lambda error: error["row"])}
+
+
+def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
+    """Keep durable lesson progress when a definition is edited or archived."""
+    saved_lessons = {lesson["id"]: lesson for unit in existing for lesson in unit["lessons"]}
+    saved_ids = set()
+    by_unit: dict[str, dict] = {}
+    for unit in draft:
+        if unit["id"] in by_unit:
+            raise PacingProblem("Each unit needs a distinct ID.")
+        lessons = []
+        for lesson in unit["lessons"]:
+            if lesson["id"] in saved_ids:
+                raise PacingProblem("Each lesson needs a distinct ID.")
+            saved_ids.add(lesson["id"])
+            saved = saved_lessons.get(lesson["id"], {})
+            lessons.append({
+                **lesson,
+                "periods_taught": saved.get("periods_taught", 0),
+                "status": saved.get("status", "pending"),
+            })
+        by_unit[unit["id"]] = {**unit, "lessons": lessons}
+    for unit in existing:
+        archived = [{**lesson, "archived": True} for lesson in unit["lessons"] if lesson["id"] not in saved_ids]
+        if archived:
+            current = by_unit.setdefault(unit["id"], {**unit, "lessons": []})
+            current["lessons"].extend(archived)
+    return list(by_unit.values())
+
+
+@contextmanager
+def _cursor():
+    from psycopg2.extras import RealDictCursor
+
+    from src.lms_agents.tools.db import get_connection
+
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        yield cur
+
+
+def _class_info(cur, class_id: str, teacher_id: str, *, lock: bool = False) -> dict:
+    sql = """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code
+               FROM classes c LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
+              WHERE c.class_id = %s::uuid"""
+    cur.execute(sql + (" FOR UPDATE OF c" if lock else ""), (class_id,))
+    row = cur.fetchone()
+    if row is None:
+        raise PacingProblem("Class not found.", 404)
+    if str(row["teacher_id"]) != str(teacher_id):
+        raise PacingProblem("This class belongs to another teacher.", 403)
+    return row
+
+
+def _load(cur, class_id: str) -> dict:
+    cur.execute("SELECT revision, map_data FROM class_pacing_maps WHERE class_id = %s::uuid", (class_id,))
+    row = cur.fetchone()
+    if row:
+        return {"revision": row["revision"], **row["map_data"]}
+    return {"revision": 0, "program": "", "edition": "", "units": []}
+
+
+def load_pacing(class_id: str, teacher_id: str | None = None) -> dict:
+    """Return pacing metadata. Internal callers may authorize the class beforehand."""
+    with _cursor() as cur:
+        if teacher_id is not None:
+            _class_info(cur, class_id, teacher_id)
+        return _load(cur, class_id)
+
+
+def _standard_key(value: str, state: str | None, subject: str) -> str:
+    # Ed exposes labels such as OH.Math.6.NS.1 while the state catalog uses 6.NS.1.
+    if state:
+        prefix = f"{state}.{subject.replace(' ', '')}."
+        if value.casefold().startswith(prefix.casefold()):
+            value = value[len(prefix):]
+    return code_key(value)
+
+
+def _standards(cur, info: dict, codes: list[str], *, target: bool) -> dict:
+    if not codes:
+        return {}
+    subject = standards_subject(info["subject"])
+    state = info["state_code"]
+    keys = dict.fromkeys(_standard_key(code, state, subject) for code in codes)
+    grade_sql, grade_values = grade_overlap_sql("s.grade_level", info["grade_level"]) if target else ("TRUE", [])
+    cur.execute(
+        f"""SELECT DISTINCT ON (code_key) {CODE_KEY_SQL} AS code_key, s.code, s.description
+              FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
+             WHERE f.is_active = true AND s.subject ILIKE %s AND {grade_sql}
+               AND ((f.tier = 'custom' AND f.uploaded_by = %s::uuid)
+                    OR (f.tier = 'state' AND f.state_code = %s)
+                    OR f.tier = 'national')
+               AND {CODE_KEY_SQL} = ANY(%s)
+             ORDER BY code_key, CASE f.tier WHEN 'custom' THEN 1 WHEN 'state' THEN 2 ELSE 3 END,
+                      f.priority, f.framework_id, s.standard_id""",
+        (subject, *grade_values, str(info["teacher_id"]), state, list(keys)),
+    )
+    indexed = {row["code_key"]: row for row in cur.fetchall()}
+    return {code: indexed[key] for code in codes if (key := _standard_key(code, state, subject)) in indexed}
+
+
+def pacing_standard_wordings(class_id: str, teacher_id: str, codes: list[str]) -> dict[str, str]:
+    with _cursor() as cur:
+        info = _class_info(cur, class_id, teacher_id)
+        return {code: row["description"] for code, row in _standards(cur, info, codes, target=True).items()}
+
+
+def _standard_maps(cur, info: dict, lessons: list[dict]) -> dict:
+    return {
+        field: _standards(
+            cur, info, list(dict.fromkeys(code for lesson in lessons for code in lesson[field])),
+            target=field == "target_standards",
+        )
+        for field in ("target_standards", "review_standards")
+    }
+
+
+def _apply_standards(lesson: dict, maps: dict) -> None:
+    for field, matches in maps.items():
+        missing = [code for code in lesson[field] if code not in matches]
+        if missing:
+            label = "target" if field == "target_standards" else "review"
+            raise PacingProblem(f"Check the {label} standards for {lesson['title']}: {', '.join(missing)}.")
+        lesson[field] = list(dict.fromkeys(matches[code]["code"] for code in lesson[field]))
+    lesson["review_standards"] = [
+        code for code in lesson["review_standards"] if code not in lesson["target_standards"]
+    ]
+
+
+def preview_import(class_id: str, teacher_id: str, csv_text: str) -> dict:
+    with _cursor() as cur:
+        info = _class_info(cur, class_id, teacher_id)
+        if _load(cur, class_id)["revision"]:
+            raise PacingProblem("This class already has a pacing map. Edit its lessons in Lulia.", 409)
+
+        def validate(units, errors):
+            maps = _standard_maps(cur, info, [lesson for unit in units.values() for _, lesson in unit["lessons"]])
+            for unit in units.values():
+                valid = []
+                for row, lesson in unit["lessons"]:
+                    try:
+                        _apply_standards(lesson, maps)
+                    except PacingProblem as exc:
+                        errors.append({"row": row, "message": str(exc)})
+                    else:
+                        valid.append((row, lesson))
+                unit["lessons"] = valid
+
+        return parse_import(csv_text, validate)
+
+
+def _check_revision(current: dict, revision: int) -> None:
+    if current["revision"] != revision:
+        raise PacingProblem("The pacing map changed. Reload it before saving again.", 409)
+
+
+def _write(cur, class_id: str, revision: int, map_data: dict) -> dict:
+    from psycopg2.extras import Json
+
+    cur.execute(
+        """INSERT INTO class_pacing_maps (class_id, revision, map_data)
+           VALUES (%s::uuid, %s, %s)
+           ON CONFLICT (class_id) DO UPDATE SET revision = EXCLUDED.revision, map_data = EXCLUDED.map_data""",
+        (class_id, revision + 1, Json(map_data)),
+    )
+    return {"revision": revision + 1, **map_data}
+
+
+def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
+    program = _required_text(draft["program"], "Program", 160)
+    edition = _required_text(draft["edition"], "Edition", 120)
+    units = [
+        {"id": unit.get("id") or str(uuid4()), "name": _required_text(unit["name"], "Unit name", 160),
+         "lessons": [_lesson(lesson) for lesson in unit["lessons"]]}
+        for unit in draft["units"]
+    ]
+    with _cursor() as cur:
+        info = _class_info(cur, class_id, teacher_id, lock=True)
+        current = _load(cur, class_id)
+        _check_revision(current, draft["revision"])
+        units = reconcile_units(units, current["units"])
+        lessons = [lesson for unit in units for lesson in unit["lessons"]]
+        if len(units) > MAX_UNITS or len(lessons) > MAX_LESSONS:
+            raise PacingProblem(f"A pacing map holds up to {MAX_UNITS} units and {MAX_LESSONS} lessons.")
+        active_lessons = [lesson for lesson in lessons if not lesson["archived"]]
+        maps = _standard_maps(cur, info, active_lessons)
+        for lesson in active_lessons:
+            _apply_standards(lesson, maps)
+        return _write(cur, class_id, draft["revision"], {"program": program, "edition": edition, "units": units})
+
+
+def save_progress(class_id: str, teacher_id: str, lesson_id: str, update: dict) -> dict:
+    with _cursor() as cur:
+        _class_info(cur, class_id, teacher_id, lock=True)
+        current = _load(cur, class_id)
+        _check_revision(current, update["revision"])
+        lesson = next(
+            (lesson for unit in current["units"] for lesson in unit["lessons"]
+             if lesson["id"] == lesson_id and not lesson["archived"]),
+            None,
+        )
+        if lesson is None:
+            raise PacingProblem("Lesson not found in this pacing map.", 404)
+        lesson.update(periods_taught=update["periods_taught"], status=update["status"])
+        revision = current.pop("revision")
+        return _write(cur, class_id, revision, current)
