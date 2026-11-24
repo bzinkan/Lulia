@@ -128,6 +128,44 @@ def test_a_suggestion_uses_only_real_codes_and_saves_nothing(room):
     assert _sql("SELECT COUNT(*) FROM curriculum_calendar WHERE class_id = %s::uuid", room["class_id"]) == [(0,)]
 
 
+@pytest.mark.parametrize("typed, state", [
+    ("Unit 3: Geometry", "Geometry"),
+    ("module 4 - number and operations - fractions", "Number and Operations — Fractions"),
+    ("  Rocks,   Minerals and Soil ", "Rocks, Minerals and Soil"),
+])
+def test_a_unit_name_matches_loosely(typed, state):
+    assert custom_units._unit_key(typed) == custom_units._unit_key(state)
+
+
+def test_the_catalog_offers_the_state_units_the_class_does_not_have(room):
+    def state_units():
+        catalog = httpx.get(_url(room, "/catalog"), headers=_auth(room["teacher"]), timeout=15).json()
+        return {u["name"]: u for u in catalog["state_units"]}
+
+    units = state_units()
+    assert set(units) == {"Fractions", "Measurement and Data"}, "the class's own grade only"
+    assert units["Fractions"]["codes"] == [room["fractions"]]
+    assert not any(u["in_class"] for u in units.values())
+
+    _save(room, ("Unit 1: Fractions", [room["fractions"]]))
+    assert {name: u["in_class"] for name, u in state_units().items()} == {"Fractions": True, "Measurement and Data": False}
+
+
+def test_a_state_unit_name_takes_its_standards_without_the_model(room):
+    model = FakeModel({"units": [{"index": 0, "codes": [room["gcf"]]}]})
+    result = draft_units(room["class_id"], room["teacher_id"],
+                         "Fractions\nUnit 2: measurement and data\nModule 6: GCF and LCM", client=model)
+    assert [u["codes"] for u in result["units"]] == [[room["fractions"]], [room["volume"]], [room["gcf"]]]
+    asked = model.sent[0]["messages"][0]["content"].split("STANDARDS:")[0]
+    assert "0. Module 6: GCF and LCM" in asked
+    assert "Fractions" not in asked and "measurement" not in asked
+
+    silent = FakeModel(RuntimeError("not needed"))
+    result = draft_units(room["class_id"], room["teacher_id"], "Fractions\nMeasurement and Data", client=silent)
+    assert silent.sent == [] and result["suggested"] is True
+    assert [u["codes"] for u in result["units"]] == [[room["fractions"]], [room["volume"]]]
+
+
 def test_a_failed_suggestion_still_keeps_the_units(room):
     result = draft_units(room["class_id"], room["teacher_id"], "Module 5: Volume", client=FakeModel(RuntimeError("down")))
     assert result["suggested"] is False

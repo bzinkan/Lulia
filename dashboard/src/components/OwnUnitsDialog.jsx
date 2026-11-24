@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
@@ -144,6 +144,12 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   // A pasted list
   const [listText, setListText] = useState('');
   const [drafts, setDrafts] = useState(null);
+  const listRef = useRef(null);
+  // The grey text: the state's units for this grade that the class doesn't have yet. Tab types it.
+  const suggestion = useMemo(
+    () => (catalog?.state_units || []).filter(u => !u.in_class).map(u => u.name).join('\n'),
+    [catalog],
+  );
 
   useEffect(() => {
     let stale = false;
@@ -183,6 +189,24 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
     } finally {
       setBusy('');
     }
+  }
+
+  function takeSuggestion() {
+    if (busy || listText || !suggestion) return;
+    setListText(suggestion);
+    requestAnimationFrame(() => {
+      const box = listRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(suggestion.length, suggestion.length);
+    });
+  }
+
+  function onListKey(event) {
+    if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (listText || !suggestion) return;
+    event.preventDefault();
+    takeSuggestion();
   }
 
   async function draftList() {
@@ -324,9 +348,20 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
         {mode === 'list' && !reviewing && (
           <div className="mt-4">
             <label htmlFor="own-unit-list" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>Your units</label>
-            <textarea id="own-unit-list" value={listText} maxLength={4000} rows={7} disabled={Boolean(busy)} onChange={e => setListText(e.target.value)}
-              placeholder={'Module 2: Two-digit division\nModule 3: Numerical expressions\nModule 5: Volume\nModule 6: Fractions, GCF and LCM'}
+            <textarea id="own-unit-list" ref={listRef} value={listText} maxLength={4000} rows={7} disabled={Boolean(busy)}
+              onChange={e => setListText(e.target.value)} onKeyDown={onListKey}
+              aria-describedby={suggestion && !listText ? 'own-unit-tab-hint' : undefined}
+              placeholder={catalog ? (suggestion || 'Type or paste your units, one on each line.') : ''}
               className="w-full rounded-xl px-3 py-2 text-[13px] resize-none" style={inputStyle} />
+            {suggestion && !listText && (
+              <button type="button" id="own-unit-tab-hint" onClick={takeSuggestion} disabled={Boolean(busy)}
+                className="mt-1 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-[12px] text-left transition-colors hover:bg-black/5"
+                style={{ color: 'var(--text-mid)' }}>
+                <kbd className="px-1.5 py-0.5 rounded-md text-[11px] font-bold font-sans flex-shrink-0"
+                  style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>Tab</kbd>
+                Use your state&apos;s units for this grade, then change any of them
+              </button>
+            )}
           </div>
         )}
 
