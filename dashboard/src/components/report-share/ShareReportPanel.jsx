@@ -161,7 +161,7 @@ export function ShareReportPanel({
       setNotice('This suggestion could not be added to Next Week. Check the current planner note and try again.');
       return;
     }
-    handleClose();
+    dialog.current?.close();
   }
 
   return (
@@ -169,14 +169,16 @@ export function ShareReportPanel({
       ref={dialog}
       aria-label="Share a Report"
       className="w-11/12 max-w-4xl max-h-[92dvh] overflow-y-auto rounded-2xl bg-[var(--warm-card)] p-0 text-[var(--text-dark)] shadow-2xl backdrop:bg-black/40"
-      onCancel={(event) => { event.preventDefault(); handleClose(); }}
+      onClose={handleClose}
     >
       <header className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
         <div>
           <h2 className="font-serif text-2xl">Share a Report</h2>
           <p className="mt-1 text-sm text-[var(--text-mid)]">Review class results from a tab or window you choose to share.</p>
         </div>
-        <button type="button" className={BUTTON} onClick={handleClose} aria-label="Close report review"><X size={17} /></button>
+        <form method="dialog">
+          <button type="submit" className={BUTTON} aria-label="Close report review"><X size={17} /></button>
+        </form>
       </header>
       <div className="space-y-4 p-5">
         <section className={CARD} aria-label="Choose a teaching tool">
