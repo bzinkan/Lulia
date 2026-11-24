@@ -17,7 +17,7 @@ from src.lms_agents.tools.class_intelligence import (
     _taught_codes,
     get_current_curriculum_context,
 )
-from src.lms_agents.tools.curriculum_units import load_state_units, standard_wordings
+from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units, standard_details
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.pacing_week import bind_pacing_day
 from src.lms_agents.tools.roster_privacy import TOKEN_RE
@@ -71,7 +71,7 @@ def focus_options(class_id: str) -> dict:
     grade, subject, state = info.get("grade_level"), info.get("subject"), info.get("state_code")
     if rows:
         all_codes = [c for r in rows for c in _extract_standard_codes(r["standards_scheduled"]) if c]
-        wordings = standard_wordings(all_codes, state, grade, subject)
+        details = standard_details(all_codes, state, grade, subject)
         context = get_current_curriculum_context(class_id) or {}
         units = []
         for row in rows:
@@ -82,7 +82,14 @@ def focus_options(class_id: str) -> dict:
                 "summary": row["topic"] or "",
                 "status": row["unit_status"],
                 "standards": [
-                    {"code": c, "description": wordings.get(c), "taught": c in taught} for c in codes
+                    {
+                        "code": c,
+                        "description": (details.get(c) or {}).get("description"),
+                        "grade_level": (details.get(c) or {}).get("grade_level"),
+                        "other_grade": bool(details.get(c)) and not grade_fits(details[c].get("grade_level"), grade),
+                        "taught": c in taught,
+                    }
+                    for c in codes
                 ],
             })
         return {
@@ -140,7 +147,7 @@ def resolve_focus(class_id: str, unit_id: Optional[str], codes: Optional[list[st
         "unit_name": unit["name"],
         "summary": unit["summary"],
         "standards": [
-            {"code": s["code"], "description": s["description"]}
+            {"code": s["code"], "description": s["description"], "other_grade": bool(s.get("other_grade"))}
             for s in unit["standards"] if s["code"] in wanted
         ],
         "note": note,
@@ -160,7 +167,10 @@ def current_unit_focus(class_id: str) -> Optional[dict]:
         "unit_id": unit["unit_id"],
         "unit_name": unit["name"],
         "summary": unit["summary"],
-        "standards": [{"code": s["code"], "description": s["description"]} for s in still_to_teach],
+        "standards": [
+            {"code": s["code"], "description": s["description"], "other_grade": bool(s.get("other_grade"))}
+            for s in still_to_teach
+        ],
         "note": "",
     }
 
@@ -171,7 +181,11 @@ def standards_text(focus: dict) -> str:
     )
 
 
-def brief_topic(focus: dict, hidden_note: str = "") -> str:
+def brief_topic(focus: dict, hidden_note: str = "") -> Optional[str]:
+    """The brief's Topic. Checked standards bind by themselves: given a Topic as well, the
+    brief wrote `excludes` that ruled out standards the teacher had chosen."""
+    if focus.get("standards"):
+        return None
     return focus.get("unit_name") or hidden_note
 
 
@@ -189,6 +203,17 @@ def prompt_section(focus: dict, hidden_note: str = "") -> str:
             "- Teach only the standards listed under STANDARDS TO COVER. Do not use content from another unit "
             "or standard, not even as a hook or a scenario."
         )
+        lines.append(
+            '- The teacher checked every listed standard. Teach each one on at least one day and name it in that '
+            'day\'s "standards". Do not leave one out. This choice outranks the Pedagogy Brief: where the '
+            "brief's scope or banned terms would leave out a listed standard, teach the standard anyway."
+        )
+        borrowed = [s["code"] for s in focus["standards"] if s.get("other_grade")]
+        if borrowed:
+            lines.append(
+                f"- {', '.join(borrowed)} come from another grade. The teacher chose them on purpose. Teach them "
+                "at the level this class needs, as a skill that supports the unit, and do not drop them."
+            )
     else:
         lines.append("- Stay on what the teacher named. Do not choose a different topic.")
     if hidden_note:
@@ -214,6 +239,21 @@ def scrub_students(value: Any) -> Any:
 def _kept_codes(codes: Any, allowed: set[str], fallback: list[str]) -> list[str]:
     kept = [c for c in codes if isinstance(c, str) and c in allowed] if isinstance(codes, list) else []
     return list(dict.fromkeys(kept)) or list(fallback)
+
+
+def missing_standards(days: Any, focus: dict) -> list[str]:
+    """The chosen standards no day of the plan teaches. A pacing map binds each date's own standards."""
+    if focus.get("pacing_days"):
+        return []
+    cited: set[str] = set()
+    for day in days if isinstance(days, list) else []:
+        if not isinstance(day, dict):
+            continue
+        cited.update(c for c in day.get("standards") or [] if isinstance(c, str))
+        for phase in day.get("procedures") or []:
+            if isinstance(phase, dict):
+                cited.update(c for c in phase.get("standards_addressed") or [] if isinstance(c, str))
+    return [s["code"] for s in focus.get("standards") or [] if s["code"] not in cited]
 
 
 def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:

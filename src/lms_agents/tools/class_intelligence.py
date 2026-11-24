@@ -958,26 +958,25 @@ def get_standards_coverage(class_id: str) -> dict:
             # Get curriculum units
             cur.execute(
                 """SELECT calendar_id, unit_name, topic, standards_scheduled,
-                          COALESCE(sort_order, week_number) AS seq, unit_status
+                          COALESCE(sort_order, week_number) AS seq, unit_status, generation_source
                    FROM curriculum_calendar
                    WHERE class_id = %s
-                   ORDER BY COALESCE(sort_order, week_number) ASC""",
+                   ORDER BY COALESCE(sort_order, week_number) ASC, calendar_id""",
                 (class_id,),
             )
             units = []
-            total_stds = 0
-            total_covered = 0
+            every_standard: set[str] = set()    # a standard shared by two units counts once
             for row in cur.fetchall():
                 unit_stds = _extract_standard_codes(row["standards_scheduled"])
                 unit_covered = [s for s in unit_stds if s in taught]
-                total_stds += len(unit_stds)
-                total_covered += len(unit_covered)
+                every_standard.update(unit_stds)
                 units.append({
                     "calendar_id": str(row["calendar_id"]),
                     "unit_name": row["unit_name"],
                     "topic": row["topic"],
                     "unit_number": row["seq"],
                     "unit_status": row["unit_status"],
+                    "source": row["generation_source"],
                     "standards_total": len(unit_stds),
                     "standards_covered": len(unit_covered),
                     "standards_list": [
@@ -987,6 +986,8 @@ def get_standards_coverage(class_id: str) -> dict:
                     "pct": round(len(unit_covered) / max(len(unit_stds), 1) * 100, 1),
                 })
 
+            total_stds = len(every_standard)
+            total_covered = len(every_standard & taught)
             return {
                 "has_curriculum": True,
                 "units": units,

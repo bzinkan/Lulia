@@ -603,6 +603,8 @@ Respond with ONLY the JSON object."""
                 )
             except ValueError as exc:
                 return {"error": str(exc)}
+        # Measured before the hold, which gives a day with no valid standard all of them.
+        plan_data["focus_missing"] = week_focus.missing_standards(daily_plans, focus)
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0

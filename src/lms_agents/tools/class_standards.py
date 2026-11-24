@@ -16,7 +16,7 @@ from src.lms_agents.tools.class_intelligence import (
     _taught_codes,
     auto_advance_position,
 )
-from src.lms_agents.tools.curriculum_units import standard_wordings
+from src.lms_agents.tools.curriculum_units import grade_fits, standard_details, standard_wordings
 from src.lms_agents.tools.db import get_connection
 
 SHEETS_SHOWN = 5
@@ -119,12 +119,15 @@ def standards_for_class(class_id: str) -> dict:
         cur.close()
         conn.close()
 
-    wordings = standard_wordings(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"))
+    details = standard_details(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"))
     return {
         "standards": {
             code: {
                 "code": code,
-                "description": wordings.get(code),
+                "description": (details.get(code) or {}).get("description"),
+                "grade_level": (details.get(code) or {}).get("grade_level"),
+                "other_grade": bool(details.get(code))
+                and not grade_fits(details[code].get("grade_level"), info.get("grade_level")),
                 "taught": code in taught,
                 "taught_at": taught[code].isoformat() if code in taught else None,
                 "sheets": sheets.get(code, [])[:SHEETS_SHOWN],

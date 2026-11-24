@@ -20,7 +20,7 @@ from src.lms_agents.tools.claude_client import get_client, llm_api_key, response
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.roster_privacy import load_roster
-from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, scrub_students
+from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +224,7 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
         "revision": int(data.get("revision") or 0),
         "can_undo": bool(data.get("undo")),
         "chat": data.get("chat") or [],
+        "focus_missing": data.get("focus_missing") or [],
     }
 
 
@@ -374,6 +375,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
     if changed:
         updates["daily_plans"] = scrub_students(new_days)
         updates["undo"] = [*(data.get("undo") or []), days][-MAX_UNDO:]
+        updates["focus_missing"] = missing_standards(new_days, focus)
     _save(plan_id, teacher_id, revision, updates)
     return _result(plan_id, {**data, **updates}, bool(changed), reply, changed)
 
@@ -389,6 +391,9 @@ def undo_preview(plan_id: str, teacher_id: str) -> dict:
     previous = undo.pop()
     reply = "I put the week back the way it was."
     chat = [*(data.get("chat") or []), {"role": "lulia", "text": reply}]
-    updates = {"daily_plans": previous, "undo": undo, "chat": chat[-MAX_CHAT:], "revision": revision + 1}
+    updates = {
+        "daily_plans": previous, "undo": undo, "chat": chat[-MAX_CHAT:], "revision": revision + 1,
+        "focus_missing": missing_standards(previous, data.get("focus") or {}),
+    }
     _save(plan_id, teacher_id, revision, updates)
     return _result(plan_id, {**data, **updates}, True, reply, [])
