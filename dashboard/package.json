@@ -5,17 +5,21 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "predev": "node scripts/stage-report-ocr.mjs",
+    "prebuild": "node scripts/stage-report-ocr.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.59.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "canvas-confetti": "^1.9.4",
     "framer-motion": "^12.38.0",
     "howler": "^2.2.4",
     "lucide-react": "^0.400.0",
     "next": "^14.2.0",
     "react": "^18.3.0",
-    "react-dom": "^18.3.0"
+    "react-dom": "^18.3.0",
+    "tesseract.js": "6.0.1"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.0",

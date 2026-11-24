@@ -1,0 +1,208 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Send } from 'lucide-react';
+import { googleJson, googleRequest, persistDraftReturn, startGoogleConnection } from '@/lib/googleIntegrations';
+import { allowedGoogleUrl, classroomWorkId, integrationError } from '@/lib/integrationHandoff.mjs';
+
+const button = 'inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-stone-800 disabled:opacity-50';
+const input = 'mt-1 w-full rounded-lg border border-stone-300 bg-white p-2 text-sm font-normal';
+
+export function useClassroomDraftAvailability() {
+  const [state, setState] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    googleRequest('', { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setState(result.providers?.classroom ?? null);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  return state;
+}
+
+export default function ClassroomDraftButton({ assignmentId, title, classroom }) {
+  const [open, setOpen] = useState(false);
+
+  if (!assignmentId || !classroom?.enabled) return null;
+  if (!classroom.connected) {
+    return <Link className={button} href="/settings">Connect Classroom</Link>;
+  }
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={button}>
+        <Send className="h-4 w-4" aria-hidden /> Send to Classroom as draft
+      </button>
+      {open && <DraftReview key={assignmentId} assignmentId={assignmentId} initialTitle={title}
+        classroom={classroom} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
+  const dialog = useRef(null);
+  const [courses, setCourses] = useState([]);
+  const [attachments, setAttachments] = useState([]);
+  const [version, setVersion] = useState(null);
+  const [course, setCourse] = useState('');
+  const [attachment, setAttachment] = useState('');
+  const [title, setTitle] = useState((initialTitle || 'Material').slice(0, 200));
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [result, setResult] = useState(null);
+  const [needsRecovery, setNeedsRecovery] = useState(false);
+  const [checkedCourse, setCheckedCourse] = useState(false);
+  const [foundLink, setFoundLink] = useState('');
+  const [notice, setNotice] = useState('');
+  const path = '/classroom/drafts/' + encodeURIComponent(assignmentId);
+
+  useEffect(() => {
+    dialog.current.showModal();
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    googleRequest(path, options)
+      .then((material) => {
+        if (controller.signal.aborted) return;
+        const available = material.attachments ?? [];
+        const usable = available.find((item) => !item.disabled);
+        setCourses(material.courses ?? []);
+        setVersion(material.version);
+        setAttachments(available);
+        setAttachment(usable?.type ?? '');
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(integrationError(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [path]);
+
+  async function send(event) {
+    event.preventDefault();
+    if (busy || result) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setNotice('');
+      setResult(await googleJson(path, 'POST', { course_id: course, title: title.trim(), attachment, version }));
+    } catch (cause) {
+      const detail = integrationError(cause);
+      setError(detail);
+      if (detail.code === 'draft_uncertain') setNeedsRecovery(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reconcile(resolution) {
+    const courseworkId = classroomWorkId(foundLink);
+    if (busy || !checkedCourse || (resolution === 'found' && !courseworkId)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await googleJson(path + '/reconcile', 'POST', {
+        course_id: course,
+        version,
+        resolution,
+        checked_classroom: true,
+        ...(resolution === 'found' && { coursework_id: courseworkId }),
+      });
+      if (response.status === 'retry_allowed') {
+        setNeedsRecovery(false);
+        setCheckedCourse(false);
+        setNotice('You can now try creating the draft again.');
+      } else {
+        setResult(response);
+      }
+    } catch (cause) {
+      setError(integrationError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function consent() {
+    setBusy(true);
+    setError(null);
+    try {
+      await startGoogleConnection('classroom', true, () => persistDraftReturn(assignmentId));
+    } catch (cause) {
+      setError(integrationError(cause));
+      setBusy(false);
+    }
+  }
+
+  const selectedAttachment = attachments.find((item) => item.type === attachment);
+  const courseUrl = allowedGoogleUrl(courses.find((item) => item.id === course)?.url);
+  const resultUrl = allowedGoogleUrl(result?.url) || courseUrl;
+
+  return (
+    <dialog ref={dialog} aria-label="Review Classroom draft" onClose={onClose}
+      className="w-[min(92vw,34rem)] rounded-2xl border border-stone-200 bg-white p-6 text-stone-800 shadow-xl backdrop:bg-stone-950/50">
+      <form onSubmit={send} className="space-y-4">
+        <h2 className="font-serif text-xl">Review Classroom draft</h2>
+        {loading && <p role="status" className="text-sm">Loading Classroom courses and the student copy…</p>}
+        {error && <p role="alert" className="text-sm text-red-700">{error.message}</p>}
+        {notice && <p role="status" className="text-sm">{notice}</p>}
+        {result ? (
+          <p role="status" className="text-sm">Classroom draft ready. {resultUrl && <a className="font-semibold underline" href={resultUrl} target="_blank" rel="noreferrer">Open in Classroom</a>}</p>
+        ) : (
+          <>
+            <label className="block text-sm font-semibold">
+              Destination course
+              <select className={input} value={course} onChange={(event) => setCourse(event.target.value)} disabled={busy || loading || needsRecovery} required>
+                <option value="">{courses.length ? 'Choose a course' : 'No linked course for this class'}</option>
+                {courses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm font-semibold">
+              Title
+              <input className={input} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} disabled={busy || needsRecovery} required />
+            </label>
+            <label className="block text-sm font-semibold">
+              Attachment
+              <select className={input} value={attachment} onChange={(event) => setAttachment(event.target.value)} disabled={busy || loading || needsRecovery} required>
+                <option value="">{attachments.length ? 'Choose an attachment' : 'No student-ready attachment'}</option>
+                {attachments.map((item) => <option key={item.type} value={item.type} disabled={item.disabled}>{item.label}</option>)}
+              </select>
+            </label>
+            {!loading && !courses.length && <Link href="/settings" className="text-sm font-semibold underline">Link a Classroom course in Settings</Link>}
+            {selectedAttachment?.type === 'link' && selectedAttachment.url && <p className="break-all text-xs text-stone-600">{selectedAttachment.url}</p>}
+            {selectedAttachment?.type === 'pdf' && <p className="text-sm">The student PDF is uploaded privately and attached for student viewing.</p>}
+            {!classroom.can_write && !loading && <p className="text-sm">Classroom asks for assignment access before Lulia can create your first draft.</p>}
+          </>
+        )}
+        {needsRecovery && !result && (
+          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+            <p>Check the course’s Classwork for this draft before sending it again. {courseUrl && <a href={courseUrl} className="font-semibold underline" target="_blank" rel="noreferrer">Open Classroom</a>}</p>
+            <label className="flex gap-2"><input type="checkbox" checked={checkedCourse} onChange={(event) => setCheckedCourse(event.target.checked)} /> I checked Classroom for this draft</label>
+            <label className="block">
+              Draft link or coursework ID if found
+              <input className={input} value={foundLink} onChange={(event) => setFoundLink(event.target.value)} />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={button} disabled={busy || !checkedCourse || !classroomWorkId(foundLink)} onClick={() => reconcile('found')}>Link existing draft</button>
+              <button type="button" className={button} disabled={busy || !checkedCourse || Boolean(foundLink.trim())} onClick={() => reconcile('not_found')}>I found no draft</button>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} onClick={onClose}>{result ? 'Done' : 'Close'}</button>
+          {!result && !needsRecovery && (
+            error?.code === 'classroom_write_required' || !classroom.can_write ? (
+              <button type="button" className={button} disabled={busy || loading || !course || !attachment || !title.trim()} onClick={consent}>Allow Classroom drafts</button>
+            ) : (
+              <button type="submit" className={button} disabled={busy || loading || !course || !attachment || !title.trim() || error?.code === 'draft_uncertain'}>{busy ? 'Creating draft…' : 'Create draft'}</button>
+            )
+          )}
+        </div>
+      </form>
+    </dialog>
+  );
+}

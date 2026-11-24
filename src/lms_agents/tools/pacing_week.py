@@ -59,6 +59,7 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
             )},
+            **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }
     if not picked:
         raise ValueError("Choose at least one day and lesson.")
@@ -70,8 +71,12 @@ def pacing_model_days(refs: dict, hide) -> dict:
     return {
         day: {
             "date": ref["date"],
-            "title": hide(ref["title"]),
-            "objective": hide(ref.get("objective") or ""),
+            "title": "Scheduled standards practice" if ref.get("source") == "google_drive" else hide(ref["title"]),
+            "objective": (
+                "Use the verified standards and the teacher's planning note for the instructional objective."
+                if ref.get("source") == "google_drive"
+                else hide(ref.get("objective") or "")
+            ),
             "kind": ref.get("kind") or "lesson",
             "period_number": ref["period_number"],
             "estimated_periods": ref["estimated_periods"],

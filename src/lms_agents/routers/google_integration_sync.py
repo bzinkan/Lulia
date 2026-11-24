@@ -1,0 +1,134 @@
+"""Teacher-owned Google sources, recommendations and draft materials."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import contextmanager
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from src.lms_agents.tools import google_integration_sync as sync
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.google_connections import GoogleConnectionError
+
+router = APIRouter(prefix="/integrations/google", tags=["Optional Google Integrations"])
+Teacher = Annotated[str, Depends(require_teacher)]
+Provider = Literal["drive", "classroom"]
+
+
+class SourceRequest(BaseModel):
+    class_id: UUID
+    external_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class DraftRequest(BaseModel):
+    course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+    title: str = Field(min_length=1, max_length=300)
+    attachment: Literal["link", "pdf"]
+    version: int | None = Field(default=None, ge=1)
+
+
+@contextmanager
+def service_errors():
+    try:
+        yield
+    except sync.SyncError as exc:
+        raise HTTPException(exc.status, detail={"code": exc.code, "message": str(exc)}) from None
+    except GoogleConnectionError as exc:
+        status, code, message = {
+            "disabled": (404, "disabled", "This Google connection is unavailable."),
+            "disconnected": (409, "disconnected", "Connect this Google service first."),
+            "reconnect": (409, "reconnect", "Reconnect this Google service first."),
+            "write_required": (403, "classroom_write_required", "Allow Classroom draft access to continue."),
+            "stale": (409, "stale", "The Google connection changed. Try again."),
+        }.get(exc.code, (502, "google_unavailable", "Google could not finish the request."))
+        raise HTTPException(status, detail={"code": code, "message": message}) from None
+
+
+@router.get("/drive/files")
+async def drive_files(teacher_id: Teacher):
+    with service_errors():
+        return {"files": await sync.list_files(teacher_id)}
+
+
+@router.get("/classroom/courses")
+async def classroom_courses(teacher_id: Teacher):
+    with service_errors():
+        return {"courses": await sync.list_courses(teacher_id)}
+
+
+@router.get("/sources")
+async def sources(teacher_id: Teacher):
+    with service_errors():
+        return {"sources": await asyncio.to_thread(sync.list_sources, teacher_id)}
+
+
+@router.put("/{provider}/sources")
+async def add_source(provider: Provider, request: SourceRequest, teacher_id: Teacher):
+    with service_errors():
+        return {"source": await sync.add_source(teacher_id, provider, str(request.class_id), request.external_id)}
+
+
+@router.delete("/sources/{source_id}", status_code=204)
+async def remove_source(source_id: UUID, teacher_id: Teacher):
+    with service_errors():
+        await asyncio.to_thread(sync.remove_source, teacher_id, str(source_id))
+
+
+@router.post("/{provider}/refresh")
+async def refresh(provider: Provider, teacher_id: Teacher):
+    with service_errors():
+        return await sync.refresh_sources(teacher_id, provider)
+
+
+@router.get("/sources/{source_id}/pacing")
+async def pacing(source_id: UUID, teacher_id: Teacher):
+    with service_errors():
+        return await asyncio.to_thread(sync.pacing_preview, teacher_id, str(source_id))
+
+
+@router.get("/recommendations")
+async def recommendations(teacher_id: Teacher, class_id: UUID | None = None):
+    with service_errors():
+        return {"recommendations": await asyncio.to_thread(sync.recommendations, teacher_id, str(class_id) if class_id else None)}
+
+
+@router.delete("/recommendations/{recommendation_id}", status_code=204)
+async def dismiss_recommendation(recommendation_id: UUID, teacher_id: Teacher):
+    with service_errors():
+        await asyncio.to_thread(sync.dismiss_recommendation, teacher_id, str(recommendation_id))
+
+
+@router.get("/classroom/drafts/{assignment_id}")
+async def draft_attachments(assignment_id: UUID, teacher_id: Teacher):
+    with service_errors():
+        return await asyncio.to_thread(sync.draft_attachments, teacher_id, str(assignment_id))
+
+
+@router.post("/classroom/drafts/{assignment_id}")
+async def draft(assignment_id: UUID, request: DraftRequest, teacher_id: Teacher):
+    with service_errors():
+        return await sync.create_draft(
+            teacher_id, str(assignment_id), request.course_id, request.title, request.attachment, request.version,
+        )
+
+
+class DraftReconcileRequest(BaseModel):
+    course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+    version: int = Field(ge=1)
+    resolution: Literal["found", "not_found"]
+    coursework_id: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+    checked_classroom: Literal[True]
+
+
+@router.post("/classroom/drafts/{assignment_id}/reconcile")
+async def reconcile_draft(assignment_id: UUID, request: DraftReconcileRequest, teacher_id: Teacher):
+    with service_errors():
+        if (request.resolution == "found") != bool(request.coursework_id):
+            raise sync.SyncError("draft_id_required", "Enter an assignment ID only when you found an existing Classroom item.")
+        return await sync.reconcile_draft(
+            teacher_id, str(assignment_id), request.course_id, request.version,
+            request.resolution, request.coursework_id,
+        )

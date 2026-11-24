@@ -1,0 +1,1103 @@
+"""Teacher-selected Google source refreshes. Raw content is processed transiently."""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import logging
+import math
+import re
+from contextlib import closing, contextmanager
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import quote, urlsplit
+from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+from psycopg2.extras import Json, RealDictCursor
+
+from src.lms_agents.tools.db import get_connection
+
+log = logging.getLogger(__name__)
+DRIVE = "https://www.googleapis.com/drive/v3"
+CLASSROOM = "https://classroom.googleapis.com/v1"
+MAX_SOURCE_BYTES = 8_000_000
+DRIVE_DOC = "application/vnd.google-apps.document"
+DRIVE_SHEET = "application/vnd.google-apps.spreadsheet"
+MIMES = {DRIVE_DOC, DRIVE_SHEET, "text/csv", "application/pdf"}
+DRIVE_FIELDS = "id,name,mimeType,version,modifiedTime,trashed"
+DATE_PATTERN = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
+STANDARD_PATTERN = re.compile(
+    r"(?<![\w.])(?:(?:[A-Z]{1,5}\.)?(?:K|\d{1,2})(?:-[A-Z]{1,5})?"
+    r"(?:\.[A-Z][A-Z0-9]*|\.[0-9]+){1,4}|(?:K|[1-5]|MS|HS)-[A-Z]+[0-9]+-[0-9]+)(?![\w.])"
+)
+LESSON_PATTERN = re.compile(r"^\s*(?:#{1,6}\s+|(?:unit|week|lesson|day|module|chapter)\s+\d+\b[\s:.-]*)", re.I)
+
+
+class SyncError(ValueError):
+    def __init__(self, code: str, message: str, status: int = 422):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+@contextmanager
+def transaction():
+    with closing(get_connection()) as connection, connection:
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            yield cursor
+
+
+def daily_local_date(now: datetime, timezone_name: str) -> date | None:
+    try:
+        local_time = now.astimezone(ZoneInfo(timezone_name))
+    except ZoneInfoNotFoundError:
+        return None
+    return local_time.date() if local_time.hour == 6 else None
+
+
+def _date(value) -> date | None:
+    try:
+        if isinstance(value, dict):
+            return date(value["year"], value["month"], value["day"])
+        return date.fromisoformat(value[:10])
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def classwork_window(item: dict, today: date) -> tuple[bool, bool]:
+    created = _date(item.get("creationTime"))
+    due = _date(item.get("dueDate"))
+    return (
+        created is not None and today - timedelta(days=28) <= created <= today,
+        due is not None and today <= due <= today + timedelta(days=7),
+    )
+
+
+def aggregate_returned_grades(submissions: list[dict], max_points: int | float) -> dict:
+    points = max_points if type(max_points) in (int, float) and math.isfinite(max_points) else 0
+    if points <= 0:
+        return {"graded": 0, "below_70": 0}
+    grades = [
+        score for submission in submissions
+        if submission.get("state") == "RETURNED"
+        and type(score := submission.get("assignedGrade")) in (int, float)
+        and math.isfinite(score) and score >= 0
+    ]
+    return {"graded": len(grades), "below_70": sum(score < points * 0.7 for score in grades)}
+
+
+def grade_recommendation(counts: dict) -> str | None:
+    total, below = counts["graded"], counts["below_70"]
+    if total >= 5 and below * 4 >= total:
+        return f"{below} of {total} returned grades are below 70%. Review the assignment before choosing what to reteach."
+    return None
+
+
+def drive_signals(content: str, *, is_csv: bool = False) -> dict:
+    """Retain compact planning metadata and validated pacing rows, never the entire document."""
+    from src.lms_agents.tools.class_pacing import parse_import
+
+    dates, standards, lessons = [], [], []
+    for match in DATE_PATTERN.finditer(content):
+        value = match.group()
+        if _date(value) and value not in dates:
+            dates.append(value)
+        if len(dates) == 100:
+            break
+    for match in STANDARD_PATTERN.finditer(content):
+        if match.group() not in standards:
+            standards.append(match.group())
+        if len(standards) == 100:
+            break
+    pacing = None
+    if is_csv and len(content) <= 250_000:
+        reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff")))
+        for index, row in enumerate(reader):
+            if index == 100:
+                break
+            row = {key.strip().lower(): value for key, value in row.items() if key and value}
+            title = row.get("title") or row.get("lesson") or row.get("topic")
+            if title:
+                lessons.append({"title": " ".join(title.split())[:160]})
+        draft = parse_import(content)
+        if draft["units"]:
+            # Repeated reads should not appear as changes just because the existing
+            # pacing parser assigns fresh editing IDs on every preview.
+            for unit in draft["units"]:
+                unit.pop("id", None)
+                for lesson in unit["lessons"]:
+                    lesson.pop("id", None)
+            pacing = draft
+    if not is_csv:
+        for line in content.splitlines():
+            stripped = line.strip()
+            match = LESSON_PATTERN.match(stripped)
+            if match and len(stripped) <= 160:
+                heading = re.sub(r"^#{1,6}\s+", "", stripped).strip()
+                if heading:
+                    lessons.append({"title": heading})
+            if len(lessons) == 100:
+                break
+    return {"dates": dates, "standards": standards, "lessons": lessons, "pacing": pacing}
+
+
+def coursework_payload(title: str, *, link: str | None = None, file_id: str | None = None) -> dict:
+    title = title.strip()[:300]
+    if not title or bool(link) == bool(file_id):
+        raise ValueError("Give the draft a title and one student-ready attachment.")
+    if link:
+        parsed = urlsplit(link)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Use a student-ready HTTPS link.")
+        materials = [{"link": {"url": link}}]
+    else:
+        materials = [{"driveFile": {"driveFile": {"id": file_id}, "shareMode": "VIEW"}}]
+    return {"title": title, "workType": "ASSIGNMENT", "state": "DRAFT", "materials": materials}
+
+
+def _q(value: str) -> str:
+    return quote(str(value), safe="")
+
+
+def drive_file(raw: dict) -> dict:
+    mime = raw.get("mimeType")
+    if mime not in MIMES or raw.get("trashed") or not raw.get("id"):
+        raise SyncError("unsupported_file", "Select a Google Doc, Google Sheet, CSV, or text PDF.")
+    file_id = str(raw["id"])
+    return {
+        "id": file_id, "name": str(raw.get("name", "Drive file"))[:300],
+        "mime_type": mime, "url": f"https://drive.google.com/open?id={_q(file_id)}",
+        "version": str(raw.get("version") or raw.get("modifiedTime") or ""),
+        "modified_at": raw.get("modifiedTime"),
+    }
+
+
+def course_row(raw: dict) -> dict:
+    course_id = str(raw["id"])
+    return {
+        "id": course_id, "name": str(raw.get("name", "Classroom course"))[:300],
+        "section": str(raw.get("section") or "")[:300], "url": f"https://classroom.google.com/c/{_q(course_id)}",
+    }
+
+
+class GoogleAPI:
+    """Small bounded transport so Google errors cannot leak payloads into logs."""
+
+    def __init__(self, token: str):
+        self.token = token
+        self.check_current = None
+
+    async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
+        if self.check_current is not None and not await self.check_current():
+            raise SyncError("stale", "The Google connection changed.", 409)
+        try:
+            async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {self.token}"}) as client:
+                async with client.stream(method, url, **kwargs) as response:
+                    if response.status_code >= 400:
+                        code, message = {
+                            400: ("google_invalid_request", "Google declined this request. Review the item or attachment."),
+                            401: ("reconnect", "Reconnect your Google account."),
+                            403: ("permission", "Google denied access. Check the sharing and school permissions."),
+                            404: ("not_found", "This Google item is unavailable."),
+                        }.get(response.status_code, ("google_unavailable", "Google could not finish the request."))
+                        raise SyncError(code, message, response.status_code if response.status_code in {400, 401, 403, 404} else 502)
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > MAX_SOURCE_BYTES:
+                            raise SyncError("too_large", "This Google source is too large to read.")
+                    # Iteration has already decoded any content encoding. Set only
+                    # the media type so httpx recalculates the decoded length.
+                    headers = {"content-type": response.headers["content-type"]} if "content-type" in response.headers else {}
+                    return httpx.Response(response.status_code, content=bytes(body), headers=headers)
+        except httpx.HTTPError:
+            raise SyncError("google_unavailable", "Google did not confirm the request.", 502) from None
+
+    async def json(self, method: str, url: str, **kwargs) -> dict:
+        response = await self.request(method, url, **kwargs)
+        try:
+            value = response.json()
+        except ValueError:
+            raise SyncError("google_unavailable", "Google returned an unreadable response.", 502) from None
+        if not isinstance(value, dict):
+            raise SyncError("google_unavailable", "Google returned an unreadable response.", 502)
+        return value
+
+    async def pages(self, url: str, key: str, params: dict) -> list[dict]:
+        rows = []
+        page_token = None
+        for _ in range(25):
+            page_params = {**params, **({"pageToken": page_token} if page_token else {})}
+            result = await self.json("GET", url, params=page_params)
+            rows.extend(result.get(key, []))
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                return rows
+        raise SyncError("too_many_results", "This Google source has too many results to review safely.")
+
+
+async def api_for(teacher_id: str, provider: str, *, expected_revision=None, require_write=False) -> GoogleAPI:
+    from src.lms_agents.tools.google_connections import get_access_token
+    token = await get_access_token(
+        teacher_id, provider, require_write=require_write, expected_revision=expected_revision,
+    )
+    return GoogleAPI(token)
+
+
+async def list_files(teacher_id: str) -> list[dict]:
+    api = await api_for(teacher_id, "drive")
+    types = " or ".join(f"mimeType = '{mime}'" for mime in sorted(MIMES))
+    rows = await api.pages(f"{DRIVE}/files", "files", {
+        "q": f"trashed = false and ({types})", "pageSize": 100,
+        "fields": f"nextPageToken,files({DRIVE_FIELDS})",
+    })
+    return [drive_file(raw) for raw in rows]
+
+
+async def active_courses(api: GoogleAPI) -> list[dict]:
+    rows = await api.pages(f"{CLASSROOM}/courses", "courses", {
+        "teacherId": "me", "courseStates": "ACTIVE", "pageSize": 100,
+        "fields": "nextPageToken,courses(id,name,section)",
+    })
+    return [course_row(row) for row in rows]
+
+
+async def list_courses(teacher_id: str) -> list[dict]:
+    return await active_courses(await api_for(teacher_id, "classroom"))
+
+
+def connection_state(cursor, teacher_id: str, provider: str, *, lock=False) -> dict:
+    cursor.execute(
+        "SELECT google_subject, revision, timezone, status, daily_enabled "
+        "FROM google_integration_connections WHERE teacher_id = %s AND provider = %s"
+        + (" FOR UPDATE" if lock else ""),
+        (teacher_id, provider),
+    )
+    row = cursor.fetchone()
+    if not row:
+        raise SyncError("disconnected", "Connect this Google service first.", 409)
+    if row["status"] != "connected":
+        raise SyncError("reconnect", "Reconnect this Google service first.", 409)
+    return dict(row)
+
+
+def assert_connection(cursor, teacher_id: str, provider: str, revision) -> None:
+    if connection_state(cursor, teacher_id, provider, lock=True)["revision"] != revision:
+        raise SyncError("stale", "The Google connection changed. Try again.", 409)
+
+
+def source_row(source: dict) -> dict:
+    result = {key: source[key] for key in (
+        "id", "provider", "class_id", "external_id", "name", "url",
+        "version", "last_success_at", "error",
+    )}
+    data = source.get("data") or {}
+    pacing = data.get("pacing") or {}
+    result["has_pacing"] = bool(pacing.get("units")) and not pacing.get("errors", [])
+    return result
+
+
+def list_sources(teacher_id: str) -> list[dict]:
+    from src.lms_agents.tools.google_connections import provider_enabled
+    with transaction() as cur:
+        cur.execute("SELECT * FROM google_integration_sources WHERE teacher_id = %s ORDER BY name", (teacher_id,))
+        return [source_row(row) for row in cur.fetchall() if provider_enabled(row["provider"])]
+
+
+async def add_source(teacher_id: str, provider: str, class_id: str, external_id: str) -> dict:
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, provider)
+        cur.execute("SELECT 1 FROM classes WHERE class_id = %s AND teacher_id = %s", (class_id, teacher_id))
+        if not cur.fetchone():
+            raise SyncError("class_not_found", "Class not found.", 404)
+    api = await api_for(teacher_id, provider, expected_revision=state["revision"])
+    if provider == "drive":
+        remote = await api.json("GET", f"{DRIVE}/files/{_q(external_id)}", params={"fields": DRIVE_FIELDS})
+        item = drive_file(remote)
+    else:
+        item = next((course for course in await active_courses(api) if course["id"] == external_id), None)
+        if not item:
+            raise SyncError("course_not_found", "Choose an active Classroom course you teach.", 404)
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, provider, state["revision"])
+        cur.execute("SELECT 1 FROM classes WHERE class_id = %s AND teacher_id = %s FOR KEY SHARE", (class_id, teacher_id))
+        if not cur.fetchone():
+            raise SyncError("class_not_found", "Class not found.", 404)
+        if provider == "classroom":
+            cur.execute(
+                "DELETE FROM google_integration_sources WHERE teacher_id = %s AND class_id = %s "
+                "AND provider = 'classroom' AND external_id <> %s",
+                (teacher_id, class_id, external_id),
+            )
+        cur.execute(
+            """INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE SET name=EXCLUDED.name,url=EXCLUDED.url
+               RETURNING *""",
+            (str(uuid4()), teacher_id, provider, class_id, item["id"], item["name"], item["url"]),
+        )
+        return source_row(cur.fetchone())
+
+
+def remove_source(teacher_id: str, source_id: str) -> None:
+    with transaction() as cur:
+        cur.execute("DELETE FROM google_integration_sources WHERE teacher_id = %s AND id = %s", (teacher_id, source_id))
+        if not cur.rowcount:
+            raise SyncError("not_found", "Source not found.", 404)
+
+
+def pacing_preview(teacher_id: str, source_id: str) -> dict:
+    from src.lms_agents.tools.google_connections import provider_enabled
+    if not provider_enabled("drive"):
+        raise SyncError("disabled", "Google Drive is unavailable.", 404)
+    with transaction() as cur:
+        cur.execute(
+            "SELECT class_id,version,data FROM google_integration_sources "
+            "WHERE id = %s AND teacher_id = %s AND provider = 'drive'", (source_id, teacher_id),
+        )
+        source = cur.fetchone()
+    data = (source or {}).get("data") or {}
+    if not data.get("pacing"):
+        raise SyncError("no_pacing", "No compatible pacing rows have been read for this file.", 404)
+    preview = data["pacing"]
+    for unit in preview["units"]:
+        unit["id"] = str(uuid4())
+        for lesson in unit["lessons"]:
+            lesson["id"] = str(uuid4())
+    return {
+        "preview": preview, "class_id": source["class_id"], "version": source["version"],
+        "signals": {key: data[key] for key in ("lessons", "dates", "standards", "changes") if key in data},
+    }
+
+
+def recommendations(teacher_id: str, class_id: str | None) -> list[dict]:
+    from src.lms_agents.tools.google_connections import provider_enabled
+    with transaction() as cur:
+        cur.execute(
+            """SELECT r.id, r.class_id, r.provider, r.kind, r.title, r.detail, r.url, r.counts,
+                      r.source_id, s.error IS NOT NULL AS stale
+               FROM google_integration_recommendations r
+               JOIN google_integration_sources s ON s.id = r.source_id
+               WHERE r.teacher_id = %s AND (%s::uuid IS NULL OR r.class_id = %s)
+                 AND r.active AND r.dismissed_at IS NULL ORDER BY r.created_at DESC LIMIT 100""",
+            (teacher_id, class_id, class_id),
+        )
+        return [
+            {**row, "planner_note": planner_note(row["kind"], row["counts"])}
+            for row in cur.fetchall() if provider_enabled(row["provider"])
+        ]
+
+
+def dismiss_recommendation(teacher_id: str, recommendation_id: str) -> None:
+    with transaction() as cur:
+        cur.execute(
+            "UPDATE google_integration_recommendations SET dismissed_at = NOW() WHERE id = %s AND teacher_id = %s",
+            (recommendation_id, teacher_id),
+        )
+        if not cur.rowcount:
+            raise SyncError("not_found", "Recommendation not found.", 404)
+
+
+def _pdf_text(body: bytes) -> str:
+    import fitz
+
+    try:
+        with fitz.open(stream=body, filetype="pdf") as pdf:
+            if len(pdf) > 100:
+                raise SyncError("too_large", "Choose a PDF with no more than 100 pages.")
+            lines = [page.get_text() for page in pdf]
+    except SyncError:
+        raise
+    except Exception:
+        raise SyncError("unreadable_pdf", "Choose a readable PDF with selectable text.") from None
+    if not any(line.strip() for line in lines):
+        raise SyncError("unreadable_pdf", "Choose a PDF with selectable text.")
+    return "\n".join(lines)
+
+
+async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, list[dict]]:
+    base = f"{DRIVE}/files/{_q(source['external_id'])}"
+    item = drive_file(await api.json("GET", base, params={"fields": DRIVE_FIELDS}))
+    if item["version"] and source["version"] == item["version"]:
+        return item, None, []
+    mime = item["mime_type"]
+    if mime in {DRIVE_DOC, DRIVE_SHEET}:
+        response = await api.request("GET", f"{base}/export", params={
+            "mimeType": "text/markdown" if mime == DRIVE_DOC else "text/csv",
+        })
+    else:
+        response = await api.request("GET", base, params={"alt": "media"})
+    content = await asyncio.to_thread(_pdf_text, response.content) if mime == "application/pdf" else response.text
+    try:
+        data = drive_signals(content, is_csv=mime in {DRIVE_SHEET, "text/csv"})
+    except (csv.Error, ValueError):
+        raise SyncError("unreadable_source", "This Google source could not be parsed.") from None
+    previous = source.get("data") or {}
+    data["changes"] = {
+        key: {"before": len(previous.get(key, [])), "after": len(data[key])}
+        for key in ("lessons", "dates", "standards") if previous.get(key, []) != data[key]
+    }
+    if previous.get("pacing") != data["pacing"]:
+        data["changes"]["pacing"] = {
+            "before": sum(len(unit["lessons"]) for unit in (previous.get("pacing") or {}).get("units", [])),
+            "after": sum(len(unit["lessons"]) for unit in (data["pacing"] or {}).get("units", [])),
+        }
+    recs = []
+    if data["changes"]:
+        changes = ", ".join(
+            f"{key} changed" if counts["before"] == counts["after"] else f"{key} {counts['before']} to {counts['after']}"
+            for key, counts in data["changes"].items()
+        )
+        recs.append({
+            "key": f"version:{item['version']}", "kind": "pacing", "title": "Review pacing updates",
+            "detail": f"The selected Drive guide has updated planning information ({changes}). Review it before applying changes.",
+            "url": item["url"], "counts": {},
+        })
+    return item, data, recs
+
+
+async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[dict, dict, list[dict]]:
+    course_id = _q(source["external_id"])
+    url = f"{CLASSROOM}/courses/{course_id}"
+    item = next((course for course in await active_courses(api) if course["id"] == source["external_id"]), None)
+    if not item:
+        raise SyncError("course_not_found", "This active Classroom course is no longer available to you.", 404)
+    work = await api.pages(f"{url}/courseWork", "courseWork", {
+        "courseWorkStates": "PUBLISHED", "pageSize": 100, "orderBy": "updateTime desc",
+        "fields": "nextPageToken,courseWork(id,title,alternateLink,creationTime,dueDate,maxPoints)",
+    })
+    rows, recs = [], []
+    for entry in work:
+        recent, upcoming = classwork_window(entry, today)
+        if not recent and not upcoming:
+            continue
+        assignment = str(entry["id"])
+        title = str(entry.get("title") or "Classroom assignment")[:300]
+        source_link = entry.get("alternateLink") or item["url"]
+        if not source_link.startswith("https://classroom.google.com/"):
+            source_link = item["url"]
+        row = {"id": assignment, "title": title, "url": source_link, "due": entry.get("dueDate")}
+        if upcoming:
+            recs.append({
+                "key": f"due:{assignment}", "kind": "upcoming", "title": "Prepare for upcoming coursework",
+                "detail": f"Review classroom materials for {title}.", "url": source_link, "counts": {},
+            })
+        if recent and entry.get("maxPoints"):
+            # The Google response omits all student identifiers, attachments, text,
+            # and unreturned scores. Only aggregate counts enter persisted data.
+            submissions = await api.pages(f"{url}/courseWork/{_q(assignment)}/studentSubmissions", "studentSubmissions", {
+                "states": "RETURNED", "fields": "nextPageToken,studentSubmissions(state,assignedGrade)",
+            })
+            counts = aggregate_returned_grades(submissions, entry["maxPoints"])
+            row["counts"] = counts
+            if detail := grade_recommendation(counts):
+                recs.append({
+                    "key": f"results:{assignment}", "kind": "reteach", "title": "Review class performance",
+                    "detail": detail, "url": source_link, "counts": counts,
+                })
+        rows.append(row)
+    return {**item, "version": None}, {"assignments": rows}, recs
+
+
+def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None):
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, provider, lock=True)
+        if daily_day is not None and not state["daily_enabled"]:
+            return None
+        lease = str(uuid4())
+        cur.execute(
+            """INSERT INTO google_integration_refresh (teacher_id,provider,daily_date,lease_id,lease_until)
+               VALUES (%s,%s,%s,%s,NOW() + INTERVAL '15 minutes')
+               ON CONFLICT (teacher_id,provider) DO UPDATE SET
+                   lease_id=EXCLUDED.lease_id, lease_until=EXCLUDED.lease_until,
+                   daily_date=COALESCE(EXCLUDED.daily_date,google_integration_refresh.daily_date)
+               WHERE (google_integration_refresh.lease_until IS NULL OR google_integration_refresh.lease_until < NOW())
+                   AND (EXCLUDED.daily_date IS NULL
+                        OR EXCLUDED.daily_date IS DISTINCT FROM google_integration_refresh.daily_date)
+               RETURNING lease_id""",
+            (teacher_id, provider, daily_day, lease),
+        )
+        if not cur.fetchone():
+            return None
+        cur.execute("SELECT * FROM google_integration_sources WHERE teacher_id = %s AND provider = %s ORDER BY id",
+                    (teacher_id, provider))
+        return state, lease, [dict(row) for row in cur.fetchall()]
+
+
+def _write_source(teacher_id, provider, revision, lease, source, item=None, data=None, recs=(), error=None) -> bool:
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, provider, revision)
+        cur.execute(
+            "SELECT 1 FROM google_integration_refresh WHERE teacher_id=%s AND provider=%s AND lease_id=%s",
+            (teacher_id, provider, lease),
+        )
+        if not cur.fetchone():
+            raise SyncError("stale", "This refresh is no longer active.", 409)
+        if error:
+            cur.execute("UPDATE google_integration_sources SET error=%s WHERE id=%s AND teacher_id=%s",
+                        (error, source["id"], teacher_id))
+            return bool(cur.rowcount)
+        cur.execute(
+            """UPDATE google_integration_sources SET name=%s, url=%s, version=%s,
+                   data=COALESCE(%s,data), error=NULL, last_success_at=NOW()
+               WHERE id=%s AND teacher_id=%s""",
+            (item["name"], item["url"], item["version"], Json(data) if data is not None else None,
+             source["id"], teacher_id),
+        )
+        if not cur.rowcount:
+            return False
+        if provider == "classroom" or recs:
+            cur.execute("UPDATE google_integration_recommendations SET active=false WHERE source_id=%s", (source["id"],))
+        for rec in recs:
+            cur.execute(
+                """INSERT INTO google_integration_recommendations
+                   (id,source_id,teacher_id,class_id,provider,dedupe_key,kind,title,detail,url,counts)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (source_id,dedupe_key) DO UPDATE SET active=true,title=EXCLUDED.title,
+                       detail=EXCLUDED.detail,url=EXCLUDED.url,counts=EXCLUDED.counts""",
+                (str(uuid4()), source["id"], teacher_id, source["class_id"], provider, rec["key"],
+                 rec["kind"], rec["title"], rec["detail"], rec["url"], Json(rec["counts"])),
+            )
+        return True
+
+
+def _finish_refresh(teacher_id, provider, revision, lease, updated, empty):
+    with transaction() as cur:
+        # Use the same lock order as disconnect and the cascading source tables.
+        cur.execute(
+            "SELECT 1 FROM google_integration_connections WHERE teacher_id=%s AND provider=%s AND revision=%s FOR UPDATE",
+            (teacher_id, provider, revision),
+        )
+        if not cur.fetchone():
+            return
+        cur.execute(
+            """UPDATE google_integration_refresh r SET lease_id=NULL, lease_until=NULL
+               WHERE r.teacher_id=%s AND r.provider=%s AND r.lease_id=%s AND EXISTS (
+                   SELECT 1 FROM google_integration_connections c
+                   WHERE c.teacher_id=r.teacher_id AND c.provider=r.provider AND c.revision=%s
+               )""",
+            (teacher_id, provider, lease, revision),
+        )
+        if cur.rowcount and (updated or empty):
+            cur.execute(
+                "UPDATE google_integration_connections SET last_success_at=NOW() "
+                "WHERE teacher_id=%s AND provider=%s AND revision=%s AND status='connected'",
+                (teacher_id, provider, revision),
+            )
+
+
+def _mark_reconnect(teacher_id, provider, revision):
+    with transaction() as cur:
+        cur.execute(
+            "UPDATE google_integration_connections SET status='reconnect',updated_at=NOW() "
+            "WHERE teacher_id=%s AND provider=%s AND revision=%s",
+            (teacher_id, provider, revision),
+        )
+        if cur.rowcount:
+            cur.execute("UPDATE google_integration_sources SET error='reconnect' WHERE teacher_id=%s AND provider=%s",
+                        (teacher_id, provider))
+
+
+def _connection_is_current(teacher_id, provider, revision):
+    with transaction() as cur:
+        return connection_state(cur, teacher_id, provider)["revision"] == revision
+
+
+async def refresh_sources(teacher_id: str, provider: str, *, daily_day: date | None = None) -> dict:
+    from src.lms_agents.tools.google_connections import GoogleConnectionError, provider_enabled
+    if not provider_enabled(provider):
+        raise SyncError("disabled", "This Google connection is unavailable.", 404)
+    claim = await asyncio.to_thread(_claim_refresh, teacher_id, provider, daily_day)
+    if not claim:
+        return {"updated": 0, "failed": 0, "skipped": True}
+    state, lease, sources = claim
+    revision = state["revision"]
+    updated, failed = 0, 0
+    try:
+        if not sources:
+            return {"updated": 0, "failed": 0}
+        api = await api_for(teacher_id, provider, expected_revision=revision)
+        api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, provider, revision)
+        try:
+            today = datetime.now(ZoneInfo(state["timezone"])).date()
+        except ZoneInfoNotFoundError:
+            today = datetime.now(timezone.utc).date()
+        for source in sources:
+            try:
+                result = (
+                    await _read_drive(api, source) if provider == "drive"
+                    else await _read_classroom(api, source, today)
+                )
+                if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):
+                    updated += 1
+            except SyncError as exc:
+                if exc.code in {"stale", "disconnected"}:
+                    break
+                if exc.code == "reconnect":
+                    await asyncio.to_thread(_mark_reconnect, teacher_id, provider, revision)
+                    failed += 1
+                    break
+                try:
+                    await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, error=exc.code)
+                    failed += 1
+                except SyncError as write_error:
+                    if write_error.code in {"stale", "disconnected", "reconnect"}:
+                        break
+                    raise
+    except GoogleConnectionError as exc:
+        if exc.code == "reconnect":
+            # The credential service marks the connection stale and retains data.
+            # Do not let an old refresh mark a replacement connection's sources.
+            await asyncio.to_thread(_mark_reconnect, teacher_id, provider, revision)
+        raise
+    finally:
+        await asyncio.to_thread(_finish_refresh, teacher_id, provider, revision, lease, updated, not sources)
+    log.info("Google refresh finished: provider=%s updated=%s failed=%s", provider, updated, failed)
+    return {"updated": updated, "failed": failed}
+
+
+def daily_candidates() -> list[list[str]]:
+    from src.lms_agents.tools.google_connections import provider_enabled
+    now = datetime.now(timezone.utc)
+    with transaction() as cur:
+        cur.execute(
+            """SELECT c.teacher_id,c.provider,c.timezone,r.daily_date
+               FROM google_integration_connections c LEFT JOIN google_integration_refresh r USING (teacher_id,provider)
+               WHERE c.daily_enabled AND c.status='connected'
+               ORDER BY c.teacher_id,c.provider"""
+        )
+        result = []
+        for row in cur.fetchall():
+            if provider_enabled(row["provider"]):
+                day = daily_local_date(now, row["timezone"])
+                if day is not None and day != row["daily_date"]:
+                    result.append([str(row["teacher_id"]), row["provider"], day.isoformat()])
+        return result
+
+
+def planner_note(kind: str, counts: dict) -> str:
+    if kind == "reteach":
+        return grade_recommendation(counts) or "Review class performance in the linked Google Classroom assignment."
+    if kind == "upcoming":
+        return "Allow time to prepare for upcoming work in Google Classroom."
+    return "Review the updated planning information from the selected Google Drive source."
+
+
+def _load_material(cur, teacher_id, assignment_id):
+    cur.execute(
+        """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,
+                  (SELECT ia.access_url FROM interactive_activities ia
+                   WHERE ia.assignment_id=a.assignment_id AND ia.teacher_id=a.teacher_id
+                     AND ia.is_active AND ia.status IN ('ready','active','live')
+                     AND (ia.expires_at IS NULL OR ia.expires_at > NOW())
+                   ORDER BY ia.created_at DESC LIMIT 1) student_link
+           FROM assignments a WHERE a.assignment_id=%s AND a.teacher_id=%s""",
+        (assignment_id, teacher_id),
+    )
+    assignment = cur.fetchone()
+    if not assignment:
+        raise SyncError("assignment_not_found", "Material not found.", 404)
+    if assignment["status"] not in {"complete", "completed", "ready"}:
+        raise SyncError("material_unavailable", "Wait until the material is ready before creating a draft.", 409)
+    return dict(assignment)
+
+
+def _student_link(assignment):
+    files = assignment["file_paths"] or {}
+    url = assignment.get("student_link") or files.get("activity_url") or files.get("responder_url")
+    if not isinstance(url, str):
+        return None
+    try:
+        coursework_payload("Student link", link=url)
+    except ValueError:
+        return None
+    return url
+
+
+def draft_attachments(teacher_id, assignment_id):
+    from src.lms_agents.tools.assignment_pdf import html_for
+    from src.lms_agents.tools.google_connections import provider_enabled
+
+    if not provider_enabled("classroom"):
+        raise SyncError("disabled", "Google Classroom is unavailable.", 404)
+    with transaction() as cur:
+        assignment = _load_material(cur, teacher_id, assignment_id)
+        classroom = connection_state(cur, teacher_id, "classroom")
+        cur.execute(
+            """SELECT google_subject FROM google_integration_connections
+               WHERE teacher_id=%s AND provider='drive' AND status='connected'""",
+            (teacher_id,),
+        )
+        drive = cur.fetchone()
+        cur.execute(
+            """SELECT external_id AS id,name,url,class_id FROM google_integration_sources
+               WHERE teacher_id=%s AND provider='classroom' AND (%s::uuid IS NULL OR class_id=%s)
+               ORDER BY name""",
+            (teacher_id, assignment["class_id"], assignment["class_id"]),
+        )
+        courses = list(map(dict, cur.fetchall()))
+    attachments = []
+    if link := _student_link(assignment):
+        attachments.append({"type": "link", "label": "Student activity link", "url": link})
+    if provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"] and html_for(assignment, "student").strip():
+        attachments.append({"type": "pdf", "label": "Private student PDF"})
+    return {
+        "attachments": attachments, "version": assignment["version"],
+        "courses": courses, "course_ids": list(dict.fromkeys(course["id"] for course in courses)),
+    }
+
+
+def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_version):
+    with transaction() as cur:
+        classroom = connection_state(cur, teacher_id, "classroom")
+        drive = connection_state(cur, teacher_id, "drive") if attachment == "pdf" else None
+        if drive and drive["google_subject"] != classroom["google_subject"]:
+            raise SyncError("account_mismatch", "Connect Drive and Classroom with the same Google account for a private PDF.", 409)
+        assignment = _load_material(cur, teacher_id, assignment_id)
+        if expected_version is not None and assignment["version"] != expected_version:
+            raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
+        cur.execute(
+            """SELECT 1 FROM google_integration_sources WHERE teacher_id=%s AND provider='classroom'
+               AND external_id=%s AND (%s::uuid IS NULL OR class_id=%s)""",
+            (teacher_id, course_id, assignment["class_id"], assignment["class_id"]),
+        )
+        if not cur.fetchone():
+            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+    return classroom, drive, assignment
+
+def _reserve_draft(key, classroom, drive, attempt_id, title) -> dict | None:
+    teacher_id, _, course_id, assignment_id, version = key
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, "classroom", classroom["revision"])
+        if drive:
+            assert_connection(cur, teacher_id, "drive", drive["revision"])
+        cur.execute("SELECT class_id,version FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR SHARE",
+                    (assignment_id, teacher_id))
+        material = cur.fetchone()
+        if not material or material["version"] != version:
+            raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
+        cur.execute(
+            """SELECT 1 FROM google_integration_sources
+               WHERE teacher_id=%s AND provider='classroom' AND external_id=%s
+                 AND (%s::uuid IS NULL OR class_id=%s) FOR SHARE""",
+            (teacher_id, course_id, material["class_id"], material["class_id"]),
+        )
+        if not cur.fetchone():
+            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+        cur.execute(
+            """INSERT INTO google_classroom_draft_receipts
+               (teacher_id,google_subject,course_id,assignment_id,version,status,attempt_id,title)
+               VALUES (%s,%s,%s,%s,%s,'creating',%s,%s) ON CONFLICT DO NOTHING RETURNING status""",
+            (*key, attempt_id, title),
+        )
+        if cur.fetchone():
+            return None
+        cur.execute(
+            """SELECT status,google_draft_id,url FROM google_classroom_draft_receipts
+               WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s AND version=%s""",
+            key,
+        )
+        existing = cur.fetchone()
+        if existing and existing["status"] == "created":
+            return {"id": existing["google_draft_id"], "url": existing["url"], "status": "existing"}
+        raise SyncError("draft_uncertain", "Check the course in Classroom before retrying. A draft request may already have reached Google.", 409)
+
+
+def _complete_draft(key, attempt_id, status, google_id=None, url=None):
+    with transaction() as cur:
+        cur.execute(
+            """UPDATE google_classroom_draft_receipts SET status=%s,google_draft_id=%s,url=%s,updated_at=NOW()
+               WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s
+                 AND version=%s AND attempt_id=%s AND status='creating'""",
+            (status, google_id, url, *key, attempt_id),
+        )
+
+
+def _record_draft_material(key, attempt_id, material):
+    with transaction() as cur:
+        cur.execute(
+            """UPDATE google_classroom_draft_receipts SET material=%s
+               WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s
+                 AND version=%s AND attempt_id=%s AND status='creating'""",
+            (Json(material), *key, attempt_id),
+        )
+        if not cur.rowcount:
+            raise SyncError("stale", "The Classroom draft attempt is no longer active.", 409)
+
+
+def _student_pdf(assignment_id, assignment):
+    from src.lms_agents.tools import assignment_pdf, storage
+
+    with io.BytesIO() as file:
+        artifact = assignment_pdf.ensure_pdf(str(assignment_id), assignment, "student")
+        storage.get_to_fileobj(assignment_pdf.bucket_name(), artifact["key"], file)
+        content = file.getvalue()
+    if not content.startswith(b"%PDF-") or len(content) > MAX_SOURCE_BYTES:
+        raise SyncError("pdf_unavailable", "The student PDF is unreadable or exceeds the supported size.", 422)
+    return content
+
+
+def _release_draft(key, attempt_id):
+    with transaction() as cur:
+        cur.execute(
+            """DELETE FROM google_classroom_draft_receipts WHERE teacher_id=%s AND google_subject=%s
+               AND course_id=%s AND assignment_id=%s AND version=%s AND attempt_id=%s AND status='creating'""",
+            (*key, attempt_id),
+        )
+
+
+async def _upload_private_pdf(api: GoogleAPI, title: str, content: bytes) -> str:
+    import json
+
+    boundary = uuid4().hex
+    metadata = json.dumps({"name": f"{title}.pdf", "mimeType": "application/pdf"})
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n"
+        f"--{boundary}\r\nContent-Type: application/pdf\r\n\r\n"
+    ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    result = await api.json(
+        "POST", "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType": "multipart", "fields": "id"},
+        headers={"Content-Type": f"multipart/related; boundary={boundary}"}, content=body,
+    )
+    if not result.get("id"):
+        raise SyncError("upload_unconfirmed", "Google did not confirm the private PDF upload.", 502)
+    return result["id"]
+
+
+def _draft_connections_current(teacher_id, classroom_revision, drive_revision=None):
+    expected = {"classroom": str(classroom_revision)}
+    if drive_revision is not None:
+        expected["drive"] = str(drive_revision)
+    with transaction() as cur:
+        cur.execute(
+            """SELECT provider,revision FROM google_integration_connections
+               WHERE teacher_id=%s AND status='connected' AND provider=ANY(%s)""",
+            (teacher_id, list(expected)),
+        )
+        return {row["provider"]: str(row["revision"]) for row in cur.fetchall()} == expected
+
+
+async def create_draft(teacher_id, assignment_id, course_id, title, attachment, expected_version=None):
+    from src.lms_agents.tools.assignment_pdf import PdfUnavailable
+
+    classroom, drive, assignment = await asyncio.to_thread(
+        _draft_context, teacher_id, assignment_id, course_id, attachment, expected_version,
+    )
+    title = title.strip()[:300]
+    if not title:
+        raise SyncError("title_required", "Give the draft a title.")
+    api = await api_for(teacher_id, "classroom", expected_revision=classroom["revision"], require_write=True)
+    api.check_current = lambda: asyncio.to_thread(
+        _draft_connections_current, teacher_id, classroom["revision"], drive["revision"] if drive else None,
+    )
+    drive_api, pdf = None, None
+    if attachment == "pdf":
+        drive_api = await api_for(teacher_id, "drive", expected_revision=drive["revision"])
+        drive_api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, "drive", drive["revision"])
+        try:
+            pdf = await asyncio.to_thread(_student_pdf, assignment_id, assignment)
+        except PdfUnavailable:
+            raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
+        payload = None
+    else:
+        try:
+            payload = coursework_payload(title, link=_student_link(assignment))
+        except ValueError:
+            raise SyncError("link_unavailable", "This material has no student-ready link. Choose a private student PDF if available.") from None
+    key = (teacher_id, classroom["google_subject"], course_id, assignment_id, assignment["version"])
+    attempt_id = str(uuid4())
+    existing = await asyncio.to_thread(_reserve_draft, key, classroom, drive, attempt_id, title)
+    if existing:
+        return existing
+    file_id = None
+    try:
+        async with asyncio.timeout(90):
+            if drive_api:
+                file_id = await _upload_private_pdf(drive_api, title, pdf)
+                payload = coursework_payload(title, file_id=file_id)
+            await asyncio.to_thread(_record_draft_material, key, attempt_id, payload["materials"][0])
+            draft = await api.json("POST", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork", json=payload)
+            draft_id = draft.get("id")
+            if not draft_id:
+                raise SyncError("google_unavailable", "Google did not return a Classroom draft ID.", 502)
+    except SyncError as exc:
+        if exc.status in {400, 401, 403, 404} or exc.code in {"stale", "disconnected", "reconnect"}:
+            if file_id:
+                try:
+                    await drive_api.request("DELETE", f"{DRIVE}/files/{_q(file_id)}")
+                except SyncError:
+                    log.info("Google did not remove the unattached private draft PDF")
+            await asyncio.to_thread(_release_draft, key, attempt_id)
+            raise
+        await asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain")
+        raise SyncError("draft_uncertain", "Google did not confirm the draft. Check the course in Classroom before retrying.", 409) from None
+    except TimeoutError:
+        await asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain")
+        raise SyncError("draft_uncertain", "Google did not confirm the draft. Check the course in Classroom before retrying.", 409) from None
+    except asyncio.CancelledError:
+        await asyncio.shield(asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain"))
+        raise
+    url = draft.get("alternateLink") or f"https://classroom.google.com/c/{_q(course_id)}"
+    if not url.startswith("https://classroom.google.com/"):
+        url = f"https://classroom.google.com/c/{_q(course_id)}"
+    await asyncio.to_thread(_complete_draft, key, attempt_id, "created", str(draft_id), url)
+    return {"id": str(draft_id), "url": url, "status": "created"}
+
+
+def draft_recovery_ready(status: str, checked_at: datetime, *, now: datetime | None = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    return status in {"creating", "uncertain"} and now - checked_at >= timedelta(minutes=3)
+
+
+def _coursework_created(coursework: dict) -> datetime | None:
+    try:
+        created = datetime.fromisoformat(coursework["creationTime"].replace("Z", "+00:00"))
+        return created if created.tzinfo else None
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def possible_draft_receipt_match(coursework: dict, course_id: str, receipt: dict) -> bool:
+    if not (
+        receipt["title"] and coursework.get("id") and coursework.get("associatedWithDeveloper") is True
+        and str(coursework.get("courseId")) == course_id and coursework.get("title") == receipt["title"]
+        and coursework.get("state") in {"DRAFT", "PUBLISHED"}
+    ):
+        return False
+    created = _coursework_created(coursework)
+    attempted = receipt["created_at"]
+    # An exact creation time is needed to link the item. If Google leaves it
+    # out, still block a potentially duplicative retry.
+    return created is None or attempted - timedelta(seconds=15) <= created <= attempted + timedelta(minutes=3)
+
+
+def _google_form_key(value: str | None) -> tuple[str, str] | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.netloc != "docs.google.com":
+            return None
+    except ValueError:
+        return None
+    match = re.fullmatch(r"/forms/(?:u/\d+/)?d/(e/)?([A-Za-z0-9_-]+)(?:/(?:viewform|edit|formResponse))?/?", url.path)
+    return (match.group(1) or "", match.group(2)) if match else None
+
+
+def matches_draft_receipt(coursework: dict, course_id: str, receipt: dict) -> bool:
+    expected = receipt["material"]
+    if not (expected and possible_draft_receipt_match(coursework, course_id, receipt) and _coursework_created(coursework)):
+        return False
+    materials = coursework.get("materials") or []
+    if len(materials) != 1:
+        return False
+    actual = materials[0]
+    if "link" in expected:
+        link_url = (actual.get("link") or {}).get("url")
+        form_url = (actual.get("form") or {}).get("formUrl")
+        source_url = expected["link"]["url"]
+        if link_url == source_url or form_url == source_url:
+            return True
+        source_form = _google_form_key(source_url)
+        return bool(source_form and source_form == _google_form_key(form_url or link_url))
+    if "driveFile" in expected:
+        return (
+            ((actual.get("driveFile") or {}).get("driveFile") or {}).get("id")
+            == expected["driveFile"]["driveFile"]["id"]
+        )
+    return False
+
+
+def _get_draft_receipt(key):
+    with transaction() as cur:
+        cur.execute(
+            """SELECT attempt_id,status,title,material,created_at,updated_at,google_draft_id,url
+               FROM google_classroom_draft_receipts WHERE teacher_id=%s AND google_subject=%s
+                 AND course_id=%s AND assignment_id=%s AND version=%s""", key,
+        )
+        return cur.fetchone()
+
+
+def _reconcile_draft_receipt(key, revision, receipt, draft=None):
+    teacher_id, _, course_id, assignment_id, version = key
+    values = (*key, receipt["attempt_id"], receipt["updated_at"])
+    where = (
+        " WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s "
+        "AND version=%s AND attempt_id=%s AND updated_at=%s AND status IN ('creating','uncertain')"
+    )
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, "classroom", revision)
+        cur.execute(
+            "SELECT class_id FROM assignments WHERE teacher_id=%s AND assignment_id=%s AND version=%s FOR SHARE",
+            (teacher_id, assignment_id, version),
+        )
+        material = cur.fetchone()
+        if not material:
+            raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
+        cur.execute(
+            """SELECT 1 FROM google_integration_sources
+               WHERE teacher_id=%s AND provider='classroom' AND external_id=%s
+                 AND (%s::uuid IS NULL OR class_id=%s) FOR SHARE""",
+            (teacher_id, course_id, material["class_id"], material["class_id"]),
+        )
+        if not cur.fetchone():
+            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+        if draft:
+            google_id = str(draft["id"])
+            url = _classroom_draft_url(draft, course_id)
+            cur.execute(
+                "UPDATE google_classroom_draft_receipts SET status='created',google_draft_id=%s,url=%s,updated_at=NOW()"
+                + where,
+                (google_id, url, *values),
+            )
+        else:
+            cur.execute("DELETE FROM google_classroom_draft_receipts" + where, values)
+        if not cur.rowcount:
+            raise SyncError("draft_changed", "The draft attempt changed. Close this dialog and check again.", 409)
+    return {"id": google_id, "url": url, "status": "existing"} if draft else {"status": "retry_allowed"}
+
+
+def _classroom_draft_url(draft, course_id):
+    course_url = f"https://classroom.google.com/c/{_q(course_id)}"
+    url = draft.get("alternateLink") or course_url
+    return url if isinstance(url, str) and url.startswith("https://classroom.google.com/") else course_url
+
+
+async def reconcile_draft(teacher_id, assignment_id, course_id, version, resolution, coursework_id=None):
+    classroom, _, _ = await asyncio.to_thread(
+        _draft_context, teacher_id, assignment_id, course_id, "link", version,
+    )
+    key = (teacher_id, classroom["google_subject"], course_id, assignment_id, version)
+    receipt = await asyncio.to_thread(_get_draft_receipt, key)
+    if not receipt:
+        raise SyncError("draft_not_found", "There is no unresolved draft attempt for this material.", 404)
+    if receipt["status"] == "created":
+        return {"id": receipt["google_draft_id"], "url": receipt["url"], "status": "existing"}
+    if not draft_recovery_ready(receipt["status"], receipt["updated_at"]):
+        raise SyncError("draft_wait", "Wait three minutes after the last attempt, then check Classroom again.", 409)
+    api = await api_for(teacher_id, "classroom", expected_revision=classroom["revision"])
+    api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, "classroom", classroom["revision"])
+    course_work = f"{CLASSROOM}/courses/{_q(course_id)}/courseWork"
+    fields = "id,courseId,title,materials,creationTime,alternateLink,state,associatedWithDeveloper"
+    draft = None
+    if resolution == "found":
+        if not coursework_id:
+            raise SyncError("draft_id_required", "Enter the Classroom assignment ID.")
+        draft = await api.json("GET", f"{course_work}/{_q(coursework_id)}", params={"fields": fields})
+        if str(draft.get("id")) != coursework_id or not matches_draft_receipt(draft, course_id, receipt):
+            raise SyncError("draft_mismatch", "The Classroom item does not match this draft attempt.", 409)
+    elif receipt["material"]:
+        rows = await api.pages(course_work, "courseWork", {
+            "courseWorkStates": ["DRAFT", "PUBLISHED"], "pageSize": 100,
+            "orderBy": "updateTime desc", "fields": f"nextPageToken,courseWork({fields})",
+        })
+        matches = [row for row in rows if matches_draft_receipt(row, course_id, receipt)]
+        if len(matches) > 1:
+            raise SyncError("draft_multiple", "There are multiple possible matches. Confirm the correct Classroom assignment ID.", 409)
+        if matches:
+            draft = matches[0]
+        elif any(possible_draft_receipt_match(row, course_id, receipt) for row in rows):
+            raise SyncError("draft_ambiguous", "Classroom has a possible match. Review that item before attempting another draft.", 409)
+    return await asyncio.to_thread(_reconcile_draft_receipt, key, classroom["revision"], receipt, draft)

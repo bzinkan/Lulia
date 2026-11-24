@@ -82,6 +82,7 @@ def _lesson(value: dict) -> dict:
         "hmh_url": safe_hmh_url(value.get("hmh_url")),
         "kind": kind,
         "archived": value.get("archived", False),
+        **({"source": "google_drive"} if value.get("source") == "google_drive" else {}),
     }
 
 
@@ -163,6 +164,7 @@ def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
                 **lesson,
                 "periods_taught": saved.get("periods_taught", 0),
                 "status": saved.get("status", "pending"),
+                **({"source": "google_drive"} if saved.get("source") == "google_drive" else {}),
             })
         by_unit[unit["id"]] = {**unit, "lessons": lessons}
     for unit in existing:

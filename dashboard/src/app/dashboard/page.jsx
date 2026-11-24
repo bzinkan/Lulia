@@ -1,5 +1,13 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { ScanLine } from 'lucide-react';
+import { useAuth } from '@/components/AuthContext';
+import ShareReportPanel from '@/components/report-share/ShareReportPanel';
+import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
+import { useReportShareConfig } from '@/lib/useReportShareConfig';
+import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
 import { useScrollReveal } from '@/lib/useScrollReveal';
 import { useDashboardHome } from '@/lib/useDashboardHome';
 import { useClassContext } from '@/components/ClassContext';
@@ -18,8 +26,21 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 export default function DashboardPage() {
   useScrollReveal();
   const { data, loading } = useDashboardHome();
-  const { activeClass } = useClassContext();
+  const { activeClass, activeClassId } = useClassContext();
+  const { teacher } = useAuth();
+  const router = useRouter();
   const lulia = useLulia();
+  const reportConfig = useReportShareConfig();
+  const [sharingClassId, setSharingClassId] = useState(null);
+  const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
+  useEffect(() => { setSharingClassId(null); }, [activeClassId]);
+
+  function useInNextWeek(summary) {
+    if (!queuePlanningNote(teacher?.teacher_id, activeClassId, summary)) return false;
+    setSharingClassId(null);
+    router.push('/next-week');
+    return true;
+  }
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto">
@@ -37,6 +58,22 @@ export default function DashboardPage() {
             Grade {activeClass.grade_level} · {activeClass.subject}
           </p>
         </div>
+      )}
+
+      {activeClassId && canShare && (
+        <div>
+          <button type="button" onClick={() => setSharingClassId(activeClassId)}
+            className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-stone-800">
+            <ScanLine className="h-4 w-4" aria-hidden /> Share a Report
+          </button>
+        </div>
+      )}
+      {activeClassId && sharingClassId === activeClassId && canShare && (
+        <ShareReportPanel key={activeClassId} classId={activeClassId} {...reportConfig}
+          onClose={() => setSharingClassId(null)} onAddToNextWeek={useInNextWeek} />
+      )}
+      {activeClassId && (
+        <GoogleRecommendations key={activeClassId} classId={activeClassId} onAddToNextWeek={useInNextWeek} />
       )}
 
       {/* The older greeting, only when Lulia's note could not load: never two greetings. */}

@@ -84,6 +84,42 @@ def material_source() -> str:
     return v if v in _VALID else "library"
 
 
+def report_share_providers() -> list[str]:
+    """Providers individually enabled after approving live report use."""
+    configured = set(os.environ.get("LULIA_REPORT_SHARE_PROVIDERS", "").lower().split(","))
+    configured = {value.strip() for value in configured}
+    return [provider for provider in ("ixl", "quill", "brainpop") if provider in configured]
+
+
+def report_share_modes() -> dict[str, list[str]]:
+    """Allow only explicitly validated outputs for approved providers."""
+    configured = set(os.environ.get("LULIA_REPORT_SHARE_MODES", "").lower().split(","))
+    configured = {value.strip() for value in configured}
+    return {
+        provider: [mode for mode in ("lessons", "growth", "grades") if f"{provider}:{mode}" in configured]
+        for provider in report_share_providers()
+    }
+
+
+def report_share_surfaces() -> list[str]:
+    """Each entry identifies a tested desktop browser, platform, and capture surface."""
+    configured = os.environ.get("LULIA_REPORT_SHARE_SURFACES", "").lower().split(",")
+    valid = {
+        f"{browser}:{platform}:{surface}"
+        for browser in ("chrome", "edge", "firefox", "safari")
+        for platform in (("macos",) if browser == "safari" else ("windows", "macos", "chromeos", "linux"))
+        for surface in ("browser", "window")
+    }
+    return sorted({value.strip() for value in configured} & valid)
+
+
+def report_share_synthetic() -> bool:
+    """Enable the fictional report sample independently of provider access."""
+    return os.environ.get("LULIA_REPORT_SHARE_SYNTHETIC", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
 def generation_enabled() -> bool:
     """True when every planner material should be generated instead of library-first."""
     return material_source() == "generate"
