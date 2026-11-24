@@ -19,6 +19,7 @@ from src.lms_agents.tools.class_intelligence import (
 )
 from src.lms_agents.tools.curriculum_units import load_state_units, standard_wordings
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.pacing_week import bind_pacing_day
 from src.lms_agents.tools.roster_privacy import TOKEN_RE
 
 MAX_NOTE_CHARS = 600
@@ -224,6 +225,12 @@ def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:
         if not isinstance(raw, dict):
             continue
         day = scrub_students(raw)
+        pacing_days = focus.get("pacing_days") or {}
+        if pacing_days:
+            day_key = str(day.get("day") or "").strip().lower()[:3]
+            if day_key in pacing_days:
+                held.append(bind_pacing_day(day, pacing_days[day_key], focus["pacing_instruction"][day_key]))
+            continue
         day["topic"] = clean_note(day.get("topic"))[:120] or clean_note(day.get("title"))[:120]
         if allowed:
             day_codes = _kept_codes(day.get("standards"), allowed, allowed_order)

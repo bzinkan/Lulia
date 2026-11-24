@@ -243,6 +243,10 @@ def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowe
         "practice, and keep the same number of minutes in each changed day. Refer to students only as "
         "they appear in the teacher's words; never invent a student's name."
     )
+    pacing_rule = (
+        'Keep the date, assigned lesson, and its standards. Use What are we covering? to change the schedule.'
+        if focus.get("paced") else ""
+    )
     user = f"""THIS WEEK COVERS:
 Unit: {focus.get('unit_name') or 'as the teacher described'}
 Teacher's note: {hidden_note or '(none)'}
@@ -258,6 +262,7 @@ THE TEACHER SAYS:
 {which}
 
 Material formats you may use: {', '.join(TEMPLATES)}.
+{pacing_rule}
 If the request needs a different unit or standard, change nothing and say they can choose it under "What are we covering?".
 If it is only a question, answer it and change nothing.
 
@@ -280,13 +285,15 @@ Put only days you changed in "days", each one complete. Respond with ONLY the JS
     return system, user
 
 
-def _model_view(days: list[dict]) -> list[dict]:
+def _model_view(days: list[dict], instruction: dict | None = None) -> list[dict]:
     return [
         {
             "day": d.get("day"),
             "date": d.get("date"),
             "title": d.get("title"),
             "topic": d.get("topic"),
+            **({"assigned_lesson": instruction[_day_key(d.get("day"))]}
+               if instruction and _day_key(d.get("day")) in instruction else {}),
             "standards": d.get("standards"),
             "procedures": d.get("procedures"),
             "work_orders": [
@@ -326,9 +333,14 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         cur.close()
         conn.close()
 
+    model_focus = {
+        "unit_name": focus.get("unit_name"),
+        "standards": focus.get("standards"),
+        "paced": bool(focus.get("pacing_days")),
+    }
     system, user = _prompts(
-        data, roster.hide_all(_model_view(days)), roster.hide(message), allowed_days,
-        roster.hide_all({k: v for k, v in focus.items() if k != "note"}), roster.hide(focus.get("note") or ""),
+        data, roster.hide_all(_model_view(days, focus.get("pacing_instruction"))), roster.hide(message), allowed_days,
+        roster.hide_all(model_focus), roster.hide(focus.get("note") or ""),
     )
     try:
         model = client or get_client(api_key=llm_api_key())

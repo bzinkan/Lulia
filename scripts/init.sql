@@ -1302,3 +1302,14 @@ CREATE TABLE class_standards_taught (
     taught_by UUID REFERENCES teachers(teacher_id) ON DELETE SET NULL,
     PRIMARY KEY (class_id, standard_code)
 );
+
+-- Optional pacing metadata and progress for the teacher's adopted curriculum.
+CREATE TABLE class_pacing_maps (
+    class_id UUID PRIMARY KEY REFERENCES classes(class_id) ON DELETE CASCADE,
+    revision INT NOT NULL CHECK (revision > 0),
+    map_data JSONB NOT NULL
+);
+
+INSERT INTO feature_flags (key, name, description, default_enabled)
+VALUES ('class_pacing', 'Class pacing', 'Plan next week from a class lesson sequence.', false)
+ON CONFLICT (key) DO NOTHING;

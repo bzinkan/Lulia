@@ -82,7 +82,7 @@ def _lesson_from_day(dp: dict, plan_id: str, status: str) -> dict:
             "description": str(p.get("description") or ""),
         })
     objective = dp.get("objective") or dp.get("learning_objective") or ""
-    return {
+    lesson = {
         "plan_id": plan_id,
         "plan_status": status,
         "title": str(dp.get("title") or "Lesson"),
@@ -90,6 +90,9 @@ def _lesson_from_day(dp: dict, plan_id: str, status: str) -> dict:
         "standards": [str(s) for s in (dp.get("standards") or []) if s],
         "procedures": procedures,
     }
+    if dp.get("pacing_lesson"):
+        lesson["pacing_lesson"] = dp["pacing_lesson"]
+    return lesson
 
 
 def lessons_by_date(plans: list[dict], start: date, end: date) -> dict[str, dict]:

@@ -26,7 +26,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_overlap_named
-from src.lms_agents.tools.standards_match import match_topic
+from src.lms_agents.tools.standards_match import match_topic, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -809,6 +809,7 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     subject = work_order.get("subject", "")
     grade = work_order.get("grade_level", "")
     teacher_id = work_order.get("teacher_id") or None
+    paced = work_order.get("standards_origin") == "pacing"
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -838,6 +839,19 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
               "ELSE 2 END), f.priority ASC")
 
     def _resolve_code(code: str) -> list[dict]:
+        if paced:
+            grade_sql, grade_params = grade_overlap_named("s.grade_level", grade)
+            cur.execute(
+                f"SELECT {_COLS} FROM standards s "
+                f"JOIN standards_frameworks f ON f.framework_id = s.framework_id "
+                f"WHERE s.code = %(code)s AND f.is_active AND {_SCOPE} "
+                f"AND s.subject ILIKE %(subject)s AND {grade_sql} "
+                f"ORDER BY {_ORDER}, f.framework_id, s.standard_id LIMIT 1",
+                {"code": code, "tid": teacher_id, "state": teacher_state,
+                 "subject": standards_subject(subject), **grade_params},
+            )
+            hit = cur.fetchone()
+            return [dict(hit)] if hit else []
         if teacher_id:
             # 1) Exact code inside the teacher's framework set — most accurate.
             cur.execute(
@@ -883,8 +897,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
             standards.extend(_resolve_code(code))
         if matched_upstream:
             standards_source = "topic_match:create"
-    elif matched_upstream:
-        standards_source = "topic_match:none"
+    elif matched_upstream or paced:
+        standards_source = "selected" if paced else "topic_match:none"
     else:
         # No explicit standards. Match the teacher's TOPIC first: the old
         # subject+grade pull returned the first 20 grade-level standards in
@@ -2979,7 +2993,7 @@ def _work_order_for_storage(work_order: dict) -> dict:
     }
 
 
-def create_pending_assignment(work_order: dict) -> str:
+def create_pending_assignment(work_order: dict, *, assigned_date: str | None = None) -> str:
     """Insert a placeholder 'generating' row up front so the client can poll
     GET /assignments/{id} while the crew runs in a background thread."""
     conn = get_connection()
@@ -2990,9 +3004,9 @@ def create_pending_assignment(work_order: dict) -> str:
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 plan_id, output_template_id, output_format, design_theme,
-                standards_ids, status, source_assignment_id, prepared_at, work_order)
+                standards_ids, status, source_assignment_id, prepared_at, assigned_date, work_order)
                VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, 'generating', %s::uuid,
-                       CASE WHEN %s THEN NOW() END, %s)""",
+                       CASE WHEN %s THEN NOW() END, %s::date, %s)""",
             (
                 assignment_id,
                 work_order.get("class_id"),
@@ -3006,6 +3020,7 @@ def create_pending_assignment(work_order: dict) -> str:
                 Json(work_order.get("standards_ids", [])),
                 work_order.get("source_assignment_id"),
                 bool(work_order.get("prepared")),
+                assigned_date,
                 Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe),
             ),
         )
