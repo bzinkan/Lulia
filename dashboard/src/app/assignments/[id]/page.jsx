@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
+import ExportMenu from '@/components/exports/ExportMenu';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -106,21 +107,6 @@ export default function AssignmentDetail() {
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-  }
-
-  // Decks only (Phase 3b): the PowerPoint is built on first request and cached
-  // by version; the teacher copy carries answers and speaker notes.
-  async function openPptx(variant) {
-    setBusy('pptx'); setNotice(null);
-    try {
-      const r = await apiFetch(`/api/v1/assignments/${params.id}/pptx?variant=${variant}&download=1`);
-      if (r?.pptx_url) window.open(r.pptx_url, '_blank', 'noopener');
-      else setNotice('The PowerPoint is not available for this deck yet.');
-    } catch (e) {
-      setNotice(e.message);
-    } finally {
-      setBusy(null);
-    }
   }
 
   // The PDF endpoint renders on first request (Playwright, server side) and
@@ -227,11 +213,9 @@ export default function AssignmentDetail() {
           {assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
             <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
           )}
-          {isDeck && (
-            <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn}>
-              {busy === 'pptx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-              PowerPoint
-            </button>
+          {assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
+            <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab}
+              label={isDeck ? 'PowerPoint' : 'Word & Google'} className={btn} />
           )}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}

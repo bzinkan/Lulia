@@ -80,6 +80,302 @@ def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     return data, len(pngs)
 
 
+# ---------------------------------------------------------------------------
+# The PowerPoint a teacher can edit (2026-11-24): the same slides in the same
+# order as ``slide_html_builder.deck_slides``, as text boxes instead of one
+# picture per slide, so the words can be changed in PowerPoint or Google Slides.
+# Drawings are pictures (visual_images). ``style="pictures"`` keeps the exact look.
+# ---------------------------------------------------------------------------
+STYLES = ("editable", "pictures")
+EDITABLE_LAYOUT = 1        # raise when the layout changes, so cached files are built again
+SLIDE_W, SLIDE_H = 13.333, 7.5
+TEAL, INK, GREY, CORAL, PAPER = "2F6F78", "2B2622", "6B625B", "C4553F", "F4EEE4"
+
+
+def _practice_visual(visual, teacher: bool):
+    """The drawing a practice slide shows, as ``slide_html_builder._visual_col`` does:
+    a labeling task for students, the answers on the teacher's deck."""
+    from src.lms_agents.tools.visual_renderer import for_answer_key
+    if not isinstance(visual, dict) or not visual.get("type"):
+        return None
+    if not teacher and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") and visual.get("labels"):
+        return {**visual, "hide_labels": True}
+    if teacher and visual.get("blanks"):
+        return {**visual, "reveal": True}
+    return for_answer_key(visual) if teacher else visual
+
+
+def _plain_visual(visual):
+    return visual if isinstance(visual, dict) and visual.get("type") else None
+
+
+def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> list[dict]:
+    """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
+    import re
+    from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short
+
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
+    grade = str(work_order.get("grade_level") or meta.get("grade") or "")
+    subject = str(work_order.get("subject") or meta.get("subject") or "")
+    codes: list[str] = []
+    for q in questions:
+        c = _short(q.get("standard_code"))
+        if c and c not in codes:
+            codes.append(c)
+    if not codes:
+        codes = [_short(c) for c in (work_order.get("standards_ids") or meta.get("codes") or []) if c]
+    title = deck.get("title") or content.get("title") or "Today's Lesson"
+    sub = " · ".join(b for b in (f"Grade {grade}" if grade else "", subject, " · ".join(codes[:3])) if b)
+    chip_meta = " · ".join(b for b in (f"Grade {grade}" if grade else "", subject) if b)
+    out: list[dict] = []
+
+    def add(kind, *, title="", chip="", notes="", **fields):
+        out.append({"kind": kind, "title": str(title or ""), "chip": chip, "notes": str(notes or ""), **fields})
+
+    add("title", title=title, sub=sub, notes=deck.get("title_notes") or "")
+    objective = str(deck.get("objective") or "").strip()
+    if objective:
+        sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+        terms = [e.get("term") if isinstance(e, dict) else e for e in (sc.get("vocabulary_box") or [])]
+        add("objective", title="Our goal", chip=f"Today · {chip_meta}".strip(" ·"), text=objective,
+            terms=[str(t) for t in terms if t][:4], notes=deck.get("objective_notes") or "")
+
+    passage = content.get("passage") if isinstance(content.get("passage"), dict) else None
+    if passage and str(passage.get("text") or "").strip():
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(passage["text"]).strip()) if p.strip()]
+        chunks, cur, words = [], [], 0
+        for i, p in enumerate(paragraphs, 1):
+            n = len(p.split())
+            if cur and words + n > 110:
+                chunks.append(cur)
+                cur, words = [], 0
+            cur.append((i, p))
+            words += n
+        if cur:
+            chunks.append(cur)
+        total = min(len(chunks), 4)
+        for k, chunk in enumerate(chunks[:4], 1):
+            label = f"Read {k} of {total}" if total > 1 else "Read"
+            add("passage", title=passage.get("title") or "Read", chip=f"{label} · {chip_meta}".strip(" ·"),
+                heading=(passage.get("title") or "") if k == 1 else "", paragraphs=chunk,
+                more=k == 4 and len(chunks) > 4,
+                notes=("Read aloud or have students read silently. " + str(passage.get("source") or "")).strip())
+
+    teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
+    for i, t in enumerate(teach, 1):
+        add("teach", title=t.get("title") or f"Teach {i}", chip=f"Teach {i} of {len(teach)} · {chip_meta}".strip(" ·"),
+            heading=str(t.get("title") or ""), bullets=[str(b) for b in (t.get("bullets") or []) if b],
+            visual=_plain_visual(t.get("visual")), notes=t.get("notes") or "")
+
+    we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
+    if we.get("problem"):
+        we_title = str(we.get("title") or "").strip()
+        add("worked", title=we.get("title") or "Try it together",
+            chip="Try it together · " + (we_title if we_title and we_title.lower() != "try it together" else chip_meta),
+            text=str(we.get("problem")), steps=[str(s) for s in (we.get("steps") or []) if s],
+            answer=str(we.get("answer") or ""), visual=_plain_visual(we.get("visual")), notes=we.get("notes") or "")
+
+    practice_notes = deck.get("practice_notes") if isinstance(deck.get("practice_notes"), dict) else {}
+    for q in questions:
+        n = q.get("question_number")
+        note = practice_notes.get(str(n)) or ""
+        if teacher:
+            note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
+        add("practice", title=f"Practice {n}", chip=f"Practice {n} · {chip_meta}".strip(" ·"),
+            text=str(q.get("question_text") or ""), answer=str(q.get("answer") or "") if teacher else "",
+            visual=_practice_visual(q.get("visual"), teacher), notes=note.strip())
+
+    closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
+    prompt = closing.get("prompt") or ""
+    if not prompt:
+        sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+        sp = sc.get("self_check_prompt")
+        prompt = " ".join(sp) if isinstance(sp, list) else (sp or "")
+    if prompt:
+        add("closing", title=closing.get("title") or "Before you go", chip=f"Before you go · {chip_meta}".strip(" ·"),
+            text=str(prompt), notes=closing.get("notes") or "")
+
+    if teacher and questions:
+        for start in range(0, len(questions), ANSWERS_PER_KEY_SLIDE):
+            chunk = questions[start:start + ANSWERS_PER_KEY_SLIDE]
+            label = "Answer key" + (f" ({start + 1}-{start + len(chunk)})" if len(questions) > ANSWERS_PER_KEY_SLIDE else "")
+            add("answer_key", title=label, chip=f"{label} · teacher only",
+                rows=[(q.get("question_number"), str(q.get("answer") or "")) for q in chunk],
+                notes="Teacher only: do not show to students.")
+    return out
+
+
+def _size_for(text: str, sizes: tuple[tuple[int, int], ...]) -> int:
+    """The largest type size whose length limit the text is under; the last otherwise."""
+    length = len(text or "")
+    for limit, size in sizes:
+        if length <= limit:
+            return size
+    return sizes[-1][1]
+
+
+def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
+    """A text box of (text, size, bold, color) paragraphs. Returns the shape."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    frame = shape.text_frame
+    frame.word_wrap = True
+    frame.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE}[anchor]
+    for i, (text, size, bold, color) in enumerate(paragraphs):
+        p = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
+        p.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER}[align]
+        p.space_after = Pt(size * 0.35)
+        run = p.add_run()
+        run.text = text
+        run.font.size = Pt(size)
+        run.font.bold = bold
+        run.font.name = "Arial"
+        run.font.color.rgb = RGBColor.from_string(color)
+    return shape
+
+
+def _place_picture(slide, picture, x, y, w, h) -> None:
+    import io
+    from pptx.util import Inches
+    if picture is None:
+        return
+    scale = min(w / picture.width_in, h / picture.height_in, 2.2)
+    pw, ph = picture.width_in * scale, picture.height_in * scale
+    slide.shapes.add_picture(io.BytesIO(picture.png), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2),
+                             Inches(pw), Inches(ph))
+
+
+def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
+    """{slide index: Picture} for every slide with a drawing, in one browser."""
+    from src.lms_agents.tools import template_renderer as tr
+    from src.lms_agents.tools.mermaid_renderer import warm
+    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_renderer import render_visual
+
+    wanted = [(i, s["visual"]) for i, s in enumerate(outline) if s.get("visual")]
+    if not wanted:
+        return {}
+    css, body = sheet_css({"grade": work_order.get("grade_level")}, row.get("design_theme"))
+    css += ("<style>.library-diagram .diagram-colour{display:inline!important;}"
+            ".library-diagram .diagram-ink{display:none!important;}</style>")
+    try:
+        warm({"questions": [{"visual": v} for _, v in wanted]}, tr._current_theme)
+    except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+        log.warning(f"[assignment_pptx] diagrams not warmed: {exc}")
+    htmls = []
+    for _, visual in wanted:
+        try:
+            htmls.append(render_visual(visual) or "")
+        except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+            log.warning(f"[assignment_pptx] drawing failed: {exc}")
+            htmls.append("")
+    drawn = draw(htmls, css=css, body_class=body, width_px=560)
+    return {i: pic for (i, _), pic in zip(wanted, drawn) if pic is not None}
+
+
+def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
+    """(pptx bytes, slide count) with text boxes a teacher can edit. SYNC: call via asyncio.to_thread."""
+    import io
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches, Pt
+
+    content = row.get("content_json")
+    if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
+        raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
+    teacher = normalize_variant(variant) == "teacher"
+    work_order = deck_work_order(row)
+    outline = deck_outline(content, work_order, teacher=teacher)
+    drawn = _deck_pictures(outline, work_order, row) if pictures else {}
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(SLIDE_W), Inches(SLIDE_H)
+    prs.core_properties.title = str(row.get("title") or "Slides")
+    prs.core_properties.author = "Lulia Lesson Lab"
+    blank = prs.slide_layouts[6]
+    margin, top = 0.6, 1.05
+    width = SLIDE_W - 2 * margin
+
+    for index, s in enumerate(outline):
+        slide = prs.slides.add_slide(blank)
+        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(0.14))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = RGBColor.from_string(TEAL)
+        bar.line.fill.background()
+        if s["chip"]:
+            _textbox(slide, margin, 0.3, width, 0.5, [(s["chip"], 14, True, GREY)])
+        picture = drawn.get(index)
+        text_w = width * 0.52 if picture else width
+        kind = s["kind"]
+
+        if kind == "title":
+            _textbox(slide, margin, 2.2, width, 2.4, [(s["title"], _size_for(s["title"], ((40, 54), (80, 44), (999, 36))), True, INK),
+                                                    (s["sub"], 24, False, GREY)], align="center", anchor="middle")
+            _textbox(slide, margin, 6.5, width, 0.5, [("Lulia Lesson Lab", 16, True, TEAL)], align="center")
+        elif kind == "objective":
+            paras = [("Our goal", 26, True, TEAL), (s["text"], _size_for(s["text"], ((90, 40), (160, 34), (999, 28))), False, INK)]
+            if s["terms"]:
+                paras.append(("Words to know: " + "   ·   ".join(s["terms"]), 24, False, GREY))
+            _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8, paras, align="center", anchor="middle")
+        elif kind == "passage":
+            paras = [(s["heading"], 28, True, INK)] if s["heading"] else []
+            words = sum(len(p.split()) for _, p in s["paragraphs"])
+            size = 24 if words <= 80 else 21 if words <= 110 else 18
+            paras += [(f"{n}  {p}", size, False, INK) for n, p in s["paragraphs"]]
+            if s["more"]:
+                paras.append(("(the rest is on your sheet)", 16, False, GREY))
+            _textbox(slide, margin, top, width, SLIDE_H - top - 0.4, paras)
+        elif kind == "teach":
+            size = _size_for(" ".join(s["bullets"]), ((160, 28), (260, 24), (999, 20)))
+            paras = [(s["heading"], 36, True, INK)] + [("•  " + b, size, False, INK) for b in s["bullets"]]
+            _textbox(slide, margin, top, text_w, SLIDE_H - top - 0.4, paras)
+        elif kind == "worked":
+            paras = [(s["text"], _size_for(s["text"], ((90, 30), (180, 26), (999, 22))), True, INK)]
+            paras += [(f"{i}.  {step}", 22, False, INK) for i, step in enumerate(s["steps"], 1)]
+            if s["answer"]:
+                paras.append((s["answer"], 26, True, TEAL))
+            _textbox(slide, margin, top, text_w, SLIDE_H - top - 0.4, paras)
+        elif kind == "practice":
+            _textbox(slide, margin, top, text_w, 3.6, [(s["text"], _size_for(s["text"], ((80, 34), (160, 28), (260, 24), (999, 20))), False, INK)])
+            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(margin), Inches(5.0), Inches(min(text_w, 6.0)), Inches(1.6))
+            box.fill.solid()
+            box.fill.fore_color.rgb = RGBColor.from_string(PAPER)
+            box.line.color.rgb = RGBColor.from_string(TEAL)
+            frame = box.text_frame
+            frame.word_wrap = True
+            run = frame.paragraphs[0].add_run()
+            run.text = f"Answer: {s['answer']}" if teacher else "Your answer"
+            run.font.size = Pt(_size_for(run.text, ((60, 24), (120, 20), (200, 16), (999, 13))) if teacher else 20)
+            run.font.bold = teacher
+            run.font.name = "Arial"
+            run.font.color.rgb = RGBColor.from_string(TEAL if teacher else GREY)
+        elif kind == "closing":
+            _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8,
+                     [(s["text"], _size_for(s["text"], ((90, 40), (180, 32), (999, 26))), True, INK)], align="center", anchor="middle")
+        elif kind == "answer_key":
+            rows = s["rows"]
+            half = (len(rows) + 1) // 2 if len(rows) > 5 else len(rows)
+            for col, chunk in enumerate((rows[:half], rows[half:])):
+                if chunk:
+                    size = _size_for(" ".join(a for _, a in chunk), ((200, 22), (380, 18), (600, 15), (9999, 12)))
+                    _textbox(slide, margin + col * width / 2, top, width / 2 - 0.2, SLIDE_H - top - 0.4,
+                             [(f"{n}.  {a}", size, False, INK) for n, a in chunk])
+        if picture is not None:
+            _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, SLIDE_H - top - 0.4)
+        if teacher and s["notes"]:
+            slide.notes_slide.notes_text_frame.text = s["notes"]
+
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue(), len(outline)
+
+
 def ensure_pptx(
     assignment_id: str,
     row: dict,
@@ -87,20 +383,25 @@ def ensure_pptx(
     *,
     download_name: str | None = None,
     force: bool = False,
+    style: str = "pictures",
 ) -> dict[str, Any]:
-    """Build (or reuse) the PPTX for ``row`` and return ``{key, url, cached, variant, version, slide_count}``."""
+    """Build (or reuse) the PPTX for ``row`` and return ``{key, url, cached, variant, version, slide_count}``.
+    ``style`` is "pictures" (one picture per slide, the exact look) or "editable" (text boxes)."""
     from src.lms_agents.tools import storage
 
     variant = normalize_variant(variant)
     if (row.get("output_template_id") or "") != DECK_TEMPLATE:
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
+    editable = style == "editable"
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
+    if editable:
+        key = key[: -len(".pptx")] + f".edit{EDITABLE_LAYOUT}.pptx"
     bucket = bucket_name()
     cached = (not force) and storage.exists(bucket, key)
     slide_count = None
     if not cached:
-        data, slide_count = build_pptx_bytes(row, variant)
+        data, slide_count = (build_editable_pptx_bytes if editable else build_pptx_bytes)(row, variant)
         storage.put_bytes(bucket, key, data, content_type=PPTX_MIME)
         log.info(f"[assignment_pptx] built {key} ({len(data)} bytes, {slide_count} slides)")
     else:
@@ -108,3 +409,14 @@ def ensure_pptx(
         slide_count = ((content.get("deck") or {}).get("slide_count")) if isinstance(content.get("deck"), dict) else None
     url = storage.presigned_get(bucket, key, download_name=download_name)
     return {"key": key, "url": url, "cached": cached, "variant": variant, "version": version, "slide_count": slide_count}
+
+
+def pptx_bytes(assignment_id: str, row: dict, variant: str = "student", style: str = "editable") -> bytes:
+    """The file's bytes, built once and kept with the others (for Save to Google Drive)."""
+    import io
+    from src.lms_agents.tools import storage
+
+    info = ensure_pptx(assignment_id, row, variant, style=style)
+    buffer = io.BytesIO()
+    storage.get_to_fileobj(bucket_name(), info["key"], buffer)
+    return buffer.getvalue()

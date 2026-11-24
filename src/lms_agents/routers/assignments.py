@@ -812,13 +812,15 @@ async def assignment_pptx(
     assignment_id: UUID,
     variant: str = "student",
     download: bool = False,
+    style: str = "editable",
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """PowerPoint of a stored slide deck (chat-first Phase 3b). The slides are
-    rasterized once with Playwright and packed by deck_assembler, cached per
-    (assignment, version, variant) in the generated bucket and served through a
-    short-lived URL. The teacher variant carries the answers and speaker notes
+    """PowerPoint of a stored slide deck (chat-first Phase 3b). ``style=editable``
+    (the default) has text boxes a teacher can change; ``style=pictures`` is one
+    picture per slide, rasterized with Playwright, with the exact look. Cached per
+    (assignment, version, variant, style) in the generated bucket and served through
+    a short-lived URL. The teacher variant carries the answers and speaker notes
     and is owner-only; the student variant follows the assignment's visibility."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
@@ -842,9 +844,10 @@ async def assignment_pptx(
     if download:
         safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
         download_name = f"{safe_title} - {'Teacher' if variant == 'teacher' else 'Student'}.pptx"
+    style = style if style in ("editable", "pictures") else "editable"
     try:
         info = await asyncio.to_thread(
-            ensure_pptx, str(assignment_id), dict(row), variant, download_name=download_name
+            ensure_pptx, str(assignment_id), dict(row), variant, download_name=download_name, style=style
         )
     except PptxUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
@@ -853,7 +856,7 @@ async def assignment_pptx(
         return JSONResponse({"error": f"PowerPoint export failed: {exc}"}, status_code=502)
     from src.lms_agents.tools.assignment_events import record as record_event
     record_event("pptx", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
-                 variant=variant, download=bool(download), cached=info.get("cached"))
+                 variant=variant, download=bool(download), cached=info.get("cached"), style=style)
     return {
         "assignment_id": str(assignment_id),
         "variant": info["variant"],
@@ -862,6 +865,54 @@ async def assignment_pptx(
         "cached": info["cached"],
         "slide_count": info.get("slide_count"),
     }
+
+
+@router.get("/{assignment_id}/docx")
+async def assignment_docx(
+    assignment_id: UUID,
+    variant: str = "student",
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A Word copy of a stored sheet, built from its content and key with no model
+    and cached per version like the PDF. The answer-key variant is owner-only."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
+        "content_json, work_order, answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    is_owner = str(teacher_id) == str(row["teacher_id"])
+    if not is_owner and row.get("visibility") != "public":
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable, ensure_docx
+    from src.lms_agents.tools.assignment_pdf import normalize_variant
+    variant = normalize_variant(variant)
+    if variant == "teacher" and not is_owner:
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    if str(row.get("status") or "complete") not in ("complete", "completed", "ready"):
+        return JSONResponse({"error": "Wait until the sheet is ready.", "status": row.get("status")}, status_code=409)
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "sheet").strip()[:80]
+        download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.docx"
+    try:
+        info = await asyncio.to_thread(ensure_docx, str(assignment_id), dict(row), variant, download_name=download_name)
+    except DocxUnavailable as exc:
+        return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface build/storage failures as 502
+        log.error(f"[Assignments] Word export failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": "The Word file could not be made. Try again."}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("docx", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 variant=variant, download=bool(download), cached=info.get("cached"))
+    return {"assignment_id": str(assignment_id), "variant": info["variant"], "version": info["version"],
+            "docx_url": info["url"], "cached": info["cached"]}
 
 
 @router.get("/{assignment_id}/pdf")

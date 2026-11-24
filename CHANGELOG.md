@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 66 — Word, Excel and Google files (2026-11-24)
+
+Brian asked for teachers to be able to take their materials into Word and Excel, and into Google Docs, Sheets, Slides and Forms, and said Settings did not need its Canva and "Currently unavailable" cards. (Phase 65 is the password sign-in work on its own branch.)
+
+- **Word.** `GET /assignments/{id}/docx` (student copy, or the key) is built from the stored content and key with python-docx (`tools/assignment_docx.py`), with no model. Drawings are pictures, drawn once in Chromium with the sheet's own look (`tools/visual_images.py`). Packets keep their nights, study guides their sections, quizzes their points and a score line, and task cards end with a recording sheet. A key fix (`key_corrections`) shows on the key and gets its own cached file. Fixed shelf copies, decks and online activities have no Word file.
+- **A PowerPoint you can edit.** `GET /assignments/{id}/pptx` now defaults to `style=editable`: the same slides in the same order as the picture deck (`assignment_pptx.deck_outline`, tested against `deck_slides`), as text boxes, with drawings as pictures and speaker notes on the teacher copy. `style=pictures` keeps the exact look.
+- **Excel.** `GET /class-folders/{id}/gradebook.xlsx` has approved grades only, from the same rows as the CSV (`gradebook_table`), and `class-list.xlsx` has the class list (`tools/office_sheets.py`). Numbers stay numbers and names stay text.
+- **Google, through the Drive connection only.** `POST /google-exports` (`tools/google_exports.py`) uploads the Word, PowerPoint or Excel file and lets Google convert it into a Google Doc, Slides or Sheet. It also makes a Google Form quiz from a sheet: a name question, the passage, choice questions that mark themselves when the key names one choice, short answers that mark themselves against the key's accepted answers (only the fixed answer after a key fix), and longer answers left for the teacher. Drawings go in from short-lived links, which Google can only fetch where the files address is public (production). Every file is a row in `google_exports` (alembic 0026), so a second click opens the same file, and Send to Classroom as draft offers a Form's student link.
+- **Connect where it is used.** The More (Word & Google) menu on the Create pane and the material page, Save to Google Sheets in a class folder, and Send to Classroom ask Google for permission on the spot and come back to finish (`connectAndReturn`, `takeResume`). The Classroom draft window links a Classroom course to the class itself.
+- **Settings.** Canva is gone. An Account card shows who is signed in. The Google section appears only when the server has Google switched on, lists what is connected, and never says "Currently unavailable".
+- **Not checked against real Google.** Everything Google is tested with a stand-in, because the live site has no Drive keys yet. The Word files and editable decks were checked by opening them in Word and PowerPoint. Tests: `tests/test_office_exports.py`.
+
 ## Phase 65 — Email and password sign-in, with reset by email (2026-11-24)
 
 Brian asked for teachers to sign in with an email and password as well as Google, with a way to reset a forgotten password by email.
@@ -10,7 +22,7 @@ Brian asked for teachers to sign in with an email and password as well as Google
 - **Google and passwords together:** a reset proves the address (`email_verified_at`), so Google keeps that password when it links. A password nobody proved is still removed when Google signs in with the same address, and its sessions end.
 - **Weak passwords** get plain words: under 8 characters, over 72 bytes, the email address, or a common password.
 - **Email:** `tools/email_sender.py` sends through Amazon SES (`infra/terraform/email.tf`: the domain identity and three DKIM records). The domain's SPF `-all` and strict DMARC stay; SES's DKIM signature passes DMARC. Local runs write the email, link included, to the API log.
-- **Infra:** the API role and the permission boundary may send only as `noreply@lulialessonlab.com`; `lulia-dev` may manage that one SES identity. `docker-compose.yml` sets `SIGNIN_ORIGINS` for the local dashboard. Alembic 0026 is additive.
+- **Infra:** the API role and the permission boundary may send only as `noreply@lulialessonlab.com`; `lulia-dev` may manage that one SES identity. `docker-compose.yml` sets `SIGNIN_ORIGINS` for the local dashboard. Alembic 0027 is additive.
 - Not done: Brian's grant, the Terraform apply and Deploy, and SES production access for the shared account. Until AWS grants it, reset emails reach only addresses verified in SES.
 - Tests: `tests/test_password_signin.py` (34).
 

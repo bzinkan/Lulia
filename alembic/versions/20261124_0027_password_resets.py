@@ -1,7 +1,7 @@
 """Email and password sign-in in production: reset links and ended sessions.
 
-Revision ID: 0026_password_resets
-Revises: 0025_google_draft_recovery
+Revision ID: 0027_password_resets
+Revises: 0026_google_exports
 Create Date: 2026-11-24
 
 Phase 65. `password_resets` holds one row per emailed reset link. Only a SHA-256 of the
@@ -19,8 +19,8 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0026_password_resets"
-down_revision: Union[str, Sequence[str], None] = "0025_google_draft_recovery"
+revision: str = "0027_password_resets"
+down_revision: Union[str, Sequence[str], None] = "0026_google_exports"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
