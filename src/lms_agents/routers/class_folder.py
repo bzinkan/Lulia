@@ -263,9 +263,11 @@ def _points(value: float) -> str:
     return f"{value:g}"
 
 
-def gradebook_csv(roster: list[dict], papers: list[dict]) -> str:
-    """One row per student, one column per sheet, approved papers only. ``papers`` is
-    newest first, so a student with two approved papers on a sheet shows the newest."""
+def gradebook_table(roster: list[dict], papers: list[dict]) -> tuple[list[str], list[list]]:
+    """The gradebook as values: one row per student, one column per sheet, approved
+    papers only. ``papers`` is newest first, so a student with two approved papers on
+    a sheet shows the newest. Numbers stay numbers (None for an empty cell), so the
+    CSV and the Excel file are written from the same rows."""
     sheets: dict[str, dict] = {}
     for paper in sorted(papers, key=lambda p: p["created_at"]):
         sheet = sheets.setdefault(paper["assignment_id"], {"title": paper["title"], "date": paper["created_at"],
@@ -276,34 +278,81 @@ def gradebook_csv(roster: list[dict], papers: list[dict]) -> str:
     for paper in papers:
         best.setdefault((paper["student_id"], paper["assignment_id"]), paper)
 
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\r\n")
     head = ["Class number", "Student"]
     for key in columns:
         sheet = sheets[key]
-        head.append(safe_cell(f"{sheet['title']} ({sheet['date']:%b} {sheet['date'].day}, {_points(sheet['possible'])} pts)"))
-    writer.writerow(head + ["Total earned", "Total possible", "Percent"])
+        head.append(f"{sheet['title']} ({sheet['date']:%b} {sheet['date'].day}, {_points(sheet['possible'])} pts)")
+    head += ["Total earned", "Total possible", "Percent"]
+    rows: list[list] = []
     for student in roster:
         earned, possible, cells = 0.0, 0.0, []
         for key in columns:
             paper = best.get((student["student_id"], key))
             if paper is None:
-                cells.append("")
+                cells.append(None)
                 continue
             earned += float(paper["earned"] or 0)
             possible += float(paper["possible"] or 0)
-            cells.append(_points(float(paper["earned"] or 0)))
+            cells.append(float(paper["earned"] or 0))
         number = student.get("class_number")
-        percent = f"{earned / possible * 100:.1f}" if possible else ""
-        writer.writerow([number if number is not None and number >= 0 else "",
-                         safe_cell((student.get("display_name") or "").strip() or f"Student {number}")]
-                        + cells + [_points(earned) if possible else "", _points(possible) if possible else "", percent])
+        rows.append([number if number is not None and number >= 0 else None,
+                     (student.get("display_name") or "").strip() or f"Student {number}"]
+                    + cells + [earned if possible else None, possible if possible else None,
+                               round(earned / possible * 100, 1) if possible else None])
+    return head, rows
+
+
+def gradebook_csv(roster: list[dict], papers: list[dict]) -> str:
+    head, rows = gradebook_table(roster, papers)
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow([head[0], head[1]] + [safe_cell(h) for h in head[2:]])
+    for row in rows:
+        number, name, *cells = row
+        *marks, earned, possible, percent = cells
+        writer.writerow(["" if number is None else number, safe_cell(name)]
+                        + ["" if m is None else _points(m) for m in marks]
+                        + ["" if earned is None else _points(earned), "" if possible is None else _points(possible),
+                           "" if percent is None else f"{percent:.1f}"])
     return "﻿" + out.getvalue()
 
 
-@router.get("/{class_id}/gradebook.csv")
-async def gradebook(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+def _file_name(cls: dict) -> str:
+    return re.sub(r"[^A-Za-z0-9 _.-]+", " ", cls.get("name") or "class").strip()[:60] or "class"
+
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/{class_id}/gradebook.xlsx")
+async def gradebook_excel(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The gradebook as an Excel file (approved papers only), the same rows as the CSV."""
+    from src.lms_agents.tools.office_sheets import gradebook_xlsx
+    cls, roster, papers = _gradebook_data(conn, str(class_id), teacher_id)
+    head, rows = gradebook_table(roster, papers)
+    name = _file_name(cls)
+    return Response(gradebook_xlsx(cls.get("name") or "Class", head, rows), media_type=XLSX_MIME,
+                    headers={"Content-Disposition": f'attachment; filename="{name} gradebook.xlsx"'})
+
+
+@router.get("/{class_id}/class-list.xlsx")
+async def class_list_excel(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The class list (numbers and names) as an Excel file."""
+    from src.lms_agents.tools.office_sheets import class_list_xlsx
     cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class_or_404(cur, cid, teacher_id)
+    finally:
+        cur.close()
+    roster = sheet_codes.roster(conn, cid)
+    name = _file_name(cls)
+    return Response(class_list_xlsx(cls.get("name") or "Class", roster), media_type=XLSX_MIME,
+                    headers={"Content-Disposition": f'attachment; filename="{name} class list.xlsx"'})
+
+
+def _gradebook_data(conn, cid: str, teacher_id: str) -> tuple[dict, list[dict], list[dict]]:
+    """(class, roster, approved papers) for one teacher's class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cls = _class_or_404(cur, cid, teacher_id)
@@ -328,6 +377,12 @@ async def gradebook(class_id: UUID, teacher_id: str = Depends(require_teacher), 
             roster += [dict(r) for r in cur.fetchall()]
     finally:
         cur.close()
-    name = re.sub(r"[^A-Za-z0-9 _.-]+", " ", cls.get("name") or "class").strip()[:60] or "class"
+    return cls, roster, papers
+
+
+@router.get("/{class_id}/gradebook.csv")
+async def gradebook(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    cls, roster, papers = _gradebook_data(conn, str(class_id), teacher_id)
+    name = _file_name(cls)
     return Response(gradebook_csv(roster, papers), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name} gradebook.csv"'})

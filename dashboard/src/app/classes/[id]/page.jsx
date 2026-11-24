@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  ArrowLeft, CalendarDays, CheckCircle, ChevronDown, ChevronRight, Download, FileText, Loader2, Printer, ScanLine, Users,
+  ArrowLeft, CalendarDays, CheckCircle, ChevronDown, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
 } from 'lucide-react';
-import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import ClassListEditor from '@/components/classes/ClassListEditor';
+import ClassFiles from '@/components/exports/ClassFiles';
 import {
   addDays, apiError, currentSchoolWeek, DAY_TYPE_BY_ID, fromIso, iso, materialKind,
 } from '@/components/calendar/calendarShared';
@@ -205,35 +206,15 @@ function SheetPapers({ classId, assignmentId }) {
 function Grades({ classId, className }) {
   const { data, error } = useTabData(`/api/v1/class-folders/${classId}/grades`);
   const [open, setOpen] = useState(null);
-  const [fileError, setFileError] = useState(null);
-  const [saving, setSaving] = useState(false);
-
-  async function downloadGradebook() {
-    setSaving(true); setFileError(null);
-    try {
-      const res = await fetch(`${API_BASE}/api/v1/class-folders/${classId}/gradebook.csv`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
-      if (!res.ok) throw new Error('The gradebook could not be made.');
-      const url = URL.createObjectURL(await res.blob());
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${(className || 'class').replace(/[\\/:*?"<>|]+/g, ' ')} gradebook.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (e) { setFileError(e.message); }
-    setSaving(false);
-  }
 
   if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
   if (!data) return <Loading />;
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-3 mb-3">
-        <p className="flex-1 min-w-[220px] text-[13px]" style={{ color: 'var(--text-mid)' }}>The gradebook file has approved grades only. It opens in Excel or Google Sheets, so you can copy grades into your school&apos;s system.</p>
-        <button type="button" disabled={saving} onClick={downloadGradebook} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold text-white disabled:opacity-60" style={{ background: 'var(--teal)' }}>
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download gradebook
-        </button>
+      <div className="flex flex-wrap items-start gap-3 mb-3">
+        <p className="flex-1 min-w-[220px] text-[13px]" style={{ color: 'var(--text-mid)' }}>The gradebook has approved grades only. It opens in Excel or Google Sheets, so you can copy grades into your school&apos;s system.</p>
+        <ClassFiles classId={classId} className={className} sheet="gradebook" />
       </div>
-      {fileError && <p className="text-[13px] mb-2" style={{ color: 'var(--red)' }}>{fileError}</p>}
       {data.items.length === 0 ? <Empty>No papers yet. Scan a stack and the grades land here.</Empty> : (
         <ul className="rounded-card overflow-hidden" style={panel}>
           {data.items.map((g, index) => {
@@ -335,7 +316,14 @@ export default function ClassFolder() {
       {tab === 'materials' && <Materials classId={id} />}
       {tab === 'scans' && <Scans classId={id} />}
       {tab === 'grades' && <Grades classId={id} className={folder.name} />}
-      {tab === 'students' && <ClassListEditor classId={id} onSaved={loadFolder} />}
+      {tab === 'students' && (
+        <div>
+          <div className="flex justify-end mb-3">
+            <ClassFiles classId={id} className={folder.name} sheet="class_list" primary={false} />
+          </div>
+          <ClassListEditor classId={id} onSaved={loadFolder} />
+        </div>
+      )}
     </div>
   );
 }

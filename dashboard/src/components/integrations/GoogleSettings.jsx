@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, HardDrive, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useClassContext } from '@/components/ClassContext';
-import { googleJson, googleRequest, pickGoogleDriveFile, startGoogleConnection, takeDraftReturn } from '@/lib/googleIntegrations';
+import { googleJson, googleRequest, pickGoogleDriveFile, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
 const services = [
@@ -24,12 +24,26 @@ function callbackNotice() {
   url.searchParams.delete('google_integration');
   url.searchParams.delete('google_result');
   window.history.replaceState(window.history.state, '', url);
+  // Connected from a button somewhere else: go straight back, where the button finishes its job.
+  const back = takeGoogleReturn();
+  if (result === 'connected' && back) {
+    window.location.replace(back);
+    return { message: `${service.name} connected. Taking you back…`, leaving: true };
+  }
+  if (back) return { message: callbackMessage(service, result), back };
   if (result === 'connected') return { message: `${service.name} connected.`, draftAssignment: provider === 'classroom' ? takeDraftReturn() : null };
   if (provider === 'classroom') takeDraftReturn();
   if (result === 'account_mismatch') return { message: 'Choose the same Classroom account to allow assignment drafts.' };
   if (result === 'denied') return { message: `${service.name} access was declined.` };
   if (result === 'blocked') return { message: `Your Google Workspace may block ${service.name} access. Ask your school’s Google administrator to allow Lulia.` };
   return { message: `${service.name} could not connect. Try connecting again.` };
+}
+
+function callbackMessage(service, result) {
+  if (result === 'denied') return `${service.name} access was declined.`;
+  if (result === 'blocked') return `Your Google Workspace may block ${service.name} access. Ask your school’s Google administrator to allow Lulia.`;
+  if (result === 'account_mismatch') return 'Choose the same Google account for Drive and Classroom.';
+  return `${service.name} could not connect. Try again.`;
 }
 
 function SourceList({ sources, classes, onRemove, busy }) {
@@ -63,6 +77,7 @@ export default function GoogleSettings() {
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const [draftAssignment, setDraftAssignment] = useState(null);
+  const [backTo, setBackTo] = useState(null);
   const [error, setError] = useState('');
   const selectedClass = classes.some((item) => item.class_id === classId) ? classId : (activeClassId || '');
 
@@ -84,6 +99,8 @@ export default function GoogleSettings() {
     if (callback) {
       setNotice(callback.message);
       setDraftAssignment(callback.draftAssignment ?? null);
+      setBackTo(callback.back ?? null);
+      if (callback.leaving) return () => controller.abort();
     }
     load(controller.signal).catch((cause) => {
       if (!controller.signal.aborted) setError(integrationError(cause).message);
@@ -139,14 +156,20 @@ export default function GoogleSettings() {
     });
   }
 
+  // Google is switched off on this server: there is nothing to show or connect.
+  const offered = providers && Object.values(providers).some((service) => service.enabled);
+  if (providers && !offered && !notice) return null;
+
   return (
     <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="integrations-heading">
-      <h2 id="integrations-heading" className="font-serif text-xl text-gray-900">Integrations</h2>
+      <h2 id="integrations-heading" className="font-serif text-xl text-gray-900">Google</h2>
+      <p className="mt-1 text-sm text-gray-500">Lulia asks Google for permission the first time you save to Drive, make a Google Form or send to Classroom. What you connected is listed here.</p>
       {notice && <p role="status" className="mt-3 text-sm text-gray-700">{notice}</p>}
       {draftAssignment && <Link href={'/assignments/' + draftAssignment} className="mt-2 inline-block text-sm font-semibold underline">Return to your material</Link>}
+      {backTo && <a href={backTo} className="mt-2 inline-block text-sm font-semibold underline">Go back</a>}
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-      {!providers && !error && <p className="mt-3 text-sm text-gray-500">Checking available integrations…</p>}
-      {providers && (
+      {!providers && !error && <p className="mt-3 text-sm text-gray-500">Checking Google connections…</p>}
+      {providers && offered && (
         <>
           {Object.values(providers).some((service) => service.enabled && service.connected) && (
             <label className="mt-4 block text-sm font-semibold text-gray-700">
@@ -160,7 +183,7 @@ export default function GoogleSettings() {
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             {services.map(({ id, name, icon: Icon, description }) => {
               const state = providers[id];
-              if (!state) return null;
+              if (!state || !state.enabled) return null;
               const serviceSources = sources.filter((source) => source.provider === id);
               const reconnect = ['reconnect', 'reconnect_required', 'expired', 'revoked'].includes(state.status);
               const stored = state.connected || reconnect;
@@ -173,12 +196,12 @@ export default function GoogleSettings() {
                   <p className="text-sm text-gray-600">{description}</p>
                   {stored && <p className="text-sm font-medium text-gray-800">{state.email}</p>}
                   {stored && <p className="text-xs text-gray-500">Last successful check {state.last_success_at ? new Date(state.last_success_at).toLocaleString() : 'is pending.'}{state.status === 'stale' ? ' Showing the last available results.' : ''}</p>}
-                  {state.enabled && (!state.connected || reconnect) && (
-                    <button className={primary} type="button" disabled={Boolean(busy)} onClick={() => act(id, () => startGoogleConnection(id), { reload: false })}>
+                  {!stored && <p className="text-sm text-gray-500">Not connected.</p>}
+                  {(!state.connected || reconnect) && (
+                    <button className={reconnect ? primary : button} type="button" disabled={Boolean(busy)} onClick={() => act(id, () => startGoogleConnection(id), { reload: false })}>
                       {reconnect ? `Reconnect ${name}` : `Connect ${name}`}
                     </button>
                   )}
-                  {!state.enabled && <p className="text-sm text-gray-500">Currently unavailable.</p>}
                   {stored && (
                     <>
                       <label className="flex items-center gap-2 text-sm font-medium text-gray-700">

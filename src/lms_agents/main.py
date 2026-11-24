@@ -204,7 +204,7 @@ async def readiness_check():
 # --- Route registration ---
 from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
-    grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync,
+    grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync, google_exports,
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing,
@@ -227,6 +227,7 @@ app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(classroom.router, prefix="/api/v1")
 app.include_router(google_connections.router, prefix="/api/v1")
 app.include_router(google_integration_sync.router, prefix="/api/v1")
+app.include_router(google_exports.router, prefix="/api/v1")  # Word, Excel and Google files
 app.include_router(calendar.router, prefix="/api/v1")
 app.include_router(credits.router, prefix="/api/v1")
 app.include_router(accommodations.router, prefix="/api/v1")

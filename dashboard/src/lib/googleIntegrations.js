@@ -32,6 +32,63 @@ export async function startGoogleConnection(provider, write = false, beforeNavig
   window.location.assign(result.authorization_url);
 }
 
+// Connect where the teacher is: Google's permission page, then straight back to
+// this page (Settings forwards the return), where `resume` finishes what was asked.
+const RETURN_KEY = 'lulia.google.return';
+const RESUME_KEY = 'lulia.google.resume';
+const RETURN_MINUTES = 15;
+
+export function connectAndReturn(provider, { write = false, resume = null } = {}) {
+  return startGoogleConnection(provider, write, () => {
+    try {
+      window.sessionStorage.setItem(RETURN_KEY, JSON.stringify({
+        path: window.location.pathname + window.location.search, resume, at: Date.now(),
+      }));
+    } catch {}
+  });
+}
+
+/** On the page Google sent the teacher back to: where to go next, or null. */
+export function takeGoogleReturn() {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(RETURN_KEY) || 'null');
+    window.sessionStorage.removeItem(RETURN_KEY);
+    if (!saved || typeof saved.path !== 'string' || !saved.path.startsWith('/') || saved.path.startsWith('//')) return null;
+    if (Date.now() - Number(saved.at || 0) > RETURN_MINUTES * 60_000) return null;
+    if (saved.resume) window.sessionStorage.setItem(RESUME_KEY, JSON.stringify(saved.resume));
+    return saved.path;
+  } catch {
+    return null;
+  }
+}
+
+/** The step to finish after coming back, when `matches` says it belongs to this button. */
+export function takeResume(matches) {
+  try {
+    const resume = JSON.parse(window.sessionStorage.getItem(RESUME_KEY) || 'null');
+    if (!resume || !matches(resume)) return null;
+    window.sessionStorage.removeItem(RESUME_KEY);
+    return resume;
+  } catch {
+    return null;
+  }
+}
+
+// One status read per page load: which Google connections the server offers and
+// whether this teacher has them. Buttons hide themselves when Google is switched off.
+let providersLoad;
+
+export function loadGoogleProviders() {
+  if (!providersLoad) {
+    providersLoad = googleRequest('').then((r) => r?.providers || {}).catch(() => ({}));
+  }
+  return providersLoad;
+}
+
+export function forgetGoogleProviders() {
+  providersLoad = undefined;
+}
+
 let pickerLoad;
 
 function loadPicker() {

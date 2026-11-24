@@ -1,0 +1,138 @@
+"""Save to Google Drive: a sheet as a Google Doc, a deck as Google Slides, a class's
+gradebook or class list as a Google Sheet, and a quiz as a Google Form.
+
+All of it needs only the Drive connection (``drive.file``). When Drive is not
+connected the answer is 409 ``disconnected`` and the page asks Google for
+permission right there, then comes back. When the server has Drive switched off
+the answer is 404 ``disabled`` and the page shows no Google options at all.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel
+
+from src.lms_agents.routers.google_integration_sync import service_errors
+from src.lms_agents.tools import google_connections as connections
+from src.lms_agents.tools import google_exports as exports
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.db import get_connection
+
+router = APIRouter(prefix="/google-exports", tags=["Google exports"])
+READY = ("complete", "completed", "ready")
+
+
+class ExportRequest(BaseModel):
+    kind: Literal["doc", "slides", "sheet", "form"]
+    assignment_id: UUID | None = None
+    class_id: UUID | None = None
+    variant: Literal["student", "teacher"] = "student"
+    sheet: Literal["gradebook", "class_list"] = "gradebook"
+    again: bool = False
+
+
+def get_db():
+    conn = get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _assignment(conn, assignment_id: str, teacher_id: str) -> dict:
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            "SELECT assignment_id::text, teacher_id::text, status, title, version, output_template_id, design_theme, "
+            "content_json, work_order, answer_key, key_corrections FROM assignments WHERE assignment_id = %s::uuid",
+            (assignment_id,),
+        )
+        row = cur.fetchone()
+    finally:
+        cur.close()
+    if not row or str(row["teacher_id"]) != str(teacher_id):
+        raise HTTPException(404, detail={"code": "not_found", "message": "Material not found."})
+    if str(row.get("status") or "complete") not in READY:
+        raise HTTPException(409, detail={"code": "not_ready", "message": "Wait until the material is ready."})
+    return dict(row)
+
+
+def _unavailable(message: str) -> HTTPException:
+    return HTTPException(409, detail={"code": "unavailable", "message": message})
+
+
+@router.post("")
+async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools.assignment_events import record as record_event
+
+    with service_errors():
+        connections.require_provider("drive")
+        if req.kind == "sheet":
+            if not req.class_id:
+                raise HTTPException(422, detail={"code": "class_required", "message": "Choose a class first."})
+            from src.lms_agents.routers.class_folder import _gradebook_data, gradebook_table
+            from src.lms_agents.tools import sheet_codes
+            from src.lms_agents.tools.office_sheets import class_list_xlsx, gradebook_xlsx
+            cls, roster, papers = _gradebook_data(conn, str(req.class_id), teacher_id)
+            name = cls.get("name") or "Class"
+            if req.sheet == "gradebook":
+                head, rows = gradebook_table(roster, papers)
+                data, title = gradebook_xlsx(name, head, rows), f"{name} gradebook"
+            else:
+                data, title = class_list_xlsx(name, sheet_codes.roster(conn, str(req.class_id))), f"{name} class list"
+            result = await exports.upload_office_file(teacher_id, "sheet", title, data, class_id=str(req.class_id),
+                                                      variant=req.sheet)
+            record_event("drive_save", teacher_id=teacher_id, made="sheet", sheet=req.sheet)
+            return {**result, "kind": "sheet"}
+
+        if not req.assignment_id:
+            raise HTTPException(422, detail={"code": "material_required", "message": "Choose a material first."})
+        aid = str(req.assignment_id)
+        row = _assignment(conn, aid, teacher_id)
+        deck = row.get("output_template_id") == "slide_deck"
+        variant = "student" if req.kind == "form" else req.variant
+        if req.kind == "slides" and not deck:
+            raise _unavailable("Only a slide deck becomes Google Slides. Make slides from this sheet first.")
+        if req.kind in ("doc", "form") and deck:
+            raise _unavailable("A slide deck goes to Google Slides." if req.kind == "doc"
+                               else "Make the Form from the sheet the slides came from.")
+        subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
+        if subject is None:
+            # Not connected (or needs reconnecting): let the token call say which.
+            await connections.get_access_token(teacher_id, "drive")
+        if not req.again:
+            found = await asyncio.to_thread(exports.existing, teacher_id, req.kind, subject=subject, assignment_id=aid,
+                                            variant=variant, version=row.get("version"))
+            if found:
+                return {"kind": req.kind, "url": found["url"], "responder_url": found.get("responder_url"),
+                        "existing": True}
+
+        title = str(row.get("title") or "Lulia material")
+        if req.kind == "form":
+            from src.lms_agents.tools.assignment_docx import DocxUnavailable
+            try:
+                result = await exports.make_form(teacher_id, aid, row)
+            except DocxUnavailable as exc:
+                raise _unavailable(str(exc)) from None
+            record_event("google_form", assignment_id=aid, teacher_id=teacher_id, graded=result["graded"],
+                         manual=result["manual"], pictures_missing=result["pictures_missing"])
+            return {**result, "kind": "form"}
+        if req.kind == "doc":
+            from src.lms_agents.tools.assignment_docx import DocxUnavailable, docx_bytes_cached
+            try:
+                data = await asyncio.to_thread(docx_bytes_cached, aid, row, variant)
+            except DocxUnavailable as exc:
+                raise _unavailable(str(exc)) from None
+            name = title + (" - Answer Key" if variant == "teacher" else "")
+        else:
+            from src.lms_agents.tools.assignment_pptx import pptx_bytes
+            data = await asyncio.to_thread(pptx_bytes, aid, row, variant, "editable")
+            name = title + (" - Teacher" if variant == "teacher" else "")
+        result = await exports.upload_office_file(teacher_id, req.kind, name, data, assignment_id=aid, variant=variant,
+                                                  version=row.get("version"))
+        record_event("drive_save", assignment_id=aid, teacher_id=teacher_id, made=req.kind, variant=variant)
+        return {**result, "kind": req.kind}

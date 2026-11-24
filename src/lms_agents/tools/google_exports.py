@@ -1,0 +1,320 @@
+"""Lulia's files in a teacher's Google Drive: Google Docs, Sheets, Slides and Forms.
+
+Everything goes through the Drive connection's one permission (``drive.file``):
+Lulia can create files and see only the files it created. A Word file, an Excel
+file or a PowerPoint is uploaded and Google converts it (Docs, Sheets, Slides). A
+quiz becomes a Google Form through the Forms API, with the key's answers set so
+choice and short answers grade themselves. No model is called, and nothing is
+read back from a Form.
+
+``form_plan`` decides what the Form holds and needs no network; ``make_form``
+sends it. Every file is recorded in ``google_exports`` so a second click opens
+the same file instead of making another, and a Classroom draft can attach a
+Form's student link.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from uuid import uuid4
+
+from src.lms_agents.tools.google_integration_sync import SyncError, api_for, transaction
+
+log = logging.getLogger(__name__)
+
+UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+FORMS = "https://forms.googleapis.com/v1/forms"
+GOOGLE_TYPES = {
+    "doc": "application/vnd.google-apps.document",
+    "slides": "application/vnd.google-apps.presentation",
+    "sheet": "application/vnd.google-apps.spreadsheet",
+}
+OFFICE_TYPES = {
+    "doc": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "slides": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "sheet": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+OPEN_URLS = {
+    "doc": "https://docs.google.com/document/d/{id}/edit",
+    "slides": "https://docs.google.com/presentation/d/{id}/edit",
+    "sheet": "https://docs.google.com/spreadsheets/d/{id}/edit",
+    "form": "https://docs.google.com/forms/d/{id}/edit",
+}
+SHORT_ANSWER = 60            # a key answer this short can be matched by Forms
+TEXT_LIMIT = 4000            # Forms keeps item text short; a long passage stays on the sheet
+LONG_ANSWER_WORDS = re.compile(r"\b(explain|describe|why|how do you know|justify|compare|show your work|tell how)\b", re.I)
+
+
+def drive_subject(teacher_id: str) -> str | None:
+    """The Google account the teacher's Drive connection uses, if it is connected."""
+    with transaction() as cur:
+        cur.execute("""SELECT google_subject FROM google_integration_connections
+                       WHERE teacher_id=%s AND provider='drive' AND status='connected'""", (str(teacher_id),))
+        row = cur.fetchone()
+    return row["google_subject"] if row else None
+
+
+def existing(teacher_id: str, kind: str, *, subject: str | None, assignment_id: str | None = None,
+             class_id: str | None = None, variant: str = "student", version: int | None = None) -> dict | None:
+    """The file already saved for this sheet (or class), version and Google account."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT google_file_id, url, responder_url, created_at FROM google_exports
+               WHERE teacher_id=%s AND kind=%s AND variant=%s
+                 AND assignment_id IS NOT DISTINCT FROM %s::uuid AND class_id IS NOT DISTINCT FROM %s::uuid
+                 AND version IS NOT DISTINCT FROM %s AND google_subject IS NOT DISTINCT FROM %s
+               ORDER BY created_at DESC LIMIT 1""",
+            (str(teacher_id), kind, variant, assignment_id, class_id, version, subject),
+        )
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def _record(teacher_id: str, kind: str, file_id: str, url: str, *, subject: str | None, assignment_id=None,
+            class_id=None, variant="student", version=None, responder_url=None) -> None:
+    with transaction() as cur:
+        cur.execute(
+            """INSERT INTO google_exports (teacher_id, assignment_id, class_id, kind, variant, version,
+                                           google_subject, google_file_id, url, responder_url)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s)""",
+            (str(teacher_id), assignment_id, class_id, kind, variant, version, subject, file_id, url, responder_url),
+        )
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "Lulia file")).strip()[:180] or "Lulia file"
+
+
+async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes, *, assignment_id=None,
+                             class_id=None, variant: str = "student", version=None) -> dict:
+    """Upload a Word, Excel or PowerPoint file and let Google convert it. Returns {url, name, existing}."""
+    if kind not in GOOGLE_TYPES:
+        raise SyncError("unsupported", "Lulia can save a Google Doc, Sheet or Slides here.")
+    subject = await asyncio.to_thread(drive_subject, teacher_id)
+    api = await api_for(teacher_id, "drive")
+    boundary = uuid4().hex
+    metadata = json.dumps({"name": _safe_name(name), "mimeType": GOOGLE_TYPES[kind]})
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n"
+        f"--{boundary}\r\nContent-Type: {OFFICE_TYPES[kind]}\r\n\r\n"
+    ).encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    result = await api.json(
+        "POST", UPLOAD, params={"uploadType": "multipart", "fields": "id,webViewLink"},
+        headers={"Content-Type": f"multipart/related; boundary={boundary}"}, content=body,
+    )
+    file_id = result.get("id")
+    if not file_id:
+        raise SyncError("upload_unconfirmed", "Google did not confirm the upload. Check your Drive before trying again.", 502)
+    url = result.get("webViewLink") or OPEN_URLS[kind].format(id=file_id)
+    await asyncio.to_thread(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
+                            class_id=class_id, variant=variant, version=version)
+    return {"url": url, "name": _safe_name(name), "existing": False}
+
+
+# ---------------------------------------------------------------------------
+# A quiz as a Google Form
+# ---------------------------------------------------------------------------
+def _norm(text) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def _option_text(option) -> str:
+    if isinstance(option, str):
+        return option.strip()
+    if isinstance(option, dict):
+        for key in ("label", "text", "word", "picture", "image", "name", "option", "value"):
+            if option.get(key):
+                return str(option[key]).strip()
+    return ""
+
+
+def _choices(q: dict) -> list[str] | None:
+    """The question's choices as text, or None when they are not words (clocks,
+    shapes, or pictures whose words the sheet hides on purpose)."""
+    visual = q.get("visual") if isinstance(q.get("visual"), dict) else {}
+    raw = q.get("options") if isinstance(q.get("options"), list) and len(q.get("options")) >= 2 else None
+    if raw is None and str(visual.get("type") or "") in ("picture_choice", "picture_options"):
+        if visual.get("words") is False:
+            return None
+        raw = visual.get("options")
+        if any(isinstance(o, dict) and (o.get("clock") is not None or o.get("time") is not None) for o in raw or []):
+            return None
+    texts = [_option_text(o) for o in raw or []]
+    if len(texts) < 2 or not all(texts) or len({_norm(t) for t in texts}) != len(texts):
+        return None
+    return texts[:10]
+
+
+def _choice_answer(options: list[str], answer: str) -> str | None:
+    """Which option the key names: its text, its letter ("B", "B. government"), or
+    an option the answer contains. None when the key cannot be matched for sure."""
+    key = _norm(answer)
+    if not key:
+        return None
+    for option in options:
+        if _norm(option) == key:
+            return option
+    letter = re.match(r"^\s*\(?([A-Ja-j])[\).:]?(?:\s+(.*))?$", str(answer))
+    if letter:
+        index = ord(letter.group(1).upper()) - 65
+        rest = _norm(letter.group(2) or "")
+        if 0 <= index < len(options) and (not rest or rest == _norm(options[index])):
+            return options[index]
+        if rest and 0 <= index < len(options):
+            return None            # "C. laws" when C is "courts": the key contradicts itself
+    inside = [o for o in options if _norm(o) and re.search(rf"\b{re.escape(_norm(o))}\b", key)]
+    return inside[0] if len(inside) == 1 else None
+
+
+def _points(value) -> int:
+    try:
+        return max(0, int(round(float(value))))
+    except (TypeError, ValueError):
+        return 1
+
+
+def form_plan(row: dict) -> dict:
+    """What the Form holds, in order: {title, description, items, pictures, graded, manual}.
+    ``pictures`` lists (question position, visual) for drawings added afterwards."""
+    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.assignment_docx import check_exportable
+    from src.lms_agents.tools.template_renderer import passage_paragraphs
+
+    content = check_exportable(row)
+    key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
+    title = str(content.get("title") or row.get("title") or "Quiz").strip()[:300]
+    items: list[dict] = [{
+        "title": "Your name",
+        "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
+    }]
+    passage = content.get("passage")
+    if passage:
+        p_title, source, paragraphs = passage_paragraphs(passage)
+        if paragraphs:
+            text = "\n\n".join(f"{i}. {p}" for i, p in enumerate(paragraphs, 1))
+            if source:
+                text += f"\n\n{source}"
+            if len(text) > TEXT_LIMIT:
+                text = text[:TEXT_LIMIT].rsplit(" ", 1)[0] + " ... (The rest is on the printed sheet.)"
+            items.append({"title": (p_title or "Read")[:300], "textItem": {}, "description": text})
+
+    pictures: list[tuple[int, dict]] = []
+    graded = manual = 0
+    for q in content.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        number = q.get("question_number")
+        entry = key.get(str(number)) or {}
+        answer = str(entry.get("correct_answer") or "").strip()
+        points = _points(entry.get("points", 1))
+        stem = " ".join(str(q.get("question_text") or "").split())
+        item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
+        options = _choices(q)
+        right = _choice_answer(options, answer) if options else None
+        if options:
+            question = {"required": True, "choiceQuestion": {"type": "RADIO", "options": [{"value": o} for o in options]}}
+            if right:
+                question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": right}]}}
+                graded += 1
+            else:          # the key names no single choice: the teacher marks it in Forms
+                manual += 1
+        elif answer and len(answer) <= SHORT_ANSWER and "\n" not in answer and not LONG_ANSWER_WORDS.search(stem):
+            # A key the teacher fixed keeps only the fixed answer: the old alternatives were for the old one.
+            fixed = str(number) in (row.get("key_corrections") or {})
+            accepted = [answer] + ([] if fixed else [
+                str(a).strip() for a in entry.get("acceptable_alternatives") or []
+                if str(a).strip() and len(str(a)) <= SHORT_ANSWER])
+            question = {"required": True, "textQuestion": {"paragraph": False},
+                        "grading": {"pointValue": points,
+                                    "correctAnswers": {"answers": [{"value": a} for a in dict.fromkeys(accepted)]}}}
+            graded += 1
+        else:
+            question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
+            manual += 1
+        item["questionItem"] = {"question": question}
+        if isinstance(q.get("visual"), dict) and q["visual"].get("type"):
+            pictures.append((len(items), q["visual"]))
+        items.append(item)
+    return {"title": title, "description": str(content.get("instructions") or "").strip()[:TEXT_LIMIT],
+            "items": items, "pictures": pictures, "graded": graded, "manual": manual}
+
+
+def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
+    """Each drawing as a PNG at a short-lived address Google can fetch while it builds
+    the Form. SYNC: call via asyncio.to_thread."""
+    from src.lms_agents.tools import sheet_looks as looks
+    from src.lms_agents.tools import storage
+    from src.lms_agents.tools import template_renderer as tr
+    from src.lms_agents.tools.assignment_pdf import bucket_name
+    from src.lms_agents.tools.mermaid_renderer import warm
+    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_renderer import render_visual
+
+    if not visuals or not storage.presigned_get(bucket_name(), "probe").startswith("https://"):
+        return [None] * len(visuals)          # Google cannot fetch from a local address
+    work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
+    css, body = sheet_css(looks.meta_from(work_order), row.get("design_theme"))
+    try:
+        warm({"questions": [{"visual": v} for v in visuals]}, tr._current_theme)
+    except Exception:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+        pass
+    drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or "" for v in visuals], css=css, body_class=body)
+    urls: list[str | None] = []
+    batch = uuid4().hex[:10]
+    for n, picture in enumerate(drawn):
+        if picture is None:
+            urls.append(None)
+            continue
+        key = f"google-forms/{assignment_id}/{batch}/{n}.png"
+        storage.put_bytes(bucket_name(), key, picture.png, content_type="image/png")
+        urls.append(storage.presigned_get(bucket_name(), key, expires=900))
+    return urls
+
+
+async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
+    """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, pictures_missing}."""
+    plan = await asyncio.to_thread(form_plan, row)
+    subject = await asyncio.to_thread(drive_subject, teacher_id)
+    api = await api_for(teacher_id, "drive")
+    created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}})
+    form_id = created.get("formId")
+    if not form_id:
+        raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
+    responder = created.get("responderUri") or f"https://docs.google.com/forms/d/{form_id}/viewform"
+    requests: list[dict] = [{"updateSettings": {"settings": {"quizSettings": {"isQuiz": True}},
+                                                "updateMask": "quizSettings.isQuiz"}}]
+    if plan["description"]:
+        requests.append({"updateFormInfo": {"info": {"description": plan["description"]}, "updateMask": "description"}})
+    for index, item in enumerate(plan["items"]):
+        requests.append({"createItem": {"item": item, "location": {"index": index}}})
+    await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": requests})
+
+    missing = 0
+    if plan["pictures"]:
+        urls = await asyncio.to_thread(_picture_urls, assignment_id, row, [v for _, v in plan["pictures"]])
+        added = [(position, url) for (position, _), url in zip(plan["pictures"], urls) if url]
+        missing = len(plan["pictures"]) - len(added)
+        # Each drawing goes just above its question, from the last to the first, so an
+        # insert never moves a position that is still to come.
+        pictures = [{"createItem": {"item": {"imageItem": {"image": {"sourceUri": url}}},
+                                    "location": {"index": position}}}
+                    for position, url in sorted(added, key=lambda p: -p[0])]
+        if pictures:
+            try:
+                await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
+            except SyncError as exc:
+                log.warning(f"[google_exports] drawings not added to form: {exc.code}")
+                missing = len(plan["pictures"])
+    try:   # some accounts create a Form closed to answers; open it
+        await api.json("POST", f"{FORMS}/{form_id}:setPublishSettings", json={
+            "publishSettings": {"publishState": {"isPublished": True, "isAcceptingResponses": True}},
+            "updateMask": "publishState"})
+    except SyncError:
+        pass
+    url = OPEN_URLS["form"].format(id=form_id)
+    await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
+                            version=row.get("version"), responder_url=responder)
+    return {"url": url, "responder_url": responder, "graded": plan["graded"], "manual": plan["manual"],
+            "pictures_missing": missing, "existing": False}

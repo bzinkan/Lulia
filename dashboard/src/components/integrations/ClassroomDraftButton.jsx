@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { Send } from 'lucide-react';
-import { googleJson, googleRequest, persistDraftReturn, startGoogleConnection } from '@/lib/googleIntegrations';
+import { connectAndReturn, googleJson, googleRequest, takeResume } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, classroomWorkId, integrationError } from '@/lib/integrationHandoff.mjs';
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-stone-800 disabled:opacity-50';
@@ -25,10 +24,25 @@ export function useClassroomDraftAvailability() {
 
 export default function ClassroomDraftButton({ assignmentId, title, classroom }) {
   const [open, setOpen] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+
+  // Back from Google's permission page: open the draft window that asked for it.
+  useEffect(() => {
+    if (!assignmentId || !classroom?.connected) return;
+    if (takeResume((r) => r?.type === 'classroom_draft' && r.assignment_id === assignmentId)) setOpen(true);
+  }, [assignmentId, classroom?.connected]);
 
   if (!assignmentId || !classroom?.enabled) return null;
   if (!classroom.connected) {
-    return <Link className={button} href="/settings">Connect Classroom</Link>;
+    return (
+      <button type="button" className={button} disabled={connecting} onClick={() => {
+        setConnecting(true);
+        connectAndReturn('classroom', { resume: { type: 'classroom_draft', assignment_id: assignmentId } })
+          .catch(() => setConnecting(false));
+      }}>
+        <Send className="h-4 w-4" aria-hidden /> {connecting ? 'Opening Google…' : 'Send to Classroom'}
+      </button>
+    );
   }
 
   return (
@@ -58,7 +72,44 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
   const [checkedCourse, setCheckedCourse] = useState(false);
   const [foundLink, setFoundLink] = useState('');
   const [notice, setNotice] = useState('');
+  const [classId, setClassId] = useState(null);
+  const [activeCourses, setActiveCourses] = useState(null);
+  const [pick, setPick] = useState('');
   const path = '/classroom/drafts/' + encodeURIComponent(assignmentId);
+
+  function applyMaterial(material) {
+    const available = material.attachments ?? [];
+    const usable = available.find((item) => !item.disabled);
+    setCourses(material.courses ?? []);
+    setVersion(material.version);
+    setAttachments(available);
+    setAttachment(usable?.type ?? '');
+    setClassId(material.class_id ?? null);
+    if ((material.courses ?? []).length === 1) setCourse(material.courses[0].id);
+  }
+
+  // No Classroom course linked to this class yet: offer the teacher's active courses right here.
+  useEffect(() => {
+    if (loading || courses.length || !classId || activeCourses) return;
+    googleRequest('/classroom/courses')
+      .then((result) => setActiveCourses(result.courses || []))
+      .catch((cause) => setError(integrationError(cause)));
+  }, [loading, courses.length, classId, activeCourses]);
+
+  async function linkCourse() {
+    if (!pick || !classId || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await googleJson('/classroom/sources', 'PUT', { class_id: classId, external_id: pick });
+      applyMaterial(await googleRequest(path));
+      setCourse(pick);
+    } catch (cause) {
+      setError(integrationError(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     dialog.current.showModal();
@@ -67,12 +118,7 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
     googleRequest(path, options)
       .then((material) => {
         if (controller.signal.aborted) return;
-        const available = material.attachments ?? [];
-        const usable = available.find((item) => !item.disabled);
-        setCourses(material.courses ?? []);
-        setVersion(material.version);
-        setAttachments(available);
-        setAttachment(usable?.type ?? '');
+        applyMaterial(material);
       })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(integrationError(cause));
@@ -131,7 +177,7 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
     setBusy(true);
     setError(null);
     try {
-      await startGoogleConnection('classroom', true, () => persistDraftReturn(assignmentId));
+      await connectAndReturn('classroom', { write: true, resume: { type: 'classroom_draft', assignment_id: assignmentId } });
     } catch (cause) {
       setError(integrationError(cause));
       setBusy(false);
@@ -172,7 +218,21 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
                 {attachments.map((item) => <option key={item.type} value={item.type} disabled={item.disabled}>{item.label}</option>)}
               </select>
             </label>
-            {!loading && !courses.length && <Link href="/settings" className="text-sm font-semibold underline">Link a Classroom course in Settings</Link>}
+            {!loading && !courses.length && (classId ? (
+              <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
+                <p>Which Classroom course is this class? Lulia remembers it for next time.</p>
+                <div className="flex flex-wrap gap-2">
+                  <select aria-label="Classroom course for this class" className="rounded-lg border border-stone-300 bg-white p-2 text-sm"
+                    value={pick} onChange={(event) => setPick(event.target.value)} disabled={busy || !activeCourses}>
+                    <option value="">{!activeCourses ? 'Loading your courses…' : activeCourses.length ? 'Choose a course' : 'No active courses'}</option>
+                    {(activeCourses || []).map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
+                  </select>
+                  <button type="button" className={button} disabled={busy || !pick} onClick={linkCourse}>Use this course</button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm">This material is not in a class yet. Print it for a class first, then send it to that class&apos;s Classroom course.</p>
+            ))}
             {selectedAttachment?.type === 'link' && selectedAttachment.url && <p className="break-all text-xs text-stone-600">{selectedAttachment.url}</p>}
             {selectedAttachment?.type === 'pdf' && <p className="text-sm">The student PDF is uploaded privately and attached for student viewing.</p>}
             {!classroom.can_write && !loading && <p className="text-sm">Classroom asks for assignment access before Lulia can create your first draft.</p>}
