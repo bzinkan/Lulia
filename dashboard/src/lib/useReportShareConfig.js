@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch } from './api';
+import { useAuth } from '@/components/AuthContext';
 
 const disabled = { approvedProviders: [], approvedReportModes: {}, approvedSurfaces: [], allowSynthetic: false };
 
 export function useReportShareConfig() {
   const [config, setConfig] = useState(disabled);
+  const { teacher } = useAuth();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -23,5 +25,5 @@ export function useReportShareConfig() {
     return () => controller.abort();
   }, []);
 
-  return config;
+  return { ...config, allowSynthetic: config.allowSynthetic || teacher?.report_share_synthetic === true };
 }

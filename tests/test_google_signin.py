@@ -669,3 +669,18 @@ def test_production_needs_https_sign_in_sites_once_google_is_on():
     good = {**env, "SIGNIN_ORIGINS": "https://lulialessonlab.com", "API_URL": "https://api.lulialessonlab.com"}
     problems = " ".join(rc.production_problems(good))
     assert "SIGNIN_ORIGINS" not in problems and "API_URL" not in problems
+
+
+def test_report_sample_available_only_to_verified_google_owner(client, google_on, people):
+    owner = sign_in(identity(ADMIN, hd='pilot-school.example'))
+    assert owner.status == 'ok'
+    teacher_email = people('report-pilot')
+    teacher_id = make_password_teacher(teacher_email)
+    for account_id, address, expected in (
+        (owner.teacher_id, ADMIN, True),
+        (teacher_id, teacher_email, False),
+    ):
+        headers = {'Authorization': f'Bearer {make_token(account_id, address)}'}
+        response = client.get('/api/v1/auth/me', headers=headers)
+        assert response.status_code == 200
+        assert response.json().get('report_share_synthetic', False) is expected

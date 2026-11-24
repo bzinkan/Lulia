@@ -4,7 +4,7 @@
 
 Apply the repository's Alembic migrations, then run the API and dashboard as usual. For clean-database tests, use `docker-compose.ci.yml`. Frontend tests run with `node --test dashboard/tests/*.test.mjs`. The dashboard build stages the OCR worker, engine, and English language data on its own origin.
 
-Set `LULIA_REPORT_SHARE_SYNTHETIC=1` on the API to try the fictional sample in Dashboard or Next Week. This flow works with both Google connections disabled. You can review lesson suggestions, growth plans, and draft grades. Only class-level evidence approved by the teacher can be staged in Next Week.
+A verified Google Super Admin can try the fictional sample in Dashboard or Next Week on the live site. Set `LULIA_REPORT_SHARE_SYNTHETIC=1` on a local API to open the sample to all local test accounts. This flow works with both Google connections disabled. You can review lesson suggestions, growth plans, and draft grades. Only class-level evidence approved by the teacher can be staged in Next Week.
 
 ## Google connections
 
