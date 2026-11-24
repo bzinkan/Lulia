@@ -1,0 +1,28 @@
+# Optional connections and Share a Report
+
+## Local verification
+
+Apply the repository's Alembic migrations, then run the API and dashboard as usual. For clean-database tests, use `docker-compose.ci.yml`. Frontend tests run with `node --test dashboard/tests/*.test.mjs`. The dashboard build stages the OCR worker, engine, and English language data on its own origin.
+
+A verified Google Super Admin can try the fictional sample in Dashboard or Next Week on the live site. Set `LULIA_REPORT_SHARE_SYNTHETIC=1` on a local API to open the sample to all local test accounts. This flow works with both Google connections disabled. You can review lesson suggestions, growth plans, and draft grades. Only class-level evidence approved by the teacher can be staged in Next Week.
+
+## Google connections
+
+Use a Drive Google Cloud project and a separate Classroom Google Cloud project. Register a web OAuth client in each and keep both separate from Lulia sign-in. Enable Drive and Picker APIs in the Drive project and Classroom API in the Classroom project. Register these callbacks with the respective clients:
+
+- Drive uses `/api/v1/integrations/google/drive/callback` on the API origin.
+- Classroom uses `/api/v1/integrations/google/classroom/callback` on the API origin.
+
+Configure the two clients, the encryption key, the Picker project number and restricted key, and the dashboard origins using the entries in `.env.example`. Use the platform's secret store for secrets. Turn on both Google feature flags for the approved pilot. The teacher authorizes each provider under Settings and separately chooses whether to check daily. The Google account can differ from the teacher's Lulia sign-in.
+
+Select Drive pacing files explicitly in Picker. Link active Classroom courses to Lulia classes. **Refresh now** verifies the source before the teacher opts into daily checks. The Classroom draft dialog offers student activity links or a private student PDF where supported. Private PDFs require the same Google account on both connections. Draft publishing stays in Classroom.
+
+Test with pilot coursework and synthetic scores before broadening the Google rollout. Confirm that revoking one connection removes its cached sources and stops future checks while the other connection continues.
+
+## Live report rollout
+
+Keep live providers off until teacher-directed on-device analysis has been confirmed with the provider and the pilot school permits processing student results. The API needs an explicit provider, output mode, and verified desktop browser/surface profile. For example, after verifying the specific combination, `LULIA_REPORT_SHARE_PROVIDERS=quill`, `LULIA_REPORT_SHARE_MODES=quill:lessons`, and `LULIA_REPORT_SHARE_SURFACES=chrome:windows:browser` enable only the initial Quill class-planning pilot for that surface. Teacher consent is still required on each share.
+
+Use Score Grid where IXL student headers are readable, or use IXL's Skill Score Chart for a selected skill and Student Score Chart for one student's skill results. In Quill, use Diagnostic Class Summary or Student Results for proficiency, and Activity Analysis for numeric scores. In BrainPOP, use the Assignment Report for grades and an explicit skill or question view for instructional suggestions.
+
+Validate the real picker, layout interpretation, row matching, and score scales with test accounts before enabling each mode. Test each browser and operating system combination before adding it to the allow-list. The browser must provide a verifiable report tab or dedicated window. If a device blocks capture, keep this feature off on that device.

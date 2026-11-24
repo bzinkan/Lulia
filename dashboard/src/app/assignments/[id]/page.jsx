@@ -1,4 +1,7 @@
 'use client';
+
+import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
+import { useAuth } from '@/components/AuthContext';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -35,6 +38,8 @@ export default function AssignmentDetail() {
   const router = useRouter();
   const [assignment, setAssignment] = useState(null);
   const [loading, setLoading] = useState(true);
+  const classroom = useClassroomDraftAvailability();
+  const { teacher } = useAuth();
   const [tab, setTab] = useState('student');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -219,6 +224,9 @@ export default function AssignmentDetail() {
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
           </div>
+          {assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
+            <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
+          )}
           {isDeck && (
             <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn}>
               {busy === 'pptx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}

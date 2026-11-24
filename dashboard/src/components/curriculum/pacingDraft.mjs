@@ -47,6 +47,7 @@ export function pacingSaveBody(draft) {
         hmh_url: lesson.hmh_url?.trim() || null,
         kind: lesson.kind || 'lesson',
         archived: Boolean(lesson.archived),
+        ...(lesson.source === 'google_drive' && { source: lesson.source }),
       })),
     })),
   };

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight, BookOpen, CalendarDays, CheckCircle, FileText, Loader2,
   ImagePlus, Languages, ListPlus, RefreshCw, Scissors, Send, ShieldCheck, Sparkles,
-  Undo2, Upload, Wand2, X,
+  ScanLine, Undo2, Upload, Wand2, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -13,6 +13,12 @@ import QualityScorecard from '@/components/QualityScorecard';
 import { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import PacingSchedule from '@/components/PacingSchedule';
+import { useAuth } from '@/components/AuthContext';
+import ShareReportPanel from '@/components/report-share/ShareReportPanel';
+import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
+import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
+import { useReportShareConfig } from '@/lib/useReportShareConfig';
+import { NOTE_LIMIT, appendPlanningNote, takePlanningNote } from '@/lib/integrationHandoff.mjs';
 
 const MATERIALS = [
   { id: 'worksheet', label: 'Worksheet', icon: FileText },
@@ -108,6 +114,13 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
   const [approving, setApproving] = useState(false);
   const [artifactBusy, setArtifactBusy] = useState({});
   const [error, setError] = useState(null);
+  const [showReportShare, setShowReportShare] = useState(false);
+  const [evidenceNotice, setEvidenceNotice] = useState('');
+  const { teacher } = useAuth();
+  const teacherId = teacher?.teacher_id;
+  const reportConfig = useReportShareConfig();
+  const classroom = useClassroomDraftAvailability();
+  const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
 
   // What the week covers
   const [focus, setFocus] = useState(null);
@@ -126,6 +139,15 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
   const [changedDays, setChangedDays] = useState([]);
   const chatRef = useRef(null);
   const classIsOpen = useRef(false);
+
+  useEffect(() => {
+    if (!teacherId || !activeClassId) return;
+    const incoming = takePlanningNote(teacherId, activeClassId);
+    if (incoming) {
+      setNote((current) => appendPlanningNote(current, incoming) ?? current);
+      setEvidenceNotice('Planning evidence added. Review your note before building the preview.');
+    }
+  }, [teacherId, activeClassId]);
 
   useEffect(() => {
     classIsOpen.current = true;
@@ -182,6 +204,20 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
+
+  function applyPlanningEvidence(summary) {
+    if (planningBusy) return false;
+    const combined = appendPlanningNote(note, summary);
+    if (combined === null) {
+      setEvidenceNotice('Make some room in your planning note, then try again.');
+      return false;
+    }
+    setNote(combined);
+    setShowReportShare(false);
+    resetPreview();
+    setEvidenceNotice('Planning evidence added. Review your note before building the preview.');
+    return true;
+  }
 
   function resetPreview() {
     setPlan(null);
@@ -428,7 +464,13 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
             {activeClass?.name} · {weekLabel} · {usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {canShare && (
+            <button type="button" disabled={planningBusy} onClick={() => setShowReportShare(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-bold text-stone-800 disabled:opacity-50">
+              <ScanLine className="h-4 w-4" aria-hidden /> Share a Report
+            </button>
+          )}
           <Link href="/library"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
             style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
@@ -449,6 +491,12 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
           {error}
         </div>
       )}
+
+      {showReportShare && canShare && (
+        <ShareReportPanel classId={activeClassId} {...reportConfig}
+          onClose={() => setShowReportShare(false)} onAddToNextWeek={applyPlanningEvidence} />
+      )}
+      <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
 
       <section aria-labelledby="week-focus-title" className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -551,10 +599,11 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
               <label htmlFor="week-note" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
                 {usePacing || focusUnits.length > 0 ? 'Anything else for this week? (optional)' : 'What are you covering?'}
               </label>
-              <textarea id="week-note" value={note} disabled={planningBusy} maxLength={600} rows={5} onChange={e => setNote(e.target.value)}
+              <textarea id="week-note" value={note} disabled={planningBusy} maxLength={NOTE_LIMIT} rows={5} onChange={e => setNote(e.target.value)}
                 placeholder="For example: microscope lab on Wednesday, no homework on Friday."
                 className="w-full rounded-xl px-3 py-2 text-[13px] resize-none"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+              {evidenceNotice && <p role="status" className="mt-2 text-xs text-stone-700">{evidenceNotice}</p>}
             </div>
           </div>
         )}
@@ -878,6 +927,7 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
                         {artifactBusy[`${item.assignment_id}:approve`] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
                         {qualityPassed ? 'Approve' : 'Needs quality'}
                       </button>
+                      <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />
                       {ARTIFACT_ACTIONS.map(({ id, label, icon: Icon }) => {
                         const key = `${item.assignment_id}:${id}`;
                         return (

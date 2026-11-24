@@ -5,6 +5,9 @@ import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import { createPacingDraft, moveEntry, pacingSaveBody } from './pacingDraft.mjs';
+import { reviewGooglePacing } from './googlePacingDraft.mjs';
+import { googleRequest } from '@/lib/googleIntegrations';
+import { integrationError } from '@/lib/integrationHandoff.mjs';
 
 const secondaryButton = 'rounded-xl border px-3 py-1.5 text-[13px] font-semibold disabled:opacity-50';
 const secondaryStyle = { borderColor: 'var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -301,6 +304,19 @@ export default function PacingMap({ classId }) {
   const [issues, setIssues] = useState([]);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [googleSources, setGoogleSources] = useState([]);
+  const [googleSource, setGoogleSource] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    googleRequest('/sources', { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted) return;
+      setGoogleSources((result.sources || []).filter((source) =>
+        source.provider === 'drive' && source.class_id === classId && source.has_pacing
+      ));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [classId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -346,6 +362,29 @@ export default function PacingMap({ classId }) {
       setNotice('Review the imported lessons and make any changes before saving.');
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function previewGooglePacing() {
+    if (!googleSource || !map || busy || draft) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setIssues([]);
+    try {
+      const result = await googleRequest('/sources/' + encodeURIComponent(googleSource) + '/pacing');
+      if (result.class_id !== classId || !result.preview?.units?.length || result.preview.errors?.length) {
+        setError('This Drive file has no compatible pacing preview for this class.');
+        return;
+      }
+      const reviewed = reviewGooglePacing(map, result.preview.units, nextDraftKey);
+      const { added, updated, archived } = reviewed.counts;
+      setDraft(reviewed.draft);
+      setNotice(`Drive preview has ${added} new, ${updated} changed, and ${archived} currently scheduled lessons to archive. Review the map before saving. Next Week uses the verified standards and your planning note for these lessons.`);
+    } catch (cause) {
+      setError(integrationError(cause).message);
     } finally {
       setBusy(false);
     }
@@ -412,6 +451,20 @@ export default function PacingMap({ classId }) {
           </button>
         )}
       </header>
+      {map && !draft && googleSources.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-end gap-2">
+          <label className={labelClass} style={labelStyle}>
+            Drive pacing guide
+            <select className={inputClass} style={inputStyle} value={googleSource}
+              disabled={busy} onChange={(event) => setGoogleSource(event.target.value)}>
+              <option value="">Choose a synced file</option>
+              {googleSources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
+            </select>
+          </label>
+          <button type="button" className={secondaryButton} style={secondaryStyle} disabled={!googleSource || busy}
+            onClick={previewGooglePacing}>Review Drive pacing</button>
+        </div>
+      )}
       {(error || loadingError) && (
         <p className="mb-3 text-[13px] text-red-800" role="alert">
           {error || loadingError}{' '}

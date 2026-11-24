@@ -1,208 +1,96 @@
 'use client';
-import { useEffect, useState, Suspense } from 'react';
-import { Settings, Link2, CheckCircle, XCircle, ExternalLink, Calendar, Palette } from 'lucide-react';
+
+import { useEffect, useState } from 'react';
+import { CheckCircle, ExternalLink, Palette } from 'lucide-react';
+import GoogleSettings from '@/components/integrations/GoogleSettings';
 import { API_BASE, apiFetch } from '@/lib/api';
+import { integrationError } from '@/lib/integrationHandoff.mjs';
 
-export default function SettingsWrapper() {
-  return <Suspense fallback={<div className="animate-pulse h-96 bg-gray-200 rounded-[14px]" />}><SettingsPage /></Suspense>;
-}
-
-function SettingsPage() {
-  const [googleConnected, setGoogleConnected] = useState(false);
+export default function SettingsPage() {
   const [canvaConnected, setCanvaConnected] = useState(false);
+  const [legacyConnected, setLegacyConnected] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [justConnected, setJustConnected] = useState(false);
-  const [justConnectedCanva, setJustConnectedCanva] = useState(false);
+  const [canvaNotice, setCanvaNotice] = useState('');
+  const [legacyNotice, setLegacyNotice] = useState('');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = window.location.search;
-      if (params.includes('google=connected')) setJustConnected(true);
-      if (params.includes('canva=connected')) setJustConnectedCanva(true);
-    }
-    checkStatus();
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const result = new URLSearchParams(window.location.search);
+    if (result.get('canva') === 'connected') setCanvaNotice('Canva account connected.');
+    Promise.allSettled([apiFetch('/api/v1/classroom/status', options), apiFetch('/api/v1/canva/status', options)])
+      .then(([google, canva]) => {
+        if (controller.signal.aborted) return;
+        if (google.status === 'fulfilled') setLegacyConnected(Boolean(google.value.connected));
+        if (canva.status === 'fulfilled') setCanvaConnected(Boolean(canva.value.connected));
+        setLoading(false);
+      });
+    return () => controller.abort();
   }, []);
 
-  async function checkStatus() {
+  async function disconnectLegacy() {
     try {
-      const [gData, cData] = await Promise.all([
-        apiFetch('/api/v1/classroom/status'),
-        apiFetch('/api/v1/canva/status'),
-      ]);
-      setGoogleConnected(gData.connected);
-      setCanvaConnected(cData.connected);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
+      await apiFetch('/api/v1/classroom/disconnect', { method: 'POST' });
+      setLegacyConnected(false);
+      setLegacyNotice('Previous Google connection disconnected.');
+    } catch (cause) {
+      setLegacyNotice(integrationError(cause).message);
+    }
   }
 
-  async function handleConnect() {
-    window.location.href = `${API_BASE}/api/v1/classroom/auth/start`;
-  }
-
-  async function handleDisconnect() {
-    await apiFetch('/api/v1/classroom/disconnect', { method: 'POST' });
-    setGoogleConnected(false);
-  }
-
-  async function handleCanvaConnect() {
-    window.location.href = `${API_BASE}/api/v1/canva/auth/start`;
-  }
-
-  async function handleCanvaDisconnect() {
-    await apiFetch('/api/v1/canva/disconnect', { method: 'POST' });
-    setCanvaConnected(false);
+  async function disconnectCanva() {
+    try {
+      await apiFetch('/api/v1/canva/disconnect', { method: 'POST' });
+      setCanvaConnected(false);
+      setCanvaNotice('Canva disconnected.');
+    } catch {
+      setCanvaNotice('Could not disconnect Canva. Try again.');
+    }
   }
 
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-900" style={{ fontFamily: "'DM Serif Display', serif" }}>Settings</h1>
-        <p className="text-sm text-gray-500 mt-1">Manage your account and integrations</p>
-      </div>
-
-      {justConnected && (
-        <div className="bg-green-50 border border-green-200 rounded-[14px] p-4 mb-6">
-          <div className="flex items-center gap-2 text-green-700">
-            <CheckCircle className="w-5 h-5" />
-            <span className="font-medium">Google account connected successfully!</span>
-          </div>
-        </div>
+      <header className="mb-6">
+        <h1 className="font-serif text-2xl font-semibold text-gray-900">Settings</h1>
+        <p className="mt-1 text-sm text-gray-500">Manage your account and integrations</p>
+      </header>
+      <GoogleSettings />
+      {(legacyConnected || legacyNotice) && (
+        <section className="mb-6 rounded-card border border-gray-200 bg-white p-6">
+          <h2 className="font-serif text-lg font-semibold text-gray-900">Previous Google connection</h2>
+          {legacyConnected && (
+            <>
+              <p className="my-2 text-sm text-gray-600">Connect Drive and Classroom above to use the new options with separate permissions.</p>
+              <button type="button" onClick={disconnectLegacy} className="rounded-xl border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Disconnect previous connection</button>
+            </>
+          )}
+          {legacyNotice && <p role="status" className="mt-2 text-sm text-gray-700">{legacyNotice}</p>}
+        </section>
       )}
-
-      {justConnectedCanva && (
-        <div className="bg-green-50 border border-green-200 rounded-[14px] p-4 mb-6">
-          <div className="flex items-center gap-2 text-green-700">
-            <CheckCircle className="w-5 h-5" />
-            <span className="font-medium">Canva account connected successfully!</span>
-          </div>
-        </div>
-      )}
-
-      {/* Google Integration */}
-      <div className="bg-white rounded-[14px] p-6 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-orange-50 rounded-xl flex items-center justify-center">
-            <Link2 className="w-5 h-5 text-orange-500" />
+      <section className="mb-6 rounded-card border border-gray-200 bg-white p-6">
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-50">
+            <Palette className="h-5 w-5 text-purple-500" aria-hidden />
           </div>
           <div>
-            <h2 className="text-lg font-semibold text-gray-900" style={{ fontFamily: "'DM Serif Display', serif" }}>Google Integration</h2>
-            <p className="text-sm text-gray-500">Connect to Classroom, Drive, Calendar, Slides, and Forms</p>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="animate-pulse h-10 bg-gray-200 rounded-xl w-40" />
-        ) : googleConnected ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-green-500" />
-              <span className="text-sm font-medium text-green-700">Connected</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Google Classroom', desc: 'Push assignments to students' },
-                { label: 'Google Drive', desc: 'Store lesson plans and files' },
-                { label: 'Google Calendar', desc: 'Sync lesson schedule' },
-                { label: 'Google Slides', desc: 'Generate presentations' },
-              ].map(s => (
-                <div key={s.label} className="flex items-center gap-2 text-sm text-gray-600">
-                  <CheckCircle className="w-3.5 h-3.5 text-green-400" />
-                  <span>{s.label}</span>
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={handleDisconnect}
-              className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-4 py-2 rounded-xl font-medium text-sm transition-colors"
-            >
-              Disconnect Google Account
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={handleConnect}
-            className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl font-medium text-sm transition-colors flex items-center gap-2"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Connect Google Account
-          </button>
-        )}
-      </div>
-
-      {/* Canva Integration */}
-      <div className="bg-white rounded-[14px] p-6 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center">
-            <Palette className="w-5 h-5 text-purple-500" />
-          </div>
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900" style={{ fontFamily: "'DM Serif Display', serif" }}>Canva Integration</h2>
+            <h2 className="font-serif text-lg font-semibold text-gray-900">Canva Integration</h2>
             <p className="text-sm text-gray-500">Create professional designs, worksheets, and presentations</p>
           </div>
         </div>
-
-        {loading ? (
-          <div className="animate-pulse h-10 bg-gray-200 rounded-xl w-40" />
-        ) : canvaConnected ? (
+        {canvaNotice && <p role="status" className="mb-3 text-sm text-gray-700">{canvaNotice}</p>}
+        {loading ? <div className="h-10 w-40 animate-pulse rounded-xl bg-gray-200" /> : canvaConnected ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-green-500" />
-              <span className="text-sm font-medium text-green-700">Connected</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Create Designs', desc: 'Generate documents and posters' },
-                { label: 'Presentations', desc: 'Build slide decks' },
-                { label: 'Export to PDF', desc: 'Download finished materials' },
-              ].map(s => (
-                <div key={s.label} className="flex items-center gap-2 text-sm text-gray-600">
-                  <CheckCircle className="w-3.5 h-3.5 text-green-400" />
-                  <span>{s.label}</span>
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={handleCanvaDisconnect}
-              className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-4 py-2 rounded-xl font-medium text-sm transition-colors"
-            >
+            <p className="flex items-center gap-2 text-sm font-medium text-green-700"><CheckCircle className="h-5 w-5" aria-hidden />Connected</p>
+            <button type="button" onClick={disconnectCanva} className="rounded-xl border border-red-200 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50">
               Disconnect Canva Account
             </button>
           </div>
         ) : (
-          <button
-            onClick={handleCanvaConnect}
-            className="bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded-xl font-medium text-sm transition-colors flex items-center gap-2"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Connect Canva Account
-          </button>
+          <a href={`${API_BASE}/api/v1/canva/auth/start`} className="inline-flex items-center gap-2 rounded-xl bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700">
+            <ExternalLink className="h-4 w-4" aria-hidden /> Connect Canva Account
+          </a>
         )}
-      </div>
-
-      {/* Preferences */}
-      <div className="bg-white rounded-[14px] p-6" style={{ border: '1px solid #E7E5E4' }}>
-        <h2 className="text-lg font-semibold text-gray-900 mb-4" style={{ fontFamily: "'DM Serif Display', serif" }}>Preferences</h2>
-        <div className="space-y-4">
-          <label className="flex items-center justify-between">
-            <div>
-              <span className="text-sm font-medium text-gray-700">Auto-sync to Google Calendar</span>
-              <p className="text-xs text-gray-400">Automatically push approved plans to your calendar</p>
-            </div>
-            <input type="checkbox" className="accent-orange-500 w-5 h-5" />
-          </label>
-          <label className="flex items-center justify-between">
-            <div>
-              <span className="text-sm font-medium text-gray-700">Auto-push to Classroom</span>
-              <p className="text-xs text-gray-400">Automatically publish approved materials to Classroom</p>
-            </div>
-            <input type="checkbox" className="accent-orange-500 w-5 h-5" />
-          </label>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

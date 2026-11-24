@@ -33,6 +33,7 @@ class LessonInput(BaseModel):
     hmh_url: str | None = Field(default=None, max_length=250)
     kind: Literal["lesson", "assessment"] = "lesson"
     archived: bool = False
+    source: Literal["google_drive"] | None = None
 
 
 class UnitInput(BaseModel):
