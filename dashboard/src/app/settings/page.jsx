@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle, ExternalLink, Palette } from 'lucide-react';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
+import PasswordSettings from '@/components/PasswordSettings';
 import { API_BASE, apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 
@@ -54,6 +55,7 @@ export default function SettingsPage() {
         <h1 className="font-serif text-2xl font-semibold text-gray-900">Settings</h1>
         <p className="mt-1 text-sm text-gray-500">Manage your account and integrations</p>
       </header>
+      <PasswordSettings />
       <GoogleSettings />
       {(legacyConnected || legacyNotice) && (
         <section className="mb-6 rounded-card border border-gray-200 bg-white p-6">

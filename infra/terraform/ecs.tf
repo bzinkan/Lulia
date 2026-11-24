@@ -38,6 +38,9 @@ locals {
     LULIA_MATERIAL_SOURCE    = "library"
     LULIA_BILLING_ENABLED    = "0"
     SIGNUPS_OPEN             = "true"
+    PASSWORD_SIGNIN_ENABLED  = var.password_signin ? "true" : "false"
+    EMAIL_BACKEND            = "ses"
+    EMAIL_FROM               = local.email_from
     WORKSHEET_RENDERER       = "python"
     LLM_PROVIDER             = "openai"
     OPENAI_MAIN_MODEL        = "gpt-6.1-terra"

@@ -35,6 +35,10 @@ CREATE TABLE teachers (
     google_sub VARCHAR,
     google_hd VARCHAR,
     last_active_at TIMESTAMPTZ,
+    -- Password sign-in (Phase 65): a proven address, and the moment older sessions ended.
+    email_verified_at TIMESTAMPTZ,
+    sessions_valid_after TIMESTAMPTZ,
+    password_changed_at TIMESTAMPTZ,
     school_name VARCHAR,          -- captured in the onboarding "School info" step
     -- Billing / credits (Phase 15: Stripe). These were added to the app code in
     -- Phase 15 but never to the schema; consolidated here so fresh installs work.
@@ -461,6 +465,16 @@ CREATE TABLE platform_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by VARCHAR
 );
+
+-- Emailed password reset links (Phase 65). Only a SHA-256 of the token is kept.
+CREATE TABLE password_resets (
+    token_hash VARCHAR(64) PRIMARY KEY,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ
+);
+CREATE INDEX idx_password_resets_teacher ON password_resets (teacher_id, created_at DESC);
 
 CREATE TABLE admin_audit_log (
     log_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

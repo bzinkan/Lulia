@@ -6,23 +6,25 @@ row with a bcrypt password_hash; login returns a JWT the dashboard stores
 as the Authorization Bearer token. `/me` round-trips the token to the
 teacher record so the dashboard can hydrate the current user on app boot.
 
-Google sign-in lives in `routers/google_signin.py` and issues the same JWT. Once
-Google is set up in production, it is the only way in (`password_signin_enabled`).
+Google sign-in lives in `routers/google_signin.py` and issues the same JWT. In
+production, email and password sit beside Google when PASSWORD_SIGNIN_ENABLED is on
+(`password_signin_enabled`), with reset links by email (Phase 65, `tools/password_reset.py`).
 """
-import os
+import asyncio
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, EmailStr, Field
 
-from src.lms_agents.tools.auth import (
-    decode_token, hash_password, make_token, require_teacher, verify_password,
-)
+from src.lms_agents.tools import password_reset
+from src.lms_agents.tools.auth import hash_password, make_token, require_teacher, verify_password
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.rate_limit import limiter
-from src.lms_agents.tools.runtime_config import google_signin_configured, password_signin_enabled
+from src.lms_agents.tools.runtime_config import (
+    google_signin_configured, password_signin_enabled, signin_origins,
+)
 from src.lms_agents.tools.signup_access import can_administer, may_create_account, verified_super_admin
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -65,6 +67,26 @@ class MeResponse(BaseModel):
     onboarding_complete: bool | None = None
     is_super_admin: bool = False
     report_share_synthetic: bool = False
+    has_password: bool = False
+    signs_in_with_google: bool = False
+
+
+class ForgotRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    origin: str = Field("", max_length=200)
+
+
+class LinkRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class ResetRequest(LinkRequest):
+    password: str = Field(min_length=1, max_length=256)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +95,24 @@ class MeResponse(BaseModel):
 
 EMAIL_RE = re.compile(r"^[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}$", re.IGNORECASE)
 USE_GOOGLE = "Please use Continue with Google."
+LINK_EXPIRED = "This link has expired or was already used. Please ask for a new one."
+
+
+def _require_passwords() -> None:
+    if not password_signin_enabled():
+        raise HTTPException(status_code=403, detail=USE_GOOGLE)
+
+
+def _choose_origin(requested: str) -> str:
+    """Reset links go back to a site people sign in from, never to an address a caller names."""
+    allowed = signin_origins()
+    wanted = (requested or "").strip().rstrip("/")
+    return wanted if wanted in allowed else allowed[0]
+
+
+def _session(teacher_id: str, email: str, name: str, *, issued_at: int | None = None) -> "TokenResponse":
+    token = make_token(teacher_id, email, idp="password", issued_at=issued_at)
+    return TokenResponse(access_token=token, teacher_id=teacher_id, email=email, name=name)
 
 
 @router.get("/providers")
@@ -88,11 +128,14 @@ async def register(request: Request, req: RegisterRequest):
     Email/password registration. Returns a JWT the client stores as
     Authorization Bearer for subsequent API calls.
     """
-    if not password_signin_enabled():
-        raise HTTPException(status_code=403, detail=USE_GOOGLE)
+    _require_passwords()
     email = req.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Invalid email")
+    problem = password_reset.password_problem(req.password, email)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    password_hash = await asyncio.to_thread(hash_password, req.password)
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -101,7 +144,10 @@ async def register(request: Request, req: RegisterRequest):
             raise HTTPException(status_code=403, detail="New accounts aren't available right now.")
         cur.execute("SELECT teacher_id FROM teachers WHERE email = %s", (email,))
         if cur.fetchone():
-            raise HTTPException(status_code=409, detail="Email already registered")
+            raise HTTPException(
+                status_code=409,
+                detail="An account already uses this email. Sign in, or reset your password.",
+            )
 
         teacher_id = str(uuid4())
         state_code = (req.state_code or "").strip().upper() or None
@@ -110,26 +156,21 @@ async def register(request: Request, req: RegisterRequest):
                  (teacher_id, email, name, password_hash, auth_provider,
                   state_code, credits_purchased, clip_previews_used_this_month)
                VALUES (%s::uuid, %s, %s, %s, 'email', %s, 0, 0)""",
-            (teacher_id, email, req.name.strip(), hash_password(req.password), state_code),
+            (teacher_id, email, req.name.strip(), password_hash, state_code),
         )
         conn.commit()
     finally:
         cur.close()
         conn.close()
 
-    token = make_token(teacher_id, email)
-    return TokenResponse(
-        access_token=token, teacher_id=teacher_id,
-        email=email, name=req.name.strip(),
-    )
+    return _session(teacher_id, email, req.name.strip())
 
 
 @router.post("/login", response_model=TokenResponse)
 @limiter.limit("20/minute")
 async def login(request: Request, req: LoginRequest):
     """Verify email/password, return a JWT."""
-    if not password_signin_enabled():
-        raise HTTPException(status_code=403, detail=USE_GOOGLE)
+    _require_passwords()
     email = req.email.strip().lower()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -144,18 +185,74 @@ async def login(request: Request, req: LoginRequest):
         cur.close()
         conn.close()
 
-    if not row or not row.get("password_hash") or not verify_password(req.password, row["password_hash"]):
+    good = bool(row and row.get("password_hash")) and await asyncio.to_thread(
+        verify_password, req.password, row["password_hash"],
+    )
+    if not good:
         # Same response shape for "no such user" and "wrong password" so
         # callers can't enumerate accounts.
         raise HTTPException(status_code=401, detail="Invalid email or password")
     if row.get("account_status") == "suspended":
         raise HTTPException(status_code=403, detail="account_suspended")
 
-    token = make_token(str(row["teacher_id"]), row["email"])
-    return TokenResponse(
-        access_token=token, teacher_id=str(row["teacher_id"]),
-        email=row["email"], name=row["name"],
-    )
+    return _session(str(row["teacher_id"]), row["email"], row["name"])
+
+
+# ---------------------------------------------------------------------------
+# Forgotten and changed passwords (Phase 65)
+# ---------------------------------------------------------------------------
+
+@router.post("/password/forgot")
+@limiter.limit("5/minute")
+async def forgot_password(request: Request, req: ForgotRequest, background: BackgroundTasks):
+    """Email a reset link. The answer is the same, and immediate, whether or not the
+    address has an account; the work happens after the response."""
+    _require_passwords()
+    background.add_task(password_reset.request_reset, req.email, _choose_origin(req.origin))
+    return {"ok": True}
+
+
+@router.post("/password/reset/check")
+@limiter.limit("20/minute")
+async def check_reset_link(request: Request, req: LinkRequest):
+    """Is this link still good? Lets the page say so before the teacher types anything."""
+    _require_passwords()
+    email = await asyncio.to_thread(password_reset.link_email, req.token)
+    return {"valid": bool(email), "email": email}
+
+
+@router.post("/password/reset", response_model=TokenResponse)
+@limiter.limit("10/minute")
+async def reset_password(request: Request, req: ResetRequest):
+    """Set a new password from an emailed link, end every older session, sign in."""
+    _require_passwords()
+    try:
+        done = await asyncio.to_thread(password_reset.complete_reset, req.token, req.password)
+    except password_reset.PasswordProblem as problem:
+        raise HTTPException(status_code=400, detail=str(problem))
+    if not done:
+        raise HTTPException(status_code=410, detail=LINK_EXPIRED)
+    return _session(done.teacher_id, done.email, done.name, issued_at=done.issued_at)
+
+
+@router.post("/password/change", response_model=TokenResponse)
+@limiter.limit("10/minute")
+async def change_password(
+    request: Request, req: ChangePasswordRequest, teacher_id: str = Depends(require_teacher),
+):
+    """Change a known password. Other devices are signed out; this one gets a new token."""
+    _require_passwords()
+    try:
+        done = await asyncio.to_thread(
+            password_reset.change_password, teacher_id, req.current_password, req.new_password,
+        )
+    except password_reset.NoPassword:
+        raise HTTPException(status_code=409, detail="no_password")
+    except password_reset.WrongPassword:
+        raise HTTPException(status_code=400, detail="Your current password is not right.")
+    except password_reset.PasswordProblem as problem:
+        raise HTTPException(status_code=400, detail=str(problem))
+    return _session(done.teacher_id, done.email, done.name, issued_at=done.issued_at)
 
 
 @router.get("/me", response_model=MeResponse)
@@ -166,7 +263,7 @@ async def me(teacher_id: str = Depends(require_teacher)):
     try:
         cur.execute(
             """SELECT teacher_id, email, name, tier, state_code, onboarding_complete,
-                      google_sub, google_hd
+                      google_sub, google_hd, password_hash IS NOT NULL AS has_password
                FROM teachers WHERE teacher_id = %s::uuid""",
             (teacher_id,),
         )
@@ -187,4 +284,6 @@ async def me(teacher_id: str = Depends(require_teacher)):
         report_share_synthetic=(
             bool(row.get("google_sub")) and verified_super_admin(row["email"], row.get("google_hd"))
         ),
+        has_password=bool(row.get("has_password")),
+        signs_in_with_google=bool(row.get("google_sub")),
     )

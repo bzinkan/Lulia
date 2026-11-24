@@ -33,6 +33,20 @@ Lulia has its own network, servers and database inside the shared account. `luli
 
 Sign-up is open in production (`SIGNUPS_OPEN=true`), and the Super Admin can switch it to approval. The API refuses to start with unsafe settings (`tools/runtime_config.py`), hides its API docs and never migrates on boot.
 
+## Password sign-in and reset emails (Phase 65)
+
+Teachers can sign in with Google or with an email and password. Forgotten passwords are reset by a link sent from `noreply@lulialessonlab.com` through Amazon SES. Terraform sets `PASSWORD_SIGNIN_ENABLED`, `EMAIL_BACKEND=ses` and `EMAIL_FROM` on the API (`var.password_signin`, default on), and the API will not start with password sign-in on and no SES. The Super Admin console stays Google-only.
+
+To switch it on, in this order:
+
+1. **Brian:** run `.\infra\bootstrap\grant_access.ps1` again. It adds SES to the permission boundary (the API may send only as `noreply@lulialessonlab.com`) and lets `lulia-dev` manage the `lulialessonlab.com` SES identity.
+2. Plan and apply Terraform. It adds the SES domain identity and its three DKIM records in Route 53, the API's send permission, and the three settings. The domain's existing mail records stay as they are: SPF `-all` and strict DMARC still pass, because SES signs with the domain's own DKIM key. SES shows the domain as verified within about an hour.
+3. **Brian:** ask AWS for SES production access (console: SES → Account dashboard → Request production access; mail type Transactional, website `https://lulialessonlab.com`, use: password reset links for teachers who signed up, about 50 a day, no marketing). Production access belongs to the whole account, which SchoolPilot shares; today the account is still in the sandbox. **Until it is granted, reset emails reach only addresses verified in SES**, so a teacher's reset will not arrive. Sign-up and sign-in work either way.
+4. Run **Deploy** so the API picks up the settings.
+5. Test on the live site: create a password account, sign out, use "Forgot password?", and follow the email.
+
+To turn password sign-in off again, set `password_signin = false` in `terraform.tfvars`, plan, apply and Deploy. Existing passwords stay stored and work again when it is turned back on.
+
 ## The first deployment
 
 Steps marked **Brian** need his login or his word. Every `aws` command uses `--profile lulia`.

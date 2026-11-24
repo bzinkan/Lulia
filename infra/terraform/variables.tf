@@ -100,6 +100,12 @@ variable "external_secret_names" {
   ]
 }
 
+variable "password_signin" {
+  description = "Let teachers sign in with an email and password beside Google, with reset links by email (Phase 65)."
+  type        = bool
+  default     = true
+}
+
 variable "alert_email" {
   description = "Where alarms and the budget warning go. Set it in terraform.tfvars, which is not committed."
   type        = string

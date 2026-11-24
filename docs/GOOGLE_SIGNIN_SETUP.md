@@ -44,7 +44,7 @@ Sign-in works before brand verification finishes, but Google may not show Lulia'
    ```
 
    It prints names only. Delete the downloaded file afterwards.
-5. Run **Deploy** again so the API picks up the settings. **From this point production offers only Google sign-in.**
+5. Run **Deploy** again so the API picks up the settings. **From this point production offers Google sign-in, plus email and password when `PASSWORD_SIGNIN_ENABLED` is on** (Phase 65, see `docs/AWS_DEPLOYMENT_PLAN.md`). The Super Admin console is Google-only either way.
 6. Open `https://lulialessonlab.com/login` and continue with your SchoolPilot account. You land in the Super Admin.
 
 To go back to password sign-in in an emergency, set `/lulia/prod/GOOGLE_OAUTH_CLIENT_ID` to `unset` and run Deploy.
@@ -52,5 +52,5 @@ To go back to password sign-in in an emergency, set `/lulia/prod/GOOGLE_OAUTH_CL
 ## How people get in
 
 - Anyone can choose **Sign up with Google** and start right away. They appear under **Sign-ups** in the Super Admin.
-- If you ever need to pause new accounts, **Require approval** on that page makes new people wait for you. Existing teachers are not affected. Lulia does not send email yet, so tell approved people to sign in again.
-- A teacher who already has a password account and signs in with the same verified Google address is linked to it, and the password is removed.
+- If you ever need to pause new accounts, **Require approval** on that page makes new people wait for you. Existing teachers are not affected. Lulia sends only password reset emails, so tell approved people yourself to sign in again.
+- A teacher who already has a password account and signs in with the same verified Google address is linked to it. The password is removed, and its sessions end, unless it was set through a reset email, which proves the teacher reads that address.

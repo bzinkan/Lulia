@@ -21,7 +21,7 @@ from src.lms_agents.tools.admin_metrics import cost_summary, error_groups, teach
 from src.lms_agents.tools.auth import decode_token
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.rate_limit import limiter
-from src.lms_agents.tools.runtime_config import google_signin_configured, password_signin_enabled
+from src.lms_agents.tools.runtime_config import admin_password_login_enabled, google_signin_configured
 from src.lms_agents.tools.signup_access import can_administer
 from src.lms_agents.tools import storage
 
@@ -43,7 +43,7 @@ ADMIN_SIGNIN_MAX_AGE_SECONDS = 12 * 60 * 60
 @limiter.limit("5/minute")
 async def admin_login(request: Request, req: AdminLoginRequest):
     """Password sign-in, for local runs and for production before Google is set up."""
-    if not password_signin_enabled():
+    if not admin_password_login_enabled():
         return JSONResponse({"error": "Please use Continue with Google"}, status_code=403)
     email = req.email.strip().lower()
     admin_pw = os.environ.get("ADMIN_PASSWORD", "admin")

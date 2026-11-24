@@ -10,7 +10,8 @@ import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
  *
- *   /, /login, /auth/done, /privacy, /terms → public, bare (no app chrome). Always allowed.
+ *   /, /login, /auth/done, /forgot-password, /reset-password, /privacy, /terms
+ *                     → public, bare (no app chrome). Always allowed.
  *   /onboarding       → bare. Require auth (→ /login). If already onboarded → /dashboard.
  *   /join, /play/*    → bare standalone (student/game surfaces). Allowed.
  *   everything else   → full app chrome. Require auth (→ /login). If not
@@ -20,7 +21,9 @@ import { fetchProductMode, isFullProduct } from '@/lib/productMode';
  * While auth is still loading we show a tiny splash so we never flash the
  * wrong layout (e.g. the dashboard chrome before a redirect to /login).
  */
-const PUBLIC_ROUTES = new Set(['/', '/login', '/auth/done', '/privacy', '/terms']);
+const PUBLIC_ROUTES = new Set([
+  '/', '/login', '/auth/done', '/forgot-password', '/reset-password', '/privacy', '/terms',
+]);
 
 export default function ChromeGate({ children }) {
   const pathname = usePathname() || '';

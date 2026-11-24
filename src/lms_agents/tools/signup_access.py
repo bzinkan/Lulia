@@ -5,21 +5,25 @@ existing account, then the rules for a new person. Sign-up is open in production
 Super Admin closes it, a new person waits in `signup_requests` with no teacher row until
 they are let in. Someone the admin declined stays out either way.
 
-Linking a Google identity to an account that had a password removes that password. An
-email/password account proves nothing about who owns the address, so someone could
-otherwise register a teacher's email first and keep a way in after the real owner arrives.
+Linking a Google identity to an account whose password was never proven removes that
+password and ends its sessions. Signing up with an email and password proves nothing about
+who owns the address, so someone could otherwise register a teacher's email first and keep
+a way in after the real owner arrives. A password set through an emailed reset link was
+proven (`email_verified_at`), so it stays (Phase 65).
 """
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from uuid import uuid4
 
 from psycopg2.extras import Json, RealDictCursor
 
+from src.lms_agents.tools.account_access import forget as forget_account
 from src.lms_agents.tools.admin_auth import get_super_admin_emails, is_super_admin
 from src.lms_agents.tools.runtime_config import (
-    password_signin_enabled, signup_email_listed, signups_open_by_default,
+    admin_password_login_enabled, signup_email_listed, signups_open_by_default,
 )
 
 log = logging.getLogger(__name__)
@@ -61,10 +65,11 @@ def verified_super_admin(email: str | None, hosted_domain: str | None) -> bool:
 
 
 def can_administer(email: str | None, google_sub: str | None, hosted_domain: str | None) -> bool:
-    """With Google on, a super admin must have arrived through Google."""
+    """With Google on in production, a super admin must have arrived through Google, even
+    while teachers may also sign in with a password."""
     if not is_super_admin(email or ""):
         return False
-    if password_signin_enabled():
+    if admin_password_login_enabled():
         return True
     return bool(google_sub) and verified_super_admin(email, hosted_domain)
 
@@ -80,7 +85,7 @@ def signups_are_open(cur) -> bool:
 
 
 def may_create_account(cur, email: str) -> bool:
-    """For the password form, which is used until Google is set up and in local runs."""
+    """For the password sign-up form."""
     address = normalize_email(email)
     cur.execute("SELECT status FROM signup_requests WHERE email = %s", (address,))
     row = cur.fetchone()
@@ -125,8 +130,8 @@ def _create_teacher(cur, identity: GoogleIdentity, email: str) -> dict | None:
     cur.execute(
         """INSERT INTO teachers
              (teacher_id, email, name, auth_provider, google_sub, google_hd,
-              credits_purchased, clip_previews_used_this_month, last_active_at)
-           VALUES (%s::uuid, %s, %s, 'google', %s, %s, 0, 0, NOW())
+              credits_purchased, clip_previews_used_this_month, last_active_at, email_verified_at)
+           VALUES (%s::uuid, %s, %s, 'google', %s, %s, 0, 0, NOW(), NOW())
            ON CONFLICT DO NOTHING
            RETURNING teacher_id, email, name, account_status""",
         (str(uuid4()), email, (identity.name or email.split("@")[0])[:120], identity.sub, identity.hosted_domain),
@@ -150,7 +155,8 @@ def sign_in_google(conn, identity: GoogleIdentity) -> SignInResult:
             return _finish(row)
 
         cur.execute(
-            """SELECT teacher_id, email, name, account_status, google_sub
+            """SELECT teacher_id, email, name, account_status, google_sub,
+                      email_verified_at IS NOT NULL AS proven
                  FROM teachers WHERE lower(email) = %s FOR UPDATE""",
             (email,),
         )
@@ -160,13 +166,27 @@ def sign_in_google(conn, identity: GoogleIdentity) -> SignInResult:
                 conn.rollback()
                 log.warning("google_signin_conflict", extra={"teacher_id": str(row["teacher_id"])})
                 return SignInResult("conflict", email=email)
-            cur.execute(
-                """UPDATE teachers
-                      SET google_sub = %s, google_hd = %s, auth_provider = 'google', password_hash = NULL
-                    WHERE teacher_id = %s""",
-                (identity.sub, identity.hosted_domain, row["teacher_id"]),
-            )
+            if row["proven"]:
+                cur.execute(
+                    """UPDATE teachers SET google_sub = %s, google_hd = %s, auth_provider = 'google'
+                        WHERE teacher_id = %s""",
+                    (identity.sub, identity.hosted_domain, row["teacher_id"]),
+                )
+            else:
+                # An unproven password may be someone else's: remove it and end its sessions.
+                cur.execute(
+                    """UPDATE teachers
+                          SET google_sub = %s, google_hd = %s, auth_provider = 'google', password_hash = NULL,
+                              email_verified_at = NOW(), sessions_valid_after = to_timestamp(%s)
+                        WHERE teacher_id = %s""",
+                    (identity.sub, identity.hosted_domain, int(time.time()), row["teacher_id"]),
+                )
+                cur.execute(
+                    "UPDATE password_resets SET used_at = NOW() WHERE teacher_id = %s AND used_at IS NULL",
+                    (row["teacher_id"],),
+                )
             conn.commit()
+            forget_account(str(row["teacher_id"]))
             return _finish(row)
 
         cur.execute("SELECT request_id, status FROM signup_requests WHERE email = %s FOR UPDATE", (email,))
