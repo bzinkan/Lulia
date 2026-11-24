@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
+import ExportMenu from '@/components/exports/ExportMenu';
 
 export const STAGES = [
   { id: 'brief', label: 'Reading the standards' },
@@ -237,22 +238,6 @@ export default function ArtifactPane({
     }
   }
 
-  // Decks only: the PowerPoint is built server-side on first request (Playwright
-  // + python-pptx) and cached by version. The teacher copy carries speaker notes.
-  async function openPptx(variant) {
-    if (!artifact) return;
-    setBusy('pptx'); setNotice(null);
-    try {
-      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pptx?variant=${variant}&download=1`);
-      if (r?.pptx_url) window.open(r.pptx_url, '_blank', 'noopener');
-      else setNotice('The PowerPoint is not ready for this deck yet.');
-    } catch (e) {
-      setNotice(e.message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
   const isDeck = artifact?.output_template_id === 'slide_deck';
   // Label the Diagram (Phase 49): a live page, not a sheet. No print, no key
   // tab, no edits; the student link is the thing to hand out.
@@ -362,11 +347,8 @@ export default function ArtifactPane({
         <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
           {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
         </button>
-        {isDeck && (
-          <button type="button" disabled={!!busy} onClick={() => openPptx(tab)} className={btn} style={btnStyle}>
-            {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PowerPoint
-          </button>
-        )}
+        <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab}
+          label={isDeck ? 'PowerPoint' : 'More'} className={btn} style={btnStyle} />
         <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
           <ExternalLink className="w-3.5 h-3.5" /> Open
         </Link>

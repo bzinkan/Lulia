@@ -8,7 +8,7 @@ A verified Google Super Admin can try the fictional sample in Dashboard or Next 
 
 ## Google connections
 
-Use a Drive Google Cloud project and a separate Classroom Google Cloud project. Register a web OAuth client in each and keep both separate from Lulia sign-in. Enable Drive and Picker APIs in the Drive project and Classroom API in the Classroom project. Register these callbacks with the respective clients:
+Use a Drive Google Cloud project and a separate Classroom Google Cloud project. Register a web OAuth client in each and keep both separate from Lulia sign-in. Enable the Drive, Picker and Forms APIs in the Drive project and the Classroom API in the Classroom project. Two web clients in one project also work: the code needs two different clients, not two projects. Register these callbacks with the respective clients:
 
 - Drive uses `/api/v1/integrations/google/drive/callback` on the API origin.
 - Classroom uses `/api/v1/integrations/google/classroom/callback` on the API origin.
@@ -26,3 +26,7 @@ Keep live providers off until teacher-directed on-device analysis has been confi
 Use Score Grid where IXL student headers are readable, or use IXL's Skill Score Chart for a selected skill and Student Score Chart for one student's skill results. In Quill, use Diagnostic Class Summary or Student Results for proficiency, and Activity Analysis for numeric scores. In BrainPOP, use the Assignment Report for grades and an explicit skill or question view for instructional suggestions.
 
 Validate the real picker, layout interpretation, row matching, and score scales with test accounts before enabling each mode. Test each browser and operating system combination before adding it to the allow-list. The browser must provide a verifiable report tab or dedicated window. If a device blocks capture, keep this feature off on that device.
+
+## Saving to Google Drive
+
+Save to Google Docs, Slides and Sheets and Make a Google Form use only the Drive connection's `drive.file` permission. Lulia uploads the Word, PowerPoint or Excel file it already makes and Drive converts it; a Form is built through the Forms API. A Form's drawings are fetched by Google from short-lived links, so they only appear where the files address is public HTTPS (production), never from a local MinIO address. A teacher connects at the button and comes straight back; Settings only lists and disconnects.

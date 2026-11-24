@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 66 — Word, Excel and Google files (2026-11-24)
+
+Brian asked for teachers to be able to take their materials into Word and Excel, and into Google Docs, Sheets, Slides and Forms, and said Settings did not need its Canva and "Currently unavailable" cards. (Phase 65 is the password sign-in work on its own branch.)
+
+- **Word.** `GET /assignments/{id}/docx` (student copy, or the key) is built from the stored content and key with python-docx (`tools/assignment_docx.py`), with no model. Drawings are pictures, drawn once in Chromium with the sheet's own look (`tools/visual_images.py`). Packets keep their nights, study guides their sections, quizzes their points and a score line, and task cards end with a recording sheet. A key fix (`key_corrections`) shows on the key and gets its own cached file. Fixed shelf copies, decks and online activities have no Word file.
+- **A PowerPoint you can edit.** `GET /assignments/{id}/pptx` now defaults to `style=editable`: the same slides in the same order as the picture deck (`assignment_pptx.deck_outline`, tested against `deck_slides`), as text boxes, with drawings as pictures and speaker notes on the teacher copy. `style=pictures` keeps the exact look.
+- **Excel.** `GET /class-folders/{id}/gradebook.xlsx` has approved grades only, from the same rows as the CSV (`gradebook_table`), and `class-list.xlsx` has the class list (`tools/office_sheets.py`). Numbers stay numbers and names stay text.
+- **Google, through the Drive connection only.** `POST /google-exports` (`tools/google_exports.py`) uploads the Word, PowerPoint or Excel file and lets Google convert it into a Google Doc, Slides or Sheet. It also makes a Google Form quiz from a sheet: a name question, the passage, choice questions that mark themselves when the key names one choice, short answers that mark themselves against the key's accepted answers (only the fixed answer after a key fix), and longer answers left for the teacher. Drawings go in from short-lived links, which Google can only fetch where the files address is public (production). Every file is a row in `google_exports` (alembic 0026), so a second click opens the same file, and Send to Classroom as draft offers a Form's student link.
+- **Connect where it is used.** The More (Word & Google) menu on the Create pane and the material page, Save to Google Sheets in a class folder, and Send to Classroom ask Google for permission on the spot and come back to finish (`connectAndReturn`, `takeResume`). The Classroom draft window links a Classroom course to the class itself.
+- **Settings.** Canva is gone. An Account card shows who is signed in. The Google section appears only when the server has Google switched on, lists what is connected, and never says "Currently unavailable".
+- **Not checked against real Google.** Everything Google is tested with a stand-in, because the live site has no Drive keys yet. The Word files and editable decks were checked by opening them in Word and PowerPoint. Tests: `tests/test_office_exports.py`.
+
 ## Phase 64 — Tab fills the units box (2026-11-24)
 
 Brian asked that the grey text in the "Your units" box be typed in with Tab, as in an AI chat box. That text was a fixed example taken from his own 5th grade math modules, so every class showed it, science included.

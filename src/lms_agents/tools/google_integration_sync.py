@@ -691,7 +691,11 @@ def _load_material(cur, teacher_id, assignment_id):
                    WHERE ia.assignment_id=a.assignment_id AND ia.teacher_id=a.teacher_id
                      AND ia.is_active AND ia.status IN ('ready','active','live')
                      AND (ia.expires_at IS NULL OR ia.expires_at > NOW())
-                   ORDER BY ia.created_at DESC LIMIT 1) student_link
+                   ORDER BY ia.created_at DESC LIMIT 1) student_link,
+                  (SELECT ge.responder_url FROM google_exports ge
+                   WHERE ge.assignment_id=a.assignment_id AND ge.teacher_id=a.teacher_id
+                     AND ge.kind='form' AND ge.responder_url IS NOT NULL
+                   ORDER BY ge.created_at DESC LIMIT 1) form_link
            FROM assignments a WHERE a.assignment_id=%s AND a.teacher_id=%s""",
         (assignment_id, teacher_id),
     )
@@ -705,7 +709,8 @@ def _load_material(cur, teacher_id, assignment_id):
 
 def _student_link(assignment):
     files = assignment["file_paths"] or {}
-    url = assignment.get("student_link") or files.get("activity_url") or files.get("responder_url")
+    url = (assignment.get("student_link") or files.get("activity_url") or files.get("responder_url")
+           or assignment.get("form_link"))   # a Google Form made from this sheet
     if not isinstance(url, str):
         return None
     try:
@@ -739,12 +744,15 @@ def draft_attachments(teacher_id, assignment_id):
         courses = list(map(dict, cur.fetchall()))
     attachments = []
     if link := _student_link(assignment):
-        attachments.append({"type": "link", "label": "Student activity link", "url": link})
+        label = "Google Form quiz" if link == assignment.get("form_link") else "Student activity link"
+        attachments.append({"type": "link", "label": label, "url": link})
     if provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"] and html_for(assignment, "student").strip():
         attachments.append({"type": "pdf", "label": "Private student PDF"})
     return {
         "attachments": attachments, "version": assignment["version"],
         "courses": courses, "course_ids": list(dict.fromkeys(course["id"] for course in courses)),
+        # The class a course gets linked to from the draft window.
+        "class_id": str(assignment["class_id"]) if assignment.get("class_id") else None,
     }
 
 

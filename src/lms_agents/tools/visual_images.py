@@ -1,0 +1,106 @@
+"""A sheet's drawings as pictures, for files that are not web pages.
+
+The sheet's drawings are inline SVG and HTML (``visual_renderer``). A Word file
+or a PowerPoint holds pictures, so each drawing is drawn once in headless
+Chromium with the sheet's own stylesheet and look, then screenshotted at twice
+its size. Nothing here calls a model.
+
+Callers build every drawing's HTML first (``render_visual`` may start its own
+browser for a Mermaid diagram) and then hand the list to ``draw``, which opens
+one browser for the whole file. SYNC: call via ``asyncio.to_thread``.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
+
+PX_PER_INCH = 96
+SCALE = 2                # screenshots at twice the CSS size, so a printed picture stays sharp
+DEFAULT_WIDTH_PX = 624   # 6.5 in: a Letter page's text width in Word
+
+
+@dataclass(frozen=True)
+class Picture:
+    png: bytes
+    width_in: float
+    height_in: float
+
+
+def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
+    """(the <style> blocks, the body class) a sheet of this grade and theme renders
+    its drawings with: the same look rule as ``template_renderer.render_template``."""
+    from src.lms_agents.tools import sheet_looks as looks
+    from src.lms_agents.tools import template_renderer as tr
+
+    ink_saver = theme == looks.INK_SAVER
+    base = looks.base_theme(theme or "retro_earth")
+    look = looks.look_for(meta, base)
+    current = look or base
+    tr._current_theme = current
+    token = looks.activate(meta, "retro_earth" if look else base)
+    try:
+        css = tr._base_css(current) + looks.css()
+        body = "sheet-body" + looks.body_class()
+    finally:
+        looks.deactivate(token)
+    if ink_saver:
+        css = looks.apply_ink_saver(css)
+    return css, body
+
+
+def _document(htmls: list[str], css: str, body_class: str, width_px: int) -> str:
+    holders = "".join(
+        f'<div class="vx-row"><div class="vx" id="vx{i}">{html}</div></div>'
+        for i, html in enumerate(htmls) if html
+    )
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8">' + css
+        + "<style>html,body{margin:0;background:#fff!important;}"
+        f".vx-row{{width:{width_px}px;padding:4px 0;}}"
+        ".vx{width:fit-content;max-width:100%;background:#fff;padding:4px;}"
+        ".vx > *{margin:0!important;}</style></head>"
+        f'<body class="{body_class}">{holders}</body></html>'
+    )
+
+
+def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int = DEFAULT_WIDTH_PX,
+         timeout_ms: int = 60_000) -> list[Picture | None]:
+    """One picture per drawing, in order; None where the HTML is empty or the
+    drawing could not be captured. A failure never stops the file: the caller
+    leaves the picture out."""
+    out: list[Picture | None] = [None] * len(htmls)
+    if not any(h and h.strip() for h in htmls):
+        return out
+    from playwright.sync_api import sync_playwright
+
+    doc = _document([h if h and h.strip() else "" for h in htmls], css, body_class, width_px)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": width_px + 40, "height": 900}, device_scale_factor=SCALE)
+                page.set_default_timeout(timeout_ms)
+                page.set_content(doc, wait_until="load")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=6_000)
+                except Exception:  # noqa: BLE001 - a slow font must not hold the file
+                    pass
+                for i, html in enumerate(htmls):
+                    if not html or not html.strip():
+                        continue
+                    try:
+                        node = page.locator(f"#vx{i}")
+                        box = node.bounding_box()
+                        if not box or box["width"] < 2 or box["height"] < 2:
+                            continue
+                        png = node.screenshot(type="png")
+                        out[i] = Picture(png, box["width"] / PX_PER_INCH, box["height"] / PX_PER_INCH)
+                    except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+                        log.warning(f"[visual_images] drawing {i} not captured: {exc}")
+            finally:
+                browser.close()
+    except Exception as exc:  # noqa: BLE001 - no browser: the file goes out without pictures
+        log.warning(f"[visual_images] browser unavailable: {exc}")
+    return out
