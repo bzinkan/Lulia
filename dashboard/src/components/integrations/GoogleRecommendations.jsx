@@ -10,6 +10,7 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    setNotice('');
     if (!classId) return;
     const controller = new AbortController();
     googleRequest('/recommendations?' + new URLSearchParams({ class_id: classId }), { signal: controller.signal })
@@ -33,13 +34,14 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
     }
   }
 
-  if (!items.length) return null;
+  const classItems = items.filter((item) => item.class_id === classId);
+  if (!classItems.length) return null;
   return (
     <section className="rounded-card border border-stone-200 bg-white p-5" aria-label="Google recommendations">
       <h2 className="font-serif text-lg text-stone-900">From your connected sources</h2>
       {notice && <p role="status" className="mt-2 text-sm text-stone-700">{notice}</p>}
       <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-        {items.map((item) => {
+        {classItems.map((item) => {
           const url = allowedGoogleUrl(item.url);
           return (
             <li key={item.id} className="rounded-xl border border-stone-200 p-4 text-sm text-stone-700">

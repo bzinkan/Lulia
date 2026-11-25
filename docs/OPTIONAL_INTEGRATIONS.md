@@ -34,7 +34,11 @@ To report a problem, record the provider, report title, browser and mode, what y
 
 ## On the live site
 
-Both clients live in the Google Cloud project `lulia-connections-515800` (school-pilot.net account), next to the sign-in project `lulia-lesson-lab`. Terraform switches both connections on and makes the token encryption key (`GOOGLE_INTEGRATION_ENCRYPTION_KEY`); the client ids and secrets go into Parameter Store with `python infra/scripts/set_google_connections.py --drive <file> --classroom <file>`, which prints names only. Store them before the next deploy: a deploy with placeholder values would show Connect buttons that fail at Google. The Drive Picker key is not set, so choosing a Drive pacing file is not available yet.
+Both clients live in the Google Cloud project `lulia-connections-515800` (school-pilot.net account), next to the sign-in project `lulia-lesson-lab`. Terraform switches on both connections and creates the token encryption key. Provision the OAuth clients in Parameter Store with `python infra/scripts/set_google_connections.py --drive <file> --classroom <file>`.
+
+Drive Picker uses a dedicated browser key in the Drive OAuth project. Enable `picker.googleapis.com` and create the key with ID `lulia-drive-picker-web`. Limit its API access to Google Picker and its website referrers to `https://lulialessonlab.com/*`, `https://preview.lulialessonlab.com/*` and `https://docs.google.com/*`. Google renders the chooser in that last origin. [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker)
+
+After Terraform creates the two Picker SecureString parameters, run `python infra/scripts/set_google_picker.py` with the Google Cloud CLI signed into the integration project, the Lulia AWS profile and the project's GitHub CLI login. It checks the key restrictions, matches the project number to the deployed Drive client, stores and verifies both values, and sets the GitHub Actions variable `DRIVE_PICKER_CONFIGURED`. The next production Deploy attaches the parameter references to the API. Use the same command after rotating the key.
 
 ## Saving to Google Drive
 

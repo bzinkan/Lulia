@@ -148,20 +148,28 @@ function loadPicker() {
   return pickerLoad;
 }
 
-export async function pickGoogleDriveFile() {
+const driveFolder = 'application/vnd.google-apps.folder';
+const planningFileTypes = [
+  'application/vnd.google-apps.document',
+  'application/vnd.google-apps.spreadsheet',
+  'text/csv',
+  'application/pdf',
+];
+
+export async function pickGoogleDriveItems(kind, parentId) {
   const [picker, config] = await Promise.all([
     loadPicker(),
     googleRequest('/drive/picker-token', { method: 'POST' }),
   ]);
   const view = new picker.DocsView(picker.ViewId.DOCS);
-  view.setMimeTypes([
-    'application/vnd.google-apps.document',
-    'application/vnd.google-apps.spreadsheet',
-    'text/csv',
-    'application/pdf',
-  ].join(','));
-  return new Promise((resolve) => {
-    new picker.PickerBuilder()
+  const foldersOnly = kind === 'folder';
+  view.setIncludeFolders(!parentId);
+  view.setSelectFolderEnabled(foldersOnly);
+  view.setMimeTypes((foldersOnly ? [driveFolder] : planningFileTypes).join(','));
+  if (parentId) view.setParent(parentId);
+  return new Promise((resolve, reject) => {
+    const builder = new picker.PickerBuilder()
+      .setTitle(parentId ? 'Choose files in this folder' : foldersOnly ? 'Choose a planning folder' : 'Choose a planning file')
       .setAppId(config.app_id)
       .setDeveloperKey(config.developer_key)
       .setOAuthToken(config.access_token)
@@ -169,12 +177,14 @@ export async function pickGoogleDriveFile() {
       .addView(view)
       .setCallback((event) => {
         const action = event[picker.Response.ACTION];
-        if (action === picker.Action.CANCEL) resolve(null);
+        if (action === picker.Action.CANCEL) resolve([]);
+        if (action === 'error') reject(new Error('Google Picker could not open this selection. Please try again.'));
         if (action === picker.Action.PICKED) {
-          resolve(event[picker.Response.DOCUMENTS]?.[0]?.[picker.Document.ID] ?? null);
+          const docs = event[picker.Response.DOCUMENTS] || [];
+          resolve(docs.map(doc => doc[picker.Document.ID]).filter(Boolean));
         }
-      })
-      .build()
-      .setVisible(true);
+      });
+    if (parentId) builder.enableFeature(picker.Feature.MULTISELECT_ENABLED);
+    builder.build().setVisible(true);
   });
 }

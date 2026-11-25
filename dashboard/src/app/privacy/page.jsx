@@ -35,6 +35,11 @@ export default function PrivacyPage() {
         <p>Lulia&apos;s use and transfer of information received from Google APIs will adhere to the <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
       </LegalSection>
 
+      <LegalSection title="When you link planning materials from Google Drive">
+        <p>In Settings, you can link a file or folder to a class. Lulia checks the files you link and the supported files directly inside a linked folder that Google has authorized Lulia to read. You can choose additional files in that folder and turn daily checks on or off.</p>
+        <p>Lulia stores planning details such as lesson headings, dates, standards and pacing rows for your review. You decide which suggestions to add to Next Week and which pacing changes to apply. You can remove a source or disconnect Drive in Settings.</p>
+      </LegalSection>
+
       <LegalSection title="When you share a report tab or window">
         <p>If report sharing is available to you, you choose a tab or window and start the reader. The reader examines visible text as you scroll. It runs in your browser. Lulia does not upload or save the pictures, names, individual scores, or draft growth plans it reads. It does not capture audio.</p>
         <p>You can stop sharing in the browser or in Lulia. Sharing also ends when you close the review, change classes, or reach the session limit. Stopping the stream lets you finish reviewing the results on your device. Closing the review discards the rows and your edits.</p>

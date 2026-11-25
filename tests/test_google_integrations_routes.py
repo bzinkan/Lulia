@@ -10,6 +10,34 @@ from tests.test_scan_batches import API, _auth, _new_class, _register
 from tests.test_print_for_class import _sql
 
 
+def test_picker_exchanges_tokens_only_with_configured_drive_settings(monkeypatch):
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from fastapi import HTTPException
+    from src.lms_agents.routers.google_connections import picker_token
+
+    monkeypatch.setattr(connections, "require_provider", lambda _: None)
+    token = AsyncMock(return_value="fixture-oauth")
+    monkeypatch.setattr(connections, "get_access_token", token)
+    for key, project in (("", "12345"), ("unset", "12345"), ("fixture-key", "unset")):
+        monkeypatch.setenv("GOOGLE_DRIVE_PICKER_DEVELOPER_KEY", key)
+        monkeypatch.setenv("GOOGLE_DRIVE_PICKER_APP_ID", project)
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(picker_token("fixture-teacher"))
+        assert error.value.status_code == 503
+        token.assert_not_awaited()
+
+    monkeypatch.setenv("GOOGLE_DRIVE_PICKER_DEVELOPER_KEY", "fixture-key")
+    monkeypatch.setenv("GOOGLE_DRIVE_PICKER_APP_ID", "12345")
+    result = asyncio.run(picker_token("fixture-teacher"))
+    assert json.loads(result.body) == {"access_token": "fixture-oauth", "app_id": "12345", "developer_key": "fixture-key"}
+    assert result.headers["cache-control"] == "no-store"
+    token.assert_awaited_once_with("fixture-teacher", "drive")
+
+
 def test_default_off_connections_do_not_prompt_for_google():
     teacher = _register("optional-google")
     base = f"{API}/api/v1/integrations/google"

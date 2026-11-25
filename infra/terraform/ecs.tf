@@ -56,7 +56,7 @@ locals {
   api_secret_names = concat(
     ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
     "GOOGLE_INTEGRATION_ENCRYPTION_KEY"],
-    var.external_secret_names,
+    [for name in var.external_secret_names : name if !contains(local.drive_picker_parameters, name)],
   )
 
   api_container_base = {
@@ -176,7 +176,10 @@ resource "aws_ecs_task_definition" "api" {
   skip_destroy             = true
 
   container_definitions = jsonencode([merge(local.api_container_base, {
-    name         = "api"
+    name = "api"
+    secrets = concat(local.api_container_base.secrets, [
+      for name in local.drive_picker_parameters : { name = name, valueFrom = aws_ssm_parameter.external[name].arn }
+    ])
     portMappings = [{ containerPort = 8000, protocol = "tcp" }]
     healthCheck = {
       command     = ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]

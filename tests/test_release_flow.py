@@ -142,6 +142,26 @@ def test_release_applies_report_switches_and_preserves_other_live_configuration(
         assert original["containerDefinitions"][0]["environment"] == [google, stale]
 
 
+def test_picker_references_only_join_the_api_after_provisioning():
+    prefix = "arn:aws:ssm:us-east-1:123456789012:parameter/lulia/prod/"
+    drive = {"name": "GOOGLE_DRIVE_INTEGRATION_CLIENT_ID", "valueFrom": prefix + "GOOGLE_DRIVE_INTEGRATION_CLIENT_ID"}
+    key = "GOOGLE_DRIVE_PICKER_DEVELOPER_KEY"
+    app = "GOOGLE_DRIVE_PICKER_APP_ID"
+    for name in ("api", "migrate", "dashboard"):
+        original = {"containerDefinitions": [{"name": name, "secrets": [drive], "environment": []}]}
+        unchanged = deploy.with_image(original, name, "new")["containerDefinitions"][0]
+        assert unchanged["secrets"] == [drive]
+        updated = deploy.with_image(original, name, "new", picker_configured=True)
+        definition = updated["containerDefinitions"][0]
+        if name == "api":
+            assert definition["secrets"] == [drive, {"name": key, "valueFrom": prefix + key},
+                                             {"name": app, "valueFrom": prefix + app}]
+        else:
+            assert definition["secrets"] == [drive]
+        assert deploy.with_image(updated, name, "newer", picker_configured=True)["containerDefinitions"][0]["secrets"] == definition["secrets"]
+        assert original["containerDefinitions"][0]["secrets"] == [drive]
+
+
 def test_a_failed_rollout_returns_what_was_changed():
     ecs = FakeEcs(fail_service="dashboard")
     with pytest.raises(deploy.ReleaseFailed, match="rolled back"):

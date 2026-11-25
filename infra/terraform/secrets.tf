@@ -32,6 +32,8 @@ resource "random_id" "inngest_event" {
 }
 
 locals {
+  drive_picker_parameters = ["GOOGLE_DRIVE_PICKER_DEVELOPER_KEY", "GOOGLE_DRIVE_PICKER_APP_ID"]
+
   generated_secret_names = [
     "DB_PASSWORD",
     "JWT_SECRET",
@@ -68,7 +70,7 @@ resource "aws_ssm_parameter" "generated" {
 # Created empty here and filled by infra/scripts/push_secrets.py, so real provider
 # keys never pass through Terraform or its state file.
 resource "aws_ssm_parameter" "external" {
-  for_each = toset(var.external_secret_names)
+  for_each = setunion(toset(var.external_secret_names), toset(local.drive_picker_parameters))
 
   name  = "${local.ssm_prefix}/${each.value}"
   type  = "SecureString"

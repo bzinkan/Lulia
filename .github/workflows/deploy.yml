@@ -96,6 +96,7 @@ jobs:
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
           PREPARE_ONLY: ${{ inputs.prepare_only }}
+          DRIVE_PICKER_CONFIGURED: ${{ vars.DRIVE_PICKER_CONFIGURED }}
         run: |
           flags=()
           if [ "$PREPARE_ONLY" = "true" ]; then flags+=(--prepare-only); fi
