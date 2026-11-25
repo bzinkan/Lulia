@@ -604,8 +604,10 @@ def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None, sourc
         )
         if not cur.fetchone():
             return None
-        cur.execute("""SELECT * FROM google_integration_sources WHERE teacher_id=%s AND provider=%s
-                       AND (%s::uuid IS NULL OR id=%s) ORDER BY id""", (teacher_id, provider, source_id, source_id))
+        cur.execute("""SELECT s.*, parent.external_id AS expected_folder_external_id FROM google_integration_sources s
+                       LEFT JOIN google_integration_sources parent ON parent.id=s.drive_folder_id
+                       WHERE s.teacher_id=%s AND s.provider=%s AND (%s::uuid IS NULL OR s.id=%s) ORDER BY s.id""",
+                    (teacher_id, provider, source_id, source_id))
         return state, lease, [dict(row) for row in cur.fetchall()]
 
 
