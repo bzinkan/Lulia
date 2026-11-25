@@ -156,6 +156,7 @@ def clean_standards(rows: Iterable[dict], subject: str) -> list[dict]:
                 "grade_level": row.get("grade_level"),
                 "subject": row.get("subject"),
                 "framework_name": row.get("framework_name"),
+                "tier": row.get("tier"),
             })
 
     standards = [entry for _, entry in best.values()]
@@ -208,7 +209,7 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
         subject_sql, subject_param = "s.subject ILIKE %s", f"%{subject}%"
     cur.execute(
         f"""SELECT s.standard_id, s.parent_id, s.code, s.description, s.grade_level, s.subject,
-                   s.domain, f.name AS framework_name
+                   s.domain, f.name AS framework_name, f.tier
               FROM standards s
               JOIN standards_frameworks f ON f.framework_id = s.framework_id
              WHERE f.is_active = true AND {where} AND {grade_sql} AND {subject_sql}
@@ -234,18 +235,21 @@ def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
     return low <= wanted <= high
 
 
-def _rows_for_codes(codes: set[str], grade_level: Optional[str], state_code: Optional[str]) -> list[dict]:
+def _rows_for_codes(
+    codes: set[str], grade_level: Optional[str], state_code: Optional[str], teacher_id: Optional[str],
+) -> list[dict]:
     grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            f"""SELECT DISTINCT ON (s.code) s.code, s.description, s.grade_level
+            f"""SELECT DISTINCT ON (s.code) s.code, s.description, s.grade_level, f.tier
                   FROM standards s
                   JOIN standards_frameworks f ON f.framework_id = s.framework_id
                  WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
+                   AND (f.tier IN ('state', 'national') OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                  ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
-            (sorted(codes), *grade_params, state_code),
+            (sorted(codes), *grade_params, teacher_id, state_code),
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
@@ -258,8 +262,9 @@ def standard_details(
     state_code: Optional[str],
     grade_level: Optional[str],
     subject: Optional[str],
+    teacher_id: Optional[str] = None,
 ) -> dict[str, dict]:
-    """Each code's wording and grade: the state's current edition first, then any active framework.
+    """Resolve wording and grade from published frameworks or the class owner's uploads.
     A unit can borrow from another grade, so a code outside the class's grade is still found."""
     wanted = {code for code in codes if is_real_code(code)}
     if not wanted:
@@ -269,18 +274,18 @@ def standard_details(
     def from_state(grade: str) -> None:
         for standard in load_state_units(state_code, grade, subject)["standards"]:
             if standard["code"] in wanted:
-                found[standard["code"]] = {"description": standard["description"], "grade_level": standard.get("grade_level")}
+                found[standard["code"]] = {"description": standard["description"], "grade_level": standard.get("grade_level"), "tier": standard.get("tier")}
 
     if state_code and grade_level and subject:
         from_state(grade_level)
     if wanted - found.keys() and grade_level:
-        for row in _rows_for_codes(wanted - found.keys(), grade_level, state_code):
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"]}
+        for row in _rows_for_codes(wanted - found.keys(), grade_level, state_code, teacher_id):
+            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
     missing = wanted - found.keys()
     if missing:
-        rows = _rows_for_codes(missing, None, state_code)
+        rows = _rows_for_codes(missing, None, state_code, teacher_id)
         for row in rows:
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"]}
+            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
         if state_code and subject:
             for grade in {row["grade_level"] for row in rows if row.get("grade_level")}:
                 from_state(grade)
@@ -292,9 +297,10 @@ def standard_wordings(
     state_code: Optional[str],
     grade_level: Optional[str],
     subject: Optional[str],
+    teacher_id: Optional[str] = None,
 ) -> dict[str, str]:
     """The text of each code."""
-    details = standard_details(codes, state_code, grade_level, subject)
+    details = standard_details(codes, state_code, grade_level, subject, teacher_id)
     return {code: detail["description"] for code, detail in details.items()}
 
 
@@ -305,7 +311,7 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         standards = clean_standards(
-            _fetch_rows(cur, grade_level, subject, "f.state_code = %s", (state_code,)), canonical
+            _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,)), canonical
         )
         note = None
         is_fallback = False

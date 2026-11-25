@@ -1,8 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { MonitorUp, Square, X } from 'lucide-react';
-import { catalog, makeReview, mergeFrame, readReportFrame, supportedReports } from './reportEvidence.mjs';
+import { makeReview, mergeFrame, readReportFrame, requiresReportConfirmation, supportedReports } from './reportEvidence.mjs';
+import { NOTE_LIMIT, appendPlanningNote, planningNoteCapacity } from '@/lib/integrationHandoff.mjs';
+import ReportSkillReview from './ReportSkillReview';
+import ReviewedExport from './ReviewedExport';
+import { draftReducer, emptyDrafts, gradeForReview, growthForReview, hasDraftWork } from './reviewDrafts.mjs';
 import { syntheticTokens } from './syntheticReports.mjs';
 import { useReportCapture } from './useReportCapture';
 
@@ -12,6 +16,7 @@ const BUTTON = 'inline-flex items-center justify-center gap-2 rounded-xl border 
 const PRIMARY = BUTTON + ' bg-[#bd553d] text-white border-transparent hover:bg-[#a84934]';
 const FIELD = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--text-dark)]';
 const CARD = 'rounded-2xl border border-[var(--border)] p-4';
+const DISCARD_DRAFTS = 'Discard the edited or verified drafts in this report? Copy or print anything you want to keep first.';
 const MODES = [
   ['lessons', 'Suggest lessons'],
   ['growth', 'Draft growth plans'],
@@ -27,14 +32,22 @@ function evidenceLabel(cell) {
 }
 
 function covers(context) {
+  if (context.identityLabels?.length) {
+    const labels = context.identityLabels.map(({ label, value }) => label + ': ' + value);
+    if (context.title && !context.identityLabels.some((field) => field.value === context.title)) labels.unshift(context.title);
+    return labels.join(' · ');
+  }
   const details = [context.title, context.classLabel, context.period].filter(Boolean);
   return details.length ? details.join(' · ') : 'Assignment or date details were not visible.';
 }
 
 export function ShareReportPanel({
   classId,
+  className,
+  planningNote = '',
   onClose,
   onAddToNextWeek,
+  onStageForNextWeek,
   approvedProviders = EMPTY_PROVIDERS,
   approvedReportModes = EMPTY_MODES,
   approvedSurfaces = EMPTY_PROVIDERS,
@@ -48,13 +61,18 @@ export function ShareReportPanel({
   const [evidence, setEvidence] = useState(null);
   const [mode, setMode] = useState('lessons');
   const [notice, setNotice] = useState('');
-  const [target, setTarget] = useState('80');
+  const [instructionalTarget, setInstructionalTarget] = useState('80');
+  const [gradeTarget, setGradeTarget] = useState('80');
+  const [classSizeInput, setClassSizeInput] = useState('');
+  const [classSize, setClassSize] = useState(null);
+  const [skillMappings, setSkillMappings] = useState({});
   const [points, setPoints] = useState('10');
   const [grading, setGrading] = useState('goal');
-  const [edits, setEdits] = useState({});
-  const [verified, setVerified] = useState({});
+  const [drafts, dispatch] = useReducer(draftReducer, emptyDrafts);
   const [synthetic, setSynthetic] = useState(false);
-  const [suggestionSkill, setSuggestionSkill] = useState('');
+  const [selectedLessons, setSelectedLessons] = useState(null);
+  const [shortForm, setShortForm] = useState(false);
+  const [confirmedLesson, setConfirmedLesson] = useState(null);
   const { phase, error, start, stop, read, canForward, forwardWheel, attachPreview } = useReportCapture(classId, approvedSurfaces);
 
   const live = phase === 'preview' || phase === 'reading';
@@ -64,29 +82,51 @@ export function ShareReportPanel({
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
 
+  const hasEditedDrafts = hasDraftWork(drafts);
   useEffect(() => {
-    evidenceRef.current = null;
-    setEvidence(null);
-    setPending(null);
-    setNotice('');
-    setEdits({});
-    setVerified({});
-    setSynthetic(false);
-    setSuggestionSkill('');
-  }, [classId]);
+    if (!hasEditedDrafts) return;
+    function confirmLeaving(event) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    function confirmHistoryChange(event) {
+      if (event.navigationType === 'traverse' && event.destination.sameDocument && event.cancelable
+        && !window.confirm(DISCARD_DRAFTS)) event.preventDefault();
+    }
+    window.addEventListener('beforeunload', confirmLeaving);
+    window.navigation?.addEventListener('navigate', confirmHistoryChange);
+    return () => {
+      window.removeEventListener('beforeunload', confirmLeaving);
+      window.navigation?.removeEventListener('navigate', confirmHistoryChange);
+    };
+  }, [hasEditedDrafts]);
+
+  // The callers key this dialog by authenticated teacher and class.
+  function clearDecisions() {
+    dispatch({ type: 'reset' });
+    setClassSize(null);
+    setClassSizeInput('');
+    setSkillMappings({});
+    setConfirmedLesson(null);
+    setShortForm(false);
+    setSelectedLessons(null);
+  }
 
   function resetReview() {
     evidenceRef.current = null;
     setEvidence(null);
     setPending(null);
     setNotice('');
-    setEdits({});
-    setVerified({});
+    clearDecisions();
     setSynthetic(false);
-    setSuggestionSkill('');
+  }
+
+  function mayDiscard() {
+    return !hasEditedDrafts || window.confirm(DISCARD_DRAFTS);
   }
 
   function chooseProvider(id) {
+    if (!mayDiscard()) return;
     stop();
     resetReview();
     setProvider(id);
@@ -95,13 +135,14 @@ export function ShareReportPanel({
   }
 
   function handleShare() {
-    if (!allowed.includes(activeProvider)) return;
+    if (!allowed.includes(activeProvider) || !mayDiscard()) return;
     resetReview();
     setGrading(activeProvider === 'ixl' ? 'goal' : 'proportional');
     void start();
   }
 
   function handleSample(id) {
+    if (!mayDiscard()) return;
     stop();
     resetReview();
     setProvider(id);
@@ -111,13 +152,13 @@ export function ShareReportPanel({
   }
 
   function acceptContext() {
-    if (!pending) return;
+    if (!pending || !mayDiscard()) return;
     const next = mergeFrame(null, pending);
     evidenceRef.current = next;
     setEvidence(next);
     setPending(null);
-    setEdits({});
-    setVerified({});
+    clearDecisions();
+    setClassSizeInput(pending.context.classTotal == null ? '' : String(pending.context.classTotal));
     setNotice('');
     if (live) handleRead();
   }
@@ -131,7 +172,7 @@ export function ShareReportPanel({
         return !current;
       }
       const frame = { ...detected, viewportKey };
-      if (!current || current.context.key !== frame.context.key) {
+      if (requiresReportConfirmation(current, frame)) {
         setPending(frame);
         return false;
       }
@@ -149,16 +190,32 @@ export function ShareReportPanel({
     onClose?.();
   }
 
-  const boundsOkay = target !== '' && points !== '' && Number(target) >= 0 && Number(target) <= 100 && Number(points) > 0 && Number(points) <= 1000;
-  const review = makeReview(evidence, { target: Number(target) || 0, points: Number(points) || 0, mode: grading });
-  const readyCount = review.grades.filter((grade) => verified[grade.id] && grade.draft != null && boundsOkay).length;
+  const validTarget = (value) => value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100;
+  const boundsOkay = (grading !== 'goal' || validTarget(gradeTarget)) && points !== '' && Number(points) > 0 && Number(points) <= 1000;
+  const review = makeReview(evidence, { target: Number(instructionalTarget), gradeTarget: Number(gradeTarget), points: Number(points), mode: grading, classSize, skillMappings });
+  const grades = review.grades.map((row) => gradeForReview(row, drafts, boundsOkay ? Number(points) : NaN));
+  const growth = validTarget(instructionalTarget) ? review.growth.map((row) => growthForReview(row, drafts)) : [];
   const enabledModes = MODES.filter(([id]) => synthetic || approvedReportModes[evidence?.context.provider]?.includes(id));
   const activeMode = enabledModes.some(([id]) => id === mode) ? mode : enabledModes[0]?.[0];
-  const summary = review.suggestions.find((suggestion) => suggestion.skill === suggestionSkill)?.note ?? review.summary;
+  const suggestions = validTarget(instructionalTarget) ? review.suggestions : [];
+  const selected = suggestions.filter((entry, index) => selectedLessons === null ? index === 0 : selectedLessons.includes(entry.id));
+  const summary = selected.map((entry) => (shortForm && entry.shortNote) || entry.note).join('\n\n');
+  const checkedLesson = Boolean(summary && confirmedLesson?.evidence === evidence && confirmedLesson.summary === summary
+    && confirmedLesson.target === instructionalTarget && confirmedLesson.classSize === classSize);
+  const room = planningNoteCapacity(planningNote);
+  const fits = Boolean(summary && appendPlanningNote(planningNote, summary) !== null);
+
+  function changeGradeSetting(setter, value) {
+    setter(value);
+    dispatch({ type: 'recalculateGrades' });
+    setNotice('Draft points were recalculated. Review any grade corrections and verify the new values.');
+  }
 
   function useSuggestion() {
-    if (onAddToNextWeek?.(summary) === false) {
-      setNotice('This suggestion could not be added to Next Week. Check the current planner note and try again.');
+    if (synthetic || live || pending || !checkedLesson || summary.length > NOTE_LIMIT || !mayDiscard()) return;
+    const transfer = fits ? onAddToNextWeek : onStageForNextWeek;
+    if (transfer?.(summary) !== true) {
+      setNotice('The suggestion is still here. Check your Next Week note and any pending suggestion, then try again.');
       return;
     }
     dialog.current?.close();
@@ -170,18 +227,18 @@ export function ShareReportPanel({
       aria-label="Share a Report"
       className="w-11/12 max-w-4xl max-h-[92dvh] overflow-y-auto rounded-2xl bg-[var(--warm-card)] p-0 text-[var(--text-dark)] shadow-2xl backdrop:bg-black/40"
       onClose={handleClose}
+      onCancel={(event) => { event.preventDefault(); if (mayDiscard()) dialog.current?.close(); }}
     >
       <header className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-4">
         <div>
           <h2 className="font-serif text-2xl">Share a Report</h2>
           <p className="mt-1 text-sm text-[var(--text-mid)]">Review class results from a tab or window you choose to share.</p>
         </div>
-        <form method="dialog">
-          <button type="submit" className={BUTTON} aria-label="Close report review"><X size={17} /></button>
-        </form>
+        <button type="button" className={BUTTON} aria-label="Close report review" onClick={() => { if (mayDiscard()) dialog.current?.close(); }}><X size={17} /></button>
       </header>
       <div className="space-y-4 p-5">
         <section className={CARD} aria-label="Choose a teaching tool">
+          <p className="mb-3 text-sm text-[var(--text-mid)]">Lulia reads the visible report on this device. Stop sharing here or in your browser. Closing this review discards its student rows and drafts. You choose whether to look up a reviewed curriculum label, copy or print reviewed drafts, or send a class-level suggestion to Next Week.</p>
           {allowed.length ? (
             <>
               <div className="flex flex-wrap items-end gap-3">
@@ -244,9 +301,16 @@ export function ShareReportPanel({
               <div>
                 <h3 className="font-semibold">{pending.context.source} {pending.context.name}</h3>
                 <p className="text-sm text-[var(--text-mid)]">{covers(pending.context)}</p>
-                {evidence && <p className="mt-1 text-sm">The report changed. Using this report replaces the current review.</p>}
+                <p className="mt-1 text-sm">Check the class, dates and report filters in the source before using this view for {synthetic ? 'the fictional sample class' : className || 'the selected class'}.</p>
+                {evidence && <>
+                  <p className="mt-2 text-sm"><strong>Previous view</strong> · {covers(evidence.context)}</p>
+                  <p className="mt-1 text-sm">The report changed or its filters could not be verified. Confirming starts a new review with the newly detected view.</p>
+                </>}
               </div>
-              <button type="button" className={PRIMARY} onClick={acceptContext}>Confirm report</button>
+              <div className="flex flex-wrap gap-2">
+                {evidence && <button type="button" className={BUTTON} onClick={() => { stop(); setPending(null); }}>Keep previous review</button>}
+                <button type="button" className={PRIMARY} onClick={acceptContext}>Confirm report</button>
+              </div>
             </div>
           </section>
         )}
@@ -260,68 +324,102 @@ export function ShareReportPanel({
                   {evidence.context.source} {evidence.context.name} · {covers(evidence.context)}
                 </p>
               </div>
-              <button type="button" className={BUTTON} onClick={() => { stop(); resetReview(); }}>Discard review</button>
+              <button type="button" className={BUTTON} onClick={() => { if (mayDiscard()) { stop(); resetReview(); } }}>Discard review</button>
             </div>
             <p className="mt-2 text-sm" role="status">
               {evidence.rows.length} student rows read · {review.classTotal == null ? 'class size unknown' : review.classTotal + ' students in report'}
               {evidence.unreadable ? ' · some rows were unreadable' : ''}
               {evidence.rows.some((row) => row.ambiguous) ? ' · duplicate names need review' : ''}
             </p>
+            {live && <p className="mt-2 text-xs text-[var(--text-mid)]">Stop sharing to verify the results and take a reviewed draft with you.</p>}
             <div className="my-4 flex flex-wrap gap-2">
               {enabledModes.map(([id, label]) => (
                 <button type="button" className={activeMode === id ? PRIMARY : BUTTON} aria-pressed={activeMode === id} key={id} onClick={() => setMode(id)}>{label}</button>
               ))}
             </div>
+            {(activeMode === 'lessons' || activeMode === 'growth') && (
+              <div className="mb-4 space-y-3">
+                <ReportSkillReview classId={classId} evidence={evidence} mappings={skillMappings} onChange={setSkillMappings} />
+                <label className="block max-w-sm text-sm font-semibold">Instructional target (0–100)
+                  <input className={FIELD + ' mt-1'} type="number" min="0" max="100" value={instructionalTarget} onChange={(event) => setInstructionalTarget(event.target.value)} />
+                </label>
+                <p className="text-xs text-[var(--text-mid)]">Compare SmartScores to this target in SmartScore units. Percentages and points use percent correct. Diagnostic proficiency uses the report’s own categories.</p>
+              </div>
+            )}
             {activeMode === 'lessons' && (
-              <div>
-                {summary ? (
-                  <>
-                    {review.suggestions.length > 1 && (
-                      <label className="mb-3 block max-w-sm text-xs font-semibold">Choose lesson suggestions
-                        <select className={FIELD + ' mt-1'} value={suggestionSkill} onChange={(event) => setSuggestionSkill(event.target.value)}>
-                          <option value="">Top suggestions</option>
-                          {review.suggestions.map(({ skill, label }) => <option value={skill} key={skill}>{label}</option>)}
-                        </select>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="block max-w-sm text-sm font-semibold">Full class enrollment
+                    <input className={FIELD + ' mt-1'} type="number" min="1" step="1" value={classSizeInput} onChange={(event) => { setClassSizeInput(event.target.value); setClassSize(null); }} />
+                  </label>
+                  <button type="button" className={BUTTON} disabled={!Number.isSafeInteger(Number(classSizeInput)) || Number(classSizeInput) < 1 || classSize === Number(classSizeInput)}
+                    onClick={() => setClassSize(Number(classSizeInput))}>{classSize ? 'Class size confirmed' : 'Confirm class size'}</button>
+                </div>
+                <p className="text-xs text-[var(--text-mid)]">Check enrollment against your roster. A whole-class lesson needs at least five observed learners, two-thirds coverage and one-third of the enrolled class below target.</p>
+                {classSize && evidence.context.classTotal != null && evidence.context.classTotal !== classSize && <p role="status" className="text-sm">The report shows {evidence.context.classTotal} students. Check the roster and report filters before using a whole-class suggestion.</p>}
+                {suggestions.length > 0 ? (
+                  <fieldset className="space-y-2">
+                    <legend className="mb-2 font-semibold">Choose suggestions for Next Week</legend>
+                    {suggestions.map((entry) => (
+                      <label key={entry.id} className="flex items-start gap-2 rounded-xl border border-[var(--border)] p-3 text-sm">
+                        <input type="checkbox" className="mt-1" checked={selected.some((item) => item.id === entry.id)}
+                          onChange={(event) => setSelectedLessons([...selected.filter((item) => item.id !== entry.id).map((item) => item.id), ...(event.target.checked ? [entry.id] : [])])} />
+                        <span><strong>{entry.label}</strong><br />Source: {entry.sourceHeading} · {entry.metric}<br />{entry.below} below target · {entry.observed} observed · {entry.classSize} enrolled</span>
                       </label>
+                    ))}
+                  </fieldset>
+                ) : <p className="text-sm">No whole-class suggestion meets the evidence and coverage requirements yet.</p>}
+                {validTarget(instructionalTarget) && review.targeted?.length > 0 && <div><h4 className="text-sm font-semibold">Targeted support</h4>
+                  <ul className="mt-1 list-disc pl-5 text-sm">{review.targeted.map((entry) => <li key={entry.id ?? entry.skill + entry.metric}>{entry.text}</li>)}</ul></div>}
+                {summary && (
+                  <>
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={shortForm} onChange={(event) => setShortForm(event.target.checked)} />Use shorter suggestions</label>
+                    <pre className="whitespace-pre-wrap rounded-xl bg-[var(--warm-bg)] p-3 font-sans text-sm" aria-label="Class-level planning note">{summary}</pre>
+                    <p className="text-xs">{summary.length} characters selected · {room} available for a new paragraph in Next Week.</p>
+                    {!fits && <p role="status" className="text-sm">Select fewer suggestions or use the shorter wording. You can take up to {NOTE_LIMIT} characters to Next Week for editing alongside your current note.</p>}
+                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={checkedLesson} disabled={live || !!pending}
+                      onChange={(event) => setConfirmedLesson(event.target.checked ? { evidence, summary, target: instructionalTarget, classSize } : null)} />I checked the source skill, scores, learner counts and class coverage against the report.</label>
+                    {!synthetic && (fits ? onAddToNextWeek : onStageForNextWeek) && (
+                      <button className={PRIMARY} type="button" disabled={!checkedLesson || summary.length > NOTE_LIMIT || live || !!pending} onClick={useSuggestion}>
+                        {fits ? 'Add to Next Week' : 'Review in Next Week'}
+                      </button>
                     )}
-                    <p className="text-sm leading-6">{summary}</p>
-                    {onAddToNextWeek && !synthetic && (
-                      <button className={PRIMARY + ' mt-3'} type="button" onClick={useSuggestion}>Add to Next Week</button>
-                    )}
+                    {synthetic && <p className="text-xs text-[var(--text-mid)]">Fictional samples stay out of Next Week.</p>}
                   </>
-                ) : (
-                  <p className="text-sm text-[var(--text-mid)]">No class recommendation yet. Share a supported skill report with enough readable evidence.</p>
                 )}
               </div>
             )}
             {activeMode === 'growth' && (
               <div className="space-y-3">
-                {review.growth.length ? review.growth.map((row) => (
-                  <label key={row.id} className="block rounded-xl border border-[var(--border)] p-3">
-                    <span className="block text-sm font-semibold">{row.label} · {catalog[row.skill][0]}</span>
-                    <span className="mb-2 block text-xs text-[var(--text-mid)]">{evidenceLabel(row.evidence)}</span>
-                    <textarea className={FIELD} rows={2} value={edits['growth-' + row.id] ?? row.plan}
-                      onChange={(event) => setEdits((all) => ({ ...all, ['growth-' + row.id]: event.target.value }))} />
-                  </label>
+                {growth.length ? growth.map((row) => (
+                  <div key={row.key} className="rounded-xl border border-[var(--border)] p-3">
+                    <label><span className="block text-sm font-semibold">{row.label} · {row.skillLabel}</span>
+                    <span className="mb-2 block text-xs text-[var(--text-mid)]">{evidenceLabel(row.evidence)} · Instructional target {row.metric}</span>
+                    <textarea className={FIELD} rows={2} value={row.text}
+                      onChange={(event) => dispatch({ type: 'editGrowth', key: row.key, value: event.target.value })} /></label>
+                    <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={row.reviewed} disabled={live || !!pending || !row.eligible}
+                      onChange={(event) => dispatch({ type: 'verifyGrowth', key: row.key, value: event.target.checked ? row.signature : null })} />Reviewed plan for {row.label}</label>
+                  </div>
                 )) : (
                   <p className="text-sm text-[var(--text-mid)]">No growth plans yet. Show student-level skill results to draft targeted practice.</p>
                 )}
+                <ReviewedExport key="growth" mode="growth" rows={growth} live={live || !!pending} />
               </div>
             )}
             {activeMode === 'grades' && (
               <div className="space-y-3">
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="text-xs font-semibold">Grading method
-                    <select className={FIELD + ' mt-1'} value={grading} onChange={(event) => { setGrading(event.target.value); setVerified({}); setEdits({}); }}>
+                    <select className={FIELD + ' mt-1'} value={grading} onChange={(event) => changeGradeSetting(setGrading, event.target.value)}>
                       <option value="goal">Full credit at target</option>
                       <option value="proportional">Proportional credit</option>
                     </select>
                   </label>
-                  <label className="text-xs font-semibold">Target (% or SmartScore on a 0–100 scale)
-                    <input className={FIELD + ' mt-1'} type="number" min="0" max="100" value={target} onChange={(event) => { setTarget(event.target.value); setVerified({}); setEdits({}); }} />
-                  </label>
+                  {grading === 'goal' && <label className="text-xs font-semibold">Grading target (% or SmartScore on a 0–100 scale)
+                    <input className={FIELD + ' mt-1'} type="number" min="0" max="100" value={gradeTarget} onChange={(event) => changeGradeSetting(setGradeTarget, event.target.value)} />
+                  </label>}
                   <label className="text-xs font-semibold">Points possible
-                    <input className={FIELD + ' mt-1'} type="number" min="1" max="1000" value={points} onChange={(event) => { setPoints(event.target.value); setVerified({}); setEdits({}); }} />
+                    <input className={FIELD + ' mt-1'} type="number" min="1" max="1000" value={points} onChange={(event) => changeGradeSetting(setPoints, event.target.value)} />
                   </label>
                 </div>
                 {review.grades.length ? (
@@ -329,32 +427,28 @@ export function ShareReportPanel({
                     <table className="w-full min-w-[34rem] text-left text-sm">
                       <thead className="border-b border-[var(--border)] text-xs"><tr><th scope="col" className="p-2">Student</th>
                         <th scope="col" className="p-2">Observed evidence</th><th scope="col" className="p-2">Draft points</th><th scope="col" className="p-2">Verified</th></tr></thead>
-                      <tbody>{review.grades.map((grade) => {
-                        const eligible = boundsOkay && grade.draft != null;
-                        const corrected = edits[grade.id] ?? grade.draft;
-                        const verifiedOkay = !live && eligible && corrected !== '' && Number(corrected) >= 0 && Number(corrected) <= Number(points);
+                      <tbody>{grades.map((grade) => {
+                        const eligible = boundsOkay && grade.status === 'observed' && Number.isFinite(grade.draft);
                         return (
                           <tr className="border-b border-[var(--border)] align-top" key={grade.id}>
                             <td className="p-2">{grade.label}</td>
                             <td className="p-2">{grade.heading}<br /><span className="text-xs text-[var(--text-mid)]">{grade.status === 'ambiguous' ? 'Duplicate name' : evidenceLabel(grade)}</span></td>
                             <td className="p-2">
                               {eligible ? <input aria-label={'Draft points for ' + grade.label + ', ' + grade.heading}
-                                type="number" min="0" max={points} step="0.01" className={FIELD + ' max-w-24'} value={corrected}
-                                onChange={(event) => {
-                                  setEdits((all) => ({ ...all, [grade.id]: event.target.value }));
-                                  setVerified((all) => ({ ...all, [grade.id]: false }));
-                                }} /> : <span className="text-xs">Pending</span>}
+                                type="number" min="0" max={points} step="0.01" className={FIELD + ' max-w-24'} value={grade.points}
+                                onChange={(event) => dispatch({ type: 'editGrade', key: grade.id, value: event.target.value })} /> : <span className="text-xs">Pending</span>}
                             </td>
-                            <td className="p-2"><input type="checkbox" disabled={!verifiedOkay} checked={verifiedOkay && !!verified[grade.id]}
+                            <td className="p-2"><input type="checkbox" disabled={live || !!pending || !grade.eligible} checked={grade.reviewed}
                               aria-label={'Verify student and score for ' + grade.label + ', ' + grade.heading}
-                              onChange={(event) => setVerified((all) => ({ ...all, [grade.id]: event.target.checked }))} /></td>
+                              onChange={(event) => dispatch({ type: 'verifyGrade', key: grade.id, value: event.target.checked ? grade.signature : null })} /></td>
                           </tr>
                         );
                       })}</tbody>
                     </table>
                   </div>
                 ) : <p className="text-sm text-[var(--text-mid)]">Share a scored activity with student-level results to see a draft.</p>}
-                <p className="text-xs text-[var(--text-mid)]">{readyCount} verified · Drafts stay in this review session.</p>
+                <p className="text-xs text-[var(--text-mid)]">{grades.filter((row) => row.reviewed).length} verified · Drafts stay in this review session.</p>
+                <ReviewedExport key="grades" mode="grades" rows={grades} live={live || !!pending} />
               </div>
             )}
           </section>

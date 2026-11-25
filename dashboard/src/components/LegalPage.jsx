@@ -29,14 +29,14 @@ export function LegalList({ items }) {
   );
 }
 
-export default function LegalPage({ title, intro, children }) {
+export default function LegalPage({ title, intro, updated = LEGAL_UPDATED, children }) {
   return (
     <div className="min-h-screen px-4 py-10" style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
       <main className="max-w-2xl mx-auto rounded-card p-7 sm:p-10"
         style={{ background: 'var(--warm-card, #FFFAF3)', border: '1px solid var(--border, #E8DDD0)' }}>
         <Link href="/" className="font-serif text-xl" style={{ color: 'var(--coral, #D86C52)' }}>Lulia Lesson Lab</Link>
         <h1 className="font-serif text-4xl mt-6 mb-2" style={{ color: 'var(--text-dark, #3D2B1F)' }}>{title}</h1>
-        <p className="text-sm mb-6" style={{ color: 'var(--text-light, #9A8678)' }}>Last updated {LEGAL_UPDATED}</p>
+        <p className="text-sm mb-6" style={{ color: 'var(--text-light, #9A8678)' }}>Last updated {updated}</p>
         <p className="text-[15px] leading-relaxed mb-8" style={{ color: 'var(--text-mid, #6B5344)' }}>{intro}</p>
         {children}
         <nav className="pt-6 flex gap-4 text-sm" style={{ borderTop: '1px solid var(--border, #E8DDD0)', color: 'var(--text-light, #9A8678)' }}>

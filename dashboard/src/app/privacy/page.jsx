@@ -9,6 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
+      updated="November 24, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -32,6 +33,13 @@ export default function PrivacyPage() {
       <LegalSection title="Google sign-in">
         <p>When you continue with Google, Lulia receives only your name, email address, profile information and Google account ID. We use them to create and secure your account. Signing in does not give Lulia access to your Gmail, Drive, Calendar or Google Classroom.</p>
         <p>Lulia&apos;s use and transfer of information received from Google APIs will adhere to the <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+      </LegalSection>
+
+      <LegalSection title="When you share a report tab or window">
+        <p>If report sharing is available to you, you choose a tab or window and start the reader. The reader examines visible text as you scroll. It runs in your browser. Lulia does not upload or save the pictures, names, individual scores, or draft growth plans it reads. It does not capture audio.</p>
+        <p>You can stop sharing in the browser or in Lulia. Sharing also ends when you close the review, change classes, or reach the session limit. Stopping the stream lets you finish reviewing the results on your device. Closing the review discards the rows and your edits.</p>
+        <p>If you request a standards search, Lulia looks up the instructional topic or code you review, with your class grade, subject and state. If you add a lesson suggestion to Next Week, the class-level recommendation you choose becomes part of your planning note. Individual student rows stay in the review.</p>
+        <p>If you choose Copy or Print, the reviewed draft goes to your clipboard or the printer or PDF destination you select. Your device, clipboard sync settings and print service determine where those copies are kept.</p>
       </LegalSection>
 
       <LegalSection title="AI and student names">
