@@ -30,7 +30,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-from src.lms_agents.tools.account_access import account_status
+from src.lms_agents.tools.account_access import account_state, session_is_current
 
 log = logging.getLogger(__name__)
 
@@ -127,9 +127,12 @@ def verify_password(plaintext: str, hashed: str) -> bool:
 # JWT
 # ---------------------------------------------------------------------------
 
-def make_token(teacher_id: str, email: str, *, idp: str | None = None) -> str:
-    """Issue a session JWT. `idp` records how the person proved who they are."""
-    now = datetime.now(timezone.utc)
+def make_token(teacher_id: str, email: str, *, idp: str | None = None, issued_at: int | None = None) -> str:
+    """Issue a session JWT. `idp` records how the person proved who they are.
+
+    `issued_at` (epoch seconds) lets a password change issue the new token at exactly the
+    moment it ended the older ones, on the same clock."""
+    now = datetime.fromtimestamp(issued_at, timezone.utc) if issued_at else datetime.now(timezone.utc)
     payload = {
         "sub": str(teacher_id),
         "email": email,
@@ -180,9 +183,16 @@ async def require_teacher(
         claims = decode_token(creds.credentials)
         if claims and claims.get("sub"):
             teacher_id = str(claims["sub"])
-            # A session token outlives a suspension unless it is checked here.
-            if account_status(teacher_id) == "suspended":
+            # A session token outlives a suspension or a password change unless it is checked here.
+            state = account_state(teacher_id)
+            if state.status == "suspended":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account_suspended")
+            if not session_is_current(state, claims.get("iat")):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="session_ended",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
             return teacher_id
         # Header was present but invalid — fail loudly even in dev.
         raise HTTPException(

@@ -80,6 +80,10 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
             problems.append("SIGNIN_ORIGINS must list the public https sites people sign in from")
         if not _is_public_https(_value(env, "API_URL")):
             problems.append("API_URL must be the public https API address for Google's callback")
+    if _value(env, "PASSWORD_SIGNIN_ENABLED").lower() in TRUTHY and not email_sending_configured(env):
+        problems.append(
+            "password sign-in needs EMAIL_BACKEND=ses and EMAIL_FROM, or teachers cannot reset a password"
+        )
     return problems
 
 
@@ -101,10 +105,28 @@ def google_signin_configured(environ: Mapping[str, str] | None = None) -> bool:
     return _is_set(_value(env, "GOOGLE_OAUTH_CLIENT_ID")) and _is_set(_value(env, "GOOGLE_OAUTH_CLIENT_SECRET"))
 
 
-def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """Production moves to Google alone the moment Google is set up. Local runs keep passwords."""
+def admin_password_login_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """The shared ADMIN_PASSWORD console login, and super admin rights for an account that
+    never came through Google. Both end in production the moment Google is set up, whatever
+    teachers may use: an email and password prove nothing about who owns an address."""
     env = _env(environ)
     return not (is_production(env) and google_signin_configured(env))
+
+
+def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Teachers' email and password sign-in. Local runs always have it. Production has it
+    before Google is set up (otherwise nobody could get in), and with Google only when
+    PASSWORD_SIGNIN_ENABLED says so, because it needs reset emails to be safe."""
+    env = _env(environ)
+    if admin_password_login_enabled(env):
+        return True
+    return _value(env, "PASSWORD_SIGNIN_ENABLED").lower() in TRUTHY
+
+
+def email_sending_configured(environ: Mapping[str, str] | None = None) -> bool:
+    """Real email goes out. Otherwise messages are written to the log (local runs)."""
+    env = _env(environ)
+    return _value(env, "EMAIL_BACKEND").lower() == "ses" and "@" in _value(env, "EMAIL_FROM")
 
 
 def classroom_connect_enabled(environ: Mapping[str, str] | None = None) -> bool:

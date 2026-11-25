@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
+import PasswordSettings from '@/components/PasswordSettings';
 import { useAuth } from '@/components/AuthContext';
 import { apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
@@ -59,6 +60,7 @@ export default function SettingsPage() {
           ))}
         </dl>
       </section>
+      <PasswordSettings />
       <GoogleSettings />
       {(legacyConnected || legacyNotice) && (
         <section className="mb-6 rounded-card border border-gray-200 bg-white p-6">

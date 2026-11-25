@@ -12,6 +12,21 @@ Brian asked for teachers to be able to take their materials into Word and Excel,
 - **Settings.** Canva is gone. An Account card shows who is signed in. The Google section appears only when the server has Google switched on, lists what is connected, and never says "Currently unavailable".
 - **Not checked against real Google.** Everything Google is tested with a stand-in, because the live site has no Drive keys yet. The Word files and editable decks were checked by opening them in Word and PowerPoint. Tests: `tests/test_office_exports.py`.
 
+## Phase 65 — Email and password sign-in, with reset by email (2026-11-24)
+
+Brian asked for teachers to sign in with an email and password as well as Google, with a way to reset a forgotten password by email.
+
+- **Both ways in:** production offers Google and email and password when `PASSWORD_SIGNIN_ENABLED` is on (Terraform `var.password_signin`, default on). Production refuses to start with it on and no SES. The Super Admin console stays Google-only: the shared admin password and super admin rights for a password-only account follow `admin_password_login_enabled`, which the new switch never reopens.
+- **Forgot password:** "Forgot password?" on the sign-in page asks for an email and always gives the same answer. If the address has an active account, it gets a link that works once for 60 minutes (at most three an hour). The token travels in the URL fragment and only its SHA-256 is stored (`password_resets`). The email never quotes the account's name.
+- **Reset and change:** `/reset-password` checks the link, then sets the new password and signs the teacher in. Settings has a Password section: change it with the current one, or for a Google-only account, email a link to add one. A reset or change ends every older session (`teachers.sessions_valid_after`, checked in `require_teacher`).
+- **Google and passwords together:** a reset proves the address (`email_verified_at`), so Google keeps that password when it links. A password nobody proved is still removed when Google signs in with the same address, and its sessions end.
+- **Weak passwords** get plain words: under 8 characters, over 72 bytes, the email address, or a common password.
+- **Email:** `tools/email_sender.py` sends through Amazon SES (`infra/terraform/email.tf`: the domain identity and three DKIM records). The domain's SPF `-all` and strict DMARC stay; SES's DKIM signature passes DMARC. Local runs write the email, link included, to the API log.
+- **Infra:** the API role and the permission boundary may send only as `noreply@lulialessonlab.com`; `lulia-dev` may manage that one SES identity. `docker-compose.yml` sets `SIGNIN_ORIGINS` for the local dashboard. Alembic 0027 is additive.
+- Not done: Brian's grant, the Terraform apply and Deploy, and SES production access for the shared account. Until AWS grants it, reset emails reach only addresses verified in SES.
+- Tests: `tests/test_password_signin.py` (34).
+
+
 ## Phase 64 — Tab fills the units box (2026-11-24)
 
 Brian asked that the grey text in the "Your units" box be typed in with Tab, as in an AI chat box. That text was a fixed example taken from his own 5th grade math modules, so every class showed it, science included.
