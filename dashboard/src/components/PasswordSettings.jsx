@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { KeyRound } from 'lucide-react';
+import Image from 'next/image';
 import { apiFetch, setAuthToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { apiDetail } from '@/components/AuthCard';
@@ -76,7 +76,7 @@ export default function PasswordSettings() {
     <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="password-heading">
       <div className="mb-4 flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50">
-          <KeyRound className="h-5 w-5 text-orange-500" aria-hidden />
+          <Image src="/icons/key.svg" alt="" width={32} height={32} />
         </div>
         <div>
           <h2 id="password-heading" className="font-serif text-lg font-semibold text-gray-900">Password</h2>

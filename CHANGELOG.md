@@ -1,5 +1,12 @@
 # Changelog
 
+## Phase 70 — Google's own icons, and a key that matches the app (2026-11-25)
+
+Brian asked for the real Drive and Classroom icons on the Settings cards, and for the Password key to match the app's other icons.
+
+- The Google Drive and Google Classroom cards show Google's own icons, served by Google and unaltered as both brand pages ask: the Drive logo the Drive branding page links (`logo_drive_2026_color_2x_web_64dp.png`) and Classroom's square icon (`www.gstatic.com/classroom/logo_square_48.svg`), at 32px, the smallest size the Classroom page offers. A line under the cards says both are trademarks of Google LLC, which both pages ask for.
+- The Password card's stock key is now `dashboard/public/icons/key.svg`, drawn like the newer sidebar icons: a dark brown outline, a brass key with a cream hole and a coral rivet, and a soft offset shadow.
+
 ## Phase 69 — One Drive chooser for files and folders (2026-11-25)
 
 On the live site Brian opened a shared drive's folder in **Choose Drive files** and could not select it: that chooser took files only, and folders were for opening. The files inside showed blank previews.

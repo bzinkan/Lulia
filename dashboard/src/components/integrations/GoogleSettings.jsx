@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, FileText, Folder, HardDrive, RefreshCw } from 'lucide-react';
+import { CheckCircle2, FileText, Folder, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
@@ -11,9 +11,12 @@ import {
 import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
+// Google's own product icons, served by Google and shown unaltered as its brand
+// rules ask (Drive: the logo its branding page links; Classroom: its square icon,
+// at least 32px). Both pages also ask for the trademark line under the cards.
 const services = [
-  { id: 'drive', name: 'Google Drive', icon: HardDrive, description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Next Week.' },
-  { id: 'classroom', name: 'Google Classroom', icon: BookOpen, description: 'Link your Classroom courses to Lulia classes for planning and assignment drafts.' },
+  { id: 'drive', name: 'Google Drive', logo: 'https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web-64dp/logo_drive_2026_color_2x_web_64dp.png', description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Next Week.' },
+  { id: 'classroom', name: 'Google Classroom', logo: 'https://www.gstatic.com/classroom/logo_square_48.svg', description: 'Link your Classroom courses to Lulia classes for planning and assignment drafts.' },
 ];
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50';
@@ -433,7 +436,7 @@ export default function GoogleSettings() {
       {!providers && !error && <p className="mt-3 text-sm text-gray-500">Checking Google connections…</p>}
       {providers && offered && (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          {services.map(({ id, name, icon: Icon, description }) => {
+          {services.map(({ id, name, logo, description }) => {
             const state = providers[id];
             if (!state || !state.enabled) return null;
             const reconnect = ['reconnect', 'reconnect_required', 'expired', 'revoked'].includes(state.status);
@@ -441,8 +444,9 @@ export default function GoogleSettings() {
             const usable = !busy && !reconnect && state.enabled;
             return (
               <article key={id} className="space-y-3 rounded-xl border border-gray-200 p-4">
-                <div className="flex items-center gap-2">
-                  <Icon className="h-5 w-5 text-orange-700" aria-hidden />
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={logo} alt="" width={32} height={32} className="h-8 w-8 shrink-0" />
                   <h3 className="font-semibold text-gray-900">{name}</h3>
                 </div>
                 <p className="text-sm text-gray-600">{description}</p>
@@ -510,6 +514,7 @@ export default function GoogleSettings() {
               </article>
             );
           })}
+          <p className="text-xs text-gray-400 lg:col-span-2">Google Drive and Google Classroom are trademarks of Google LLC.</p>
         </div>
       )}
     </section>
