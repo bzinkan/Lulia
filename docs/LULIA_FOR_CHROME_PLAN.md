@@ -28,8 +28,17 @@ The dashboard owns the session and uses the shared server-side OpenAI client. Th
 
 Run `node --test dashboard/tests/*.test.mjs extension/tests/*.test.mjs` and the API suite against a migrated test database. The [extension README](../extension/README.md) covers the Chrome toolbar smoke and store packaging. The dashboard pilot smoke is `dashboard/scripts/smoke-browser-task.mjs`. It drives a running Next dashboard, intercepts Lulia API requests with fictional responses and supports an isolated Moodle course for the resource workflow.
 
+## Verified locally on November 25, 2026
+
+- Chrome 157 ran the dashboard report workflows with fictional IXL and Quill CSVs. It confirmed 4 of 5 scored learners below target for IXL and 3 of 5 for Quill. The IXL review excluded two ambiguous entries. The browser requests contained neither the fictional learners’ names nor the local filenames.
+- The production dashboard and extension ran against a genuine Moodle 4.5.16+ course with a fictional teacher. The teacher attached the course, issued the command, reviewed the Page passage, opened the exit ticket in Create and checked the source note in Next Week. The dashboard smoke supplied deterministic planner, generation and Google responses. The Classroom flow created one private draft and published through the simulated service only after confirmation.
+- Two separate live OpenAI calls used fictional inputs. One planned a worksheet and Classroom handoff from class totals. The other used a reviewed passage and preserved the requested exit ticket, Next Week note, Classroom course, due date and time. Backend tests checked the assignment writer’s actual input and the handling of repeated and interrupted requests.
+- The migrated API suite passed 1,008 tests with 32 skipped. All 134 dashboard and extension tests passed. The Linux standalone dashboard served its compiled page and client JavaScript. The Classroom migration also passed a downgrade and upgrade on a disposable database.
+
 ## Before a public release
 
 Use real teacher exports from the supported IXL and Quill report views with identifying data removed. Check headings, sparse cells, denominators and review wording. Use a teacher-controlled test Classroom to verify the OAuth return, private draft, destination, preview, explicit publication, remote receipt and retry. Keep the production gate disabled and the production extension ID empty until the pilot and store submission are approved.
 
 Have five teachers try both workflows independently. Record which task finished, where help was needed, whether the teaching material matched the source, whether the Classroom recipient preview was clear and which recommendations teachers used or dismissed. Collect timings and outcomes with fictional or de-identified evidence. A store listing and managed Chrome installations also need the assigned extension ID and any district allowlisting.
+
+The Google connector checks the draft immediately before publication and reads it back afterward. An edit made in Classroom during the publish request can still change the item. Lulia reports a mismatch so the teacher can inspect the published work in Classroom.

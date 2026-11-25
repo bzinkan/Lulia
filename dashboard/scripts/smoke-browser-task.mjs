@@ -43,7 +43,8 @@ function plan(body) {
   else if (/Quill/i.test(body.message)) steps = body.fact ? [] : ['review_export'];
   else if (/IXL/i.test(body.message)) steps = body.fact ? ['make_material', 'prepare_classroom'] : ['review_export'];
   else steps = body.resource ? ['make_material'] : ['find_resource'];
-  return {steps, requested_provider:/Quill/i.test(body.message) ? 'quill' : /IXL/i.test(body.message) ? 'ixl' : null,
+  return {steps, source:body.resource ? 'resource' : body.fact ? 'report' : 'none',
+    requested_provider:/Quill/i.test(body.message) ? 'quill' : /IXL/i.test(body.message) ? 'ixl' : null,
     topic:skill, query:'comparing fractions', format:body.resource ? 'exit_ticket' : 'worksheet',
     directions:body.resource ? 'Compare fractions on a common number line.' : 'Reteach with a short number-line exercise.',
     due_date:due, reply:'I can help you prepare this activity.'};
@@ -260,6 +261,8 @@ try {
   assert.deepEqual(errors,[]);
 } catch (error) {
   console.error('Dashboard route:',page?.url(),'API routes:',Array.from(new Set(calls.map(c => c.method + ' ' + c.path))).join(', '));
+  const panel = context.pages().find(p => p.url() === 'chrome-extension://' + extension + '/sidepanel.html');
+  if (panel) console.error('Side panel:',await panel.locator('#status, #problem').allTextContents());
   if (page?.url().startsWith(app.origin)) await page.screenshot({path:join(output,'failure.png')}).catch(() => {});
   throw error;
 } finally {
