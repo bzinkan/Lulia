@@ -4,10 +4,12 @@ import { useEffect } from 'react';
 import { useClassContext } from './ClassContext';
 import Sidebar from './Sidebar';
 import LuliaPanel from './lulia/LuliaPanel';
+import { BrowserTaskProvider } from './lulia/BrowserTaskContext';
 import { LuliaProvider } from './lulia/LuliaContext';
 import AppShell from './AppShell';
 import HomeTopBar from './HomeTopBar';
 import MainContentShell from './MainContentShell';
+import { rememberBrowserReturn } from '@/lib/browserReturn.mjs';
 import { isClassScopedRoute, isClassOptionalRoute, isAdminRoute, PICKER_ROUTE } from '@/lib/routeModes';
 
 /**
@@ -44,8 +46,11 @@ export default function AppChrome({ children }) {
   // !loading so we don't bounce a valid deep link before the stored class restores.
   useEffect(() => {
     if (loading) return;
-    if (needsEnv) router.replace(PICKER_ROUTE);
-  }, [loading, needsEnv, router]);
+    if (needsEnv) {
+      if (pathname === '/dashboard') rememberBrowserReturn(window.location.search);
+      router.replace(PICKER_ROUTE);
+    }
+  }, [loading, needsEnv, pathname, router]);
 
   if (admin) return <>{children}</>;
 
@@ -58,11 +63,13 @@ export default function AppChrome({ children }) {
   if (inEnvironment) {
     return (
       <LuliaProvider enabled>
-        <Sidebar />
-        <MainContentShell mode="environment">
-          <AppShell>{children}</AppShell>
-        </MainContentShell>
-        <LuliaPanel />
+        <BrowserTaskProvider>
+          <Sidebar />
+          <MainContentShell mode="environment">
+            <AppShell>{children}</AppShell>
+          </MainContentShell>
+          <LuliaPanel />
+        </BrowserTaskProvider>
       </LuliaProvider>
     );
   }

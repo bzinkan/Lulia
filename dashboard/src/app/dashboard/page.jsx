@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ScanLine } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import ShareReportPanel from '@/components/report-share/ShareReportPanel';
+import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import { currentPlanningNote, queuePlanningNote } from '@/lib/integrationHandoff.mjs';
@@ -31,6 +32,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const lulia = useLulia();
   const reportConfig = useReportShareConfig();
+  const browser = useBrowserTask();
   const [sharingClassId, setSharingClassId] = useState(null);
   const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
   useEffect(() => { setSharingClassId(null); }, [activeClassId]);
@@ -83,6 +85,7 @@ export default function DashboardPage() {
       {activeClassId && sharingClassId === activeClassId && canShare && (
         <ShareReportPanel key={JSON.stringify([teacher?.teacher_id, activeClassId])} classId={activeClassId} className={activeClass?.name}
           planningNote={currentPlanningNote(teacher?.teacher_id, activeClassId)} {...reportConfig}
+          onUseBrowserEvidence={browser ? fact => { setSharingClassId(null); return browser.task.evidence(fact); } : undefined}
           onClose={() => setSharingClassId(null)} onAddToNextWeek={useInNextWeek} onStageForNextWeek={useInNextWeek} />
       )}
       {activeClassId && (

@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, setAuthToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
+import { dashboardReturn } from '@/lib/browserReturn.mjs';
 
 /** Google sent the browser here with a one-time code in the URL fragment. */
 export default function GoogleSignInDone() {
@@ -28,8 +29,8 @@ export default function GoogleSignInDone() {
         });
         setAuthToken(res.access_token);
         const me = await refresh();
-        if (me?.is_super_admin) router.replace('/admin');
-        else router.replace(me?.onboarding_complete ? '/dashboard' : '/onboarding');
+        if (me?.is_super_admin) router.replace(dashboardReturn('/admin'));
+        else router.replace(me?.onboarding_complete ? dashboardReturn() : '/onboarding');
       } catch (err) {
         const suspended = String(err?.message || '').includes('account_suspended');
         router.replace(`/login?google=${suspended ? 'suspended' : 'error'}`);

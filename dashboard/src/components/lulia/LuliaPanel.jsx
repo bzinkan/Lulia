@@ -6,6 +6,8 @@ import { apiFetch } from '@/lib/api';
 import ItemCard, { Primary, Quiet } from './ItemCard';
 import { problemText, useLulia } from './LuliaContext';
 import { LaterList, waitingLine } from './LuliaToday';
+import BrowserTaskView from './BrowserTaskView';
+import { useBrowserTask } from './BrowserTaskContext';
 
 const OPEN_KEY = 'lulia.panel.open';
 const DOCK_WIDTH = 340;
@@ -143,6 +145,11 @@ export default function LuliaPanel() {
   const pathname = usePathname() || '';
   const lulia = useLulia();
   const [open, setOpen] = useState(false);
+  const browser = useBrowserTask();
+  const [usingSite,setUsingSite] = useState(false);
+  useEffect(() => {
+    if (browser?.openRequest) { setOpen(true); setUsingSite(true); }
+  },[browser?.openRequest]);
   const [wide, setWide] = useState(false);
   // Create has its own side pane, so the panel waits to be asked for there.
   const roomy = !pathname.startsWith('/create');
@@ -223,7 +230,11 @@ export default function LuliaPanel() {
           <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>You are caught up. Lulia will speak up when something changes.</p>
         )}
         {!besideList && <LaterList items={lulia.today?.later} />}
-        <AskBox />
+        {browser && <div className="flex gap-2 flex-wrap" aria-label="Ask Lulia">
+          <Quiet aria-pressed={!usingSite} onClick={() => setUsingSite(false)}>Class questions</Quiet>
+          <Quiet aria-pressed={usingSite} onClick={() => setUsingSite(true)}>Work with a site</Quiet>
+        </div>}
+        {browser && usingSite ? <BrowserTaskView /> : <AskBox />}
         <PrepareSwitch settings={lulia.today?.settings} />
         <p className="text-[12.5px] pb-2" style={{ color: 'var(--text-mid)' }}>
           Lulia reads your classes and suggests. Printing, filing and changing a grade always take your tap.

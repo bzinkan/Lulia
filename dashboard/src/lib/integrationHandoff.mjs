@@ -69,6 +69,16 @@ export function acceptPlanningNote(teacherId, classId, expected, selected = expe
 
 const GOOGLE_HOSTS = new Set(['drive.google.com', 'docs.google.com', 'classroom.google.com']);
 
+export function defaultClassroomCourse(linked, active, requested, requireChoice) {
+  if (!requested) return !requireChoice && linked.length === 1 ? linked[0].id : '';
+  const normalize = text => String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const name = normalize(requested);
+  const matches = (active || []).filter(c =>
+    [c.id, c.name, c.section, c.section && c.name + ' ' + c.section, c.section && c.name + ' — ' + c.section]
+      .some(label => label && normalize(label) === name));
+  return matches.length === 1 && linked.some(c => c.id === matches[0].id) ? matches[0].id : '';
+}
+
 export function allowedGoogleUrl(value) {
   try {
     const url = new URL(value);

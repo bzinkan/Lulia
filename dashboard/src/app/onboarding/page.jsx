@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { Sparkles, School, GraduationCap, CheckCircle, ArrowRight, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
@@ -15,7 +14,6 @@ const SUBJECTS = ['Mathematics', 'Science', 'English Language Arts', 'Social Stu
 const STEPS = ['Welcome', 'School info', 'First class', 'Done'];
 
 export default function OnboardingPage() {
-  const router = useRouter();
   const { teacher, refresh } = useAuth();
 
   const [step, setStep] = useState(0);
@@ -80,7 +78,6 @@ export default function OnboardingPage() {
     try {
       await apiFetch('/api/v1/onboarding/complete', { method: 'POST' });
       await refresh();
-      router.push('/dashboard');
     } catch (e) {
       setError(friendly(e));
       setBusy(false);

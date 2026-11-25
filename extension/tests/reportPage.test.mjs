@@ -117,3 +117,15 @@ test('the reader is one self-contained function, as executeScript needs', () => 
   const reading = copy(parseHtml(fixture('ixl-score-grid.html')));
   assert.equal(reading.table.rows.length, 6);
 });
+
+test('sparse column indices preserve the student owning the score', () => {
+  const grid = page('<div role="grid"><div role="row"><b role="columnheader">Skill</b><b role="columnheader">Avery Brooks</b><b role="columnheader">Jordan Kim</b></div><div role="row"><b role="rowheader">A.1 Ratios</b><b role="gridcell" aria-colindex="3">93</b></div></div>');
+  assert.deepEqual(readReportPage(grid).table.rows[0], ['A.1 Ratios', '', '93']);
+});
+
+test('rejects overlapping indices or row spans before assigning a score', () => {
+  const grid = page('<div role="grid"><div role="row"><b role="columnheader">Skill</b><b role="columnheader">Jordan Kim</b></div><div role="row"><b role="rowheader">A.1 Ratios</b><b role="gridcell" aria-colindex="1">93</b></div></div>');
+  assert.equal(readReportPage(grid).table, null);
+  const table = page('<table><tr><th>Skill</th><th>Jordan Kim</th></tr><tr><td rowspan="2">A.1 Ratios</td><td>33</td></tr><tr><td>44</td></tr></table>');
+  assert.equal(readReportPage(table).table, null);
+});

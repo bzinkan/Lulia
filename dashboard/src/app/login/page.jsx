@@ -1,4 +1,5 @@
 'use client';
+import { dashboardReturn } from '@/lib/browserReturn.mjs';
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -77,7 +78,7 @@ function LoginInner() {
       // Hydrate the auth context and route by onboarding status:
       // new/unfinished accounts go to onboarding, completed ones to the dashboard.
       const me = await refresh();
-      router.push(me?.onboarding_complete ? '/dashboard' : '/onboarding');
+      router.push(me?.onboarding_complete ? dashboardReturn() : '/onboarding');
     } catch (err) {
       const detail = apiDetail(err, 'Sign-in failed. Please try again.');
       setError(detail === 'account_suspended' ? GOOGLE_OUTCOMES.suspended.body : detail);

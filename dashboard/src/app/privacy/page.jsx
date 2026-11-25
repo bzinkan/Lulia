@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="November 24, 2026"
+      updated="November 25, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -48,6 +48,8 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="AI and student names">
+        <p>When you use Lulia for Chrome, you choose the teaching tab and Lulia class. The extension lets you review and edit a resource passage before sharing it. Your command, the instructional text you approve and any reviewed class totals can go to OpenAI to plan the task. If you make material in Create, Lulia stores the material and its instructional context.</p>
+        <p>IXL and Quill CSVs are processed on your device. You choose the class totals to use. Saving a recommendation to Today stores its class-level evidence. If you ask Lulia to send material to Classroom, you can review its course, recipients, dates and student copy before confirming publication.</p>
         <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers its Name line and code strip. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent.</p>
         <p>These protections cannot catch everything. A student might write a name somewhere else on a page, and anything you type into a chat box or topic is sent to an AI service. Please do not type student names or other private student details into those boxes.</p>
       </LegalSection>

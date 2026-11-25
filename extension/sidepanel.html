@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ask Lulia</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="34" height="34">
+    <h1>Ask Lulia</h1>
+    <button type="button" id="open">Open Lulia</button>
+  </header>
+  <main>
+    <section aria-label="Connection">
+      <label for="class">Lulia class</label>
+      <select id="class"><option value="">Choose an open class</option></select>
+      <p id="pairHelp"></p>
+      <p id="source"></p>
+    </section>
+
+    <section id="conversation" hidden aria-label="Conversation">
+      <ol id="messages"></ol>
+      <p role="status" id="status"></p>
+      <form id="ask">
+        <label for="command">What would you like to do?</label>
+        <textarea id="command" rows="2" maxlength="800" required></textarea>
+        <div class="buttons">
+          <button class="primary">Ask Lulia</button>
+          <button type="button" id="stop">Stop task</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="resources" hidden aria-label="Attached teaching resource">
+      <h2>Teaching resource</h2>
+      <form id="search">
+        <label for="query">Find a resource on this site</label>
+        <input id="query" required maxlength="160">
+        <div id="filters"></div>
+        <button>Find</button>
+      </form>
+      <ol id="results"></ol>
+      <button type="button" id="preview">Review a selected passage</button>
+      <form id="share" hidden>
+        <label for="title">Resource title</label>
+        <input id="title" maxlength="160" required>
+        <label for="excerpt">Instructional passage</label>
+        <textarea id="excerpt" rows="5" maxlength="1600" required></textarea>
+        <label class="check">
+          <input type="checkbox" id="checked" required>
+          I can share this teaching content and have removed student and private details.
+        </label>
+        <button class="primary">Use in this conversation</button>
+      </form>
+    </section>
+
+    <section id="provider" hidden>
+      <h2 id="providerTitle"></h2>
+      <p id="providerHelp"></p>
+      <div class="buttons">
+        <button type="button" id="import" hidden>Review an export in Lulia</button>
+        <a id="guide" hidden target="_blank" rel="noopener noreferrer">Export instructions</a>
+      </div>
+      <button type="button" id="report" hidden>Open fictional report for review</button>
+    </section>
+    <p id="info" aria-live="polite"></p>
+    <p id="problem" role="alert"></p>
+  </main>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

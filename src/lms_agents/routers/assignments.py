@@ -224,18 +224,25 @@ async def enqueue_generation(payload: dict) -> str:
         check_fresh_cap(str(payload["teacher_id"]))
     assignment_id = create_pending_assignment(payload)
     try:
-        import inngest
-        from src.lms_agents.inngest.client import inngest_client
-        await inngest_client.send(
-            inngest.Event(
-                name="assignment/generation.requested",
-                data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
-            )
-        )
+        await dispatch_generation(assignment_id, payload)
     except Exception as e:
+        if payload.get("browser_material") is not None:
+            # Its authenticated executor can resend the same event for this existing row.
+            raise
         log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
         mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")
     return assignment_id
+
+
+async def dispatch_generation(assignment_id: str, payload: dict):
+    import inngest
+    from src.lms_agents.inngest.client import inngest_client
+    event_id = {"id": f"browser-material-{assignment_id}"} if "browser_material" in payload else {}
+    await inngest_client.send(inngest.Event(
+        name="assignment/generation.requested",
+        data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
+        **event_id,
+    ))
 
 
 def _google_export_url(url: str) -> Optional[str]:

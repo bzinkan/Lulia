@@ -1,0 +1,101 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { apiFetch } from '@/lib/api';
+import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
+import { factSummary } from '@/lib/browserTask.mjs';
+import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
+import ReportFileReview from '@/components/report-share/ReportFileReview';
+import { Primary, Quiet } from './ItemCard';
+import { useBrowserTask } from './BrowserTaskContext';
+
+const help = {
+  ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
+  quill:{label:'How to use Quill’s diagnostic practice recommendations',href:'https://support.quill.org/en/articles/5698147-how-do-i-read-the-practice-recommendations-report'},
+};
+
+function ClassroomStep({material, dueDate, dueTime, requestedCourse, requireCourseChoice, onPublished}) {
+  const classroom = useClassroomDraftAvailability();
+  const [assignment,setAssignment] = useState(null);
+  const [error,setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer;
+    const poll = async () => {
+      try {
+        const item = await apiFetch('/api/v1/assignments/' + material.assignment_id,{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setAssignment(item); setError(false);
+        if (!['complete','completed','ready','failed'].includes(item.status)) timer=setTimeout(poll,2500);
+      } catch { if (!controller.signal.aborted) { setError(true); timer=setTimeout(poll,5000); } }
+    };
+    poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  },[material.assignment_id]);
+  if (error) return <p role="status">Checking the material again…</p>;
+  if (assignment?.status === 'failed') return <p role="alert">The material could not be made. Open Create to review it.</p>;
+  if (!['complete','completed','ready'].includes(assignment?.status)) return <p role="status">Waiting for the student material in Create…</p>;
+  if (!classroom) return <p>Checking your Classroom connection…</p>;
+  if (!classroom.enabled) return <p>Your material is in Create. Classroom is unavailable on this account.</p>;
+  return <ClassroomDraftButton assignmentId={material.assignment_id} title={assignment.title} classroom={classroom}
+    publication={{dueDate,dueTime,requestedCourse,requireCourseChoice,onPublished}} />;
+}
+
+export default function BrowserTaskView() {
+  const {task,state,open,ready,className,providers,linkError,importProvider,closeImport} = useBrowserTask();
+  const [message,setMessage] = useState('');
+  const [importing,setImporting] = useState(false);
+  const busy = ['planning','making'].includes(state.phase);
+  const showImport = state.phase === 'review_export' || importing || !!importProvider;
+  const requestedProvider = (state.phase === 'review_export' && state.proposal?.requested_provider) || importProvider;
+  const availableProviders = requestedProvider ? providers.filter(id => id === requestedProvider) : providers;
+  const sourceHelp = help[state.fact?.source];
+  const reviewUrl = allowedGoogleUrl(state.publishedUrl);
+  return <section className="space-y-3 text-sm" aria-label="Browser task">
+    <p className="font-bold">{className}</p>
+    {state.messages.length === 0 && <p>Ask Lulia to find a teaching resource, use class results, or prepare an assignment.</p>}
+    <div aria-live="polite" className="space-y-2 max-h-72 overflow-auto">
+      {state.messages.map((m,i) => <p key={i} className="rounded-lg bg-[var(--warm-card)] p-2"><strong>{m.role === 'user' ? 'You' : 'Lulia'}</strong> · {m.text}</p>)}
+    </div>
+    <form onSubmit={e => { e.preventDefault(); if (message.trim() && !busy) { task.command(message); setMessage(''); } }} className="space-y-2">
+      <label htmlFor="browser-command" className="font-semibold">What would you like Lulia to do?</label>
+      <textarea id="browser-command" rows={2} maxLength={800} value={message} onChange={e => setMessage(e.target.value)}
+        placeholder="Make a Friday reteach from my IXL results" className="w-full rounded-lg border border-[var(--border)] p-2" />
+      <div className="flex gap-2 flex-wrap"><Primary type="submit" disabled={busy || !message.trim()}>Ask Lulia</Primary>
+        {!showImport && providers.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setImporting(true)}>Use class results</Quiet>}
+        {state.phase !== 'idle' && state.phase !== 'done' && state.phase !== 'stopped' && <Quiet type="button" onClick={task.stop}>Stop task</Quiet>}
+      </div>
+    </form>
+    {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
+    {state.phase === 'find_resource' && !ready && <p>The Chrome extension must be installed and connected to this class.</p>}
+    {showImport && (availableProviders.length ? <ReportFileReview key={state.taskId} className={className} allowedProviders={availableProviders}
+      onUseBrowserEvidence={async fact => {
+        const accepted = await task.evidence(fact);
+        if (accepted !== false) { setImporting(false); closeImport(); }
+        return accepted;
+      }} />
+      : <p>{requestedProvider ? (requestedProvider === 'ixl' ? 'IXL' : 'Quill') + ' report sharing is unavailable for this class.' : 'Report sharing is unavailable for this class.'}</p>)}
+    {showImport && state.phase !== 'review_export' && <Quiet onClick={() => {setImporting(false); closeImport();}}>Close report review</Quiet>}
+    {state.fact && !state.dismissed && <div className="space-y-2 rounded-xl border border-[var(--border)] p-3">
+      <h3 className="font-bold">A next step for this class</h3>
+      <p>{factSummary(state.fact)}</p>
+      <p>{state.fact.numerator > 0 ? 'A short warm-up can check whether the class still needs practice.' : 'Try an extension problem to see whether the class can transfer the skill.'}</p>
+      {sourceHelp && <a className="underline" href={sourceHelp.href} target="_blank" rel="noreferrer">{sourceHelp.label}</a>}
+      <div className="flex flex-wrap gap-2"><Quiet disabled={busy} onClick={() => task.command(state.fact.numerator
+        ? 'Make a short warm-up using these reviewed class results.' : 'Make an extension problem using these reviewed class results.')}>
+        {state.fact.numerator ? 'Make a warm-up' : 'Make an extension problem'}</Quiet>
+        <Quiet disabled={busy} onClick={() => task.command('Add this recommendation to Next Week for this class.')}>Add to Next Week</Quiet>
+        <Quiet disabled={state.saved} onClick={task.save}>{state.saved ? 'Saved in Today' : 'Save for later in Today'}</Quiet>
+        <Quiet onClick={task.dismiss}>Dismiss suggestion</Quiet></div>
+    </div>}
+    {state.material && <Link className="block font-bold underline" href={'/create?thread=' + encodeURIComponent(state.material.thread_id)}>Open material in Create</Link>}
+    {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Next Week</Link>}
+    {state.phase === 'prepare_classroom' && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
+      dueDate={state.dueDate} dueTime={state.dueTime} requestedCourse={state.requestedCourse}
+      requireCourseChoice={state.requireCourseChoice} onPublished={task.published} />}
+    {reviewUrl && <a className="block font-bold underline" href={reviewUrl} target="_blank" rel="noreferrer">Open published assignment</a>}
+    {state.phase === 'error' && <Quiet onClick={task.retry}>Retry</Quiet>}
+    {state.messages.length > 0 && <button type="button" disabled={busy} className="underline" onClick={() => { task.reset(); setImporting(false); setMessage(''); open(); }}>Start a new task</button>}
+  </section>;
+}

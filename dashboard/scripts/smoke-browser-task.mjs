@@ -1,0 +1,269 @@
+// Run against a local production Next dashboard and an isolated, fictional Moodle course.
+// Set SMOKE_OUTPUT_DIR, MOODLE_COURSE_URL and MOODLE_TEST_PASSWORD. Set CHROME_BINARY
+// if using system Chrome. Playwright and Chrome supporting Extensions.triggerAction are required.
+// SMOKE_SCENARIO=report or resource selects one path. All API responses are deterministic.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const {chromium} = createRequire(import.meta.url)('playwright');
+const app = new URL(process.env.SMOKE_DASHBOARD_URL || 'http://localhost:3178');
+const output = process.env.SMOKE_OUTPUT_DIR;
+const scenario = process.env.SMOKE_SCENARIO || 'both';
+const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
+assert.ok(output && local(app.hostname), 'Set SMOKE_OUTPUT_DIR and use a loopback dashboard');
+assert.ok(['both', 'report', 'resource'].includes(scenario));
+const extension = 'amkphjjhladbnifgbibnckafibhohaln';
+const teacher = '10000000-0000-4000-a000-100000000001';
+const classId = '10000000-0000-4000-a000-100000000002';
+const className = 'Pilot Math';
+const skill = 'Comparing fractions';
+const due = '2026-11-27';
+const fact = {source:'ixl', method:'csv', skill, numerator:4, denominator:5, target:80, dateFrom:'2026-11-01', dateTo:'2026-11-25'};
+const materials = ['Friday fractions reteach', 'Fraction exit ticket'].map((title, index) => ({
+  title, thread_id:'20000000-0000-4000-a000-10000000000' + index,
+  assignment_id:'30000000-0000-4000-a000-10000000000' + index,
+}));
+const googleUrl = 'https://classroom.google.com/c/111/a/222/details';
+const draft = '/integrations/google/classroom/drafts/' + materials[0].assignment_id;
+const task = '/lulia/browser-tasks/' + classId;
+const coaching = '/lulia/browser-coaching/' + classId;
+const itemId = '40000000-0000-4000-a000-100000000001';
+let savedItem;
+const calls = [];
+const errors = [];
+let sentReportDetail = false;
+let lastDraft;
+
+function plan(body) {
+  let steps;
+  if (/next week/i.test(body.message)) steps = ['stage_next_week'];
+  else if (/Quill/i.test(body.message)) steps = body.fact ? [] : ['review_export'];
+  else if (/IXL/i.test(body.message)) steps = body.fact ? ['make_material', 'prepare_classroom'] : ['review_export'];
+  else steps = body.resource ? ['make_material'] : ['find_resource'];
+  return {steps, requested_provider:/Quill/i.test(body.message) ? 'quill' : /IXL/i.test(body.message) ? 'ixl' : null,
+    topic:skill, query:'comparing fractions', format:body.resource ? 'exit_ticket' : 'worksheet',
+    directions:body.resource ? 'Compare fractions on a common number line.' : 'Reteach with a short number-line exercise.',
+    due_date:due, reply:'I can help you prepare this activity.'};
+}
+
+function mock(path, method, body) {
+  if (path === '/auth/me') return {teacher_id:teacher, name:'Pilot Teacher',email:'pilot@example.test',state_code:'MO',onboarding_complete:true};
+  if (path === '/config') return {product_mode:'launch', report_share_providers:['ixl','quill'], report_share_modes:{ixl:['lessons'],quill:['lessons']},
+    browser_assistant_enabled:true, report_share_extension_ids:[extension]};
+  if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:'5'}]};
+  if (path === '/lulia/today') return {note:{headline:'Your class',lines:[]},items:savedItem ? [savedItem] : [],later:[]};
+  if (path === '/dashboard/home') return {stats:{},mastery:{},today:{schedule:[]},weekly_activity:[],upcoming:[]};
+  if (path === '/lulia/ask/history') return {messages:[]};
+  if (path === '/next-week/focus') return {source:'none', units:[], current_unit_id:null};
+  if (path === task + '/plan' && method === 'POST') return plan(body);
+  if (path === task + '/material' && method === 'POST') return {...materials[body.resource ? 1 : 0],message:'The class material is ready.'};
+  if (path === coaching && method === 'POST') {
+    savedItem = {item_id:itemId,class_id:classId,kind:'browser_coaching',title:className + ' · ' + skill,
+      status:'open',body:'4 of 5 scored learners were below 80.',action:{type:'link',label:'Open in Lulia',
+        href:'/dashboard?browser=1&class=' + classId + '&coaching=' + itemId}};
+    return {item_id:itemId,status:savedItem.status,body:savedItem.body};
+  }
+  if (path === coaching + '/' + itemId && savedItem) return {...savedItem,fact};
+  if (path === '/integrations/google') return {providers:{classroom:{enabled:true,connected:true,can_write:true}}};
+  if (path === draft && method === 'GET') return {version:1,class_id:classId,
+    courses:[{id:'111',name:className}],attachments:[{type:'pdf',label:'Private student PDF',disabled:false}]};
+  if (path === draft && method === 'POST') { lastDraft = body; return {status:'draft',url:googleUrl}; }
+  if (path === draft + '/preview' && lastDraft) return {preview_id:'fictional-preview',status:'draft',title:lastDraft.title,
+    due_at:lastDraft.due_at,description:'Compare fractions using a number line.',recipients:'All students in Pilot Math',
+    materials:[{title:'Student questions',url:'https://drive.google.com/file/d/fictional/view'}],url:googleUrl};
+  if (path === draft + '/publish' && lastDraft) return {status:'published',url:googleUrl};
+  if (path === '/create/threads') return {threads:[]};
+  for (const item of materials) {
+    const format = item === materials[0] ? 'worksheet' : 'exit_ticket';
+    const artifact = {assignment_id:item.assignment_id,title:item.title,class_id:classId,
+      status:'complete',version:1,output_template_id:format,question_count:3,template_label:format.replace('_',' ')};
+    if (path === '/assignments/' + item.assignment_id) return artifact;
+    if (path === '/create/threads/' + item.thread_id) return {...item,class_id:classId,messages:[
+      {role:'assistant',text:'Student material: ' + item.title + '.',artifact_id:item.assignment_id}],
+      artifacts:{[item.assignment_id]:artifact},artifact_ids:[item.assignment_id]};
+  }
+  return null;
+}
+
+await mkdir(output,{recursive:true});
+const profile = await mkdtemp(join(output,'profile-'));
+const context = await chromium.launchPersistentContext(profile,{
+  executablePath:process.env.CHROME_BINARY || undefined, headless:true, viewport:{width:1440,height:900},timezoneId:'UTC',
+  ignoreDefaultArgs:['--disable-extensions'],args:['--enable-unsafe-extension-debugging','--disable-background-networking'],
+});
+const count = (path, method = 'POST') => calls.filter(c => c.path === path && c.method === method);
+const last = path => count(path).at(-1)?.body;
+async function verifyThread(page, item) {
+  const link = page.getByRole('link',{name:'Open material in Create'});
+  assert.equal(await link.getAttribute('href'), '/create?thread=' + item.thread_id);
+  const create = await context.newPage();
+  try {
+    await create.goto(new URL(await link.getAttribute('href'),app).href);
+    await create.getByRole('heading',{name:item.title,exact:true}).waitFor();
+    await create.getByRole('button',{name:'View saved sheet'}).click();
+    await create.getByRole('heading',{name:item.title,level:3}).waitFor();
+    assert.ok(count('/create/threads/' + item.thread_id,'GET').length);
+  } finally { await create.close(); }
+}
+async function command(page, message) {
+  await page.locator('#browser-command').fill(message);
+  await page.getByRole('region',{name:'Browser task'}).getByRole('button',{name:'Ask Lulia',exact:true}).click();
+}
+
+async function report(page) {
+  await command(page, 'Use my IXL results to prepare a Friday reteach and send it to Classroom.');
+  const csv = 'Skill,Canary A,Canary B,Canary C,Canary D,Canary E,Canary F,Canary F\nB.2 Compare fractions,20,25,30,35,95,42,40\nA.1 Place value,95,99,91,40,95,25,40';
+  await page.getByLabel('Choose a local CSV').setInputFiles({name:'canary-roster.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+  await page.getByLabel('From',{exact:true}).fill(fact.dateFrom);
+  await page.getByLabel('Through',{exact:true}).fill(fact.dateTo);
+  await page.getByRole('button',{name:'Review this item'}).click();
+  await page.getByText(/2 ambiguous entries/).waitFor();
+  assert.equal(count(task + '/plan').length,1);
+  await page.getByRole('button',{name:'Confirm and use class summary'}).click();
+  const preview = page.getByRole('region',{name:'Classroom publication preview'});
+  await preview.getByText('All students in Pilot Math').waitFor();
+  await preview.getByText(/Student questions/).waitFor();
+  assert.deepEqual(last(task + '/plan').fact,fact);
+  assert.equal(last(task + '/plan').reviewed_for_request,'review_export');
+  assert.equal(last(task + '/material').topic,skill);
+  assert.equal(count(draft).length,1);
+  assert.equal(lastDraft.due_at, due + 'T23:59:00.000Z');
+  assert.equal(count(draft + '/publish').length,0);
+  await preview.getByRole('button',{name:'Confirm and publish to this course'}).click();
+  const receipt = page.getByRole('link',{name:'Open published assignment'});
+  await receipt.waitFor();
+  assert.equal(await receipt.getAttribute('href'),googleUrl);
+  assert.deepEqual(last(draft + '/publish'),{class_id:classId,course_id:'111',version:1,preview_id:'fictional-preview',confirmed:true});
+  await page.getByRole('button',{name:'Save for later in Today'}).click();
+  await page.getByRole('button',{name:'Saved in Today'}).waitFor();
+  assert.deepEqual(last(coaching),{fact,reviewed:true});
+  await page.getByRole('button',{name:'Open in Lulia'}).first().waitFor();
+  await verifyThread(page,materials[0]);
+  const today = await context.newPage();
+  try {
+    await today.goto(new URL('/dashboard',app).href);
+    await today.getByRole('button',{name:'Open in Lulia'}).first().click();
+    await today.getByRole('heading',{name:'A next step for this class'}).waitFor();
+    assert.ok(count(coaching + '/' + itemId,'GET').length);
+  } finally { await today.close(); }
+  console.log('IXL: reviewed CSV and omissions, created worksheet, checked private Classroom draft/preview/confirmation/receipt, reopened the Today recommendation and the saved sheet in Create.');
+
+  await page.getByRole('button',{name:'Start a new task'}).click();
+  await command(page,'Review my Quill class results.');
+  const form = page.getByRole('region',{name:'Class report evidence'});
+  await form.getByLabel('Choose a local CSV').waitFor();
+  assert.equal(await form.getByRole('combobox',{name:/^Source/}).inputValue(),'quill');
+  const rows = [80,30,40,65,100].map((score,i) => ['Quill Canary ' + i,'11/18/2026','Sentence fragments',score + '%','Language','Grammar'].join(','));
+  const quill = ['Student,Date,Activity,Score,Standard,Tool',...rows].join('\n');
+  await form.getByLabel('Choose a local CSV').setInputFiles({name:'canary-quill.csv',mimeType:'text/csv',buffer:Buffer.from(quill)});
+  await form.getByLabel('From',{exact:true}).fill(fact.dateFrom);
+  await form.getByLabel('Through',{exact:true}).fill(fact.dateTo);
+  await form.getByRole('button',{name:'Review this item'}).click();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(task + '/plan') && response.request().method() === 'POST'),
+    form.getByRole('button',{name:'Confirm and use class summary'}).click(),
+  ]);
+  await page.getByRole('link',{name:/Quill.s diagnostic practice recommendations/}).waitFor();
+  assert.deepEqual(last(task + '/plan').fact,{...fact,source:'quill',skill:'Sentence fragments',numerator:3});
+  console.log('Quill: reviewed dated Premium export, confirmed class-level 3/5 need and provider coaching link.');
+}
+
+async function resource(page, cdp) {
+  const courseUrl = new URL(process.env.MOODLE_COURSE_URL);
+  assert.ok(local(courseUrl.hostname) && process.env.MOODLE_TEST_PASSWORD,'Use a local Moodle instance with a fictional pilot account');
+  const course = await context.newPage();
+  await course.goto(courseUrl.origin + '/login/index.php');
+  await course.locator('#username').fill('pilotteacher');
+  await course.locator('#password').fill(process.env.MOODLE_TEST_PASSWORD);
+  await course.locator('#loginbtn').click();
+  await course.waitForURL(url => !url.pathname.includes('/login/'));
+  await course.goto(courseUrl.href);
+  const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
+  const selected = targetInfos.find(target => target.url === course.url());
+  assert.ok(selected);
+  await cdp.send('Extensions.triggerAction',{id:extension,targetId:selected.targetId});
+  // The packaged side panel is opened in a tab for stable headless DevTools targeting.
+  const panel = await context.newPage();
+  await panel.goto('chrome-extension://' + extension + '/sidepanel.html');
+  const option = panel.locator('#class option').filter({hasText:className});
+  await option.waitFor({state:'attached'});
+  await panel.selectOption('#class',await option.getAttribute('value'));
+  const before = count(task + '/material').length;
+  await panel.locator('#command').fill('Find my Moodle resource on comparing fractions and make an exit ticket.');
+  await panel.locator('#ask button.primary').click();
+  await course.waitForURL(url => url.pathname === '/mod/page/view.php');
+  await panel.waitForFunction(() => document.querySelector('#excerpt').value.includes('common number line'));
+  assert.equal(count(task + '/material').length,before);
+  assert.ok(!last(task + '/plan').resource);
+  await panel.locator('#checked').check();
+  await panel.locator('#share button').click();
+  await page.bringToFront();
+  await page.getByRole('link',{name:'Open material in Create'}).waitFor();
+  const sent = last(task + '/material');
+  assert.equal(last(task + '/plan').reviewed_for_request,'find_resource');
+  assert.deepEqual(last(task + '/plan').resource,sent.resource);
+  assert.equal(sent.format,'exit_ticket');
+  assert.deepEqual(Object.keys(sent.resource).sort(),['excerpt','host','reviewed','title']);
+  assert.equal(sent.resource.host,courseUrl.hostname);
+  assert.equal(sent.resource.reviewed,true);
+  assert.match(sent.resource.excerpt,/common number line/);
+  assert.equal(sent.resource.title,skill);
+  await verifyThread(page,materials[1]);
+  await command(page,'Add this as a follow-up for next week.');
+  await page.getByRole('link',{name:'Review in Next Week'}).click();
+  await page.getByText('Planning evidence is in your note. Review it before building the preview.').waitFor();
+  assert.ok((await page.locator('textarea').evaluateAll(inputs => inputs.map(i => i.value))).some(s => s.includes(skill) && s.includes(courseUrl.hostname)));
+  console.log('Moodle: real toolbar attachment, extension command and site search, passage approval, exit-ticket creation, Create thread and Next Week note.');
+}
+
+let page;
+try {
+  context.setDefaultTimeout(30000);
+  context.setDefaultNavigationTimeout(240000);
+  context.on('page',opened => opened.on('pageerror',error => {
+    if (opened.url().startsWith(app.origin + '/')) errors.push(error.message);
+  }));
+  context.on('request',req => { if (/canary/i.test(req.url() + (req.postData() || ''))) sentReportDetail = true; });
+  await context.route('**/*',route => {
+    const url = new URL(route.request().url());
+    return /^https?:$/.test(url.protocol) && !local(url.hostname) ? route.abort() : route.continue();
+  });
+  await context.route('**/api/v1/**',async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (!local(url.hostname)) return route.abort();
+    const path = url.pathname.slice('/api/v1'.length);
+    const headers = {'access-control-allow-origin':app.origin,'access-control-allow-methods':'GET,POST,PUT,OPTIONS',
+      'access-control-allow-headers':'content-type,authorization'};
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+    const method = req.method(), body = req.postData() ? JSON.parse(req.postData()) : null;
+    calls.push({method,path,body});
+    const result = mock(path,method,body);
+    await route.fulfill({status:result ? 200 : 404,headers,contentType:'application/json',body:JSON.stringify(result || {})});
+  });
+  await context.addInitScript(origin => {
+    if (location.origin === origin) localStorage.setItem('lulia.auth.token','fictional-pilot-token');
+  }, app.origin);
+  const cdp = await context.browser().newBrowserCDPSession();
+  const loaded = await cdp.send('Extensions.loadUnpacked',{path:fileURLToPath(new URL('../../extension/',import.meta.url))});
+  assert.equal(loaded.id,extension);
+  page = await context.newPage();
+  await page.goto(new URL('/dashboard',app).href);
+  await page.getByRole('button',{name:'Work with a site'}).click();
+  if (scenario !== 'resource') await report(page);
+  if (scenario === 'both') await page.getByRole('button',{name:'Start a new task'}).click();
+  if (scenario !== 'report') await resource(page,cdp);
+  assert.equal(sentReportDetail,false,'CSV names or filenames appeared in an outgoing request');
+  assert.doesNotMatch(JSON.stringify(calls),/canary|fictional-pilot-token/i);
+  assert.deepEqual(errors,[]);
+} catch (error) {
+  console.error('Dashboard route:',page?.url(),'API routes:',Array.from(new Set(calls.map(c => c.method + ' ' + c.path))).join(', '));
+  if (page?.url().startsWith(app.origin)) await page.screenshot({path:join(output,'failure.png')}).catch(() => {});
+  throw error;
+} finally {
+  await context.close();
+  const owned = await realpath(profile);
+  if (dirname(owned) === await realpath(output)) await rm(owned,{recursive:true,force:true,maxRetries:3});
+}

@@ -114,6 +114,15 @@ def report_share_surfaces() -> list[str]:
     return sorted({value.strip() for value in configured} & valid)
 
 
+def browser_assistant_enabled() -> bool:
+    return os.environ.get("LULIA_BROWSER_ASSISTANT_ENABLED", "").strip().lower() in {"true", "1", "yes"}
+
+
+def browser_report_providers() -> list[str]:
+    """Reviewed class facts may enter browser tasks only for enabled lesson providers."""
+    return [p for p, modes in report_share_modes().items() if p in ("ixl", "quill") and "lessons" in modes]
+
+
 def report_share_extension_ids() -> list[str]:
     """Chrome extension IDs of Lulia for Chrome that Share a Report may ask for a
     reading. Empty (the default) leaves screen sharing as the only way in."""

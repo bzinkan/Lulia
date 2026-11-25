@@ -1,4 +1,5 @@
 'use client';
+import { dashboardReturn } from '@/lib/browserReturn.mjs';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
@@ -18,7 +19,7 @@ export default function EnvironmentsPage() {
 
   function enter(cls) {
     setActiveClassId(cls.class_id);
-    router.push('/dashboard');
+    router.push(dashboardReturn());
   }
 
   if (loading) {
@@ -82,7 +83,7 @@ export default function EnvironmentsPage() {
       {showModal && (
         <ClassFormModal
           existingClass={null}
-          onSubmit={async (payload) => { await createClass(payload); router.push('/dashboard'); }}
+          onSubmit={async (payload) => { await createClass(payload); router.push(dashboardReturn()); }}
           onClose={() => setShowModal(false)}
         />
       )}

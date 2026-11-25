@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  HOLD_MS, LULIA_ORIGIN, deliveryOrigin, hostProvider, luliaOrigin, takeReading,
+  HOLD_MS, LULIA_ORIGIN, fixtureExpired, hostProvider, luliaOrigin,
 } from '../handoff.mjs';
 
-test('reads only IXL, Quill and BrainPOP pages over https', () => {
+test('recognizes known report provider addresses over https', () => {
   assert.equal(hostProvider('https://www.ixl.com/analytics/score-grid?subject=math'), 'ixl');
   assert.equal(hostProvider('https://ixl.com/analytics'), 'ixl');
   assert.equal(hostProvider('https://www.quill.org/teachers/progress_reports'), 'quill');
@@ -35,26 +35,21 @@ test('only Lulia may collect a reading, and a local Lulia only from an unpacked 
   assert.equal(luliaOrigin('https://localhost:3001', true), false);
   assert.equal(luliaOrigin('http://127.0.0.1:3001', true), false);
   assert.equal(luliaOrigin('https://www.ixl.com', true), false);
-  assert.equal(deliveryOrigin({ origin: 'http://localhost:3001' }, null, true), 'http://localhost:3001');
-  assert.equal(deliveryOrigin({ origin: 'http://localhost:3001' }, null, false), LULIA_ORIGIN);
-  assert.equal(deliveryOrigin(null, 'http://localhost:3001', true), 'http://localhost:3001');
-  assert.equal(deliveryOrigin(null, 'https://evil.example', true), LULIA_ORIGIN);
 });
 
-test('a reading is handed over once, to its own Lulia address, while fresh', () => {
-  const pending = { reading: { provider: 'ixl' }, origin: LULIA_ORIGIN, at: 1_000 };
-  assert.deepEqual(takeReading(pending, LULIA_ORIGIN, 2_000), { reading: pending.reading, drop: true });
-  assert.deepEqual(takeReading(pending, 'http://localhost:3001', 2_000), { reading: null, drop: false });
-  assert.deepEqual(takeReading(pending, LULIA_ORIGIN, 1_000 + HOLD_MS + 1), { reading: null, drop: true });
-  assert.deepEqual(takeReading(pending, 'http://localhost:3001', 1_000 + HOLD_MS + 1), { reading: null, drop: true });
-  assert.deepEqual(takeReading(pending, LULIA_ORIGIN, 500), { reading: null, drop: true });
-  assert.deepEqual(takeReading(undefined, LULIA_ORIGIN, 2_000), { reading: null, drop: false });
+test('a fixture document reference expires at ten minutes and after a clock rollback', () => {
+  assert.equal(fixtureExpired(1000,1001),false);
+  assert.equal(fixtureExpired(1000,1000+HOLD_MS),true);
+  assert.equal(fixtureExpired(1000,999),true);
+  assert.equal(fixtureExpired(undefined,1000),true);
 });
 
-test('the manifest asks for activeTab, scripting and storage, and no host permissions', () => {
+test('the teacher attaches a tab and opens the side panel without host permissions', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'sidePanel']);
+  assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
+  assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.optional_host_permissions, undefined);
   assert.equal(manifest.content_scripts, undefined);
@@ -66,5 +61,5 @@ test('the store copy has no key and no localhost', async () => {
   const manifest = storeManifest(JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')));
   assert.equal(manifest.key, undefined);
   assert.deepEqual(manifest.externally_connectable.matches, ['https://lulialessonlab.com/*']);
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'sidePanel']);
 });

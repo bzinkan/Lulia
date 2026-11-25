@@ -1,40 +1,34 @@
 # Lulia for Chrome
 
-An optional Chrome extension for Share a Report. The teacher opens an IXL class report (Score Grid first), clicks the Lulia icon, and the report's table lands in Share a Report's **Confirm report** step. Screen sharing stays as the way in that needs nothing installed. The plan and the decisions behind it: `docs/LULIA_FOR_CHROME_PLAN.md`.
+Teachers can use the same class conversation in Ask Lulia and in a Chrome side panel. Click the Lulia toolbar icon on a teaching resource to attach that tab. In the side panel, choose the signed-in Lulia tab and class for the task. If Lulia is closed, use **Open Lulia**, sign in, select the class, and return to the side panel. Each class choice shows its browser tab number so two windows can run separate tasks.
 
-## What it can do
+A teacher can ask Lulia to find instructional material on a permitted site. The extension looks for visible resource links and ordinary same-origin search forms. It opens a single matching resource, or presents choices when several match. Review the suggested passage, select a different passage on the page, or edit it in the panel. Remove private information, check the review box, then choose **Use in this conversation**. The teacher can continue in Lulia to make the material or confirm a Classroom publication.
 
-- Manifest V3 with `activeTab`, `scripting` and `storage`. No host permissions and no content scripts: it reads only the tab it is clicked on, at that moment, and only on `ixl.com`, `quill.org` and `brainpop.com` (`handoff.mjs`, `hostProvider`).
-- It reads text, not pixels: the page's headings, filter labels it can see (Class, Date range and a few more) and the cells of the largest table, `<table>` or ARIA grid (`reportPage.mjs`). It makes no network calls.
-- The reading waits in `chrome.storage.session` (memory only) for at most ten minutes. Lulia's page collects it through `externally_connectable`, which Chrome opens only to `lulialessonlab.com` (and `localhost` for an unpacked copy). It is handed over once and deleted. It never reaches Lulia's server.
-- The dashboard checks the reading again (`dashboard/src/components/report-share/extensionReading.mjs`), lays the table out as the same tokens the OCR path produces and runs `reportEvidence.readReportFrame`, so recognising the report, confirming it and reviewing it are the same code as screen sharing.
+On IXL or Quill, the panel points to the official teacher export. Import the CSV through **Share a Report** in Lulia. Quill’s CSV export requires Premium. Live DOM reading on those hosts is disabled for the pilot. [IXL terms](https://www.ixl.com/termsofservice) · [Quill terms](https://www.quill.org/tos)
 
-## Try it locally
+## Browser access and data
 
-1. Turn it on for the local API, then restart it:
-   ```
-   LULIA_REPORT_SHARE_PROVIDERS=ixl
-   LULIA_REPORT_SHARE_MODES=ixl:lessons,ixl:growth,ixl:grades
-   LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln
-   ```
-2. In Chrome, open `chrome://extensions`, switch on Developer mode, choose **Load unpacked** and pick this `extension` folder. The `key` in `manifest.json` pins the development ID above.
-3. Serve the fixture: `python -m http.server 8123 --bind 127.0.0.1 --directory extension/fixtures`, and open `http://127.0.0.1:8123/ixl-score-grid.html`. An unpacked copy also reads local pages whose address names the provider (a saved `IXL - Score grid.html` works once **Allow access to file URLs** is on).
-4. Open Lulia (`http://localhost:3001` or a worktree's dev server on any localhost port), then click the Lulia icon on the fixture tab. With Share a Report open, its panel shows the report to confirm. With none open, the extension opens `/dashboard?report=extension`, which opens the panel.
+The Manifest V3 extension uses `activeTab`, `scripting`, `storage` and `sidePanel`. The toolbar click grants temporary access to the selected page. A sign-in, permission change or cross-origin navigation may require a fresh toolbar click. The extension talks to a registered first-party Lulia dashboard via a Chrome port. The dashboard owns authentication, OpenAI calls and the active task. Browser operations ship with the extension.
 
-## Tests
+Tab attachments and the exact destination (origin, dashboard tab, teacher, class) live in Chrome session storage. The local development report fixture is read directly into its destination when the correct review panel opens. A source-document reference expires after ten minutes and can be claimed once. Student rows, resource passages, and the conversation are never written to extension storage. The only persistent preference is the last trusted Lulia origin.
+
+## Local development
+
+1. Set `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` and `LULIA_BROWSER_ASSISTANT_ENABLED=1` for the local API. Restart the API.
+2. In Chrome open **Extensions**, enable **Developer mode**, and load this folder as an unpacked extension. Pin Lulia to the toolbar.
+3. Sign in to the local dashboard on localhost and select a class. For first-time local pairing, open the dashboard before using **Open Lulia** in the extension. The store package connects only to the production web app.
+4. Click Lulia on a teaching resource to open the side panel. A development copy also accepts a locally served fictional report such as `extension/fixtures/ixl-score-grid.html`. Open its report review by choosing **Open fictional report for review**.
+
+## Verification and packaging
+
+Run the Node suites from the repository root:
 
 ```
-node --test extension/tests/*.test.mjs
-cd dashboard && node --test tests/extensionReading.test.mjs
+node --test extension/tests/*.test.mjs dashboard/tests/extensionReading.test.mjs
 ```
 
-`extension/tests/miniDom.mjs` is a small, strict HTML reader so the page reader runs in plain Node. The dashboard test reads the fixture through the extension's reader and the dashboard's review, end to end.
+With Playwright installed and a Chrome build supporting `Extensions.triggerAction`, run `node extension/scripts/smoke-browser.mjs`. Set `CHROME_BINARY` if Playwright should use an existing Chrome executable. The test uses a fresh profile, a local dashboard harness, a local teaching site, and two class tabs. It exercises the native toolbar action and the packaged side-panel document. Set the process's temporary folder to the designated development output directory.
 
-## Before a pilot
+To exercise the same workflow on genuine Moodle, use a disposable, installed local Moodle site with its own database named `moodle`, hosted at `127.0.0.1`. Set `MOODLE_TEST_ROOT` to the installed site directory and `MOODLE_TEST_PASSWORD` to a temporary test password. Run `php extension/scripts/seed-moodle-course.php` once. It creates an editing teacher and a course with one fictional teaching passage and prints the course URL. Set `MOODLE_COURSE_URL` to that URL and rerun the Chrome smoke with the same test password. The extension uses its ordinary resource controls on this course.
 
-- Save a real IXL Score Grid page (Ctrl+S), replace every student name with a made-up one, and add it beside the current fixture. The fixture follows IXL's user guide, not IXL's markup. A report drawn inside an iframe from another address would not be readable with `activeTab`.
-- Check each provider's terms for teacher-initiated copying of the report (plan, "Risks").
-
-## Chrome Web Store
-
-`node extension/scripts/build-store.mjs` writes `extension/dist/` without the `key` (the store assigns the ID) and without `localhost`. Zip its contents: `Compress-Archive -Path extension/dist/* -DestinationPath lulia-for-chrome.zip -Force`. After the store assigns the ID, add it to `LULIA_REPORT_SHARE_EXTENSION_IDS` in production (`infra/terraform/report_share.json`, whose keys `tests/test_release_flow.py` checks).
+`node extension/scripts/build-store.mjs` builds a store package in `extension/dist`, excluding the development key, localhost access, fixtures, and tests. Set `LULIA_EXTENSION_DIST` to a new or empty absolute directory to build outside the source tree. Zip the directory's contents for the store and configure the assigned extension ID in the Lulia rollout settings.

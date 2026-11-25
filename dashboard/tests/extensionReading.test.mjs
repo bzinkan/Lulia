@@ -5,14 +5,14 @@ import * as extension from '../../extension/handoff.mjs';
 import { readReportPage } from '../../extension/reportPage.mjs';
 import { parseHtml } from '../../extension/tests/miniDom.mjs';
 import {
-  BYE, HELLO, READING_KIND, READING_VERSION, TAKE,
+  READING_KIND, READING_VERSION,
   cleanReading, extensionIds, frameFromReading, readingTokens, reportTitle,
 } from '../src/components/report-share/extensionReading.mjs';
 import { makeReview, mergeFrame, requiresReportConfirmation } from '../src/components/report-share/reportEvidence.mjs';
 
 const fixture = readFileSync(new URL('../../extension/fixtures/ixl-score-grid.html', import.meta.url), 'utf8');
 
-// What the popup sends for a page (extension/popup.js).
+// Report message sent for the selected fixture by the extension worker.
 function send(provider, doc, readAt = 1_764_000_000_000) {
   return { kind: extension.READING_KIND, version: extension.READING_VERSION, provider, host: 'www.ixl.com', ...readReportPage(doc), readAt };
 }
@@ -28,7 +28,6 @@ function reading(overrides = {}) {
 test('the dashboard and the extension agree on the handoff', () => {
   assert.equal(READING_KIND, extension.READING_KIND);
   assert.equal(READING_VERSION, extension.READING_VERSION);
-  assert.deepEqual([HELLO, TAKE, BYE], [extension.HELLO, extension.TAKE, extension.BYE]);
 });
 
 test('one click on the saved IXL Score Grid lands every student and skill for review', () => {
@@ -41,6 +40,7 @@ test('one click on the saved IXL Score Grid lands every student and skill for re
   assert.equal(frame.context.period, 'Nov 1, 2026 – Nov 21, 2026');
   assert.deepEqual(frame.context.identityLabels, [
     { label: 'Class', value: 'Room 12 Math' },
+    { label: 'Grade', value: 'Fifth grade' },
     { label: 'Date range', value: 'Nov 1, 2026 – Nov 21, 2026' },
   ]);
   // The class average column is a summary, not a student.
@@ -91,7 +91,7 @@ test('only labels Lulia reads become context; others are dropped', () => {
   const tokens = readingTokens(cleanReading(reading({ fields: [{ label: 'Grade', value: 'Fifth grade' }, { label: 'Class', value: 'Room 12' }] })));
   const texts = tokens.map((token) => token.text);
   assert.ok(texts.includes('Class: Room 12'));
-  assert.ok(!texts.some((value) => value.startsWith('Grade')));
+  assert.ok(texts.includes('Grade: Fifth grade'));
   assert.ok(tokens.every((token) => token.confidence === 99));
 });
 
@@ -124,4 +124,34 @@ test('only well-formed extension IDs are used', () => {
   assert.deepEqual(extensionIds(['amkphjjhladbnifgbibnckafibhohaln', 'AMKPHJJHLADBNIFGBIBNCKAFIBHOHALN', 'short', 7, 'amkphjjhladbnifgbibnckafibhohaln']),
     ['amkphjjhladbnifgbibnckafibhohaln']);
   assert.deepEqual(extensionIds(undefined), []);
+});
+
+test('a new tab must identify its own report, and changed grade or section starts a review', () => {
+  const base = { fields: [{ label: 'Section', value: 'Blue' }] };
+  const prior = mergeFrame(null, frameFromReading(cleanReading(reading(base))));
+  const unknown = reading({ ...base, title: 'Usage | Quill' });
+  assert.equal(frameFromReading(cleanReading(unknown), prior.context), null);
+  const other = reading({ fields: [{ label: 'Section', value: 'Green' }] });
+  assert.equal(requiresReportConfirmation(prior, frameFromReading(cleanReading(other))), true);
+});
+
+test('accepting a live replacement for a sample restores live review permissions', () => {
+  const real = frameFromReading(cleanReading(reading()));
+  const sample = mergeFrame(null, { ...real, sample: true });
+  assert.equal(sample.sample, true);
+  assert.equal(requiresReportConfirmation(sample, real), true);
+  assert.equal(mergeFrame(null, real).sample, false);
+});
+
+test('structured score cells keep normal IXL punctuation, and repeated identical tables preserve duplicate rows', () => {
+  const raw = reading({ title: 'Score Grid', provider: 'ixl', table: {
+    headers: ['Skill', 'Avery Brooks', 'Jordan Kim', 'Avery Brooks'],
+    rows: [['E.4 Estimate quotients: 2-digit divisors', '42', '80', '88']],
+  } });
+  const first = frameFromReading(cleanReading(raw));
+  assert.deepEqual(first.rows.map(row => row.cells[0].value), [42, 80, 88]);
+  const review = mergeFrame(null, first);
+  const again = frameFromReading(cleanReading({ ...raw, readAt: 10 }));
+  assert.equal(requiresReportConfirmation(review, again), false);
+  assert.deepEqual(mergeFrame(review, again).rows, review.rows);
 });

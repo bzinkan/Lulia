@@ -447,7 +447,8 @@ def sync_items(cur, teacher_id: str, found: list[dict], today: date) -> None:
         )
     cur.execute(
         "UPDATE lulia_items SET status = 'resolved', updated_at = NOW() "
-        "WHERE teacher_id = %s::uuid AND status IN ('open', 'snoozed') AND NOT (repeat_key = ANY(%s))",
+        "WHERE teacher_id = %s::uuid AND status IN ('open', 'snoozed') "
+        "AND kind <> 'browser_coaching' AND NOT (repeat_key = ANY(%s))",
         (teacher_id, [i["key"] for i in found]),
     )
 
@@ -522,6 +523,8 @@ def teacher_settings(cur, teacher_id: str) -> dict:
 
 def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[datetime] = None) -> dict:
     """The morning note and the list. Never raises for a watcher's sake."""
+    from src.lms_agents.config.feature_flags import browser_assistant_enabled, browser_report_providers
+
     teacher_id = str(teacher_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -545,8 +548,11 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
             """SELECT i.*, a.status AS draft_status, a.title AS draft_title, a.stage AS draft_stage
                FROM lulia_items i LEFT JOIN assignments a ON a.assignment_id = i.draft_assignment_id
                WHERE i.teacher_id = %s::uuid AND i.status IN ('open', 'snoozed')
+                 AND (i.kind <> 'browser_coaching' OR (%s AND i.facts->>'source' = ANY(%s) AND EXISTS
+                    (SELECT 1 FROM classes c WHERE c.class_id=i.class_id AND c.teacher_id=i.teacher_id
+                       AND c.archived_at IS NULL)))
                ORDER BY i.rank, i.created_at""",
-            (teacher_id,),
+            (teacher_id, browser_assistant_enabled(), browser_report_providers()),
         )
         rows = [dict(r) for r in cur.fetchall()]
         items = [item_view(r) for r in rows if r["status"] == "open"]

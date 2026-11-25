@@ -121,6 +121,12 @@ export default function CreatePage() {
     if (initialized.current) return;
     initialized.current = true;
     const query = new URLSearchParams(window.location.search);
+    const browserThread = query.get('thread');
+    if (browserThread && /^[a-f\d-]{36}$/i.test(browserThread)) {
+      window.history.replaceState(window.history.state, '', '/create');
+      openThread(browserThread);
+      return;
+    }
     const standard = query.get('standard');
     const classId = query.get('class');
     if (standard && classId) {

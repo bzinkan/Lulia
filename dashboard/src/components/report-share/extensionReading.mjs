@@ -4,9 +4,6 @@ import { readReportFrame, supportedReports } from './reportEvidence.mjs';
 // dashboard/tests/extensionReading.test.mjs checks that both sides agree.
 export const READING_KIND = 'lulia-report-reading';
 export const READING_VERSION = 1;
-export const HELLO = 'lulia.hello';
-export const TAKE = 'lulia.take';
-export const BYE = 'lulia.bye';
 
 const LIMITS = { headings: 12, fields: 24, rows: 400, columns: 120, text: 200 };
 const EXTENSION_ID = /^[a-p]{32}$/;
@@ -14,6 +11,7 @@ const IXL_SKILL_CODE = /^[A-Z]{1,3}\.\d{1,3}\s/i;
 // A few names report pages use for the labels reportEvidence reads.
 const FIELD_LABELS = {
   class: 'Class', 'class name': 'Class', roster: 'Class', classroom: 'Class',
+  grade: 'Grade', subject: 'Subject', section: 'Section', group: 'Group',
   'date range': 'Date range', 'time period': 'Date range', 'time range': 'Date range',
   dates: 'Dates', date: 'Date', period: 'Period',
   skill: 'Skill', topic: 'Topic', quiz: 'Quiz', assignment: 'Assignment', activity: 'Activity',
@@ -128,7 +126,15 @@ export function readingTokens(reading) {
   return tokens;
 }
 
-export function frameFromReading(reading, previousContext) {
-  const frame = readReportFrame(reading.provider, readingTokens(reading), previousContext);
-  return frame ? { ...frame, viewportKey: 'extension:' + reading.readAt } : null;
+export function frameFromReading(reading) {
+  // A new tab always has to supply its own identity. Only a scrolling OCR
+  // capture may inherit a title from the previous frame.
+  if (!reportTitle(reading)) return null;
+  const frame = readReportFrame(reading.provider, readingTokens(reading));
+  if (!frame) return null;
+  const hiddenColumns = reading.headers.length - tableOf(reading).headers.length;
+  const warnings = [];
+  if (reading.cut) warnings.push('Only part of the source table was available. Additional rows or columns may be missing.');
+  if (hiddenColumns) warnings.push(hiddenColumns + ' unnamed column(s) omitted.');
+  return { ...frame, warnings, viewportKey: JSON.stringify(['extension', reading.headers, reading.rows]) };
 }

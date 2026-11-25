@@ -158,7 +158,7 @@ async def public_config():
     billing UI show. Lets the product mode be flipped via backend env with no
     frontend rebuild. See config.feature_flags."""
     from src.lms_agents.config.feature_flags import (
-        billing_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
+        billing_enabled, browser_assistant_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
         report_share_providers, report_share_surfaces, report_share_synthetic,
     )
     return {
@@ -170,6 +170,7 @@ async def public_config():
         "report_share_modes": report_share_modes(),
         "report_share_surfaces": report_share_surfaces(),
         "report_share_extension_ids": report_share_extension_ids(),
+        "browser_assistant_enabled": browser_assistant_enabled(),
     }
 
 
@@ -205,10 +206,10 @@ async def readiness_check():
 # --- Route registration ---
 from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
-    grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync, google_exports,
+    grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync, google_exports, browser_coaching,
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
-    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing,
+    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -228,12 +229,14 @@ app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(classroom.router, prefix="/api/v1")
 app.include_router(google_connections.router, prefix="/api/v1")
 app.include_router(google_integration_sync.router, prefix="/api/v1")
+app.include_router(browser_coaching.router, prefix="/api/v1")
 app.include_router(google_exports.router, prefix="/api/v1")  # Word, Excel and Google files
 app.include_router(calendar.router, prefix="/api/v1")
 app.include_router(credits.router, prefix="/api/v1")
 app.include_router(accommodations.router, prefix="/api/v1")
 app.include_router(settings.router, prefix="/api/v1")
 app.include_router(lulia.router, prefix="/api/v1")  # Phase 57: the note, the list, the ask box
+app.include_router(browser_task.router, prefix="/api/v1")
 app.include_router(standards.router, prefix="/api/v1")
 app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(history.router, prefix="/api/v1")

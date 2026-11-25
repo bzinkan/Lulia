@@ -15,6 +15,7 @@ import PacingLessonReference from '@/components/PacingLessonReference';
 import PacingSchedule from '@/components/PacingSchedule';
 import { useAuth } from '@/components/AuthContext';
 import ShareReportPanel from '@/components/report-share/ShareReportPanel';
+import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
@@ -122,6 +123,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [showReportShare, setShowReportShare] = useState(false);
   const [evidenceNotice, setEvidenceNotice] = useState('');
   const reportConfig = useReportShareConfig();
+  const browser = useBrowserTask();
   const classroom = useClassroomDraftAvailability();
   const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
 
@@ -147,6 +149,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
   useEffect(() => {
     if (!teacherId || !activeClassId) return;
+    const onSuggestion = () => {
+      const incoming = peekPlanningNote(teacherId, activeClassId);
+      if (incoming) {
+        setPendingEvidence(incoming);
+        setSelectedEvidence(incoming);
+        setEvidenceNotice('');
+      }
+    };
+    window.addEventListener('lulia:planning-note', onSuggestion);
     const incoming = peekPlanningNote(teacherId, activeClassId);
     if (incoming) {
       const combined = acceptPlanningNote(teacherId, activeClassId, incoming);
@@ -158,6 +169,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setEvidenceNotice('Planning evidence is in your note. Review it before building the preview.');
       }
     }
+    return () => window.removeEventListener('lulia:planning-note', onSuggestion);
   }, [teacherId, activeClassId]);
 
   useEffect(() => {
@@ -531,6 +543,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
       {showReportShare && canShare && (
         <ShareReportPanel classId={activeClassId} className={activeClass?.name} planningNote={note} {...reportConfig}
+          onUseBrowserEvidence={browser ? fact => { setShowReportShare(false); return browser.task.evidence(fact); } : undefined}
           onClose={() => setShowReportShare(false)} onAddToNextWeek={applyPlanningEvidence} onStageForNextWeek={stagePlanningEvidence} />
       )}
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />

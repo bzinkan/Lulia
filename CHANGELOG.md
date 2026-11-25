@@ -1,6 +1,13 @@
 # Changelog
 
-## Phase 71 — Lulia for Chrome: one click hands a report tab to Share a Report (2026-11-25)
+## Teacher-directed browser tasks (2026-11-25, gated pilot)
+
+- A teacher can give Lulia a command in the dashboard or Chrome side panel. The authenticated API uses OpenAI to plan supported steps. The extension searches the attached teaching site, opens instructional resources and returns a passage after teacher review.
+- IXL and Quill CSVs are processed in the browser. Teachers can also enter class totals. A reviewed count, skill, target and reporting period can drive a worksheet or exit ticket in Create, a Next Week note and a recommendation saved to Today. Sparse score columns, repeated exports and changed report filters have regression coverage.
+- Classroom supports a preview of a private draft, its course, recipients, due date and student material. Publication needs a separate teacher confirmation and a Google receipt. Alembic revision `0030_classroom_publication` stores publication state.
+- The pilot is off by default. Local setup, supported site actions and rollout checks are in [the browser assistant guide](docs/LULIA_FOR_CHROME_PLAN.md).
+
+## Phase 71 — original report handoff (2026-11-25, superseded by the browser task pilot)
 
 Brian asked why Share a Report can't read a report tab the way the Claude or Codex browser extensions do. A website can't read another site's tab; an installed extension can, when the teacher clicks it. He read the plan (`docs/LULIA_FOR_CHROME_PLAN.md`: the install prompt, the Chrome Web Store's one-time $5 fee and review, school-managed devices, IXL first) and chose to build the IXL Score Grid path in this repo. Screen sharing stays as the way in that needs nothing installed.
 

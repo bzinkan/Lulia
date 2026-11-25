@@ -37,6 +37,8 @@ export function readReportPage(doc = document) {
 
   function rowCells(row, html) {
     const cells = [];
+    let valid = true;
+    let next = Number(attr(row, 'aria-colindex') ?? 1);
     (function visit(el) {
       for (const child of el.children ?? []) {
         const tag = tagOf(child);
@@ -47,14 +49,23 @@ export function readReportPage(doc = document) {
           if (!html) visit(child);
           continue;
         }
-        if (!shown(child)) continue;
-        const span = Math.min(MAX_COLUMNS, Math.max(1, Number.parseInt(attr(child, 'colspan') ?? attr(child, 'aria-colspan') ?? '1', 10) || 1));
+        const column = Number(attr(child, 'aria-colindex') ?? next);
+        const span = Number(attr(child, 'colspan') ?? attr(child, 'aria-colspan') ?? 1);
+        const rowSpan = Number(attr(child, 'rowspan') ?? attr(child, 'aria-rowspan') ?? 1);
+        if (!Number.isSafeInteger(column) || column < next || column < 1 ||
+            !Number.isSafeInteger(span) || span < 1 || rowSpan !== 1) {
+          valid = false;
+          continue;
+        }
         const header = html ? tag === 'th' && !/^row/i.test(attr(child, 'scope') ?? '') : role === 'columnheader';
-        cells.push({ text: textOf(child), header });
-        for (let extra = 1; extra < span; extra += 1) cells.push({ text: '', header });
+        next = column + span;
+        // Keep holes, including hidden cells, in their original columns.
+        // Reserve one extra slot so readTable can flag a truncated grid.
+        cells.length = Math.min(next - 1, MAX_COLUMNS + 1);
+        if (column <= MAX_COLUMNS) cells[column - 1] = { text: textOf(child), header };
       }
     })(row);
-    return cells;
+    return valid ? cells : null;
   }
 
   function readTable(table) {
@@ -71,7 +82,8 @@ export function readReportPage(doc = document) {
         visit(child, inHead || tag === 'thead');
       }
     })(table, false);
-    const width = Math.min(MAX_COLUMNS, Math.max(0, ...rows.map((row) => row.cells.length)));
+    if (rows.some((row) => !row.cells)) return null;
+    const width = Math.min(MAX_COLUMNS, rows.reduce((max, row) => Math.max(max, row.cells.length), 0));
     if (rows.length < 2 || width < 2) return null;
     const allHeaders = (row) => row.cells.length > 0 && row.cells.every((cell) => cell.header);
     let headerIndex = 0;
@@ -91,7 +103,8 @@ export function readReportPage(doc = document) {
     return {
       headers,
       rows: body.slice(0, MAX_ROWS),
-      cut: body.length > MAX_ROWS || rows.some((row) => row.cells.length > MAX_COLUMNS),
+      cut: body.length > MAX_ROWS || rows.some((row) => row.cells.length > MAX_COLUMNS)
+        || Number(attr(table, 'aria-rowcount')) > rows.length || Number(attr(table, 'aria-colcount')) > width,
       filled,
     };
   }
