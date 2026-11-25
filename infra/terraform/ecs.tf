@@ -39,7 +39,7 @@ locals {
     LULIA_BILLING_ENABLED    = "0"
     SIGNUPS_OPEN             = "true"
     PASSWORD_SIGNIN_ENABLED  = var.password_signin ? "true" : "false"
-    EMAIL_BACKEND            = "ses"
+    EMAIL_BACKEND            = "sendgrid"
     EMAIL_FROM               = local.email_from
     WORKSHEET_RENDERER       = "python"
     LLM_PROVIDER             = "openai"

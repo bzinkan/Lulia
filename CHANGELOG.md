@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 67 — Reset emails through SendGrid (2026-11-24)
+
+Brian chose SendGrid over Amazon SES for Phase 65's password reset emails, so password sign-in could go live without SES's production review or a new AWS permission grant.
+
+- `tools/email_sender.py` sends through SendGrid's v3 API when `EMAIL_BACKEND=sendgrid`, with `SENDGRID_API_KEY` and `EMAIL_FROM`. Click, open and subscription tracking are off for every message, so a reset link reaches the teacher as Lulia wrote it. SES stays as the other backend.
+- `runtime_config.email_sending_configured` counts SendGrid as set up only with a real key (Terraform's `unset` placeholder does not count), so production still refuses to start with password sign-in on and no way to send.
+- SendGrid's domain authentication for lulialessonlab.com (automated security, the account SchoolPilot also uses) is verified. Its three CNAME records (`em6138`, `s1._domainkey`, `s2._domainkey`) are in `infra/terraform/email.tf`. The domain's SPF `-all` and strict DMARC stay: SendGrid signs with the domain's own DKIM key.
+- Terraform sets `EMAIL_BACKEND=sendgrid` and stores `SENDGRID_API_KEY`, a restricted key with only Mail Send, through `infra/scripts/set_sendgrid_key.ps1` (reads the clipboard, prints names only, clears it). The SES identity, the API's SES permission and the SES additions to the bootstrap permission files were never applied and are removed.
+- Tests: `tests/test_sendgrid_email.py`.
+
 ## Phase 66 — Word, Excel and Google files (2026-11-24)
 
 Brian asked for teachers to be able to take their materials into Word and Excel, and into Google Docs, Sheets, Slides and Forms, and said Settings did not need its Canva and "Currently unavailable" cards. (Phase 65 is the password sign-in work on its own branch.)

@@ -27,13 +27,6 @@
       "Resource": "*"
     },
     {
-      "Sid": "PasswordResetEmail",
-      "Effect": "Allow",
-      "Action": "ses:SendEmail",
-      "Resource": "arn:aws:ses:us-east-1:135775632425:identity/*",
-      "Condition": { "StringLike": { "ses:FromAddress": ["noreply@lulialessonlab.com", "*<noreply@lulialessonlab.com>"] } }
-    },
-    {
       "Sid": "Embeddings",
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
