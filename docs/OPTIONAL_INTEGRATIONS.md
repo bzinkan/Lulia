@@ -19,17 +19,18 @@ Select Drive pacing files explicitly in Picker. Link active Classroom courses to
 
 Test with pilot coursework and synthetic scores before broadening the Google rollout. Confirm that revoking one connection removes its cached sources and stops future checks while the other connection continues.
 
-## Live report rollout
+## Try a live report
 
-Follow the [Share a Report repair and pilot plan](superpowers/plans/2026-11-24-report-evidence-repair.md) for reproduced failures, permission requirements, real-layout fixtures and the decision criteria for enabling each provider.
+The production evaluation covers all signed-in teachers with a selected class. It offers IXL, Quill and BrainPOP in Windows desktop Chrome and Edge using a report tab. The three review modes are **Suggest lessons**, **Draft growth plans** and **Draft grades**.
 
-Use the [provider permission requests and pilot worksheet](REPORT_SHARE_PILOT.md) to request access, record the written scope, and evaluate one supported report with fictional learners.
-
-Keep live providers off until teacher-directed on-device analysis has been confirmed with the provider and the pilot school permits processing student results. The API needs an explicit provider, output mode, and verified desktop browser/surface profile. For example, after verifying the specific combination, `LULIA_REPORT_SHARE_PROVIDERS=quill`, `LULIA_REPORT_SHARE_MODES=quill:lessons`, and `LULIA_REPORT_SHARE_SURFACES=chrome:windows:browser` enable only the initial Quill class-planning pilot for that surface. Teacher consent is still required on each share.
+1. Open the provider report in its own tab. In Lulia, select the matching class and open **Share a Report** from Dashboard or Next Week.
+2. Select the provider, start sharing, and choose the report tab in the browser picker. Select **Read visible report**, check the class and dates, then **Confirm report**.
+3. To read more students, scroll the report while keeping two previously read rows visible. Select **Stop sharing** before verifying results.
+4. Choose a review mode and compare the results with the original report. For a lesson, confirm the instructional skill and class size, then review the counts before adding the suggestion to Next Week. For a growth plan or draft grade, verify the individual entries you want to copy or print.
 
 Use Score Grid where IXL student headers are readable, or use IXL's Skill Score Chart for a selected skill and Student Score Chart for one student's skill results. In Quill, use Diagnostic Class Summary or Student Results for proficiency, and Activity Analysis for numeric scores. In BrainPOP, use the Assignment Report for grades and an explicit skill or question view for instructional suggestions.
 
-Validate the real picker, layout interpretation, row matching, and score scales with test accounts before enabling each mode. Test each browser and operating system combination before adding it to the allow-list. The browser must provide a verifiable report tab or dedicated window. If a device blocks capture, keep this feature off on that device.
+To report a problem, record the provider, report title, browser and mode, what you expected, and what Lulia showed. Omit student names and identifiable screenshots. The pilot worksheet also covers optional provider outreach for fictional test accounts and retained fixtures. [Pilot worksheet](REPORT_SHARE_PILOT.md) · [Repair plan and regression evidence](superpowers/plans/2026-11-24-report-evidence-repair.md)
 
 ## Saving to Google Drive
 

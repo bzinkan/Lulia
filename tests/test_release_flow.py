@@ -125,6 +125,23 @@ def test_a_failed_migration_changes_no_service():
     assert ecs.updates == []
 
 
+def test_release_applies_report_switches_and_preserves_other_live_configuration():
+    config = json.loads(deploy.REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
+    assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES", "LULIA_REPORT_SHARE_SURFACES"}
+    google = {"name": "GOOGLE_DRIVE_ENABLED", "value": "1"}
+    stale = {"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""}
+    secret = {"name": "DB_PASSWORD", "valueFrom": "example-parameter-reference"}
+    for name in ("api", "migrate", "dashboard"):
+        original = {"containerDefinitions": [{"name": name, "environment": [google, stale], "secrets": [secret]}]}
+        result = deploy.with_image(original, name, "new")["containerDefinitions"][0]
+        expected = [google, stale] if name == "dashboard" else [
+            google, *({"name": key, "value": value} for key, value in config.items())
+        ]
+        assert result["environment"] == expected
+        assert result["secrets"] == [secret]
+        assert original["containerDefinitions"][0]["environment"] == [google, stale]
+
+
 def test_a_failed_rollout_returns_what_was_changed():
     ecs = FakeEcs(fail_service="dashboard")
     with pytest.raises(deploy.ReleaseFailed, match="rolled back"):

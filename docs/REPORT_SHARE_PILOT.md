@@ -1,8 +1,10 @@
 # Share a Report pilot
 
-Live capture is off. The fictional samples exercise the review interface. Evidence from a supported provider report, written permission and a teacher trial are still needed for a launch decision.
+Brian authorized a production evaluation for all signed-in teachers. They can try real IXL, Quill and BrainPOP report tabs in Windows Chrome or Edge and review lesson suggestions, growth plans or draft grades. Record whether the output matches the report and how much teacher time it saves. [How to try a live report](OPTIONAL_INTEGRATIONS.md#try-a-live-report)
 
-## Permission requests for Brian to send
+## Optional provider outreach
+
+These unsent requests are available if Lulia seeks fictional provider accounts, retained test fixtures or guidance for broader use. Teachers can run the production evaluation before a provider responds.
 
 ### IXL
 
@@ -12,7 +14,7 @@ Hello IXL team,
 
 I’m Brian Zinkan, building Lulia Lesson Lab for individual teachers. May we run a small evaluation in which a teacher shares a tab showing an IXL Score Grid, starts an on-device text reader, and reviews a class-level lesson suggestion? The reader sees visible pixels as the teacher scrolls. Lulia would not sign into IXL, crawl reports or receive the student rows. Only the teacher’s chosen class-level recommendation could enter their Lulia planning note.
 
-Could you confirm in writing whether you permit this workflow and whether you can provide a test account with fictional learners? May we retain access-restricted screenshots of that fictional report with expected results for regression testing? If you prefer supervised replay, we can use that instead. Separately, would local copying or printing of reviewed growth plans or draft grades be permitted? Please specify permitted reports and outputs, school approvals, retention limits, and any license or integration process. We will wait for your decision before enabling IXL capture.
+Could you confirm in writing whether you permit this workflow and whether you can provide a test account with fictional learners? May we retain access-restricted screenshots of that fictional report with expected results for regression testing? If you prefer supervised replay, we can use that instead. Separately, would local copying or printing of reviewed growth plans or draft grades be permitted? Please specify permitted reports and outputs, school approvals, retention limits, and any license or integration process.
 
 Thank you,
 
@@ -26,7 +28,7 @@ Hello Quill team,
 
 I’m Brian Zinkan from Lulia Lesson Lab. We would like to test whether an individual teacher can use their Diagnostic Class Summary to plan one lesson. The teacher selects the report tab, starts a text reader running in their own browser and reviews its interpretation of the proficiency counts. Lulia would receive only a class-level recommendation if the teacher chooses to use it in their planning note. We would not access Quill credentials or send student rows to our service.
 
-Would Quill authorize a small evaluation with a fictional class, and could we obtain a test account? May we retain restricted screenshots of those fictional results for regression testing, or arrange a supervised replay? Please tell us which report, fields and outputs we may use, whether subsequent on-device copying or printing of individual growth plans or draft grades would be permitted, and any school approvals, retention limits or licensing requirements. We will wait for written approval before enabling Quill capture.
+Would Quill authorize a small evaluation with a fictional class, and could we obtain a test account? May we retain restricted screenshots of those fictional results for regression testing, or arrange a supervised replay? Please tell us which report, fields and outputs we may use, whether subsequent on-device copying or printing of individual growth plans or draft grades would be permitted, and any school approvals, retention limits or licensing requirements.
 
 Thank you,
 
@@ -38,31 +40,31 @@ Send to legal@brainpop.com. [BrainPOP contact information](https://www.brainpop.
 
 Hello BrainPOP legal team,
 
-I’m Brian Zinkan from Lulia Lesson Lab. May we test a teacher-directed workflow using a BrainPOP Assignment Report in a fictional class? A teacher selects a report tab or window and starts on-device reading of the visible results. Where an explicit skill is shown, the teacher could review a lesson suggestion and add a class-level recommendation to their planning note. The report images and individual rows would stay on the device during use. Lulia would not sign in to BrainPOP or retrieve reports in the background.
+I’m Brian Zinkan from Lulia Lesson Lab. May we test a teacher-directed workflow using a BrainPOP Assignment Report in a fictional class? A teacher selects a report tab and starts on-device reading of the visible results. Where an explicit skill is shown, the teacher could review a lesson suggestion and add a class-level recommendation to their planning note. The report images and individual rows would stay on the device during use. Lulia would not sign in to BrainPOP or retrieve reports in the background.
 
-Could you identify an approved report view and test-account route? We would like permission to retain restricted screenshots of fictional results for testing, or use a supervised replay if preferred. Please address permission for the planning note, and separately for teacher-controlled local copying or printing of reviewed growth plans or draft grades. What licenses, school approvals and retention limits apply? We will wait for written permission before enabling BrainPOP capture.
+Could you identify an approved report view and test-account route? We would like permission to retain restricted screenshots of fictional results for testing, or use a supervised replay if preferred. Please address permission for the planning note, and separately for teacher-controlled local copying or printing of reviewed growth plans or draft grades. What licenses, school approvals and retention limits apply?
 
 Thank you,
 
 Brian Zinkan, Lulia Lesson Lab
 
-## Decision record
+## Provider correspondence
 
-| Provider | Request | Written scope / decision date | Fixture or replay access | Enabled outputs |
-| --- | --- | --- | --- | --- |
-| IXL | Prepared for Brian | Pending | Pending | None |
-| Quill | Prepared for Brian | Pending | Pending | None |
-| BrainPOP | Prepared for Brian | Pending | Pending | None |
+| Provider | Request | Written scope / decision date | Fixture or replay access |
+| --- | --- | --- | --- |
+| IXL | Draft | No response recorded | Pending |
+| Quill | Draft | No response recorded | Pending |
+| BrainPOP | Draft | No response recorded | Pending |
 
-When a response arrives, record its date, approving party, permitted report versions, outputs, retention terms and a private reference to the correspondence. Keep credentials, private correspondence and identifiable screenshots outside Git. A refusal or silence keeps that provider off. Ask about a supported integration or use teacher-entered class counts. Obtain school authorization before any identifiable data is used.
+When a response arrives, record its date, approving party, permitted report versions, outputs, retention terms and a private reference to the correspondence. Keep credentials, private correspondence and identifiable screenshots outside Git.
 
-## Validate one permitted combination
+## Validate real report layouts
 
-1. Pick one permitted report, one output (start with lessons), one desktop browser and OS, and one capture surface. Record version, zoom, report date/filter and fictional roster size. Use an isolated environment for the pilot because the current live flags apply to the deployment.
+1. For repeatable QA, choose one report and output at a time. Record browser version, Windows version, zoom, report date or filter, and fictional roster size. Use provider-agreed fictional fixtures or supervised replay when recording a baseline.
 2. Have a second person label the visible fictional rows, identities, skills, score scales, expected counts, denominator and ambiguous cells. Allocate screenshots or supervised replay cases to development and held-out sets **before tuning**. Keep manifest IDs, expected labels and permitted retention dates with the restricted fixtures.
 3. Include an initial view, scrolled overlap, a filter/class change, a toolbar beside the title, missing metadata, duplicates, blanks, low-confidence text and negated or conflicting counts. Exercise the native picker, cancellation, an unrelated tab, refused whole screen, closing mid-read and switching classes. Record expected and actual outcome per case.
 4. Inspect network requests (including worker traffic), browser storage and application logs for a fictional canary name and score. Exercise reading, stopping, editing, lookup, staging and submitting a planning note. Expect only local engine asset reads during OCR, reviewed instructional search fields on a lookup, and teacher-selected class-level text with a submitted note. Check the clipboard and print preview only on the explicit export actions.
-5. Report held-out supported cases, cases producing the correct expected result, pending cases, and every silently wrong learner, skill, score or count. Report correct-result coverage over the predeclared supported cases, including rejected cases in the denominator. Score deliberately ambiguous negative controls separately. Require zero silent errors or leaks and at least 90% coverage before a teacher trial. Revalidate if the report layout or permission changes.
+5. Report held-out supported cases, cases producing the correct expected result, pending cases, and every silently wrong learner, skill, score or count. Report correct-result coverage over the predeclared supported cases, including rejected cases in the denominator. Score deliberately ambiguous negative controls separately. For the structured five-teacher study, target zero silent errors or leaks and at least 90% coverage. Revalidate if the report layout or permission changes.
 
 ## Five-teacher value trial
 

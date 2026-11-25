@@ -11,6 +11,7 @@ compatible with the previous release; the snapshot is there for a manual restore
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -23,6 +24,7 @@ from typing import Callable, Optional
 
 NAME = "lulia-prod"
 REGION = "us-east-1"
+REPORT_SHARE_CONFIG = Path(__file__).resolve().parents[1] / "terraform" / "report_share.json"
 ROLLOUT = ("api", "dashboard")
 SNAPSHOTS_KEPT = 5
 SERVICE_TIMEOUT = 25 * 60
@@ -53,6 +55,12 @@ def with_image(task_definition: dict, container: str, image: str) -> dict:
     for definition in out["containerDefinitions"]:
         if definition["name"] == container:
             definition["image"] = image
+            if container in ("api", "migrate"):
+                # Terraform uses the same switches when registering a fresh task definition.
+                switches = json.loads(REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
+                definition["environment"] = [
+                    item for item in definition.get("environment", []) if item["name"] not in switches
+                ] + [{"name": name, "value": value} for name, value in switches.items()]
             found = True
     if not found:
         raise ReleaseFailed(f"No container named {container} in {task_definition.get('family')}.")

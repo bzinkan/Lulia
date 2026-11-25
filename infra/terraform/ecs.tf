@@ -54,7 +54,7 @@ locals {
   api_container_base = {
     image       = "${aws_ecr_repository.api.repository_url}:bootstrap"
     essential   = true
-    environment = [for k, v in local.api_environment : { name = k, value = v }]
+    environment = [for k, v in merge(local.api_environment, jsondecode(file("${path.module}/report_share.json"))) : { name = k, value = v }]
     secrets     = [for n in local.api_secret_names : { name = n, valueFrom = "${local.secret_arn_prefix}/${n}" }]
     linuxParameters = {
       initProcessEnabled = true
