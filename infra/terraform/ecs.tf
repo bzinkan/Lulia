@@ -44,10 +44,15 @@ locals {
     OPENAI_FAST_MODEL        = "gpt-6-luna"
     ANTHROPIC_SONNET_MODEL   = "claude-sonnet-5-5"
     ANTHROPIC_QA_MODEL       = "anthropic:claude-sonnet-5-5"
+    # Teachers' optional Google Drive and Classroom connections (Phase 66). Each stays
+    # hidden until its client id and secret are real values in Parameter Store.
+    GOOGLE_DRIVE_INTEGRATION_ENABLED     = "true"
+    GOOGLE_CLASSROOM_INTEGRATION_ENABLED = "true"
   }
 
   api_secret_names = concat(
-    ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY"],
+    ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
+    "GOOGLE_INTEGRATION_ENCRYPTION_KEY"],
     var.external_secret_names,
   )
 
