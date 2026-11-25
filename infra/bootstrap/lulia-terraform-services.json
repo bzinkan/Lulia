@@ -71,17 +71,6 @@
     { "Sid": "Alerts", "Effect": "Allow", "Action": "sns:*", "Resource": "arn:aws:sns:us-east-1:135775632425:lulia-prod-*" },
     { "Sid": "Budget", "Effect": "Allow", "Action": ["budgets:ViewBudget", "budgets:ModifyBudget", "budgets:ListTagsForResource", "budgets:TagResource"], "Resource": "arn:aws:budgets::135775632425:budget/lulia-prod-*" },
     {
-      "Sid": "ResetEmailDomain",
-      "Effect": "Allow",
-      "Action": [
-        "ses:CreateEmailIdentity", "ses:GetEmailIdentity", "ses:DeleteEmailIdentity",
-        "ses:PutEmailIdentityDkimAttributes", "ses:PutEmailIdentityDkimSigningAttributes",
-        "ses:PutEmailIdentityMailFromAttributes", "ses:PutEmailIdentityFeedbackAttributes",
-        "ses:TagResource", "ses:UntagResource", "ses:ListTagsForResource"
-      ],
-      "Resource": "arn:aws:ses:us-east-1:135775632425:identity/lulialessonlab.com"
-    },
-    {
       "Sid": "InternalNames",
       "Effect": "Allow",
       "Action": [

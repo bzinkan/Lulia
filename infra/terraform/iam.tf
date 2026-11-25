@@ -97,21 +97,6 @@ data "aws_iam_policy_document" "api" {
     actions   = ["polly:SynthesizeSpeech", "transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob"]
     resources = ["*"]
   }
-
-  # Reset links, from Lulia's own address only. identity/* because SES also checks the
-  # recipient's identity while the account is in the sandbox; the From condition keeps
-  # the API from sending as another product's domain in this shared account.
-  statement {
-    sid       = "PasswordResetEmail"
-    actions   = ["ses:SendEmail"]
-    resources = ["arn:aws:ses:${var.region}:${var.aws_account_id}:identity/*"]
-
-    condition {
-      test     = "StringLike"
-      variable = "ses:FromAddress"
-      values   = [local.email_from_address, "*<${local.email_from_address}>"]
-    }
-  }
 }
 
 resource "aws_iam_role_policy" "api" {

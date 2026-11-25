@@ -82,7 +82,8 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
             problems.append("API_URL must be the public https API address for Google's callback")
     if _value(env, "PASSWORD_SIGNIN_ENABLED").lower() in TRUTHY and not email_sending_configured(env):
         problems.append(
-            "password sign-in needs EMAIL_BACKEND=ses and EMAIL_FROM, or teachers cannot reset a password"
+            "password sign-in needs EMAIL_BACKEND=sendgrid (with SENDGRID_API_KEY) or ses, and EMAIL_FROM, "
+            "or teachers cannot reset a password"
         )
     return problems
 
@@ -126,7 +127,12 @@ def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
 def email_sending_configured(environ: Mapping[str, str] | None = None) -> bool:
     """Real email goes out. Otherwise messages are written to the log (local runs)."""
     env = _env(environ)
-    return _value(env, "EMAIL_BACKEND").lower() == "ses" and "@" in _value(env, "EMAIL_FROM")
+    if "@" not in _value(env, "EMAIL_FROM"):
+        return False
+    backend = _value(env, "EMAIL_BACKEND").lower()
+    if backend == "sendgrid":
+        return _is_set(_value(env, "SENDGRID_API_KEY"))
+    return backend == "ses"
 
 
 def classroom_connect_enabled(environ: Mapping[str, str] | None = None) -> bool:

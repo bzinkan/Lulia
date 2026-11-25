@@ -1,29 +1,30 @@
-# Email for password reset links (Phase 65), sent by the API through Amazon SES.
+# Email for password reset links (Phase 65), sent by the API through SendGrid (Phase 67).
 #
 # The domain's mail records say it sends no mail of its own: SPF "v=spf1 -all" and a
-# strict DMARC record (p=reject, adkim=s, aspf=s). Those stay. SES signs every message
-# with the domain's own DKIM key (the three records below), which is what passes the
-# strict DMARC check, and it uses its own bounce address, so the apex SPF never applies.
-#
-# A new SES account only delivers to addresses verified in SES until AWS grants
-# production access. That is account-wide and asked for once, by hand: see
-# docs/AWS_DEPLOYMENT_PLAN.md, "Password sign-in and reset emails".
+# strict DMARC record (p=reject, adkim=s, aspf=s). Those stay. SendGrid's domain
+# authentication (account "My SendGrid Account", domain id 34190552, automated security)
+# signs every message with lulialessonlab.com's own DKIM key through the two
+# _domainkey records, which is what passes the strict DMARC check, and bounces go to
+# its own em6138 subdomain, so the apex SPF never applies. After these records exist,
+# press Verify on SendGrid's Sender Authentication page.
 
 locals {
   email_from_address = "noreply@${var.domain}"
   email_from         = "Lulia Lesson Lab <${local.email_from_address}>"
+
+  sendgrid_records = {
+    "em6138"        = "u59434546.wl047.sendgrid.net"
+    "s1._domainkey" = "s1.domainkey.u59434546.wl047.sendgrid.net"
+    "s2._domainkey" = "s2.domainkey.u59434546.wl047.sendgrid.net"
+  }
 }
 
-resource "aws_sesv2_email_identity" "main" {
-  email_identity = var.domain
-}
-
-resource "aws_route53_record" "ses_dkim" {
-  count = 3
+resource "aws_route53_record" "sendgrid" {
+  for_each = local.sendgrid_records
 
   zone_id = var.hosted_zone_id
-  name    = "${aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens[count.index]}._domainkey.${var.domain}"
+  name    = "${each.key}.${var.domain}"
   type    = "CNAME"
   ttl     = 1800
-  records = ["${aws_sesv2_email_identity.main.dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"]
+  records = [each.value]
 }
