@@ -31,6 +31,10 @@ Use Score Grid where IXL student headers are readable, or use IXL's Skill Score 
 
 Validate the real picker, layout interpretation, row matching, and score scales with test accounts before enabling each mode. Test each browser and operating system combination before adding it to the allow-list. The browser must provide a verifiable report tab or dedicated window. If a device blocks capture, keep this feature off on that device.
 
+## On the live site
+
+Both clients live in the Google Cloud project `lulia-connections-515800` (school-pilot.net account), next to the sign-in project `lulia-lesson-lab`. Terraform switches both connections on and makes the token encryption key (`GOOGLE_INTEGRATION_ENCRYPTION_KEY`); the client ids and secrets go into Parameter Store with `python infra/scripts/set_google_connections.py --drive <file> --classroom <file>`, which prints names only. Store them before the next deploy: a deploy with placeholder values would show Connect buttons that fail at Google. The Drive Picker key is not set, so choosing a Drive pacing file is not available yet.
+
 ## Saving to Google Drive
 
 Save to Google Docs, Slides and Sheets and Make a Google Form use only the Drive connection's `drive.file` permission. Lulia uploads the Word, PowerPoint or Excel file it already makes and Drive converts it; a Form is built through the Forms API. A Form's drawings are fetched by Google from short-lived links, so they only appear where the files address is public HTTPS (production), never from a local MinIO address. A teacher connects at the button and comes straight back; Settings only lists and disconnects.
