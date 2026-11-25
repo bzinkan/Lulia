@@ -2,9 +2,7 @@
 import { useState, useEffect } from 'react';
 import { X, Loader2 } from 'lucide-react';
 import { ACCOMMODATION_OPTIONS } from '@/lib/plannerVariants';
-
-const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
-const SUBJECTS = ['Mathematics', 'Science', 'English Language Arts', 'Social Studies', 'History', 'Art', 'Music', 'PE', 'World Languages', 'CTE / Electives', 'Other'];
+import { CLASS_GRADES as GRADES, CLASS_SUBJECTS as SUBJECTS } from '@/lib/courseLinks';
 
 export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
   const [name, setName] = useState('');
