@@ -1,4 +1,5 @@
 'use client';
+import Image from 'next/image';
 import Link from 'next/link';
 import AccountMenu from './AccountMenu';
 
@@ -11,12 +12,7 @@ export default function HomeTopBar() {
       style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
     >
       <Link href="/environments" className="flex items-center gap-2">
-        <div
-          className="w-9 h-9 rounded-[10px] flex items-center justify-center font-serif font-bold text-white text-sm"
-          style={{ background: 'linear-gradient(135deg, var(--coral), var(--coral-light))' }}
-        >
-          L
-        </div>
+        <Image src="/icon.svg" alt="" width={36} height={36} />
         <span className="font-serif text-lg" style={{ color: 'var(--text-dark)' }}>Lulia</span>
       </Link>
       <AccountMenu variant="topbar" />

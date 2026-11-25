@@ -82,8 +82,7 @@ export function FormError({ children }) {
 export function SubmitButton({ busy, children }) {
   return (
     <button type="submit" disabled={busy}
-      className="rounded-lg py-2.5 mt-2 font-semibold text-white"
-      style={{ background: 'var(--coral, #D86C52)', opacity: busy ? 0.6 : 1, cursor: busy ? 'not-allowed' : 'pointer' }}>
+      className="action-primary rounded-lg py-2.5 mt-2 font-semibold">
       {busy ? '…' : children}
     </button>
   );

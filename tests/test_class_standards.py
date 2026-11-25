@@ -38,8 +38,9 @@ def course():
     )
     framework = str(uuid.uuid4())
     _sql(
-        "INSERT INTO standards_frameworks (framework_id, name, tier, is_active, priority) VALUES (%s::uuid, 'Taught test', 'custom', true, 99)",
-        framework,
+        """INSERT INTO standards_frameworks (framework_id, name, tier, is_active, priority, uploaded_by)
+           VALUES (%s::uuid, 'Taught test', 'custom', true, 99, %s::uuid)""",
+        framework, teacher["teacher_id"],
     )
     _sql(
         """INSERT INTO standards (standard_id, framework_id, code, description, grade_level, subject)

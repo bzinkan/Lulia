@@ -1,134 +1,227 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Shield, Plus, Trash2, CheckCircle } from 'lucide-react';
+
+import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import styles from '@/components/AccountPages.module.css';
 
-const TYPE_COLORS = {
-  iep: { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
-  '504': { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200' },
-  ell: { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' },
-  gifted: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
-  custom: { bg: 'bg-gray-50', text: 'text-gray-700', border: 'border-gray-200' },
+const profilePath = '/api/v1/accommodations/profiles';
+const types = { iep: 'IEP', '504': '504', ell: 'ELL', gifted: 'Gifted', custom: 'Custom' };
+const supports = {
+  simplify_language: 'simpler language', visual_supports: 'visual supports',
+  vocabulary_glossary: 'a vocabulary glossary', sentence_starters: 'sentence starters',
+  larger_font: 'larger font', extra_answer_space: 'extra answer space',
+  checklist_format: 'a checklist for multistep problems', increase_difficulty: 'higher difficulty',
+  real_world_application: 'real-world applications',
 };
+const listFormat = new Intl.ListFormat('en-US', { style: 'long', type: 'conjunction' });
+const capitalize = text => text.charAt(0).toUpperCase() + text.slice(1);
+const isSet = value => value !== false && value !== null && value !== undefined && value !== '';
+const profileName = profile => profile.is_default ? profile.name.replace(/^(IEP|504|ELL|Gifted)\s*—\s*/i, '') : profile.name;
 
-export default function AccommodationsPage() {
-  const [profiles, setProfiles] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: '', type: 'custom', modifications: {} });
+function describeSetting(key, value) {
+  switch (key) {
+    case 'reduce_questions_pct': return value + '% fewer questions';
+    case 'font_size_min': return 'minimum font size of ' + value;
+    case 'reduce_answer_choices': return value + ' answer choices per multiple-choice question';
+    case 'grade_level_adjust': return Math.abs(value) + ' grade level' + (Math.abs(value) === 1 ? '' : 's') + (value < 0 ? ' lower' : ' higher');
+    case 'depth_of_knowledge': return 'depth of knowledge level ' + value;
+    case 'add_extension_questions': return value + ' extension question' + (value === 1 ? '' : 's');
+    default:
+      if (supports[key]) return supports[key];
+      return key.replaceAll('_', ' ') + (value === true ? '' : ' · ' + (typeof value === 'object' ? JSON.stringify(value) : value));
+  }
+}
 
-  useEffect(() => { loadProfiles(); }, []);
+function summary(profile) {
+  const mods = profile.modifications || {};
+  const phrases = Object.keys(mods).filter(key => isSet(mods[key]) && (supports[key] || key === 'add_extension_questions'))
+    .map(key => describeSetting(key, mods[key]));
+  const sentences = phrases.length ? [capitalize(listFormat.format(phrases)) + '.'] : [];
+  if (mods.reduce_questions_pct > 0) sentences.push(describeSetting('reduce_questions_pct', mods.reduce_questions_pct) + '.');
+  if (!sentences.length && Object.values(mods).some(isSet)) return Object.entries(mods).filter(([,v]) => isSet(v)).map(([k,v]) => capitalize(describeSetting(k,v))).join('. ') + '.';
+  return sentences.join(' ') || 'No modifications selected.';
+}
 
-  async function loadProfiles() {
+function ProfileList({ profiles, onOpen, builtIn }) {
+  return (
+    <div className={styles.panel}>
+      <div className={styles.columns} aria-hidden="true"><span>Profile</span><span>What changes</span></div>
+      <ul>
+        {profiles.map(profile => (
+          <li className={styles.profileRow} key={profile.profile_id}>
+            <div className={styles.profileTitle}><span className={styles.badge} data-type={profile.type}>{types[profile.type] || profile.type}</span><strong>{profileName(profile)}</strong></div>
+            <p className={styles.summary}>{summary(profile)}</p>
+            <button className={styles.rowButton} onClick={() => onOpen(profile)}
+              aria-label={(builtIn ? 'See details for ' : 'Edit ') + profile.name}>
+              {builtIn ? 'Details' : 'Edit'} <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProfileDialog({ profile, onClose, onSaved }) {
+  const dialog = useRef(null);
+  const [form, setForm] = useState(() => ({ name: profile?.name || '', type: profile?.type || 'custom', modifications: { ...profile?.modifications } }));
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const editing = !!profile;
+  const readOnly = profile?.is_default;
+
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  async function save(event) {
+    event.preventDefault();
+    if (busy || readOnly) return;
+    const name = form.name.trim();
+    if (!name && !confirmDelete) {
+      setError('Enter a profile name.');
+      return;
+    }
+    setBusy(true);
+    setError('');
     try {
-      const data = await apiFetch('/api/v1/accommodations/profiles');
-      setProfiles(data.profiles || []);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
+      const path = editing ? profilePath + '/' + profile.profile_id : profilePath;
+      if (confirmDelete) {
+        await apiFetch(path, { method: 'DELETE' });
+        onSaved(profile, 'deleted');
+      } else {
+        const payload = { ...form, name };
+        const saved = await apiFetch(path, { method: editing ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+        onSaved({ ...payload, profile_id: saved.profile_id, is_default: false }, 'saved');
+      }
+    } catch {
+      setError(confirmDelete ? 'Could not delete this profile. It may still be assigned to a student.' : 'Could not save this profile. Please try again.');
+      setBusy(false);
+    }
   }
 
-  async function handleCreate() {
-    await apiFetch('/api/v1/accommodations/profiles', {
-      method: 'POST',
-      body: JSON.stringify(form),
+  function toggle(key, checked) {
+    setForm(old => {
+      const modifications = { ...old.modifications };
+      if (checked) modifications[key] = true;
+      else delete modifications[key];
+      return { ...old, modifications };
     });
-    setShowCreate(false);
-    setForm({ name: '', type: 'custom', modifications: {} });
-    loadProfiles();
-  }
-
-  async function handleDelete(id) {
-    await apiFetch(`/api/v1/accommodations/profiles/${id}`, { method: 'DELETE' });
-    loadProfiles();
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900" style={{ fontFamily: "'DM Serif Display', serif" }}>Accommodations</h1>
-          <p className="text-sm text-gray-500 mt-1">Manage IEP/504/ELL/Gifted profiles — all versions use the same beautiful design</p>
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby="profile-title"
+      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+      {readOnly ? <>
+        <span className={styles.badge} data-type={profile.type}>{types[profile.type] || profile.type}</span>
+        <h2 id="profile-title">{profileName(profile)}</h2>
+        <ul>{Object.entries(form.modifications).filter(([,value]) => isSet(value)).map(([key,value]) =>
+          <li key={key}>{capitalize(describeSetting(key, value))}</li>)}</ul>
+        <div className={styles.actions}><button className={'action-secondary ' + styles.button} onClick={onClose}>Close</button></div>
+      </> : <form onSubmit={save}>
+        <h2 id="profile-title">{confirmDelete ? 'Delete profile?' : editing ? 'Edit profile' : 'New profile'}</h2>
+        {confirmDelete ? <p>Remove {profile.name} from your profiles?</p> : <>
+          <label className={styles.field}>Profile name
+            <input required autoFocus value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Reading with visuals" />
+          </label>
+          <label className={styles.field}>Type
+            <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}>
+              {Object.entries(types).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+              {!types[form.type] && <option value={form.type}>{form.type}</option>}
+            </select>
+          </label>
+          <fieldset><legend>Modifications</legend><div className={styles.checks}>
+            {Object.entries(supports).map(([key,label]) => <label key={key}>
+              <input type="checkbox" checked={!!form.modifications[key]} onChange={e => toggle(key, e.target.checked)} />{capitalize(label)}
+            </label>)}
+          </div></fieldset>
+          {Object.entries(form.modifications).some(([k,v]) => !supports[k] && isSet(v)) && <ul className={styles.hint}>
+            {Object.entries(form.modifications).filter(([k,v]) => !supports[k] && isSet(v)).map(([k,v]) =>
+              <li key={k}>{capitalize(describeSetting(k,v))}</li>)}</ul>}
+        </>}
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        <div className={styles.actions}>
+          {editing && !confirmDelete && <button type="button" disabled={busy} className={styles.rowButton + ' ' + styles.danger}
+            onClick={() => { setError(''); setConfirmDelete(true); }}>Delete</button>}
+          <button type="button" disabled={busy} className={'action-secondary ' + styles.button}
+            onClick={() => { if (confirmDelete) { setError(''); setConfirmDelete(false); } else onClose(); }}>{confirmDelete ? 'Keep profile' : 'Cancel'}</button>
+          <button disabled={busy} className={'action-primary ' + styles.button}>{confirmDelete ? 'Delete profile' : editing ? 'Save changes' : 'Create profile'}</button>
         </div>
-        <button
-          onClick={() => setShowCreate(!showCreate)}
-          className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl font-medium text-sm transition-colors flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" /> New Profile
+      </form>}
+    </dialog>
+  );
+}
+
+export default function AccommodationsPage() {
+  const [profiles, setProfiles] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [dialog, setDialog] = useState(null);
+  const [status, setStatus] = useState('');
+  const newButton = useRef(null);
+  const opener = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoadError(false);
+    apiFetch(profilePath).then(data => { if (active) setProfiles(data.profiles); })
+      .catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  function openProfile(profile) {
+    opener.current = document.activeElement;
+    setDialog({ profile });
+  }
+
+  function closeProfile() {
+    setDialog(null);
+    requestAnimationFrame(() => {
+      const target = opener.current?.isConnected ? opener.current : newButton.current;
+      target?.focus();
+    });
+  }
+
+  function onSaved(profile, action) {
+    setProfiles(list => {
+      const others = list.filter(p => p.profile_id !== profile.profile_id);
+      if (action === 'deleted') return others;
+      return [...others, profile];
+    });
+    setStatus(profile.name + (action === 'deleted' ? ' deleted.' : ' saved.'));
+    closeProfile();
+  }
+
+  const builtIn = (profiles || []).filter(p => p.is_default);
+  const custom = (profiles || []).filter(p => !p.is_default).sort((a,b) => a.name.localeCompare(b.name));
+  return (
+    <div className={styles.workspace}>
+      <header className={styles.header}>
+        <div className={styles.heading}><img src="/icons/accommodations.svg" alt="" /><div>
+          <h1 className={styles.title}>Accommodations</h1><p className={styles.lead}>Each profile adapts an assignment and keeps the original template.</p>
+        </div></div>
+        <button ref={newButton} disabled={!profiles} className={'action-primary ' + styles.button} onClick={() => openProfile(null)}>
+          <Plus size={16} aria-hidden="true" /> New profile
         </button>
-      </div>
-
-      {/* Create form */}
-      {showCreate && (
-        <div className="bg-white rounded-[14px] p-6 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-          <h2 className="text-lg font-semibold text-gray-900 mb-4" style={{ fontFamily: "'DM Serif Display', serif" }}>Create Custom Profile</h2>
-          <div className="grid grid-cols-2 gap-4 mb-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Profile Name</label>
-              <input value={form.name} onChange={e => setForm(f => ({...f, name: e.target.value}))} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-orange-300" placeholder="e.g. IEP — Reduced with Visuals" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Type</label>
-              <select value={form.type} onChange={e => setForm(f => ({...f, type: e.target.value}))} className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none">
-                {['iep', '504', 'ell', 'gifted', 'custom'].map(t => <option key={t} value={t}>{t.toUpperCase()}</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="mb-4">
-            <label className="block text-xs font-medium text-gray-600 mb-2">Modifications</label>
-            <div className="grid grid-cols-2 gap-2">
-              {['simplify_language', 'visual_supports', 'vocabulary_glossary', 'sentence_starters', 'larger_font', 'extra_answer_space', 'checklist_format', 'increase_difficulty', 'real_world_application'].map(mod => (
-                <label key={mod} className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" checked={!!form.modifications[mod]} onChange={e => setForm(f => ({...f, modifications: {...f.modifications, [mod]: e.target.checked || undefined}}))} className="accent-orange-500" />
-                  {mod.replace(/_/g, ' ')}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={handleCreate} className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl font-medium text-sm">Create</button>
-            <button onClick={() => setShowCreate(false)} className="bg-white hover:bg-gray-50 text-gray-600 border border-gray-200 px-4 py-2 rounded-xl font-medium text-sm">Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* Profiles grid */}
-      {loading ? (
-        <div className="animate-pulse space-y-3">{[1,2,3].map(i => <div key={i} className="h-20 bg-gray-200 rounded-[14px]" />)}</div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {profiles.map(p => {
-            const colors = TYPE_COLORS[p.type] || TYPE_COLORS.custom;
-            const mods = p.modifications || {};
-            return (
-              <div key={p.profile_id} className="bg-white rounded-[14px] p-4" style={{ border: '1px solid #E7E5E4' }}>
-                <div className="flex items-start justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-orange-500" />
-                    <span className="font-medium text-sm text-gray-800">{p.name}</span>
-                  </div>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${colors.bg} ${colors.text} border ${colors.border}`}>
-                    {p.type?.toUpperCase()}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1 mb-3">
-                  {Object.keys(mods).filter(k => mods[k] && k !== 'font_size_min' && k !== 'grade_level_adjust' && k !== 'reduce_answer_choices' && k !== 'depth_of_knowledge' && k !== 'add_extension_questions' && k !== 'reduce_questions_pct').map(k => (
-                    <span key={k} className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">{k.replace(/_/g, ' ')}</span>
-                  ))}
-                  {mods.reduce_questions_pct && <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600">-{mods.reduce_questions_pct}% questions</span>}
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-gray-400">{p.is_default ? 'Built-in' : 'Custom'}</span>
-                  {!p.is_default && (
-                    <button onClick={() => handleDelete(p.profile_id)} className="text-gray-400 hover:text-red-500 transition-colors">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      </header>
+      {loadError ? <div role="alert">Could not load profiles. <button className={styles.rowButton} onClick={() => setAttempt(n => n + 1)}>Try again</button></div> :
+        !profiles ? <p role="status">Loading profiles…</p> : <>
+          <section className={styles.section}>
+            <div className={styles.sectionHeading}><h2>Built-in profiles</h2><span className={styles.count}>{builtIn.length}</span></div>
+            <ProfileList profiles={builtIn} builtIn onOpen={openProfile} />
+          </section>
+          <section className={styles.section}>
+            <div className={styles.sectionHeading}><h2>Your profiles</h2><span className={styles.count}>{custom.length}</span></div>
+            {custom.length ? <ProfileList profiles={custom} onOpen={openProfile} /> :
+              <p className={styles.empty}>Profiles you create will appear here.</p>}
+          </section>
+        </>}
+      <span role="status" className="sr-only">{status}</span>
+      {dialog && <ProfileDialog profile={dialog.profile} onClose={closeProfile} onSaved={onSaved} />}
     </div>
   );
 }

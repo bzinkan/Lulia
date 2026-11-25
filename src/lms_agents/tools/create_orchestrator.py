@@ -419,11 +419,26 @@ def save_thread(conn, thread: dict) -> None:
         cur.close()
 
 
-def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT) -> list[dict]:
+def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT, *, class_id=None,
+                 title_query: str = "", before: tuple | None = None) -> list[dict]:
+    conditions = ["t.teacher_id = %s::uuid", "NOT (t.context ? 'prepared')"]
+    params = [str(teacher_id)]
+    if class_id == "none":
+        conditions.append("t.class_id IS NULL")
+    elif class_id:
+        conditions.append("t.class_id = %s::uuid")
+        params.append(str(class_id))
+    if title_query.strip():
+        conditions.append("strpos(lower(COALESCE(NULLIF(t.title, ''), 'Untitled')), lower(%s)) > 0")
+        params.append(title_query.strip())
+    if before:
+        conditions.append("(t.updated_at, t.thread_id) < (%s, %s::uuid)")
+        params.extend(before)
     cur.execute(
-        "SELECT thread_id, title, class_id, artifact_ids, updated_at FROM create_threads "
-        "WHERE teacher_id = %s::uuid AND NOT (context ? 'prepared') ORDER BY updated_at DESC LIMIT %s",
-        (str(teacher_id), int(limit)),
+        "SELECT t.thread_id, t.title, t.class_id, c.name AS class_name, t.artifact_ids, t.updated_at "
+        "FROM create_threads t LEFT JOIN classes c ON c.class_id = t.class_id AND c.teacher_id = t.teacher_id "
+        "WHERE " + " AND ".join(conditions) + " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT %s",
+        (*params, limit),
     )
     out = []
     for r in cur.fetchall():
@@ -431,6 +446,7 @@ def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT) -> list[dict]:
         out.append({
             "thread_id": str(r["thread_id"]), "title": r.get("title") or "Untitled",
             "class_id": str(r["class_id"]) if r.get("class_id") else None,
+            "class_name": r.get("class_name"),
             "artifact_count": len(ids), "last_artifact_id": ids[-1] if ids else None,
             "updated_at": r["updated_at"].isoformat() if isinstance(r.get("updated_at"), datetime) else r.get("updated_at"),
         })

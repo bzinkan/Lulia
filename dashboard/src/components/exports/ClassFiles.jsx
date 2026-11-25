@@ -72,24 +72,22 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
   }
 
   const main = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60';
-  const solid = { background: 'var(--teal)', color: 'white' };
-  const plain = { background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' };
   const spin = <Loader2 className="w-4 h-4 animate-spin" />;
   const icon = <Download className="w-4 h-4" />;
 
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={!!busy} onClick={() => download('xlsx')} className={main} style={primary ? solid : plain}>
+        <button type="button" disabled={!!busy} onClick={() => download('xlsx')} className={`${main} ${primary ? 'action-primary' : 'action-secondary'}`}>
           {busy === 'xlsx' ? spin : icon} {sheet === 'gradebook' ? 'Gradebook (Excel)' : 'Class list (Excel)'}
         </button>
         {sheet === 'gradebook' && (
-          <button type="button" disabled={!!busy} onClick={() => download('csv')} className={main} style={plain}>
+          <button type="button" disabled={!!busy} onClick={() => download('csv')} className={`${main} action-secondary`}>
             {busy === 'csv' ? spin : icon} CSV
           </button>
         )}
         {drive?.enabled && (
-          <button type="button" disabled={!!busy} onClick={saveToSheets} className={main} style={plain}>
+          <button type="button" disabled={!!busy} onClick={saveToSheets} className={`${main} action-secondary`}>
             {busy === 'google' ? spin : <ExternalLink className="w-4 h-4" />} Save to Google Sheets
           </button>
         )}

@@ -2,19 +2,51 @@
 import os
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
 
-from src.lms_agents.tools.stripe_client import create_customer, create_checkout_session, create_portal_session, cancel_subscription
-from src.lms_agents.tools.credit_manager import get_balance, estimate_cost
-from src.lms_agents.config.pricing import TIERS, CREDIT_PACKS, get_stripe_price_id
+from src.lms_agents.tools.stripe_client import (
+    create_customer, create_checkout_session, create_portal_session, cancel_subscription, pack_price_matches,
+)
+from src.lms_agents.tools.credit_manager import estimate_cost
+from src.lms_agents.config.feature_flags import billing_enabled, launch_mode
+from src.lms_agents.config.pricing import TIERS, LAUNCH_TIERS, CREDIT_PACKS, get_stripe_price_id
 from src.lms_agents.tools.auth import require_teacher
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
+
+
+def _subscription_options():
+    if not billing_enabled():
+        return []
+    return LAUNCH_TIERS if launch_mode() else ["free", "basic", "plus", "premium", "max"]
+
+
+def _checkout_ready(price_env: str) -> bool:
+    return bool(get_stripe_price_id(price_env) and os.environ.get("STRIPE_API_KEY")
+                and os.environ.get("STRIPE_WEBHOOK_SECRET"))
+
+
+def _checkout_customer(conn, teacher_id):
+    # Hold the row lock through customer creation so two tabs cannot attach
+    # different customers to the same teacher. Stripe also deduplicates retries.
+    with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT stripe_customer_id, email, name FROM teachers
+                       WHERE teacher_id = %s FOR UPDATE""", (teacher_id,))
+        teacher = cur.fetchone()
+        if not teacher:
+            raise HTTPException(404, "Teacher not found")
+        if teacher["stripe_customer_id"]:
+            return teacher["stripe_customer_id"]
+        customer_id = create_customer(teacher["email"], teacher["name"], idempotency_key=f"lulia-customer-{teacher_id}")
+        if not customer_id:
+            raise HTTPException(502, "Could not open checkout")
+        cur.execute("UPDATE teachers SET stripe_customer_id = %s WHERE teacher_id = %s", (customer_id, teacher_id))
+        return customer_id
 
 
 def get_db():
@@ -35,7 +67,9 @@ async def billing_status(
     """Current billing status: tier, credits, subscription info."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT tier, credit_balance, subscription_status, stripe_subscription_id,
+        """SELECT tier, COALESCE(credit_balance, 0) AS credit_balance,
+                  COALESCE(credits_purchased, 0) AS credits_purchased, subscription_status, stripe_subscription_id,
+                  (stripe_customer_id IS NOT NULL) AS has_billing_account,
                   tier_started_at, lifetime_credits_purchased, lifetime_revenue_cents
            FROM teachers WHERE teacher_id = %s""",
         (teacher_id,),
@@ -47,12 +81,16 @@ async def billing_status(
 
     tier = row.get("tier", "free")
     tier_config = TIERS.get(tier, TIERS["free"])
+    next_tier = next((name for name in _subscription_options()
+                      if TIERS[name]["price_cents"] > tier_config["price_cents"]), None)
 
     return {
         **dict(row),
         "credits_per_month": tier_config["credits_per_month"],
         "max_classes": tier_config["max_classes"],
         "price_cents": tier_config["price_cents"],
+        "upgrade_tier": next_tier,
+        "upgrade_checkout_available": bool(next_tier and _checkout_ready(TIERS[next_tier]["stripe_price_env"])),
     }
 
 
@@ -112,7 +150,7 @@ async def list_invoices(
 @router.get("/credit-packs")
 async def credit_packs():
     """Available credit packs for purchase."""
-    return {"packs": CREDIT_PACKS}
+    return {"packs": [{**p, "checkout_available": _checkout_ready(p["stripe_price_env"])} for p in CREDIT_PACKS]}
 
 
 @router.get("/estimate")
@@ -136,35 +174,19 @@ async def checkout_subscription(
 ):
     """Create Stripe checkout session for subscription."""
     req.teacher_id = teacher_id
-    if not req.tier or req.tier not in TIERS or req.tier == "free":
+    if req.tier not in _subscription_options() or req.tier == "free":
         return JSONResponse({"error": "Invalid tier"}, status_code=400)
+    if not _checkout_ready(TIERS[req.tier]["stripe_price_env"]):
+        return JSONResponse({"error": "Subscription checkout is unavailable"}, status_code=503)
 
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT stripe_customer_id, email, name FROM teachers WHERE teacher_id = %s", (req.teacher_id,))
-    teacher = cur.fetchone()
-    cur.close()
-    if not teacher:
-        return JSONResponse({"error": "Teacher not found"}, status_code=404)
-
-    # Create Stripe customer if needed
-    customer_id = teacher.get("stripe_customer_id")
-    if not customer_id:
-        customer_id = create_customer(teacher["email"], teacher["name"])
-        if customer_id:
-            cur2 = conn.cursor()
-            cur2.execute("UPDATE teachers SET stripe_customer_id = %s WHERE teacher_id = %s", (customer_id, req.teacher_id))
-            conn.commit(); cur2.close()
-
-    price_env = TIERS[req.tier].get("stripe_price_env", "")
-    price_id = get_stripe_price_id(price_env)
-    if not price_id:
-        return JSONResponse({"error": "Price not configured"}, status_code=500)
+    customer_id = _checkout_customer(conn, teacher_id)
+    price_id = get_stripe_price_id(TIERS[req.tier]["stripe_price_env"])
 
     dashboard_url = os.environ.get("DASHBOARD_URL", "http://localhost:3001")
     url = create_checkout_session(
         customer_id, price_id,
-        success_url=f"{dashboard_url}/billing/success?tier={req.tier}",
-        cancel_url=f"{dashboard_url}/billing/canceled",
+        success_url=f"{dashboard_url}/billing",
+        cancel_url=f"{dashboard_url}/billing",
     )
     if not url:
         return JSONResponse({"error": "Could not create checkout session"}, status_code=500)
@@ -182,34 +204,23 @@ async def checkout_credits(
     pack = next((p for p in CREDIT_PACKS if p["id"] == req.pack_id), None)
     if not pack:
         return JSONResponse({"error": "Invalid pack"}, status_code=400)
+    if not _checkout_ready(pack["stripe_price_env"]):
+        return JSONResponse({"error": "Credit checkout is unavailable"}, status_code=503)
 
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT stripe_customer_id, email, name FROM teachers WHERE teacher_id = %s", (req.teacher_id,))
-    teacher = cur.fetchone()
-    cur.close()
-
-    if not teacher:
-        return JSONResponse({"error": "Teacher not found"}, status_code=404)
-
-    customer_id = teacher.get("stripe_customer_id")
-    if not customer_id:
-        customer_id = create_customer(teacher["email"], teacher["name"])
-        if customer_id:
-            cur2 = conn.cursor()
-            cur2.execute("UPDATE teachers SET stripe_customer_id = %s WHERE teacher_id = %s", (customer_id, req.teacher_id))
-            conn.commit(); cur2.close()
-
-    price_id = get_stripe_price_id(pack.get("stripe_price_env", ""))
-    if not price_id:
-        return JSONResponse({"error": "Price not configured"}, status_code=500)
+    price_id = get_stripe_price_id(pack["stripe_price_env"])
+    if not pack_price_matches(price_id, pack["price_cents"]):
+        return JSONResponse({"error": "This credit pack is unavailable at the displayed price"}, status_code=503)
+    customer_id = _checkout_customer(conn, teacher_id)
 
     dashboard_url = os.environ.get("DASHBOARD_URL", "http://localhost:3001")
     url = create_checkout_session(
         customer_id, price_id,
-        success_url=f"{dashboard_url}/billing/success?credits={pack['credits']}",
-        cancel_url=f"{dashboard_url}/billing/canceled",
-        mode="payment",
+        success_url=f"{dashboard_url}/billing",
+        cancel_url=f"{dashboard_url}/billing",
+        mode="payment", payment_metadata={"lulia_pack": pack["id"]},
     )
+    if not url:
+        return JSONResponse({"error": "Could not create checkout session"}, status_code=502)
     return {"checkout_url": url}
 
 

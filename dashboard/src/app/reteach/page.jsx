@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   ArrowRight, ClipboardCheck, FileText, Lightbulb, Loader2, RefreshCw, Users,
 } from 'lucide-react';
@@ -98,7 +99,7 @@ export default function ReteachPage() {
   if (!activeClassId) {
     return (
       <div className="max-w-[900px] mx-auto text-center py-16">
-        <Lightbulb className="w-12 h-12 mx-auto mb-4" style={{ color: 'var(--text-light)' }} />
+        <Image src="/icons/reteach.svg" alt="" width={48} height={48} className="mx-auto mb-4" />
         <h1 className="font-serif text-[24px]" style={{ color: 'var(--text-dark)' }}>Select a class</h1>
         <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
           Reteach recommendations are built from one class at a time.
@@ -129,8 +130,7 @@ export default function ReteachPage() {
           </button>
           <Link
             href="/grades"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white"
-            style={{ background: 'var(--coral)' }}
+            className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
           >
             Review work <ArrowRight className="w-4 h-4" />
           </Link>
@@ -185,8 +185,7 @@ export default function ReteachPage() {
                     <button
                       onClick={() => analyze(assignment.assignment_id)}
                       disabled={Boolean(analyzingId)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold text-white disabled:opacity-50"
-                      style={{ background: 'var(--sage)' }}
+                      className="action-primary inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                     >
                       {analyzingId === assignment.assignment_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5" />}
                       Analyze

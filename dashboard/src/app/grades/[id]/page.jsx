@@ -248,7 +248,7 @@ export default function ReviewPaper() {
             <button type="button" disabled={!!busy || blocked} onClick={() => act('approve', `/api/v1/submissions/${id}/approve`)} className="rounded-xl px-3.5 py-2 text-[13px] font-bold disabled:opacity-50" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
               Approve
             </button>
-            <button type="button" disabled={!!busy || blocked} onClick={() => act('approve-next', `/api/v1/submissions/${id}/approve`, next)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold text-white disabled:opacity-50" style={{ background: 'var(--coral)' }}>
+            <button type="button" disabled={!!busy || blocked} onClick={() => act('approve-next', `/api/v1/submissions/${id}/approve`, next)} className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold">
               {busy === 'approve-next' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
               {paper.next_id ? 'Approve and next' : 'Approve and finish'}
             </button>

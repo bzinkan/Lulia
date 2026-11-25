@@ -117,8 +117,7 @@ export default function VideoRefiner({ workOrder, dayTitle, onConfirm, classDefa
       <AccommodationPicker value={accommodations} onChange={setAccommodations} />
 
       <button onClick={handleConfirm}
-        className="mt-4 w-full py-2.5 rounded-xl font-semibold text-[13px] text-white flex items-center justify-center gap-2"
-        style={{ background: 'var(--sage)' }}>
+        className="action-primary mt-4 w-full py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-2">
         <CheckCircle className="w-4 h-4" /> Confirm Clip
       </button>
     </div>

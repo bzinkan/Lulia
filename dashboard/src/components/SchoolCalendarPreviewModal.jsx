@@ -211,8 +211,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
               Cancel
             </button>
             <button onClick={handleSave} disabled={saving || checkedCount === 0}
-              className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white flex items-center gap-2 disabled:opacity-50"
-              style={{ background: 'var(--sage)' }}>
+              className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold flex items-center gap-2">
               {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</> : <><CheckCircle className="w-4 h-4" /> Confirm &amp; Save ({checkedCount})</>}
             </button>
           </div>

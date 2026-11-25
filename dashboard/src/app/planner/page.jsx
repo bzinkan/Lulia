@@ -567,8 +567,7 @@ export default function PlannerPage() {
           <button
             onClick={handleSuggest}
             disabled={selectedMaterials.length === 0}
-            className="w-full py-3.5 rounded-xl font-semibold text-[15px] text-white transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
-            style={{ background: 'linear-gradient(135deg, var(--coral), var(--coral-light, #E8927A))' }}
+            className="action-primary w-full py-3.5 rounded-xl font-semibold text-[15px] transition-colors flex items-center justify-center gap-2"
           >
             <Sparkles className="w-4 h-4" />
             Suggest Plan
@@ -788,8 +787,7 @@ export default function PlannerPage() {
               return (
             <div className="flex gap-3">
               <button onClick={handleApprove} disabled={approving || !allConfirmed}
-                className="flex-1 py-3 rounded-xl font-semibold text-[14px] text-white flex items-center justify-center gap-2 disabled:opacity-50"
-                style={{ background: allConfirmed ? 'var(--sage)' : 'var(--text-light)' }}
+                className="action-primary flex-1 py-3 rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2"
                 title={!allConfirmed ? `${pendingCount} work order${pendingCount !== 1 ? 's' : ''} still need confirmation` : ''}>
                 {approving ? <><Loader2 className="w-4 h-4 animate-spin" /> {generationProgress ? `${generationProgress.completed}/${generationProgress.total} done...` : 'Starting...'}</>
                   : allConfirmed
@@ -1050,8 +1048,7 @@ function EditDayModal({ day, onSave, onClose }) {
 
         <div className="flex gap-3">
           <button onClick={handleSave}
-            className="flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-white"
-            style={{ background: 'var(--coral)' }}>
+            className="action-primary flex-1 py-2.5 rounded-xl font-semibold text-[14px]">
             Save Changes
           </button>
           <button onClick={onClose}

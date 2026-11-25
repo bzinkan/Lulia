@@ -684,3 +684,29 @@ def test_report_sample_available_only_to_verified_google_owner(client, google_on
         response = client.get('/api/v1/auth/me', headers=headers)
         assert response.status_code == 200
         assert response.json().get('report_share_synthetic', False) is expected
+
+
+def test_report_pilot_flags_are_explicit_and_do_not_grant_api_access(client, monkeypatch):
+    for name in ('PROVIDERS', 'MODES', 'SURFACES', 'SYNTHETIC'):
+        monkeypatch.delenv(f'LULIA_REPORT_SHARE_{name}', raising=False)
+
+    def report_config():
+        response = client.get('/api/v1/config')
+        assert response.status_code == 200
+        return {k: v for k, v in response.json().items() if k.startswith('report_share_')}
+
+    closed = dict(report_share_providers=[], report_share_modes={},
+                  report_share_surfaces=[], report_share_synthetic=False)
+    assert report_config() == closed
+    monkeypatch.setenv('LULIA_REPORT_SHARE_SYNTHETIC', '1')
+    assert report_config() == {**closed, 'report_share_synthetic': True}
+
+    monkeypatch.setenv('LULIA_REPORT_SHARE_PROVIDERS', 'quill,unknown')
+    monkeypatch.setenv('LULIA_REPORT_SHARE_MODES', 'ixl:grades,quill:lessons,quill:invalid')
+    monkeypatch.setenv('LULIA_REPORT_SHARE_SURFACES',
+                       'chrome:windows:browser,chrome:windows:monitor,safari:windows:window')
+    assert report_config() == dict(report_share_providers=['quill'], report_share_modes={'quill': ['lessons']},
+                                   report_share_surfaces=['chrome:windows:browser'], report_share_synthetic=True)
+    monkeypatch.setenv('DEV_AUTH_BYPASS', '0')
+    response = client.get('/api/v1/standards/match', params={'topic': 'Equivalent fractions'})
+    assert response.status_code == 401

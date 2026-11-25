@@ -23,7 +23,7 @@ const FEATURES = [
     body: 'Upload curriculum and past materials so new lesson packs match the structure, scaffolds, and tone your classroom already uses.',
   },
   {
-    icon: 'lightbulb.png',
+    icon: 'reteach.svg',
     accent: 'var(--mustard)',
     title: 'Reteach loop',
     body: 'Grades and exit tickets feed class intelligence, helping Lulia spot misconceptions and prepare tomorrow’s reteach materials.',
@@ -36,10 +36,7 @@ export default function LandingPage() {
       {/* Top bar */}
       <header className="flex items-center justify-between px-6 md:px-10 py-5 max-w-6xl mx-auto">
         <div className="flex items-center gap-2">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center font-serif text-[18px]"
-            style={{ background: 'var(--coral, #D86C52)', color: 'white' }}>
-            L
-          </div>
+          <Image src="/icon.svg" alt="" width={36} height={36} />
           <div>
             <div className="font-serif text-[22px] leading-none" style={{ color: 'var(--text-dark, #1C1917)' }}>
               Lulia
@@ -81,8 +78,7 @@ export default function LandingPage() {
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
           <Link href="/login?mode=register"
-            className="icon-hover inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-[15px] transition-colors"
-            style={{ background: 'var(--coral, #D86C52)', color: 'white' }}>
+            className="action-primary icon-hover inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-[15px] transition-colors">
             <Image src="/icons/star.png" alt="" width={24} height={24} className="nav-icon-img" />
             Get started free <span aria-hidden="true" className="text-[18px] leading-none">›</span>
           </Link>
@@ -120,8 +116,7 @@ export default function LandingPage() {
             Your standards. Your style. Next week ready.
           </h2>
           <Link href="/login?mode=register"
-            className="icon-hover inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-[15px] transition-colors"
-            style={{ background: 'var(--coral, #D86C52)', color: 'white' }}>
+            className="action-primary icon-hover inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-[15px] transition-colors">
             <Image src="/icons/star.png" alt="" width={24} height={24} className="nav-icon-img" />
             Create your free account <span aria-hidden="true" className="text-[18px] leading-none">›</span>
           </Link>

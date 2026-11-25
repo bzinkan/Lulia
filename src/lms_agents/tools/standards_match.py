@@ -194,8 +194,7 @@ def rank_topic_candidates(
     NGSS-coded rows of any state set, ranked like the no-state case;
     ``state_code`` is ignored.
 
-    ``teacher_id`` also hides other teachers' custom frameworks; the route does
-    not pass it, so its results are unchanged.
+    Without a teacher identity, the candidate pool contains only public frameworks.
     """
     stems = match_stems(topic)
     patterns = [like_param(s) for s in stems]
@@ -222,7 +221,7 @@ def rank_topic_candidates(
         sc = state_code.upper()
         if teacher_id:
             conditions.append(
-                "(f.state_code = %s OR f.tier = 'national' "
+                "((f.tier = 'state' AND f.state_code = %s) OR f.tier = 'national' "
                 "OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))"
             )
             where_params.extend([sc, teacher_id])
@@ -230,7 +229,7 @@ def rank_topic_candidates(
                         "WHEN f.state_code = %s THEN 1 WHEN f.tier = 'national' THEN 2 ELSE 3 END")
             rank_params.extend([teacher_id, sc])
         else:
-            conditions.append("(f.state_code = %s OR f.tier = 'national')")
+            conditions.append("((f.tier = 'state' AND f.state_code = %s) OR f.tier = 'national')")
             where_params.append(sc)
             rank_sql = "CASE WHEN f.state_code = %s THEN 0 WHEN f.tier = 'national' THEN 1 ELSE 2 END"
             rank_params.append(sc)
@@ -240,6 +239,8 @@ def rank_topic_candidates(
         if teacher_id:
             conditions.append("(f.tier <> 'custom' OR f.uploaded_by = %s::uuid)")
             where_params.append(teacher_id)
+        else:
+            conditions.append("f.tier IN ('state', 'national')")
         rank_sql = "CASE WHEN f.tier = 'custom' THEN 0 WHEN f.tier = 'national' THEN 1 ELSE 2 END"
         # Best keyword match first; national beats an arbitrary state on ties.
         primary = ["hits DESC", "framework_rank"]

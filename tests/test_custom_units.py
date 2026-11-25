@@ -7,11 +7,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools import curriculum_generator as generator
 from src.lms_agents.tools import custom_units
 from src.lms_agents.tools.class_intelligence import get_current_curriculum_context, get_standards_coverage
-from src.lms_agents.tools.curriculum_units import grade_fits
+from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units, standard_details
+from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.standards_match import rank_topic_candidates
 from src.lms_agents.tools.custom_units import UnitProblem, draft_units, parse_unit_list, save_units
 from src.lms_agents.tools.week_focus import focus_options
 from tests.test_print_for_class import _roster, _sql
@@ -113,6 +116,56 @@ def test_the_catalog_puts_the_class_grade_first_and_flags_a_borrowed_one(room):
     assert room["far"] not in codes, "only the grades beside the class"
     flags = {s["code"]: s["other_grade"] for s in catalog["standards"]}
     assert flags[room["fractions"]] is False and flags[room["gcf"]] is True
+    assert next(s for s in catalog["standards"] if s["code"] == room["fractions"])["tier"] == "state"
+
+
+def test_review_state_only_fills_a_missing_profile_state(room):
+    def read(params):
+        response = httpx.get(_url(room, "/catalog"), params=params, headers=_auth(room["teacher"]), timeout=15)
+        response.raise_for_status()
+        return response.json()
+
+    profile_state = read({"state_if_missing": "AL"})["state_code"]
+    assert profile_state != "AL"
+    _sql("UPDATE teachers SET state_code = NULL WHERE teacher_id = %s::uuid", room["teacher_id"])
+    selected = read({"state_if_missing": profile_state})
+    assert any(s["code"] == room["fractions"] and s["tier"] == "state" for s in selected["standards"])
+    assert read({})["state_code"] is None
+
+
+def test_custom_wording_is_only_resolved_for_the_owner(room):
+    state = _sql("SELECT state_code FROM teachers WHERE teacher_id = %s::uuid", room["teacher_id"])[0][0]
+    framework = str(uuid.uuid4())
+    code = f"5.T{uuid.uuid4().hex[:6].upper()}.3"
+    _sql(
+        """INSERT INTO standards_frameworks (framework_id, name, tier, state_code, is_active, priority, uploaded_by)
+           VALUES (%s::uuid, 'Fictional teacher upload', 'custom', %s, true, 1, %s::uuid)""",
+        framework, state, room["teacher_id"],
+    )
+    try:
+        _sql(
+            """INSERT INTO standards (standard_id, framework_id, code, description, grade_level, subject)
+               VALUES (%s::uuid, %s::uuid, %s, 'Model equal groups.', '5', 'Math')""",
+            str(uuid.uuid4()), framework, code,
+        )
+        public_codes = {s["code"] for s in load_state_units(state, "5", "Math")["standards"]}
+        assert code not in public_codes
+        assert standard_details([code], state, "5", "Math") == {}
+        assert standard_details([code], state, "6", "Math", str(uuid.uuid4())) == {}
+        assert standard_details([code], state, "5", "Math", room["teacher_id"])[code]["tier"] == "custom"
+        conn = get_connection()
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                for sc, owner, allowed in [(state, room["teacher_id"], True), (state, None, False),
+                                           (state, str(uuid.uuid4()), False), (None, None, False)]:
+                    _, candidates = rank_topic_candidates(cur, "Model equal groups", state_code=sc,
+                                                          grade="5", subject="Math", teacher_id=owner)
+                    assert (code in {candidate["code"] for candidate in candidates}) is allowed
+        finally:
+            conn.close()
+    finally:
+        _sql("DELETE FROM standards WHERE framework_id = %s::uuid", framework)
+        _sql("DELETE FROM standards_frameworks WHERE framework_id = %s::uuid", framework)
 
 
 def test_a_suggestion_uses_only_real_codes_and_saves_nothing(room):
@@ -197,6 +250,7 @@ def test_a_saved_unit_works_across_the_app(room):
     unit = focus_options(room["class_id"])["units"][0]
     assert unit["name"] == "Module 6: Fractions"
     assert {s["code"]: s["other_grade"] for s in unit["standards"]} == {room["fractions"]: False, room["gcf"]: True}
+    assert all(s["tier"] == "state" for s in unit["standards"])
 
 
 def test_a_code_outside_the_list_is_refused(room):

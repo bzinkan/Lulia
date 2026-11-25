@@ -83,8 +83,7 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrin
             type="button"
             disabled={busy}
             onClick={() => onUse(worksheet)}
-            className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[12px] font-extrabold text-white disabled:opacity-60"
-            style={{ background: 'var(--coral)' }}
+            className="action-primary flex items-center justify-center gap-1 rounded-lg py-1.5 text-[12px] font-extrabold"
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Use
           </button>
@@ -180,8 +179,7 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrin
           type="button"
           disabled={busy}
           onClick={() => onUse(worksheet)}
-          className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[12px] font-extrabold text-white disabled:opacity-60"
-          style={{ background: 'var(--coral)' }}
+          className="action-primary flex items-center justify-center gap-1 rounded-lg py-1.5 text-[12px] font-extrabold"
         >
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Use
         </button>

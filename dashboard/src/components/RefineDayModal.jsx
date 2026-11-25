@@ -176,8 +176,7 @@ export default function RefineDayModal({
               Cancel
             </button>
             <button onClick={handleSave} disabled={!allConfirmed}
-              className="px-4 py-2 rounded-xl text-[13px] font-semibold text-white disabled:opacity-50"
-              style={{ background: 'var(--sage)' }}>
+              className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold">
               Save Day
             </button>
           </div>

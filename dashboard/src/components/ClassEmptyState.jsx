@@ -17,9 +17,9 @@ export default function ClassEmptyState({ onCreate }) {
         Create your first environment to get started. Each grade/subject keeps its own standards,
         curriculum, and materials separate so Lulia&apos;s AI stays focused on the right grade and subject.
       </p>
-      <button onClick={onCreate} style={{
-        padding: '11px 26px', borderRadius: 10, border: 'none', background: 'var(--coral)',
-        color: 'white', cursor: 'pointer', fontSize: 14, fontWeight: 600,
+      <button className="action-primary" onClick={onCreate} style={{
+        padding: '11px 26px', borderRadius: 10, border: 'none',
+        cursor: 'pointer', fontSize: 14, fontWeight: 600,
         display: 'inline-flex', alignItems: 'center', gap: 8,
       }}>
         <Plus style={{ width: 16, height: 16 }} /> Create your first environment

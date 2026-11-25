@@ -22,10 +22,8 @@ const card = {
   boxShadow: '0 4px 16px var(--shadow)',
 };
 const heading = { fontFamily: "'DM Serif Display', serif", color: 'var(--text-dark)' };
-const button = (bg) => ({
-  background: bg, color: 'white', borderRadius: 12, padding: '9px 14px', fontWeight: 700, fontSize: 13,
-  display: 'inline-flex', alignItems: 'center', gap: 6,
-});
+const actionLayout = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-[9px] text-[13px] font-bold';
+const primaryAction = `action-primary ${actionLayout}`;
 
 function message(err) {
   const text = String(err?.message || err || '');
@@ -72,7 +70,7 @@ function PrintCard({ classId, onSheets }) {
           <option value="">{items === null ? 'Loading your sheets…' : items.length ? 'Choose a sheet' : 'No sheets yet. Make one on Create.'}</option>
           {(items || []).map((a) => <option key={a.assignment_id} value={a.assignment_id}>{a.title}</option>)}
         </select>
-        <button style={{ ...button('var(--coral)'), opacity: assignmentId ? 1 : 0.5, justifyContent: 'center' }} disabled={!assignmentId} onClick={() => setPrinting(true)}>
+        <button className={primaryAction} disabled={!assignmentId} onClick={() => setPrinting(true)}>
           <Printer className="w-4 h-4" /> Print…
         </button>
       </div>
@@ -100,7 +98,7 @@ function HeldStack({ held, classes, onResolve, busy }) {
           <option value="">Choose a class</option>
           {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
         </select>
-        <button style={{ ...button('var(--teal)'), opacity: classId && !busy ? 1 : 0.5 }} disabled={!classId || busy} onClick={() => onResolve(held.code, classId)}>
+        <button className={primaryAction} disabled={!classId || busy} onClick={() => onResolve(held.code, classId)}>
           Grade them
         </button>
       </div>
@@ -243,12 +241,12 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {clean.length > 0 && (
-          <button style={{ ...button('var(--teal)'), opacity: approving ? 0.6 : 1 }} disabled={approving} onClick={approveClean}>
+          <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>
             {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
           </button>
         )}
         {review.length > 0 && (
-          <Link href={`/grades/${review[0].submission_id}`} style={button('var(--coral)')}>Review the {review.length} that need you</Link>
+          <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
         )}
         <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
       </div>

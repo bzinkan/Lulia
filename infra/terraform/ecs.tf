@@ -47,17 +47,22 @@ locals {
     OPENAI_FAST_MODEL        = "gpt-6-luna"
     ANTHROPIC_SONNET_MODEL   = "claude-sonnet-5-5"
     ANTHROPIC_QA_MODEL       = "anthropic:claude-sonnet-5-5"
+    # Teachers' optional Google Drive and Classroom connections (Phase 66). Each stays
+    # hidden until its client id and secret are real values in Parameter Store.
+    GOOGLE_DRIVE_INTEGRATION_ENABLED     = "true"
+    GOOGLE_CLASSROOM_INTEGRATION_ENABLED = "true"
   }
 
   api_secret_names = concat(
-    ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY"],
+    ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
+    "GOOGLE_INTEGRATION_ENCRYPTION_KEY"],
     var.external_secret_names,
   )
 
   api_container_base = {
     image       = "${aws_ecr_repository.api.repository_url}:bootstrap"
     essential   = true
-    environment = [for k, v in local.api_environment : { name = k, value = v }]
+    environment = [for k, v in merge(local.api_environment, jsondecode(file("${path.module}/report_share.json"))) : { name = k, value = v }]
     secrets     = [for n in local.api_secret_names : { name = n, valueFrom = "${local.secret_arn_prefix}/${n}" }]
     linuxParameters = {
       initProcessEnabled = true

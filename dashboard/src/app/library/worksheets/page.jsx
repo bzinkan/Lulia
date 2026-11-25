@@ -240,8 +240,7 @@ function WorksheetLibraryPageInner() {
               <button
                 type="button"
                 onClick={() => { setSearchDraft(''); setFilters(EMPTY_FILTERS); }}
-                className="mt-4 rounded-lg px-4 py-2 text-[13px] font-bold text-white"
-                style={{ background: 'var(--teal)' }}
+                className="action-primary mt-4 rounded-lg px-4 py-2 text-[13px] font-bold"
               >
                 Browse everything
               </button>
