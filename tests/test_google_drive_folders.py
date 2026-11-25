@@ -1,10 +1,34 @@
 """Google Drive sources retain only files visible to the teacher-authorized app."""
 import asyncio
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from src.lms_agents.tools import google_integration_sync as sync
+
+
+def test_existing_drive_files_refresh_after_heading_parser_upgrade(monkeypatch):
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    migration = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("0028_drive_source_folders").module
+    with sync.transaction() as cur:
+        cur.execute("""CREATE TEMP TABLE google_integration_sources
+                       (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), provider TEXT, version TEXT,
+                        data JSONB, last_success_at TIMESTAMPTZ) ON COMMIT DROP""")
+        cur.execute("""INSERT INTO google_integration_sources (provider,version,data,last_success_at)
+                       VALUES ('drive','5','{"lessons": []}','2026-11-23'),
+                              ('classroom','9','{}','2026-11-23')""")
+        monkeypatch.setattr(migration.op, "execute", cur.execute)
+        migration.upgrade()
+        cur.execute("""SELECT provider,version,data,last_success_at::date AS last_check,directly_selected
+                       FROM google_integration_sources ORDER BY provider""")
+        classroom, drive = cur.fetchall()
+        assert classroom["version"] == "9"
+        assert drive["version"] is None
+        assert drive["data"] == {"lessons": []} and str(drive["last_check"]) == "2026-11-23"
+        assert drive["directly_selected"]
 
 
 class FolderDrive:
@@ -38,6 +62,65 @@ class FolderDrive:
         return httpx.Response(200, text=(
             "unit,title,objective,periods\nWater cycle,Evaporation,Observe water,1"
             if file_id == "sheet" else "# Lesson 1: Water cycle\n2026-11-24 5.NF.1"))
+
+
+@pytest.mark.parametrize("unlink_after", ["metadata", "export"])
+def test_unlink_during_folder_refresh_stops_further_reads_and_stale_writes(monkeypatch, unlink_after):
+    from src.lms_agents.tools import google_connections
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _new_class, _register
+
+    teacher = _register("folder-unlink")
+    teacher_id, class_id = teacher["teacher_id"], _new_class(teacher)
+    _sql("""INSERT INTO google_integration_connections
+            (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision)
+            VALUES (%s,'drive','fixture','teacher@example.test','fixture','{}',gen_random_uuid())""", teacher_id)
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider == "drive")
+    folder_meta = {"id": "folder", "name": "Folder", "mimeType": sync.DRIVE_FOLDER}
+    file_meta = {"id": "guide", "name": "Guide", "mimeType": sync.DRIVE_DOC, "parents": ["folder"], "version": "3"}
+    reads = []
+    armed = False
+
+    def google(request):
+        path = request.url.path.rsplit("/", 1)[1]
+        if path == "folder":
+            return httpx.Response(200, json=folder_meta)
+        if path == "files":
+            return httpx.Response(200, json={"files": [file_meta]})
+        stage = {"guide": "metadata", "export": "export"}[path]
+        if armed:
+            reads.append(stage)
+            if stage == unlink_after:
+                sync.remove_source(teacher_id, folder["id"])
+        if stage == "export":
+            return httpx.Response(200, text="# Lesson 1: Rainfall")
+        return httpx.Response(200, json=file_meta)
+
+    async def fake_api(*_args, **_kwargs):
+        return sync.GoogleAPI("fixture")
+
+    monkeypatch.setattr(sync, "api_for", fake_api)
+    monkeypatch.setattr(sync, "httpx", SimpleNamespace(
+        AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(google), **kw),
+        Response=httpx.Response, HTTPError=httpx.HTTPError,
+    ))
+    folder = asyncio.run(sync.add_source(teacher_id, "drive", class_id, "folder"))
+    if unlink_after == "export":
+        # The source record survives removing the folder because it also has
+        # an independent link. A stale write would still find its primary key.
+        asyncio.run(sync.add_source(teacher_id, "drive", class_id, "guide"))
+    armed = True
+    result = asyncio.run(sync.refresh_sources(teacher_id, "drive"))
+    remaining = sync.list_sources(teacher_id)
+    if unlink_after == "metadata":
+        assert reads == ["metadata"]
+        assert remaining == []
+    else:
+        assert reads == ["metadata", "export"]
+        assert len(remaining) == 1 and remaining[0]["drive_folder_id"] is None
+        assert remaining[0]["version"] is None and remaining[0]["last_success_at"] is None
+        assert sync.recommendations(teacher_id, class_id) == []
+    assert result == {"updated": 1, "failed": 0}
 
 
 def test_picker_metadata_accepts_folders_without_exporting_them():

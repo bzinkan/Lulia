@@ -20,6 +20,9 @@ def upgrade() -> None:
             );
         CREATE INDEX google_source_drive_folder ON google_integration_sources(drive_folder_id)
             WHERE drive_folder_id IS NOT NULL;
+        -- Re-read already linked files once with the updated heading parser.
+        -- Keep the last successful check and its planning data until that read succeeds.
+        UPDATE google_integration_sources SET version=NULL WHERE provider='drive' AND version IS NOT NULL;
     """)
 
 

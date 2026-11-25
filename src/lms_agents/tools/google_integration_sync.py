@@ -9,6 +9,7 @@ import math
 import re
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -616,9 +617,29 @@ def _assert_refresh(cur, teacher_id, provider, revision, lease):
         raise SyncError("stale", "This refresh is no longer active.", 409)
 
 
+def _drive_membership_matches(cur, teacher_id, source):
+    cur.execute("""SELECT 1 FROM google_integration_sources
+                   WHERE id=%s AND teacher_id=%s AND provider='drive' AND class_id=%s
+                   AND is_drive_folder=%s AND directly_selected=%s
+                   AND drive_folder_id IS NOT DISTINCT FROM %s::uuid""",
+                (source["id"], teacher_id, source["class_id"], source["is_drive_folder"],
+                 source["directly_selected"], source["drive_folder_id"]))
+    return bool(cur.fetchone())
+
+
+def _check_drive_source(teacher_id, revision, lease, source):
+    with transaction() as cur:
+        _assert_refresh(cur, teacher_id, "drive", revision, lease)
+        if not _drive_membership_matches(cur, teacher_id, source):
+            raise SyncError("source_changed", "This Drive source changed during the check.", 409)
+        return True
+
+
 def _write_source(teacher_id, provider, revision, lease, source, item=None, data=None, recs=(), error=None) -> bool:
     with transaction() as cur:
         _assert_refresh(cur, teacher_id, provider, revision, lease)
+        if provider == "drive" and not _drive_membership_matches(cur, teacher_id, source):
+            return False
         if error:
             cur.execute("UPDATE google_integration_sources SET error=%s WHERE id=%s AND teacher_id=%s",
                         (error, source["id"], teacher_id))
@@ -784,9 +805,12 @@ async def refresh_sources(
             listings, failures = [], []
             for folder in folders:
                 try:
+                    api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, folder)
                     item, children = await _read_folder(api, folder)
                     listings.append((folder, item, children))
                 except SyncError as exc:
+                    if exc.code == "source_changed":
+                        continue
                     if exc.code in {"reconnect", "stale", "disconnected"}:
                         if exc.code == "reconnect":
                             await asyncio.to_thread(_mark_reconnect, teacher_id, provider, revision)
@@ -802,13 +826,16 @@ async def refresh_sources(
             today = datetime.now(timezone.utc).date()
         for source in sources:
             try:
-                result = (
-                    await _read_drive(api, source) if provider == "drive"
-                    else await _read_classroom(api, source, today)
-                )
+                if provider == "drive":
+                    api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, source)
+                    result = await _read_drive(api, source)
+                else:
+                    result = await _read_classroom(api, source, today)
                 if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):
                     updated += 1
             except SyncError as exc:
+                if exc.code == "source_changed":
+                    continue
                 if exc.code in {"stale", "disconnected"}:
                     break
                 if exc.code == "reconnect":
@@ -816,8 +843,8 @@ async def refresh_sources(
                     failed += 1
                     break
                 try:
-                    await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, error=exc.code)
-                    failed += 1
+                    if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, error=exc.code):
+                        failed += 1
                 except SyncError as write_error:
                     if write_error.code in {"stale", "disconnected", "reconnect"}:
                         break

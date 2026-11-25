@@ -261,6 +261,7 @@ export default function GoogleSettings() {
                             <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={() => chooseDriveSource('file')}>Choose Drive file</button>
                             <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={() => chooseDriveSource('folder')}>Choose Drive folder</button>
                           </div>
+                          <p className="text-xs text-gray-600">Lulia can read Google Docs, the first tab of a Google Sheet, CSVs, and PDFs with selectable text.</p>
                           <p className="text-xs text-gray-600">Linking a folder adds supported files directly inside it that Lulia can already open. Choose more files inside the folder to grant access. Link subfolders separately.</p>
                         </div>
                       )}
