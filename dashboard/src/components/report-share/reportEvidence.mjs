@@ -60,12 +60,18 @@ const proficiency = {
 
 const NAME_HEADER = /^(students?|student name|names?|learners?)$/i;
 const TOTAL_HEADER = /^(points possible|max(?:imum)? points|out of|total points)$/i;
-const NON_SCORE_HEADER = /^(time|time spent|questions|question count|activity|activities|status|completion|completed|progress|average time)$/i;
+const NON_SCORE_HEADER = /^(time(?: spent)?|questions?(?: count| answered)?|skills? practiced|activity|activities|activity status|class average|status|completion|completed|progress|average time)$/i;
 const SCORE_HEADER = /^(scores?|score \(%\)|percentage|percent(?:age)? score|points earned|smartscore|proficiency|correct|result|results)$/i;
 const SMARTSCORE_HEADER = /^smart\s*score(?:\s*\(0[ –-]100\))?$/i;
 const IXL_SKILL_HEADER = /^[A-Z]{1,3}\.\d{1,3}(?:\s+\p{L}[\p{L}\s-]{1,100})?$/iu;
 const AGGREGATE_HEADER = /^(skills?|writing skills?|topics?|trouble spots?)$/i;
+const QUIZ_HEADER = /^(overall score|quiz(?: score)?|quiz score \(%\))$/i;
+const AGGREGATE_METRIC = /^(?:(?:students?|learners?)\s+)?(?:below (?:target|proficiency)|need(?:s|ing)? (?:help|practice)|struggling|not yet proficient)$/i;
 const STUDENT_LABEL = /^[\p{L}][\p{L}\p{M}.'’,-]+(?:\s+[\p{L}][\p{L}\p{M}.'’,-]+)+$/u;
+const SUMMARY_LABEL = /^(?:(?:(?:class|group|subgroup|section|cohort|school|district|team)(?:\s+[\p{L}\d-]+){0,3}|grand|overall|student)\s+)?(?:sub[- ]?totals?|totals?|averages?|avg\.?|means?|medians?|summar(?:y|ies))(?:\s+(?:scores?|results?|for (?:the )?(?:class|group|subgroup|section)))?(?:\s*\([^)]*\))?$/iu;
+const FOOTER_LABEL = /^(?:all (?:students|learners)|entire class|previous|next|results|rows|page|rows per page|(?:page|rows?|results?)\s+\d+(?:\s*(?:of|[-–/])\s*\d+){0,2})$/i;
+const isReportSummary = (label) => SUMMARY_LABEL.test(label) || FOOTER_LABEL.test(label);
+const confident = (token) => Number.isFinite(token.confidence) && token.confidence >= 80;
 const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const normalized = (value) => clean(value).toLowerCase();
 const skillFor = (value) => Object.keys(catalog).find((key) => catalog[key][1].test(clean(value).replace(/^[A-Z]{1,3}\.\d{1,3}\s+/i, ''))) ?? '';
@@ -101,8 +107,9 @@ function headerGroups(tokens) {
     if (group && token.x - group.right <= Math.max(13, token.height * 1.1)) {
       group.text += ' ' + clean(token.text);
       group.right = Math.max(group.right, right);
+      group.trusted &&= confident(token);
     } else {
-      groups.push({ text: clean(token.text), x: token.x, right });
+      groups.push({ text: clean(token.text), x: token.x, right, trusted: confident(token) });
     }
   }
   return groups;
@@ -128,56 +135,77 @@ function stripProvider(text, providerName) {
 function recognize(provider, lines) {
   const config = supportedReports[provider];
   if (!config) return null;
-  const likelyHeader = lines.slice(0, 24).map((line) => stripProvider(line.text, config.name));
-  const report = config.reports.find((item) => likelyHeader.some((text) => item[2].test(text)));
-  return report ? { provider, kind: report[0], name: report[1], format: report[3], source: config.name } : null;
+  let match = null;
+  for (const [index, line] of lines.slice(0, 8).entries()) {
+    if (line.center - lines[0].center > line.height * 12) break;
+    const groups = headerGroups(line.tokens);
+    const first = groups[0];
+    if (groups.length > 1 && (NAME_HEADER.test(first.text) || AGGREGATE_HEADER.test(first.text))) break;
+    if (!first.trusted) continue;
+    const title = stripProvider(first.text, config.name);
+    const report = config.reports.find((item) => item[2].test(title));
+    if (report) {
+      if (match) return null;
+      match = { provider, kind: report[0], name: report[1], format: report[3], source: config.name, titleIndex: index };
+    }
+  }
+  return match;
 }
 
 export function detectReport(provider, tokens) {
-  return recognize(provider, linesFrom(tokens));
+  return readReportFrame(provider, tokens)?.context ?? null;
 }
 
 function prefixedLine(lines, pattern) {
-  return lines.map((line) => line.text.match(pattern)?.[1]).find(Boolean) ?? '';
+  const matches = lines.filter((line) => pattern.test(line.text));
+  if (!matches.length || matches.some((line) => !line.tokens.every(confident))) return '';
+  const values = new Set(matches.map((line) => line.text.match(pattern)[1]));
+  return values.size === 1 ? [...values][0] : '';
 }
 
 function contextFor(report, top, columns) {
-  const observedTopic = prefixedLine(top, /^(?:topic|skill|quiz)\s*[:–-]\s*(.{1,120})$/i);
-  const title = observedTopic || prefixedLine(top, /^(?:assignment|activity)\s*[:–-]\s*(.{1,120})$/i)
-    || (!columns.length ? '' : top.find((line) => skillFor(line.text))?.text) || '';
-  const classLabel = prefixedLine(top, /^class\s*[:–-]\s*(.{1,100})$/i);
-  const period = prefixedLine(top, /^(?:date range|dates?|period|filter)\s*[:–-]\s*(.{1,100})$/i);
-  const selectedStudent = prefixedLine(top.filter((line) => line.tokens.every((token) => token.confidence >= 80)), /^student\s*[:–-]\s*(.{1,80})$/i);
-  const studentLabel = STUDENT_LABEL.test(selectedStudent) && !/^all students$/i.test(selectedStudent) ? selectedStudent : '';
+  const fields = top.flatMap((line) => {
+    const match = line.text.match(/^(topic|skill|quiz|assignment|activity|class|student|date range|dates?|period|filter)\s*[:–-]\s*(.*)$/i);
+    if (!match) return [];
+    const label = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase();
+    const value = match[2].trim();
+    return [{ label, value, trusted: Boolean(value) && value.length <= 160 && line.tokens.every(confident) }];
+  });
+  const identityLabels = fields.filter((entry) => entry.trusted).map(({ label, value }) => ({ label, value }));
+  const uncertainLabels = fields.filter((entry) => !entry.trusted).map((entry) => entry.label).sort();
+  function firstField(...labels) {
+    for (const label of labels) {
+      const matching = fields.filter((entry) => entry.label === label);
+      if (!matching.length) continue;
+      return matching.every((entry) => entry.trusted && entry.value === matching[0].value) ? matching[0].value : '';
+    }
+    return '';
+  }
+  const observedTopic = firstField('Skill', 'Topic', 'Quiz');
+  const skillLine = report.kind === 'skill-score-chart' && top.find((line) => line.tokens.every(confident) && (skillFor(line.text) || IXL_SKILL_HEADER.test(line.text)));
+  const sourceHeading = observedTopic || skillLine?.text || '';
+  const title = sourceHeading || firstField('Assignment', 'Activity');
+  const classLabel = firstField('Class');
+  const period = firstField('Date range', 'Date', 'Dates', 'Period');
+  const selectedStudent = firstField('Student');
+  const studentLabel = STUDENT_LABEL.test(selectedStudent) && !isReportSummary(selectedStudent) ? selectedStudent : '';
   const totalText = prefixedLine(top, /^(?:students|class size)\s*[:–-]\s*(\d{1,3})$/i);
+  const assessed = prefixedLine(top, /^(?:students (?:assessed|observed)|assessed students)\s*[:–-]\s*(\d{1,3})$/i);
   return {
-    ...report, title, classLabel, period, studentLabel, classTotal: totalText ? Number(totalText) : null,
-    skill: skillFor(report.provider === 'brainpop' ? observedTopic : title),
+    ...report, title, classLabel, period, identityLabels, uncertainLabels,
+    studentLabel, classTotal: totalText ? Number(totalText) : null,
+    observedTotal: assessed ? Number(assessed) : null,
+    sourceHeading,
     columnKey: JSON.stringify(columns.map((column) => normalized(column.text))),
   };
 }
 
 function setContextKey(context) {
+  const identity = context.identityLabels.map(({ label, value }) => label + ': ' + normalized(value)).sort();
   return { ...context, key: JSON.stringify([
-    context.provider, context.kind, normalized(context.title), normalized(context.classLabel),
-    normalized(context.period), normalized(context.studentLabel), context.columnKey,
+    context.provider, context.kind, normalized(context.title), identity, context.uncertainLabels,
+    context.classTotal, context.observedTotal, context.columnKey,
   ]) };
-}
-
-function retainContext(context, previous) {
-  if (!previous || previous.provider !== context.provider || previous.kind !== context.kind || previous.columnKey !== context.columnKey) {
-    return setContextKey(context);
-  }
-  const contextChanged = (context.title && normalized(context.title) !== normalized(previous.title))
-    || (context.classLabel && normalized(context.classLabel) !== normalized(previous.classLabel))
-    || (context.period && normalized(context.period) !== normalized(previous.period))
-    || (context.studentLabel && normalized(context.studentLabel) !== normalized(previous.studentLabel));
-  if (contextChanged) return setContextKey(context);
-  return setContextKey({
-    ...context, title: context.title || previous.title, classLabel: context.classLabel || previous.classLabel,
-    period: context.period || previous.period, classTotal: context.classTotal ?? previous.classTotal,
-    skill: context.skill || previous.skill,
-  });
 }
 
 function numberFor(text) {
@@ -186,9 +214,11 @@ function numberFor(text) {
 
 function readCell(cell, context, heading, possible) {
   const type = context.format;
-  const skill = skillFor(heading) || context.skill;
+  const genericHeading = SCORE_HEADER.test(heading) || SMARTSCORE_HEADER.test(heading) || QUIZ_HEADER.test(heading);
+  const sourceHeading = genericHeading ? context.sourceHeading : heading;
+  const skill = skillFor(sourceHeading);
   const raw = cell.text;
-  const base = { skill, heading, type, value: null, maximum: null, status: 'pending' };
+  const base = { skill, sourceHeading, heading, type, value: null, maximum: null, status: 'pending' };
   if (!cell.confidentlyRead) return base;
   if (type === 'proficiency') {
     const value = proficiency[normalized(raw)];
@@ -200,10 +230,12 @@ function readCell(cell, context, heading, possible) {
   }
   const split = raw.match(/^(\d{1,4}(?:\.\d{1,2})?)\s*(?:\/|of)\s*(\d{1,4}(?:\.\d{1,2})?)$/i);
   const percent = /^\d{1,3}(?:\.\d{1,2})?\s*%$/.test(raw);
+  const possiblePoints = possible?.confidentlyRead ? numberFor(possible.text) : null;
+  if (split && (/%|percent/i.test(heading) || (possiblePoints != null && possiblePoints !== Number(split[2])))) return base;
   const value = split ? Number(split[1]) : numberFor(percent ? raw.replace(/%$/, '').trim() : raw);
   const maximum = split ? Number(split[2]) : percent || /%|percent/i.test(heading)
     ? 100
-    : possible?.confidentlyRead ? numberFor(possible.text) : null;
+    : possiblePoints;
   if (value == null || maximum == null || maximum <= 0 || value > maximum) return base;
   return { ...base, value, maximum, type: type === 'score' && (percent || /%|percent/i.test(heading)) ? 'percent' : type, status: 'observed' };
 }
@@ -214,49 +246,56 @@ function scoreColumn(header, format) {
   return format === 'proficiency' || SCORE_HEADER.test(header) || Boolean(skillFor(header));
 }
 
+function learnerAggregate(sourceHeading, below, observed, { observedTotal, classTotal }) {
+  if (!Number.isInteger(below) || !Number.isInteger(observed) || below < 0 || observed <= 0 || below > observed) return null;
+  if (observedTotal != null && observed > observedTotal) return null;
+  if (classTotal != null && (observed > classTotal || (observedTotal != null && observedTotal > classTotal))) return null;
+  return { skill: skillFor(sourceHeading), sourceHeading, observed, below, metric: 'provider support threshold' };
+}
+
 function aggregateFor(values, columns, context) {
-  const skill = skillFor(values[0]?.text);
-  if (!skill || !values[0].confidentlyRead) return null;
+  const sourceHeading = values[0]?.text;
+  if (!sourceHeading || !values[0].confidentlyRead || !columns[1].trusted || !AGGREGATE_METRIC.test(columns[1].text)) return null;
   const reading = values[1];
   if (!reading?.confidentlyRead) return null;
   const data = reading.text.match(/^(\d{1,3})\s*(?:\/|of)\s*(\d{1,3})$/i);
-  const total = data ? Number(data[2]) : context.classTotal;
+  const total = data ? Number(data[2]) : context.observedTotal;
   const count = data ? Number(data[1]) : numberFor(reading.text);
-  const type = columns[1].text;
-  const isBelow = /below|need|struggl|trouble|incorrect/i.test(type);
-  if (count == null || !Number.isInteger(count) || total == null || count > total || total <= 0) return null;
-  return { skill, observed: total, below: isBelow ? count : total - count };
+  return learnerAggregate(sourceHeading, count, total, context);
 }
 
 function readAggregateCards(lines, report) {
   const context = setContextKey(contextFor(report, lines, []));
-  const chunks = lines.flatMap((line) => headerGroups(line.tokens).map((chunk) => ({ ...chunk, y: line.center })));
-  const skills = chunks.filter((chunk) => skillFor(chunk.text));
+  const chunks = lines.slice(report.titleIndex + 1).flatMap((line) => headerGroups(line.tokens).map((chunk) => ({ ...chunk, y: line.center })));
+  const skills = chunks.filter((chunk) => skillFor(chunk.text) || IXL_SKILL_HEADER.test(chunk.text));
+  const countPattern = /^(\d{1,3})(?:\s*(?:\/|of)\s*(\d{1,3}))?\s+students?\s+(?:need(?:s)? (?:help|practice)|(?:are )?not yet proficient|(?:are )?struggling)$/i;
   const aggregates = [];
-  for (const title of skills) {
-    const next = skills.filter((candidate) => Math.abs(candidate.x - title.x) < 100 && candidate.y > title.y)
-      .sort((a, b) => a.y - b.y)[0];
-    const card = chunks.filter((chunk) => chunk.y > title.y && chunk.y < (next?.y ?? title.y + 200)
-      && Math.abs(chunk.x - title.x) < 100);
-    const detail = card.map((chunk) => chunk.text.match(/^(\d{1,3})(?:\s*(?:\/|of)\s*(\d{1,3}))?\s+students?\s+(?:need(?:s)? (?:help|practice)|(?:are )?not yet proficient|(?:are )?struggl(?:e|ing))/i)).find(Boolean);
-    const observed = detail?.[2] ? Number(detail[2]) : context.classTotal;
-    const below = detail?.[1] ? Number(detail[1]) : null;
-    const percentage = report.provider === 'quill' ? card.map((chunk) => chunk.text.match(/^(\d{1,3})(?:\s*)%(?:\s+(?:correct|proficient))?$/i)).find(Boolean) : null;
-    const percentCorrect = percentage && Number(percentage[1]) <= 100 ? Number(percentage[1]) : null;
-    if ((observed > 0 && below != null && below <= observed) || (observed == null && (below != null || percentCorrect != null))) {
-      aggregates.push({ skill: skillFor(title.text), observed, below, percentCorrect });
+  for (const title of skills.filter((chunk) => chunk.trusted)) {
+    const card = chunks.filter((chunk) => chunk.y > title.y && chunk.y < title.y + 200 && Math.abs(chunk.x - title.x) <= 28);
+    const counts = [];
+    for (const chunk of card) {
+      const detail = chunk.text.match(countPattern);
+      if (detail) {
+        counts.push({ trusted: chunk.trusted, below: Number(detail[1]), observed: detail[2] ? Number(detail[2]) : context.observedTotal });
+      } else if (!/^\d{1,3}\s*%(?:\s+(?:correct|proficient))?$/i.test(chunk.text)) {
+        break;
+      }
     }
+    if (counts.length !== 1 || !counts[0].trusted) continue;
+    const { below, observed } = counts[0];
+    const aggregate = learnerAggregate(title.text, below, observed, context);
+    if (aggregate) aggregates.push(aggregate);
   }
   return aggregates.length ? { context, rows: [], aggregates, unreadable: 0 } : null;
 }
 
 function readSkillsInRows(context, columns, lines) {
   const selectedStudent = context.kind === 'student-score-chart';
-  const scoreIndex = columns.findIndex((column) => SMARTSCORE_HEADER.test(column.text));
+  const scoreIndex = columns.findIndex((column) => column.trusted && SMARTSCORE_HEADER.test(column.text));
   if (selectedStudent && (!context.studentLabel || scoreIndex < 1)) return null;
   const people = selectedStudent
     ? [{ label: context.studentLabel, index: scoreIndex }]
-    : columns.slice(1).flatMap((column, index) => STUDENT_LABEL.test(column.text) && !scoreColumn(column.text, 'smartscore')
+    : columns.slice(1).flatMap((column, index) => column.trusted && STUDENT_LABEL.test(column.text) && !isReportSummary(column.text) && !scoreColumn(column.text, 'smartscore')
       && !NON_SCORE_HEADER.test(column.text) && !TOTAL_HEADER.test(column.text) ? [{ label: column.text, index: index + 1 }] : []);
   if (!people.length) return null;
   const skillRows = lines.map((line) => valuesFor(line.tokens, columns))
@@ -279,44 +318,49 @@ export function readReportFrame(provider, tokens, previousContext) {
   if (!report) return null;
   const aggregate = report.format === 'aggregate';
   const supportsSkillRows = report.kind === 'student-score-chart' || report.kind === 'score-grid';
-  const headerIndex = lines.findIndex((line) => {
-    if (line.tokens[0]?.confidence < 80) return false;
+  const isTableHeader = (line) => {
     const groups = headerGroups(line.tokens);
-    return groups.length > 1 && ((aggregate ? AGGREGATE_HEADER : NAME_HEADER).test(groups[0].text)
+    return groups[0].trusted && groups.length > 1 && ((aggregate ? AGGREGATE_HEADER : NAME_HEADER).test(groups[0].text)
       || (supportsSkillRows && /^skills?$/i.test(groups[0].text)));
-  });
+  };
+  const headerIndex = lines.findIndex(isTableHeader);
   if (headerIndex < 0) return aggregate && recognized ? readAggregateCards(lines, report) : null;
+  if (lines.slice(headerIndex + 1).some(isTableHeader)) return null;
   const columns = headerGroups(lines[headerIndex].tokens);
   const top = lines.slice(0, headerIndex);
+  if (!recognized && top.some((line) => !/^(?:class|students?|class size|date range|dates?|period|filter|skill|topic|quiz|assignment|activity)\s*[:–-]/i.test(line.text))) return null;
   const ownContext = contextFor(report, top, columns);
   if (!recognized && ownContext.columnKey !== previousContext?.columnKey) return null;
-  const context = retainContext(ownContext, previousContext);
+  const context = setContextKey(ownContext);
   if (supportsSkillRows && /^skills?$/i.test(columns[0].text)) return readSkillsInRows(context, columns, lines.slice(headerIndex + 1));
   if (report.kind === 'student-score-chart') return null;
   if (aggregate) {
-    if (!/proficien|struggl|need|below|incorrect|correct/i.test(columns[1].text)) return null;
+    if (!columns[1].trusted || !AGGREGATE_METRIC.test(columns[1].text)) return null;
+    if (columns.slice(2).some((column) => AGGREGATE_METRIC.test(column.text))) return null;
     const summaries = lines.slice(headerIndex + 1).map((line) => aggregateFor(valuesFor(line.tokens, columns), columns, context)).filter(Boolean);
     return { context, rows: [], aggregates: summaries, unreadable: 0 };
   }
 
-  const scoreColumns = columns.map((column, index) => index > 0 && (scoreColumn(column.text, report.format)
-    || (provider === 'brainpop' && /^(overall score|quiz(?: score)?|quiz score \(%\))$/i.test(column.text))) ? index : -1)
+  const scoreColumns = columns.map((column, index) => index > 0 && column.trusted && (scoreColumn(column.text, report.format)
+    || (provider === 'brainpop' && QUIZ_HEADER.test(column.text))) ? index : -1)
     .filter((index) => index >= 0);
   if (!scoreColumns.length) return null;
-  const totalIndex = columns.findIndex((column) => TOTAL_HEADER.test(column.text));
+  const totalIndex = columns.findIndex((column) => column.trusted && TOTAL_HEADER.test(column.text));
   let unreadable = 0;
   const rows = [];
   for (const row of lines.slice(headerIndex + 1)) {
     const fields = valuesFor(row.tokens, columns);
     const label = fields[0]?.text;
-    if (!label || /^(sub)?total|^average\b|^(previous|next|results|rows|page)\b/i.test(label)) continue;
-    if (!fields[0].confidentlyRead || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N}\s,.'’_-]{1,78}$/u.test(label)) {
+    if (!label || isReportSummary(label)) continue;
+    if (!fields[0].confidentlyRead || !/^[\p{L}][\p{L}\p{M}\p{N}\s,.'’_-]{0,78}$/u.test(label)) {
       unreadable += 1;
       continue;
     }
     const cells = scoreColumns.map((index) => readCell(fields[index], context, columns[index].text, fields[totalIndex]));
     rows.push({ id: normalized(label), label, cells, ambiguous: false });
   }
+  if (report.format === 'proficiency' && !scoreColumns.some((index) => skillFor(columns[index].text) || /^proficiency$/i.test(columns[index].text))
+    && !rows.some((row) => row.cells.some((cell) => cell.status === 'observed'))) return null;
   return { context, rows, aggregates: [], unreadable };
 }
 
@@ -339,15 +383,25 @@ function overlappingRows(review, frame) {
   const matches = new Map();
   const previousCounts = identityCounts(oldNames);
   const currentCounts = identityCounts(newNames);
+  const ambiguous = new Set((review?.rows ?? []).filter((row) => row.ambiguous).map((row) => row.nameKey));
   const oldIndexes = new Map(oldNames.map((name, index) => [name, index]));
   let run = [];
   function confirmRun() {
-    if (run.length >= 2) for (const item of run) matches.set(item.index, previous[item.previousIndex].id);
+    if (run.length >= 2) {
+      const first = run[0];
+      const last = run.at(-1);
+      const wholeView = run.length === oldNames.length || run.length === newNames.length;
+      const scrollingDown = last.previousIndex === previous.length - 1 && first.index === 0;
+      const scrollingUp = first.previousIndex === 0 && last.index === newNames.length - 1;
+      if (wholeView || scrollingDown || scrollingUp) {
+        for (const item of run) matches.set(item.index, previous[item.previousIndex].id);
+      }
+    }
     run = [];
   }
   for (const [index, name] of newNames.entries()) {
     const previousIndex = oldIndexes.get(name);
-    if (previousCounts.get(name) !== 1 || currentCounts.get(name) !== 1) {
+    if (ambiguous.has(name) || previousCounts.get(name) !== 1 || currentCounts.get(name) !== 1) {
       confirmRun();
       continue;
     }
@@ -366,16 +420,24 @@ function combineCells(older, incoming) {
     if (prior?.status === 'conflict') continue;
     if (prior?.status !== 'observed') {
       cells.set(key, cell);
-    } else if (cell.status === 'observed' && (prior.value !== cell.value || prior.maximum !== cell.maximum)) {
+    } else if (cell.status === 'observed' && (prior.type !== cell.type || prior.value !== cell.value || prior.maximum !== cell.maximum)) {
       cells.set(key, { ...prior, status: 'conflict' });
     }
   }
   return [...cells.values()];
 }
 
+export function requiresReportConfirmation(review, frame) {
+  if (!review || review.context.key !== frame.context.key) return true;
+  if (frame.viewportKey != null && frame.viewportKey === review.viewportKey) return false;
+  if (!frame.context.classLabel || !frame.context.period || frame.context.uncertainLabels?.length) return true;
+  if (frame.context.identityLabels.some((entry) => entry.label === 'Filter')) return false;
+  return overlappingRows(review, frame).size < 2;
+}
+
 export function mergeFrame(review, frame) {
   if (!frame) return review;
-  if (review && review.context.key !== frame.context.key) return { ...review, pending: frame };
+  if (review && requiresReportConfirmation(review, frame)) return { ...review, pending: frame };
   const previous = new Map((review?.rows ?? []).map((row) => [row.id, row]));
   const matches = overlappingRows(review, frame);
   let lastId = review?.lastId ?? 0;
@@ -389,13 +451,13 @@ export function mergeFrame(review, frame) {
   });
   const names = identityCounts([...previous.values()].map((row) => row.nameKey));
   const rows = [...previous.values()].map((row) => ({ ...row, ambiguous: row.ambiguous || names.get(row.nameKey) > 1 }));
-  const aggregates = new Map((review?.aggregates ?? []).map((entry) => [entry.skill, entry]));
+  const aggregates = new Map((review?.aggregates ?? []).map((entry) => [entry.sourceHeading, entry]));
   for (const entry of frame.aggregates) {
-    const prior = aggregates.get(entry.skill);
+    const prior = aggregates.get(entry.sourceHeading);
     if (!prior) {
-      aggregates.set(entry.skill, entry);
-    } else if (prior.below !== entry.below || prior.observed !== entry.observed || prior.percentCorrect !== entry.percentCorrect) {
-      aggregates.set(entry.skill, { ...entry, conflict: true });
+      aggregates.set(entry.sourceHeading, entry);
+    } else if (prior.below !== entry.below || prior.observed !== entry.observed) {
+      aggregates.set(entry.sourceHeading, { ...entry, conflict: true });
     }
   }
   return {
@@ -412,75 +474,114 @@ function belowTarget(cell, target) {
   return cell.maximum > 0 && cell.value / cell.maximum * 100 < target;
 }
 
-function countBySkill(rows, aggregates, target) {
-  const bySkill = new Map(aggregates.filter((entry) => !entry.conflict).map((entry) => [entry.skill, { ...entry }]));
+function confirmedMapping(mappings, sourceHeading) {
+  if (!sourceHeading || !Object.hasOwn(mappings, sourceHeading)) return null;
+  const mapping = mappings[sourceHeading];
+  return mapping?.id && mapping.label && mapping.action ? mapping : null;
+}
+
+function targetMetric(cell, target) {
+  if (cell.type === 'proficiency') return 'full diagnostic proficiency';
+  if (!Number.isFinite(target) || target < 0 || target > 100) return '';
+  if (cell.type === 'smartscore') return 'SmartScore ' + target;
+  const threshold = cell.type === 'percent' ? target + '%' : target + '% of ' + cell.maximum + ' points';
+  const heading = normalized(cell.heading);
+  if (heading === 'overall score') return threshold + ' on the overall score';
+  if (QUIZ_HEADER.test(heading)) return threshold + ' on the quiz score';
+  if (heading === 'points earned') return threshold + ' on points earned';
+  if (heading === 'correct') return threshold + ' on correct responses';
+  if (/^results?$/.test(heading)) return threshold + ' on the reported result';
+  return threshold;
+}
+
+function countBySkill(rows, aggregates, target, mappings) {
+  const groups = new Map();
   for (const row of rows) {
     if (row.ambiguous) continue;
     const seen = new Set();
     for (const cell of row.cells) {
-      if (!cell.skill || cell.status !== 'observed' || seen.has(cell.skill)) continue;
-      seen.add(cell.skill);
-      if (!bySkill.has(cell.skill)) bySkill.set(cell.skill, { skill: cell.skill, observed: 0, below: 0 });
-      const entry = bySkill.get(cell.skill);
+      const mapping = confirmedMapping(mappings, cell.sourceHeading);
+      const metric = targetMetric(cell, target);
+      if (!mapping || !metric || cell.status !== 'observed') continue;
+      const key = JSON.stringify([cell.sourceHeading, normalized(cell.heading), metric]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!groups.has(key)) groups.set(key, {
+        id: key, skill: mapping.id, label: mapping.label, action: mapping.action, metric,
+        sourceHeading: cell.sourceHeading, observed: 0, below: 0, learnerLevel: true,
+      });
+      const entry = groups.get(key);
       entry.observed += 1;
       if (belowTarget(cell, target)) entry.below += 1;
     }
   }
-  return [...bySkill.values()].filter((entry) => entry.below > 0 || (entry.percentCorrect != null && entry.percentCorrect < target))
-    .sort((a, b) => (b.below ?? 0) - (a.below ?? 0));
+  const results = [...groups.values()];
+  for (const entry of aggregates) {
+    const mapping = confirmedMapping(mappings, entry.sourceHeading);
+    if (!mapping || entry.conflict || entry.metric !== 'provider support threshold') continue;
+    if (!Number.isInteger(entry.observed) || !Number.isInteger(entry.below) || entry.below < 0 || entry.below > entry.observed) continue;
+    results.push({ ...entry, id: JSON.stringify([entry.sourceHeading, entry.metric]), skill: mapping.id,
+      label: mapping.label, action: mapping.action, learnerLevel: false });
+  }
+  return results.filter((entry) => entry.below > 0).sort((a, b) => b.below - a.below || a.id.localeCompare(b.id));
 }
 
-export function makeReview(evidence, { target, points, mode }) {
-  if (!evidence) return { summary: '', suggestions: [], growth: [], grades: [], skills: [], classTotal: null };
+export function makeReview(evidence, { target, gradeTarget = target, points, mode, classSize, skillMappings = {} }) {
+  if (!evidence) return { summary: '', suggestions: [], targeted: [], growth: [], grades: [], skills: [], classTotal: null };
   const { rows, context, aggregates } = evidence;
-  const skills = countBySkill(rows, aggregates, target);
+  const confirmedSize = Number.isInteger(classSize) && classSize > 0 ? classSize : null;
+  const consistentSize = confirmedSize && (context.classTotal == null || confirmedSize === context.classTotal)
+    && (context.observedTotal == null || context.observedTotal <= confirmedSize)
+    && rows.filter((row) => !row.ambiguous).length <= confirmedSize;
+  const skills = countBySkill(rows, aggregates, target, skillMappings);
   const prefix = context.source + ' ' + context.name + ' — ';
-  const suggestions = skills.filter((entry) => entry.observed >= 3 || entry.below >= 3
-    || (entry.observed == null && entry.percentCorrect != null && entry.percentCorrect < target))
-    .map(({ skill, observed, below, percentCorrect }) => {
-      const [label, , action] = catalog[skill];
-      const support = observed != null && below != null ? below + ' of ' + observed + ' observed below target'
-        : [below != null ? below + ' students need practice' : '', percentCorrect != null ? percentCorrect + '% correct' : '', 'class size not shown'].filter(Boolean).join(', ');
-      const text = 'Reteach ' + label.toLowerCase() + ' (' + support + '). ' + action + ' Follow up with a short exit ticket.';
-      return { skill, label, text, note: prefix + text };
-    });
-  let summary = prefix;
+  const suggestions = [];
+  const targeted = [];
+  for (const entry of skills) {
+    const { observed, below, label, action, metric } = entry;
+    if (consistentSize && observed <= confirmedSize && observed >= 5 && observed * 3 >= confirmedSize * 2 && below * 3 >= confirmedSize) {
+      const support = below + ' of ' + observed + ' observed below ' + metric + ', class size ' + confirmedSize;
+      const text = 'Reteach ' + label + ' (' + support + '). ' + action;
+      const shortNote = label + ' (' + below + '/' + observed + ' below ' + metric + ', class ' + confirmedSize + '). ' + action;
+      suggestions.push({ ...entry, classSize: confirmedSize, text, note: prefix + text, shortNote });
+    } else if (entry.learnerLevel) {
+      const audience = below === 1 ? 'Individual support' : below <= 5 ? 'Small-group support' : 'Support for observed learners';
+      const text = audience + ' in ' + label + '. ' + below + ' of ' + observed + ' observed below ' + metric + '.';
+      targeted.push({ ...entry, text });
+    }
+  }
+  let summary = '';
   for (const suggestion of suggestions) {
-    const next = summary + (summary === prefix ? '' : ' ') + suggestion.text;
+    const next = summary ? summary + ' ' + suggestion.text : suggestion.note;
     if (next.length > 600) break;
     summary = next;
   }
   const growth = rows.flatMap((row) => {
     if (row.ambiguous) return [];
-    const observed = row.cells.filter((cell) => cell.skill && cell.status === 'observed');
+    const observed = row.cells.filter((cell) => cell.status === 'observed' && targetMetric(cell, target)
+      && confirmedMapping(skillMappings, cell.sourceHeading))
+      .sort((a, b) => a.sourceHeading.localeCompare(b.sourceHeading) || a.heading.localeCompare(b.heading));
     const needsPractice = observed.find((cell) => belowTarget(cell, target));
     const evidence = needsPractice ?? observed[0];
     if (!evidence) return [];
-    const [label, , action] = catalog[evidence.skill];
+    const { id, label, action } = confirmedMapping(skillMappings, evidence.sourceHeading);
     const plan = needsPractice
-      ? 'Focus on ' + label.toLowerCase() + '. ' + action + ' Aim for two independently explained examples. Check in after the next practice session.'
-      : 'Extend ' + label.toLowerCase() + '. ' + action + ' Then explain how the same skill applies to a new example. Check in after the next practice session.';
-    return [{
-      id: row.id,
-      label: row.label,
-      skill: evidence.skill,
-      evidence,
-      plan,
-    }];
+      ? 'Focus on ' + label + '. ' + action + ' Aim for two independently explained examples. Check in after the next practice session.'
+      : 'Extend ' + label + '. ' + action + ' Then explain how the same skill applies to a new example. Check in after the next practice session.';
+    return [{ id: row.id, label: row.label, skill: id, skillLabel: label, evidence, metric: targetMetric(evidence, target), plan }];
   });
+  const gradeSettingsValid = Number.isFinite(points) && points > 0 && points <= 1000 && (mode === 'proportional'
+    || (mode === 'goal' && Number.isFinite(gradeTarget) && gradeTarget >= 0 && gradeTarget <= 100));
   const grades = rows.flatMap((row) => row.cells.map((cell, index) => {
-    const scorable = !row.ambiguous && cell.type !== 'proficiency' && cell.status === 'observed';
+    const scorable = gradeSettingsValid && !row.ambiguous && cell.type !== 'proficiency' && cell.status === 'observed';
     const earned = scorable ? cell.value / cell.maximum : null;
     const grade = earned == null ? null : mode === 'goal'
-      ? (earned * 100 >= target ? points : 0)
+      ? (earned * 100 >= gradeTarget ? points : 0)
       : Math.round(earned * points * 100) / 100;
     return {
       ...cell, id: row.id + ':' + index, rowId: row.id, cellIndex: index, label: row.label, draft: grade,
       status: row.ambiguous ? 'ambiguous' : cell.status,
     };
   }));
-  return {
-    summary: summary === prefix ? '' : summary,
-    suggestions, growth, grades, skills, classTotal: context.classTotal,
-  };
+  return { summary, suggestions, targeted, growth, grades, skills, classTotal: context.classTotal };
 }

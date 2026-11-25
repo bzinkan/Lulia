@@ -45,6 +45,8 @@ jobs:
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
+      - name: Test dashboard behavior
+        run: node --test tests/*.test.mjs
       - run: npm run build
         env:
           NEXT_PUBLIC_API_URL: https://api.lulialessonlab.com

@@ -1,28 +1,70 @@
 export const NOTE_LIMIT = 600;
 
-let pendingNote;
+// Tab memory only. Scope both sides of a dashboard/Next Week navigation to the same account and class.
+const pendingNotes = new Map();
+const planningNotes = new Map();
+
+function scope(teacherId, classId) {
+  return teacherId && classId ? JSON.stringify([teacherId, classId]) : null;
+}
+
+export function currentPlanningNote(teacherId, classId) {
+  return planningNotes.get(scope(teacherId, classId)) ?? '';
+}
+
+export function rememberPlanningNote(teacherId, classId, note) {
+  const key = scope(teacherId, classId);
+  if (!key) return;
+  if (note) planningNotes.set(key, note);
+  else planningNotes.delete(key);
+}
+
+function paragraphBreak(note) {
+  if (!note || note.endsWith('\n\n')) return '';
+  return note.endsWith('\n') ? '\n' : '\n\n';
+}
+
+export function planningNoteCapacity(note) {
+  return Math.max(0, NOTE_LIMIT - note.length - paragraphBreak(note).length);
+}
 
 export function appendPlanningNote(note, evidence) {
   const addition = typeof evidence === 'string' ? evidence.trim() : '';
   if (!addition) return note;
-  if (note.split('\n\n').includes(addition)) return note;
-  const combined = [note.trimEnd(), addition].filter(Boolean).join('\n\n');
+  const existing = new Set(note.split('\n\n'));
+  const newParagraphs = [...new Set(addition.split('\n\n').filter(Boolean))].filter((item) => !existing.has(item));
+  if (!newParagraphs.length) return note;
+  const combined = note + paragraphBreak(note) + newParagraphs.join('\n\n');
   return combined.length <= NOTE_LIMIT ? combined : null;
 }
 
 export function queuePlanningNote(teacherId, classId, evidence) {
-  if (!teacherId || !classId || typeof evidence !== 'string') return false;
+  const key = scope(teacherId, classId);
+  if (!key || typeof evidence !== 'string') return false;
   const note = evidence.trim();
   if (!note || note.length > NOTE_LIMIT) return false;
-  pendingNote = { teacherId, classId, note };
+  if (pendingNotes.has(key) && pendingNotes.get(key) !== note) return false;
+  pendingNotes.set(key, note);
   return true;
 }
 
-export function takePlanningNote(teacherId, classId) {
-  if (pendingNote?.teacherId !== teacherId || pendingNote?.classId !== classId) return null;
-  const note = pendingNote.note;
-  pendingNote = undefined;
-  return note;
+export function peekPlanningNote(teacherId, classId) {
+  return pendingNotes.get(scope(teacherId, classId)) ?? null;
+}
+
+export function finishPlanningNote(teacherId, classId, expected) {
+  const key = scope(teacherId, classId);
+  return Boolean(key && expected && pendingNotes.get(key) === expected && pendingNotes.delete(key));
+}
+
+// Commit the note before consuming the evidence. A full note leaves both intact for review.
+export function acceptPlanningNote(teacherId, classId, expected, selected = expected) {
+  if (!expected || !selected?.trim() || peekPlanningNote(teacherId, classId) !== expected) return null;
+  const combined = appendPlanningNote(currentPlanningNote(teacherId, classId), selected);
+  if (combined === null) return null;
+  rememberPlanningNote(teacherId, classId, combined);
+  finishPlanningNote(teacherId, classId, expected);
+  return combined;
 }
 
 const GOOGLE_HOSTS = new Set(['drive.google.com', 'docs.google.com', 'classroom.google.com']);

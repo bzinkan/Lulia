@@ -35,7 +35,7 @@ def clean_note(note: Optional[str]) -> str:
 
 def _class_info(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
+        """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
              FROM classes c
              LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
              LEFT JOIN class_intelligence ci ON ci.class_id = c.class_id
@@ -71,7 +71,7 @@ def focus_options(class_id: str) -> dict:
     grade, subject, state = info.get("grade_level"), info.get("subject"), info.get("state_code")
     if rows:
         all_codes = [c for r in rows for c in _extract_standard_codes(r["standards_scheduled"]) if c]
-        details = standard_details(all_codes, state, grade, subject)
+        details = standard_details(all_codes, state, grade, subject, info.get("teacher_id"))
         context = get_current_curriculum_context(class_id) or {}
         units = []
         for row in rows:
@@ -84,6 +84,7 @@ def focus_options(class_id: str) -> dict:
                 "standards": [
                     {
                         "code": c,
+                        "tier": (details.get(c) or {}).get("tier"),
                         "description": (details.get(c) or {}).get("description"),
                         "grade_level": (details.get(c) or {}).get("grade_level"),
                         "other_grade": bool(details.get(c)) and not grade_fits(details[c].get("grade_level"), grade),

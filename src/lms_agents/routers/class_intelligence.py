@@ -312,10 +312,10 @@ class UnitOrderRequest(BaseModel):
 
 
 @router.get("/curriculum/catalog")
-def curriculum_catalog_endpoint(class_id: str):
+def curriculum_catalog_endpoint(class_id: str, state_if_missing: str | None = Query(default=None, pattern=r"^[A-Z]{2}$")):
     """The standards a teacher can put in a unit: this grade and the grades beside it. No model call."""
     try:
-        return unit_catalog(class_id)
+        return unit_catalog(class_id, state_if_missing=state_if_missing)
     except Exception as e:
         log.error(f"[ClassIntel API] Unit catalog failed: {e}")
         return JSONResponse({"error": "Lulia couldn't load the standards. Try again."}, status_code=500)

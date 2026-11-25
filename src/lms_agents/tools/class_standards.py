@@ -119,7 +119,7 @@ def standards_for_class(class_id: str) -> dict:
         cur.close()
         conn.close()
 
-    details = standard_details(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"))
+    details = standard_details(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"), info.get("teacher_id"))
     return {
         "standards": {
             code: {
@@ -149,7 +149,7 @@ def class_standard(class_id: str, code: str) -> Optional[dict]:
     finally:
         cur.close()
         conn.close()
-    wordings = standard_wordings([code], info.get("state_code"), info.get("grade_level"), info.get("subject"))
+    wordings = standard_wordings([code], info.get("state_code"), info.get("grade_level"), info.get("subject"), info.get("teacher_id"))
     return {"code": code, "description": wordings.get(code)}
 
 

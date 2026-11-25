@@ -87,7 +87,7 @@ def _class_row(cur, class_id: str) -> dict:
     return dict(row)
 
 
-def unit_catalog(class_id: str) -> dict:
+def unit_catalog(class_id: str, *, state_if_missing: str | None = None) -> dict:
     """The standards a unit can use: this grade first, then the grades on either side.
 
     `state_units` are the state's own units for the class's grade, offered as the grey suggestion
@@ -109,7 +109,7 @@ def unit_catalog(class_id: str) -> dict:
         conn.close()
     grade = str(info.get("grade_level") or "").strip()
     subject = str(info.get("subject") or "").strip()
-    state = info.get("state_code")
+    state = info.get("state_code") or state_if_missing
     base = {"class_grade": grade, "subject": subject, "state_code": state, "note": None,
             "standards": [], "state_units": []}
     if not grade or not subject:
@@ -139,6 +139,7 @@ def unit_catalog(class_id: str) -> dict:
                 label = standard.get("grade_level") or nearby
                 standards.append({
                     "code": standard["code"],
+                    "tier": standard.get("tier"),
                     "description": standard["description"],
                     "grade": label,
                     "domain": standard.get("topic") or standard.get("strand") or "",

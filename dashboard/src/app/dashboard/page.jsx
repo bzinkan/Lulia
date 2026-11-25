@@ -7,7 +7,7 @@ import { useAuth } from '@/components/AuthContext';
 import ShareReportPanel from '@/components/report-share/ShareReportPanel';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
-import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
+import { currentPlanningNote, queuePlanningNote } from '@/lib/integrationHandoff.mjs';
 import { useScrollReveal } from '@/lib/useScrollReveal';
 import { useDashboardHome } from '@/lib/useDashboardHome';
 import { useClassContext } from '@/components/ClassContext';
@@ -69,8 +69,9 @@ export default function DashboardPage() {
         </div>
       )}
       {activeClassId && sharingClassId === activeClassId && canShare && (
-        <ShareReportPanel key={activeClassId} classId={activeClassId} {...reportConfig}
-          onClose={() => setSharingClassId(null)} onAddToNextWeek={useInNextWeek} />
+        <ShareReportPanel key={JSON.stringify([teacher?.teacher_id, activeClassId])} classId={activeClassId} className={activeClass?.name}
+          planningNote={currentPlanningNote(teacher?.teacher_id, activeClassId)} {...reportConfig}
+          onClose={() => setSharingClassId(null)} onAddToNextWeek={useInNextWeek} onStageForNextWeek={useInNextWeek} />
       )}
       {activeClassId && (
         <GoogleRecommendations key={activeClassId} classId={activeClassId} onAddToNextWeek={useInNextWeek} />

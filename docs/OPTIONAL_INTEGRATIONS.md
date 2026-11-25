@@ -23,6 +23,8 @@ Test with pilot coursework and synthetic scores before broadening the Google rol
 
 Follow the [Share a Report repair and pilot plan](superpowers/plans/2026-11-24-report-evidence-repair.md) for reproduced failures, permission requirements, real-layout fixtures and the decision criteria for enabling each provider.
 
+Use the [provider permission requests and pilot worksheet](REPORT_SHARE_PILOT.md) to request access, record the written scope, and evaluate one supported report with fictional learners.
+
 Keep live providers off until teacher-directed on-device analysis has been confirmed with the provider and the pilot school permits processing student results. The API needs an explicit provider, output mode, and verified desktop browser/surface profile. For example, after verifying the specific combination, `LULIA_REPORT_SHARE_PROVIDERS=quill`, `LULIA_REPORT_SHARE_MODES=quill:lessons`, and `LULIA_REPORT_SHARE_SURFACES=chrome:windows:browser` enable only the initial Quill class-planning pilot for that surface. Teacher consent is still required on each share.
 
 Use Score Grid where IXL student headers are readable, or use IXL's Skill Score Chart for a selected skill and Student Score Chart for one student's skill results. In Quill, use Diagnostic Class Summary or Student Results for proficiency, and Activity Analysis for numeric scores. In BrainPOP, use the Assignment Report for grades and an explicit skill or question view for instructional suggestions.

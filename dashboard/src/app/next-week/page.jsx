@@ -18,7 +18,10 @@ import ShareReportPanel from '@/components/report-share/ShareReportPanel';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
-import { NOTE_LIMIT, appendPlanningNote, takePlanningNote } from '@/lib/integrationHandoff.mjs';
+import {
+  NOTE_LIMIT, acceptPlanningNote, appendPlanningNote, currentPlanningNote, finishPlanningNote,
+  peekPlanningNote, planningNoteCapacity, queuePlanningNote, rememberPlanningNote,
+} from '@/lib/integrationHandoff.mjs';
 
 const MATERIALS = [
   { id: 'worksheet', label: 'Worksheet', icon: FileText },
@@ -98,15 +101,17 @@ function fromInput(value) {
 
 export default function NextWeekPage() {
   const { activeClassId, activeClass } = useClassContext();
+  const { teacher } = useAuth();
+  const teacherId = teacher?.teacher_id;
   const [weekStart, setWeekStart] = useState(() => monday(new Date()));
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
 
-  return <ClassNextWeek key={activeClassId} activeClassId={activeClassId} activeClass={activeClass}
+  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
     weekStart={weekStart} setWeekStart={setWeekStart} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
 }
 
-function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, days, setDays, include, setInclude }) {
+function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, days, setDays, include, setInclude }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -116,8 +121,6 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
   const [error, setError] = useState(null);
   const [showReportShare, setShowReportShare] = useState(false);
   const [evidenceNotice, setEvidenceNotice] = useState('');
-  const { teacher } = useAuth();
-  const teacherId = teacher?.teacher_id;
   const reportConfig = useReportShareConfig();
   const classroom = useClassroomDraftAvailability();
   const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
@@ -126,7 +129,9 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
   const [focus, setFocus] = useState(null);
   const [unitId, setUnitId] = useState('');
   const [pickedCodes, setPickedCodes] = useState([]);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(() => currentPlanningNote(teacherId, activeClassId));
+  const [pendingEvidence, setPendingEvidence] = useState(null);
+  const [selectedEvidence, setSelectedEvidence] = useState('');
   const [preferPacing, setPreferPacing] = useState(true);
   const [lessonChoices, setLessonChoices] = useState({});
   const [focusRefresh, setFocusRefresh] = useState(0);
@@ -142,10 +147,16 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
 
   useEffect(() => {
     if (!teacherId || !activeClassId) return;
-    const incoming = takePlanningNote(teacherId, activeClassId);
+    const incoming = peekPlanningNote(teacherId, activeClassId);
     if (incoming) {
-      setNote((current) => appendPlanningNote(current, incoming) ?? current);
-      setEvidenceNotice('Planning evidence added. Review your note before building the preview.');
+      const combined = acceptPlanningNote(teacherId, activeClassId, incoming);
+      if (combined === null) {
+        setPendingEvidence(incoming);
+        setSelectedEvidence(incoming);
+      } else {
+        setNote(combined);
+        setEvidenceNotice('Planning evidence is in your note. Review it before building the preview.');
+      }
     }
   }, [teacherId, activeClassId]);
 
@@ -212,11 +223,39 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
       setEvidenceNotice('Make some room in your planning note, then try again.');
       return false;
     }
-    setNote(combined);
+    editPlanningNote(combined);
     setShowReportShare(false);
     resetPreview();
     setEvidenceNotice('Planning evidence added. Review your note before building the preview.');
     return true;
+  }
+
+  function editPlanningNote(value) {
+    rememberPlanningNote(teacherId, activeClassId, value);
+    setNote(value);
+  }
+
+  function stagePlanningEvidence(summary) {
+    if (planningBusy || !queuePlanningNote(teacherId, activeClassId, summary)) return false;
+    setPendingEvidence(summary);
+    setSelectedEvidence(summary);
+    setEvidenceNotice('');
+    setShowReportShare(false);
+    return true;
+  }
+
+  function resolvePendingEvidence(discard) {
+    if (discard) {
+      finishPlanningNote(teacherId, activeClassId, pendingEvidence);
+    } else {
+      const combined = acceptPlanningNote(teacherId, activeClassId, pendingEvidence, selectedEvidence);
+      if (combined === null) return;
+      setNote(combined);
+      resetPreview();
+      setEvidenceNotice('Planning evidence is in your note. Review it before building the preview.');
+    }
+    setPendingEvidence(null);
+    setSelectedEvidence('');
   }
 
   function resetPreview() {
@@ -491,10 +530,25 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
       )}
 
       {showReportShare && canShare && (
-        <ShareReportPanel classId={activeClassId} {...reportConfig}
-          onClose={() => setShowReportShare(false)} onAddToNextWeek={applyPlanningEvidence} />
+        <ShareReportPanel classId={activeClassId} className={activeClass?.name} planningNote={note} {...reportConfig}
+          onClose={() => setShowReportShare(false)} onAddToNextWeek={applyPlanningEvidence} onStageForNextWeek={stagePlanningEvidence} />
       )}
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
+      {pendingEvidence && (
+        <section className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-4" aria-label="Pending planning evidence">
+          <h2 className="font-serif text-lg">Fit the suggestion into your note</h2>
+          <p className="my-2 text-sm">{planningNoteCapacity(note)} characters are available for a new paragraph. Shorten the class-level suggestion or edit your planning note.</p>
+          <label className="block text-sm font-semibold">Class-level suggestion
+            <textarea value={selectedEvidence} rows={3} onChange={(event) => setSelectedEvidence(event.target.value)}
+              className="mt-1 w-full rounded-xl border border-[var(--border)] p-2" />
+          </label>
+          <div className="mt-2 flex gap-4 text-sm font-semibold">
+            <button type="button" disabled={planningBusy || !selectedEvidence.trim() || appendPlanningNote(note, selectedEvidence) === null}
+              className="rounded-xl bg-[var(--text-dark)] px-3 py-2 text-white disabled:opacity-50" onClick={() => resolvePendingEvidence(false)}>Add to note</button>
+            <button type="button" onClick={() => resolvePendingEvidence(true)}>Discard suggestion</button>
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="week-focus-title" className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -597,7 +651,7 @@ function ClassNextWeek({ activeClassId, activeClass, weekStart, setWeekStart, da
               <label htmlFor="week-note" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
                 {usePacing || focusUnits.length > 0 ? 'Anything else for this week? (optional)' : 'What are you covering?'}
               </label>
-              <textarea id="week-note" value={note} disabled={planningBusy} maxLength={NOTE_LIMIT} rows={5} onChange={e => setNote(e.target.value)}
+              <textarea id="week-note" value={note} disabled={planningBusy} maxLength={NOTE_LIMIT} rows={5} onChange={e => editPlanningNote(e.target.value)}
                 placeholder="For example: microscope lab on Wednesday, no homework on Friday."
                 className="w-full rounded-xl px-3 py-2 text-[13px] resize-none"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
