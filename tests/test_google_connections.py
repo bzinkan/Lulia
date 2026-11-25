@@ -43,6 +43,7 @@ class GoogleConnectionTests(unittest.TestCase):
         url = connections.authorization_url(config, "state", "nonce", "verifier", False)
         args = parse_qs(urlsplit(url).query)
         self.assertEqual({"openid", "email", connections.DRIVE_FILE}, set(args["scope"][0].split()))
+        self.assertEqual(["false"], args.get("include_granted_scopes", ["false"]))
         self.assertEqual(["S256"], args["code_challenge_method"])
         self.assertNotIn("verifier", url)
         self.assertNotIn("drive-secret", url)
@@ -52,10 +53,13 @@ class GoogleConnectionTests(unittest.TestCase):
         config = connections.provider_config("classroom", self.env)
         for requested in (False, True):
             url = connections.authorization_url(config, "state", "nonce", "verifier", requested)
-            scopes = set(parse_qs(urlsplit(url).query)["scope"][0].split())
-            self.assertIn(connections.CLASSROOM_COURSES_READ, scopes)
-            self.assertIn(connections.CLASSROOM_WORK_READ, scopes)
-            self.assertEqual(requested, connections.CLASSROOM_WORK_WRITE in scopes)
+            args = parse_qs(urlsplit(url).query)
+            expected = {"openid", "email", connections.CLASSROOM_COURSES_READ,
+                        "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly"}
+            if requested:
+                expected.add(connections.CLASSROOM_WORK_WRITE)
+            self.assertEqual(expected, set(args["scope"][0].split()))
+            self.assertEqual(["false"], args.get("include_granted_scopes", ["false"]))
 
     def test_missing_scope_and_missing_offline_grant_are_rejected(self):
         now = datetime(2026, 11, 24, tzinfo=timezone.utc)

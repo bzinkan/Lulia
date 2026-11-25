@@ -109,13 +109,13 @@ async def callback(
     try:
         if error in {"admin_policy_enforced", "org_internal", "restricted_client", "access_blocked"}:
             result = "blocked"
-        elif error or not code:
+        elif error == "access_denied":
             result = "denied"
-        else:
+        elif code and not error:
             await connections.finish_authorization(attempt, code)
             result = "connected"
     except connections.GoogleConnectionError as exc:
-        if exc.code in {"blocked", "denied", "account_mismatch"}:
+        if exc.code in {"blocked", "missing_permissions", "missing_draft_permission", "offline_access_missing", "account_mismatch"}:
             result = exc.code
         log.info("google_connection_callback_rejected", extra={"provider": provider, "category": exc.code})
     except Exception as exc:  # Google responses can contain confidential values. Keep them out of logs.

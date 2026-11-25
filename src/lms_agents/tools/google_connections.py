@@ -32,6 +32,7 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
 CLASSROOM_COURSES_READ = "https://www.googleapis.com/auth/classroom.courses.readonly"
 CLASSROOM_WORK_READ = "https://www.googleapis.com/auth/classroom.coursework.students.readonly"
+CLASSROOM_SUBMISSIONS_READ = "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly"
 CLASSROOM_WORK_WRITE = "https://www.googleapis.com/auth/classroom.coursework.students"
 
 
@@ -129,15 +130,17 @@ def _digest(value: str) -> str:
 
 
 def authorization_url(config: ProviderConfig, state: str, nonce: str, verifier: str, write: bool) -> str:
-    scopes = ["openid", "email", *config.scopes]
+    # The consent screen uses Google's canonical name; persisted Classroom grants
+    # use its equivalent coursework name, including connections predating this flow.
+    scopes = [CLASSROOM_SUBMISSIONS_READ if scope == CLASSROOM_WORK_READ else scope for scope in config.scopes]
     if config.provider == "classroom" and write:
         scopes.append(CLASSROOM_WORK_WRITE)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     query = urlencode({
         "client_id": config.client_id, "redirect_uri": config.redirect_uri,
-        "response_type": "code", "scope": " ".join(scopes), "state": state,
+        "response_type": "code", "scope": " ".join(("openid", "email", *scopes)), "state": state,
         "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256",
-        "access_type": "offline", "include_granted_scopes": "true", "prompt": "select_account consent",
+        "access_type": "offline", "prompt": "select_account consent",
     })
     return f"{AUTH_URL}?{query}"
 
@@ -156,31 +159,40 @@ def _token_expiration(payload: dict, now: datetime) -> str:
 
 def _api_scopes(config: ProviderConfig, payload: dict) -> set[str]:
     scopes = set(str(payload.get("scope", "")).split())
-    if config.provider == "classroom" and CLASSROOM_WORK_WRITE in scopes:
-        # Google's write grant also authorizes reads of coursework and submissions.
+    if config.provider == "classroom" and scopes.intersection({CLASSROOM_SUBMISSIONS_READ, CLASSROOM_WORK_WRITE}):
+        # Both the canonical teacher-read grant and teacher-write grant authorize coursework reads.
         scopes.add(CLASSROOM_WORK_READ)
     return scopes
 
 
-def token_from_response(config: ProviderConfig, payload: dict, write: bool, now: datetime) -> tuple[dict, list[str]]:
+def token_from_response(
+    config: ProviderConfig, payload: dict, write: bool, now: datetime, *, same_account: Mapping | None = None,
+) -> tuple[dict | None, list[str]]:
+    """Return validated credentials, or None to keep an identical existing grant."""
     required = set(config.scopes)
-    if config.provider == "classroom" and write:
-        required.add(CLASSROOM_WORK_WRITE)
     returned = _api_scopes(config, payload)
     if not required.issubset(returned):
-        raise GoogleConnectionError("denied", "Google did not grant every requested permission.")
-    refresh_token = payload.get("refresh_token")
-    if not isinstance(refresh_token, str) or not refresh_token:
-        raise GoogleConnectionError("denied", "Google did not grant offline access. Try connecting again.")
-    allowed = set(config.scopes)
+        raise GoogleConnectionError("missing_permissions", "Google did not grant every requested permission.")
     if config.provider == "classroom" and write:
-        allowed.add(CLASSROOM_WORK_WRITE)
+        if CLASSROOM_WORK_WRITE not in returned:
+            raise GoogleConnectionError("missing_draft_permission", "Google did not grant Classroom draft permission.")
+        required.add(CLASSROOM_WORK_WRITE)
     expires_at = _token_expiration(payload, now)
+    refresh_token = payload.get("refresh_token")
+    # Google can omit the refresh token on repeat consent. Only reuse the same
+    # verified account's current grant when its capabilities match exactly.
+    if ("refresh_token" not in payload and same_account and same_account["status"] == "connected"
+            and set(same_account["granted_scopes"]) == required):
+        saved_refresh = decrypt_tokens(same_account["encrypted_tokens"]).get("refresh_token")
+        if isinstance(saved_refresh, str) and saved_refresh:
+            return None, sorted(required)
+    if not isinstance(refresh_token, str) or not refresh_token:
+        raise GoogleConnectionError("offline_access_missing", "Google did not grant offline access. Try connecting again.")
     return {
         "access_token": payload["access_token"],
         "refresh_token": refresh_token,
         "expires_at": expires_at,
-    }, sorted(allowed & returned)
+    }, sorted(required)
 
 
 @contextmanager
@@ -200,9 +212,10 @@ def _lock_teacher(cur, teacher_id: str) -> None:
         raise GoogleConnectionError("disconnected", "This Lulia account cannot connect Google.")
 
 
-def _connection(cur, teacher_id: str, provider: str):
+def _connection(cur, teacher_id: str, provider: str, *, for_update: bool = False):
+    lock = " FOR UPDATE" if for_update else ""
     cur.execute(
-        "SELECT * FROM google_integration_connections WHERE teacher_id = %s AND provider = %s",
+        "SELECT * FROM google_integration_connections WHERE teacher_id = %s AND provider = %s" + lock,
         (teacher_id, provider),
     )
     return cur.fetchone()
@@ -340,10 +353,10 @@ def _verified_identity(claim_token: str, config: ProviderConfig, nonce: str) -> 
 
     claims = verify_oauth2_token(claim_token, fetch_certificate, config.client_id)
     if not hmac.compare_digest(str(claims.get("nonce") or ""), nonce):
-        raise GoogleConnectionError("denied", "Google returned an invalid account confirmation.")
+        raise GoogleConnectionError("failed", "Google returned an invalid account confirmation.")
     subject, email = str(claims.get("sub") or ""), str(claims.get("email") or "").strip()
     if not subject or "@" not in email or claims.get("email_verified") not in (True, "true"):
-        raise GoogleConnectionError("denied", "Google did not verify this account's email.")
+        raise GoogleConnectionError("failed", "Google did not verify this account's email.")
     return subject, email
 
 
@@ -362,28 +375,41 @@ async def _token_request(data: dict) -> dict:
         return payload
     if payload.get("error") == "invalid_grant":
         raise GoogleConnectionError("reconnect", "Google permission expired. Reconnect to continue.")
-    if payload.get("error") in {"admin_policy_enforced", "org_internal", "access_blocked"}:
+    if payload.get("error") in {"admin_policy_enforced", "org_internal", "restricted_client", "access_blocked"}:
         raise GoogleConnectionError("blocked", "Your school may need to allow Lulia in Google Workspace.")
-    raise GoogleConnectionError("denied", "Google could not complete the connection.")
+    raise GoogleConnectionError("unavailable", "Google could not complete the connection.")
 
 
-def _store_connection(attempt: Mapping, subject: str, email: str, tokens: dict, scopes: list[str]) -> None:
+def _store_connection(attempt: Mapping, subject: str, email: str, config: ProviderConfig, payload: dict) -> None:
     teacher_id, provider = str(attempt["teacher_id"]), attempt["provider"]
     with _transaction() as cur:
         _lock_teacher(cur, teacher_id)
         cur.execute(
-            """SELECT 1 FROM google_integration_oauth_attempts
+            """DELETE FROM google_integration_oauth_attempts
                WHERE teacher_id = %s AND provider = %s AND state_digest = %s
                  AND consumed_at IS NOT NULL AND expires_at > now()
-               FOR UPDATE""",
+               RETURNING 1""",
             (teacher_id, provider, attempt["state_digest"]),
         )
         if not cur.fetchone():
             raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
-        current = _connection(cur, teacher_id, provider)
-        if attempt["write_requested"] and (not current or current["google_subject"] != subject):
+        current = _connection(cur, teacher_id, provider, for_update=True)
+        same_account = current if current and current["google_subject"] == subject else None
+        if attempt["write_requested"] and not same_account:
             raise GoogleConnectionError("account_mismatch", "Choose the Google account already connected to Classroom.")
-        if current and current["google_subject"] != subject:
+        tokens, scopes = token_from_response(
+            config, payload, attempt["write_requested"], datetime.now(timezone.utc), same_account=same_account,
+        )
+        if tokens is None:
+            # A simultaneous refresh may already be rotating the saved token.
+            # Preserve its revision and encrypted credentials so it can finish.
+            cur.execute(
+                """UPDATE google_integration_connections SET email = %s, updated_at = now()
+                   WHERE teacher_id = %s AND provider = %s AND email IS DISTINCT FROM %s""",
+                (email, teacher_id, provider, email),
+            )
+            return
+        if current and not same_account:
             # The source mappings and cached recommendations belong to the old account.
             cur.execute(
                 "DELETE FROM google_integration_connections WHERE teacher_id = %s AND provider = %s",
@@ -400,10 +426,6 @@ def _store_connection(attempt: Mapping, subject: str, email: str, tokens: dict, 
                    status = 'connected', updated_at = now()""",
             (teacher_id, provider, subject, email, encrypt_tokens(tokens), scopes, revision),
         )
-        cur.execute(
-            "DELETE FROM google_integration_oauth_attempts WHERE teacher_id = %s AND provider = %s",
-            (teacher_id, provider),
-        )
 
 
 async def finish_authorization(attempt: Mapping, code: str) -> None:
@@ -416,12 +438,11 @@ async def finish_authorization(attempt: Mapping, code: str) -> None:
         "code": code, "client_id": config.client_id, "client_secret": config.client_secret,
         "redirect_uri": config.redirect_uri, "grant_type": "authorization_code", "code_verifier": verifier,
     })
-    tokens, scopes = token_from_response(config, payload, attempt["write_requested"], datetime.now(timezone.utc))
     claim = payload.get("id_token")
     if not isinstance(claim, str) or not claim:
-        raise GoogleConnectionError("denied", "Google returned an invalid account confirmation.")
+        raise GoogleConnectionError("failed", "Google returned an invalid account confirmation.")
     subject, email = await asyncio.to_thread(_verified_identity, claim, config, attempt["nonce"])
-    await asyncio.to_thread(_store_connection, attempt, subject, email, tokens, scopes)
+    await asyncio.to_thread(_store_connection, attempt, subject, email, config, payload)
 
 
 def _load_connection(teacher_id: str, provider: str):
