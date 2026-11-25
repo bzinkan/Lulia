@@ -25,6 +25,7 @@ from typing import Callable, Optional
 NAME = "lulia-prod"
 REGION = "us-east-1"
 REPORT_SHARE_CONFIG = Path(__file__).resolve().parents[1] / "terraform" / "report_share.json"
+PICKER_PARAMETERS = ("GOOGLE_DRIVE_PICKER_DEVELOPER_KEY", "GOOGLE_DRIVE_PICKER_APP_ID")
 ROLLOUT = ("api", "dashboard")
 SNAPSHOTS_KEPT = 5
 SERVICE_TIMEOUT = 25 * 60
@@ -47,7 +48,7 @@ def valid_sha(sha: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{40}", sha or ""))
 
 
-def with_image(task_definition: dict, container: str, image: str) -> dict:
+def with_image(task_definition: dict, container: str, image: str, *, picker_configured: bool = False) -> dict:
     """A copy of a task definition, ready to register, running ``image``."""
     out = {k: v for k, v in task_definition.items() if k not in READ_ONLY_FIELDS}
     out["containerDefinitions"] = [dict(c) for c in task_definition["containerDefinitions"]]
@@ -61,6 +62,16 @@ def with_image(task_definition: dict, container: str, image: str) -> dict:
                 definition["environment"] = [
                     item for item in definition.get("environment", []) if item["name"] not in switches
                 ] + [{"name": name, "value": value} for name, value in switches.items()]
+            if container == "api" and picker_configured:
+                secrets = definition.get("secrets", [])
+                drive_client = next((s["valueFrom"] for s in secrets if s["name"] == "GOOGLE_DRIVE_INTEGRATION_CLIENT_ID"), "")
+                if not drive_client.endswith("/GOOGLE_DRIVE_INTEGRATION_CLIENT_ID"):
+                    raise ReleaseFailed("The API has no Drive client Parameter Store reference for Picker.")
+                prefix = drive_client.rsplit("/", 1)[0]
+                definition["secrets"] = [s for s in secrets if s["name"] not in PICKER_PARAMETERS] + [
+                    {"name": name, "valueFrom": f"{prefix}/{name}"} for name in PICKER_PARAMETERS
+                ]
+                definition["environment"] = [e for e in definition["environment"] if e["name"] not in PICKER_PARAMETERS]
             found = True
     if not found:
         raise ReleaseFailed(f"No container named {container} in {task_definition.get('family')}.")
@@ -100,12 +111,13 @@ class Previous:
 
 class Release:
     def __init__(self, ecs, rds, logs, sha: str, api_image: str, dashboard_image: str,
-                 smoke: Callable[[], None], *, say: Callable[[str], None] = print,
+                 smoke: Callable[[], None], *, picker_configured: bool = False, say: Callable[[str], None] = print,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
         self.ecs, self.rds, self.logs = ecs, rds, logs
         self.sha = sha
         self.images = {"api": api_image, "dashboard": dashboard_image, "migrate": api_image}
         self.smoke = smoke
+        self.picker_configured = picker_configured
         self.say, self.sleep, self.clock = say, sleep, clock
 
     # -- reads ---------------------------------------------------------------
@@ -118,7 +130,8 @@ class Release:
     def _register(self, family_suffix: str, container: str) -> str:
         family = f"{NAME}-{family_suffix}"
         current = self.ecs.describe_task_definition(taskDefinition=family)["taskDefinition"]
-        new = self.ecs.register_task_definition(**with_image(current, container, self.images[container]))
+        definition = with_image(current, container, self.images[container], picker_configured=self.picker_configured)
+        new = self.ecs.register_task_definition(**definition)
         arn = new["taskDefinition"]["taskDefinitionArn"]
         self.say(f"registered {arn.rsplit('/', 1)[-1]}")
         return arn
@@ -272,6 +285,7 @@ def main() -> int:
         session.client("ecs"), session.client("rds"), session.client("logs"), args.sha,
         f"{args.registry}/lulia-api:{args.sha}", f"{args.registry}/lulia-dashboard:{args.sha}",
         lambda: run_smoke(ssm, args.site, args.api, args.files),
+        picker_configured=os.environ.get("DRIVE_PICKER_CONFIGURED") == "true",
     )
     try:
         release.prepare() if args.prepare_only else release.run()

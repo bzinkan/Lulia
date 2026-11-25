@@ -9,12 +9,13 @@ import math
 import re
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from psycopg2.extras import Json, RealDictCursor
+from psycopg2.extras import execute_values, Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 
@@ -24,6 +25,7 @@ CLASSROOM = "https://classroom.googleapis.com/v1"
 MAX_SOURCE_BYTES = 8_000_000
 DRIVE_DOC = "application/vnd.google-apps.document"
 DRIVE_SHEET = "application/vnd.google-apps.spreadsheet"
+DRIVE_FOLDER = "application/vnd.google-apps.folder"
 MIMES = {DRIVE_DOC, DRIVE_SHEET, "text/csv", "application/pdf"}
 DRIVE_FIELDS = "id,name,mimeType,version,modifiedTime,trashed"
 DATE_PATTERN = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
@@ -31,7 +33,10 @@ STANDARD_PATTERN = re.compile(
     r"(?<![\w.])(?:(?:[A-Z]{1,5}\.)?(?:K|\d{1,2})(?:-[A-Z]{1,5})?"
     r"(?:\.[A-Z][A-Z0-9]*|\.[0-9]+){1,4}|(?:K|[1-5]|MS|HS)-[A-Z]+[0-9]+-[0-9]+)(?![\w.])"
 )
-LESSON_PATTERN = re.compile(r"^\s*(?:#{1,6}\s+|(?:unit|week|lesson|day|module|chapter)\s+\d+\b[\s:.-]*)", re.I)
+LESSON_PATTERN = re.compile(
+    r"^\s*(?:#{1,6}\s+|(?:unit|week|lesson|day|module|chapter)\s+\d+\b|"
+    r"(?:lesson(?: plan| title)?|topic|learning objective)\s*:\s*\S)", re.I,
+)
 
 
 class SyncError(ValueError):
@@ -162,8 +167,8 @@ def _q(value: str) -> str:
 
 def drive_file(raw: dict) -> dict:
     mime = raw.get("mimeType")
-    if mime not in MIMES or raw.get("trashed") or not raw.get("id"):
-        raise SyncError("unsupported_file", "Select a Google Doc, Google Sheet, CSV, or text PDF.")
+    if (mime not in MIMES and mime != DRIVE_FOLDER) or raw.get("trashed") or not raw.get("id"):
+        raise SyncError("unsupported_file", "Choose a folder, Google Doc, Google Sheet, CSV, or text PDF.")
     file_id = str(raw["id"])
     return {
         "id": file_id, "name": str(raw.get("name", "Drive file"))[:300],
@@ -230,6 +235,8 @@ class GoogleAPI:
         for _ in range(25):
             page_params = {**params, **({"pageToken": page_token} if page_token else {})}
             result = await self.json("GET", url, params=page_params)
+            if result.get("incompleteSearch"):
+                raise SyncError("incomplete_search", "Google returned a partial listing. Refresh the folder again.", 502)
             rows.extend(result.get(key, []))
             page_token = result.get("nextPageToken")
             if not page_token:
@@ -247,10 +254,11 @@ async def api_for(teacher_id: str, provider: str, *, expected_revision=None, req
 
 async def list_files(teacher_id: str) -> list[dict]:
     api = await api_for(teacher_id, "drive")
-    types = " or ".join(f"mimeType = '{mime}'" for mime in sorted(MIMES))
+    types = " or ".join(f"mimeType = '{mime}'" for mime in sorted(MIMES | {DRIVE_FOLDER}))
     rows = await api.pages(f"{DRIVE}/files", "files", {
         "q": f"trashed = false and ({types})", "pageSize": 100,
-        "fields": f"nextPageToken,files({DRIVE_FIELDS})",
+        "fields": f"nextPageToken,incompleteSearch,files({DRIVE_FIELDS})",
+        "supportsAllDrives": "true", "includeItemsFromAllDrives": "true",
     })
     return [drive_file(raw) for raw in rows]
 
@@ -295,6 +303,11 @@ def source_row(source: dict) -> dict:
     data = source.get("data") or {}
     pacing = data.get("pacing") or {}
     result["has_pacing"] = bool(pacing.get("units")) and not pacing.get("errors", [])
+    result["kind"] = "folder" if source["is_drive_folder"] else ("course" if source["provider"] == "classroom" else "file")
+    result["drive_folder_id"] = source["drive_folder_id"]
+    result["directly_selected"] = source["directly_selected"]
+    if source["is_drive_folder"]:
+        result["folder_file_count"] = data.get("file_count", 0)
     return result
 
 
@@ -313,7 +326,9 @@ async def add_source(teacher_id: str, provider: str, class_id: str, external_id:
             raise SyncError("class_not_found", "Class not found.", 404)
     api = await api_for(teacher_id, provider, expected_revision=state["revision"])
     if provider == "drive":
-        remote = await api.json("GET", f"{DRIVE}/files/{_q(external_id)}", params={"fields": DRIVE_FIELDS})
+        remote = await api.json("GET", f"{DRIVE}/files/{_q(external_id)}", params={
+            "fields": DRIVE_FIELDS, "supportsAllDrives": "true",
+        })
         item = drive_file(remote)
     else:
         item = next((course for course in await active_courses(api) if course["id"] == external_id), None)
@@ -331,20 +346,37 @@ async def add_source(teacher_id: str, provider: str, class_id: str, external_id:
                 (teacher_id, class_id, external_id),
             )
         cur.execute(
-            """INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE SET name=EXCLUDED.name,url=EXCLUDED.url
+            """INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url, is_drive_folder)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE
+               SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE
                RETURNING *""",
-            (str(uuid4()), teacher_id, provider, class_id, item["id"], item["name"], item["url"]),
+            (str(uuid4()), teacher_id, provider, class_id, item["id"], item["name"], item["url"],
+             item.get("mime_type") == DRIVE_FOLDER),
         )
         return source_row(cur.fetchone())
 
 
 def remove_source(teacher_id: str, source_id: str) -> None:
     with transaction() as cur:
-        cur.execute("DELETE FROM google_integration_sources WHERE teacher_id = %s AND id = %s", (teacher_id, source_id))
-        if not cur.rowcount:
+        # Lock in refresh order so unlinking a folder cannot race a membership update.
+        cur.execute("""SELECT 1 FROM google_integration_connections c JOIN google_integration_sources s
+                       USING (teacher_id, provider) WHERE s.teacher_id=%s AND s.id=%s FOR UPDATE OF c""",
+                    (teacher_id, source_id))
+        cur.execute("SELECT * FROM google_integration_sources WHERE teacher_id=%s AND id=%s FOR UPDATE",
+                    (teacher_id, source_id))
+        source = cur.fetchone()
+        if not source:
             raise SyncError("not_found", "Source not found.", 404)
+        if source["drive_folder_id"]:
+            if not source["directly_selected"]:
+                raise SyncError("linked_folder", "Remove the selected folder to stop following its files.", 409)
+            cur.execute("UPDATE google_integration_sources SET directly_selected=FALSE WHERE id=%s", (source_id,))
+            return
+        if source["is_drive_folder"]:
+            cur.execute("""UPDATE google_integration_sources SET drive_folder_id=NULL
+                           WHERE drive_folder_id=%s AND directly_selected""", (source_id,))
+        cur.execute("DELETE FROM google_integration_sources WHERE id=%s", (source_id,))
 
 
 def pacing_preview(teacher_id: str, source_id: str) -> dict:
@@ -372,21 +404,60 @@ def pacing_preview(teacher_id: str, source_id: str) -> dict:
 
 
 def recommendations(teacher_id: str, class_id: str | None) -> list[dict]:
+    from src.lms_agents.tools.class_pacing import pacing_standard_wordings
     from src.lms_agents.tools.google_connections import provider_enabled
     with transaction() as cur:
         cur.execute(
             """SELECT r.id, r.class_id, r.provider, r.kind, r.title, r.detail, r.url, r.counts,
-                      r.source_id, s.error IS NOT NULL AS stale
+                      r.source_id, s.error IS NOT NULL AS stale,
+                      s.data->'lessons'->0->>'title' AS drive_heading, s.data->'standards' AS drive_standards,
+                      CASE WHEN s.data#>'{pacing,errors}' = '[]'::jsonb
+                           THEN s.data#>'{pacing,units,0,lessons,0}' END AS drive_paced_lesson
                FROM google_integration_recommendations r
-               JOIN google_integration_sources s ON s.id = r.source_id
+               JOIN google_integration_sources s ON s.id = r.source_id AND s.teacher_id = r.teacher_id
+                    AND s.class_id = r.class_id AND s.provider = r.provider
                WHERE r.teacher_id = %s AND (%s::uuid IS NULL OR r.class_id = %s)
                  AND r.active AND r.dismissed_at IS NULL ORDER BY r.created_at DESC LIMIT 100""",
             (teacher_id, class_id, class_id),
         )
-        return [
-            {**row, "planner_note": planner_note(row["kind"], row["counts"])}
-            for row in cur.fetchall() if provider_enabled(row["provider"])
-        ]
+        rows = [dict(row) for row in cur.fetchall() if provider_enabled(row["provider"])]
+
+    # Resolve each class's codes in one lookup. Source headings are for teacher
+    # review only; the handoff can use catalog-matched codes and fixed guidance.
+    by_class = {}
+    for row in rows:
+        if row["drive_paced_lesson"]:
+            row["drive_standards"] = row["drive_paced_lesson"].get("target_standards") or []
+        if row["provider"] == "drive" and row["drive_standards"]:
+            by_class.setdefault(row["class_id"], []).extend(row["drive_standards"])
+    verified = {
+        key: pacing_standard_wordings(str(key), teacher_id, list(dict.fromkeys(codes)))
+        for key, codes in by_class.items()
+    }
+    for row in rows:
+        heading = row.pop("drive_heading")
+        codes = row.pop("drive_standards") or []
+        paced = row.pop("drive_paced_lesson") or {}
+        heading = paced.get("title") or heading
+        row["planner_note"] = planner_note(row["kind"], row["counts"])
+        if row["provider"] != "drive" or row["kind"] != "pacing":
+            continue
+        catalog = verified.get(row["class_id"], {})
+        matched = [code for code in codes if code in catalog and STANDARD_PATTERN.fullmatch(code)][:3]
+        if not heading and not matched:
+            continue
+        focus = ", ".join(matched) if matched else "the selected lesson"
+        if paced.get("kind") == "assessment":
+            instruction = f"Schedule an assessment for {focus} and plan a follow-up based on the results."
+        elif paced.get("periods", 1) > 1:
+            instruction = (f"Spread practice for {focus} over {paced['periods']} periods, "
+                           "beginning with guided practice and ending with an independent check.")
+        else:
+            instruction = f"Plan guided practice for {focus}, then use a short exit ticket to check understanding."
+        excerpt = f'Your guide includes “{heading}”. ' if heading else ''
+        row["detail"] = f"{excerpt}{instruction} {row['detail']}"
+        row["planner_note"] = instruction
+    return rows
 
 
 def dismiss_recommendation(teacher_id: str, recommendation_id: str) -> None:
@@ -418,7 +489,11 @@ def _pdf_text(body: bytes) -> str:
 
 async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, list[dict]]:
     base = f"{DRIVE}/files/{_q(source['external_id'])}"
-    item = drive_file(await api.json("GET", base, params={"fields": DRIVE_FIELDS}))
+    metadata = await api.json("GET", base, params={"fields": DRIVE_FIELDS + ",parents", "supportsAllDrives": "true"})
+    parent = source.get("expected_folder_external_id")
+    if parent and not source["directly_selected"] and parent not in metadata.get("parents", []):
+        raise SyncError("moved_file", "The file moved out of the selected folder.", 409)
+    item = drive_file(metadata)
     if item["version"] and source["version"] == item["version"]:
         return item, None, []
     mime = item["mime_type"]
@@ -427,7 +502,7 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
             "mimeType": "text/markdown" if mime == DRIVE_DOC else "text/csv",
         })
     else:
-        response = await api.request("GET", base, params={"alt": "media"})
+        response = await api.request("GET", base, params={"alt": "media", "supportsAllDrives": "true"})
     content = await asyncio.to_thread(_pdf_text, response.content) if mime == "application/pdf" else response.text
     try:
         data = drive_signals(content, is_csv=mime in {DRIVE_SHEET, "text/csv"})
@@ -500,8 +575,17 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
     return {**item, "version": None}, {"assignments": rows}, recs
 
 
-def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None):
+def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None, source_id: str | None = None):
     with transaction() as cur:
+        if source_id:
+            cur.execute("SELECT * FROM google_integration_sources WHERE id=%s AND teacher_id=%s AND provider=%s",
+                        (source_id, teacher_id, provider))
+            target = cur.fetchone()
+            if not target:
+                raise SyncError("not_found", "Source not found.", 404)
+            # Folder-only files must still be members before they can be checked.
+            if not target["directly_selected"]:
+                source_id = target["drive_folder_id"]
         state = connection_state(cur, teacher_id, provider, lock=True)
         if daily_day is not None and not state["daily_enabled"]:
             return None
@@ -520,20 +604,44 @@ def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None):
         )
         if not cur.fetchone():
             return None
-        cur.execute("SELECT * FROM google_integration_sources WHERE teacher_id = %s AND provider = %s ORDER BY id",
-                    (teacher_id, provider))
+        cur.execute("""SELECT s.*, parent.external_id AS expected_folder_external_id FROM google_integration_sources s
+                       LEFT JOIN google_integration_sources parent ON parent.id=s.drive_folder_id
+                       WHERE s.teacher_id=%s AND s.provider=%s AND (%s::uuid IS NULL OR s.id=%s) ORDER BY s.id""",
+                    (teacher_id, provider, source_id, source_id))
         return state, lease, [dict(row) for row in cur.fetchall()]
+
+
+def _assert_refresh(cur, teacher_id, provider, revision, lease):
+    assert_connection(cur, teacher_id, provider, revision)
+    cur.execute("SELECT 1 FROM google_integration_refresh WHERE teacher_id=%s AND provider=%s AND lease_id=%s",
+                (teacher_id, provider, lease))
+    if not cur.fetchone():
+        raise SyncError("stale", "This refresh is no longer active.", 409)
+
+
+def _drive_membership_matches(cur, teacher_id, source):
+    cur.execute("""SELECT 1 FROM google_integration_sources
+                   WHERE id=%s AND teacher_id=%s AND provider='drive' AND class_id=%s
+                   AND is_drive_folder=%s AND directly_selected=%s
+                   AND drive_folder_id IS NOT DISTINCT FROM %s::uuid""",
+                (source["id"], teacher_id, source["class_id"], source["is_drive_folder"],
+                 source["directly_selected"], source["drive_folder_id"]))
+    return bool(cur.fetchone())
+
+
+def _check_drive_source(teacher_id, revision, lease, source):
+    with transaction() as cur:
+        _assert_refresh(cur, teacher_id, "drive", revision, lease)
+        if not _drive_membership_matches(cur, teacher_id, source):
+            raise SyncError("source_changed", "This Drive source changed during the check.", 409)
+        return True
 
 
 def _write_source(teacher_id, provider, revision, lease, source, item=None, data=None, recs=(), error=None) -> bool:
     with transaction() as cur:
-        assert_connection(cur, teacher_id, provider, revision)
-        cur.execute(
-            "SELECT 1 FROM google_integration_refresh WHERE teacher_id=%s AND provider=%s AND lease_id=%s",
-            (teacher_id, provider, lease),
-        )
-        if not cur.fetchone():
-            raise SyncError("stale", "This refresh is no longer active.", 409)
+        _assert_refresh(cur, teacher_id, provider, revision, lease)
+        if provider == "drive" and not _drive_membership_matches(cur, teacher_id, source):
+            return False
         if error:
             cur.execute("UPDATE google_integration_sources SET error=%s WHERE id=%s AND teacher_id=%s",
                         (error, source["id"], teacher_id))
@@ -604,11 +712,86 @@ def _connection_is_current(teacher_id, provider, revision):
         return connection_state(cur, teacher_id, provider)["revision"] == revision
 
 
-async def refresh_sources(teacher_id: str, provider: str, *, daily_day: date | None = None) -> dict:
+async def _read_folder(api: GoogleAPI, source: dict) -> tuple[dict, list[dict]]:
+    external_id = source["external_id"]
+    raw = await api.json("GET", f"{DRIVE}/files/{_q(external_id)}", params={
+        "fields": DRIVE_FIELDS + ",driveId", "supportsAllDrives": "true",
+    })
+    folder = drive_file(raw)
+    if folder["mime_type"] != DRIVE_FOLDER:
+        raise SyncError("not_found", "This Drive folder is unavailable.", 404)
+    # Validate before interpolating a Drive query literal. The source was
+    # originally selected by ID, and a shared drive ID only sets the corpus.
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", external_id):
+        raise SyncError("invalid_folder", "Invalid Drive folder ID.")
+    types = " or ".join(f"mimeType = '{mime}'" for mime in sorted(MIMES))
+    params = {
+        "q": f"'{external_id}' in parents and trashed = false and ({types})",
+        "fields": f"nextPageToken,incompleteSearch,files({DRIVE_FIELDS})",
+        "pageSize": 100, "supportsAllDrives": "true", "includeItemsFromAllDrives": "true",
+    }
+    if raw.get("driveId"):
+        params.update(corpora="drive", driveId=raw["driveId"])
+    children = await api.pages(f"{DRIVE}/files", "files", params)
+    return folder, [drive_file(child) for child in children if child.get("mimeType") in MIMES and not child.get("trashed")]
+
+
+def _reconcile_drive_folders(teacher_id, revision, lease, listings, failures, *, scoped):
+    """Reconcile complete listings under the same lease used by file reads."""
+    with transaction() as cur:
+        _assert_refresh(cur, teacher_id, "drive", revision, lease)
+        folder_ids = [source["id"] for source, _, _ in listings] + [source["id"] for source, _ in failures]
+        cur.execute("""SELECT id FROM google_integration_sources WHERE teacher_id=%s AND is_drive_folder
+                       AND id=ANY(%s::uuid[]) FOR UPDATE""", (teacher_id, folder_ids))
+        live = {row["id"] for row in cur.fetchall()}
+        checked = []
+        for source, folder, children in listings:
+            if source["id"] not in live:
+                continue
+            # A file mapped directly or moved between tracked folders keeps its
+            # stable source ID, pacing preview, and dismissed recommendations.
+            children = {child["id"]: child for child in children}
+            checked.append((source["id"], list(children)))
+            if children:
+                execute_values(
+                    cur,
+                    """INSERT INTO google_integration_sources
+                           (id,teacher_id,provider,class_id,external_id,name,url,drive_folder_id,directly_selected)
+                       VALUES %s ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE
+                       SET name=EXCLUDED.name,url=EXCLUDED.url,drive_folder_id=EXCLUDED.drive_folder_id""",
+                    [(str(uuid4()), teacher_id, "drive", source["class_id"], child["id"], child["name"],
+                      child["url"], source["id"], False) for child in children.values()],
+                )
+            cur.execute("""UPDATE google_integration_sources SET name=%s,url=%s,version=%s,data=%s,
+                           last_success_at=NOW(),error=NULL WHERE id=%s""",
+                        (folder["name"], folder["url"], folder["version"], Json({"file_count": len(children)}), source["id"]))
+        # Apply all moves before removing old memberships, whichever order the
+        # folders were returned in. A listing error never authorizes removal.
+        for folder_id, child_ids in checked:
+            cur.execute("""UPDATE google_integration_sources SET drive_folder_id=NULL WHERE drive_folder_id=%s
+                           AND directly_selected AND NOT (external_id=ANY(%s::text[]))""", (folder_id, child_ids))
+            cur.execute("""DELETE FROM google_integration_sources WHERE drive_folder_id=%s AND NOT directly_selected
+                           AND NOT (external_id=ANY(%s::text[]))""", (folder_id, child_ids))
+        for source, error in failures:
+            cur.execute("""UPDATE google_integration_sources SET error=%s WHERE teacher_id=%s
+                           AND (id=%s OR (drive_folder_id=%s AND NOT directly_selected))""",
+                        (error, teacher_id, source["id"], source["id"]))
+        checked_ids = [folder_id for folder_id, _ in checked]
+        cur.execute("""SELECT s.*, parent.external_id AS expected_folder_external_id FROM google_integration_sources s
+                       LEFT JOIN google_integration_sources parent ON parent.id=s.drive_folder_id
+                       WHERE s.teacher_id=%s AND s.provider='drive' AND NOT s.is_drive_folder
+                       AND (s.drive_folder_id=ANY(%s::uuid[]) OR (%s AND s.directly_selected))
+                       ORDER BY s.id""", (teacher_id, checked_ids, not scoped))
+        return [dict(row) for row in cur.fetchall()], len(checked)
+
+
+async def refresh_sources(
+    teacher_id: str, provider: str, *, daily_day: date | None = None, source_id: str | None = None,
+) -> dict:
     from src.lms_agents.tools.google_connections import GoogleConnectionError, provider_enabled
     if not provider_enabled(provider):
         raise SyncError("disabled", "This Google connection is unavailable.", 404)
-    claim = await asyncio.to_thread(_claim_refresh, teacher_id, provider, daily_day)
+    claim = await asyncio.to_thread(_claim_refresh, teacher_id, provider, daily_day, source_id)
     if not claim:
         return {"updated": 0, "failed": 0, "skipped": True}
     state, lease, sources = claim
@@ -619,19 +802,42 @@ async def refresh_sources(teacher_id: str, provider: str, *, daily_day: date | N
             return {"updated": 0, "failed": 0}
         api = await api_for(teacher_id, provider, expected_revision=revision)
         api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, provider, revision)
+        folders = [row for row in sources if row["is_drive_folder"]]
+        if folders:
+            listings, failures = [], []
+            for folder in folders:
+                try:
+                    api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, folder)
+                    item, children = await _read_folder(api, folder)
+                    listings.append((folder, item, children))
+                except SyncError as exc:
+                    if exc.code == "source_changed":
+                        continue
+                    if exc.code in {"reconnect", "stale", "disconnected"}:
+                        if exc.code == "reconnect":
+                            await asyncio.to_thread(_mark_reconnect, teacher_id, provider, revision)
+                        raise
+                    failures.append((folder, exc.code))
+            sources, updated = await asyncio.to_thread(
+                _reconcile_drive_folders, teacher_id, revision, lease, listings, failures, scoped=source_id is not None,
+            )
+            failed += len(failures)
         try:
             today = datetime.now(ZoneInfo(state["timezone"])).date()
         except ZoneInfoNotFoundError:
             today = datetime.now(timezone.utc).date()
         for source in sources:
             try:
-                result = (
-                    await _read_drive(api, source) if provider == "drive"
-                    else await _read_classroom(api, source, today)
-                )
+                if provider == "drive":
+                    api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, source)
+                    result = await _read_drive(api, source)
+                else:
+                    result = await _read_classroom(api, source, today)
                 if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):
                     updated += 1
             except SyncError as exc:
+                if exc.code == "source_changed":
+                    continue
                 if exc.code in {"stale", "disconnected"}:
                     break
                 if exc.code == "reconnect":
@@ -639,8 +845,8 @@ async def refresh_sources(teacher_id: str, provider: str, *, daily_day: date | N
                     failed += 1
                     break
                 try:
-                    await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, error=exc.code)
-                    failed += 1
+                    if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, error=exc.code):
+                        failed += 1
                 except SyncError as write_error:
                     if write_error.code in {"stale", "disconnected", "reconnect"}:
                         break
@@ -652,7 +858,7 @@ async def refresh_sources(teacher_id: str, provider: str, *, daily_day: date | N
             await asyncio.to_thread(_mark_reconnect, teacher_id, provider, revision)
         raise
     finally:
-        await asyncio.to_thread(_finish_refresh, teacher_id, provider, revision, lease, updated, not sources)
+        await asyncio.to_thread(_finish_refresh, teacher_id, provider, revision, lease, updated, not claim[2])
     log.info("Google refresh finished: provider=%s updated=%s failed=%s", provider, updated, failed)
     return {"updated": updated, "failed": failed}
 

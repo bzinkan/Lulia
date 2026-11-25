@@ -153,7 +153,7 @@ async def picker_token(teacher_id: str = Depends(require_teacher)):
     app_id = os.environ.get("GOOGLE_DRIVE_PICKER_APP_ID", "").strip()
     try:
         connections.require_provider("drive")
-        if not key or not app_id.isdecimal():
+        if not key or key == "unset" or not app_id.isascii() or not app_id.isdecimal():
             raise connections.GoogleConnectionError("unavailable", "Drive Picker is not configured.")
         access_token = await connections.get_access_token(teacher_id, "drive")
     except connections.GoogleConnectionError as exc:

@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BookOpen, HardDrive, RefreshCw } from 'lucide-react';
+import { BookOpen, Folder, HardDrive, RefreshCw } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
-import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveFile, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
+import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
 const services = [
-  { id: 'drive', name: 'Google Drive', icon: HardDrive, description: 'Connect selected pacing guides and teaching files.' },
+  { id: 'drive', name: 'Google Drive', icon: HardDrive, description: 'Choose pacing guides and lesson plans for this class. Review suggestions in Next Week.' },
   { id: 'classroom', name: 'Google Classroom', icon: BookOpen, description: 'Link a Classroom course to a Lulia class for planning and assignment drafts.' },
 ];
 
@@ -36,20 +36,48 @@ function callbackNotice() {
   return { message, back: path ? { path, label } : null };
 }
 
-function SourceList({ sources, classes, onRemove, busy }) {
+function SourceName({ source }) {
+  const url = allowedGoogleUrl(source.url);
+  return url
+    ? <a className="font-medium underline" href={url} target="_blank" rel="noreferrer">{source.name}</a>
+    : <span className="font-medium">{source.name}</span>;
+}
+
+function SourceList({ sources, classes, onRemove, onChooseFiles, busy, canChoose }) {
   if (!sources.length) return <p className="text-sm text-gray-500">No sources selected.</p>;
   return (
     <ul className="space-y-2">
-      {sources.map((source) => {
-        const url = allowedGoogleUrl(source.url);
+      {sources.filter(source => !source.drive_folder_id).map((source) => {
+        const folder = source.kind === 'folder';
+        const children = folder ? sources.filter(child => child.drive_folder_id === source.id) : [];
         const className = classes.find((item) => item.class_id === source.class_id)?.name ?? 'Class';
         return (
           <li key={source.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2 text-sm">
-            <div>
-              {url ? <a className="font-medium underline" href={url} target="_blank" rel="noreferrer">{source.name}</a> : <span className="font-medium">{source.name}</span>}
-              <p className="text-xs text-gray-500">{className}{source.error ? ' · Using the last available results' : ''}</p>
+            <div className="min-w-0">
+              {folder && <Folder className="mr-1 inline-block h-4 w-4" aria-label="Folder" />}
+              <SourceName source={source} />
+              <p className="text-xs text-gray-500">{className}{source.error ? ' · Last check incomplete' : ''}</p>
             </div>
             <button type="button" className={button} disabled={busy} onClick={() => onRemove(source.id)}>Remove</button>
+            {folder && (
+              <div className="w-full space-y-2">
+                {children.length > 0 ? (
+                  <details>
+                    <summary className="cursor-pointer">{children.length} linked {children.length === 1 ? 'file' : 'files'}</summary>
+                    <ul className="ml-5 mt-1 space-y-1">
+                      {children.map(child => (
+                        <li key={child.id}>
+                          <SourceName source={child} />
+                          {child.error && <span className="ml-2 text-xs">Last check incomplete</span>}
+                          {child.directly_selected && <button type="button" className="ml-2 text-xs underline" disabled={busy} onClick={() => onRemove(child.id)}>Remove individual link</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : <p className="text-gray-600">No planning files linked yet.</p>}
+                <button className={button} type="button" disabled={busy || !canChoose} onClick={() => onChooseFiles(source)}>Choose files in this folder</button>
+              </div>
+            )}
           </li>
         );
       })}
@@ -76,9 +104,12 @@ export default function GoogleSettings() {
     setProviders(response.providers);
     if (Object.values(response.providers).some((item) => item.status !== 'disconnected')) {
       const data = await googleRequest('/sources', { signal });
-      if (!signal?.aborted) setSources(data.sources || []);
+      const rows = data.sources || [];
+      if (!signal?.aborted) setSources(rows);
+      return rows;
     } else {
       setSources([]);
+      return [];
     }
   }
 
@@ -111,13 +142,31 @@ export default function GoogleSettings() {
     }
   }
 
-  function addDriveFile() {
+  function chooseDriveSource(kind, folder) {
     return act('drive', async () => {
-      const fileId = await pickGoogleDriveFile();
-      if (!fileId) return;
-      await googleJson('/drive/sources', 'PUT', { class_id: selectedClass, external_id: fileId });
-      return 'Drive file added.';
-    });
+      const ids = await pickGoogleDriveItems(kind, folder?.external_id);
+      if (!ids.length) return;
+      const source = folder || (await googleJson('/drive/sources', 'PUT', {
+        class_id: selectedClass, external_id: ids[0],
+      })).source;
+      // Picker grants per-file access. Refresh rechecks membership in the selected folder on Drive.
+      let result;
+      try {
+        result = await googleRequest('/sources/' + encodeURIComponent(source.id) + '/refresh', { method: 'POST' });
+      } catch (cause) {
+        await load();
+        return 'Source linked. ' + integrationError(cause).message;
+      }
+      const rows = await load();
+      if (result.failed) return 'Source linked. Some content could not be read. Use Refresh now to try again.';
+      if (result.skipped) return 'Source linked. A check is in progress. Refresh to see the results.';
+      if (folder) {
+        const linked = new Set(rows.filter(row => row.drive_folder_id === folder.id).map(row => row.external_id));
+        const count = ids.filter(id => linked.has(id)).length;
+        if (count < ids.length) return `Found ${count} of ${ids.length} selected files in this folder. Choose files directly inside it.`;
+      }
+      return source.kind === 'folder' ? 'Folder checked. Its linked files are listed below.' : 'Drive file linked and checked.';
+    }, { reload: false });
   }
 
   function addCourse() {
@@ -139,6 +188,7 @@ export default function GoogleSettings() {
   function refresh(provider) {
     return act(provider, async () => {
       const result = await googleRequest('/' + provider + '/refresh', { method: 'POST' });
+      if (result.skipped) return 'A check is already in progress. Refresh again shortly to see the results.';
       if (result.failed) return `Checked Google. ${result.failed} source${result.failed === 1 ? '' : 's'} could not refresh.`;
       return 'Sources checked.';
     });
@@ -206,7 +256,14 @@ export default function GoogleSettings() {
                         })}>Disconnect</button>
                       </div>
                       {id === 'drive' && (
-                        <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={addDriveFile}>Choose Drive file</button>
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-2">
+                            <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={() => chooseDriveSource('file')}>Choose Drive file</button>
+                            <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={() => chooseDriveSource('folder')}>Choose Drive folder</button>
+                          </div>
+                          <p className="text-xs text-gray-600">Lulia can read Google Docs, the first tab of a Google Sheet, CSVs, and PDFs with selectable text.</p>
+                          <p className="text-xs text-gray-600">Linking a folder adds supported files directly inside it that Lulia can already open. Choose more files inside the folder to grant access. Link subfolders separately.</p>
+                        </div>
                       )}
                       {id === 'classroom' && !courses && (
                         <button className={button} type="button" disabled={Boolean(busy) || reconnect || !state.enabled || !selectedClass} onClick={() => act(id, async () => {
@@ -223,7 +280,8 @@ export default function GoogleSettings() {
                           <button className={button} type="button" disabled={Boolean(busy) || !courseId || !selectedClass || reconnect || !state.enabled} onClick={addCourse}>Link course</button>
                         </div>
                       )}
-                      <SourceList sources={serviceSources} classes={classes} busy={Boolean(busy)} onRemove={(sourceId) => act(id, async () => {
+                      <SourceList sources={serviceSources} classes={classes} busy={Boolean(busy)} canChoose={state.connected && !reconnect}
+                        onChooseFiles={folder => chooseDriveSource('file', folder)} onRemove={(sourceId) => act(id, async () => {
                         await googleRequest('/sources/' + encodeURIComponent(sourceId), { method: 'DELETE' });
                         return 'Source removed.';
                       })} />

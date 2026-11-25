@@ -83,6 +83,12 @@ async def refresh(provider: Provider, teacher_id: Teacher):
         return await sync.refresh_sources(teacher_id, provider)
 
 
+@router.post("/sources/{source_id}/refresh")
+async def refresh_drive_source(source_id: UUID, teacher_id: Teacher):
+    with service_errors():
+        return await sync.refresh_sources(teacher_id, "drive", source_id=str(source_id))
+
+
 @router.get("/sources/{source_id}/pacing")
 async def pacing(source_id: UUID, teacher_id: Teacher):
     with service_errors():
