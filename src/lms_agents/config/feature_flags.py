@@ -42,6 +42,7 @@ The whole AI-generation pipeline is preserved so that launch can prefer curated
 materials without deleting or forking the existing generation system.
 """
 import os
+import re
 
 _VALID = ("library", "generate")
 _MODES = ("launch", "full")
@@ -111,6 +112,14 @@ def report_share_surfaces() -> list[str]:
         for surface in ("browser", "window")
     }
     return sorted({value.strip() for value in configured} & valid)
+
+
+def report_share_extension_ids() -> list[str]:
+    """Chrome extension IDs of Lulia for Chrome that Share a Report may ask for a
+    reading. Empty (the default) leaves screen sharing as the only way in."""
+    configured = os.environ.get("LULIA_REPORT_SHARE_EXTENSION_IDS", "").lower().split(",")
+    ids = [value.strip() for value in configured]
+    return list(dict.fromkeys(value for value in ids if re.fullmatch(r"[a-p]{32}", value)))
 
 
 def report_share_synthetic() -> bool:

@@ -3,11 +3,13 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { MonitorUp, Square, X } from 'lucide-react';
 import { makeReview, mergeFrame, readReportFrame, requiresReportConfirmation, supportedReports } from './reportEvidence.mjs';
+import { cleanReading, frameFromReading } from './extensionReading.mjs';
 import { NOTE_LIMIT, appendPlanningNote, planningNoteCapacity } from '@/lib/integrationHandoff.mjs';
 import ReportSkillReview from './ReportSkillReview';
 import ReviewedExport from './ReviewedExport';
 import { draftReducer, emptyDrafts, gradeForReview, growthForReview, hasDraftWork } from './reviewDrafts.mjs';
 import { syntheticTokens } from './syntheticReports.mjs';
+import { useLuliaForChrome } from './useLuliaForChrome';
 import { useReportCapture } from './useReportCapture';
 
 const EMPTY_PROVIDERS = [];
@@ -51,6 +53,7 @@ export function ShareReportPanel({
   approvedProviders = EMPTY_PROVIDERS,
   approvedReportModes = EMPTY_MODES,
   approvedSurfaces = EMPTY_PROVIDERS,
+  extensionIds = EMPTY_PROVIDERS,
   allowSynthetic = false,
 }) {
   const dialog = useRef(null);
@@ -184,6 +187,50 @@ export function ShareReportPanel({
     });
   }
 
+  // A reading from Lulia for Chrome goes through the same reader and the same
+  // confirmation as a shared tab. It never leaves this browser.
+  function receiveReading(raw) {
+    const reading = cleanReading(raw);
+    if (!reading) {
+      setNotice('Lulia for Chrome sent a page Lulia could not read. Click it again on the report tab.');
+      return;
+    }
+    const name = supportedReports[reading.provider].name;
+    if (!allowed.includes(reading.provider)) {
+      setNotice(name + ' reports are not turned on for this account yet.');
+      return;
+    }
+    const current = reading.provider === activeProvider ? evidenceRef.current : null;
+    const frame = frameFromReading(reading, current?.context);
+    if (!frame) {
+      setNotice('That page is not a ' + name + ' report Lulia knows. Open ' + (reading.provider === 'ixl' ? 'the Score Grid' : 'a supported report') + ' and click Lulia for Chrome again.');
+      return;
+    }
+    const longer = reading.cut ? 'Lulia read the first 400 rows of a longer report.' : '';
+    if (current && !requiresReportConfirmation(current, frame)) {
+      const next = mergeFrame(current, frame);
+      evidenceRef.current = next;
+      setEvidence(next);
+      setNotice(longer);
+      return;
+    }
+    if (current) {
+      stop();
+      setPending(frame);
+      setNotice(longer);
+      return;
+    }
+    if (!mayDiscard()) return;
+    stop();
+    resetReview();
+    setProvider(reading.provider);
+    setMode('lessons');
+    setGrading(reading.provider === 'ixl' ? 'goal' : 'proportional');
+    setPending(frame);
+    setNotice(longer);
+  }
+  const extensionReady = useLuliaForChrome(extensionIds, receiveReading);
+
   function handleClose() {
     stop();
     resetReview();
@@ -261,7 +308,12 @@ export function ShareReportPanel({
               {supportedReports[activeProvider] && (
                 <p className="mt-2 text-xs text-[var(--text-mid)]">
                   Supported reports include {supportedReports[activeProvider].reports.map((report) => report[1]).join(', ')}. Pick only the report tab or its own window.
-                  {activeProvider === 'ixl' && ' If student column labels are rotated in the Score Grid, use the Skill Score Chart for a class review.'}
+                  {activeProvider === 'ixl' && !extensionReady && ' If student column labels are rotated in the Score Grid, use the Skill Score Chart for a class review.'}
+                </p>
+              )}
+              {extensionReady && (
+                <p className="mt-2 text-xs text-[var(--text-mid)]" role="status">
+                  Lulia for Chrome is on. Open the report in its own tab and click the Lulia icon in Chrome&apos;s toolbar. The rows come here for you to confirm, and student names stay in this browser.
                 </p>
               )}
             </>

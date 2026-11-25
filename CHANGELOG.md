@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 71 — Lulia for Chrome: one click hands a report tab to Share a Report (2026-11-25)
+
+Brian asked why Share a Report can't read a report tab the way the Claude or Codex browser extensions do. A website can't read another site's tab; an installed extension can, when the teacher clicks it. He read the plan (`docs/LULIA_FOR_CHROME_PLAN.md`: the install prompt, the Chrome Web Store's one-time $5 fee and review, school-managed devices, IXL first) and chose to build the IXL Score Grid path in this repo. Screen sharing stays as the way in that needs nothing installed.
+
+- `extension/` is a Manifest V3 extension with `activeTab`, `scripting` and `storage` only: no host permissions, no content scripts, no network calls. Clicking its icon reads the clicked tab once, and only on `ixl.com`, `quill.org` or `brainpop.com` (`handoff.hostProvider`). `reportPage.readReportPage` reads text, not pixels: headings, the filter labels Lulia knows (Class, Date range and a few more, from select boxes, definition lists or "Label: value" lines) and the cells of the largest `<table>` or ARIA grid, with hidden text left out. IXL's turned-on-their-side student names are plain text this way.
+- The handoff never reaches Lulia's server. The reading waits in `chrome.storage.session` (memory only) for at most ten minutes, and Share a Report collects it through `externally_connectable`, which Chrome opens only to `lulialessonlab.com` (and localhost for an unpacked copy), asking only the extension IDs Lulia is configured with (`useLuliaForChrome`). There is no `window.postMessage` path. It is handed over once and deleted. With Share a Report open, that tab comes forward; with none open, the extension opens `/dashboard?report=extension`, which opens the panel.
+- `extensionReading.mjs` checks the reading again, lays the table out as the tokens the OCR path produces and runs `reportEvidence.readReportFrame`, so the report must still be one Lulia knows, and the Confirm report step, counts, duplicate names, grades and Next Week rules are unchanged. A second click on the same page merges with no question.
+- Off by default: `LULIA_REPORT_SHARE_EXTENSION_IDS` (served as `report_share_extension_ids` in `/api/v1/config`) lists the IDs Lulia accepts; production has none until the store assigns one. The provider and mode flags apply to both paths. The unpacked copy has a pinned development ID, `amkphjjhladbnifgbibnckafibhohaln`; `extension/scripts/build-store.mjs` writes the store copy without the key and without localhost.
+- Checked end to end in Chrome 157 with the unpacked extension (loaded and pressed through the DevTools pipe) against a local Lulia: one press on the IXL Score Grid fixture showed "IXL Score Grid · Class: Room 12 Math · Date range: Nov 1, 2026 – Nov 21, 2026" to confirm, then "6 student rows read", both with Share a Report open and with no Lulia tab open. Chrome's own `management.getPermissionWarningsByManifest` lists no install warnings for the store copy. Not checked: a real IXL page (the fixture follows IXL's user guide, not its markup), a click by hand, and the Web Store.
+
+Tests: `extension/tests/reportPage.test.mjs`, `extension/tests/handoff.test.mjs` (16, now in CI), `dashboard/tests/extensionReading.test.mjs` (9), `tests/test_google_signin.py` (the config flags).
+
 ## Phase 70 — Google's own icons, and a key that matches the app (2026-11-25)
 
 Brian asked for the real Drive and Classroom icons on the Settings cards, and for the Password key to match the app's other icons.

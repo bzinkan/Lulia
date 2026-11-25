@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from './api';
 import { useAuth } from '@/components/AuthContext';
+import { extensionIds } from '@/components/report-share/extensionReading.mjs';
 
-const disabled = { approvedProviders: [], approvedReportModes: {}, approvedSurfaces: [], allowSynthetic: false };
+const disabled = { approvedProviders: [], approvedReportModes: {}, approvedSurfaces: [], extensionIds: [], allowSynthetic: false };
 
 export function useReportShareConfig() {
   const [config, setConfig] = useState(disabled);
@@ -18,6 +19,7 @@ export function useReportShareConfig() {
           approvedProviders: response.report_share_providers ?? [],
           approvedReportModes: response.report_share_modes ?? {},
           approvedSurfaces: response.report_share_surfaces ?? [],
+          extensionIds: extensionIds(response.report_share_extension_ids),
           allowSynthetic: response.report_share_synthetic === true,
         });
       }

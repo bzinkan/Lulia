@@ -34,6 +34,18 @@ export default function DashboardPage() {
   const [sharingClassId, setSharingClassId] = useState(null);
   const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
   useEffect(() => { setSharingClassId(null); }, [activeClassId]);
+  // Lulia for Chrome opens /dashboard?report=extension when no Share a Report
+  // is open; open it here so the panel can collect the reading.
+  const extensionOn = reportConfig.extensionIds.length > 0;
+  useEffect(() => {
+    if (!activeClassId || !canShare || !extensionOn) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('report') !== 'extension') return;
+    params.delete('report');
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    setSharingClassId(activeClassId);
+  }, [activeClassId, canShare, extensionOn]);
 
   function useInNextWeek(summary) {
     if (!queuePlanningNote(teacher?.teacher_id, activeClassId, summary)) return false;

@@ -158,8 +158,8 @@ async def public_config():
     billing UI show. Lets the product mode be flipped via backend env with no
     frontend rebuild. See config.feature_flags."""
     from src.lms_agents.config.feature_flags import (
-        billing_enabled, material_source, product_mode, report_share_modes, report_share_providers,
-        report_share_surfaces, report_share_synthetic,
+        billing_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
+        report_share_providers, report_share_surfaces, report_share_synthetic,
     )
     return {
         "product_mode": product_mode(),
@@ -169,6 +169,7 @@ async def public_config():
         "report_share_synthetic": report_share_synthetic(),
         "report_share_modes": report_share_modes(),
         "report_share_surfaces": report_share_surfaces(),
+        "report_share_extension_ids": report_share_extension_ids(),
     }
 
 
