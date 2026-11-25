@@ -1,4 +1,4 @@
-import { apiFetch } from './api';
+import { apiFetch } from './api.js';
 
 export const GOOGLE_INTEGRATIONS = '/api/v1/integrations/google';
 
@@ -16,10 +16,11 @@ export function persistDraftReturn(assignmentId) {
   try { window.sessionStorage.setItem(DRAFT_RETURN_KEY, assignmentId); } catch {}
 }
 
-export function takeDraftReturn() {
+export function takeDraftReturn(result = 'connected') {
   try {
     const id = window.sessionStorage.getItem(DRAFT_RETURN_KEY);
     window.sessionStorage.removeItem(DRAFT_RETURN_KEY);
+    if (result !== 'connected' && result !== 'missing_draft_permission') return null;
     return /^[0-9a-f-]{36}$/i.test(id ?? '') ? id : null;
   } catch {
     return null;
@@ -30,6 +31,29 @@ export async function startGoogleConnection(provider, write = false, beforeNavig
   const result = await googleJson('/' + provider + '/connect', 'POST', { write });
   beforeNavigation?.();
   window.location.assign(result.authorization_url);
+}
+
+export function googleConnectionMessage(service, result) {
+  switch (result) {
+    case 'connected':
+      return `${service.name} connected.`;
+    case 'missing_permissions':
+      return service.id === 'classroom'
+        ? 'Google didn’t confirm both Classroom permissions. Review its list of services for access to your courses and to classwork and grades. If Google offers a choice, allow both and continue.'
+        : 'Try Drive again and allow Lulia to use the Drive files you choose.';
+    case 'missing_draft_permission':
+      return 'Google didn’t grant permission to create Classroom drafts. Return to your material and allow Lulia to manage coursework when Google asks.';
+    case 'offline_access_missing':
+      return `Google didn’t return the access Lulia needs to keep ${service.name} connected. Please try connecting again.`;
+    case 'denied':
+      return `The ${service.name} permission request ended without approval. You can try again.`;
+    case 'blocked':
+      return `Your school’s Google Workspace may restrict ${service.name}. Ask your Google administrator to allow Lulia.`;
+    case 'account_mismatch':
+      return 'Choose your connected Classroom account to allow assignment drafts.';
+    default:
+      return `${service.name} could not finish connecting. Please try again.`;
+  }
 }
 
 // Connect where the teacher is: Google's permission page, then straight back to
@@ -49,13 +73,14 @@ export function connectAndReturn(provider, { write = false, resume = null } = {}
 }
 
 /** On the page Google sent the teacher back to: where to go next, or null. */
-export function takeGoogleReturn() {
+export function takeGoogleReturn(result) {
   try {
+    window.sessionStorage.removeItem(RESUME_KEY);
     const saved = JSON.parse(window.sessionStorage.getItem(RETURN_KEY) || 'null');
     window.sessionStorage.removeItem(RETURN_KEY);
     if (!saved || typeof saved.path !== 'string' || !saved.path.startsWith('/') || saved.path.startsWith('//')) return null;
     if (Date.now() - Number(saved.at || 0) > RETURN_MINUTES * 60_000) return null;
-    if (saved.resume) window.sessionStorage.setItem(RESUME_KEY, JSON.stringify(saved.resume));
+    if (result === 'connected' && saved.resume) window.sessionStorage.setItem(RESUME_KEY, JSON.stringify(saved.resume));
     return saved.path;
   } catch {
     return null;

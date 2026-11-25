@@ -49,7 +49,8 @@ def test_browser_bound_consent_uses_distinct_connections_and_disconnection(monke
 
     async def token(data):
         provider = "drive" if data["client_id"].endswith("DRIVE") else "classroom"
-        scopes = connections.provider_config(provider).scopes
+        scopes = ((connections.CLASSROOM_COURSES_READ, connections.CLASSROOM_SUBMISSIONS_READ)
+                  if provider == "classroom" else (connections.DRIVE_FILE,))
         assert data["grant_type"] == "authorization_code" and data["code_verifier"]
         return {
             "access_token": f"test-access-{provider}", "refresh_token": f"test-refresh-{provider}",
@@ -84,6 +85,40 @@ def test_browser_bound_consent_uses_distinct_connections_and_disconnection(monke
     theirs = with_http.get(base, headers=_auth(other)).json()["providers"]
     assert all(item["connected"] and not item["daily_enabled"] for item in mine.values())
     assert all(not item["connected"] for item in theirs.values())
+
+    async def repeat_token(data):
+        payload = await token(data)
+        del payload["refresh_token"]
+        if data["code"] == "partial":
+            payload["scope"] = connections.CLASSROOM_COURSES_READ
+        return payload
+
+    def repeat_classroom(code):
+        initiated = with_http.post(f"{base}/classroom/connect", headers=headers, json={})
+        approval = with_http.get(initiated.json()["authorization_url"])
+        state = parse_qs(urlsplit(approval.headers["location"]).query)["state"][0]
+        response = with_http.get(f"{base}/classroom/callback", params={"state": state, "code": code})
+        return parse_qs(urlsplit(response.headers["location"]).query)["google_result"][0]
+
+    monkeypatch.setattr(connections, "_token_request", repeat_token)
+    before_repeat = connections._load_connection(teacher["teacher_id"], "classroom")
+    assert set(before_repeat["granted_scopes"]) == set(connections.provider_config("classroom").scopes)
+    assert repeat_classroom("repeat") == "connected"
+    saved = connections._load_connection(teacher["teacher_id"], "classroom")
+    assert saved["encrypted_tokens"] == before_repeat["encrypted_tokens"]
+    assert saved["revision"] == before_repeat["revision"]
+    # A refresh already in flight must still be able to commit Google's rotated refresh token.
+    rotated = {**connections.decrypt_tokens(saved["encrypted_tokens"]), "refresh_token": "rotated-classroom-refresh"}
+    assert connections._update_if_current(teacher["teacher_id"], "classroom", before_repeat,
+                                          connections.encrypt_tokens(rotated), "connected")
+    assert repeat_classroom("partial") == "missing_permissions"
+    assert connections._load_connection(teacher["teacher_id"], "classroom")["revision"] == saved["revision"]
+    with monkeypatch.context() as changed_account:
+        changed_account.setattr(connections, "_verified_identity", lambda *_: ("different-subject", "other@example.test"))
+        assert repeat_classroom("repeat") == "offline_access_missing"
+    assert connections._load_connection(teacher["teacher_id"], "classroom")["revision"] == saved["revision"]
+    unchanged_drive = connections._load_connection(teacher["teacher_id"], "drive")
+    assert connections.decrypt_tokens(unchanged_drive["encrypted_tokens"])["refresh_token"] == "test-refresh-drive"
 
     updated = with_http.patch(f"{base}/drive", headers=headers,
                               json={"daily_enabled": True, "timezone": "America/New_York"})

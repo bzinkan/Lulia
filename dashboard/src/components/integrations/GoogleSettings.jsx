@@ -2,14 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { BookOpen, HardDrive, RefreshCw } from 'lucide-react';
-import Link from 'next/link';
 import { useClassContext } from '@/components/ClassContext';
-import { googleJson, googleRequest, pickGoogleDriveFile, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
+import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveFile, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
 const services = [
   { id: 'drive', name: 'Google Drive', icon: HardDrive, description: 'Connect selected pacing guides and teaching files.' },
-  { id: 'classroom', name: 'Google Classroom', icon: BookOpen, description: 'Connect courses for planning insights and assignment drafts.' },
+  { id: 'classroom', name: 'Google Classroom', icon: BookOpen, description: 'Link a Classroom course to a Lulia class for planning and assignment drafts.' },
 ];
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50';
@@ -25,25 +24,16 @@ function callbackNotice() {
   url.searchParams.delete('google_result');
   window.history.replaceState(window.history.state, '', url);
   // Connected from a button somewhere else: go straight back, where the button finishes its job.
-  const back = takeGoogleReturn();
+  const back = takeGoogleReturn(result);
+  const draftAssignment = provider === 'classroom' ? takeDraftReturn(result) : null;
+  const message = googleConnectionMessage(service, result);
   if (result === 'connected' && back) {
     window.location.replace(back);
-    return { message: `${service.name} connected. Taking you back…`, leaving: true };
+    return { message: `${message} Taking you back…`, leaving: true };
   }
-  if (back) return { message: callbackMessage(service, result), back };
-  if (result === 'connected') return { message: `${service.name} connected.`, draftAssignment: provider === 'classroom' ? takeDraftReturn() : null };
-  if (provider === 'classroom') takeDraftReturn();
-  if (result === 'account_mismatch') return { message: 'Choose the same Classroom account to allow assignment drafts.' };
-  if (result === 'denied') return { message: `${service.name} access was declined.` };
-  if (result === 'blocked') return { message: `Your Google Workspace may block ${service.name} access. Ask your school’s Google administrator to allow Lulia.` };
-  return { message: `${service.name} could not connect. Try connecting again.` };
-}
-
-function callbackMessage(service, result) {
-  if (result === 'denied') return `${service.name} access was declined.`;
-  if (result === 'blocked') return `Your Google Workspace may block ${service.name} access. Ask your school’s Google administrator to allow Lulia.`;
-  if (result === 'account_mismatch') return 'Choose the same Google account for Drive and Classroom.';
-  return `${service.name} could not connect. Try again.`;
+  const path = back || (draftAssignment && `/assignments/${draftAssignment}`);
+  const label = draftAssignment || result === 'missing_draft_permission' ? 'Return to your material' : 'Go back';
+  return { message, back: path ? { path, label } : null };
 }
 
 function SourceList({ sources, classes, onRemove, busy }) {
@@ -76,7 +66,6 @@ export default function GoogleSettings() {
   const [courseId, setCourseId] = useState('');
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
-  const [draftAssignment, setDraftAssignment] = useState(null);
   const [backTo, setBackTo] = useState(null);
   const [error, setError] = useState('');
   const selectedClass = classes.some((item) => item.class_id === classId) ? classId : (activeClassId || '');
@@ -98,7 +87,6 @@ export default function GoogleSettings() {
     const callback = callbackNotice();
     if (callback) {
       setNotice(callback.message);
-      setDraftAssignment(callback.draftAssignment ?? null);
       setBackTo(callback.back ?? null);
       if (callback.leaving) return () => controller.abort();
     }
@@ -163,10 +151,9 @@ export default function GoogleSettings() {
   return (
     <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="integrations-heading">
       <h2 id="integrations-heading" className="font-serif text-xl text-gray-900">Google</h2>
-      <p className="mt-1 text-sm text-gray-500">Lulia asks Google for permission the first time you save to Drive, make a Google Form or send to Classroom. What you connected is listed here.</p>
+      <p className="mt-1 text-sm text-gray-500">Google asks for Drive and Classroom permissions separately. Manage your connected accounts here.</p>
       {notice && <p role="status" className="mt-3 text-sm text-gray-700">{notice}</p>}
-      {draftAssignment && <Link href={'/assignments/' + draftAssignment} className="mt-2 inline-block text-sm font-semibold underline">Return to your material</Link>}
-      {backTo && <a href={backTo} className="mt-2 inline-block text-sm font-semibold underline">Go back</a>}
+      {backTo && <a href={backTo.path} className="mt-2 inline-block text-sm font-semibold underline">{backTo.label}</a>}
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
       {!providers && !error && <p className="mt-3 text-sm text-gray-500">Checking Google connections…</p>}
       {providers && offered && (
@@ -196,10 +183,10 @@ export default function GoogleSettings() {
                   <p className="text-sm text-gray-600">{description}</p>
                   {stored && <p className="text-sm font-medium text-gray-800">{state.email}</p>}
                   {stored && <p className="text-xs text-gray-500">Last successful check {state.last_success_at ? new Date(state.last_success_at).toLocaleString() : 'is pending.'}{state.status === 'stale' ? ' Showing the last available results.' : ''}</p>}
-                  {!stored && <p className="text-sm text-gray-500">Not connected.</p>}
+                  {!stored && <p className="text-sm text-gray-500">{id === 'classroom' ? 'Allow access to your courses and classwork, then choose a course.' : 'Not connected.'}</p>}
                   {(!state.connected || reconnect) && (
                     <button className={reconnect ? primary : button} type="button" disabled={Boolean(busy)} onClick={() => act(id, () => startGoogleConnection(id), { reload: false })}>
-                      {reconnect ? `Reconnect ${name}` : `Connect ${name}`}
+                      {reconnect ? `Reconnect ${name}` : id === 'classroom' ? 'Allow Classroom access' : `Connect ${name}`}
                     </button>
                   )}
                   {stored && (
