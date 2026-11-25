@@ -480,10 +480,10 @@ export default function GoogleSettings() {
                           </select>
                         </label>
                         <div className="flex flex-wrap gap-2">
-                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource('file')}>Choose Drive files</button>
-                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource('folder')}>Choose Drive folders</button>
+                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource('any')}>Choose from Google Drive</button>
                         </div>
-                        <p className="text-xs text-gray-600">Choose several at once. Shared drives have their own tab in Google&apos;s chooser.</p>
+                        <p className="text-xs text-gray-600">Select files, whole folders, or both, several at once. For a shared drive, open it on the Shared drives tab, then select its folders or files.</p>
+                        <p className="text-xs text-gray-600">Google shows Lulia no previews: Lulia can only open what you choose, so the rest of your Drive stays private.</p>
                         <p className="text-xs text-gray-600">Lulia can read Google Docs, the first tab of a Google Sheet, CSVs, and PDFs with selectable text.</p>
                         <p className="text-xs text-gray-600">Linking a folder adds supported files directly inside it that Lulia can already open. Choose more files inside the folder to grant access. Link subfolders separately.</p>
                       </div>

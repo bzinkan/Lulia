@@ -156,27 +156,35 @@ const planningFileTypes = [
   'application/pdf',
 ];
 
-// The teacher may choose several items at once. Outside a linked folder Google's
-// chooser has two tabs: Drive (the teacher's own files and files shared with
-// them) and Shared drives, which only shows when asked for.
-export async function pickGoogleDriveItems(kind, parentId) {
+// The teacher may choose several items at once: files and whole folders
+// ('any', the default), folders only ('folder'), or files inside a linked
+// folder (a parentId). Outside a linked folder Google's chooser has two tabs:
+// Drive (the teacher's own files and files shared with them) and Shared
+// drives, which only shows when asked for. Lists, not thumbnails: with the
+// drive.file permission Google shows Lulia no preview of a file not yet chosen.
+export async function pickGoogleDriveItems(kind = 'any', parentId) {
   const [picker, config] = await Promise.all([
     loadPicker(),
     googleRequest('/drive/picker-token', { method: 'POST' }),
   ]);
-  const foldersOnly = kind === 'folder';
+  const insideFolder = Boolean(parentId);
+  const folders = !insideFolder && kind !== 'file';
+  const files = insideFolder || kind !== 'folder';
   const view = (sharedDrives) => {
     const docs = new picker.DocsView(picker.ViewId.DOCS);
-    docs.setIncludeFolders(!parentId);
-    docs.setSelectFolderEnabled(foldersOnly);
-    docs.setMimeTypes((foldersOnly ? [driveFolder] : planningFileTypes).join(','));
+    docs.setIncludeFolders(!insideFolder);
+    docs.setSelectFolderEnabled(folders);
+    docs.setMimeTypes([...(files ? planningFileTypes : []), ...(folders ? [driveFolder] : [])].join(','));
+    if (picker.DocsViewMode) docs.setMode(picker.DocsViewMode.LIST);
     if (sharedDrives) docs.setEnableDrives(true);
-    else if (parentId) docs.setParent(parentId);
+    else if (insideFolder) docs.setParent(parentId);
     return docs;
   };
+  const title = insideFolder ? 'Choose files in this folder'
+    : !files ? 'Choose planning folders' : folders ? 'Choose planning files and folders' : 'Choose planning files';
   return new Promise((resolve, reject) => {
     const builder = new picker.PickerBuilder()
-      .setTitle(parentId ? 'Choose files in this folder' : foldersOnly ? 'Choose planning folders' : 'Choose planning files')
+      .setTitle(title)
       .setAppId(config.app_id)
       .setDeveloperKey(config.developer_key)
       .setOAuthToken(config.access_token)
@@ -193,7 +201,7 @@ export async function pickGoogleDriveItems(kind, parentId) {
         }
       });
     // setEnableDrives cannot be combined with setParent: inside a linked folder there is one tab.
-    if (!parentId) builder.addView(view(true));
+    if (!insideFolder) builder.addView(view(true));
     builder.build().setVisible(true);
   });
 }

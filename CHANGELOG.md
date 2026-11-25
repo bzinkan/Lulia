@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase 69 — One Drive chooser for files and folders (2026-11-25)
+
+On the live site Brian opened a shared drive's folder in **Choose Drive files** and could not select it: that chooser took files only, and folders were for opening. The files inside showed blank previews.
+
+- One **Choose from Google Drive** button replaces the two. Its chooser selects files, whole folders or both, several at once, on the Drive and Shared drives tabs (`pickGoogleDriveItems` kind `any`: folders selectable, planning file types plus folders). Choosing files inside a linked folder still offers that folder's files only.
+- The chooser opens as a list (`DocsViewMode.LIST`). With the `drive.file` permission Google shows an app no preview of a file the teacher has not chosen, so the grid was a wall of blank tiles; the help text says why.
+- Tests: `dashboard/tests/drivePicker.test.mjs`.
+
 ## Phase 68 — Link every Classroom course, and see what Lulia was given (2026-11-25)
 
 Brian connected Drive and Classroom with his school account on the live site. Linking a second Classroom course replaced the first (the database allowed one course per Lulia class), so only one of his three courses stayed linked, and it was linked to the class chosen at the top of the page rather than its own grade. Google's Drive chooser had no shared drives and took one item at a time. He asked to link all his courses, to choose shared drives and more than one item, and to see what he had chosen.

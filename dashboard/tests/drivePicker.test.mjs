@@ -14,6 +14,7 @@ function installPicker(t, event) {
     setMimeTypes(value) { this.settings.mimeTypes = value.split(','); return this; }
     setParent(value) { this.settings.parent = value; return this; }
     setEnableDrives(value) { this.settings.sharedDrives = value; return this; }
+    setMode(value) { this.settings.mode = value; return this; }
   }
   class PickerBuilder {
     setDeveloperKey(value) { settings.developerKey = value; return this; }
@@ -30,7 +31,7 @@ function installPicker(t, event) {
   globalThis.window = { location: { origin: 'https://example.org' }, google: { picker: {
     DocsView, PickerBuilder, ViewId: { DOCS: 'docs' }, Action: { PICKED: 'picked', CANCEL: 'cancel', ERROR: 'error' },
     Response: { ACTION: 'action', DOCUMENTS: 'docs' }, Document: { ID: 'id' },
-    Feature: { MULTISELECT_ENABLED: 'multiselect' },
+    Feature: { MULTISELECT_ENABLED: 'multiselect' }, DocsViewMode: { LIST: 'list', GRID: 'grid' },
   } } };
   t.after(() => { if (previous) globalThis.window = previous; else delete globalThis.window; });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -40,6 +41,20 @@ function installPicker(t, event) {
   });
   return settings;
 }
+
+test('one chooser selects files and whole folders, in a list, from Drive and shared drives', async t => {
+  const settings = installPicker(t, { action: 'picked', docs: [{ id: 'planning-folder' }, { id: 'pacing-sheet' }] });
+  assert.deepEqual(await integrations.pickGoogleDriveItems(), ['planning-folder', 'pacing-sheet']);
+  assert.equal(settings.added.length, 2);
+  for (const view of settings.added) {
+    assert.equal(view.includeFolders, true);
+    assert.equal(view.selectFolders, true);
+    assert.ok(view.mimeTypes.includes(fileMime) && view.mimeTypes.includes(folderMime));
+    assert.equal(view.mode, 'list');
+  }
+  assert.equal(settings.added[1].sharedDrives, true);
+  assert.deepEqual(settings.features, ['multiselect']);
+});
 
 test('the file picker accepts supported documents, several at once, from Drive and shared drives', async t => {
   const settings = installPicker(t, { action: 'picked', docs: [{ id: 'lesson-doc' }, { id: 'pacing-sheet' }] });
@@ -77,6 +92,8 @@ test('choosing files inside a linked folder opens that folder in one tab and all
   assert.equal(settings.added.length, 1);
   const [view] = settings.added;
   assert.equal(view.parent, 'folder-123');
+  assert.equal(view.mode, 'list');
+  assert.ok(!view.mimeTypes.includes(folderMime));
   assert.equal(view.sharedDrives, undefined);
   assert.equal(view.selectFolders, false);
   assert.deepEqual(settings.features, ['multiselect']);
