@@ -156,25 +156,33 @@ const planningFileTypes = [
   'application/pdf',
 ];
 
+// The teacher may choose several items at once. Outside a linked folder Google's
+// chooser has two tabs: Drive (the teacher's own files and files shared with
+// them) and Shared drives, which only shows when asked for.
 export async function pickGoogleDriveItems(kind, parentId) {
   const [picker, config] = await Promise.all([
     loadPicker(),
     googleRequest('/drive/picker-token', { method: 'POST' }),
   ]);
-  const view = new picker.DocsView(picker.ViewId.DOCS);
   const foldersOnly = kind === 'folder';
-  view.setIncludeFolders(!parentId);
-  view.setSelectFolderEnabled(foldersOnly);
-  view.setMimeTypes((foldersOnly ? [driveFolder] : planningFileTypes).join(','));
-  if (parentId) view.setParent(parentId);
+  const view = (sharedDrives) => {
+    const docs = new picker.DocsView(picker.ViewId.DOCS);
+    docs.setIncludeFolders(!parentId);
+    docs.setSelectFolderEnabled(foldersOnly);
+    docs.setMimeTypes((foldersOnly ? [driveFolder] : planningFileTypes).join(','));
+    if (sharedDrives) docs.setEnableDrives(true);
+    else if (parentId) docs.setParent(parentId);
+    return docs;
+  };
   return new Promise((resolve, reject) => {
     const builder = new picker.PickerBuilder()
-      .setTitle(parentId ? 'Choose files in this folder' : foldersOnly ? 'Choose a planning folder' : 'Choose a planning file')
+      .setTitle(parentId ? 'Choose files in this folder' : foldersOnly ? 'Choose planning folders' : 'Choose planning files')
       .setAppId(config.app_id)
       .setDeveloperKey(config.developer_key)
       .setOAuthToken(config.access_token)
       .setOrigin(window.location.origin)
-      .addView(view)
+      .addView(view(false))
+      .enableFeature(picker.Feature.MULTISELECT_ENABLED)
       .setCallback((event) => {
         const action = event[picker.Response.ACTION];
         if (action === picker.Action.CANCEL) resolve([]);
@@ -184,7 +192,8 @@ export async function pickGoogleDriveItems(kind, parentId) {
           resolve(docs.map(doc => doc[picker.Document.ID]).filter(Boolean));
         }
       });
-    if (parentId) builder.enableFeature(picker.Feature.MULTISELECT_ENABLED);
+    // setEnableDrives cannot be combined with setParent: inside a linked folder there is one tab.
+    if (!parentId) builder.addView(view(true));
     builder.build().setVisible(true);
   });
 }

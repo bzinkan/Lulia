@@ -23,6 +23,15 @@ class SourceRequest(BaseModel):
     external_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class CourseLink(BaseModel):
+    course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+    class_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+
+class CourseLinksRequest(BaseModel):
+    links: list[CourseLink] = Field(min_length=1, max_length=100)
+
+
 class DraftRequest(BaseModel):
     course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
     title: str = Field(min_length=1, max_length=300)
@@ -69,6 +78,14 @@ async def sources(teacher_id: Teacher):
 async def add_source(provider: Provider, request: SourceRequest, teacher_id: Teacher):
     with service_errors():
         return {"source": await sync.add_source(teacher_id, provider, str(request.class_id), request.external_id)}
+
+
+@router.put("/classroom/links")
+async def link_courses(request: CourseLinksRequest, teacher_id: Teacher):
+    """Every listed course ends with exactly the classes given (none unlinks it)."""
+    links = [{"course_id": link.course_id, "class_ids": [str(c) for c in link.class_ids]} for link in request.links]
+    with service_errors():
+        return {"sources": await sync.link_courses(teacher_id, links)}
 
 
 @router.delete("/sources/{source_id}", status_code=204)

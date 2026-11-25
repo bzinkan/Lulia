@@ -148,11 +148,13 @@ async def overview(session=Depends(require_admin)):
 
 # --- Teachers ---
 
+# Each order ends on the newest teacher and then the id, so ties (most teachers
+# cost nothing this month) keep one order and pages never repeat or skip anyone.
 TEACHER_SORTS = {
-    "recent": "t.created_at DESC",
-    "active": "t.last_active_at DESC NULLS LAST",
-    "name": "t.name ASC",
-    "cost": "ai_cost_month DESC",
+    "recent": "t.created_at DESC, t.teacher_id",
+    "active": "t.last_active_at DESC NULLS LAST, t.created_at DESC, t.teacher_id",
+    "name": "t.name ASC, t.created_at DESC, t.teacher_id",
+    "cost": "ai_cost_month DESC, t.created_at DESC, t.teacher_id",
 }
 
 

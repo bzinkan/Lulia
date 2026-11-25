@@ -186,6 +186,11 @@ def course_row(raw: dict) -> dict:
     }
 
 
+def course_label(course: dict) -> str:
+    """A course's name with its section, so two periods of one course read apart."""
+    return f"{course['name']} — {course['section']}" if course.get("section") else course["name"]
+
+
 class GoogleAPI:
     """Small bounded transport so Google errors cannot leak payloads into logs."""
 
@@ -339,22 +344,90 @@ async def add_source(teacher_id: str, provider: str, class_id: str, external_id:
         cur.execute("SELECT 1 FROM classes WHERE class_id = %s AND teacher_id = %s FOR KEY SHARE", (class_id, teacher_id))
         if not cur.fetchone():
             raise SyncError("class_not_found", "Class not found.", 404)
-        if provider == "classroom":
-            cur.execute(
-                "DELETE FROM google_integration_sources WHERE teacher_id = %s AND class_id = %s "
-                "AND provider = 'classroom' AND external_id <> %s",
-                (teacher_id, class_id, external_id),
-            )
+        # A class may hold several courses (one per section) and a course several
+        # classes (one homeroom course for every subject), so linking adds a pair.
         cur.execute(
             """INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url, is_drive_folder)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE
                SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE
                RETURNING *""",
-            (str(uuid4()), teacher_id, provider, class_id, item["id"], item["name"], item["url"],
+            (str(uuid4()), teacher_id, provider, class_id, item["id"],
+             course_label(item) if provider == "classroom" else item["name"], item["url"],
              item.get("mime_type") == DRIVE_FOLDER),
         )
         return source_row(cur.fetchone())
+
+
+MAX_COURSE_LINKS = 100
+MAX_CLASSES_PER_COURSE = 20
+
+
+async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
+    """Set the Lulia classes of each listed Classroom course in one save.
+
+    ``links`` is ``[{"course_id": ..., "class_ids": [...]}]``. Every listed course
+    ends with exactly those classes (none unlinks it); courses not listed keep
+    their links. Courses must be active ones the teacher teaches, and classes
+    the teacher's own.
+    """
+    if not links:
+        raise SyncError("no_courses", "Choose at least one course.", 400)
+    if len(links) > MAX_COURSE_LINKS:
+        raise SyncError("too_many_courses", "Link at most 100 courses at a time.", 400)
+    wanted: dict[str, list[str]] = {}
+    for link in links:
+        course_id = str(link["course_id"])
+        class_ids = list(dict.fromkeys(str(class_id) for class_id in link.get("class_ids") or []))
+        if course_id in wanted:
+            raise SyncError("duplicate_course", "Each course can appear once.", 400)
+        if len(class_ids) > MAX_CLASSES_PER_COURSE:
+            raise SyncError("too_many_classes", "Link a course to at most 20 classes.", 400)
+        wanted[course_id] = class_ids
+    every_class = sorted({class_id for class_ids in wanted.values() for class_id in class_ids})
+
+    def owned(cur, lock=False) -> None:
+        if not every_class:
+            return
+        cur.execute(
+            "SELECT class_id::text AS class_id FROM classes WHERE teacher_id = %s AND class_id = ANY(%s::uuid[])"
+            + (" FOR KEY SHARE" if lock else ""),
+            (teacher_id, every_class),
+        )
+        if len(cur.fetchall()) != len(every_class):
+            raise SyncError("class_not_found", "Class not found.", 404)
+
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, "classroom")
+        owned(cur)
+    api = await api_for(teacher_id, "classroom", expected_revision=state["revision"])
+    active = {course["id"]: course for course in await active_courses(api)}
+    if any(course_id not in active for course_id in wanted):
+        raise SyncError("course_not_found", "Choose active Classroom courses you teach.", 404)
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, "classroom", state["revision"])
+        owned(cur, lock=True)
+        for course_id, class_ids in wanted.items():
+            course = active[course_id]
+            cur.execute(
+                """DELETE FROM google_integration_sources
+                   WHERE teacher_id=%s AND provider='classroom' AND external_id=%s
+                     AND NOT (class_id = ANY(%s::uuid[]))""",
+                (teacher_id, course_id, class_ids),
+            )
+            for class_id in class_ids:
+                cur.execute(
+                    """INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url, is_drive_folder)
+                       VALUES (%s,%s,'classroom',%s,%s,%s,%s,FALSE)
+                       ON CONFLICT (teacher_id,provider,class_id,external_id) DO UPDATE
+                       SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE""",
+                    (str(uuid4()), teacher_id, class_id, course_id, course_label(course), course["url"]),
+                )
+        cur.execute(
+            "SELECT * FROM google_integration_sources WHERE teacher_id=%s AND provider='classroom' ORDER BY name",
+            (teacher_id,),
+        )
+        return [source_row(row) for row in cur.fetchall()]
 
 
 def remove_source(teacher_id: str, source_id: str) -> None:
@@ -538,6 +611,7 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
     item = next((course for course in await active_courses(api) if course["id"] == source["external_id"]), None)
     if not item:
         raise SyncError("course_not_found", "This active Classroom course is no longer available to you.", 404)
+    item = {**item, "name": course_label(item)}
     work = await api.pages(f"{url}/courseWork", "courseWork", {
         "courseWorkStates": "PUBLISHED", "pageSize": 100, "orderBy": "updateTime desc",
         "fields": "nextPageToken,courseWork(id,title,alternateLink,creationTime,dueDate,maxPoints)",

@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 68 — Link every Classroom course, and see what Lulia was given (2026-11-25)
+
+Brian connected Drive and Classroom with his school account on the live site. Linking a second Classroom course replaced the first (the database allowed one course per Lulia class), so only one of his three courses stayed linked, and it was linked to the class chosen at the top of the page rather than its own grade. Google's Drive chooser had no shared drives and took one item at a time. He asked to link all his courses, to choose shared drives and more than one item, and to see what he had chosen.
+
+- **Link your courses**: Settings → Google lists every active Classroom course the teacher teaches. Each is ticked against the Lulia class its name suggests (an existing link first, then a class with the same name, then the grade and subject the name states, through `dashboard/src/lib/courseLinks.js` with no model), or against a **New class** named after the course with its grade and subject, which the teacher can change. Two sections of one course share one new class. One **Save links** makes the new classes and sets every course's classes (`PUT /api/v1/integrations/google/classroom/links`, `google_integration_sync.link_courses`: one Classroom call, the teacher's own classes and active courses only, each listed course ends with exactly the classes given).
+- A class may hold several courses (one per period) and a course several classes (a homeroom course for every subject): alembic 0029 drops the one-course-per-class index, and linking one course from the draft window no longer removes another. A course's stored name carries its section, so periods read apart.
+- **Linked courses** lists each course with its Lulia class, and warns when the course name's grade is not the class's grade.
+- **Drive**: the class picker moved into the Drive card (**Choose for class**). **Choose Drive files** and **Choose Drive folders** take several items at once, and Google's chooser has a **Shared drives** tab (`DocsView.setEnableDrives`; the server already read shared drives). **Chosen for Lulia** lists every file and folder by class, with a tick, when it was last checked, and the items just chosen marked.
+- Tests: `tests/test_google_course_links.py`, `dashboard/tests/courseLinks.test.mjs`, `dashboard/tests/drivePicker.test.mjs`.
+
 ## Phase 67 — Reset emails through SendGrid (2026-11-24)
 
 Brian chose SendGrid over Amazon SES for Phase 65's password reset emails, so password sign-in could go live without SES's production review or a new AWS permission grant.
