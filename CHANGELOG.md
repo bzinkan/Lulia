@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 88 — Mark days off on the Calendar (2026-11-26)
+
+Brian could not find a way to add a no-school day by hand. One existed, as small grey "Mark day" text under each date in Week view, and Month view had none; a break meant marking each day.
+
+- **Mark days off** beside Upload school calendar, in Week and Month view: From and Through dates, the kind of day (No school, Holiday, Break, PD day, Snow day, Half day, or back to a School day) and a label such as Thanksgiving break. It says how many weekdays it marks; weekends are left alone.
+- Each day in Week view has a visible **Mark no school** button, which opens on No school and can run through a later date for a break.
+- `POST /manager/school-calendar/range` marks every weekday from start to end in one save (at most a year), changes only the day's type and label, and is the teacher's own calendar.
+- Tests: `tests/test_teacher_calendar.py`.
+
 ## Phase 87 — A look for grades 7-9 and for 10-12 (2026-11-26)
 
 Brian: "a k-2 class work will look different than 3-5 or 6...then 7-9, and highschool 10-12...All should look somewhat different according to age level." K-2 wore cut paper and grades 3 to 6 the workbook, but grades 7 to 12 all printed the classic sheet. He chose two looks from mockups of four stored sheets (`review_set/looks_7_12`).
