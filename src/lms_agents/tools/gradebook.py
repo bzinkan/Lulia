@@ -1,0 +1,458 @@
+"""The gradebook (Phase 89): one class's students against its graded work.
+
+A column is a sheet that has a paper in the class or was printed for it, or a
+column the teacher added (a lab, an IXL score). A cell says what is known:
+
+  approved   an approved paper; it counts
+  draft      a paper Lulia marked with nothing flagged, waiting for approval
+  needs_you  a paper waiting on the teacher
+  typed      a score the teacher typed; it counts
+  excused    the teacher excused it; it never counts
+  missing    no paper came back for a sheet whose stack was scanned, or the teacher said so
+  empty      nothing yet
+
+Only approved papers and typed scores count (decision 40). Missing counts as zero only
+when the class says so. Overall is points earned over points possible, or with
+weights, each category's percent weighted. Everything here is plain code: no model
+sees the gradebook, so no name leaves Lulia.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Optional
+
+CATEGORIES = ("test", "quiz", "classwork", "homework", "exit_ticket")
+CATEGORY_LABELS = {"test": "Tests", "quiz": "Quizzes", "classwork": "Classwork", "homework": "Homework",
+                   "exit_ticket": "Exit tickets"}
+DEFAULT_WEIGHTS = {"test": 40, "quiz": 30, "classwork": 30, "homework": 0, "exit_ticket": 0}
+TEMPLATE_CATEGORY = {"quiz_test": "quiz", "quiz": "quiz", "exit_ticket": "exit_ticket", "homework_packet": "homework"}
+UNGRADED_TEMPLATES = ("slide_deck",)
+GOT_IT, GETTING_THERE = 80.0, 60.0          # a standard's level, from approved questions tagged with it
+UNDER = 70.0                                 # the "under 70%" card
+COUNTING = ("approved", "typed")
+
+
+def category_for(template_id: Optional[str]) -> str:
+    return TEMPLATE_CATEGORY.get(template_id or "", "classwork")
+
+
+def level(percent: Optional[float]) -> Optional[str]:
+    if percent is None:
+        return None
+    return "got" if percent >= GOT_IT else "near" if percent >= GETTING_THERE else "not"
+
+
+def default_settings() -> dict:
+    return {"weighted": False, "weights": dict(DEFAULT_WEIGHTS), "exit_tickets_count": False, "missing_counts_zero": False}
+
+
+def clean_settings(raw: Optional[dict]) -> dict:
+    out = default_settings()
+    raw = raw or {}
+    for flag in ("weighted", "exit_tickets_count", "missing_counts_zero"):
+        if flag in raw and raw[flag] is not None:
+            out[flag] = bool(raw[flag])
+    weights = raw.get("weights") or {}
+    if isinstance(weights, dict) and weights:
+        out["weights"] = {c: max(0.0, min(100.0, float(weights.get(c) or 0))) for c in CATEGORIES}
+    return out
+
+
+def counts(column: dict, settings: dict) -> bool:
+    """Whether a column's scores go into the overall."""
+    if column.get("hidden"):
+        return False
+    category = column.get("category") or "classwork"
+    if settings.get("weighted"):
+        return float((settings.get("weights") or {}).get(category) or 0) > 0
+    return category != "exit_ticket" or bool(settings.get("exit_tickets_count"))
+
+
+def column_date(row: dict) -> Optional[date]:
+    """The day a column belongs to: the teacher's date, the planned date, the first
+    print for the class, the first paper, or the day it was made."""
+    for key in ("due_date", "assigned_date", "first_print", "first_paper", "created_at"):
+        value = row.get(key)
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+    return None
+
+
+def in_term(day: Optional[date], term: Optional[dict]) -> bool:
+    if not term:
+        return True
+    if day is None:
+        return False
+    return term["start_date"] <= day <= term["end_date"]
+
+
+def choose_paper(rows: list[dict]) -> Optional[dict]:
+    """A student's paper for a sheet: the approved one, else the newest."""
+    if not rows:
+        return None
+    approved = [r for r in rows if r.get("approved_at")]
+    pool = approved or rows
+    return max(pool, key=lambda r: r.get("created_at") or datetime.min)
+
+
+def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
+    if mark and mark.get("status") == "excused":
+        return {"state": "excused"}
+    if paper:
+        state = paper.get("state") or ("approved" if paper.get("approved_at") else "draft")
+        return {"state": state, "earned": _num(paper.get("earned")), "possible": _num(paper.get("possible")),
+                "submission_id": paper.get("submission_id")}
+    if mark and mark.get("status") == "score":
+        return {"state": "typed", "earned": _num(mark.get("points")), "possible": column.get("possible")}
+    if mark and mark.get("status") == "missing":
+        return {"state": "missing", "auto": False}
+    if column.get("kind") == "sheet" and column.get("scanned"):
+        return {"state": "missing", "auto": True}
+    return {"state": "empty"}
+
+
+def _num(value) -> Optional[float]:
+    return None if value is None else round(float(value), 2)
+
+
+def _scored(cell: dict, column: dict, settings: dict) -> Optional[tuple[float, float]]:
+    """(earned, possible) a cell adds to the overall, or None."""
+    state = cell.get("state")
+    possible = cell.get("possible") or column.get("possible")
+    if state in COUNTING and possible:
+        return float(cell.get("earned") or 0), float(possible)
+    if state == "missing" and settings.get("missing_counts_zero") and column.get("possible"):
+        return 0.0, float(column["possible"])
+    return None
+
+
+def overall(student_cells: dict, columns: list[dict], settings: dict) -> tuple[Optional[float], dict]:
+    """(overall percent or None, {category: percent}) for one student."""
+    by_cat: dict[str, list[float]] = {}
+    for column in columns:
+        if not counts(column, settings):
+            continue
+        got = _scored(student_cells.get(column["key"]) or {}, column, settings)
+        if got is None:
+            continue
+        tally = by_cat.setdefault(column.get("category") or "classwork", [0.0, 0.0])
+        tally[0] += got[0]
+        tally[1] += got[1]
+    percents = {c: round(e / p * 100, 1) for c, (e, p) in by_cat.items() if p}
+    if not percents:
+        return None, percents
+    if settings.get("weighted"):
+        weights = settings.get("weights") or {}
+        used = {c: float(weights.get(c) or 0) for c in percents if float(weights.get(c) or 0) > 0}
+        if not used:
+            return None, percents
+        total = sum(used.values())
+        return round(sum(percents[c] * w for c, w in used.items()) / total, 1), percents
+    earned = sum(by_cat[c][0] for c in percents)
+    possible = sum(by_cat[c][1] for c in percents)
+    return round(earned / possible * 100, 1), percents
+
+
+def student_name(student: dict) -> str:
+    name = (student.get("display_name") or "").strip()
+    number = student.get("class_number")
+    if name:
+        return name
+    return f"Student {number}" if number is not None and number >= 0 else "Former student"
+
+
+def build(columns: list[dict], roster: list[dict], papers: dict, marks: dict, settings: dict) -> dict:
+    """The gradebook as data. ``columns`` are in the order shown (newest first);
+    ``papers`` maps (assignment_id, student_id) to the chosen paper and ``marks``
+    (column key, student_id) to what the teacher typed."""
+    students = []
+    for student in roster:
+        sid = student["student_id"]
+        cells = {}
+        for column in columns:
+            paper = papers.get((column.get("assignment_id"), sid)) if column.get("kind") == "sheet" else None
+            cells[column["key"]] = cell_for(column, paper, marks.get((column["key"], sid)))
+        percent, by_category = overall(cells, columns, settings)
+        missing = [c["key"] for c in columns if not c.get("hidden") and cells[c["key"]]["state"] == "missing"]
+        students.append({"student_id": sid, "class_number": student.get("class_number"), "name": student_name(student),
+                         "display_name": student.get("display_name"),
+                         "former": bool(student.get("former")), "overall": percent, "by_category": by_category,
+                         "missing": missing, "cells": cells})
+    out_columns = []
+    for column in columns:
+        shares = []
+        for s in students:
+            cell = s["cells"][column["key"]]
+            got = (float(cell.get("earned") or 0), float(cell.get("possible") or column.get("possible") or 0)) \
+                if cell["state"] in COUNTING else None
+            if got and got[1]:
+                shares.append(got[0] / got[1] * 100)
+        out_columns.append({**column, "counts": counts(column, settings),
+                            "average": round(sum(shares) / len(shares), 1) if shares else None,
+                            "waiting": sum(1 for s in students if s["cells"][column["key"]]["state"] in ("draft", "needs_you"))})
+    marked = [s["overall"] for s in students if s["overall"] is not None and not s["former"]]
+    missing_cells = [(s, key) for s in students if not s["former"] for key in s["missing"]]
+    return {
+        "columns": out_columns,
+        "students": students,
+        "summary": {
+            "class_average": round(sum(marked) / len(marked), 1) if marked else None,
+            "missing": len(missing_cells),
+            "missing_students": [s["name"] for s in students if s["missing"] and not s["former"]],
+            # the page shows whole percents, so "under 70%" is what it shows: 69.6 reads as 70
+            "under": [s["name"] for s in students if s["overall"] is not None and round(s["overall"]) < UNDER and not s["former"]],
+        },
+    }
+
+
+def standards_grid(rows: list[dict], roster: list[dict]) -> dict:
+    """By standard: rows are ``{student_id, code, total, correct}`` summed over approved papers."""
+    codes = sorted({r["code"] for r in rows if r.get("code")})
+    cells: dict[str, dict] = {}
+    class_tally: dict[str, list[int]] = {}
+    for r in rows:
+        if not r.get("code"):
+            continue
+        total, correct = int(r.get("total") or 0), int(r.get("correct") or 0)
+        percent = round(correct / total * 100, 1) if total else None
+        cells.setdefault(r["student_id"], {})[r["code"]] = {"total": total, "correct": correct, "percent": percent,
+                                                            "level": level(percent)}
+        tally = class_tally.setdefault(r["code"], [0, 0])
+        tally[0] += total
+        tally[1] += correct
+    weakest = None
+    scored = [(round(c / t * 100, 1), code) for code, (t, c) in class_tally.items() if t >= 3]
+    if scored:
+        percent, code = min(scored)
+        if percent < GOT_IT:
+            weakest = {"code": code, "percent": percent}
+    return {"codes": codes, "cells": {s["student_id"]: cells.get(s["student_id"], {}) for s in roster},
+            "class": {code: round(c / t * 100, 1) for code, (t, c) in class_tally.items() if t}, "weakest": weakest}
+
+
+# ---------------------------------------------------------------------------
+# Reading one class from the database
+# ---------------------------------------------------------------------------
+def _rows(cur) -> list[dict]:
+    names = [c.name for c in cur.description]
+    return [r if isinstance(r, dict) else dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def settings_for(cur, class_id: str) -> dict:
+    cur.execute("SELECT weighted, weights, exit_tickets_count, missing_counts_zero FROM gradebook_settings "
+                "WHERE class_id = %s::uuid", (class_id,))
+    rows = _rows(cur)
+    return clean_settings(rows[0]) if rows else default_settings()
+
+
+def terms_for(cur, teacher_id: str) -> list[dict]:
+    cur.execute("SELECT term_id::text, name, start_date, end_date FROM gradebook_terms "
+                "WHERE teacher_id = %s::uuid ORDER BY start_date", (teacher_id,))
+    return _rows(cur)
+
+
+def current_term(terms: list[dict], today: Optional[date] = None) -> Optional[dict]:
+    today = today or date.today()
+    for term in terms:
+        if term["start_date"] <= today <= term["end_date"]:
+            return term
+    return None
+
+
+def _possible_from_key(row: dict) -> Optional[float]:
+    from src.lms_agents.tools.answer_rules import grading_key
+    try:
+        total = sum(float(item.get("points") or 0) for item in grading_key(row))
+    except Exception:  # noqa: BLE001 - a sheet with no usable key has no total
+        return None
+    return total or None
+
+
+def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
+    """Everything one class's gradebook shows, for the term (None: the whole year)."""
+    from psycopg2.extras import RealDictCursor
+
+    from src.lms_agents.tools import sheet_codes
+    from src.lms_agents.tools.grade_review import review_state
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        args = {"t": teacher_id, "c": class_id}
+        cur.execute(
+            """WITH papers AS (
+                   SELECT s.assignment_id, MIN(s.created_at) AS first_paper, COUNT(*) AS n
+                   FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                   WHERE a.teacher_id = %(t)s::uuid AND COALESCE(s.class_id, a.class_id) = %(c)s::uuid
+                   GROUP BY s.assignment_id
+               ), printed AS (
+                   SELECT assignment_id, MIN(created_at) AS first_print FROM sheet_codes
+                   WHERE teacher_id = %(t)s::uuid AND class_id = %(c)s::uuid GROUP BY assignment_id
+               )
+               SELECT a.assignment_id::text, a.title, a.output_template_id, a.assigned_date, a.created_at,
+                      p.first_paper, COALESCE(p.n, 0) AS papers, pr.first_print,
+                      gc.category AS category_override, COALESCE(gc.hidden, false) AS hidden,
+                      gc.title AS title_override, gc.points_possible AS possible_override, gc.due_date,
+                      a.questions, a.answer_key, a.content_json, a.key_corrections
+               FROM assignments a
+               LEFT JOIN papers p ON p.assignment_id = a.assignment_id
+               LEFT JOIN printed pr ON pr.assignment_id = a.assignment_id
+               LEFT JOIN gradebook_columns gc ON gc.class_id = %(c)s::uuid AND gc.assignment_id = a.assignment_id
+               WHERE a.teacher_id = %(t)s::uuid AND (p.assignment_id IS NOT NULL OR pr.assignment_id IS NOT NULL)
+                 AND COALESCE(a.output_template_id, '') NOT IN ('slide_deck')""",
+            args,
+        )
+        sheets = _rows(cur)
+        cur.execute(
+            """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.status, s.approved_at,
+                      s.created_at, SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
+               FROM submissions s
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               LEFT JOIN grades g ON g.submission_id = s.submission_id
+               WHERE a.teacher_id = %(t)s::uuid AND COALESCE(s.class_id, a.class_id) = %(c)s::uuid
+               GROUP BY s.submission_id""",
+            args,
+        )
+        all_papers = _rows(cur)
+        cur.execute(
+            """SELECT column_id::text, title, category, points_possible, due_date, created_at, hidden
+               FROM gradebook_columns WHERE class_id = %(c)s::uuid AND teacher_id = %(t)s::uuid AND assignment_id IS NULL""",
+            args,
+        )
+        added = _rows(cur)
+        cur.execute(
+            """SELECT m.student_id::text, m.status, m.points, gc.column_id::text, gc.assignment_id::text
+               FROM gradebook_marks m JOIN gradebook_columns gc ON gc.column_id = m.column_id
+               WHERE gc.class_id = %(c)s::uuid AND gc.teacher_id = %(t)s::uuid""",
+            args,
+        )
+        mark_rows = _rows(cur)
+        settings = settings_for(cur, class_id)
+    finally:
+        cur.close()
+
+    by_sheet_student: dict[tuple, list] = {}
+    max_possible: dict[str, float] = {}
+    waiting = {"ready": 0, "needs_you": 0}
+    for paper in all_papers:
+        paper["state"] = review_state(paper.get("status"), paper.get("approved_at"))
+        if paper["state"] == "approved":
+            pass
+        else:
+            waiting["ready" if paper["state"] == "ready" else "needs_you"] += 1
+        if paper.get("possible"):
+            max_possible[paper["assignment_id"]] = max(max_possible.get(paper["assignment_id"], 0.0), float(paper["possible"]))
+        if paper.get("student_id"):
+            by_sheet_student.setdefault((paper["assignment_id"], paper["student_id"]), []).append(paper)
+    papers = {key: choose_paper(rows) for key, rows in by_sheet_student.items()}
+
+    columns: list[dict] = []
+    for row in sheets:
+        possible = row.get("possible_override") or max_possible.get(row["assignment_id"]) or _possible_from_key(row)
+        day = column_date(row)
+        if not in_term(day, term):
+            continue
+        columns.append({"key": f"s:{row['assignment_id']}", "kind": "sheet", "assignment_id": row["assignment_id"],
+                        "title": row.get("title_override") or row.get("title") or "Sheet",
+                        "template": row.get("output_template_id"),
+                        "category": row.get("category_override") or category_for(row.get("output_template_id")),
+                        "date": day.isoformat() if day else None,
+                        "possible": float(possible) if possible else None, "hidden": bool(row.get("hidden")),
+                        "scanned": int(row.get("papers") or 0) > 0})
+    for row in added:
+        day = column_date(row)
+        if not in_term(day, term):
+            continue
+        columns.append({"key": f"c:{row['column_id']}", "kind": "added", "column_id": row["column_id"],
+                        "title": row.get("title") or "Grade", "template": None,
+                        "category": row.get("category") or "classwork", "date": day.isoformat() if day else None,
+                        "possible": float(row["points_possible"]) if row.get("points_possible") else None,
+                        "hidden": bool(row.get("hidden")), "scanned": False})
+    columns.sort(key=lambda c: (c["date"] or "", c["key"]), reverse=True)
+
+    marks: dict[tuple, dict] = {}
+    for m in mark_rows:
+        key = f"s:{m['assignment_id']}" if m.get("assignment_id") else f"c:{m['column_id']}"
+        marks[(key, m["student_id"])] = {"status": m["status"], "points": m.get("points")}
+
+    roster = sheet_codes.roster(conn, class_id)
+    listed = {s["student_id"] for s in roster}
+    shown_keys = {c["key"] for c in columns}
+    former = sorted(({sid for (_, sid), p in papers.items() if p and p.get("approved_at")} |
+                     {sid for (key, sid) in marks if key in shown_keys}) - listed)
+    if former:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            cur.execute("SELECT student_id::text, class_number, display_name FROM students "
+                        "WHERE student_id = ANY(%s::uuid[]) AND class_id = %s::uuid", (former, class_id))
+            roster += [{**dict(r), "former": True} for r in cur.fetchall()]
+        finally:
+            cur.close()
+
+    data = build(columns, roster, papers, marks, settings)
+    data["settings"] = settings
+    data["summary"]["waiting"] = waiting
+    data["standards"] = _standards(conn, teacher_id, class_id, [c["assignment_id"] for c in columns if c["kind"] == "sheet"],
+                                   roster)
+    return data
+
+
+def _standards(conn, teacher_id: str, class_id: str, assignment_ids: list[str], roster: list[dict]) -> dict:
+    from psycopg2.extras import RealDictCursor
+
+    from src.lms_agents.tools.standards_match import lookup_standard_descriptions
+
+    if not assignment_ids:
+        return {**standards_grid([], roster), "words": {}}
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """SELECT s.student_id::text, m.standard_id AS code, SUM(m.total_questions) AS total,
+                      SUM(m.correct_questions) AS correct
+               FROM student_mastery m
+               JOIN submissions s ON s.submission_id = m.submission_id
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+                 AND s.approved_at IS NOT NULL AND s.assignment_id = ANY(%s::uuid[])
+               GROUP BY 1, 2""",
+            (teacher_id, class_id, assignment_ids),
+        )
+        rows = _rows(cur)
+        grid = standards_grid(rows, roster)
+        try:
+            words = lookup_standard_descriptions(cur, grid["codes"]) if grid["codes"] else {}
+        except Exception:  # noqa: BLE001 - wording is a help, never a failure
+            words = {}
+    finally:
+        cur.close()
+    return {**grid, "words": {code: _short_words(text) for code, text in words.items()}}
+
+
+def _short_words(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
+
+
+# ---------------------------------------------------------------------------
+# The download: the same counted scores, in the file's old shape
+# ---------------------------------------------------------------------------
+def export_rows(data: dict) -> tuple[list[dict], list[dict], dict]:
+    """(roster, papers, overall) for ``class_folder.gradebook_table``: approved and typed
+    scores only, hidden columns left out, oldest column first."""
+    roster = [{"student_id": s["student_id"], "class_number": s["class_number"], "display_name": s.get("display_name")}
+              for s in data["students"]]
+    papers = []
+    columns = [c for c in data["columns"] if not c.get("hidden")]
+    for column in columns:
+        day = column.get("date")
+        when = datetime.fromisoformat(day) if day else datetime(1970, 1, 1)
+        for s in data["students"]:
+            cell = s["cells"].get(column["key"]) or {}
+            if cell.get("state") not in COUNTING:
+                continue
+            papers.append({"student_id": s["student_id"], "assignment_id": column["key"], "title": column["title"],
+                           "created_at": when, "earned": cell.get("earned") or 0,
+                           "possible": cell.get("possible") or column.get("possible") or 0})
+    papers.sort(key=lambda p: p["created_at"], reverse=True)
+    return roster, papers, {s["student_id"]: s["overall"] for s in data["students"]}

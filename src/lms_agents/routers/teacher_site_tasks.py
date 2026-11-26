@@ -11,9 +11,9 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import Field, field_validator, model_validator
 
 from src.lms_agents.routers.browser_coaching import require_browser_assistant
-from src.lms_agents.routers.class_folder import _gradebook_data, get_db
+from src.lms_agents.routers.class_folder import _class_or_404, get_db
 from src.lms_agents.routers.student_practice import Input, Teacher, _class_cursor
-from src.lms_agents.tools import browser_pilot, lulia_ask
+from src.lms_agents.tools import browser_pilot, lulia_ask, sheet_codes
 from src.lms_agents.tools.claude_client import get_client, llm_api_key
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.lulia_drafts import local_today
@@ -149,13 +149,16 @@ def matching_classes(cur, cid, teacher, command):
     grade = requested_grade(command)
     if not grade:
         return []
-    cur.execute("""SELECT DISTINCT c.class_id::text,c.name,c.subject,c.period,a.title
+    cur.execute("""SELECT DISTINCT c.class_id::text,c.name,c.subject,c.period,COALESCE(gc.title,a.title) AS title
                    FROM classes c JOIN students st ON st.class_id=c.class_id AND st.active
                    JOIN submissions s ON s.student_id=st.student_id AND s.approved_at IS NOT NULL
                    JOIN assignments a ON a.assignment_id=s.assignment_id AND a.teacher_id=c.teacher_id
                                       AND COALESCE(s.class_id,a.class_id)=c.class_id
+                   LEFT JOIN gradebook_columns gc ON gc.assignment_id=a.assignment_id AND gc.class_id=c.class_id AND gc.teacher_id=c.teacher_id
+                   LEFT JOIN gradebook_marks m ON m.column_id=gc.column_id AND m.student_id=st.student_id
                    WHERE c.teacher_id=%s AND c.archived_at IS NULL AND c.grade_level=%s
-                   ORDER BY c.name,c.period,a.title""", (teacher, grade))
+                     AND NOT COALESCE(gc.hidden,false) AND m.status IS DISTINCT FROM 'excused'
+                   ORDER BY c.name,c.period,title""", (teacher, grade))
     classes = {}
     query = topic_words(command)
     for row in cur.fetchall():
@@ -166,7 +169,24 @@ def matching_classes(cur, cid, teacher, command):
 
 def _source(conn, cid, teacher, request):
     assignment = str(request.assignmentId) if request.assignmentId else None
-    cls, roster, papers = _gradebook_data(conn, str(cid), teacher, active_only=True, assignment_id=assignment)
+    # Each row approval rechecks this assignment, so read only its reviewed papers
+    # and active class roster. Honor the same hidden columns and excusals as Grades.
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cls = _class_or_404(cur, str(cid), teacher)
+        cur.execute("""SELECT s.student_id::text,s.assignment_id::text,COALESCE(gc.title,a.title) AS title,
+                              SUM(g.points_earned) AS earned,SUM(g.points_possible) AS possible
+                       FROM submissions s JOIN assignments a USING(assignment_id)
+                       JOIN grades g USING(submission_id)
+                       LEFT JOIN gradebook_columns gc ON gc.assignment_id=a.assignment_id AND gc.teacher_id=a.teacher_id
+                            AND gc.class_id=COALESCE(s.class_id,a.class_id)
+                       LEFT JOIN gradebook_marks m ON m.column_id=gc.column_id AND m.student_id=s.student_id
+                       WHERE a.teacher_id=%s AND COALESCE(s.class_id,a.class_id)=%s AND s.approved_at IS NOT NULL
+                         AND NOT COALESCE(gc.hidden,false) AND m.status IS DISTINCT FROM 'excused'
+                         AND (%s::uuid IS NULL OR s.assignment_id=%s::uuid)
+                       GROUP BY s.submission_id,a.title,gc.title ORDER BY s.created_at DESC,s.submission_id""",
+                    (teacher, str(cid), assignment, assignment))
+        papers = cur.fetchall()
+    roster = sheet_codes.roster(conn, str(cid))
     if cls["archived_at"]:
         raise HTTPException(409, "Choose an active class.")
     if not assignment:
@@ -380,23 +400,24 @@ def stop(class_id: UUID, request: Stop, teacher_id: Teacher, conn: DB):
 
 
 @router.get("/results")
-def recent_results(class_id: UUID, teacher_id: Teacher):
+def recent_results(class_id: UUID, teacher_id: Teacher, task_id: UUID | None = None):
+    task = str(task_id) if task_id else None
     with _class_cursor(teacher_id, str(class_id)) as cur:
-        cur.execute("""SELECT a.title,'OptionC' AS provider,r.outcome,r.updated_at AS recorded_at,
+        cur.execute("""SELECT r.task_id::text,a.title,'OptionC' AS provider,r.outcome,r.updated_at AS recorded_at,
                          (SELECT jsonb_agg(jsonb_build_object('name',COALESCE(s.display_name,'Student '||s.class_number),
                                  'status',item->>'status') ORDER BY s.class_number)
                           FROM jsonb_array_elements(r.rows) item JOIN students s ON s.student_id=(item->>'studentId')::uuid
                                AND s.class_id=t.class_id) AS students
                        FROM optionc_grade_runs r JOIN browser_pilot_tasks t USING(task_id)
                        JOIN assignments a ON a.assignment_id=r.assignment_id
-                       WHERE t.teacher_id=%s AND t.class_id=%s
+                       WHERE t.teacher_id=%s AND t.class_id=%s AND (%s::uuid IS NULL OR r.task_id=%s)
                        UNION ALL
-                       SELECT a.title,'ClassDojo','Teacher confirmed',MAX(w.confirmed_at),
+                       SELECT w.task_id::text,a.title,'ClassDojo','Teacher confirmed',MAX(w.confirmed_at),
                               jsonb_agg(jsonb_build_object('name',COALESCE(s.display_name,'Student '||s.class_number),
                                         'status','+1') ORDER BY s.class_number)
                        FROM class_point_awards w JOIN assignments a USING(assignment_id)
                        JOIN students s ON s.student_id=w.student_id AND s.class_id=w.class_id
-                       WHERE a.teacher_id=%s AND w.class_id=%s
+                       WHERE a.teacher_id=%s AND w.class_id=%s AND (%s::uuid IS NULL OR w.task_id=%s)
                        GROUP BY w.task_id,a.title ORDER BY recorded_at DESC LIMIT 30""",
-                    (teacher_id, str(class_id), teacher_id, str(class_id)))
+                    (teacher_id, str(class_id), task,task, teacher_id, str(class_id),task,task))
         return {"results": cur.fetchall()}

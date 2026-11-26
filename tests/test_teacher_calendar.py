@@ -251,6 +251,43 @@ class TestDays:
 
         httpx.delete(f"{BASE}/items/{note['item_id']}", headers=_auth(a), timeout=15)
 
+    def test_a_break_is_marked_in_one_save_and_weekends_are_left_alone(self, teachers):
+        a, b = teachers
+        url = f"{API}/api/v1/manager/school-calendar/range"
+        # Thursday 2031-04-10 through Tuesday 2031-04-15: four weekdays, one weekend between.
+        r = httpx.post(url, headers=_auth(a), timeout=15,
+                       json={"start": "2031-04-10", "end": "2031-04-15", "day_type": "break", "label": "  Spring break  "})
+        assert r.status_code == 200, r.text
+        assert r.json()["marked"] == 4 and r.json()["label"] == "Spring break"
+        assert r.json()["dates"] == ["2031-04-10", "2031-04-11", "2031-04-14", "2031-04-15"]
+        days = httpx.get(f"{BASE}/days", headers=_auth(a), timeout=15,
+                         params={"start": "2031-04-10", "end": "2031-04-16"}).json()["days"]
+        kinds = {d["date"]: d["school"] for d in days}
+        assert kinds["2031-04-14"] == {"day_type": "break", "label": "Spring break", "is_school_day": False}
+        assert kinds["2031-04-12"] is None and kinds["2031-04-13"] is None and kinds["2031-04-16"] is None
+        # Teacher B's calendar is untouched.
+        other = httpx.get(f"{BASE}/days", headers=_auth(b), timeout=15,
+                          params={"start": "2031-04-10", "end": "2031-04-15"}).json()["days"]
+        assert all(d["school"] is None for d in other)
+        # Back to school days for part of it: the type changes and the label goes.
+        r = httpx.post(url, headers=_auth(a), timeout=15,
+                       json={"start": "2031-04-14", "end": "2031-04-15", "day_type": "school_day", "label": "x"})
+        assert r.status_code == 200 and r.json()["marked"] == 2 and r.json()["label"] is None
+        days = httpx.get(f"{BASE}/days", headers=_auth(a), timeout=15,
+                         params={"start": "2031-04-10", "end": "2031-04-15"}).json()["days"]
+        kinds = {d["date"]: d["school"] for d in days}
+        assert kinds["2031-04-11"]["day_type"] == "break" and kinds["2031-04-15"]["is_school_day"] is True
+
+    @pytest.mark.parametrize("payload", [
+        {"start": "2031-04-15", "end": "2031-04-10", "day_type": "break"},          # backwards
+        {"start": "2031-04-10", "end": "2031-04-15", "day_type": "vacation"},       # not a day type
+        {"start": "2031-01-01", "end": "2032-06-01", "day_type": "no_school"},      # more than a year
+    ])
+    def test_a_bad_range_is_refused(self, teachers, payload):
+        a, _ = teachers
+        r = httpx.post(f"{API}/api/v1/manager/school-calendar/range", headers=_auth(a), json=payload, timeout=15)
+        assert r.status_code == 400, r.text
+
     def test_without_a_class_only_the_teachers_own_things_show(self, teachers, alice_week):
         a, _ = teachers
         body = httpx.get(f"{BASE}/days", headers=_auth(a), params={"start": MON, "end": MON}, timeout=15).json()

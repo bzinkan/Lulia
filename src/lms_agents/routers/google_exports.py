@@ -111,10 +111,10 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
             from src.lms_agents.routers.class_folder import _gradebook_data, gradebook_table
             from src.lms_agents.tools import sheet_codes
             from src.lms_agents.tools.office_sheets import class_list_xlsx, gradebook_xlsx
-            cls, roster, papers = _gradebook_data(conn, str(req.class_id), teacher_id)
+            cls, roster, papers, overall = _gradebook_data(conn, str(req.class_id), teacher_id)
             name = cls.get("name") or "Class"
             if req.sheet == "gradebook":
-                head, rows = gradebook_table(roster, papers)
+                head, rows = gradebook_table(roster, papers, overall)
                 data, title = gradebook_xlsx(name, head, rows), f"{name} gradebook"
             else:
                 data, title = class_list_xlsx(name, sheet_codes.roster(conn, str(req.class_id))), f"{name} class list"

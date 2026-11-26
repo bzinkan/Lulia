@@ -5,8 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle, AlertTriangle, Camera, Clock, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import Gradebook from '@/components/gradebook/Gradebook';
 
-// A grade is a draft until the teacher approves it.
+// A grade is a draft until the teacher approves it. Review is where drafts are checked
+// and approved; the Gradebook (Phase 89) shows every student against every sheet.
 const TABS = [
   { id: 'review', label: 'Needs you', status: 'needs_you' },
   { id: 'ready', label: 'Ready to approve', status: 'ready' },
@@ -17,9 +19,11 @@ const TABS = [
 function GradesInner() {
   const params = useSearchParams();
   const router = useRouter();
-  const { activeClassId } = useClassContext();
+  const { activeClassId, classes } = useClassContext();
+  const activeClass = (classes || []).find(c => c.class_id === activeClassId);
   const initialTab = TABS.some(t => t.id === params.get('filter')) ? params.get('filter') : 'review';
   const [tab, setTab] = useState(initialTab);
+  const [view, setViewState] = useState(params.get('view') === 'gradebook' ? 'gradebook' : 'review');
   const [submissions, setSubmissions] = useState([]);
   const [counts, setCounts] = useState({ review: 0, ready: 0, approved: 0 });
   const [loading, setLoading] = useState(true);
@@ -47,6 +51,13 @@ function GradesInner() {
     finally { setLoading(false); }
   }
 
+  function setView(next) {
+    setViewState(next);
+    const url = new URL(window.location.href);
+    if (next === 'gradebook') url.searchParams.set('view', 'gradebook'); else url.searchParams.delete('view');
+    window.history.replaceState(window.history.state, '', url);
+  }
+
   async function approveReady() {
     const ids = submissions.filter(s => s.review_state === 'ready').map(s => s.submission_id).slice(0, 200);
     if (!ids.length) return;
@@ -60,10 +71,11 @@ function GradesInner() {
     setApproving(false);
   }
 
+  const waiting = counts.review + counts.ready;
   return (
-    <div className="max-w-[1100px] mx-auto">
+    <div className={view === 'gradebook' ? 'max-w-[1400px] mx-auto' : 'max-w-[1100px] mx-auto'}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-3">
         <div>
           <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>Grades</h1>
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
@@ -76,6 +88,23 @@ function GradesInner() {
         </Link>
       </div>
 
+      {/* Review | Gradebook */}
+      <div className="flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
+        {[['review', 'Review'], ['gradebook', 'Gradebook']].map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
+            className="px-3.5 pt-2 pb-2.5 text-[14px] font-extrabold flex items-center gap-2"
+            style={{ color: view === id ? 'var(--text-dark)' : 'var(--text-mid)', borderBottom: view === id ? '3px solid var(--coral)' : '3px solid transparent', marginBottom: -1 }}>
+            {label}
+            {id === 'review' && waiting > 0 && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full text-white" style={{ background: 'var(--coral)' }}>{waiting} waiting</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {view === 'gradebook' ? (
+        <Gradebook classId={activeClassId} className={activeClass?.name} onReview={() => setView('review')} />
+      ) : (<>
       {/* Tabs with badges */}
       <div className="flex gap-2 mb-5 flex-wrap">
         {TABS.map(t => {
@@ -135,10 +164,17 @@ function GradesInner() {
               ? 'Nothing is waiting for you here.'
               : 'Scan a stack to get started.'}
           </p>
-          <Link href="/grading/scan"
-            className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
-            <Camera className="w-4 h-4" /> Scan &amp; Grade
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link href="/grading/scan"
+              className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
+              <Camera className="w-4 h-4" /> Scan &amp; Grade
+            </Link>
+            <button type="button" onClick={() => setView('gradebook')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold"
+              style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+              Open the gradebook
+            </button>
+          </div>
         </div>
       ) : (
         <div className="rounded-card overflow-hidden"
@@ -184,6 +220,7 @@ function GradesInner() {
           </table>
         </div>
       )}
+      </>)}
     </div>
   );
 }
