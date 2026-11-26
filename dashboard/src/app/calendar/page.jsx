@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ChevronLeft, ChevronRight, Upload, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload, Plus, CalendarX } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { googleRequest, loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
@@ -33,9 +33,10 @@ function DayTypeChip({ school, onClick }) {
   const t = school && school.day_type !== 'school_day' ? DAY_TYPE_BY_ID[school.day_type] : null;
   if (!t) {
     return (
-      <button onClick={onClick} className="cal-quiet text-[10px] font-bold self-start"
-        style={{ color: 'var(--text-light)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}>
-        Mark day
+      <button onClick={onClick} title="Mark this day as no school, a holiday, a half day, a PD day or a break"
+        className="cal-quiet self-start flex items-center gap-1 text-[11px] font-bold px-2 py-[3px] rounded-full"
+        style={{ color: 'var(--text-mid)', background: 'white', border: '1px solid var(--border)', cursor: 'pointer' }}>
+        <CalendarX className="w-3 h-3" /> Mark no school
       </button>
     );
   }
@@ -387,7 +388,13 @@ export default function CalendarPage() {
             </p>
           </div>
         </div>
-        <div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button onClick={() => setModal({ type: 'daysoff' })}
+            title="Mark a day or a break as no school, a holiday, a half day or a PD day"
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-bold action-primary"
+            style={{ border: 'none', cursor: 'pointer' }}>
+            <CalendarX className="w-3.5 h-3.5" /> Mark days off
+          </button>
           <input type="file" ref={calUploadRef} accept=".pdf,.docx,.csv,.txt" className="hidden"
             onChange={e => { if (e.target.files[0]) handleCalendarUpload(e.target.files[0]); e.target.value = ''; }} />
           <button onClick={() => calUploadRef.current?.click()} disabled={uploading}
@@ -501,6 +508,11 @@ export default function CalendarPage() {
       )}
       {modal?.type === 'day' && (
         <DayTypeModal date={modal.day.date} school={modal.day.school} onDone={load} onClose={() => setModal(null)} />
+      )}
+      {modal?.type === 'daysoff' && (
+        <DayTypeModal pickDates onDone={load} onClose={() => setModal(null)}
+          date={view === 'week' ? (startIso <= todayIso && todayIso <= endIso ? todayIso : startIso)
+            : (month.getMonth() === new Date().getMonth() && month.getFullYear() === new Date().getFullYear() ? todayIso : iso(month))} />
       )}
       {modal?.type === 'lesson' && modal.day.lesson && (
         <LessonModal date={modal.day.date} lesson={modal.day.lesson} className={activeClass?.name} onClose={() => setModal(null)} />

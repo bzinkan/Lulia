@@ -264,6 +264,57 @@ async def upsert_school_day(
     }
 
 
+SCHOOL_DAY_TYPES = {"school_day", "no_school", "holiday", "half_day", "snow_day", "professional_development", "break"}
+MAX_RANGE_DAYS = 366
+
+
+class SchoolDaysRange(BaseModel):
+    start: date
+    end: date
+    day_type: str
+    label: Optional[str] = None
+
+
+def _school_year_of(d: date) -> str:
+    return f"{d.year}-{d.year + 1}" if d.month >= 7 else f"{d.year - 1}-{d.year}"
+
+
+@router.post("/school-calendar/range")
+def mark_school_days(
+    req: SchoolDaysRange,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Mark every weekday from `start` to `end` as one kind of day: a break,
+    a week of no school, or back to school days. Weekends are left alone, and a
+    day's old note is kept; only its type and label change."""
+    if req.day_type not in SCHOOL_DAY_TYPES:
+        return JSONResponse({"error": f"day_type must be one of {sorted(SCHOOL_DAY_TYPES)}"}, status_code=400)
+    if req.end < req.start:
+        return JSONResponse({"error": "The last day comes before the first day."}, status_code=400)
+    if (req.end - req.start).days >= MAX_RANGE_DAYS:
+        return JSONResponse({"error": "Mark at most a year of days at a time."}, status_code=400)
+    label = (req.label or "").strip()[:120] or None
+    if req.day_type == "school_day":
+        label = None
+    days = [req.start + timedelta(days=i) for i in range((req.end - req.start).days + 1)]
+    days = [d for d in days if d.weekday() < 5]
+    cur = conn.cursor()
+    for d in days:
+        cur.execute(
+            """INSERT INTO school_calendar (teacher_id, school_year, date, day_type, label)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (teacher_id, date) DO UPDATE SET
+                 day_type = EXCLUDED.day_type,
+                 label = EXCLUDED.label,
+                 school_year = EXCLUDED.school_year""",
+            (teacher_id, _school_year_of(d), d, req.day_type, label),
+        )
+    conn.commit()
+    cur.close()
+    return {"marked": len(days), "dates": [d.isoformat() for d in days], "day_type": req.day_type, "label": label}
+
+
 # --- Grading Inbox ---
 
 @router.get("/grading-inbox")
