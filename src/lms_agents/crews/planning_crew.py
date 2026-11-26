@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import pacing_week, week_focus
+from src.lms_agents.tools import pacing_week, practice_sites, week_focus
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
@@ -171,9 +171,14 @@ def run_planner(
     standards_input: str | None = None,
     period_length_minutes: int | None = None,
     focus: dict | None = None,
+    practice: list[dict] | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
+
+    ``practice`` is the practice the teacher assigns on their own sites that week,
+    already checked by ``practice_sites.clean_lines`` (Phase 82): the planner is told
+    about it, and it is stored with the plan as the teacher wrote it.
 
     Args:
         material_types: what the teacher wants generated (worksheet, interactive,
@@ -444,7 +449,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -610,6 +615,8 @@ Respond with ONLY the JSON object."""
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0
+    if practice:
+        plan_data["practice"] = practice
 
     # Store plan in database
     plan_id = _store_plan(

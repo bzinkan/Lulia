@@ -18,6 +18,7 @@ import ShareReportPanel from '@/components/report-share/ShareReportPanel';
 import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
+import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
@@ -94,6 +95,21 @@ function iso(d) {
   return `${y}-${m}-${day}`;
 }
 
+const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** The planned days as { key: 'mon', label: 'Mon, Nov 30' }, for practice lines (Phase 82). */
+function plannedDays(dates) {
+  return dates.map(value => {
+    const d = new Date(`${value}T12:00:00`);
+    return { key: WEEKDAY_KEYS[d.getDay()], label: d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) };
+  }).filter(day => DAY_LABELS[day.key]);
+}
+
+function practiceFor(practice, day) {
+  const key = String(day?.day || '').toLowerCase().slice(0, 3);
+  return (practice || []).filter(line => line.day === key);
+}
+
 // <input type="date"> values are plain YYYY-MM-DD; parse them as local dates,
 // never via new Date(string), which treats them as UTC midnight.
 function fromInput(value) {
@@ -138,6 +154,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [preferPacing, setPreferPacing] = useState(true);
   const [lessonChoices, setLessonChoices] = useState({});
   const [focusRefresh, setFocusRefresh] = useState(0);
+  const [practiceLines, setPracticeLines] = useState([]);
   const weekDate = iso(weekStart);
 
   // Reading a day and asking for changes
@@ -220,6 +237,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     lesson_id: Object.hasOwn(lessonChoices, slot.date) ? lessonChoices[slot.date] : slot.lesson_id,
   })) : [];
   const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
+  const practiceDays = plannedDays(usePacing
+    ? selectedPacingSlots.map(slot => slot.date)
+    : Array.from({ length: selectedDayCount }, (_, i) => { const d = new Date(`${weekDate}T12:00:00`); d.setDate(d.getDate() + i); return iso(d); }));
+  const planPractice = plan?.practice || plan?.plan_data?.practice || [];
   const legacyReady = chosenUnit
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
     : note.trim().length > 0;
@@ -398,6 +419,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           ...(usePacing
             ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
             : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
+          practice: practiceLines
+            .filter(line => line.what.trim() && practiceDays.some(day => day.key === line.day))
+            .map(({ day, site, what, ref }) => ({ day, site, what: what.trim(), ...(ref ? { ref } : {}) })),
         }),
       });
       setPlan(data);
@@ -752,6 +776,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               );
             })}
           </div>
+          <PracticeOnSites classId={activeClassId} days={practiceDays} lines={practiceLines}
+            onChange={next => { setPracticeLines(next); resetPreview(); }} disabled={planningBusy} />
         </div>
       </section>
 
@@ -816,6 +842,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                       </span>
                     ))}
                   </div>
+                  {practiceFor(planPractice, day).map((line, idx) => (
+                    <p key={idx} className="text-[11px] mt-2 font-semibold" style={{ color: 'var(--text-mid)' }}>
+                      Practice on {line.site_name}: {line.what}
+                    </p>
+                  ))}
                 </button>
               );
             })}
@@ -925,6 +956,33 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 </span>
               ))}
             </div>
+            {practiceFor(planPractice, shownDay).length > 0 && (
+              <div className="mt-3 space-y-2" aria-label="Practice on your sites">
+                {practiceFor(planPractice, shownDay).map((line, idx) => (
+                  <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
+                    style={{ background: 'white', border: '1px solid var(--border)' }}>
+                    <p className="text-[13px]" style={{ color: 'var(--text-dark)' }}>
+                      <span className="font-bold">Practice on {line.site_name}:</span> {line.what}{line.ref ? ` (${line.ref})` : ''}
+                    </p>
+                    <div className="flex gap-3 text-[12px] font-bold">
+                      {browser && ['ixl', 'quill'].includes(line.site) && (
+                        <button type="button" style={{ color: 'var(--coral)' }} onClick={() => {
+                          browser.open();
+                          browser.task.command(`Assign this practice on ${line.site_name} for ${DAY_LABELS[line.day]}: ${line.what}${line.ref ? ` (${line.ref})` : ''}.`);
+                        }}>
+                          Assign in Chrome
+                        </button>
+                      )}
+                      {line.url && (
+                        <a href={line.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--coral)' }}>
+                          Open {line.site_name}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             <ol className="mt-4 space-y-3">
               {(shownDay.procedures || []).map((step, index) => (
                 <li key={index} className="rounded-xl px-4 py-3" style={{ background: 'var(--cream)' }}>

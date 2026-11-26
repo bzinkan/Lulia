@@ -66,6 +66,11 @@ function LessonCard({ lesson, onOpen }) {
           <span className="min-w-0 break-words">{p.phase}</span>
         </div>
       ))}
+      {(lesson.practice || []).map((line, i) => (
+        <p key={`p${i}`} className="text-[11px] leading-snug mt-1 font-semibold" style={{ color: 'var(--text-mid)' }}>
+          Practice on {line.site_name}: {line.what}
+        </p>
+      ))}
       {lesson.standards.length > 0 && (
         <div className="flex flex-wrap gap-1 mt-1.5">
           {lesson.standards.slice(0, 3).map(c => (

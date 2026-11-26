@@ -121,14 +121,33 @@ def describe(unit: dict) -> str:
     return text
 
 
+def tidy_title(title: str, number: int, unit_name: str | None) -> str:
+    """A lesson title without what its unit already says: "Module 11 · Coordinate planes
+    · L1" under "Module 11: Coordinate planes" is "L1" (Phase 82). A title that is only
+    the unit's own words is kept as it is."""
+    module = re.compile(rf"^(?:module|mod|unit|chapter)\.?\s*{number}\b\s*[:·\-–]?\s*", re.I)
+    kept = []
+    for part in (piece.strip() for piece in title.split(" · ")):
+        part = module.sub("", part).strip()
+        if part and not (unit_name and part.casefold() == unit_name.casefold()):
+            kept.append(part)
+    return " · ".join(kept)[:160] if kept else title
+
+
 def name_units(units: list[dict], guide: dict | None) -> list[dict]:
     """Pacing units named only "Module 11" get the guide's name for unit 11, and each of
-    their lessons gets the unit's size and notes in its objective. Returns a copy."""
+    their lessons gets the unit's size and notes in its objective; their lesson titles
+    lose the words the unit's name already says. Returns a copy."""
     units = deepcopy(units)
     by_number = {unit["number"]: unit for unit in (guide or {}).get("units", []) if unit.get("number") is not None}
     for unit in units:
         match = UNIT_NAME.match(unit.get("name") or "")
-        found = by_number.get(int(match.group(2))) if match else None
+        if not match:
+            continue
+        number = int(match.group(2))
+        found = by_number.get(number)
+        for lesson in unit.get("lessons", []):
+            lesson["title"] = tidy_title(lesson.get("title") or "", number, found and found["name"])
         if not found:
             continue
         word = "Module" if match.group(1).lower().startswith("mod") else match.group(1).title()

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
+from src.lms_agents.tools.practice_sites import WEEKDAYS, for_weekday
 
 router = APIRouter(prefix="/teacher-calendar", tags=["Teacher Calendar"])
 
@@ -104,12 +105,17 @@ def lessons_by_date(plans: list[dict], start: date, end: date) -> dict[str, dict
         week_start = plan.get("week_start_date")
         if not week_start:
             continue
-        for i, days in enumerate(_plan_weeks(plan.get("plan_data") or {})):
+        plan_data = plan.get("plan_data") or {}
+        for i, days in enumerate(_plan_weeks(plan_data)):
             ws = week_start + timedelta(days=7 * i)
             for dp in days:
                 d = _day_date(dp, ws)
                 if d and start <= d <= end:
-                    out[d.isoformat()] = _lesson_from_day(dp, str(plan["plan_id"]), plan.get("status") or "")
+                    lesson = _lesson_from_day(dp, str(plan["plan_id"]), plan.get("status") or "")
+                    # Practice the teacher assigns on their own sites that day (Phase 82).
+                    if i == 0 and d.weekday() < 5 and (lines := for_weekday(plan_data, WEEKDAYS[d.weekday()])):
+                        lesson["practice"] = lines
+                    out[d.isoformat()] = lesson
     return out
 
 
