@@ -4,7 +4,10 @@ import { searchResourcePage, reviewResourcePage } from './resources.mjs';
 import { readReportPage } from './reportPage.mjs';
 import { practicePage } from './practice.mjs';
 import { siteExecutor } from './siteWork.mjs';
+import { agentPage } from './agentPage.mjs';
+import { assertWorkingTarget, updateTabMarker } from './tabTarget.mjs';
 import { sitePage,siteIndicator } from './sitePage.mjs';
+import {optioncRuntime} from './optioncRuntime.mjs';
 import { blockedSchoolURL, inspectSchoolPage, assessSchoolContent, normalizeSchoolGrade } from './schoolSafety.mjs';
 
 const windowKey = id => 'browser.window.' + id;
@@ -57,6 +60,22 @@ function quillNavigationRequest(command) {
 export function installBrowserBridge(api) {
   const dashboards = new Map();
   const receivers = new Map();
+  const teacherSiteRequests = new Map();
+  function requestTeacherSite(client,msg) {
+    const id = crypto.randomUUID();
+    return new Promise((resolve,reject)=>{
+      const timer = setTimeout(()=>finish(null,'Reconnect Lulia and check the saved result.'),45000);
+      function finish(data,error) {
+        clearTimeout(timer);
+        teacherSiteRequests.delete(id);
+        if (error) reject(new Error(error)); else resolve(data);
+      }
+      teacherSiteRequests.set(id,{client,finish});
+      const {type:action,operationId,pair,taskId,attachmentId,windowId,nonce,...inputs}=msg;
+      if (!post(client.port,{type:'teacherSiteRequest',id,action,operationId,inputs}))
+        finish(null,'Reconnect the selected class in Lulia.');
+    });
+  }
   const transient = new Map();
   let queue = Promise.resolve();
   function run(op) {
@@ -66,6 +85,8 @@ export function installBrowserBridge(api) {
   }
   const get = async key => (await api.storage.session.get(key))[key];
   async function put(key, value) {
+    const win = key.startsWith('browser.window.') ? Number(key.slice('browser.window.'.length)) : null;
+    const prior = win === null ? null : await get(key);
     // A teacher can attach an unknown site before choosing a class. Session storage
     // only needs an opaque tab binding; never retain the site's URL or hostname.
     if (key.startsWith('browser.window.') && value?.attached?.mode === 'resource' && value.attached.origin) {
@@ -73,6 +94,8 @@ export function installBrowserBridge(api) {
       value={...value,attached:{tabId,id,mode,originKey:await digest(id+origin)}};
     }
     await api.storage.session.set({[key]:value});
+    if (win !== null && (prior?.attached?.tabId !== value?.attached?.tabId || prior?.markGroup !== value?.markGroup))
+      await updateTabMarker(api,win,prior?.attached?.tabId,value?.attached?.tabId,value?.markGroup).catch(()=>{});
   }
   const dev = () => api.runtime.getManifest().externally_connectable.matches.includes('http://localhost/*');
   async function view(windowId) {
@@ -165,7 +188,8 @@ export function installBrowserBridge(api) {
     const usingSource=scratch.site || scratch.sitePending || scratch.practice || scratch.nextPage ||
       scratch.preview || scratch.evidence || scratch.searchDocument || scratch.sourceCommand || scratch.sourceTask===client?.snapshot.taskId;
     if (client && (!idleEvent || usingSource)) post(client.port,{type:'sourceSafetyStop',taskId:client.snapshot.taskId,
-      uncertain:scratch.site?.stage==='sent' || scratch.practice?.stage==='sent'});
+      uncertain:!!scratch.site?.sentAt || scratch.practice?.stage==='sent'});
+    if (scratch.site?.pointer) void put(scratch.site.pointer,null).catch(()=>{});
     for (const key of Object.keys(scratch)) delete scratch[key];
     scratch.matches=[];
     transient.delete(windowId);
@@ -245,7 +269,11 @@ export function installBrowserBridge(api) {
     requireReview(checked);
     if (expectedPageKey && checked.key!==expectedPageKey) throw new Error('This page changed. Review the current page again.');
     const target = {tabId:attached.tabId,documentIds:[checked.doc]};
-    if (beforeExecute) await beforeExecute();
+    if (beforeExecute) {
+      await assertWorkingTarget(api,{windowId:current.windowId,tabId:attached.tabId,origin:attached.origin,
+        attachmentId:attached.id,pair:checked.state.pair});
+      await beforeExecute();
+    }
     const [result] = await api.scripting.executeScript({target,func,args:[...args,checked.decision.fingerprint]});
     if (beforeExecute && result?.result?.safetyChanged) return {unsent:true};
     if (result?.result?.safetyChanged || func===currentPage && !result?.result?.ok) {
@@ -255,7 +283,7 @@ export function installBrowserBridge(api) {
     }
     if (!result?.result || result.result.error) throw new Error(result?.result?.error || 'The resource could not be read. Reattach its tab.');
     let title='',body='';
-    if (func===sitePage && args[1]==='observe') {
+    if ((func===sitePage || func===agentPage) && args[1]==='observe') {
       title=result.result.controls?.flatMap(c=>[c.label,...(c.options || []).map(o=>o.label)]).join(' ') || '';
       body=result.result.evidence || '';
     } else if (func===sitePage && result.result.material) {
@@ -297,7 +325,12 @@ export function installBrowserBridge(api) {
     local(windowId).info = 'Opening ' + page.label + ' in Quill.' +
       (attached.origin === QUILL_ORIGIN ? '' : ' Click the Lulia toolbar icon there to attach the new site.');
   }
-  const site = siteExecutor({api,inject,post,get,put,blockNavigation:async attached=>{
+  const site = siteExecutor({api,inject,post,get,put,prepareSource:async(attached,scratch,doc,pageKey)=>{
+    const passage=await inject(attached,reviewResourcePage,[attached.origin],doc,undefined,pageKey);
+    scratch.preview={...passage,nonce:crypto.randomUUID()};
+  },requireTarget:(state,client)=>assertWorkingTarget(api,{
+    windowId:client.windowId,tabId:state.attached.tabId,origin:state.attached.origin,attachmentId:state.attached.id,pair:client.key}),
+  blockNavigation:async attached=>{
     const tab=await api.tabs.get(attached.tabId);
     await deny(tab.windowId,await get(windowKey(tab.windowId)) || {}); throw new SchoolPause(SCHOOL_BLOCK);
   },checkPage:async (attached,documentId,expectedKey) => {
@@ -381,11 +414,19 @@ export function installBrowserBridge(api) {
     const client = dashboards.get(state.pair);
     const choices = classChoices(windowId);
     const attached = state.attached;
+    const [activeTab] = await api.tabs.query({windowId,active:true});
+    const focus = {away:!!attached && activeTab?.id !== attached.tabId, activeId:activeTab?.id,
+      grouped:!!state.markGroup, dashboard:connected(windowId).some(c=>c.tabId===activeTab?.id)};
+    if (focus.away && activeTab?.url && !blockedSchoolURL(activeTab.url)) {
+      const provider=attachmentFor(activeTab.url,dev())?.provider;
+      focus.activeSite=({youtube:'YouTube',ixl:'IXL',quill:'Quill',optionc:'OptionC',classdojo:'ClassDojo'})[provider] ||
+        (focus.dashboard?'Lulia':undefined);
+    }
     const scratch = local(windowId);
-    if (scratch.site && !site.valid(state,client,scratch.site)) site.end(scratch,client,'stopped','The site task expired or changed. Start a new task.');
+    if (scratch.site && client?.snapshot.taskId && !site.valid(state,client,scratch.site)) site.end(scratch,client,'stopped','The site task changed. Start a new task.');
     if (scratch.site?.stage==='sent') await site.readback(state,client,scratch);
     if (['navigating','paginating'].includes(scratch.site?.stage) && Date.now()-scratch.site.at>30000) {
-      site.end(scratch,client,'blocked','The selected page did not finish loading. Open the teaching site to continue.');
+      await site.pause(state,client,scratch,'takeover');
     }
     const step = scratch.practice;
     const active = activePractice(state,client,step);
@@ -396,10 +437,22 @@ export function installBrowserBridge(api) {
     const practice = pending && {nonce:pending.nonce,stage:pending.stage,verb:pending.verb,reported:pending.reported,
       students:pending.students,activities:pending.activities,student:pending.selection?.student,activity:pending.selection?.practice};
     const work = client && scratch.site;
-    const siteWork = work ? {stage:work.stage,nonce:work.nonce,label:work.preview?.label,fields:work.preview?.fields,
+    const siteWork = work ? {stage:work.stage,sessionId:work.id,revision:work.revision,startedAt:work.startedAt,
+      updatedAt:work.updatedAt,detail:work.detail,reason:work.reason,needsTakeover:work.needsTakeover,
+      nonce:work.nonce,label:work.preview?.label,fields:work.preview?.fields,
       options:work.preview?.options,material:work.preview?.material,opening:work.opening,trail:work.trail} : null;
     const safety = scratch.pageSafety || (state.schoolBlocked && {verdict:'block',reason:SCHOOL_BLOCK});
-    if (safety) return {ok:true,choices,pair:client?.key || '',snapshot:{...EMPTY,taskId:client?.snapshot.taskId || ''},
+    if (attached && api.action.setBadgeText) {
+      const needsChoice=safety || ['paused','schoolReview','review','passage','private'].includes(work?.stage) ||
+        scratch.optioncPreview && !scratch.optioncWorking || client?.snapshot.videoChoicePending;
+      const badge=needsChoice?'WAIT':work || scratch.optioncWorking || client?.snapshot.working?'RUN':'ON';
+      const marker=attached.id+badge;
+      if (marker!==scratch.badge) {
+        await api.action.setBadgeText({tabId:attached.tabId,text:badge}).catch(()=>{});
+        scratch.badge=marker;
+      }
+    }
+    if (safety) return {ok:true,choices,focus,pair:client?.key || '',snapshot:{...EMPTY,taskId:client?.snapshot.taskId || ''},
       attachment:attached ? {id:attached.id,mode:attached.mode} : null, matches:[],filters:[],info:'',
       pageSafety:{verdict:safety.verdict,reason:safety.reason,nonce:safety.nonce,grade:safety.grade}};
     let videoIsOpen = false;
@@ -409,8 +462,8 @@ export function installBrowserBridge(api) {
       const id = watchIdOf(video.url);
       videoIsOpen = tab?.windowId === windowId && watchIdOf(tab.url) === id && (!tab.pendingUrl || watchIdOf(tab.pendingUrl) === id);
     }
-    return {ok:true, choices, videoIsOpen, pair:client?.key || '', connectingClass:state.pendingClass?.name, snapshot:client?.snapshot || EMPTY,practice,siteWork,
-      pageSafety:null,
+    return {ok:true, choices, focus, videoIsOpen, pair:client?.key || '', connectingClass:state.pendingClass?.name, snapshot:client?.snapshot || EMPTY,practice,siteWork,
+      pageSafety:null, optioncWorking:!!scratch.optioncWorking, optioncReview:!!scratch.optioncPreview && !scratch.optioncWorking,
       siteArmed:!!scratch.siteArmed,sitePolicy:scratch.sitePolicy,
       siteCapabilities:attached?.mode==='resource' && client ? scratch.siteCapabilities : null,
       siteReceipt:attached?.mode==='resource' && client ? scratch.siteReceipt : null,
@@ -477,10 +530,35 @@ export function installBrowserBridge(api) {
     const client = dashboards.get(state.pair);
     const scratch = local(windowId);
     if (msg.type === 'state') return panelState(windowId);
-    if (msg.type === 'pair') {
+    if (['attachFocused','returnAttached','markGroup'].includes(msg.type)) {
+      if ((state.attached?.id || '') !== (msg.attachmentId || '') || (client?.key || '') !== (msg.pair || ''))
+        throw new Error('The tab or class changed. Review the current target.');
+      if (msg.type === 'markGroup') {
+        if (msg.enabled === true && !await api.permissions.contains({permissions:['tabGroups']}))
+          throw new Error('Chrome needs tab group access to label the working tab.');
+        await put(windowKey(windowId),{...state,markGroup:msg.enabled === true});
+      } else if (msg.type === 'returnAttached' && state.attached) {
+        await api.tabs.update(state.attached.tabId,{active:true});
+      } else if (msg.type === 'attachFocused') {
+        const [target] = await api.tabs.query({windowId,active:true});
+        if (!target || target.id !== msg.activeId) throw new Error('The active tab changed. Choose it again.');
+        if (!target.url) {
+          const shortcuts = await api.commands.getAll();
+          const shortcut = shortcuts.find(c=>c.name==='_execute_action')?.shortcut;
+          throw new Error('To attach this tab, click the Lulia toolbar icon'+(shortcut ? ' or press '+shortcut : '')+'.');
+        }
+        if (!blockedSchoolURL(target.url) && !attachmentFor(target.url,dev()) && !connected(windowId).some(c=>c.tabId===target.id))
+          throw new Error('Choose a teaching website to attach. This tab is unavailable.');
+        await attach(target,state);
+      }
+    } else if (msg.type === 'pair') {
+      if (msg.forClassTask) validateSelection(state,client,msg);
       const choice = classChoices(windowId).find(c => c.key === msg.key);
       if (!choice) throw new Error('Choose a class from the signed-in Lulia dashboard.');
-      if (state.pair !== msg.key) resetWindow(windowId);
+      if (state.pair !== msg.key) {
+        resetWindow(windowId);
+        if (state.pair && state.attached) state.attached = {...state.attached,id:crypto.randomUUID()};
+      }
       if (choice.tabId === null) {
         const [origin,,teacherId,classId] = JSON.parse(choice.key);
         if (state.pendingClass?.choice !== choice.key) {
@@ -508,6 +586,53 @@ export function installBrowserBridge(api) {
       await put(windowKey(windowId),{...state,workspace:{tabId:tab.id,origin}});
     } else {
       validateSelection(state, client, msg);
+      if (msg.type==='openQuillReport') {
+        if (state.attached?.provider!=='quill' || !msg.reportId || msg.reportId!==client.snapshot.quillReportId)
+          throw new Error('Reopen the saved Quill report for this class.');
+        if (!await dashboardTab(client.tabId,windowId,client.origin)) throw new Error('Reconnect this class in Lulia.');
+        post(client.port,{type:msg.type,reportId:msg.reportId});
+        await api.tabs.update(client.tabId,{active:true});
+        return panelState(windowId);
+      }
+      if (msg.type==='openTeachingResults' || msg.type==='openSiteResult') {
+        const receipt=scratch.teachingReceipt;
+        if (msg.type==='openTeachingResults' ? !receipt || receipt.provider!==msg.provider || receipt.id!==msg.operationId ||
+            receipt.pair!==client.key : !msg.siteResultId || msg.siteResultId!==client.snapshot.siteResultId)
+          throw new Error('Reopen the saved result for this class.');
+        if (!await dashboardTab(client.tabId,windowId,client.origin)) throw new Error('Reconnect this class in Lulia.');
+        post(client.port,msg.type==='openTeachingResults' ? {type:msg.type,taskId:msg.taskId,operationId:receipt.id,provider:receipt.provider} :
+          {type:msg.type,taskId:msg.taskId,siteResultId:msg.siteResultId});
+        await api.tabs.update(client.tabId,{active:true});
+        return panelState(windowId);
+      }
+      if (msg.type==='optioncPage') return optioncRuntime(api,state,client,scratch,msg);
+      if (['dojoSource','dojoConfirm','optioncSource','optioncNavigate','optioncAuthorize','optioncHistory','optioncReceipt','optioncStop'].includes(msg.type)) {
+        const provider=msg.type.startsWith('dojo') ? 'classdojo' : 'optionc';
+        if (state.schoolBlocked || state.attached?.provider !== provider || !msg.operationId)
+          throw new Error('Reattach the teaching site and choose the correct class.');
+        if (msg.type==='optioncAuthorize') {
+          const preview=scratch.optioncPreview;
+          if (!preview || preview.nonce!==msg.nonce || preview.id!==msg.operationId || preview.attachmentId!==state.attached.id ||
+              preview.pair!==client.key || preview.assignmentId!==msg.assignmentId || preview.revision!==msg.revision ||
+              preview.expiresAt<Date.now()) throw new Error('Review the current OptionC batch first.');
+          msg={...msg,destinationKey:preview.destinationKey};
+        }
+        const result=await requestTeacherSite(client,msg);
+        const current=await view(windowId);
+        if (dashboards.get(client.key)!==client || current.pair!==client.key || current.attached?.id!==state.attached.id)
+          throw new Error('The class or tab changed. Open the classroom task again.');
+        if (msg.type==='optioncSource' && result.source)
+          scratch.optioncSource={...result.source,operationId:msg.operationId};
+        if (msg.type==='dojoConfirm' || msg.type==='optioncReceipt' ||
+            (msg.type==='optioncHistory' && result.outcome==='verified'))
+          scratch.teachingReceipt={id:msg.operationId,pair:client.key,provider};
+        if (msg.type==='optioncAuthorize' && result.writesEnabled && result.source?.revision===msg.revision) {
+          scratch.optioncSource={...result.source,operationId:msg.operationId};
+          scratch.optioncPermit={taskId:msg.operationId,revision:msg.revision,assignmentId:msg.assignmentId,
+            attachmentId:state.attached.id,pair:state.pair,nonce:msg.nonce,expiresAt:Date.now()+300000,source:result.source};
+        }
+        return {...result,ok:true};
+      }
       const quillDestination = msg.type === 'command' && state.attached?.mode === 'export' && state.attached.provider === 'quill'
         ? quillNavigationRequest(msg.text) : null;
       if (msg.type==='confirmPageSafety' || msg.type==='cancelPageSafety') {
@@ -604,7 +729,7 @@ export function installBrowserBridge(api) {
         if (videoRequest) scratch.videoRequest = videoRequest;
         if (ordinary) scratch.sourceCommand=true;
         return {...await panelState(windowId),commandSent:true};
-      } else if (['workTab','siteStop','siteChoose','siteConfirm'].includes(msg.type)) {
+      } else if (['workTab','sitePause','siteResume','siteTakeover','siteStop','siteChoose','siteConfirm'].includes(msg.type)) {
         if (msg.type==='workTab' && state.attached?.mode==='resource') requireReview(await inspect(state.attached));
         await site.panel(state,client,scratch,msg);
       } else if (msg.type === 'stop') {
@@ -682,13 +807,27 @@ export function installBrowserBridge(api) {
         const last=await inject(state.attached,currentPage,[state.attached.origin],scratch.preview.documentId);
         if (last.pageKey!==check.key) { delete scratch.preview; throw new Error('The passage changed. Select the current passage again.'); }
         scratch.evidence={doc:scratch.preview.documentId,pageKey:check.key,text:resource.excerpt.slice(0,800)};
-        if (scratch.site?.stage==='planning') await site.observe(state,client,scratch);
+        const work=scratch.site;
+        if (site.valid(state,client,work)) {
+          if (!post(client.port,{type:'siteReviewedPassage',taskId:work.taskId,sessionId:work.id,resource}))
+            throw new Error('Reconnect Lulia to share this resource.');
+          work.sourceReviewed=true;
+          if (work.stage==='passage') {
+            post(client.port,{type:'siteContinued',taskId:work.taskId,sessionId:work.id,revision:work.revision});
+            work.stage='planning';
+          }
+          if (work.stage==='planning') await site.observe(state,client,scratch);
+        }
         else if (!post(client.port, {type:'resource',resource})) throw new Error('Reconnect Lulia to share this resource.');
         delete scratch.preview;
         scratch.info = 'Resource shared with your Lulia conversation.';
       } else if (msg.type === 'import' && state.attached?.mode === 'export') {
-        post(client.port, {type:'openImport',provider:state.attached.provider});
+        if (!post(client.port,{type:'openImport',provider:state.attached.provider})) throw new Error('Reconnect your Lulia class to open the importer.');
         await api.tabs.update(client.tabId, {active:true});
+      } else if (msg.type === 'openGrowthReport' && state.attached?.provider === 'ixl' &&
+                 client.snapshot.growthReportId && msg.reportId === client.snapshot.growthReportId) {
+        if (!post(client.port,{type:'openGrowthReport',reportId:msg.reportId})) throw new Error('Reconnect your Lulia class to open the saved report.');
+        await api.tabs.update(client.tabId,{active:true});
       } else if (msg.type === 'report' && state.attached?.mode === 'fixture') {
         const source = await api.tabs.get(state.attached.tabId);
         if (attachmentFor(source.url, dev())?.mode !== 'fixture') throw new Error('Reattach the fictional fixture tab.');
@@ -703,25 +842,27 @@ export function installBrowserBridge(api) {
     return panelState(windowId);
   }
 
+  async function attach(tab,state) {
+    if (blockedSchoolURL(tab.url) || blockedSchoolURL(tab.pendingUrl)) return deny(tab.windowId,state,SCHOOL_BLOCK,true);
+    const context = attachmentFor(tab.url, dev());
+    const selected = connected(tab.windowId).find(c => c.tabId === tab.id);
+    if (selected) {
+      if (state.pair !== selected.key) {
+        resetWindow(tab.windowId);
+        if (state.pair && state.attached) state.attached={...state.attached,id:crypto.randomUUID()};
+      }
+      await put(windowKey(tab.windowId), {...state,pair:selected.key,pendingClass:null});
+    } else {
+      resetWindow(tab.windowId);
+      const attached = context ? {...context, tabId:tab.id, id:crypto.randomUUID()} : null;
+      await put(windowKey(tab.windowId), {...state,attached,schoolBlocked:false});
+    }
+  }
   api.action.onClicked.addListener(tab => {
     if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) return;
-    // sidePanel.open requires the toolbar user gesture; invoke before any await.
+    // Both the toolbar and the registered _execute_action shortcut grant activeTab here.
     api.sidePanel.open({windowId:tab.windowId}).catch(() => {});
-    void run(async () => {
-      const state = await view(tab.windowId);
-      if (blockedSchoolURL(tab.url) || blockedSchoolURL(tab.pendingUrl)) return deny(tab.windowId,state,SCHOOL_BLOCK,true);
-      const context = attachmentFor(tab.url, dev());
-      const isDashboard = connected(tab.windowId).some(c => c.tabId === tab.id);
-      if (isDashboard) {
-        const selected = connected(tab.windowId).find(c => c.tabId === tab.id);
-        if (state.pair !== selected.key) resetWindow(tab.windowId);
-        await put(windowKey(tab.windowId), {...state,pair:selected.key,pendingClass:null});
-      } else {
-        resetWindow(tab.windowId);
-        const attached = context ? {...context, tabId:tab.id, id:crypto.randomUUID()} : null;
-        await put(windowKey(tab.windowId), {...state,attached,schoolBlocked:false});
-      }
-    }).catch(() => {});
+    void run(async () => attach(tab,await view(tab.windowId))).catch(() => {});
   });
 
   api.runtime.onConnectExternal.addListener(port => {
@@ -733,6 +874,14 @@ export function installBrowserBridge(api) {
     let closed = false;
     const tabId = sender.tab.id, windowId = sender.tab.windowId;
     port.onMessage.addListener(msg => {
+      // A panel request can hold the worker queue while the paired dashboard
+      // calls the API. Settle only the request belonging to this registered port.
+      if (msg.type==='teacherSiteReply') {
+        const pending=teacherSiteRequests.get(msg.id);
+        if (!closed && client && !report && pending?.client===client && dashboards.get(client.key)===client)
+          pending.finish(msg.data,msg.error);
+        return;
+      }
       void run(async () => {
         if (closed) return;
         if (!client) {
@@ -770,7 +919,7 @@ export function installBrowserBridge(api) {
               await put(windowKey(windowId),{...state,pair:key,pendingClass:null});
             } else if (state.pair && state.pair !== key && JSON.parse(state.pair)[1] === tabId) {
               await api.storage.session.remove(reportKey(tabId));
-              await put(windowKey(windowId), {...state,pair:null});
+              await put(windowKey(windowId), {...state,pair:null,attached:state.attached && {...state.attached,id:crypto.randomUUID()}});
               resetWindow(windowId);
             }
           }
@@ -782,7 +931,8 @@ export function installBrowserBridge(api) {
             .map(c => [text(c.id,100),text(c.label,160)]));
         } else if (msg.type === 'snapshot') {
           const next = snapshotForPanel(msg.snapshot);
-          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key) {
+          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key &&
+              !(local(windowId).site?.pair===client.key && local(windowId).site.taskId===next.taskId)) {
             const former=local(windowId);
             const armed=former.siteArmed && !former.site;
             const priorGrant=former.pageGrant;
@@ -799,14 +949,28 @@ export function installBrowserBridge(api) {
           }
           client.snapshot = next;
           if (next.videoFound) await openFoundVideo(client,next,msg.videoRequestId);
-        } else if (['beginSiteWork','siteAction','stopSiteWork'].includes(msg.type)) {
+        } else if (['beginSiteWork','resumeSiteWork','siteAction','stopSiteWork','pauseSiteWork','observeSiteAgain'].includes(msg.type)) {
           const state=await view(windowId), scratch=local(windowId);
           const current=state.pair===client.key && msg.taskId===client.snapshot.taskId;
           let ok=false;
           if (current) {
-            if (msg.type==='beginSiteWork') ok=await site.begin(state,client,scratch);
+            if (msg.type==='beginSiteWork') ok=await site.begin(state,client,scratch,msg.resumeSessionId);
+            else if (msg.type==='resumeSiteWork') {
+              const work=scratch.site;
+              if (work?.stage==='paused' && work.id===msg.sessionId && work.reconnecting && text(msg.command,4000)) {
+                work.teacherRequest=text(msg.command,4000);
+                await site.panel(state,client,scratch,{type:'siteResume',sessionId:work.id}); ok=true;
+              }
+            }
             else if (msg.type==='siteAction') ok=await site.action(state,client,scratch,msg);
-            else if (!msg.sessionId || msg.sessionId===scratch.site?.id) {
+            else if (['pauseSiteWork','observeSiteAgain'].includes(msg.type)) {
+              const work=scratch.site;
+              if (work && work.id===msg.sessionId && work.stage==='planning' && work.revision===msg.revision) {
+                if (msg.type==='observeSiteAgain') await site.observe(state,client,scratch);
+                else await site.pause(state,client,scratch,['takeover','step_limit'].includes(msg.reason)?msg.reason:'checkpoint');
+                ok=true;
+              }
+            } else if (!msg.sessionId || msg.sessionId===scratch.site?.id) {
               site.end(scratch,client,scratch.site?.stage==='sent' ? 'uncertain' : 'stopped','Stopped work on this site.'); ok=true;
             }
           }
@@ -854,12 +1018,17 @@ export function installBrowserBridge(api) {
     });
     port.onDisconnect.addListener(() => {
       closed = true;
+      for (const pending of teacherSiteRequests.values()) if (pending.client===client)
+        pending.finish(null,'The paired Lulia class disconnected. Reopen the result before retrying.');
       void run(async () => {
         if (!client) return;
         if (report && receivers.get(client.key) === port) receivers.delete(client.key);
         if (dashboards.get(client.key) === client) {
+          const state=await view(windowId),scratch=local(windowId);
+          if (state.pair===client.key && scratch.site?.pair===client.key) {
+            await site.pause(state,client,scratch,'reconnect');
+          } else if (state.pair===client.key) resetWindow(windowId);
           dashboards.delete(client.key);
-          if ((await view(windowId)).pair === client.key) resetWindow(windowId);
         }
       }).catch(() => {});
     });
@@ -868,10 +1037,18 @@ export function installBrowserBridge(api) {
     if (['sitePageStop','siteIndicatorActive'].includes(msg.type) && sender.id===api.runtime.id && sender.frameId===0 && sender.tab) {
       run(async()=>{
         const state=await view(sender.tab.windowId), scratch=local(sender.tab.windowId), client=dashboards.get(state.pair);
+        if (scratch.optioncWorking===msg.sessionId && client && state.attached?.provider==='optionc' &&
+            state.attached.tabId===sender.tab.id && sender.origin===state.attached.origin) {
+          if (msg.type==='sitePageStop') {
+            await optioncRuntime(api,state,client,scratch,{operationId:msg.sessionId,op:'stop'});
+            await requestTeacherSite(client,{type:'optioncStop',operationId:msg.sessionId});
+          }
+          return true;
+        }
         if (!site.valid(state,client,scratch.site) || scratch.site.id!==msg.sessionId || state.attached?.tabId!==sender.tab.id ||
             sender.origin!==state.attached.origin) return false;
         if (msg.type==='sitePageStop') await site.panel(state,client,scratch,{type:'siteStop'});
-        return true;
+        return msg.type==='sitePageStop' || scratch.site?.stage!=='paused';
       }).then(reply,()=>reply(false)); return true;
     }
     if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('sidepanel.html')) return false;
@@ -887,6 +1064,14 @@ export function installBrowserBridge(api) {
       }
     }).then(reply, e => reply({ok:false, error:e.message || 'Open Lulia and try again.'}));
     return true;
+  });
+  api.tabs.onActivated?.addListener(({windowId,tabId})=>{
+    void run(async()=>{
+      const scratch=transient.get(windowId);
+      if (!scratch?.site || scratch.site.tab.tabId===tabId) return;
+      const state=await view(windowId);
+      await site.pause(state,dashboards.get(state.pair),scratch,'tab');
+    }).catch(()=>{});
   });
   api.tabs.onRemoved.addListener((tabId, {windowId}) => {
     void run(async () => {
@@ -945,8 +1130,8 @@ export function installBrowserBridge(api) {
           await site.readback(state,client,scratch);
         } else if (change.url && change.url===work.turnURL) {
           delete work.turnURL;
-        } else if ((change.status==='loading' || change.url) && !['navigating','paginating','sent'].includes(work.stage)) {
-          stopSource(tab.windowId,state); local(tab.windowId).info='The page changed outside this task. Start again on the current page.'; return;
+        } else if ((change.status==='loading' || change.url) && !['navigating','paginating','paused','sent'].includes(work.stage)) {
+          await site.pause(state,client,scratch,'takeover'); return;
         }
       }
       if (scratch.providerSteps && (context?.mode !== 'export' || context.origin !== state.attached.origin)) delete scratch.providerSteps;
@@ -978,6 +1163,9 @@ export function installBrowserBridge(api) {
   });
   api.windows.onRemoved.addListener(id => {
     resetWindow(id);
-    void run(() => api.storage.session.remove(windowKey(id))).catch(() => {});
+    void run(async () => {
+      await api.storage.session.remove(windowKey(id));
+      await api.storage.session.remove('browser.tabGroup.'+id);
+    }).catch(() => {});
   });
 }

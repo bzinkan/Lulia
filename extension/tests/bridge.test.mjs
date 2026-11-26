@@ -56,6 +56,9 @@ test('only teacher-reviewed instructional text crosses the browser bridge', () =
   assert.equal(safeResource({...approved, excerpt:'Student name: Avery Brooks'}, 'https://school.test'), null);
   assert.equal(safeResource({...approved, host:'other.test'}, 'https://school.test'), null);
   assert.deepEqual(snapshotForPanel({taskId:'93', messages:[{role:'assistant',text:'Draft ready',raw:{student:'Private'}}],status:'Ready', scores:[4]}), {taskId:'93',messages:[{role:'assistant',text:'Draft ready'}],status:'Ready'});
+  const report='e444b4a1-b277-42f6-bc53-88b1fe43b9ce';
+  assert.equal(snapshotForPanel({quillReportId:report}).quillReportId,report);
+  assert.equal(snapshotForPanel({quillReportId:'https://other.example/report'}).quillReportId,undefined);
 });
 
 test('a worksheet source only links to its canonical YouTube watch page', () => {

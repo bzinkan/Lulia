@@ -15,19 +15,32 @@ const prefix = '/api/v1';
 const classId = '25000000-0000-4000-a000-000000000002';
 const practice = '/lulia/practice/' + classId;
 const reports = practice + '/growth-reports';
+const library = '/lulia/imported-reports';
+const emptyClass = '25000000-0000-4000-a000-000000000003';
 const tasks = '/lulia/browser-tasks/' + classId;
 const headers = {authorization:'Bearer ' + token};
 const fixtureReports = [];
+const quillReports = [];
+let emptyRoster = [];
 const fixtureStudents = ['Ava','Ben','Cleo','Drew','Em','Finn','Gia'].map((name,i) => ({
   student_id:crypto.randomUUID(),display_name:name + ' Example',class_number:i+1,
 }));
 function fixtureResponse(path,body) {
   if (path === '/auth/me') return {teacher_id:'25000000-0000-4000-a000-000000000001',email:'growth-pilot@test.example',
     name:'Fictional teacher',state_code:'MO',onboarding_complete:true};
-  if (path === '/classes/') return {classes:[{class_id:classId,name:'Math Pilot',grade_level:'5',subject:'Math'}]};
+  if (path === '/classes/') return {classes:[{class_id:classId,name:'Math Pilot',grade_level:'5',subject:'Math'},
+    {class_id:emptyClass,name:'New section',grade_level:'6',subject:'Math'}]};
+  if (path === '/classes/' + emptyClass + '/students') {
+    if (body?.students) emptyRoster = body.students.map(s => ({...s,student_id:crypto.randomUUID()}));
+    return {class_id:emptyClass,students:emptyRoster};
+  }
+  if (path === '/lulia/practice/' + emptyClass + '/growth-reports') return {reports:[]};
+  if (path === '/class-folders/' + classId) return {class_id:classId,name:'Math Pilot',students:7,subject:'Math',grade_level:'5'};
+  if (path === library) return {reports:fixtureReports.map(({id,subject,grade,date_from,date_to,reviewed_count,student_count}) =>
+    ({id,subject,grade,date_from,date_to,reviewed_count,student_count,class_name:'Math Pilot',class_id:classId}))};
   if (path === '/classes/' + classId + '/students') return {class_id:classId,students:fixtureStudents};
-  if (path === '/config') return {product_mode:'launch',browser_assistant_enabled:true,report_share_providers:['ixl'],
-    report_share_modes:{ixl:['growth','lessons']},report_share_extension_ids:[]};
+  if (path === '/config') return {product_mode:'launch',browser_assistant_enabled:true,report_share_providers:['ixl','quill'],
+    report_share_modes:{ixl:['growth','lessons'],quill:['lessons']},report_share_extension_ids:[]};
   if (path === practice) return {remember:false,plans:[],insights:[]};
   if (path === reports && !body) return {reports:[...fixtureReports]};
   if (path === reports) {
@@ -58,7 +71,7 @@ const browser = await chromium.launch({executablePath:process.env.CHROME_BINARY 
 try {
   const context = await browser.newContext({viewport:{width:1360,height:900}});
   const cors = {'access-control-allow-origin':app.origin,'access-control-allow-headers':'authorization,content-type,x-lulia-browser-task',
-    'access-control-allow-methods':'GET,POST,OPTIONS'};
+    'access-control-allow-methods':'GET,PUT,POST,OPTIONS'};
   await context.route('**/*',async route => {
     const req = route.request(), url = new URL(req.url());
     if (!local(url)) return route.abort();
@@ -67,6 +80,16 @@ try {
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers:cors});
     const body = req.postDataJSON();
     const json = data => route.fulfill({headers:cors,json:data});
+    if (fixtureOnly && path === '/lulia/browser-coaching/quill-reports') return json({reports:quillReports});
+    if (fixtureOnly && path === '/lulia/browser-coaching/' + classId && req.method() === 'POST') {
+      assert.equal(body.reviewed,true);
+      assert.deepEqual(body.fact, {source:'quill',method:'csv',skill:'Sentence fragments',dateFrom:'2026-11-01',
+        dateTo:'2026-11-21',numerator:3,denominator:5,target:80});
+      assert.doesNotMatch(JSON.stringify(body), /Canary|private-export/);
+      const report = {id:crypto.randomUUID(),class_id:classId,class_name:'Math Pilot',fact:body.fact};
+      quillReports.push(report);
+      return json({item_id:report.id,status:'open'});
+    }
     if (path === tasks + '/outcome') return json({recorded:true});
     if (path === tasks + '/plan') {
       plans.push(body);
@@ -84,7 +107,8 @@ try {
     if (path === '/lulia/ask/history') return json({messages:[]});
     if (path === '/next-week/focus') return json({source:'none',units:[],current_unit_id:null});
     if (path === reports && req.method() === 'POST') saves.push(body);
-    if ([reports,practice,'/config','/auth/me','/classes/','/classes/' + classId + '/students'].includes(path) ||
+    if ([reports,library,practice,'/config','/auth/me','/classes/','/class-folders/' + classId,'/classes/' + classId + '/students'].includes(path) ||
+        (fixtureOnly && ['/classes/' + emptyClass + '/students','/lulia/practice/' + emptyClass + '/growth-reports'].includes(path)) ||
         path.startsWith(reports + '/')) {
       if (fixtureOnly) return json(fixtureResponse(path,body));
       try {
@@ -116,7 +140,7 @@ try {
     'Ava,Example,LocalOnly123,Mathematics,218,Fall 2026,2026-09-09','Em,Example,LocalOnly567,Mathematics,215,Fall 2026,2026-09-11',
     'Ava,Example,LocalOnly123,Reading,199,Fall 2026,2026-09-10'].join('\n');
   const file = (name,csv) => ({name,mimeType:'text/csv',buffer:Buffer.from(csv)});
-  await upload.getByLabel('IXL Score Grid CSV').setInputFiles(file('local-only-grid.csv',ixl));
+  await upload.getByLabel('Choose IXL CSV').setInputFiles(file('local-only-grid.csv',ixl));
   await upload.getByLabel('MAP Growth RIT CSV (optional)').setInputFiles(file('local-only-map.csv',map));
   await upload.getByLabel('IXL period start').fill('2026-08-20');
   await upload.getByLabel('IXL period end').fill('2026-11-20');
@@ -132,7 +156,7 @@ try {
   await report.getByLabel('Practice goal for Ava Example').fill('Explain the comparison using a fraction strip on Friday.');
   assert.equal(saves.length,0);
   await page.getByRole('button',{name:'Save class growth report'}).click();
-  await page.getByText('Class growth report saved.',{exact:true}).waitFor();
+  await page.getByText('Saved to Math Pilot → Reports → IXL.',{exact:true}).waitFor();
   const index = (await read(reports)).reports;
   assert.equal(index.length,earlier.length+1);
   const saved = await read(reports + '/' + index[0].id);
@@ -177,10 +201,10 @@ try {
     url.searchParams.get('task') !== priorTask);
   assert.equal(plans.length,3);
   await upload.waitFor();
-  assert.equal(await upload.getByLabel('IXL Score Grid CSV').inputValue(),'');
+  assert.equal(await upload.getByLabel('Choose IXL CSV').inputValue(),'');
   const later = ['Skill,Ava Example,Ben Example,Cleo Example,Drew Example,Em Example,Finn Example,Gia Example',
     'Divide whole numbers,62,83,90,,62,98,70','Compare fractions,99,94,96,77,83,100,66'].join('\n');
-  await upload.getByLabel('IXL Score Grid CSV').setInputFiles(file('later-grid.csv',later));
+  await upload.getByLabel('Choose IXL CSV').setInputFiles(file('later-grid.csv',later));
   await upload.getByLabel('IXL period start').fill('2026-11-21');
   await upload.getByLabel('IXL period end').fill('2026-11-25');
   await upload.getByLabel('SmartScore target').fill('95');
@@ -192,7 +216,7 @@ try {
   await progress.getByText(/Starting SmartScore 91 · New SmartScore 99/).waitFor();
   await progress.getByText(/No comparable score for this skill in the new export/).waitFor();
   await page.getByRole('button',{name:'Save class growth report'}).click();
-  await page.getByText('Class growth report saved.',{exact:true}).waitFor();
+  await page.getByText('Saved to Math Pilot → Reports → IXL.',{exact:true}).waitFor();
   const newest = (await read(reports)).reports[0];
   const comparison = await read(reports + '/' + newest.id);
   assert.equal(comparison.baseline_report_id,saved.id);
@@ -202,6 +226,49 @@ try {
   await page.reload();
   await page.getByRole('region',{name:'Saved class growth reports'}).getByRole('button').first().click();
   await progress.getByText(/Starting SmartScore 91 · New SmartScore 99/).waitFor();
+  await page.goto(new URL('/classes/' + classId + '?tab=reports',app).href);
+  const folderLink = page.getByRole('region',{name:'IXL reports'}).getByRole('link',{name:/Score Grid ·/}).first();
+  const sharedHref = await folderLink.getAttribute('href');
+  assert.equal(new URL(sharedHref,app).searchParams.get('report'),newest.id);
+  await page.goto(new URL('/library',app).href);
+  await page.getByText('Imported reports',{exact:true}).click();
+  const libraryLink = page.getByRole('region',{name:'IXL reports'}).getByRole('link',{name:/Score Grid ·/}).first();
+  assert.equal(await libraryLink.getAttribute('href'),sharedHref);
+  await libraryLink.click();
+  await progress.getByText(/Starting SmartScore 91 · New SmartScore 99/).waitFor();
+  if (fixtureOnly) {
+    await page.getByRole('combobox',{name:/^Change class/}).selectOption(emptyClass);
+    await upload.getByLabel('Choose IXL CSV').setInputFiles(file('new-section.csv',ixl));
+    await upload.getByRole('button',{name:'Add class list',exact:true}).click();
+    await upload.getByRole('button',{name:'Add a student',exact:true}).click();
+    await upload.getByRole('button',{name:'Save list',exact:true}).click();
+    await upload.getByRole('button',{name:'Add class list',exact:true}).waitFor({state:'detached'});
+    assert.match(await upload.getByLabel('Choose IXL CSV').inputValue(),/new-section.csv$/);
+    await page.getByRole('combobox',{name:/^Change class/}).selectOption(classId);
+    await page.waitForURL(url=>url.searchParams.get('class')===classId);
+    assert.equal(await upload.getByLabel('Choose IXL CSV').inputValue(),'');
+    await page.goto(new URL('/classes/' + classId + '?tab=reports&provider=quill&import=1', app).href);
+    const quill = page.getByRole('region',{name:'Quill reports'});
+    const rows = [80,30,40,65,100].map((score,i) => 'Canary ' + i + ',11/18/2026,Sentence fragments,' + score + '%,Language,Grammar');
+    await quill.getByLabel('Choose a local CSV').setInputFiles(file('private-export.csv',
+      ['Student,Date,Activity,Score,Standard,Tool', ...rows].join('\n')));
+    await quill.getByLabel('From',{exact:true}).fill('2026-11-01');
+    await quill.getByLabel('Through',{exact:true}).fill('2026-11-21');
+    await quill.getByRole('button',{name:'Review this item'}).click();
+    await quill.getByRole('button',{name:'Save reviewed Quill report'}).click();
+    const receipt = quill.getByRole('link',{name:'Open saved report'});
+    await receipt.waitFor();
+    const exact = '/classes/' + classId + '?tab=reports&provider=quill&report=' + quillReports[0].id;
+    assert.equal(await receipt.getAttribute('href'), exact);
+    await receipt.click();
+    await quill.getByText('Math Pilot · 3 of 5 learners scored below 80%.').waitFor();
+    await page.goto(new URL('/library',app).href);
+    await page.getByText('Imported reports',{exact:true}).click();
+    const indexed = quill.getByRole('link',{name:/Quill export · Sentence fragments · Nov/});
+    assert.equal(await indexed.getAttribute('href'), exact);
+    await indexed.click();
+    await quill.getByText('Math Pilot · 3 of 5 learners scored below 80%.').waitFor();
+  }
   assert.deepEqual(errorMessages,[]);
   console.log('Passed class command, IXL and MAP matching, edited goals, follow-up coverage, save and reload, and worksheet handoff.',
     fixtureOnly ? 'Used in-memory report fixtures.' : 'Used Postgres persistence.');

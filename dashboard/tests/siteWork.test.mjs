@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createBrowserTask} from '../src/lib/browserTask.mjs';
+import {createBrowserTask,panelSnapshot} from '../src/lib/browserTask.mjs';
 
-function setup({step,save,pendingSiteResult,continuation=false} = {}) {
-  const sent = [], calls = [], stops = [];
-  const task = createBrowserTask({classId:'fixture',pendingSiteResult,siteBridge:() => ({
+function setup({step,save,pendingSiteResult,liveSiteResult,continuation=false} = {}) {
+  const sent = [], calls = [], stops = [],resumes=[];
+  const task = createBrowserTask({classId:'fixture',pendingSiteResult,liveSiteResult,siteBridge:() => ({
     beginSiteWork:async () => true,siteAction:async packet => {sent.push(packet); return true;},
+    recoverSiteWork:async()=>true,holdSite:async(type,packet)=>{resumes.push({type,packet});return true;},
     stopSiteWork:(...args) => stops.push(args),
   }),api:async (path,body) => {
     calls.push({path,body});
@@ -13,13 +14,14 @@ function setup({step,save,pendingSiteResult,continuation=false} = {}) {
       continuation ? ['work_on_site','make_material'] : ['work_on_site'],topic:'Equivalent fractions',format:'worksheet'};
     if (path.endsWith('/step')) return step ? step(body) : {action:{kind:'click',ref:'c1'}};
     if (path.endsWith('/results')) return save ? save(body) : body;
+    if (path.endsWith('/progress')) return {};
     if (path.endsWith('/material')) return {assignment_id:'material',thread_id:'thread'};
     throw new Error('Unexpected API call');
   }});
   const sessionId = crypto.randomUUID();
   const packet = () => ({taskId:task.state().taskId,sessionId,observation:{host:'school.example',revision:crypto.randomUUID(),
     controls:[{ref:'c1',kind:'button',label:'Open curriculum',privateInput:'local value'}],rawPageText:'private'}});
-  return {task,packet,sessionId,sent,calls,stops};
+  return {task,packet,sessionId,sent,calls,stops,resumes};
 }
 
 test('ordinary site command waits for a terminal receipt, saves once, then continues using its scoped result',async () => {
@@ -31,6 +33,7 @@ test('ordinary site command waits for a terminal receipt, saves once, then conti
   await task.siteObservation({...first,sessionId:crypto.randomUUID()});
   assert.equal(sent.length,1);
   assert.ok(!JSON.stringify(calls).includes('private'));
+  task.siteReviewedPassage({taskId:first.taskId,resource:{title:'Fraction strips',host:'school.example',excerpt:'Two fourths equal one half.'}});
   const receipt = {taskId:first.taskId,sessionId,host:'school.example',status:'verified',detail:'Activity assigned.'};
   await task.siteOutcome({...receipt,host:'elsewhere.example'});
   assert.equal(calls.length,2);
@@ -38,7 +41,40 @@ test('ordinary site command waits for a terminal receipt, saves once, then conti
   await task.siteOutcome(receipt);
   assert.deepEqual(calls.map(c => c.path.split('/').at(-1)),['plan','step','results','plan','material']);
   assert.equal(calls[3].body.site_work_run_id,sessionId);
+  assert.equal(calls[4].body.resource.excerpt,'Two fourths equal one half.');
   assert.equal(task.state().phase,'done');
+});
+
+test('armed command carries scoped semantic controls, then pause discards a pending decision',async () => {
+  let decide;
+  const {task,packet,calls,sent}=setup({step:()=>new Promise(resolve=>{decide=resolve;})});
+  await task.command('Find food webs in my teaching tab',{siteArmed:true,hasSiteAttachment:true});
+  assert.equal(calls[0].body.site_armed,true);
+  const observed=packet();const ref='g0123456789abcdef';
+  observed.observation.controls=[{ref,kind:'scroll',role:'scroll',label:'Scroll down',enabled:true,
+    bbox:{x:0,y:0,w:10,h:10,privateText:'secret'},relevance:1,href:'private'}];
+  observed.observation.topicMatched=false;
+  const response=task.siteObservation(observed);
+  await task.siteProgress({...observed,type:'sitePaused'});
+  decide({action:{kind:'scroll',ref}});
+  await response;
+  assert.equal(sent.length,0);assert.equal(task.state().phase,'site_held');
+  const body=calls.find(c=>c.path.endsWith('/step')).body;
+  assert.equal(body.run_id,observed.sessionId);assert.equal(body.observation.topicMatched,false);
+  assert.deepEqual(body.observation.controls[0].bbox,{x:0,y:0,w:10,h:10});
+  assert.equal(body.observation.controls[0].href,undefined);
+});
+
+test('a compound material waits for a same-site reviewed passage from an older worker',async () => {
+  const {task,packet,calls}=setup({continuation:true});
+  await task.command('Find the activity and make a worksheet.',{siteArmed:true,hasSiteAttachment:true});
+  const observed=packet();await task.siteObservation(observed);
+  await task.siteOutcome({...observed,host:'school.example',status:'complete',detail:'Reviewed the activity.'});
+  assert.equal(task.state().phase,'find_resource');
+  assert.equal(await task.resource({host:'other.example',title:'Other site',excerpt:'Unrelated'}),false);
+  assert.ok(!calls.some(call=>call.path.endsWith('/material')));
+  await task.resource({host:'school.example',title:'Food webs',excerpt:'An owl eats mice and shrews.'});
+  assert.equal(calls.at(-1).body.resource.excerpt,'An owl eats mice and shrews.');
 });
 
 test('stopping during a model call invalidates its page action and prevents a queued follow-up',async () => {
@@ -113,4 +149,40 @@ test('reopening the dashboard recovers an unsaved receipt without restarting wor
   assert.equal(reload.task.state().siteResult.run_id,observed.sessionId);
   assert.equal(reload.sent.length,0);
   assert.equal(stored,null);
+});
+
+test('reopening a live site run restores observed activity, checks the original command and resumes a fresh revision',async()=>{
+  const command='Review the meadow and create a worksheet.';
+  let pointer=null,first;
+  const lastRevision=crypto.randomUUID();
+  const liveSiteResult={read:()=>pointer,write:value=>{pointer=value;},status:async()=>({
+    run_id:first.sessionId,state:'paused',last_revision:lastRevision,steps:8,
+    activity:[{kind:'open',label:'Library',outcome:'observed'}]})};
+  first=setup({liveSiteResult,continuation:true});
+  await first.task.command(command,{siteArmed:true,hasSiteAttachment:true});
+  const firstPage=first.packet();await first.task.siteObservation(firstPage);
+  assert.deepEqual(Object.keys(pointer).sort(),['followUp','requestHash','sessionId','taskId']);
+  assert.equal(pointer.followUp,true);
+  first.task.dispose();
+  assert.deepEqual(first.stops,[]);
+  const reload=setup({liveSiteResult,continuation:true});
+  await reload.task.reconnectSite();
+  assert.equal(reload.task.state().phase,'site_recover_command');
+  assert.deepEqual(panelSnapshot(reload.task.state()).siteActivity,['Opened “Library”']);
+  await reload.task.command('Different instruction');
+  assert.deepEqual(reload.resumes,[]);
+  await reload.task.command(command);
+  assert.equal(reload.resumes[0].type,'resumeSiteWork');
+  assert.equal(reload.resumes[0].packet.sessionId,first.sessionId);
+  const fresh={...firstPage,observation:{...firstPage.observation,revision:crypto.randomUUID()}};
+  await reload.task.siteProgress({...fresh,type:'siteResumed'});
+  assert.equal(reload.calls[0].body.expected_revision,lastRevision);
+  await reload.task.siteObservation(fresh);
+  const step=reload.calls.find(c=>c.path.endsWith('/step'));
+  assert.equal(step.body.run_id,first.sessionId);
+  assert.equal(step.body.history[0].kind,'open');
+  reload.task.siteReviewedPassage({taskId:firstPage.taskId,resource:{host:fresh.observation.host,title:'Food webs',excerpt:'Owls eat mice.'}});
+  await reload.task.siteOutcome({...fresh,host:fresh.observation.host,status:'complete',detail:'Reviewed the resource.'});
+  assert.equal(reload.calls.at(-1).body.resource.excerpt,'Owls eat mice.');
+  assert.equal(pointer,null);
 });

@@ -3,13 +3,14 @@ import hashlib
 import hmac
 import json
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, StrictBool, model_validator
 
 from src.lms_agents.routers.browser_coaching import require_browser_assistant
 from src.lms_agents.routers.student_practice import Input, Teacher, _class_cursor
-from src.lms_agents.tools import auth, browser_pilot, site_work
+from src.lms_agents.tools import auth, browser_pilot, browser_site_runs, site_work
 from src.lms_agents.tools.browser_task import PlanningUnavailable
 from src.lms_agents.tools.lulia_drafts import local_today
 from src.lms_agents.tools.roster_privacy import load_roster
@@ -28,17 +29,65 @@ def _summary_token(scope, host, finding, recommendation):
 @router.post("/step")
 def next_step(class_id: UUID, request: site_work.StepRequest, teacher_id: Teacher):
     scope = (teacher_id, str(class_id))
-    with _class_cursor(*scope) as cur:
+    task = browser_pilot.task_id()
+    if not task and (request.run_id or request.observation.topicMatched is not None or
+                     any(c.ref.startswith("g") for c in request.observation.controls)):
+        raise HTTPException(422, "Start this browser task from the paired extension.")
+    with _class_cursor(*scope, write=bool(task)) as cur:
+        if task:
+            reserved, progress = browser_site_runs.reserve(cur, scope, task, request)
+            if not reserved:
+                return {"action": None, "progress": progress}
+            request.history = [site_work.History.model_validate(item) for item in progress["activity"]]
         roster, day = load_roster(cur, teacher_id), local_today(cur, teacher_id)
+        cur.execute("SELECT grade_level FROM classes WHERE teacher_id=%s AND class_id=%s", scope)
+        grade = cur.fetchone()["grade_level"]
     try:
-        decision = site_work.decide(teacher_id, request, roster, day)
+        decision = site_work.decide(teacher_id, request, roster, day, grade)
     except PlanningUnavailable as exc:
+        if task:
+            with _class_cursor(*scope, write=True) as cur:
+                reason = "allowance" if exc.status == 429 else "planning_unavailable"
+                browser_site_runs.released(cur, task, request.observation.revision, failure=reason)
         raise HTTPException(exc.status, str(exc)) from None
     result = decision.model_dump(exclude_none=True)
+    if task:
+        with _class_cursor(*scope, write=True) as cur:
+            valid, progress = browser_site_runs.released(cur, task, request.observation.revision)
+            if not valid:
+                return {"action": None, "progress": progress}
+            result["progress"] = progress
     if (decision.action.kind == "finish" and decision.action.outcome != "blocked" and decision.summary
             and site_work.instructional(request.observation.evidence, roster)):
         result["summary_token"] = _summary_token(scope, request.observation.host, decision.summary, decision.recommendation)
     return result
+
+
+class ProgressChange(Input):
+    run_id: UUID
+    transition: Literal["pause", "resume", "stop", "wait", "continue"]
+    expected_revision: UUID | None = None
+    extend_allowance: StrictBool = False
+
+
+@router.get("/progress")
+def get_progress(class_id: UUID, teacher_id: Teacher):
+    task = browser_pilot.task_id()
+    scope = (teacher_id, str(class_id))
+    with _class_cursor(*scope) as cur:
+        outcome = browser_site_runs.scoped_task(cur, scope, task)
+        row = browser_site_runs.read(cur, task)
+        value = browser_site_runs.view(row)
+        if not row and outcome != "active":
+            value["state"] = "complete" if outcome == "completed" else "stopped"
+        return value
+
+
+@router.post("/progress")
+def change_progress(class_id: UUID, request: ProgressChange, teacher_id: Teacher):
+    scope = (teacher_id, str(class_id))
+    with _class_cursor(*scope, write=True) as cur:
+        return browser_site_runs.transition(cur, scope, browser_pilot.task_id(), request)
 
 
 class Receipt(Input):
@@ -82,6 +131,9 @@ _BLOCKED_REASONS = {
 def save_result(class_id: UUID, request: Result, teacher_id: Teacher):
     scope = (teacher_id, str(class_id))
     with _class_cursor(*scope, write=True) as cur:
+        if task := browser_pilot.task_id():
+            browser_site_runs.scoped_task(cur, scope, task)
+            browser_site_runs.finish(cur, task, str(request.run_id), request.host, request.status)
         roster = load_roster(cur, teacher_id)
         summary = _SUMMARIES[request.status]
         recommendation = None
@@ -114,9 +166,11 @@ def save_result(class_id: UUID, request: Result, teacher_id: Teacher):
 
 
 @router.get("/results")
-def recent_results(class_id: UUID, teacher_id: Teacher):
+def recent_results(class_id: UUID, teacher_id: Teacher, run_id: UUID | None = None):
     scope = (teacher_id, str(class_id))
+    run = str(run_id) if run_id else None
     with _class_cursor(*scope) as cur:
         cur.execute("SELECT " + _FIELDS + """ FROM site_work_results WHERE teacher_id=%s AND class_id=%s
-                    ORDER BY created_at DESC,run_id LIMIT 20""", scope)
+                    AND (%s::uuid IS NULL OR run_id=%s::uuid)
+                    ORDER BY created_at DESC,run_id LIMIT 20""", (*scope, run, run))
         return {"results": cur.fetchall()}

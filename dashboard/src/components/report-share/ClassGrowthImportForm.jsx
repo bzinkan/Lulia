@@ -6,6 +6,7 @@ import {Primary, Quiet} from '@/components/lulia/ItemCard';
 import {MAX_EXPORT_BYTES, validReportPeriod} from './reportImport.mjs';
 import {buildClassGrowthReview, growthGoal, parseIxl, parseMap} from './classGrowthImport.mjs';
 import ClassGrowthReport from './ClassGrowthReport';
+import ClassListEditor from '@/components/classes/ClassListEditor';
 import {classGoalScores, laterWindow, periodLabel} from './growthFollowup.mjs';
 
 const field = 'mt-1 block w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm';
@@ -72,6 +73,7 @@ function initialValue(options, fallback) {
 export default function ClassGrowthImportForm({classId, className, defaultGrade, defaultSubject, reports, onSave}) {
   const [roster,setRoster] = useState(null);
   const [rosterError,setRosterError] = useState(false);
+  const [editingRoster,setEditingRoster] = useState(false);
   const [rosterAttempt,setRosterAttempt] = useState(0);
   const [ixl,setIxl] = useState(null);
   const [map,setMap] = useState(null);
@@ -261,10 +263,10 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
       <header><h2 className="font-serif text-2xl">Create a class growth plan</h2>
         <p className="mt-1 text-sm">Use an IXL Score Grid for {className}. An optional MAP assessment adds each learner’s RIT score to their plan.</p></header>
       <div className="grid gap-4 sm:grid-cols-2">
-        <div><label className="block font-semibold">IXL Score Grid CSV
+        <div><label className="block font-semibold">Choose IXL CSV
           <input type="file" accept=".csv,text/csv" className={field} onChange={e => readFile('ixl',e.target.files?.[0])}/></label>
-          <p className="mt-1 text-sm">In IXL, open Analytics → Scores → Score Grid. Set the filters and choose Export report data.</p>
-          <a className="mt-1 inline-block text-sm underline" href={guides.ixl} target="_blank" rel="noreferrer">How to export IXL scores</a>
+          <p className="mt-1 text-sm">In IXL, open Analytics → Scores → Score Grid. Set the filters and choose the export icon beside the report title.</p>
+          <a className="mt-1 inline-block text-sm underline" href={guides.ixl} target="_blank" rel="noreferrer">How to download from IXL</a>
           {reading.ixl && <p role="status">Reading the Score Grid…</p>}
           {ixl && <p className="mt-1 text-xs">Score Grid ready.</p>}
           {fileIssue.ixl && <p role="alert">{fileIssue.ixl}</p>}</div>
@@ -306,7 +308,11 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
       </fieldset>}
       {rosterError ? <p role="alert">Couldn’t load the class roster. <Quiet onClick={retryRoster}>Retry roster</Quiet></p>
         : roster === null ? <p role="status">Loading class roster…</p>
-        : !roster.length && <p>Add a student to this class before creating a class plan.</p>}
+        : !roster.length && <div className="space-y-2"><p>Add a class list to match IXL scores to students in {className}.</p>
+          {editingRoster
+            ? <ClassListEditor classId={classId} onSaved={() => {setEditingRoster(false);retryRoster();}}/>
+            : <Quiet onClick={() => setEditingRoster(true)}>Add class list</Quiet>}
+        </div>}
       <Primary disabled={!ready} onClick={() => setReviewing(true)}>Review class plan</Primary>
     </section>
     {reviewing && <><Quiet disabled={saving} onClick={() => setReviewing(false)}>Change files or scope</Quiet>

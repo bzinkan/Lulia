@@ -34,18 +34,25 @@ const blank = () => ({
   siteResult:null, hasSiteAttachment:false, videoReview:null, worksheetState:null, foundVideo:null, videoSlidesId:null, studentSlides:false,
 });
 
-export function panelSnapshot({taskId, messages, status, phase, material, materialTaskId, worksheetState, foundVideo, videoSlidesId, retryVideoMaterial}) {
+export function panelSnapshot({taskId, messages, status, phase, material, materialTaskId, worksheetState, foundVideo, videoSlidesId, retryVideoMaterial,siteResult,siteResultTaskId,siteActivity}) {
   const working = ['planning','making','work_on_site','site_saving','worksheet_pending'].includes(phase);
-  const snapshot = {taskId, messages, status, working, videoReviewPending:phase === 'review_video'};
-  if (materialTaskId === taskId && material?.assignment_id && material.thread_id && material.video && phase !== 'worksheet_unavailable') {
+  const snapshot = {taskId, messages, status, working, phase, videoReviewPending:phase === 'review_video'};
+  if (siteResultTaskId===taskId && nativeId.test(siteResult?.run_id)) snapshot.siteResultId=siteResult.run_id;
+  if (siteActivity?.length) snapshot.siteActivity=siteActivity;
+  if (materialTaskId === taskId && material?.assignment_id && material.thread_id && phase !== 'worksheet_unavailable') {
     snapshot.worksheetThreadId = material.thread_id;
     if (worksheetState) snapshot.worksheetState = worksheetState;
     if (worksheetState === 'ready' && nativeId.test(material.assignment_id)) snapshot.worksheetAssignmentId = material.assignment_id;
-    snapshot.worksheetVideo = {title:material.video.title, url:material.video.url};
+    if (material.video) snapshot.worksheetVideo = {title:material.video.title,url:material.video.url};
   }
   if (foundVideo?.taskId === taskId) {
     snapshot.worksheetVideo = {title:foundVideo.video.title,url:foundVideo.video.url};
     if (foundVideo.fresh) snapshot.videoFound = true;
+  }
+  const source=foundVideo?.taskId===taskId ? foundVideo.video : materialTaskId===taskId ? material?.video : null;
+  if (snapshot.worksheetVideo && source) {
+    if (source.creator || source.channel) snapshot.worksheetVideo.creator=source.creator || source.channel;
+    if (source.grade_level) snapshot.worksheetVideo.gradeFit='Selected for grade '+source.grade_level;
   }
   if (phase === 'choose_video' && snapshot.worksheetVideo) snapshot.videoChoicePending = true;
   if (snapshot.worksheetVideo && nativeId.test(videoSlidesId)) snapshot.videoSlidesId = videoSlidesId;
@@ -61,7 +68,7 @@ export function factSummary(fact) {
 }
 
 export function createBrowserTask({classId, api, search, stage, preparePractice, recordUse, openClassGrowth,
-  siteBridge = () => null, pendingSiteResult, shareClassGrowth = true, changed = () => {}, onOpen = () => {}, onSave, restore, onOutcome}) {
+  siteBridge = () => null, pendingSiteResult, liveSiteResult, shareClassGrowth = true, changed = () => {}, onOpen = () => {}, onSave, restore, onOutcome,onTiming}) {
   const base = '/api/v1/lulia/browser-tasks/' + encodeURIComponent(classId);
   let current = blank();
   if (restore?.material?.thread_id) {
@@ -88,6 +95,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   let activeCommandId = (restore?.classroom || current.worksheetState === 'pending') ? restore?.taskId : null;
   let busy = false;
   let disposed = false;
+  let meteredTask=null,timingPhase='',timingSequence=0;
   let operation = null;
   let videoReviewToken = null;
   let recheckVideoId = null;
@@ -141,21 +149,43 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   const verifiedReceipts = new Set();
   let lastSource = null;
   let conversation = [];
-  const site = createSiteWork({base,api,bridge:siteBridge,pending:pendingSiteResult,update,finished:async result => {
+  const savedRun=liveSiteResult?.read();
+  if (nativeId.test(savedRun?.taskId) && nativeId.test(savedRun?.sessionId) && /^[a-f0-9]{64}$/.test(savedRun?.requestHash || '')) {
+    current={...current,taskId:savedRun.taskId,phase:'site_held',hasSiteAttachment:true,siteArmed:true,
+      status:'Reconnect the original teaching tab to review the interrupted task.'};
+    activeCommandId=current.taskId;
+    remaining=['work_on_site',...(savedRun.followUp ? ['make_material'] : [])];
+  }
+  const site = createSiteWork({base,api,bridge:siteBridge,pending:pendingSiteResult,update,
+    livePointer:liveSiteResult && {...liveSiteResult,write:p=>liveSiteResult.write(p && {...p,followUp:remaining.some(s=>s!=='work_on_site')})},
+    onRecover:message=>update({request:message}),finished:async result => {
     if (disposed) return;
     completed.add('work_on_site');
     remaining = remaining.filter(step => step !== 'work_on_site');
     const usable = ['verified','complete'].includes(result.status);
     if (!usable) remaining = [];
     if (!remaining.length) reportOutcome(usable ? 'completed' : result.status);
-    update({phase:'done',siteResult:result,status:'Site result saved in Lulia.'});
+    update({phase:'done',siteResult:result,siteResultTaskId:current.taskId,status:'Site result saved in Lulia.'});
     say('assistant',[result.summary,result.recommendation].filter(Boolean).join(' '));
+    if (remaining.includes('make_material') && (current.sitePassageTaskId!==current.taskId || result.host!==current.resource?.host)) {
+      remaining=['find_resource',...remaining.filter(s=>s!=='find_resource')];
+      update({phase:'find_resource',status:'Select the teaching passage on the attached tab, then review and share it to make your material.'});
+      return;
+    }
     if (remaining.length) await run(token => interpret(token,'work_on_site'));
   }});
 
   function update(values) {
     if (disposed) return;
     current = {...current,...values};
+    if (onTiming && meteredTask===current.taskId && values.phase) {
+      const phase=['done','stopped','worksheet_unavailable','worksheet_failed'].includes(values.phase)?'finished':
+        ['planning','making','site_saving','work_on_site','worksheet_pending'].includes(values.phase)?'working':'waiting';
+      if (phase!==timingPhase) {
+        timingPhase=phase;timingSequence=Math.max(Date.now(),timingSequence+1);
+        onTiming(current.taskId,{phase,sequence:timingSequence});
+      }
+    }
     changed(current);
   }
   function reportOutcome(outcome) {
@@ -169,7 +199,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   }
   function stop() {
     if (current.phase === 'site_saving' || current.phase === 'site_save_error') return;
-    if (['work_on_site','site_paused','site_attach'].includes(current.phase) && site.stop()) {
+    if (['work_on_site','site_held','site_recover_command','site_waiting','site_paused','site_attach'].includes(current.phase) && site.stop()) {
       remaining = []; return;
     }
     site.clear();
@@ -265,7 +295,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       retryWork = advance;
       const proposal = current.proposal;
       const source = proposal.source || lastSource;
-      const useResource = source === 'resource' || source === 'both';
+      const useResource = source === 'resource' || source === 'both' || completed.has('work_on_site') && current.sitePassageTaskId===current.taskId;
       const useReport = source === 'report' || source === 'both';
       if (step === 'work_on_site') {
         await site.begin(current.taskId,current.request);
@@ -434,9 +464,10 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       resource:current.resource, has_material:Boolean(current.material?.assignment_id), reviewed_for_request:supplied || null,
       attached_provider:current.attachedProvider, reviewed_practice:current.practice?.skill || null,
       practice_outcome:current.practice?.status || null, growth_report_id:shareClassGrowth ? current.growthReportId : null,
-      has_site_attachment:current.hasSiteAttachment,site_work_run_id:
+      has_site_attachment:current.hasSiteAttachment,...(current.siteArmed && !supplied && {site_armed:true}),site_work_run_id:
         ['verified','complete'].includes(current.siteResult?.status) ? current.siteResult.run_id : null}, current.taskId);
     if (version !== token) return;
+    if (meteredTask!==current.taskId) {meteredTask=current.taskId;timingPhase='';}
     remaining = proposal.steps.filter(step => !completed.has(step));
     update({proposal,studentSlides:proposal.student_slides === true, ...(proposal.requested_course ? {requestedCourse:proposal.requested_course, requireCourseChoice:true} : {})});
     say('assistant',proposal.reply);
@@ -503,7 +534,8 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   async function command(text, context = {}) {
     const message = String(text || '').trim().slice(0,800);
     if (!message || busy || disposed) return;
-    if (['work_on_site','site_saving','site_save_error'].includes(current.phase)) return;
+    if (current.phase==='site_recover_command') return site.recoverCommand(message);
+    if (['work_on_site','site_held','site_waiting','site_saving','site_save_error'].includes(current.phase)) return;
     if (current.videoSelection && ['choose_video','error','video_skipped'].includes(current.phase)) {
       const choice = followupVideoChoice(message,current.videoSelection.step);
       if (choice === 'another' && current.phase !== 'choose_video') {
@@ -555,6 +587,8 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     selectedForMaterial = referencedVideo?.id || message.match(/https:\/\/(?:www\.)?youtube\.com\/watch\?v=([\w-]{11})(?![\w-])|https:\/\/youtu\.be\/([\w-]{11})(?![\w-])/i)?.slice(1).find(Boolean) || null;
     update({taskId:crypto.randomUUID(), videoSelection:null,phase:'planning',status:'Planning the next step…',request:message,videoReview:null,worksheetState:null,foundVideo:null,videoSlidesId:null,studentSlides:false,pendingVideoMaterial:null,
       requestedCourse:'',requireCourseChoice:false,attachedProvider:provider,hasSiteAttachment:context?.hasSiteAttachment === true,
+      siteActivity:[],
+      siteArmed:context.siteArmed===true && !provider && context.hasSiteAttachment===true,
       ...(context?.growthReportId && {growthReportId:context.growthReportId,fact:null,resource:null,practice:null,siteResult:null}),
       ...(context?.siteResult && {siteResult:context.siteResult,growthReportId:null,fact:null,resource:null,practice:null})});
     activeCommandId = current.taskId;
@@ -569,9 +603,14 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       return false;
     }
     const resume = current.phase === step;
+    const sitePassage=kind==='resource' && resume && completed.has('work_on_site') && current.siteResultTaskId===current.taskId;
+    if (sitePassage && input.host!==current.siteResult?.host) {
+      update({status:'Review a passage from the teaching site used for this task.'});
+      return false;
+    }
     onOpen();
     lastSource = kind === 'fact' ? 'report' : 'resource';
-    update({[kind]:input, practice:null,growthReportId:null,siteResult:null, ...(kind === 'fact' && (current.fact == null || factSummary(input) !== factSummary(current.fact))
+    update({[kind]:input, practice:null,growthReportId:null,...(sitePassage?{sitePassageTaskId:current.taskId}:{siteResult:null}), ...(kind === 'fact' && (current.fact == null || factSummary(input) !== factSummary(current.fact))
       ? {saved:false, dismissed:false} : {})});
     say('assistant',kind === 'fact' ? factSummary(input) : 'Selected resource: ' + input.title + ' (' + input.host + ').');
     if (kind === 'fact') recordUse?.(input.source,'report_reviewed',crypto.randomUUID());
@@ -674,7 +713,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     },
     dismiss() { update({dismissed:true}); },
     reset() { site.clear(); stop(); lastSource = null; update(blank()); },
-    dispose() { site.clear(); disposed = true; videoReviewToken = null; version++; },
+    dispose() { site.clear(false,false); disposed = true; videoReviewToken = null; version++; },
     async decideVideo(id, approved) {
       if (disposed || busy || current.phase !== 'review_video' || id !== current.videoReview?.id || !videoReviewToken) return;
       if (!approved) {
@@ -715,8 +754,20 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       update({status:packet.uncertain ? 'Lulia stopped. Check the teaching site for the outcome of the previous action.'
         : 'Lulia stopped using this page. Choose another teaching resource.'});
     },
-    siteObservation:site.observe,siteOutcome:site.outcome,siteDisconnect:site.disconnected,retrySiteSave:site.retrySave,
+    siteObservation:site.observe,siteOutcome:site.outcome,siteProgress:site.progress,siteDisconnect:site.disconnected,retrySiteSave:site.retrySave,
+    siteReviewedPassage({taskId,resource}) {
+      if (disposed || !resource || taskId!==current.taskId || !['work_on_site','site_waiting','site_held'].includes(current.phase)) return;
+      const {title,excerpt,host}=resource;
+      if (typeof title==='string' && typeof excerpt==='string' && typeof host==='string') {
+        lastSource='resource';
+        update({resource:{title,excerpt,host,reviewed:true},sitePassageTaskId:taskId});
+      }
+    },
     restoreSiteResult:site.restore,
+    reconnectSite() {
+      const pointer=liveSiteResult?.read();
+      if (!disposed && pointer?.taskId===current.taskId && nativeId.test(pointer?.sessionId)) return site.reconnect(pointer);
+    },
     attachSite() { if (current.phase === 'site_attach') return site.begin(current.taskId,current.request); },
     evidence:fact => accept('fact',fact),
     resource:({title, excerpt, host}) => accept('resource',{title, excerpt, host, reviewed:true}),

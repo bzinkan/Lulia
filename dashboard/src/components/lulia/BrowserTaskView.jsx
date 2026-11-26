@@ -15,6 +15,7 @@ import SiteWorkHistory from './SiteWorkHistory';
 import VideoWorksheetSource from '@/components/create/VideoWorksheetSource';
 import { useClassContext } from '@/components/ClassContext';
 import { gradeLabel } from '@/lib/worksheetLibrary';
+import {growthReportHref} from '@/lib/growthReportLinks.mjs';
 
 const help = {
   ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
@@ -50,12 +51,12 @@ function ClassroomStep({material, dueDate, dueTime, requestedCourse, requireCour
 
 export default function BrowserTaskView() {
   const {task,state,open,ready,className,classId,providers,growthProviders,linkError,extensionUpdateRequired,importProvider,closeImport,
-    practiceData,practiceError,refreshPractice,showProviderSteps,clearProviderSteps} = useBrowserTask();
+    practiceData,practiceError,refreshPractice,showProviderSteps,clearProviderSteps,requestedSiteResult} = useBrowserTask();
   const {classes,setActiveClassId} = useClassContext();
   const [message,setMessage] = useState('');
   const [importing,setImporting] = useState(false);
   const [practicePanel,setPracticePanel] = useState('');
-  const busy = ['planning','making','work_on_site','site_saving','site_save_error'].includes(state.phase);
+  const busy = ['planning','making','work_on_site','site_held','site_waiting','site_saving','site_save_error'].includes(state.phase);
   const showImport = state.phase === 'review_export' || importing || !!importProvider;
   const requestedProvider = (state.phase === 'review_export' && state.proposal?.requested_provider) || importProvider;
   const availableProviders = requestedProvider ? providers.filter(id => id === requestedProvider) : providers;
@@ -107,9 +108,8 @@ export default function BrowserTaskView() {
     {state.phase === 'site_attach' && <Quiet onClick={task.attachSite}>Continue on the attached tab</Quiet>}
     {state.phase === 'site_save_error' && <Quiet onClick={task.retrySiteSave}>Retry saving the result</Quiet>}
     {(showingHistory || state.phase === 'review_class_growth' || state.growthReportId || importProvider === 'ixl') &&
-      (growthProviders.includes('ixl') ? <Link className="block font-bold underline" href={'/dashboard/growth-reports' +
-        (state.phase === 'review_class_growth' ? '?task=' + encodeURIComponent(state.taskId) :
-          state.growthReportId ? '?report=' + encodeURIComponent(state.growthReportId) : '')}>
+      (growthProviders.includes('ixl') ? <Link className="block font-bold underline" href={growthReportHref(classId,
+        state.phase === 'review_class_growth' ? {taskId:state.taskId} : {reportId:state.growthReportId})}>
         {state.growthReportId && state.phase !== 'review_class_growth' ? 'Open saved class growth report' : 'IXL class growth reports'}
       </Link> : state.phase === 'review_class_growth' && <p>IXL class growth reports are unavailable for this class.</p>)}
     {reviewingStudent && <PracticeReviewStep key={classId + state.taskId + (comparePlan?.id || '')} classId={classId} providers={growthProviders}
@@ -122,14 +122,14 @@ export default function BrowserTaskView() {
           refresh={refreshPractice} onCompare={plan => setPracticePanel('compare:' + plan.id)}
           onUse={plan => { setPracticePanel(''); return task.usePlan(plan); }} />
       : <p role="status">{practiceError || 'Loading practice history…'} {practiceError && <Quiet onClick={refreshPractice}>Retry history</Quiet>}</p>)}
-    {showingHistory && <SiteWorkHistory key={'sites-' + classId} classId={classId} latestId={state.siteResult?.run_id}
+    {(showingHistory || requestedSiteResult) && <SiteWorkHistory key={'sites-' + classId} classId={classId} resultId={requestedSiteResult} latestId={state.siteResult?.run_id}
       onUse={siteResult => task.command('Make a follow-up worksheet using this saved teaching-site result.',{siteResult})}/>}
     {practicePanel && !['review_student_practice','practice_history'].includes(state.phase) &&
       <Quiet onClick={() => setPracticePanel('')}>{practicePanel === 'history' ? 'Close practice history' : 'Close student review'}</Quiet>}
     {state.practice?.status === 'verified' && <Quiet disabled={busy} onClick={() => task.command('Make a follow-up activity for the practice assignment you just verified.')}>Make follow-up practice in Create</Quiet>}
     {extensionUpdateRequired ? <p role="status">Update the Lulia browser extension and reload this dashboard to use a teaching tab.</p>
       : state.phase === 'find_resource' && !ready && <p>The browser extension must be installed and connected to this class.</p>}
-    {showImport && (availableProviders.length ? <ReportFileReview key={state.taskId} className={className} allowedProviders={availableProviders}
+    {showImport && (availableProviders.length ? <ReportFileReview key={state.taskId} classId={classId} className={className} allowedProviders={availableProviders}
       onUseBrowserEvidence={async fact => {
         const accepted = await task.evidence(fact);
         if (accepted !== false) { setImporting(false); closeImport(); }

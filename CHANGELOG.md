@@ -1,5 +1,19 @@
 # Changelog
 
+## Chrome extension 0.9.0 teacher pilot
+
+- Give Lulia a command on the attached teaching tab. It can follow instructional links, open menus, search, filter, scroll and prepare a form. The panel shows the site, class, current action and elapsed time. Teachers can pause, take over a step or stop.
+- Lulia previews external changes and compares assignments with the site's saved list. OptionC resumes by checking the gradebook and showing any scores that changed. ClassDojo awards remain teacher-confirmed.
+- A reviewed teaching passage can become a class worksheet. A YouTube video opens in the attached tab, where teachers can choose another video, a gradable worksheet or slides with questions. The result opens in the selected Lulia class.
+- Browser task history distinguishes active time, teacher wait time, metered model usage, reconciled charges and credits.
+
+## Chrome extension 0.8.0 pilot candidate
+
+- The side panel identifies the attached site and class when teachers switch tabs. The toolbar shortcut and optional Lulia tab group help teachers return to their work.
+- **Import IXL Score Grid** opens the selected class's CSV import. Class folders and **Library → Imported reports** open the same saved report.
+- OptionC can find approved assignments, preview grade changes, and offer to create a missing assignment. Live entry requires the teacher's OptionC pilot grant and a reviewed batch.
+- ClassDojo checklists use approved work. Teachers select recipients and award the points in ClassDojo, then record the award in Lulia. Both providers' outcomes are available in the class folder under **Grades**.
+
 ## Chrome extension 0.7.2 release candidate
 
 - Preview each YouTube result in the attached tab. Choose **Find another**, **Make a worksheet**, or **Make slides with questions**. Rejected videos stay excluded for the current search.

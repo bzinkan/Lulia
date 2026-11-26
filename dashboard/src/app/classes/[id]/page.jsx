@@ -1,7 +1,7 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
 } from 'lucide-react';
@@ -9,6 +9,9 @@ import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import ClassListEditor from '@/components/classes/ClassListEditor';
+import ImportedReports from '@/components/report-share/ImportedReports';
+import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
+import {useReportShareConfig} from '@/lib/useReportShareConfig';
 import ClassFiles from '@/components/exports/ClassFiles';
 import Gradebook from '@/components/gradebook/Gradebook';
 import {
@@ -20,6 +23,7 @@ const TABS = [
   { id: 'materials', label: 'Materials', Icon: FileText },
   { id: 'scans', label: 'Scans', Icon: ScanLine },
   { id: 'grades', label: 'Grades', Icon: CheckCircle },
+  { id: 'reports', label: 'Reports', Icon: FileText },
   { id: 'students', label: 'Students', Icon: Users },
 ];
 const KINDS = [['all', 'All'], ['sheet', 'Sheets'], ['slides', 'Slides'], ['activity', 'Activities']];
@@ -183,6 +187,19 @@ function Scans({ classId }) {
   );
 }
 
+function SiteResults({classId,receipt}) {
+  const {data,error,load}=useTabData('/api/v1/lulia/browser-tasks/' + classId + '/teacher-sites/results'+(receipt?'?task_id='+encodeURIComponent(receipt):''));
+  if (!error && !data?.results?.length) return null;
+  return <section className="rounded-2xl p-4 mt-4" style={panel}>
+    <h3>Teaching site results</h3>
+    {error && <button onClick={load}>Reload results</button>}
+    {data?.results?.map((r,i)=><details key={r.task_id || i} open={receipt ? true : undefined} className="mt-2">
+      <summary>{r.provider} · {r.title} · {r.outcome} · {new Date(r.recorded_at).toLocaleDateString()}</summary>
+      <ul>{r.students?.map((s,index)=><li key={index}>{s.name} · {s.status}</li>)}</ul>
+    </details>)}
+  </section>;
+}
+
 /** The class's gradebook (Phase 89): the same grid as Grades, with its exports. */
 function Grades({ classId, className }) {
   const router = useRouter();
@@ -191,17 +208,24 @@ function Grades({ classId, className }) {
 /** One class's folder. The address decides the class, and the tab bar follows it. */
 export default function ClassFolder() {
   const { id } = useParams();
+  return <Suspense fallback={null}><Folder key={id} id={id}/></Suspense>;
+}
+
+function Folder({id}) {
   const router = useRouter();
+  const params=useSearchParams(), receipt=params.get('receipt'), wanted=params.get('tab');
   const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
+  const config = useReportShareConfig();
+  const reportFolders = enabledReportFolders(config);
+  const reportsEnabled = reportFolders.length > 0;
   const [tab, setTab] = useState('week');
   const [folder, setFolder] = useState(null);
   const [error, setError] = useState(null);
   const followed = useRef(false);
 
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get('tab');
     if (TABS.some((t) => t.id === wanted)) setTab(wanted);
-  }, []);
+  }, [wanted,receipt]);
 
   useEffect(() => {
     if (loading) return;
@@ -218,7 +242,7 @@ export default function ClassFolder() {
   }, [loading, classes, activeClassId, id, setActiveClassId, router, tab]);
 
   const loadFolder = useCallback(() => apiFetch(`/api/v1/class-folders/${id}`).then(setFolder).catch((e) => setError(apiError(e))), [id]);
-  useEffect(() => { setFolder(null); setError(null); followed.current = false; loadFolder(); }, [id, loadFolder]);
+  useEffect(() => { loadFolder(); }, [loadFolder]);
 
   if (error) {
     return (
@@ -253,7 +277,7 @@ export default function ClassFolder() {
       </header>
 
       <div role="tablist" aria-label={`${folder.name} folder`} className="flex flex-wrap gap-1.5 mb-4">
-        {TABS.map(({ id: tabId, label, Icon }) => (
+        {TABS.filter(t => t.id !== 'reports' || reportsEnabled).map(({ id: tabId, label, Icon }) => (
           <button key={tabId} type="button" role="tab" aria-selected={tab === tabId} onClick={() => setTab(tabId)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold"
             style={tab === tabId ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
@@ -265,7 +289,11 @@ export default function ClassFolder() {
       {tab === 'week' && <Week classId={id} />}
       {tab === 'materials' && <Materials classId={id} />}
       {tab === 'scans' && <Scans classId={id} />}
-      {tab === 'grades' && <Grades classId={id} className={folder.name} />}
+      {tab === 'grades' && <>{config.browserAssistantEnabled && receipt && <SiteResults key={receipt} classId={id} receipt={receipt}/>}
+        <Grades classId={id} className={folder.name} />
+        {config.browserAssistantEnabled && !receipt && <SiteResults key={id} classId={id}/>}</>}
+      {tab === 'reports' && (reportsEnabled ? <ImportedReports key={id} classId={id} className={folder.name}
+        folders={reportFolders} provider={params.get('provider')} reportId={params.get('report')}/> : <p>{config.loading ? 'Loading reports…' : 'Imported reports are unavailable.'}</p>)}
       {tab === 'students' && (
         <div>
           <div className="flex justify-end mb-3">

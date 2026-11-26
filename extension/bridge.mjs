@@ -15,6 +15,15 @@ export function attachmentFor(value, development = false) {
   if (fixture) return { mode: 'fixture', origin: url.origin, host: url.hostname || 'local file', provider: fixture };
   if (url.username || url.password || (url.protocol !== 'https:' && !(development && local && url.protocol === 'http:'))) return null;
   if (luliaOrigin(url.origin, development) && !(development && local)) return null;
+  if (url.origin === 'https://nextgensms.optionc.com') {
+    if (/\/(?:login|logout|auth|account|admin|term[-_]?grades?|report[-_]?cards?)(?:[/.]|$)/i.test(url.pathname)) return null;
+    return {mode:'optionc', origin:url.origin, host, provider:'optionc'};
+  }
+  if (host === 'optionc.com' || host.endsWith('.optionc.com'))
+    return {mode:'guidance', origin:url.origin, host, provider:'optionc-help'};
+  if (host === 'classdojo.com' || host.endsWith('.classdojo.com')) {
+    return {mode:'handoff', origin:url.origin, host, provider:'classdojo'};
+  }
   if (/(?:^|\.)(?:youtube\.com|youtube-nocookie\.com)$/.test(host) || host === 'youtu.be') {
     return {mode:'video', origin:url.origin, host, provider:'youtube'};
   }
@@ -29,6 +38,9 @@ export function destinationKey({ origin, tabId, teacherId, classId }) {
 
 export function capabilityForPanel(attachment, capabilities, armed=false) {
   if (!attachment) return '';
+  if (attachment.provider === 'optionc-help') return 'Attach the OptionC NextGen teacher gradebook to review assignment grades.';
+  if (attachment.provider === 'optionc') return 'Ask Lulia to enter approved assignment grades. Review the matches and changes before anything is entered in OptionC.';
+  if (attachment.provider === 'classdojo') return 'Lulia prepares a list from approved work in this class. You award the points in ClassDojo.';
   if (attachment.mode==='fixture') return 'Open this fictional report to review it in the selected class.';
   if (attachment.mode==='video') return 'Preview a video for your class grade. Find another or use it for a gradable worksheet or slides with questions.';
   if (attachment.mode==='export') return attachment.provider==='quill'
@@ -62,12 +74,19 @@ export function snapshotForPanel(value = {}) {
   const threadId = value.worksheetThreadId;
   const snapshot = {taskId:clipped(value.taskId, 80), messages, status:clipped(value.status, 300),
     ...(value.videoReviewPending === true && {videoReviewPending:true})};
+  if (typeof value.phase==='string' && /^[a-z_]{1,40}$/.test(value.phase)) snapshot.phase=value.phase;
   if (validId(threadId)) {
     snapshot.worksheetThreadId = threadId;
     if (['pending','delayed','ready','failed'].includes(value.worksheetState)) snapshot.worksheetState = value.worksheetState;
     if (snapshot.worksheetState === 'ready' && validId(value.worksheetAssignmentId))
       snapshot.worksheetAssignmentId = value.worksheetAssignmentId;
   }
+  if (validId(value.growthReportId)) snapshot.growthReportId = value.growthReportId;
+  if (validId(value.quillReportId)) snapshot.quillReportId = value.quillReportId;
+  if (snapshot.taskId && validId(value.siteResultId)) snapshot.siteResultId=value.siteResultId;
+  if (snapshot.taskId && Array.isArray(value.siteActivity))
+    snapshot.siteActivity=value.siteActivity.slice(-12).map(item=>clipped(item,140)).filter(Boolean);
+  if (typeof value.classGrowthAvailable === 'boolean') snapshot.classGrowthAvailable = value.classGrowthAvailable;
   if (value.working === true && snapshot.taskId && !snapshot.videoReviewPending) snapshot.working = true;
   if (!snapshot.videoReviewPending && (snapshot.worksheetThreadId || (!threadId && snapshot.taskId))) {
     const title = clipped(value.worksheetVideo?.title, 200);
@@ -75,6 +94,10 @@ export function snapshotForPanel(value = {}) {
     const id = typeof url === 'string' && /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(url)?.[1];
     if (title && id) {
       snapshot.worksheetVideo = {title, url:'https://www.youtube.com/watch?v=' + id};
+      for (const key of ['creator','gradeFit']) {
+        const detail=clipped(value.worksheetVideo[key],160);
+        if (detail) snapshot.worksheetVideo[key]=detail;
+      }
       if (snapshot.taskId && value.videoFound === true) snapshot.videoFound = true;
       if (snapshot.taskId && validId(value.videoSlidesId)) snapshot.videoSlidesId = value.videoSlidesId;
       if (snapshot.taskId && value.retryVideoMaterial === true && !snapshot.working &&

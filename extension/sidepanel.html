@@ -9,12 +9,17 @@
 <body>
   <header>
     <img src="icons/icon48.png" alt="" width="34" height="34">
-    <h1>Ask Lulia</h1>
+    <h1>Lulia</h1>
     <button type="button" id="open" hidden>Open dashboard</button>
-  </header>
-  <main>
-    <div id="attention"></div>
-    <section aria-label="Connection">
+  <aside id="workingTarget" hidden aria-label="Working tab">
+    <strong id="targetLabel" role="status"></strong>
+    <div id="focusActions" class="buttons" hidden>
+      <button id="attachFocused" type="button">Work on this tab</button>
+      <button id="returnAttached" type="button">Return to attached tab</button>
+    </div>
+    <p id="focusHelp" role="status"></p>
+  </aside>
+    <div id="connection" aria-label="Connection">
       <div id="classSetup">
         <button type="button" id="loadClasses" class="primary" aria-describedby="loadClassesHelp">Load my classes</button>
         <p id="loadClassesHelp">This opens Lulia in this window. Sign in if prompted, then return here to choose your class.</p>
@@ -25,9 +30,17 @@
       </div>
       <p id="pairHelp"></p>
       <p id="source"></p>
-      <p id="capability"></p>
-    </section>
-
+    </div>
+  </header>
+  <main>
+    <section id="taskCard" aria-labelledby="taskHeading">
+      <div id="taskProgress">
+        <p class="stateLine"><span id="stateDot" aria-hidden="true"></span><strong id="taskState">Ready</strong><span id="elapsed" hidden></span></p>
+        <h2 id="taskHeading">What would you like to do?</h2>
+        <strong id="working" hidden>Lulia is working</strong>
+        <p id="status"></p>
+      </div>
+    <div id="attention">
     <section id="pageSafety" hidden aria-labelledby="pageSafetyTitle">
       <h2 id="pageSafetyTitle"></h2>
       <p id="pageSafetyReason" role="status"></p>
@@ -37,15 +50,17 @@
       </div>
     </section>
 
+    <section id="optioncGradeTask" hidden aria-labelledby="optioncTitle">
+      <h2 id="optioncTitle">OptionC grade entry</h2>
+      <p id="optioncStatus" role="status"></p>
+      <div id="optioncActions"></div>
+      <button type="button" id="optioncPause" hidden>Pause</button>
+      <button type="button" id="optioncStop" hidden>Stop grade task</button>
+    </section>
     <section id="videoReview" hidden aria-labelledby="videoReviewTitle">
       <h2 id="videoReviewTitle">Preview the video for your class</h2>
       <button type="button" class="primary" id="openVideoReview">Review video in Lulia</button>
     </section>
-    <section id="conversation" hidden aria-label="Conversation">
-      <div id="taskProgress" role="status" aria-live="polite" aria-atomic="true">
-        <strong id="working" hidden><span aria-hidden="true"></span>Lulia is working</strong>
-        <p id="status"></p>
-      </div>
       <div id="videoResult" role="region" hidden aria-labelledby="videoTitle">
         <p id="videoLocation"></p>
         <p id="worksheetSource"><strong id="videoTitle"></strong>
@@ -57,6 +72,7 @@
           <button type="button" data-video-choice="slides">Make slides with questions</button>
         </div>
         <p id="resultDetail"></p>
+        <p id="videoCredit"></p>
         <button type="button" class="primary" id="openFullResults">View full results in Lulia</button>
       </div>
       <button type="button" id="openWorksheet" hidden>Open worksheet in Lulia</button>
@@ -64,17 +80,20 @@
       <button type="button" id="openVideoSlides" hidden>Open slides in Lulia</button>
       <button type="button" id="openStudentSlides" hidden>Student slides for Chromebooks</button>
       <button type="button" id="retryWorksheet" hidden>Retry worksheet with this video</button>
-      <ol id="messages"></ol>
-      <form id="ask">
-        <label for="command">What would you like to do?</label>
-        <textarea id="command" rows="2" maxlength="800" required></textarea>
-        <div class="buttons">
-          <button class="primary">Ask Lulia</button>
-          <button type="button" id="stop">Stop task</button>
-        </div>
-      </form>
+      <button type="button" id="viewSiteResult" hidden>View full results in Lulia</button>
+    </div>
+    <p id="capability"></p>
+    <p id="info"></p>
+    <p id="problem" role="alert"></p>
     </section>
 
+    <details id="activity" hidden>
+      <summary>Show activity</summary>
+      <ol id="messages" aria-label="Conversation"></ol>
+      <ol id="siteTrail" aria-label="Recent actions on this site" hidden></ol>
+    </details>
+    <details id="moreTools" hidden><summary>Tab tools</summary>
+    <label id="markLabel" class="check" hidden><input type="checkbox" id="markGroup">Label the working tab with a Lulia tab group</label>
     <div id="tools">
     <section id="siteWork" hidden aria-labelledby="siteTitle">
       <h2 id="siteTitle">Work on this tab</h2>
@@ -92,9 +111,11 @@
         <button type="button" class="primary" id="siteConfirm">Confirm this change</button>
       </div>
       <p id="siteEvidence" role="status"></p>
-      <ol id="siteTrail" aria-label="Recent actions on this site" hidden></ol>
-      <div class="buttons">
+      <div class="buttons" id="siteActions">
         <button type="button" class="primary" id="workTab">Work on this tab</button>
+        <button type="button" id="sitePause" hidden>Pause</button>
+        <button type="button" id="siteResume" hidden>Resume</button>
+        <button type="button" id="siteTakeover" hidden>Take over this step</button>
         <button type="button" id="siteStop" hidden>Stop site work</button>
       </div>
     </section>
@@ -142,6 +163,15 @@
       <button type="button" hidden id="cancelPractice">Cancel preview</button>
     </section>
 
+    <section id="dojoChecklist" hidden aria-label="ClassDojo point checklist">
+      <h2>ClassDojo points</h2>
+      <button id="dojoStart" type="button">Find approved work</button>
+      <p id="dojoStatus" aria-live="polite"></p>
+      <select id="dojoAssignments" aria-label="Graded assignment" hidden></select>
+      <div id="dojoRows" role="group" aria-label="Students with approved grades"></div>
+      <p>In ClassDojo, choose Select multiple, select these students, then Give feedback. Choose your Completed work skill worth +1. Check only the students you awarded here.</p>
+      <button id="dojoConfirm" type="button" hidden>I awarded these points</button>
+    </section>
     <section id="provider" hidden>
       <h2 id="providerTitle"></h2>
       <div id="quillNavigation" role="group" aria-label="Open a page in the attached Quill tab" hidden>
@@ -159,11 +189,19 @@
         <a id="guide" hidden target="_blank" rel="noopener noreferrer">Export instructions</a>
       </div>
       <button type="button" id="report" hidden>Open fictional report for review</button>
+      <div id="growthSaved" hidden><span id="growthDestination"></span> <button type="button" id="openGrowthReport">Open report</button></div>
     </section>
     </div>
-    <p id="info" aria-live="polite"></p>
-    <p id="problem" role="alert"></p>
+    </details>
   </main>
+  <footer id="conversation" hidden>
+    <form id="ask">
+      <label for="command">What would you like to do?</label>
+      <textarea id="command" rows="1" maxlength="800" required></textarea>
+      <div class="buttons"><button class="primary">Ask Lulia</button><button type="button" id="stop">Stop task</button></div>
+    </form>
+  </footer>
+  <div id="announce" class="srOnly" role="status" aria-live="polite" aria-atomic="true"></div>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>

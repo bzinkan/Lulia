@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBrowserTask } from '../src/lib/browserTask.mjs';
 import { connectBrowserBridge } from '../src/lib/browserBridge.mjs';
+import { teacherSiteRequest } from '../src/lib/teacherSiteRequests.mjs';
+
+test('an OptionC navigation request carries the offered menu captions and objective to the paired class', () => {
+  const operationId = '12345678-1234-4234-9234-123456789abc';
+  const kind = 'link_0123456789abcdef';
+  const inputs = {controls:[kind], links:[{kind,label:'teacher tools'}], objective:'find_section'};
+  const request = {operationId, action:'optioncNavigate', inputs:{...inputs, section:'local only', documentId:'local only'}};
+  const posted = teacherSiteRequest((...args) => args, 'class-6', request);
+  assert.deepEqual(posted, ['/api/v1/lulia/browser-tasks/class-6/teacher-sites/optionc/navigate', inputs, operationId]);
+});
 
 function connect(options = {}) {
   const sent = [];
@@ -16,6 +26,18 @@ function connect(options = {}) {
     className:'Math',gradeLevel:'5',...options},{connect:() => port});
   return {bridge,sent,receive};
 }
+
+test('opens only the saved report published by this paired dashboard', () => {
+  const opened = [];
+  const {bridge,receive} = connect({onGrowthReport:id => opened.push(id)});
+  bridge.publish({growthReportId:'current-report'});
+  receive({type:'openGrowthReport',reportId:'current-report'});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'openGrowthReport',reportId:'other-class-report'});
+  receive({type:'openGrowthReport',reportId:'current-report'});
+  assert.deepEqual(opened,['current-report']);
+  bridge.close();
+});
 
 test('posting a browser command or resource requires the school safety handshake',() => {
   let updates = 0, count = 0;

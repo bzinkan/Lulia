@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 from src.lms_agents.routers import assignments
 from src.lms_agents.routers.browser_coaching import require_browser_assistant, require_fact_provider
 from src.lms_agents.routers.create import get_db
-from src.lms_agents.tools import browser_pilot, browser_task, create_orchestrator as create
+from src.lms_agents.tools import browser_pilot, browser_site_runs, browser_task, create_orchestrator as create
 from src.lms_agents.tools import launch_limits
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.google_integration_sync import transaction
@@ -62,18 +62,59 @@ def plan_task(class_id: UUID, request: browser_task.BrowserRequest, teacher_id: 
                                                site_work_run_id=request.site_work_run_id)
     if request.fact:
         require_fact_provider(request.fact.source)
+    initial_site_task = browser_pilot.task_id() if request.site_armed and not request.reviewed_for_request else None
+    if initial_site_task:
+        previous = browser_site_runs.first_plan(initial_site_task,request)
+        if previous:
+            result = browser_task.BrowserPlan.model_validate_json(previous)
+            result.reply = roster.restore(result.reply)
+            return result
     try:
         result = browser_task.plan(str(teacher_id), request, roster, today, practice_context=practice)
         browser_pilot.planned(result.steps, result.reply_kind)
+        if initial_site_task:
+            browser_site_runs.remember_plan(initial_site_task,result)
         result.reply = roster.restore(result.reply)
         return result
     except browser_task.PlanningUnavailable as exc:
+        if initial_site_task and exc.before_call:
+            browser_site_runs.discard_unspent_plan(initial_site_task)
         browser_pilot.finish("failed", before_call=exc.before_call)
         raise HTTPException(exc.status, str(exc)) from exc
 
 
 class TaskOutcome(browser_task.StrictInput):
     outcome: Literal["completed", "stopped", "failed", "uncertain", "blocked"]
+
+
+class TaskTiming(browser_task.StrictInput):
+    phase: Literal["working", "waiting", "finished"]
+    sequence: int = Field(strict=True,ge=0,le=2**53-1)
+
+
+@router.post("/{class_id}/timing")
+def time_task(class_id: UUID, request: TaskTiming, teacher_id: Teacher):
+    task = browser_pilot.task_id()
+    if not task:
+        raise HTTPException(422, "A browser command is required.")
+    with transaction() as cur:
+        cur.execute("""WITH observed AS (
+            SELECT task_id,started_at,
+                CASE WHEN outcome IN ('stopped','blocked','failed','uncertain') THEN 'finished' ELSE %s END AS phase,
+                CASE WHEN outcome IN ('stopped','blocked','failed','uncertain') THEN updated_at
+                     ELSE statement_timestamp() END AS event_at FROM browser_pilot_tasks
+                WHERE task_id=%s AND class_id=%s AND teacher_id=%s FOR SHARE)
+            INSERT INTO browser_task_timing(task_id,phase,sequence,changed_at,active_ms,waiting_ms)
+            SELECT task_id,phase,%s,event_at,GREATEST(0,extract(epoch FROM event_at-started_at)*1000)::bigint,0 FROM observed
+            ON CONFLICT (task_id) DO UPDATE SET phase=EXCLUDED.phase,sequence=EXCLUDED.sequence,
+                active_ms=browser_task_timing.active_ms+CASE WHEN browser_task_timing.phase='working'
+                  THEN GREATEST(0,extract(epoch FROM EXCLUDED.changed_at-browser_task_timing.changed_at)*1000)::bigint ELSE 0 END,
+                waiting_ms=browser_task_timing.waiting_ms+CASE WHEN browser_task_timing.phase='waiting'
+                  THEN GREATEST(0,extract(epoch FROM EXCLUDED.changed_at-browser_task_timing.changed_at)*1000)::bigint ELSE 0 END,
+                changed_at=EXCLUDED.changed_at WHERE browser_task_timing.sequence<EXCLUDED.sequence""",
+            (request.phase, task, str(class_id), teacher_id, request.sequence))
+        cur.execute("SELECT phase,sequence FROM browser_task_timing WHERE task_id=%s",(task,))
+        return cur.fetchone()
 
 
 @router.post("/{class_id}/outcome")
@@ -161,6 +202,8 @@ async def _checked_video(conn, class_id, teacher_id, roster, request, fingerprin
     if request.video_id and lesson.youtube_id != request.video_id:
         raise HTTPException(422, "Lulia could not verify the exact selected video for this class.")
     video = {"title": roster.hide(lesson.title), "url": lesson.url, "grade_level": grade}
+    if lesson.creator:
+        video["creator"] = roster.hide(lesson.creator)
     if warning:
         return {"video_review": {**video, "reason": warning, "token": video_review.issue(scope, lesson)}}, None
     if language:
@@ -318,6 +361,17 @@ async def make_material(class_id: UUID, request: Material, response: Response, t
             if not cur.fetchone()["acquired"]:
                 raise HTTPException(409, "This material is being checked. Retry to continue the same task.")
         else:
+            if task := browser_pilot.task_id():
+                # Reject a missing source before reserving the operation ID. The teacher can
+                # review a passage and retry this same material without creating a duplicate.
+                cur.execute("""SELECT r.host,r.state,r.reason FROM browser_site_plans p
+                             JOIN browser_pilot_tasks t USING(task_id) LEFT JOIN browser_site_runs r USING(task_id)
+                             WHERE t.task_id=%s AND t.teacher_id=%s AND t.class_id=%s AND t.site_planned""",
+                            (task, teacher_id, str(class_id)))
+                source_run = cur.fetchone()
+                if source_run and (not request.resource or request.resource.host != source_run["host"] or
+                                   source_run["state"] != "complete" or source_run["reason"] not in ("complete","verified")):
+                    raise HTTPException(409, "Review a teaching passage from the attached site before creating its worksheet.")
             cur.execute(reserve_sql, reserve_values)
             conn.commit()
         try:

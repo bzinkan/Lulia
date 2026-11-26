@@ -46,6 +46,13 @@ def tasks(month, *, teacher_id=None):
                 GROUP BY u.browser_task_id
             )
             SELECT t.task_id::text,t.teacher_id::text,t.started_at,t.kind,
+                r.steps AS site_steps, r.checkpoint AS site_checkpoints,
+                floor(COALESCE(timer.active_ms/1000.0+CASE WHEN timer.phase='working'
+                        THEN GREATEST(0,extract(epoch FROM now()-timer.changed_at)) ELSE 0 END,
+                    r.active_ms/1000.0+CASE WHEN r.state='working' THEN GREATEST(0,extract(epoch FROM now()-r.changed_at)) ELSE 0 END))::bigint AS active_seconds,
+                floor(COALESCE(timer.waiting_ms/1000.0+CASE WHEN timer.phase='waiting'
+                        THEN GREATEST(0,extract(epoch FROM now()-timer.changed_at)) ELSE 0 END,
+                    r.waiting_ms/1000.0+CASE WHEN r.state IN ('paused','waiting') THEN GREATEST(0,extract(epoch FROM now()-r.changed_at)) ELSE 0 END))::bigint AS waiting_seconds,
                 round(extract(epoch FROM (t.material_ready_at-t.material_selected_at)))::int AS generation_seconds,
                 CASE WHEN t.outcome IN ('blocked','uncertain','stopped') THEN t.outcome
                      WHEN t.outcome='active' AND t.last_step='clarification' THEN 'needs_input'
@@ -63,7 +70,8 @@ def tasks(month, *, teacher_id=None):
                      WHEN u.calls IS NULL AND t.refused_before_call THEN 0 END AS metered_usd,
                 CASE WHEN u.calls>0 AND u.reconciled=u.calls THEN u.billed
                      WHEN u.calls IS NULL AND t.refused_before_call THEN 0 END AS actual_usd
-            FROM cohort t LEFT JOIN artifacts m USING(task_id) LEFT JOIN usage u USING(task_id)
+            FROM cohort t LEFT JOIN browser_site_runs r USING(task_id) LEFT JOIN browser_task_timing timer USING(task_id)
+            LEFT JOIN artifacts m USING(task_id) LEFT JOIN usage u USING(task_id)
             LEFT JOIN credits c USING(task_id) ORDER BY t.started_at,t.task_id
         """, (start, end, teacher_id, teacher_id))
         rows = [dict(row) for row in cur.fetchall()]

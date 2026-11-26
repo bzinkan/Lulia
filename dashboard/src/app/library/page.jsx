@@ -4,6 +4,9 @@ import Image from 'next/image';
 import { Loader2, CheckCircle, AlertTriangle, X, RefreshCw, Pencil, Save } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import ImportedReports from '@/components/report-share/ImportedReports';
+import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
+import {useReportShareConfig} from '@/lib/useReportShareConfig';
 
 const UPLOAD_TYPES = [
   {
@@ -43,6 +46,9 @@ const STATUS_STYLES = {
 
 export default function ContentLibrary() {
   const { teacherId, activeClassId, activeClass } = useClassContext();
+  const config = useReportShareConfig();
+  const [showReports,setShowReports] = useState(false);
+  const reportFolders = enabledReportFolders(config);
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(null);        // which type is uploading
@@ -213,6 +219,11 @@ export default function ContentLibrary() {
       </div>
 
       {/* Upload cards */}
+      {reportFolders.length > 0 && <details className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-4"
+        onToggle={e => setShowReports(e.currentTarget.open)}>
+        <summary className="cursor-pointer font-serif text-xl">Imported reports</summary>
+        {showReports && <div className="mt-3"><ImportedReports key={teacherId} folders={reportFolders}/></div>}
+      </details>}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
         {UPLOAD_TYPES.map(type => {
           const isUploading = uploading === type.id;

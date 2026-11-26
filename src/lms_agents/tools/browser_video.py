@@ -43,6 +43,7 @@ class YouTubeLesson:
     evidence: str
     evidence_kind: str = "transcript"
     private_catalog: bool = False
+    creator: str | None = None
 
     def __post_init__(self):
         if not re.fullmatch(r"[A-Za-z0-9_-]{11}", self.youtube_id):

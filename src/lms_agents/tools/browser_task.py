@@ -61,6 +61,7 @@ class BrowserRequest(StrictInput):
     resource: Resource | None = None
     has_material: bool = False
     has_site_attachment: bool = False
+    site_armed: bool = False
     attached_provider: Literal["ixl", "quill", "youtube"] | None = None
     reviewed_practice: str | None = Field(default=None, min_length=1, max_length=160)
     practice_outcome: Literal["prepared", "teacher_reported", "verified"] | None = None
@@ -173,6 +174,10 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
         "distinguish a prepared plan, a teacher-reported action and a site-verified assignment. "
         "For other multi-page teaching work on an attached ordinary teaching site, use work_on_site. It can "
         "navigate instructional links, use available search and filters and prepare a form from visible controls. "
+        "When site_armed is true, the teacher explicitly attached their ordinary site for this command. Use "
+        "work_on_site to find the requested material in that site, including navigation through menus, scrolling "
+        "and search. If asked for a worksheet from what you find, append make_material after work_on_site. "
+        "Honor the established review, assignment, and named provider workflows. "
         "Changes are confirmed in the extension. For a request from the dashboard without an attached tab, still "
         "choose work_on_site so the teacher can attach the ordinary teaching site. "
         "Keep the existing IXL and Quill, single-student assignment, and reviewed resource workflows. "
@@ -240,6 +245,8 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
         # Some models echo this read-only hint. It conveys no authority and is never an action.
         if isinstance(arguments, dict) and arguments.get("has_site_attachment") is request.has_site_attachment:
             arguments.pop("has_site_attachment", None)
+        if isinstance(arguments, dict) and arguments.get("site_armed") is request.site_armed:
+            arguments.pop("site_armed", None)
         result = BrowserPlan(**Proposal.model_validate(arguments).model_dump())
         text = context["message"]
         asks_to_find = re.search(r"\b(?:find|show|search|pick|choose|select|recommend|locate|look for|open)\b", text, re.I)
@@ -258,7 +265,11 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
         on_youtube = request.attached_provider == "youtube" or re.search(r"\byoutube\b", text, re.I)
         generic_search = re.search(r"\b(?:a|an|some)\s+(?:[\w-]+\s+){0,12}videos?\b", text, re.I)
         other_source = re.search(r"\b(?:vimeo|ted\.com|khan academy|without (?:a |the )?(?:video|youtube))\b", text, re.I)
-        video_request = requested_ids or (asks_for_video and not other_source and
+        armed_ordinary = (request.site_armed and request.has_site_attachment and not request.attached_provider
+                          and not request.reviewed_for_request and not request.site_work_run_id and not request.resource
+                          and not request.fact and not request.reviewed_practice and not request.growth_report_id)
+        use_attached_catalog = armed_ordinary and asks_to_find and not asks_for_slides and not on_youtube and not requested_ids
+        video_request = requested_ids or (asks_for_video and not use_attached_catalog and not other_source and
                                           (on_youtube or refers_to_video or generic_search and (asks_to_find or asks_for_slides)))
         combined = {"find_resource", "work_on_site", "make_material", "find_video", "make_video_worksheet", "make_video_slides"}
         can_route = bool(result.topic.strip()) and (not result.steps or bool(combined.intersection(result.steps)))
@@ -267,11 +278,11 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
             video_step = "find_video"
         elif video_request and wants_student_slides and can_route:
             video_step = "make_video_worksheet"
-        elif "make_video_slides" in result.steps or (video_request and asks_for_slides and can_route):
+        elif ("make_video_slides" in result.steps and not use_attached_catalog) or (video_request and asks_for_slides and can_route):
             video_step = "make_video_slides"
-        elif "make_video_worksheet" in result.steps or (video_request and asks_for_sheet and can_route and result.format == "worksheet"):
+        elif ("make_video_worksheet" in result.steps and not use_attached_catalog) or (video_request and asks_for_sheet and can_route and result.format == "worksheet"):
             video_step = "make_video_worksheet"
-        elif "find_video" in result.steps:
+        elif "find_video" in result.steps and not use_attached_catalog:
             video_step = "find_video"
         if video_step:
             missing_source = refers_to_video and not asks_to_find and not requested_ids
@@ -299,6 +310,20 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
             result.source = "none"
             result.reply_kind = None
             result.requested_provider = None
+        if use_attached_catalog and not video_step and result.steps:
+            # The attached site's own catalog can contain videos too. An explicit YouTube destination
+            # still uses the verified watch-page flow. Preserve downstream classroom/publication steps.
+            steps = []
+            for step in result.steps:
+                if step in ("find_resource","find_video","make_video_worksheet"):
+                    steps.append("work_on_site")
+                    if step == "make_video_worksheet":
+                        steps.append("make_material")
+                else:
+                    steps.append(step)
+            if asks_to_find and steps == ["make_material"]:
+                steps.insert(0,"work_on_site")
+            result.steps = list(dict.fromkeys(steps))
         if "work_on_site" in result.steps:
             destination = re.search(r"\b(?:in|on|inside|into|to)\s+(?:my\s+)?(ixl|quill)\b", request.message, re.I)
             provider = destination.group(1).lower() if destination else request.attached_provider
