@@ -150,28 +150,63 @@ export function ItemModal({ date, item, onDone, onClose }) {
   );
 }
 
-/** Mark a day: school day, half day, holiday, PD and so on. */
-export function DayTypeModal({ date, school, onDone, onClose }) {
-  const [dayType, setDayType] = useState(school?.day_type || 'school_day');
+/** Weekdays from `from` to `to`, both included; 0 when the range is backwards. */
+export function weekdaysBetween(from, to) {
+  if (!from || !to || to < from) return 0;
+  let n = 0;
+  for (let d = new Date(`${from}T12:00:00`), end = new Date(`${to}T12:00:00`); d <= end; d.setDate(d.getDate() + 1)) {
+    if (d.getDay() !== 0 && d.getDay() !== 6) n += 1;
+    if (n > 400) break;
+  }
+  return n;
+}
+
+/** Mark a day, or every weekday through a later date (a break): no school,
+ *  half day, holiday, PD and so on, or back to a school day. Opened from a
+ *  day, or from "Mark days off" with the dates to choose. */
+export function DayTypeModal({ date, school, onDone, onClose, pickDates = false }) {
+  const [from, setFrom] = useState(date);
+  const [through, setThrough] = useState(date);
+  // A day already marked opens on its own type; an ordinary school day opens on No school, the usual reason to come here.
+  const [dayType, setDayType] = useState(school?.day_type && school.day_type !== 'school_day' ? school.day_type : 'no_school');
   const [label, setLabel] = useState(school?.label || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const count = weekdaysBetween(from, through);
 
   async function save() {
+    if (!count) { setError(through < from ? 'The last day comes before the first day.' : 'Those dates are a weekend.'); return; }
     setSaving(true); setError(null);
     try {
-      await apiFetch(`/api/v1/manager/school-calendar/${date}`, {
-        method: 'PUT',
-        body: JSON.stringify({ day_type: dayType, label: dayType === 'school_day' ? null : (label.trim() || null) }),
+      await apiFetch('/api/v1/manager/school-calendar/range', {
+        method: 'POST',
+        body: JSON.stringify({ start: from, end: through, day_type: dayType,
+          label: dayType === 'school_day' ? null : (label.trim() || null) }),
       });
       onDone(); onClose();
     } catch (e) { setError(apiError(e)); }
     finally { setSaving(false); }
   }
 
+  const dateInput = (value, onChange, labelText) => (
+    <label className="block text-[11px] font-semibold flex-1" style={{ color: 'var(--text-light)' }}>
+      {labelText}
+      <input type="date" value={value} onChange={e => e.target.value && onChange(e.target.value)}
+        className={`${inputClass} mt-1`} style={inputStyle} />
+    </label>
+  );
+
   return (
-    <Shell title={longDate(date)} subtitle="What kind of day is it?" onClose={onClose}
+    <Shell title={pickDates ? 'Mark days off' : longDate(date)}
+      subtitle={pickDates ? 'A break, a holiday, a PD day: Next Week plans no lessons on days off.' : 'What kind of day is it?'}
+      onClose={onClose}
       footer={<CancelSave onClose={onClose} onSave={save} saving={saving} />}>
+      {pickDates && (
+        <div className="flex gap-2 mb-3">
+          {dateInput(from, v => { setFrom(v); if (through < v) setThrough(v); }, 'From')}
+          {dateInput(through, setThrough, 'Through')}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         {DAY_TYPES.map(t => {
           const on = dayType === t.id;
@@ -187,8 +222,14 @@ export function DayTypeModal({ date, school, onDone, onClose }) {
       </div>
       {dayType !== 'school_day' && (
         <input value={label} onChange={e => setLabel(e.target.value.slice(0, 120))}
-          placeholder="Label (optional), for example Conferences"
+          placeholder="Label (optional), for example Winter break"
           aria-label="Label" className={`${inputClass} mt-3`} style={inputStyle} />
+      )}
+      {!pickDates && <div className="flex mt-3">{dateInput(through, setThrough, 'Through (for a break of several days)')}</div>}
+      {count > 1 && (
+        <p className="text-[12px] mt-2" style={{ color: 'var(--text-mid)' }}>
+          Marks {count} weekdays. Weekends stay as they are.
+        </p>
       )}
       <ErrorLine error={error} />
     </Shell>

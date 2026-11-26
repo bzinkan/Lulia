@@ -1,0 +1,98 @@
+// What a gradebook cell, column and standard show (Phase 89). Plain functions, so
+// the page and its tests read the same rules.
+
+export const CATEGORY_LABELS = {
+  test: 'Tests', quiz: 'Quizzes', classwork: 'Classwork', homework: 'Homework', exit_ticket: 'Exit tickets',
+};
+export const CATEGORY_ORDER = ['test', 'quiz', 'classwork', 'homework', 'exit_ticket'];
+
+const TYPE = {
+  test: ['Test', '#8C5A82'], quiz: ['Quiz', '#4E8C96'], classwork: ['Sheet', '#6BA08A'],
+  homework: ['Homework', '#C07A3E'], exit_ticket: ['Exit ticket', '#C9A03A'],
+};
+
+/** [label, colour] for a column's small type chip. */
+export function columnType(column) {
+  if (column.kind === 'added') return ['Typed in', '#94A3B8'];
+  return TYPE[column.category] || TYPE.classwork;
+}
+
+function points(n) {
+  if (n == null) return '';
+  const r = Math.round(Number(n) * 100) / 100;
+  return Number.isInteger(r) ? String(r) : String(r);
+}
+
+/** The text in a cell, as points ("8/10") or a percent ("80%"). */
+export function cellText(cell, column, mode = 'points') {
+  if (!cell) return '–';
+  switch (cell.state) {
+    case 'approved':
+    case 'typed':
+    case 'ready':
+    case 'needs_you': {
+      const possible = cell.possible ?? column.possible;
+      if (cell.earned == null) return '?';
+      if (mode === 'percent' && possible) return `${Math.round((cell.earned / possible) * 100)}%`;
+      return possible ? `${points(cell.earned)}/${points(possible)}` : points(cell.earned);
+    }
+    case 'excused': return 'Ex';
+    case 'missing': return 'Missing';
+    default: return '–';
+  }
+}
+
+/** Whether a cell's score is low enough to show in red (under 70%). */
+export function isLow(cell, column) {
+  if (!cell || !['approved', 'typed'].includes(cell.state)) return false;
+  const possible = cell.possible ?? column.possible;
+  return Boolean(possible) && cell.earned / possible < 0.7;
+}
+
+/** The overall chip's tone. */
+export function overallTone(percent) {
+  if (percent == null) return 'none';
+  return percent >= 90 ? 'hi' : percent < 70 ? 'lo' : 'mid';
+}
+
+export const LEVELS = {
+  got: ['Got it', '#E3EFE9', '#3E6E5B'],
+  near: ['Getting there', '#FBF0D3', '#8A6515'],
+  not: ['Not yet', '#F8E1DA', '#C2412D'],
+};
+
+/**
+ * One column's scores in class-number order, one a line, to paste into a school's
+ * grade system: the counted score, "EX" for excused, and an empty line for anything
+ * not yet a grade (a draft, missing, nothing).
+ */
+export function copyScores(students, column) {
+  return students
+    .filter((s) => !s.former)
+    .slice()
+    .sort((a, b) => (a.class_number ?? 9999) - (b.class_number ?? 9999))
+    .map((s) => {
+      const cell = s.cells[column.key];
+      if (!cell) return '';
+      if (cell.state === 'excused') return 'EX';
+      if (cell.state === 'approved' || cell.state === 'typed') return points(cell.earned);
+      return '';
+    })
+    .join('\n');
+}
+
+/** A student's standards, weakest first, with at least two questions behind them. */
+export function weakestStandards(cells, limit = 3) {
+  return Object.entries(cells || {})
+    .filter(([, c]) => c && c.total >= 2 && c.percent != null && c.percent < 80)
+    .sort((a, b) => a[1].percent - b[1].percent || b[1].total - a[1].total)
+    .slice(0, limit)
+    .map(([code, c]) => ({ code, wrong: c.total - c.correct, total: c.total, level: c.level }));
+}
+
+/** Short date for a column header: "Dec 3". */
+export function shortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(`${iso}T12:00:00`);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
