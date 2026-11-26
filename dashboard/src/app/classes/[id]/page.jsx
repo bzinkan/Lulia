@@ -1,7 +1,7 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft, CalendarDays, CheckCircle, ChevronDown, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
 } from 'lucide-react';
@@ -206,13 +206,13 @@ function SheetPapers({ classId, assignmentId }) {
   );
 }
 
-function SiteResults({classId}) {
-  const {data,error,load}=useTabData('/api/v1/lulia/browser-tasks/' + classId + '/teacher-sites/results');
+function SiteResults({classId,receipt}) {
+  const {data,error,load}=useTabData('/api/v1/lulia/browser-tasks/' + classId + '/teacher-sites/results'+(receipt?'?task_id='+encodeURIComponent(receipt):''));
   if (!error && !data?.results?.length) return null;
   return <section className="rounded-2xl p-4 mt-4" style={panel}>
     <h3>Teaching site results</h3>
     {error && <button onClick={load}>Reload results</button>}
-    {data?.results?.map((r,i)=><details key={i} className="mt-2">
+    {data?.results?.map((r,i)=><details key={r.task_id || i} open={receipt ? true : undefined} className="mt-2">
       <summary>{r.provider} · {r.title} · {r.outcome} · {new Date(r.recorded_at).toLocaleDateString()}</summary>
       <ul>{r.students?.map((s,index)=><li key={index}>{s.name} · {s.status}</li>)}</ul>
     </details>)}
@@ -257,11 +257,12 @@ function Grades({ classId, className }) {
 /** One class's folder. The address decides the class, and the tab bar follows it. */
 export default function ClassFolder() {
   const { id } = useParams();
-  return <Folder key={id} id={id}/>;
+  return <Suspense fallback={null}><Folder key={id} id={id}/></Suspense>;
 }
 
 function Folder({id}) {
   const router = useRouter();
+  const params=useSearchParams(), receipt=params.get('receipt'), wanted=params.get('tab');
   const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
   const config = useReportShareConfig();
   const reportsEnabled = config.browserAssistantEnabled && config.approvedProviders.includes('ixl') && config.approvedReportModes.ixl?.includes('growth');
@@ -271,9 +272,8 @@ function Folder({id}) {
   const followed = useRef(false);
 
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get('tab');
     if (TABS.some((t) => t.id === wanted)) setTab(wanted);
-  }, []);
+  }, [wanted,receipt]);
 
   useEffect(() => {
     if (loading) return;
@@ -337,8 +337,9 @@ function Folder({id}) {
       {tab === 'week' && <Week classId={id} />}
       {tab === 'materials' && <Materials classId={id} />}
       {tab === 'scans' && <Scans classId={id} />}
-      {tab === 'grades' && <><Grades classId={id} className={folder.name} />
-        {config.browserAssistantEnabled && <SiteResults key={id} classId={id}/>}</>}
+      {tab === 'grades' && <>{config.browserAssistantEnabled && receipt && <SiteResults key={receipt} classId={id} receipt={receipt}/>}
+        <Grades classId={id} className={folder.name} />
+        {config.browserAssistantEnabled && !receipt && <SiteResults key={id} classId={id}/>}</>}
       {tab === 'reports' && (reportsEnabled ? <ImportedReports key={id} classId={id}/> : <p>{config.loading ? 'Loading reports…' : 'Imported reports are unavailable.'}</p>)}
       {tab === 'students' && (
         <div>
