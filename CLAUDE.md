@@ -322,6 +322,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | 69 | **One Drive chooser for files and folders** (2026-11-25; Brian could not select a shared-drive folder in the file chooser). Choose from Google Drive selects files and whole folders together, several at once, and opens as a list because `drive.file` gives no previews of unchosen files. Tests: `dashboard/tests/drivePicker.test.mjs`. |
 | 70 | **Google's own icons, and a key that matches the app** (2026-11-25; Brian asked for the real Drive and Classroom icons and a key like the app's others). The Settings cards show Google's icons served by Google, unaltered, with the trademark line; the Password card uses `icons/key.svg` in the house style. |
 | 72 | **Drive files, not folders** (2026-11-25; Brian linked a folder and Lulia could read none of it). With `drive.file` Google gives an app only the files a teacher selects, so the chooser picks files only and folders are for opening; folders linked earlier open for their files. Tests: `dashboard/tests/drivePicker.test.mjs`. |
+| 73 | **Class lists from Google Classroom** (2026-11-25; Brian asked for five ways to use his Classroom and Drive links, starting here). Copy class lists adds each linked course's students to its Lulia class without moving any number, under a `classroom.rosters.readonly` permission asked for only at the button (alembic 0030). Tests: `tests/test_google_class_lists.py`. |
 
 ## Local Development
 

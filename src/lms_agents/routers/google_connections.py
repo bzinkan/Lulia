@@ -23,6 +23,7 @@ _PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer
 
 class ConnectRequest(BaseModel):
     write: bool = False
+    roster: bool = False
 
 
 class SyncPreference(BaseModel):
@@ -32,7 +33,7 @@ class SyncPreference(BaseModel):
 
 def _teacher_error(exc: connections.GoogleConnectionError) -> HTTPException:
     status = {
-        "disabled": 404, "disconnected": 409, "reconnect": 409, "write_required": 409,
+        "disabled": 404, "disconnected": 409, "reconnect": 409, "write_required": 409, "roster_required": 409,
         "stale": 409, "invalid_timezone": 422, "unavailable": 503,
     }.get(exc.code, 403)
     return HTTPException(status_code=status, detail={"code": exc.code, "message": str(exc)})
@@ -68,7 +69,10 @@ async def start(
     requested = request.headers.get("origin", "").rstrip("/")
     origin = requested if requested in origins else origins[0]
     try:
-        url = await run_in_threadpool(connections.prepare_authorization, teacher_id, provider, origin, bool(req and req.write))
+        url = await run_in_threadpool(
+            connections.prepare_authorization, teacher_id, provider, origin,
+            bool(req and req.write), bool(req and req.roster),
+        )
     except connections.GoogleConnectionError as exc:
         raise _teacher_error(exc) from exc
     return JSONResponse({"authorization_url": url}, headers=_PRIVATE_HEADERS)
@@ -115,7 +119,8 @@ async def callback(
             await connections.finish_authorization(attempt, code)
             result = "connected"
     except connections.GoogleConnectionError as exc:
-        if exc.code in {"blocked", "missing_permissions", "missing_draft_permission", "offline_access_missing", "account_mismatch"}:
+        if exc.code in {"blocked", "missing_permissions", "missing_draft_permission", "missing_roster_permission",
+                        "offline_access_missing", "account_mismatch"}:
             result = exc.code
         log.info("google_connection_callback_rejected", extra={"provider": provider, "category": exc.code})
     except Exception as exc:  # Google responses can contain confidential values. Keep them out of logs.

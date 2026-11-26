@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 73 — Class lists from Google Classroom (2026-11-25)
+
+The first of five changes Brian asked for to make Lulia use his Drive files and Classroom links. A class with no class list cannot sort its scanned papers by student, and his classes had none.
+
+- **Copy class lists**, on the Classroom card in Settings and in each class folder's class list, adds each linked course's students to the Lulia class (`POST /api/v1/integrations/google/classroom/class-lists`, `google_integration_sync.copy_class_lists`). A class holding several courses gets them all once; a homeroom course linked to several classes reaches each.
+- No number moves to another child: a name already on the list keeps its number, a retired name comes back on its own number, and a new name takes the next free number after the highest in use (then any gap, 99 at most). Nothing is removed. New names go in family-name order.
+- It needs Google's `classroom.rosters.readonly` permission. Lulia asks for it only at the button, like the draft permission: the connection attempt records `roster_requested` (alembic 0030), asking for one extra permission keeps the other one the teacher gave, Google must grant it (`missing_roster_permission`), and reads check it (`roster_required`). After Google, the page finishes the copy by itself.
+- Names stay in Lulia's class list and never reach a model (decision 10).
+- Tests: `tests/test_google_class_lists.py`.
+
 ## Phase 72 — Drive files, not folders (2026-11-25)
 
 Brian linked a folder and Lulia showed 0 files in it. With the `drive.file` permission Google lets an app read only the files a teacher selects, and choosing a folder in Google's chooser selects the folder alone, so a linked folder let Lulia read nothing new. Reading every file in a folder by itself would need Google's restricted "see all your Drive files" permission and its yearly security assessment. Brian chose files only.

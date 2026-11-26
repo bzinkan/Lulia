@@ -249,10 +249,12 @@ class GoogleAPI:
         raise SyncError("too_many_results", "This Google source has too many results to review safely.")
 
 
-async def api_for(teacher_id: str, provider: str, *, expected_revision=None, require_write=False) -> GoogleAPI:
+async def api_for(teacher_id: str, provider: str, *, expected_revision=None, require_write=False,
+                  require_roster=False) -> GoogleAPI:
     from src.lms_agents.tools.google_connections import get_access_token
     token = await get_access_token(
         teacher_id, provider, require_write=require_write, expected_revision=expected_revision,
+        require_roster=require_roster,
     )
     return GoogleAPI(token)
 
@@ -428,6 +430,97 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
             (teacher_id,),
         )
         return [source_row(row) for row in cur.fetchall()]
+
+
+MAX_CLASS_NUMBER = 99
+
+
+def _name_key(name: str | None) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _student_name(raw: dict) -> tuple[str, str, str]:
+    name = (raw.get("profile") or {}).get("name") or {}
+    full = " ".join(str(name.get("fullName") or "").split())[:80]
+    return full, str(name.get("familyName") or "").casefold(), str(name.get("givenName") or "").casefold()
+
+
+def _free_numbers(used: set[int], count: int) -> list[int]:
+    """The next unused class numbers, after the highest in use, then any gap left."""
+    top = max([number for number in used if number > 0], default=0)
+    after = [n for n in range(top + 1, MAX_CLASS_NUMBER + 1) if n not in used]
+    gaps = [n for n in range(1, top) if n not in used]
+    return (after + gaps)[:count]
+
+
+async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) -> list[dict]:
+    """Add the students of each linked Classroom course to its Lulia class list.
+
+    Names already on the list keep their numbers, a name on the list but retired
+    comes back on its own number, and a new name gets the next free number, so no
+    number (and so no scan code or mark) moves to another child. Nothing is removed.
+    The names stay in Lulia's class list and never reach a model (decision 10).
+    """
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, "classroom")
+        cur.execute(
+            """SELECT s.class_id::text AS class_id, s.external_id, c.name AS class_name
+                 FROM google_integration_sources s
+                 JOIN classes c ON c.class_id = s.class_id AND c.teacher_id = s.teacher_id
+                WHERE s.teacher_id = %s AND s.provider = 'classroom'
+                  AND (%s::uuid[] IS NULL OR s.class_id = ANY(%s::uuid[]))
+                ORDER BY c.name""",
+            (teacher_id, class_ids, class_ids),
+        )
+        links = cur.fetchall()
+    if not links:
+        raise SyncError("no_linked_courses", "Link a Classroom course to this class first.", 409)
+    api = await api_for(teacher_id, "classroom", expected_revision=state["revision"], require_roster=True)
+    roster: dict[str, list[tuple[str, str, str]]] = {}
+    for course_id in dict.fromkeys(link["external_id"] for link in links):
+        rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/students", "students", {
+            "pageSize": 100, "fields": "nextPageToken,students(profile(name(fullName,givenName,familyName)))",
+        })
+        roster[course_id] = [person for person in map(_student_name, rows) if person[0]]
+    classes: dict[str, dict] = {}
+    for link in links:
+        classes.setdefault(link["class_id"], {"name": link["class_name"], "courses": []})["courses"].append(link["external_id"])
+    results = []
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, "classroom", state["revision"])
+        for class_id, info in classes.items():
+            cur.execute("SELECT 1 FROM classes WHERE class_id = %s AND teacher_id = %s FOR UPDATE", (class_id, teacher_id))
+            if not cur.fetchone():
+                continue
+            people = {}
+            for course_id in info["courses"]:
+                for person in roster[course_id]:
+                    people.setdefault(_name_key(person[0]), person)
+            cur.execute("SELECT class_number, display_name, active FROM students WHERE class_id = %s", (class_id,))
+            existing = cur.fetchall()
+            used = {row["class_number"] for row in existing}
+            listed = {_name_key(row["display_name"]): row for row in existing if row["display_name"]}
+            already = returning = 0
+            new = []
+            for key, person in sorted(people.items(), key=lambda item: (item[1][1], item[1][2], item[1][0].casefold())):
+                row = listed.get(key)
+                if row and row["active"]:
+                    already += 1
+                elif row and row["class_number"] > 0:
+                    cur.execute("UPDATE students SET active = true WHERE class_id = %s AND class_number = %s",
+                                (class_id, row["class_number"]))
+                    returning += 1
+                else:
+                    new.append(person[0])
+            numbers = _free_numbers(used, len(new))
+            for number, name in zip(numbers, new):
+                cur.execute("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, %s, %s, true)",
+                            (class_id, number, name))
+            results.append({
+                "class_id": class_id, "class_name": info["name"], "courses": len(info["courses"]),
+                "added": len(numbers), "returned": returning, "already": already, "skipped": len(new) - len(numbers),
+            })
+    return results
 
 
 def remove_source(teacher_id: str, source_id: str) -> None:

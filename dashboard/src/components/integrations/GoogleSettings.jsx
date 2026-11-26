@@ -8,7 +8,10 @@ import { apiFetch } from '@/lib/api';
 import {
   CLASS_GRADES, CLASS_SUBJECTS, NEW_CLASS, courseTitle, gradeWarning, initialRows, linksBody, newClassesFor, rowProblem, schoolYear,
 } from '@/lib/courseLinks';
-import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
+import {
+  classListSummary, connectAndReturn, copyClassLists, googleConnectionMessage, googleJson, googleRequest,
+  pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn, takeResume,
+} from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
 // Google's own product icons, served by Google and shown unaltered as its brand
@@ -279,11 +282,14 @@ export default function GoogleSettings() {
       setBackTo(callback.back ?? null);
       if (callback.leaving) return () => controller.abort();
     }
-    load(controller.signal).catch((cause) => {
+    load(controller.signal).then(() => {
+      // Back from Google after allowing class lists: finish the copy that was asked for.
+      if (!controller.signal.aborted && takeResume((resume) => resume.action === 'copy-class-lists')) runClassListCopy();
+    }).catch((cause) => {
       if (!controller.signal.aborted) setError(integrationError(cause).message);
     });
     return () => controller.abort();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(key, operation, { reload = true } = {}) {
     setBusy(key);
@@ -367,6 +373,18 @@ export default function GoogleSettings() {
       if (refused.length) parts.push(`${refused.length} could not be chosen: ${refused[0]}`);
       return parts.join(' ');
     }, { reload: false });
+  }
+
+  function runClassListCopy() {
+    return act('classroom', async () => classListSummary((await copyClassLists()).classes));
+  }
+
+  // Class lists need one more Google permission, asked for only here.
+  function copyLists() {
+    if (!providers?.classroom?.can_read_rosters) {
+      return act('classroom', () => connectAndReturn('classroom', { roster: true, resume: { action: 'copy-class-lists' } }), { reload: false });
+    }
+    return runClassListCopy();
   }
 
   function openCourses() {
@@ -516,9 +534,20 @@ export default function GoogleSettings() {
                         onChooseFiles={folder => chooseDriveSource(folder)} onRemove={(sourceId) => removeSource('drive', sourceId)} />
                     )}
                     {id === 'classroom' && !courses && (
-                      <button className={courseSources.length ? button : primary} type="button" disabled={!usable} onClick={openCourses}>
-                        {courseSources.length ? 'Change linked courses' : 'Link your courses'}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button className={courseSources.length ? button : primary} type="button" disabled={!usable} onClick={openCourses}>
+                          {courseSources.length ? 'Change linked courses' : 'Link your courses'}
+                        </button>
+                        {courseSources.length > 0 && (
+                          <button className={button} type="button" disabled={!usable} onClick={copyLists}>Copy class lists</button>
+                        )}
+                      </div>
+                    )}
+                    {id === 'classroom' && !courses && courseSources.length > 0 && (
+                      <p className="text-xs text-gray-600">
+                        Copy class lists adds each linked course&apos;s students to its Lulia class, so scanned papers sort by student. Names already there keep their numbers, and names never go to an AI model.
+                        {!state.can_read_rosters && ' Google asks you once to allow Lulia to see your class lists.'}
+                      </p>
                     )}
                     {id === 'classroom' && courses && (
                       <CourseLinker courses={courses} classes={classes} sources={courseSources} busy={Boolean(busy)}

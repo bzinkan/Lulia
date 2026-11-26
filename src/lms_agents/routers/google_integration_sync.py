@@ -51,6 +51,7 @@ def service_errors():
             "disconnected": (409, "disconnected", "Connect this Google service first."),
             "reconnect": (409, "reconnect", "Reconnect this Google service first."),
             "write_required": (403, "classroom_write_required", "Allow Classroom draft access to continue."),
+            "roster_required": (403, "classroom_roster_required", "Allow Lulia to see your Classroom class lists to continue."),
             "stale": (409, "stale", "The Google connection changed. Try again."),
         }.get(exc.code, (502, "google_unavailable", "Google could not finish the request."))
         raise HTTPException(status, detail={"code": code, "message": message}) from None
@@ -86,6 +87,18 @@ async def link_courses(request: CourseLinksRequest, teacher_id: Teacher):
     links = [{"course_id": link.course_id, "class_ids": [str(c) for c in link.class_ids]} for link in request.links]
     with service_errors():
         return {"sources": await sync.link_courses(teacher_id, links)}
+
+
+class ClassListRequest(BaseModel):
+    class_id: UUID | None = None
+
+
+@router.post("/classroom/class-lists")
+async def copy_class_lists(teacher_id: Teacher, request: ClassListRequest | None = None):
+    """Add each linked course's students to its Lulia class list (one class, or all)."""
+    class_ids = [str(request.class_id)] if request and request.class_id else None
+    with service_errors():
+        return {"classes": await sync.copy_class_lists(teacher_id, class_ids)}
 
 
 @router.delete("/sources/{source_id}", status_code=204)
