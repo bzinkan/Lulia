@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from psycopg2.extras import execute_values, Json, RealDictCursor
 
+from src.lms_agents.tools import calendar_grid
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -99,6 +100,18 @@ def grade_recommendation(counts: dict) -> str | None:
     return None
 
 
+def _stable_draft(draft: dict) -> dict | None:
+    """A parsed pacing draft without its editing ids, or None when it has no lessons.
+    Repeated reads should not look like changes because the parser assigns fresh ids."""
+    if not draft["units"]:
+        return None
+    for unit in draft["units"]:
+        unit.pop("id", None)
+        for lesson in unit["lessons"]:
+            lesson.pop("id", None)
+    return draft
+
+
 def drive_signals(content: str, *, is_csv: bool = False) -> dict:
     """Retain compact planning metadata and validated pacing rows, never the entire document."""
     from src.lms_agents.tools.class_pacing import parse_import
@@ -125,15 +138,12 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
             title = row.get("title") or row.get("lesson") or row.get("topic")
             if title:
                 lessons.append({"title": " ".join(title.split())[:160]})
-        draft = parse_import(content)
-        if draft["units"]:
-            # Repeated reads should not appear as changes just because the existing
-            # pacing parser assigns fresh editing IDs on every preview.
-            for unit in draft["units"]:
-                unit.pop("id", None)
-                for lesson in unit["lessons"]:
-                    lesson.pop("id", None)
-            pacing = draft
+        pacing = _stable_draft(parse_import(content))
+    elif len(content) <= 250_000:
+        # A pacing table inside a Doc reads like a pacing sheet (Phase 80).
+        for table in calendar_grid.plain_tables(content):
+            if pacing := _stable_draft(parse_import(calendar_grid.table_csv(table))):
+                break
     if not is_csv:
         for line in content.splitlines():
             stripped = line.strip()
@@ -152,17 +162,24 @@ CALENDAR_WORDS = re.compile(
     r"professional development|pd day|early dismissal|calamity|first day|last day|conferences?)\b", re.I,
 )
 MONTH_DAY = re.compile(
-    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}/\d{1,2}\b", re.I,
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+\d{1,2}(?:st|nd|rd|th)?\b"
+    r"|\b\d{1,2}/\d{1,2}\b", re.I,
+)
+MONTH_NAME = re.compile(
+    r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b", re.I,
 )
 SCHOOL_YEAR = re.compile(r"\b(?:20)?(\d{2})\s*[-–/]\s*(?:20)?(\d{2})\b")
 
 
 def looks_like_school_calendar(content: str, name: str) -> bool:
-    """A school calendar names many dates and the days school is out (Phase 74)."""
+    """A school calendar: a file named one that names any month or date, or a file that
+    names many dates and the days school is out (Phase 74; Phase 79 reads a named
+    calendar whatever its date style, and the calendar reader decides)."""
+    if "calendar" in name.lower():
+        return bool(MONTH_NAME.search(content) or MONTH_DAY.search(content) or DATE_PATTERN.search(content))
     dates = len(MONTH_DAY.findall(content)) + len(DATE_PATTERN.findall(content))
     words = len(CALENDAR_WORDS.findall(content))
-    named = "calendar" in name.lower()
-    return (named and dates >= 4) or (words >= 3 and dates >= 6)
+    return words >= 3 and dates >= 6
 
 
 def calendar_school_year(name: str, content: str, today: date | None = None) -> str:
@@ -473,6 +490,8 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
                        SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE""",
                     (str(uuid4()), teacher_id, class_id, course_id, course_label(course), course["url"]),
                 )
+        from src.lms_agents.tools.lulia_watchers import touch
+        touch(cur, teacher_id)   # a linked course changes what Lulia's list can offer
         cur.execute(
             "SELECT * FROM google_integration_sources WHERE teacher_id=%s AND provider='classroom' ORDER BY name",
             (teacher_id,),
@@ -568,6 +587,8 @@ async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) 
                 "class_id": class_id, "class_name": info["name"], "courses": len(info["courses"]),
                 "added": len(numbers), "returned": returning, "already": already, "skipped": len(new) - len(numbers),
             })
+        from src.lms_agents.tools.lulia_watchers import touch
+        touch(cur, teacher_id)   # Lulia's list looks again at once (Phase 78)
     return results
 
 
@@ -812,6 +833,36 @@ def _pdf_text(body: bytes) -> str:
     return "\n".join(lines)
 
 
+def _calendar_card(item: dict, calendar: dict) -> dict:
+    return {
+        "key": f"calendar:{item['version']}", "kind": "calendar", "title": "Add your school's days off",
+        "detail": f"Lulia found {len(calendar['entries'])} days off in {item['name']} for {calendar['school_year']}. "
+                  "Review them before they go on your Calendar.",
+        "url": item["url"], "counts": {},
+    }
+
+
+def _planner_result(item: dict, data: dict, previous: dict, planner: dict, content: str):
+    """A month-grid planner in a Doc (Phase 80), read by code with no model call: its
+    days off become a days-off card and its dated lessons the class's pacing, which
+    Next Week offers as "Use my pacing guide". None of its text is kept for sheets."""
+    if planner["pacing"]:
+        data["pacing"] = planner["pacing"]
+    lessons = sum(len(unit["lessons"]) for unit in (data["pacing"] or {}).get("units", []))
+    data["planner"] = {"days": planner["days"], "lessons": lessons, "days_off": len(planner["days_off"])}
+    recs = []
+    if planner["days_off"]:
+        data["calendar"] = {"school_year": calendar_school_year(item["name"], content), "entries": planner["days_off"][:400]}
+        if data["calendar"] != previous.get("calendar"):
+            recs.append(_calendar_card(item, data["calendar"]))
+    if previous.get("pacing") != data["pacing"]:
+        data["changes"] = {"pacing": {
+            "before": sum(len(unit["lessons"]) for unit in (previous.get("pacing") or {}).get("units", [])),
+            "after": lessons,
+        }}
+    return item, data, recs
+
+
 async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, list[dict]]:
     base = f"{DRIVE}/files/{_q(source['external_id'])}"
     metadata = await api.json("GET", base, params={"fields": DRIVE_FIELDS + ",parents", "supportsAllDrives": "true"})
@@ -834,18 +885,16 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
     except (csv.Error, ValueError):
         raise SyncError("unreadable_source", "This Google source could not be parsed.") from None
     previous = source.get("data") or {}
+    planner = None if mime in {DRIVE_SHEET, "text/csv"} else calendar_grid.read_planner(content)
+    if planner:
+        return _planner_result(item, data, previous, planner, content)
     if not data["pacing"] and looks_like_school_calendar(content, item["name"]):
         # A school calendar offers its days off for the Calendar instead of planning notes.
         calendar = await asyncio.to_thread(_drive_calendar, str(source["teacher_id"]), item["name"], content)
         if calendar:
             data["calendar"] = calendar
             if calendar != previous.get("calendar"):
-                return item, data, [{
-                    "key": f"calendar:{item['version']}", "kind": "calendar", "title": "Add your school's days off",
-                    "detail": f"Lulia found {len(calendar['entries'])} days off in {item['name']} for {calendar['school_year']}. "
-                              "Review them before they go on your Calendar.",
-                    "url": item["url"], "counts": {},
-                }]
+                return item, data, [_calendar_card(item, calendar)]
             return item, data, []
     if mime != DRIVE_SHEET and mime != "text/csv" and content.strip():
         data["_text"] = content   # kept for the class's knowledge base, never stored with the source
@@ -973,6 +1022,12 @@ def ground_drive_text(teacher_id: str, source: dict, item: dict, text: str) -> i
         file_type="google_drive", original_path=_drive_path(source["id"]), class_id=str(source["class_id"]), scope="class",
     )
     return int(result.get("chunk_count") or 0)
+
+
+def _drop_grounding(teacher_id: str, source: dict) -> None:
+    with transaction() as cur:
+        cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive' AND original_path = %s",
+                    (teacher_id, _drive_path(source["id"])))
 
 
 async def _ground(teacher_id: str, source: dict, item: dict, text: str) -> None:
@@ -1421,6 +1476,10 @@ async def refresh_sources(
                     api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, source)
                     result = await _read_drive(api, source)
                     text = result[1].pop("_text", None) if result[1] else None
+                    if result[1] and (result[1].get("calendar") or result[1].get("planner")):
+                        # A school calendar or a month-grid planner is not a lesson plan:
+                        # keep none of its text for sheets (its lessons are the pacing).
+                        await asyncio.to_thread(_drop_grounding, teacher_id, source)
                 else:
                     result = await _read_classroom(api, source, today)
                 if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):

@@ -94,17 +94,25 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
     return {WEEKDAYS[date.fromisoformat(day).weekday()]: ref for day, ref in picked.items()}
 
 
-def pacing_model_days(refs: dict, hide) -> dict:
-    """Allow only instructional fields into model prompts."""
+def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
+    """Allow only instructional fields into model prompts.
+
+    A lesson read from Google Drive keeps its own words only when ``drive_text`` is
+    set, which the planner does when the teacher has a class list for ``hide`` to
+    turn into tokens (Phase 80). Otherwise its words stay out and the fixed text
+    stands in, because nothing could catch a name in them.
+    """
+    def words(ref, key, fixed):
+        if ref.get("source") == "google_drive" and not drive_text:
+            return fixed
+        return hide(ref.get(key) or "")
+
     return {
         day: {
             "date": ref["date"],
-            "title": "Scheduled standards practice" if ref.get("source") == "google_drive" else hide(ref["title"]),
-            "objective": (
-                "Use the verified standards and the teacher's planning note for the instructional objective."
-                if ref.get("source") == "google_drive"
-                else hide(ref.get("objective") or "")
-            ),
+            "title": words(ref, "title", "Scheduled standards practice"),
+            "objective": words(
+                ref, "objective", "Use the verified standards and the teacher's planning note for the instructional objective."),
             "kind": ref.get("kind") or "lesson",
             "period_number": ref["period_number"],
             "estimated_periods": ref["estimated_periods"],
