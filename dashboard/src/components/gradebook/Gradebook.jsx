@@ -83,7 +83,7 @@ function CountsLine({ settings, onEdit }) {
 
 function AssignmentGrid({ data, columns, students, mode, selected, onCell, onColumn, onStudent }) {
   return (
-    <table className="w-full text-[13px] border-collapse">
+    <table className={`${columns.length ? 'w-full' : 'w-auto'} text-[13px] border-collapse`}>
       <thead>
         <tr style={{ background: 'var(--cream)' }}>
           <th className="sticky left-0 z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]"
@@ -339,14 +339,28 @@ export default function Gradebook({ classId, className, onReview }) {
           </div>}
 
       {/* Grid */}
+      {view === 'assign' && data.columns.length === 0 && students.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap items-center gap-3 rounded-xl px-4 py-2.5 text-[13px]"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+          <span className="flex-1 min-w-[240px]">
+            No graded work yet{data.term ? ` in ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, and each paper lands here. For work you grade by hand, add a grade and type the scores.
+          </span>
+          <button type="button" onClick={() => setModal({ type: 'add' })} className="action-primary px-3 py-1.5 rounded-xl text-[12px] font-extrabold">
+            Add a grade
+          </button>
+        </div>
+      )}
       <div className="rounded-[18px] overflow-x-auto" style={card}>
-        {data.columns.length === 0 && view === 'assign' ? (
+        {data.students.length === 0 ? (
           <div className="p-10 text-center text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
-            Nothing here yet{data.term ? ` for ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, or add a grade.
+            This class has no students yet. Add them in the{' '}
+            <Link href={`/classes/${classId}`} className="font-extrabold" style={{ color: 'var(--coral)' }}>class folder&apos;s Students tab</Link>
+            , or bring them in from Google Classroom, and they appear here.
           </div>
         ) : students.length === 0 ? (
           <div className="p-10 text-center text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
-            This class has no students yet. Add them in the class folder&apos;s Students tab.
+            Nobody is missing work. <button type="button" onClick={() => setOnlyMissing(false)} className="font-extrabold"
+              style={{ color: 'var(--coral)' }}>Show everyone</button>
           </div>
         ) : view === 'assign' ? (
           <AssignmentGrid data={data} columns={columns} students={students} mode={mode} selected={pop}
