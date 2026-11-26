@@ -367,6 +367,14 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         return _result(plan_id, {**data, **updates}, False, TROUBLE, [])
 
     new_days, changed = apply_changes(days, reply_data.get("days"), focus, allowed_days)
+    if changed and isinstance(data.get("day_shape"), dict):
+        # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
+        from src.lms_agents.tools import day_shape
+        shape = data["day_shape"]
+        settled = day_shape.settle_days(new_days, int(shape.get("period") or 50), shape.get("include") or [],
+                                        by_lesson=bool(shape.get("by_lesson")))
+        new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
+                    for day, fresh in zip(new_days, settled)]
     reply = roster.restore(clean_note(reply_data.get("reply"))[:500])
     if not reply:
         reply = ("I updated " + ", ".join(DAY_NAMES.get(d, d) for d in changed) + ".") if changed else "Nothing changed."

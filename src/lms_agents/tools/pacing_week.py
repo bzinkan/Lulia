@@ -19,6 +19,16 @@ def _dated_slots(lessons: list[dict], eligible_dates: list[date]) -> list[str]:
     if not eligible_dates:
         return []
     start, end = min(eligible_dates), max(eligible_dates)
+    if any(lesson.get("planned_dates") for lesson in lessons):
+        # A calendar that dates every day of a lesson (Phase 83) decides each day exactly,
+        # including the second day of a lesson that began before the weekend.
+        by_day: dict[date, str] = {}
+        for lesson in lessons:
+            for value in lesson.get("planned_dates") or ([lesson["planned_date"]] if lesson.get("planned_date") else []):
+                by_day.setdefault(date.fromisoformat(value), lesson["id"])
+        if not any(start <= day <= end for day in by_day):
+            return []
+        return [by_day.get(day) for day in sorted(eligible_dates)]
     dated = [
         (date.fromisoformat(lesson["planned_date"]), index, lesson)
         for index, lesson in enumerate(lessons) if lesson.get("planned_date")
@@ -88,9 +98,12 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
         if day in picked:
             raise ValueError("Choose one lesson for each school day.")
         counters[lesson["id"]] += 1
+        dates = lesson.get("planned_dates") or []
+        # A lesson the calendar dates on this very day is on its own day of the lesson (Phase 83).
+        period = dates.index(day) + 1 if day in dates else counters[lesson["id"]]
         picked[day] = {
             "date": day, "lesson_id": lesson["id"], "program": options["program"], "edition": options["edition"],
-            "period_number": counters[lesson["id"]], "estimated_periods": lesson["periods"],
+            "period_number": period, "estimated_periods": lesson["periods"],
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
             )},

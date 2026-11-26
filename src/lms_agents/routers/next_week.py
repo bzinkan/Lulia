@@ -5,11 +5,12 @@ engine as the source of truth while giving the dashboard a product-specific
 surface for "next week's ready-to-teach pack."
 """
 from datetime import date, timedelta
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
@@ -54,6 +55,24 @@ class PracticeSite(BaseModel):
     name: str | None = Field(default=None, max_length=80)
 
 
+Grouping = Literal["partner", "group", "stations"]
+
+
+class ClassSettingsRequest(BaseModel):
+    """How long the class is and how it may be grouped (Phase 84), kept on the class."""
+    class_id: str
+    period_length_minutes: int | None = Field(default=None, ge=20, le=180)
+    grouping: list[Grouping] | None = Field(default=None, max_length=3)
+
+
+class SlidesRequest(BaseModel):
+    assignment_id: UUID
+
+
+class PracticeUpdateRequest(BaseModel):
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+
+
 class PracticeSitesRequest(BaseModel):
     sites: list[PracticeSite] = Field(default_factory=list, max_length=len(practice_sites.CATALOG) + practice_sites.MAX_OWN_SITES)
 
@@ -73,6 +92,7 @@ class NextWeekPreviewRequest(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
     pacing: PacingSelection | None = None
     practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+    grouping: list[Grouping] = Field(default_factory=list, max_length=3)
 
 
 class NextWeekApproveRequest(BaseModel):
@@ -114,7 +134,9 @@ def _plan_for_teacher(plan_id: str, teacher_id: str) -> dict:
 
 
 def _safe_include(include: list[str]) -> list[str]:
-    allowed = {"worksheet", "quiz_test", "interactive", "slides", "forms", "exit_ticket"}
+    # The week's builder makes sheets and checks; slides are made from a finished sheet
+    # after approval (Phase 84), and interactive or forms here only ever made a worksheet.
+    allowed = {"worksheet", "quiz_test", "exit_ticket"}
     mapped = []
     for item in include:
         if item == "video":
@@ -172,8 +194,9 @@ def next_week_focus(
     teacher_id: str = Depends(require_teacher),
 ):
     """The units and standards this class can cover next week. No model call."""
-    _class_for_teacher(str(class_id), teacher_id)
+    cls = _class_for_teacher(str(class_id), teacher_id)
     options = focus_options(str(class_id))
+    options["class_settings"] = _class_settings(cls)
     pacing = _pacing_options(str(class_id), teacher_id, week_start)
     if pacing is not None:
         options["pacing"] = pacing
@@ -181,6 +204,69 @@ def next_week_focus(
     if offer := drive_pacing_offer(teacher_id, str(class_id), week_start):
         options["drive_pacing"] = offer
     return options
+
+
+def _class_settings(cls: dict) -> dict:
+    prefs = cls.get("template_prefs") if isinstance(cls.get("template_prefs"), dict) else {}
+    return {
+        "period_length_minutes": int(cls.get("period_length_minutes") or 50),
+        "grouping": [g for g in prefs.get("week_grouping") or [] if g in ("partner", "group", "stations")],
+    }
+
+
+@router.put("/class-settings")
+def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(require_teacher)):
+    """Save how long a class is and how Next Week may group it (Phase 84). No model call."""
+    _class_for_teacher(req.class_id, teacher_id)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        if req.period_length_minutes is not None:
+            cur.execute("UPDATE classes SET period_length_minutes = %s, updated_at = NOW() WHERE class_id = %s::uuid "
+                        "AND teacher_id = %s::uuid", (req.period_length_minutes, req.class_id, teacher_id))
+        if req.grouping is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
+                          || jsonb_build_object('week_grouping', %s::jsonb), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json(list(dict.fromkeys(req.grouping))), req.class_id, teacher_id),
+            )
+        cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
+        row = dict(cur.fetchone())
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+    return _class_settings(row)
+
+
+@router.post("/{plan_id}/slides")
+def make_slides(plan_id: UUID, req: SlidesRequest, teacher_id: str = Depends(require_teacher)):
+    """Slides for one finished sheet of an approved week (Phase 84), made the way Create
+    makes them: a deck stored as the sheet's next version, the sheet kept. One model call."""
+    from src.lms_agents.tools.create_orchestrator import CreateError, _load_assignment_row
+    from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, make_deck
+    _plan_for_teacher(str(plan_id), teacher_id)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            source = _load_assignment_row(cur, teacher_id, str(req.assignment_id))
+        except CreateError:
+            source = None
+        cur.close()
+    finally:
+        conn.close()
+    if not source or str(source.get("plan_id") or "") != str(plan_id):
+        return JSONResponse({"error": "That sheet is not in this week."}, status_code=404)
+    try:
+        result = make_deck(source, teacher_id)
+    except (DeckUnavailable, DeckFailed, ValueError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    if not result.get("applied"):
+        return JSONResponse({"error": result.get("note") or "Lulia could not make slides for that sheet."}, status_code=409)
+    return {"deck_id": result["assignment_id"], "source_id": str(req.assignment_id),
+            "summary": result.get("summary"), "slide_count": result.get("slide_count")}
 
 
 @router.get("/practice-sites")
@@ -304,6 +390,8 @@ def preview_next_week(
         period_length_minutes=req.period_length_minutes or cls.get("period_length_minutes"),
         focus=focus,
         practice=practice,
+        grouping=list(dict.fromkeys(req.grouping)),
+        materials_by_lesson=True,
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
@@ -363,6 +451,32 @@ def revise_next_week(
         return revise_preview(str(plan_id), teacher_id, req.message)
     except PlanProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
+
+
+@router.put("/{plan_id}/practice")
+def update_practice(plan_id: UUID, req: PracticeUpdateRequest, teacher_id: str = Depends(require_teacher)):
+    """Replace a week's practice lines without building the preview again (Phase 82).
+    No model call: the lines are kept beside the days, which stay as they are."""
+    plan = _plan_for_teacher(str(plan_id), teacher_id)
+    days = [str(day.get("day") or "").strip().lower()[:3]
+            for day in (plan.get("plan_data") or {}).get("daily_plans") or [] if isinstance(day, dict)]
+    try:
+        practice = _clean_practice(teacher_id, req.practice, [day for day in days if day in practice_sites.WEEKDAYS])
+    except practice_sites.PracticeProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """UPDATE lesson_plans SET plan_data = plan_data || jsonb_build_object('practice', %s::jsonb)
+                WHERE plan_id = %s::uuid AND teacher_id = %s::uuid""",
+            (Json(practice), str(plan_id), teacher_id),
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+    return {"plan_id": str(plan_id), "practice": practice}
 
 
 @router.post("/{plan_id}/undo")

@@ -1,5 +1,27 @@
 # Changelog
 
+## Phase 84 — A planned day shaped like a real class (2026-11-26)
+
+Brian chose Worksheet, Exit ticket + quiz and Slides and did not see them in the preview. The planner spread the chosen types one a day as it saw fit, and the week's builder made every Slides or Interactive item as a plain worksheet. He also teaches 90-minute math and 40-minute science (every class was planned at the 50-minute default, with no way to change it on Next Week), opens with a warm-up of about 10 minutes, changes activity every 20 to 30 minutes, wants partner work, groups and stations on some days, and needs the learning objective on the board for admin.
+
+- **Class length** in Pack setup, kept on the class (`classes.period_length_minutes`, `PUT /next-week/class-settings`).
+- **The day's shape**, held by code (`tools/day_shape.py`): a warm-up first (10 minutes, 5 in a class under 50), no activity longer than 30 minutes after it (asked of the planner), and one or two **learning objectives** written as "I can ..." on every day. A missing warm-up is added from the longest phase, so the day keeps its minutes; a revision keeps the shape on the days it changes (`plan_data.day_shape`).
+- **Grouping on some days**: Partner work, Group work and Stations, kept on the class (`template_prefs.week_grouping`); the planner uses them on about half the days, and stations rotate 3 or 4 named tasks.
+- **Materials decided by code** from the teacher's choices: a worksheet once per lesson (a pacing lesson over two days shares one, to assign due over those days), an exit ticket every lesson day, a quiz instead on a test day (`day_shape.settle_materials`). Pack setup offers only what the builder makes; Slides and Interactive are no longer built as worksheets.
+- **Make slides** after approval on each finished sheet, or for every worksheet at once (`POST /next-week/{plan_id}/slides`, the same deck Create makes).
+- **Show on the board**, from a preview day or a Calendar lesson: the date, the learning objectives in large print and the day's agenda with minutes, full screen for the projector.
+- Tests: `tests/test_day_shape.py`, `tests/test_week_focus.py`.
+
+## Phase 83 — Practice stays in view and changes after a preview; a lesson keeps its days (2026-11-26)
+
+Brian added IXL, pressed Done and saw it disappear, and asked how a teacher who forgets a practice line fixes the week after the preview is built. He also saw every lesson say "about 14 days", the whole unit's figure, and asked whether the planner knows a lesson can take several days.
+
+- The teacher's sites stay listed under **Practice on your sites** after Done.
+- A practice line added or changed after the preview is built no longer throws the preview away: **Update this week's preview** saves the lines onto it (`PUT /next-week/{plan_id}/practice`), with no model call and the days as they were. The same checks apply, against the preview's own days. The Calendar shows the lines once the week is approved.
+- A lesson a calendar gives several days is one lesson (`calendar_grid.join_lesson_days`): days next to each other that name the same lesson number ("L2 graph polygons" on Wednesday and Thursday), or a day that repeats the words of the day before, join into a lesson with every date (`planned_dates`, kept by the pacing map). A test day never joins. Next Week fills each school day from those dates (`pacing_week._dated_slots`), Lessons by day says "Day 2 of 2", and the planner is told each day's period of the lesson, also across a weekend (`resolve_pacing`).
+- A lesson no longer reads as if it took the unit's days: "planned for 1 day" or "2 days in your calendar", then "In Module 11: Coordinate planes, the pacing guide plans 4 lessons in about 14 days for the whole unit, about 3–4 days a lesson" (`unit_guide.describe`, `per_lesson`). What Lulia learned counts a calendar's school days, not lessons. A map in use is offered these as clearer names (`PLANNER_NAMING` n3).
+- Tests: `tests/test_practice_sites.py`, `tests/test_lesson_days.py`.
+
 ## Phase 82 — Practice on the teacher's own sites (2026-11-26)
 
 Brian asked whether Pack setup should take IXL, Quill and the like. They are not things Lulia makes, so they are a row of their own: the teacher adds the sites they use and writes what the class practises there on a day.

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PacingLessonReference from '@/components/PacingLessonReference';
+import BoardView from '@/components/BoardView';
 import { DAY_TYPES, ITEM_KINDS, apiError, longDate } from './calendarShared';
 
 function Shell({ title, subtitle, onClose, children, footer }) {
@@ -195,10 +196,29 @@ export function DayTypeModal({ date, school, onDone, onClose }) {
 }
 
 /** The whole lesson for a day, as the approved plan wrote it. */
-export function LessonModal({ date, lesson, onClose }) {
+export function LessonModal({ date, lesson, onClose, className }) {
   const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
+  const [board, setBoard] = useState(false);
+  if (board) {
+    return <BoardView day={{ title: lesson.title, date, learning_objectives: lesson.learning_objectives,
+      procedures: lesson.procedures }} className={className} onClose={() => setBoard(false)} />;
+  }
   return (
     <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2 rounded-xl px-3 py-2"
+        style={{ background: 'white', border: '1px solid var(--border)' }}>
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--teal, #4E8C96)' }}>Learning objectives</p>
+          {(lesson.learning_objectives || []).length ? (
+            lesson.learning_objectives.map(text => (
+              <p key={text} className="text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>{text}</p>
+            ))
+          ) : <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>None in this plan.</p>}
+        </div>
+        <button type="button" onClick={() => setBoard(true)} className="action-primary rounded-xl px-3 py-1.5 text-[12px] font-bold">
+          Show on the board
+        </button>
+      </div>
       {lesson.pacing_lesson && (
         <div className="mb-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
           <PacingLessonReference lesson={lesson.pacing_lesson} />

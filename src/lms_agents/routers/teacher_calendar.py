@@ -90,6 +90,8 @@ def _lesson_from_day(dp: dict, plan_id: str, status: str) -> dict:
         "objective": str(objective),
         "standards": [str(s) for s in (dp.get("standards") or []) if s],
         "procedures": procedures,
+        # "I can" statements for the board (Phase 84).
+        "learning_objectives": [str(s) for s in (dp.get("learning_objectives") or []) if s][:2],
     }
     if dp.get("pacing_lesson"):
         lesson["pacing_lesson"] = dp["pacing_lesson"]

@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import pacing_week, practice_sites, week_focus
+from src.lms_agents.tools import day_shape, pacing_week, practice_sites, week_focus
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
@@ -172,6 +172,8 @@ def run_planner(
     period_length_minutes: int | None = None,
     focus: dict | None = None,
     practice: list[dict] | None = None,
+    grouping: list[str] | None = None,
+    materials_by_lesson: bool = False,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -179,6 +181,12 @@ def run_planner(
     ``practice`` is the practice the teacher assigns on their own sites that week,
     already checked by ``practice_sites.clean_lines`` (Phase 82): the planner is told
     about it, and it is stored with the plan as the teacher wrote it.
+
+    Every day is shaped by ``day_shape`` (Phase 84): a warm-up first, activities of 30
+    minutes at most, learning objectives for the board, ``grouping`` (partner, group,
+    stations) on some days, and with ``materials_by_lesson`` (Next Week) materials
+    decided by code: a worksheet once per lesson, an exit ticket each day, a quiz on a
+    test day.
 
     Args:
         material_types: what the teacher wants generated (worksheet, interactive,
@@ -436,6 +444,20 @@ def run_planner(
             "lesson marked assessment. End other days with a check that fits that lesson."
         )
 
+    if materials_by_lesson:
+        materials_rule = (
+            "- USE ONLY the templates from the AVAILABLE TEMPLATES list above for work_orders, following the\n"
+            "  MATERIALS rule in the shape of every day. Code settles each day's materials from the teacher's choices."
+        )
+    else:
+        materials_rule = (
+            "- USE ONLY the templates from the AVAILABLE TEMPLATES list above for work_orders.\n"
+            "  The teacher specifically chose these material types — do NOT substitute others.\n"
+            "  Distribute different template types across days so the week has variety.\n"
+            "  For example, if the teacher chose worksheet + slides + video + interactive + forms,\n"
+            "  assign one different type per day (Mon=worksheet, Tue=slides, Wed=video, Thu=interactive, Fri=forms)."
+        )
+
     user = f"""Create a {duration_type} lesson plan for:
 
 CLASS: {class_info.get('name', 'Class')}
@@ -449,7 +471,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson)}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -467,10 +489,11 @@ Generate a JSON plan with this structure:
       "date": "{week_start.isoformat()}",
       "title": "Engaging lesson title",
       "standards": ["code1", "code2"],
+      "learning_objectives": ["I can ... (a student-facing objective for the board)"],
       "procedures": [
         {{
-          "phase": "Bell Ringer",
-          "duration_minutes": 5,
+          "phase": "Warm-up",
+          "duration_minutes": {day_shape.warm_up_minutes(period_len)},
           "description": "What students do",
           "standards_addressed": ["code1"]
         }},
@@ -517,11 +540,7 @@ Generate a JSON plan with this structure:
 
 IMPORTANT:
 - Create plans for each of these days: {json.dumps(days)}
-- USE ONLY the templates from the AVAILABLE TEMPLATES list above for work_orders.
-  The teacher specifically chose these material types — do NOT substitute others.
-  Distribute different template types across days so the week has variety.
-  For example, if the teacher chose worksheet + slides + video + interactive + forms,
-  assign one different type per day (Mon=worksheet, Tue=slides, Wed=video, Thu=interactive, Fri=forms).
+{materials_rule}
 - Include the procedure phases that match the Pedagogy Brief lesson_plan_spec when provided
   (K-2 will be ~25-30 min with hook → mini-lesson → guided → movement break → independent → share;
    secondary will be longer with bell ringer → direct → guided → independent → exit ticket).
@@ -617,6 +636,17 @@ Respond with ONLY the JSON object."""
         plan_data["revision"] = 0
     if practice:
         plan_data["practice"] = practice
+
+    # The day's shape is held by code, and a revision keeps it (Phase 84).
+    shape = {"period": period_len, "include": list(material_types or []), "by_lesson": materials_by_lesson,
+             "grouping": list(grouping or [])}
+    plan_data["day_shape"] = shape
+    plan_data["daily_plans"] = day_shape.settle_days(
+        plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson)
+    for week in plan_data.get("weeks") or []:
+        if isinstance(week, dict) and week.get("daily_plans"):
+            week["daily_plans"] = day_shape.settle_days(
+                week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson)
 
     # Store plan in database
     plan_id = _store_plan(

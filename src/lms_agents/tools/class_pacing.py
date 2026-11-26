@@ -156,7 +156,17 @@ def _lesson(value: dict) -> dict:
         "archived": value.get("archived", False),
         **({"source": "google_drive"} if value.get("source") == "google_drive" else {}),
         **({"planned_date": value["planned_date"]} if _iso_date(value.get("planned_date")) else {}),
+        **({"planned_dates": dates} if (dates := _planned_dates(value.get("planned_dates"), periods)) else {}),
     }
+
+
+def _planned_dates(value, periods: int) -> list[str] | None:
+    """Every day a calendar dates one lesson on (Phase 83), when there is one per period."""
+    if not isinstance(value, list) or len(value) < 2 or len(value) != periods:
+        return None
+    if not all(_iso_date(day) for day in value) or sorted(set(value)) != value:
+        return None
+    return list(value)
 
 
 def _iso_date(value) -> bool:

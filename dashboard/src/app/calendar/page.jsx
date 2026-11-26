@@ -503,7 +503,7 @@ export default function CalendarPage() {
         <DayTypeModal date={modal.day.date} school={modal.day.school} onDone={load} onClose={() => setModal(null)} />
       )}
       {modal?.type === 'lesson' && modal.day.lesson && (
-        <LessonModal date={modal.day.date} lesson={modal.day.lesson} onClose={() => setModal(null)} />
+        <LessonModal date={modal.day.date} lesson={modal.day.lesson} className={activeClass?.name} onClose={() => setModal(null)} />
       )}
       {parsedCalendar && (
         <SchoolCalendarPreviewModal parsed={parsedCalendar} teacherId={teacherId}

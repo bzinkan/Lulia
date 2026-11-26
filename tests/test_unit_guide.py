@@ -46,8 +46,8 @@ def test_the_guide_names_the_modules_a_calendar_only_numbers():
     units = unit_guide.name_units(pacing["units"], guide)
     assert [unit["name"] for unit in units] == ["Module 4: Multi-digit decimal operations", "Module 5"]
     assert units[0]["lessons"][0]["objective"] == (
-        "Mod 4 L1 · Decimal song. Module 4: Multi-digit decimal operations, 5 lessons, about 20 days in the pacing "
-        "guide. Guide note: long division.")
+        "Mod 4 L1 · Decimal song, planned for 1 day. In Module 4: Multi-digit decimal operations, the pacing guide "
+        "plans 5 lessons in about 20 days for the whole unit, about 4 days a lesson. Guide note: long division.")
     assert pacing["units"][0]["name"] == "Module 4"            # the stored pacing is not changed
     assert class_pacing._lesson(units[0]["lessons"][0])["objective"].startswith("Mod 4 L1")
 

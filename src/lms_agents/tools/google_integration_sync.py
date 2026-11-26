@@ -636,8 +636,9 @@ def pacing_preview(teacher_id: str, source_id: str) -> dict:
     data = (source or {}).get("data") or {}
     if not data.get("pacing"):
         raise SyncError("no_pacing", "No compatible pacing rows have been read for this file.", 404)
-    # A unit guide in the same class names the units this file only numbers (Phase 81).
-    preview = {**data["pacing"], "units": unit_guide.name_units(data["pacing"]["units"], guide)}
+    # A unit guide in the same class names the units this file only numbers (Phase 81),
+    # and a calendar's days of one lesson become that lesson's days (Phase 83).
+    preview = {**data["pacing"], "units": _drive_units(data, guide)}
     for unit in preview["units"]:
         unit["id"] = str(uuid4())
         for lesson in unit["lessons"]:
@@ -662,7 +663,16 @@ def _class_unit_guide(cur, teacher_id: str, class_id) -> tuple[dict | None, str]
     return (row["guide"], row["version"] or "") if row else (None, "")
 
 
-PLANNER_NAMING = "n2"   # bump when unit_guide.name_units changes what a calendar's lessons are called
+PLANNER_NAMING = "n3"   # bump when name_units or join_lesson_days changes a calendar's lessons
+
+
+def _drive_units(data: dict, guide: dict | None) -> list[dict]:
+    """A Drive file's pacing units as Lulia offers them: a month-grid calendar's days of
+    one lesson joined into that lesson (Phase 83), then named from the unit guide."""
+    units = data["pacing"]["units"]
+    if data.get("planner"):
+        units = calendar_grid.join_lesson_days(units)
+    return unit_guide.name_units(units, guide)
 
 
 def _pacing_version(version: str | None, guide_version: str | None, planner: bool = False) -> str:
@@ -681,12 +691,16 @@ def _week_lessons(units: list[dict], week_start: date) -> dict | None:
     """The lessons a dated pacing gives the school week from ``week_start``, else the
     next ones it dates after it: what Next Week recommends before the teacher taps."""
     end = week_start + timedelta(days=4)
-    dated = sorted(
-        ((date.fromisoformat(lesson["planned_date"]), index, unit["name"], lesson)
-         for index, (unit, lesson) in enumerate((u, l) for u in units for l in u["lessons"])
-         if lesson.get("planned_date") and not lesson.get("archived")),
-        key=lambda item: (item[0], item[1]),
-    )
+    dated = []
+    for index, (unit, lesson) in enumerate((u, l) for u in units for l in u["lessons"]):
+        if lesson.get("archived"):
+            continue
+        days = lesson.get("planned_dates") or ([lesson["planned_date"]] if lesson.get("planned_date") else [])
+        for number, value in enumerate(days, start=1):
+            # A lesson over several days shows each of them (Phase 83).
+            title = f"{lesson['title']} (day {number} of {len(days)})" if len(days) > 1 else lesson["title"]
+            dated.append((date.fromisoformat(value), index, unit["name"], title, lesson.get("kind") or "lesson"))
+    dated.sort(key=lambda item: (item[0], item[1]))
     chosen = [item for item in dated if week_start <= item[0] <= end]
     when = "this_week"
     if not chosen:
@@ -694,8 +708,8 @@ def _week_lessons(units: list[dict], week_start: date) -> dict | None:
     if not chosen:
         return None
     return {"when": when, "days": [
-        {"date": day.isoformat(), "unit": unit_name, "title": lesson["title"], "kind": lesson.get("kind") or "lesson"}
-        for day, _, unit_name, lesson in chosen[:5]
+        {"date": day.isoformat(), "unit": unit_name, "title": title, "kind": kind}
+        for day, _, unit_name, title, kind in chosen[:5]
     ]}
 
 
@@ -757,7 +771,7 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
         status = "in_use" if drive.get("version") == version else "changed"
     else:
         status = "map_exists"
-    units = unit_guide.name_units(row["data"]["pacing"]["units"], guide)
+    units = _drive_units(row["data"], guide)
     lessons = [lesson for unit in units for lesson in unit["lessons"]]
     offer = {
         "source_id": row["id"], "name": row["name"], "lessons": len(lessons),
