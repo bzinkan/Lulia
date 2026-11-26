@@ -115,6 +115,8 @@ python scripts/browser_pilot_account.py status --email <teacher-email> --ecs --r
 
 The operator needs the `lulia` AWS profile and boto3. The receipt confirms effective access for the account, a matching extension ID, closed public discovery and the number of other enrolled accounts. The same command with `disable` revokes the grant. If a task started but returned no receipt, use `status` to verify the outcome.
 
+For a designated Store reviewer with a separate synthetic class, use the same enable command with the reviewer as the target and `--with-enrolled-account-sha256 <teacher-email-digest>`. The digest is the SHA-256 of the trimmed, lowercased sign-in email. The teacher must be active and already enrolled, and the operator rejects a third enrollment. To restore a revoked teacher grant while the reviewer is enrolled, reverse the two accounts. Use `disable` on the reviewer when its access should end.
+
 Use real teacher exports from the supported IXL and Quill report views with identifying data removed. Check headings, sparse cells, denominators and review wording. Use a teacher-controlled test Classroom to verify the OAuth return, private draft, destination, preview, explicit publication, remote receipt and retry.
 
 Have five teachers try both workflows independently. Record which task finished, where help was needed, whether the teaching material matched the source, whether the Classroom recipient preview was clear and which recommendations teachers used or dismissed. Collect timings and outcomes with fictional or de-identified evidence. A store listing and managed Chrome installations also need the assigned extension ID and any district allowlisting.
