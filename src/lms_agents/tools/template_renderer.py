@@ -125,6 +125,28 @@ THEMES = {
         "success": "#12414b", "success_bg": "#DCEDEF",
         "band": "#2F7F8C", "band2": "#DCEDEF", "accent2": "#2F7F8C",
     },
+    "field_notes": {
+        "name": "Field notes (7-9)",
+        "primary": "#D9622B", "primary_light": "#EBA27F", "primary_lighter": "#F6D3C0",
+        "primary_lightest": "#FCEDE4", "primary_bg": "#FFF7F2", "primary_dark": "#9E3F14",
+        "primary_darkest": "#151515",
+        "heading_font": "'Space Grotesk', sans-serif", "body_font": "'Inter', sans-serif",
+        "bg": "#FFFFFF", "bg_tint": "#FFF7F2", "text": "#151515", "text_secondary": "#555555",
+        "text_muted": "#777777", "border": "#DADADA", "border_light": "#F0F0F0",
+        "success": "#9E3F14", "success_bg": "#FCEDE4",
+        "band": "#151515", "band2": "#FCEDE4", "accent2": "#D9622B",
+    },
+    "academic": {
+        "name": "Academic (10-12)",
+        "primary": "#1B2A4A", "primary_light": "#5B6B8C", "primary_lighter": "#C9CFDB",
+        "primary_lightest": "#EEF0F4", "primary_bg": "#F7F7F5", "primary_dark": "#111B30",
+        "primary_darkest": "#111111",
+        "heading_font": "'Source Serif 4', Georgia, serif", "body_font": "'Source Serif 4', Georgia, serif",
+        "bg": "#FFFFFF", "bg_tint": "#F7F7F5", "text": "#111111", "text_secondary": "#444444",
+        "text_muted": "#666666", "border": "#BBBBBB", "border_light": "#DDDDDD",
+        "success": "#1B2A4A", "success_bg": "#EEF0F4",
+        "band": "#111111", "band2": "#EEF0F4", "accent2": "#1B2A4A",
+    },
 }
 
 
@@ -2343,7 +2365,8 @@ def render_template(
     global _current_theme
     # Ink saver (the "Change look" chip) is the grade's own page with its fills
     # and colour taken out afterwards. A deck is shown on a screen: no ink saver.
-    ink_saver = theme == looks.INK_SAVER and template_id != "slide_deck"
+    # Full colour (Phase 86) is the same page with drawings in colour, for a colour printer.
+    print_look = theme if template_id != "slide_deck" else None
     theme = looks.base_theme(theme)
     # A grade-band look (tools/sheet_looks.py) is a theme chosen from the sheet's
     # grade: `meta` carries grade, subject and topic from the work order; a deck
@@ -2371,4 +2394,4 @@ def render_template(
         doc = renderer(content, config, answer_key)
     finally:
         looks.deactivate(token)
-    return looks.apply_ink_saver(doc) if ink_saver else doc
+    return looks.apply_print_look(doc, print_look)

@@ -428,7 +428,7 @@ def test_an_exit_ticket_is_coded_one_to_a_page(world):
 
 
 @pytest.mark.parametrize("template", ["worksheet", "exit_ticket"])
-@pytest.mark.parametrize("grade", [None, "1", "4"])
+@pytest.mark.parametrize("grade", [None, "1", "4", "8", "11"])
 def test_the_blanked_box_reaches_the_line_the_name_is_written_on(template, grade):
     """Each look puts the Name line somewhere else (beside the label, or under
     it). Whatever the look, the box that is painted white before a model sees

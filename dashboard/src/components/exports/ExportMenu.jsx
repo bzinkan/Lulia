@@ -5,7 +5,8 @@ import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 
-const PLACES = { doc: 'Google Docs', slides: 'Google Slides', sheet: 'Google Sheets', form: 'Google Forms' };
+const PLACES = { doc: 'Google Docs', slides: 'Google Slides', sheet: 'Google Sheets', form: 'Google Forms',
+  student_slides: 'Google Slides' };
 
 /** A readable sentence from an apiFetch error ("API 409: {...}"). */
 export function errorText(error, fallback = 'That did not work. Try again.') {
@@ -32,7 +33,8 @@ function errorCode(error) {
  * Google Slides or a Google Form saved straight into the teacher's Drive. A first
  * save asks Google for permission on the spot and finishes after coming back.
  */
-export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More' }) {
+export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More',
+  studentSlidesOnly = false }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
@@ -64,7 +66,9 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
     try {
       const path = kind === 'docx'
         ? `/api/v1/assignments/${assignmentId}/docx?variant=${variant}&download=1`
-        : `/api/v1/assignments/${assignmentId}/pptx?variant=${variant}&download=1&style=${style}`;
+        : kind === 'student_slides'
+          ? `/api/v1/assignments/${assignmentId}/student-slides?download=1`
+          : `/api/v1/assignments/${assignmentId}/pptx?variant=${variant}&download=1&style=${style}`;
       const r = await apiFetch(path);
       const url = r?.docx_url || r?.pptx_url;
       if (url) {
@@ -120,7 +124,12 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
   }
 
   const google = drive?.enabled;
-  const items = isDeck
+  // Student slides (Phase 85): the sheet as a Chromebook activity students type into.
+  const studentSlides = variant !== 'teacher' ? [
+    { key: 'student-slides', label: 'Student slides for Chromebooks (PowerPoint)', run: () => download('student_slides') },
+    google && { key: 'student-slides-google', label: 'Student slides to Google Slides', run: () => saveToGoogle('student_slides') },
+  ] : [];
+  const items = studentSlidesOnly ? studentSlides : isDeck
     ? [
       { key: 'pptx-edit', label: 'PowerPoint you can edit', run: () => download('pptx', 'editable') },
       { key: 'pptx-look', label: 'PowerPoint, exact look (pictures)', run: () => download('pptx', 'pictures') },
@@ -130,6 +139,7 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
       { key: 'docx', label: variant === 'teacher' ? 'Word file with the key' : 'Word file', run: () => download('docx') },
       google && { key: 'doc', label: 'Save to Google Docs', run: () => saveToGoogle('doc') },
       google && variant !== 'teacher' && { key: 'form', label: 'Make a Google Form quiz', run: () => saveToGoogle('form', 'student') },
+      ...studentSlides,
     ];
 
   return (

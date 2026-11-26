@@ -17,7 +17,7 @@ from psycopg2.extras import Json
 
 log = logging.getLogger(__name__)
 
-KINDS = ("use", "pdf", "pptx", "docx", "send", "report", "key_check", "drive_save", "google_form")
+KINDS = ("use", "pdf", "pptx", "docx", "send", "report", "key_check", "drive_save", "google_form", "student_slides")
 
 
 def record(kind: str, *, assignment_id=None, teacher_id=None, conn=None, **meta) -> bool:

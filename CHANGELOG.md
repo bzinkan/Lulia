@@ -1,5 +1,34 @@
 # Changelog
 
+## Phase 87 — A look for grades 7-9 and for 10-12 (2026-11-26)
+
+Brian: "a k-2 class work will look different than 3-5 or 6...then 7-9, and highschool 10-12...All should look somewhat different according to age level." K-2 wore cut paper and grades 3 to 6 the workbook, but grades 7 to 12 all printed the classic sheet. He chose two looks from mockups of four stored sheets (`review_set/looks_7_12`).
+
+- **Field notes** for grades 7-9 (`sheet_looks.look_band` → `g79`): Space Grotesk titles, Inter text, one orange stripe beside the title, outlined question numbers, dotted answer lines.
+- **Academic** for grades 10-12 (`g1012`): Source Serif text, a double rule under the title, "1." numbering, small-caps labels, a ruled passage margin.
+- Both put a "Grade 8 · Science" line over the title (a course name such as "Chemistry" prints as the class names it) and carry no house art, which reads as young for teenagers. As on grades 3-6 sheets, the student copy moves the vocabulary list and strategy steps to the answer key and keeps the worked example.
+- Every sheet-family template, Standard, Full colour and Ink saver, and slide decks (an orange bar and outlined markers; a double rule and serif type) wear them; decks keep their 6-8 and 9-12 sizes. A missing grade or a theme picked on purpose still prints the classic sheet.
+- The four stored sheets printed again: grade 7 math 3 pages to 2, grade 10 English 4 to 3, grade 11 chemistry 3 to 2, grade 8 science 3. The name box that is blanked before grading covers the Name line in both looks.
+- Tests: `tests/test_sheet_looks.py`, `tests/test_change_look.py`, `tests/test_scan_batches.py`.
+
+## Phase 86 — Full colour for a colour printer (2026-11-26)
+
+Brian asked for worksheets in colour when a teacher has a colour printer. The grade look already prints K-2 pictures in flat colour, but grades 3 to 6 print one ink and every library diagram prints in black ink, so there was no way to print a sheet's drawings in colour.
+
+- A third print look, **Full colour** (`sheet_looks.FULL_COLOUR`), beside **Standard** (the grade look, formerly labelled "Colour") and **Ink saver**: the grade's own page with every library diagram's colour copy and every picture's flat colour, by a stylesheet added after the render (`apply_full_colour`, `apply_print_look`), so layout and page count do not change. Create's Change look chip offers it, and "full colour", "colour printer" or "print it in colour" ask for it.
+- Next Week's Pack setup has **Printing** (Standard, Full colour, Ink saver), kept on the class (`template_prefs.print_look`); the week's sheets are built in it (`day_shape.print_look`).
+- Fixed: Next Week built every sheet with the theme `modern_clean`, which switched the grade looks off (decision 34), so planned sheets printed the classic page. They now render in the default theme and wear the grade look.
+- Tests: `tests/test_full_colour.py`, `tests/test_change_look.py`.
+
+## Phase 85 — Student slides for Chromebooks (2026-11-26)
+
+Phase 84 took Slides out of Pack setup because the week's builder made them as plain worksheets. Brian's slides are something else: a separate Classroom assignment his students work through on their Chromebooks.
+
+- **Student slides** is a Pack setup choice again: once per lesson, beside the worksheet, a sheet with questions of its own, written for typed answers (`day_shape.settle_materials`; the work order carries `delivery: student_slides`).
+- `tools/student_slides.py` turns any sheet's stored content into the file with no model call: a cover with a Name box and the directions, the reading passage, one slide a question with its drawing and a box to type the answer in, and a last slide that says to turn it in. It never carries an answer. Drawings show in colour, as teaching slides show them (a library diagram's colour copy, a picture's flat colour); printed sheets keep the ink (the Phase 48 rule). The questions are written by the sheet writer (GPT-6.1 Terra in production) and checked by the Claude Sonnet judge, like every sheet.
+- Every sheet's export menu, and the pack card of a student slides sheet, offers **Student slides for Chromebooks (PowerPoint)** (`GET /assignments/{id}/student-slides`) and **Student slides to Google Slides** (`POST /google-exports` kind `student_slides`, kept as a Slides file with the variant `chromebook`), ready for Classroom's "Make a copy for each student".
+- Tests: `tests/test_student_slides.py`.
+
 ## Phase 84 — A planned day shaped like a real class (2026-11-26)
 
 Brian chose Worksheet, Exit ticket + quiz and Slides and did not see them in the preview. The planner spread the chosen types one a day as it saw fit, and the week's builder made every Slides or Interactive item as a plain worksheet. He also teaches 90-minute math and 40-minute science (every class was planned at the 50-minute default, with no way to change it on Next Week), opens with a warm-up of about 10 minutes, changes activity every 20 to 30 minutes, wants partner work, groups and stations on some days, and needs the learning objective on the board for admin.

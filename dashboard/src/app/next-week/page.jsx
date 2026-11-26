@@ -20,6 +20,7 @@ import GoogleRecommendations from '@/components/integrations/GoogleRecommendatio
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import BoardView from '@/components/BoardView';
+import ExportMenu from '@/components/exports/ExportMenu';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
@@ -27,11 +28,13 @@ import {
   peekPlanningNote, planningNoteCapacity, queuePlanningNote, rememberPlanningNote,
 } from '@/lib/integrationHandoff.mjs';
 
-// What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day.
-// Slides are made from a finished sheet after approval.
+// What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day;
+// student slides (Phase 85) are a separate Chromebook activity once per lesson. Teaching
+// slides are made from a finished sheet after approval.
 const MATERIALS = [
   { id: 'worksheet', label: 'Worksheet', hint: 'One per lesson', icon: FileText },
   { id: 'quiz_test', label: 'Exit ticket + quiz', hint: 'Every day; a quiz on test days', icon: CheckCircle },
+  { id: 'student_slides', label: 'Student slides', hint: 'Chromebook activity, one per lesson; students type answers', icon: BookOpen },
 ];
 const GROUPINGS = [
   { id: 'partner', label: 'Partner work' },
@@ -39,6 +42,12 @@ const GROUPINGS = [
   { id: 'stations', label: 'Stations' },
 ];
 const CLASS_LENGTHS = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100, 110, 120];
+// How the week's sheets print (Phase 86), kept on the class.
+const PRINT_LOOKS = [
+  { id: 'retro_earth', label: 'Standard', hint: 'The grade look.' },
+  { id: 'full_colour', label: 'Full colour', hint: 'Drawings and pictures in colour, for a colour printer.' },
+  { id: 'ink_saver', label: 'Ink saver', hint: 'Black and white, for the copier.' },
+];
 const SLIDE_SOURCES = new Set(['worksheet', 'morning_work', 'homework_packet', 'quiz_test', 'exit_ticket']);
 
 const ARTIFACT_ACTIONS = [
@@ -57,6 +66,7 @@ const TEMPLATE_LABELS = {
   quiz_test: 'Quiz',
   exit_ticket: 'Exit ticket',
   slides: 'Slides',
+  student_slides: 'Student slides',
   interactive: 'Interactive',
 };
 
@@ -168,6 +178,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   // How long the class is and how it may be grouped, kept on the class (Phase 84).
   const [periodLength, setPeriodLength] = useState(null);
   const [grouping, setGrouping] = useState([]);
+  const [printLook, setPrintLook] = useState('retro_earth');
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
   const weekDate = iso(weekStart);
@@ -223,6 +234,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       if (data.class_settings) {
         setPeriodLength(data.class_settings.period_length_minutes);
         setGrouping(data.class_settings.grouping || []);
+        setPrintLook(data.class_settings.print_look || 'retro_earth');
       }
       setFocus(data);
       setUnitId(unit?.unit_id || '');
@@ -430,6 +442,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   async function saveClassSettings(change) {
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
+    if (change.print_look) setPrintLook(change.print_look);
     try {
       const saved = await apiFetch('/api/v1/next-week/class-settings', {
         method: 'PUT',
@@ -437,6 +450,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       });
       setPeriodLength(saved.period_length_minutes);
       setGrouping(saved.grouping || []);
+      setPrintLook(saved.print_look || 'retro_earth');
     } catch (e) {
       setError(plainError(e));
     }
@@ -496,6 +510,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           content_source: 'curriculum',
           ...(periodLength ? { period_length_minutes: periodLength } : {}),
           grouping,
+          print_look: printLook,
           note: note.trim() || null,
           ...(usePacing
             ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
@@ -871,8 +886,19 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             })}
           </div>
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
-            Slides: after you approve, make them from any sheet in the week.
+            Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
+          <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Printing
+            <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              {PRINT_LOOKS.map(look => <option key={look.id} value={look.id}>{look.label}</option>)}
+            </select>
+            <span className="block mt-1 font-normal text-[11px]">
+              {(PRINT_LOOKS.find(look => look.id === printLook) || PRINT_LOOKS[0]).hint} Saved for this class.
+            </span>
+          </label>
           <div className="mt-4">
             <p className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Grouping on some days</p>
             <div className="flex flex-wrap gap-2 mt-1.5">
@@ -1219,6 +1245,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                         {qualityPassed ? 'Approve' : 'Needs quality'}
                       </button>
                       <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />
+                      {item.template === 'student_slides' && (
+                        <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
+                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }} />
+                      )}
                       {SLIDE_SOURCES.has(item.template) && (slides[item.assignment_id]?.deckId ? (
                         <Link href={`/assignments/${slides[item.assignment_id].deckId}`}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"

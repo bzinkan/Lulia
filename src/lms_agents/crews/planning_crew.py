@@ -174,6 +174,7 @@ def run_planner(
     practice: list[dict] | None = None,
     grouping: list[str] | None = None,
     materials_by_lesson: bool = False,
+    print_look: str | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -350,6 +351,7 @@ def run_planner(
             'game': ['game'],
             'quiz_test': ['quiz_test', 'exit_ticket'],
             'slides': ['slides'],
+            'student_slides': ['student_slides'],
             'video': ['video'],
             'forms': ['forms'],
         }
@@ -639,7 +641,7 @@ Respond with ONLY the JSON object."""
 
     # The day's shape is held by code, and a revision keeps it (Phase 84).
     shape = {"period": period_len, "include": list(material_types or []), "by_lesson": materials_by_lesson,
-             "grouping": list(grouping or [])}
+             "grouping": list(grouping or []), "print_look": print_look or "retro_earth"}
     plan_data["day_shape"] = shape
     plan_data["daily_plans"] = day_shape.settle_days(
         plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson)
@@ -964,6 +966,10 @@ def _build_plan_work_orders(
     finalize step regenerates accommodation copies."""
     materials = []
     teacher_note = bool((plan_data.get("focus") or {}).get("note"))
+    # The week's print look (Phase 86: standard, full colour or ink saver). A sheet always
+    # renders in the default theme underneath, so the grade look applies (decision 34);
+    # "modern_clean" here had been switching the grade looks off for every planned sheet.
+    print_look = (plan_data.get("day_shape") or {}).get("print_look")
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
@@ -985,7 +991,8 @@ def _build_plan_work_orders(
                 "teacher_id": teacher_id,
                 "output_template_id": effective_template,
                 "output_format": wo.get("output_format", "html"),
-                "design_theme": wo.get("design_theme", "modern_clean"),
+                "design_theme": print_look or (
+                    "retro_earth" if wo.get("design_theme") in (None, "", "modern_clean") else wo["design_theme"]),
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
@@ -1005,6 +1012,12 @@ def _build_plan_work_orders(
                     work_order["topic"] = f"{dp['topic']}. Learning objective: {dp['objective']}"
                 work_order["standards_origin"] = "pacing"
                 work_order["_assigned_date"] = dp["date"]
+            if template == "student_slides":
+                # A sheet of its own that the teacher gives as Chromebook slides (Phase 85).
+                work_order["delivery"] = "student_slides"
+                work_order["topic"] = (f"{work_order.get('topic') or dp.get('title') or ''} (a Chromebook slides "
+                                       "activity: students answer every question by typing a short answer; no drawing, "
+                                       "circling or matching)").strip()
             fresh = paced or teacher_note or bool(wo_config.get("teacher_changed"))
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials

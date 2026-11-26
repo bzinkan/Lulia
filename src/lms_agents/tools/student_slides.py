@@ -1,0 +1,221 @@
+"""Student slides: a sheet as a Chromebook activity students type into (Phase 85).
+
+Brian gives his class a slides assignment in Google Classroom, separate from the
+worksheet, that students work through on their Chromebooks. This turns any sheet's
+stored content into that file with no model call: a cover with a box for the
+student's name and the directions, the reading passage when there is one, one slide
+a question with its drawing and a box to type the answer in, and a last slide that
+says to turn it in. It never carries an answer. Students type; nothing is dragged.
+
+The file is a PowerPoint; "Save to Google Slides" uploads it to the teacher's Drive,
+where Google turns it into Google Slides for Classroom's "Make a copy for each student".
+"""
+from __future__ import annotations
+
+import io
+import logging
+from typing import Any
+
+from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts
+from src.lms_agents.tools.assignment_pdf import bucket_name
+from src.lms_agents.tools.assignment_pptx import (
+    CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _place_picture, _size_for, _textbox,
+)
+
+log = logging.getLogger(__name__)
+
+LAYOUT = 1                 # raise when the layout changes, so cached files are built again
+PASSAGE_CHARS = 900        # about what one slide holds at a readable size
+
+
+class StudentSlidesUnavailable(RuntimeError):
+    """The row has no stored questions to put on slides."""
+
+
+def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here."):
+    """A bordered box with a line of grey text the student replaces by typing."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches, Pt
+
+    box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    box.adjustments[0] = 0.08
+    box.fill.solid()
+    box.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+    box.line.color.rgb = RGBColor.from_string(TEAL)
+    box.line.width = Pt(2)
+    frame = box.text_frame
+    frame.word_wrap = True
+    frame.margin_left = frame.margin_right = Inches(0.15)
+    p = frame.paragraphs[0]
+    run = p.add_run()
+    run.text = prompt
+    run.font.size = Pt(20)
+    run.font.name = "Arial"
+    run.font.color.rgb = RGBColor.from_string("9C948C")
+    return box
+
+
+# Slides are seen on a screen, so a library drawing shows its colour copy and a picture
+# its flat colour, as teaching slides do; printed sheets keep the ink (Phase 48 rule).
+SCREEN_CSS = ("<style>.library-diagram .diagram-colour{display:inline!important;}"
+              ".library-diagram .diagram-ink{display:none!important;}"
+              ".pic-flat{display:inline!important;}.pic-ink{display:none!important;}</style>")
+
+
+def _screen_pictures(parts: dict, row: dict) -> dict:
+    """{picture number: Picture} for every question with a drawing, in colour, in one browser.
+    Each such question gets its ``picture`` number here (as the Word file's pictures do)."""
+    from src.lms_agents.tools import sheet_looks as looks
+    from src.lms_agents.tools import template_renderer as tr
+    from src.lms_agents.tools.assignment_docx import _work_order
+    from src.lms_agents.tools.mermaid_renderer import warm
+    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_renderer import render_visual
+
+    asked = [q for group in parts["groups"] for q in group["questions"] if q.get("visual")]
+    if not asked:
+        return {}
+    css, body = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
+    try:
+        warm({"questions": [{"visual": q["visual"]} for q in asked]}, tr._current_theme)
+    except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+        log.warning(f"[student_slides] diagrams not warmed: {exc}")
+    htmls = []
+    for q in asked:
+        try:
+            htmls.append(render_visual(q["visual"]) or "")
+        except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+            log.warning(f"[student_slides] drawing for question {q.get('number')} failed: {exc}")
+            htmls.append("")
+    drawn = draw(htmls, css=css + SCREEN_CSS, body_class=body)
+    for n, q in enumerate(asked):
+        q["picture"] = n
+    return {n: pic for n, pic in enumerate(drawn) if pic is not None}
+
+
+def _band(slide, prs, label: str):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+
+    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(0.14))
+    bar.fill.solid()
+    bar.fill.fore_color.rgb = RGBColor.from_string(TEAL)
+    bar.line.fill.background()
+    if label:
+        _textbox(slide, 0.6, 0.3, SLIDE_W - 1.2, 0.5, [(label, 16, True, CORAL)])
+
+
+def _passage_chunks(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
+    chunks, current, size = [], [], 0
+    for number, text in enumerate(paragraphs, start=1):
+        if current and size + len(text) > PASSAGE_CHARS:
+            chunks.append(current)
+            current, size = [], 0
+        current.append((number, text))
+        size += len(text)
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[bytes, int]:
+    """(pptx bytes, slide count) of a sheet as a typing activity. SYNC: call via a thread."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    try:
+        check_exportable(row)
+        parts = sheet_parts(row, "student")
+    except DocxUnavailable as exc:
+        raise StudentSlidesUnavailable(str(exc)) from None
+    questions = [q for group in parts["groups"] for q in group["questions"]]
+    if not questions:
+        raise StudentSlidesUnavailable("This sheet has no questions to put on slides.")
+    drawn = {}
+    if pictures:
+        try:
+            drawn = _screen_pictures(parts, row)
+        except Exception as exc:  # noqa: BLE001 - a file without pictures is still a file
+            log.warning(f"[student_slides] drawings left out: {exc}")
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(SLIDE_W), Inches(SLIDE_H)
+    prs.core_properties.title = f"{parts['title']} - Student slides"
+    prs.core_properties.author = "Lulia Lesson Lab"
+    blank = prs.slide_layouts[6]
+    width = SLIDE_W - 1.2
+
+    cover = prs.slides.add_slide(blank)
+    _band(cover, prs, "")
+    _textbox(cover, 0.6, 1.0, width, 1.4, [(parts["title"], 40, True, INK)])
+    _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, INK)], anchor="middle")
+    _answer_box(cover, 2.0, 2.5, 6.0, 0.7, "Type your name.")
+    directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
+    _textbox(cover, 0.6, 3.6, width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
+    if parts.get("word_bank"):
+        _textbox(cover, 0.6, 5.9, width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
+
+    passage = parts.get("passage")
+    if passage and passage.get("paragraphs"):
+        for chunk in _passage_chunks(passage["paragraphs"]):
+            slide = prs.slides.add_slide(blank)
+            _band(slide, prs, "Read")
+            paragraphs = [(passage.get("title") or "Reading", 24, True, INK)] if chunk[0][0] == 1 else []
+            paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
+            _textbox(slide, 0.6, 0.9, width, SLIDE_H - 1.3, paragraphs)
+
+    for q in questions:
+        slide = prs.slides.add_slide(blank)
+        _band(slide, prs, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
+        text = q.get("text") or ""
+        picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
+        text_w = width * (0.55 if picture else 1.0)
+        size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
+        _textbox(slide, 0.6, 0.9, text_w, 3.4, [(text, size, False, INK)])
+        if picture:
+            _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, 3.4)
+        _answer_box(slide, 0.6, 4.5, width, 2.4)
+
+    done = prs.slides.add_slide(blank)
+    _band(done, prs, "")
+    _textbox(done, 0.6, 2.2, width, 2.5, [("You're done!", 44, True, INK),
+                                         ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY)],
+             align="center")
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    return buffer.getvalue(), len(prs.slides)
+
+
+def slides_key(assignment_id: str, row: dict) -> str:
+    try:
+        version = max(1, int(row.get("version") or 1))
+    except (TypeError, ValueError):
+        version = 1
+    return f"assignments/{assignment_id}/v{version}/student-slides.s{LAYOUT}.pptx"
+
+
+def ensure_student_slides(assignment_id: str, row: dict, *, download_name: str | None = None) -> dict[str, Any]:
+    """Build (or reuse) the file and return ``{key, url, cached, version}``."""
+    from src.lms_agents.tools import storage
+
+    key, bucket = slides_key(assignment_id, row), bucket_name()
+    cached = storage.exists(bucket, key)
+    if not cached:
+        data, count = build_student_slides_bytes(row)
+        storage.put_bytes(bucket, key, data, content_type=PPTX_MIME)
+        log.info(f"[student_slides] built {key} ({len(data)} bytes, {count} slides)")
+    return {"key": key, "url": storage.presigned_get(bucket, key, download_name=download_name), "cached": cached,
+            "version": row.get("version") or 1}
+
+
+def student_slides_bytes(assignment_id: str, row: dict) -> bytes:
+    """The file's bytes, built once and kept (for Save to Google Slides)."""
+    from src.lms_agents.tools import storage
+
+    info = ensure_student_slides(assignment_id, row)
+    buffer = io.BytesIO()
+    storage.get_to_fileobj(bucket_name(), info["key"], buffer)
+    return buffer.getvalue()
+
