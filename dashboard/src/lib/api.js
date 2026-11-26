@@ -1,3 +1,5 @@
+import { rememberBrowserReturn } from './browserReturn.mjs';
+
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 const TOKEN_KEY = 'lulia.auth.token';
@@ -37,6 +39,8 @@ export async function apiFetch(path, options = {}) {
   if (res.status === 401 && !path.startsWith('/api/v1/auth/')) {
     clearAuthToken();
     if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+      if (path.startsWith('/api/v1/lulia/browser-')) rememberBrowserReturn('?browser=1');
+      if (window.location.pathname === '/dashboard') rememberBrowserReturn(window.location.search);
       window.location.href = '/login';
     }
   }

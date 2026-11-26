@@ -3,12 +3,17 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useReportShareConfig } from '@/lib/useReportShareConfig';
+import { useAuth } from '@/components/AuthContext';
+import BrowserTaskUsage from '@/components/BrowserTaskUsage';
 import styles from '@/components/AccountPages.module.css';
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const quantity = new Intl.NumberFormat('en-US');
 
 export default function BillingPage() {
+  const { teacher } = useAuth();
+  const { browserAssistantEnabled } = useReportShareConfig();
   const [data, setData] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [loadError, setLoadError] = useState(false);
@@ -62,6 +67,7 @@ export default function BillingPage() {
             disabled={!!checkout} onClick={() => openCheckout('portal')}>Manage subscription</button>}
         </div>}
       </header>
+      <div id="browser-tasks">{teacher?.teacher_id && browserAssistantEnabled && <BrowserTaskUsage key={teacher.teacher_id} />}</div>
       {actionError && <p className={styles.error} role="alert">{actionError}</p>}
       {loadError ? <div role="alert">Could not load billing. <button className={styles.rowButton} onClick={() => setAttempt(n => n + 1)}>Try again</button></div> :
         !data ? <p role="status">Loading billing…</p> : <>

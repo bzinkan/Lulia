@@ -32,6 +32,8 @@ Three rules for choosing work:
 
 ## The steps
 
+The browser assistant pilot has two workflows to evaluate with five teachers. The [pilot guide](LULIA_FOR_CHROME_PLAN.md) lists the tasks, evidence to collect, and checks before enabling it in production.
+
 The [dashboard adjustments plan](DASHBOARD_ADJUSTMENTS_PLAN.md) records the approved Create workspace, searchable thread history, Accommodations, account navigation, classroom icons and Billing & Credits.
 
 Steps 1 and 2 run at the same time. Each later step waits for what the earlier ones show.

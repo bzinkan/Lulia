@@ -7,9 +7,11 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from src.lms_agents.tools import google_integration_sync as sync
+from src.lms_agents.tools import classroom_publication
+from src.lms_agents.routers.browser_coaching import require_browser_assistant
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.google_connections import GoogleConnectionError
 
@@ -35,8 +37,9 @@ class CourseLinksRequest(BaseModel):
 class DraftRequest(BaseModel):
     course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
     title: str = Field(min_length=1, max_length=300)
-    attachment: Literal["link", "pdf"]
+    attachment: Literal["link", "pdf", "student_text"]
     version: int | None = Field(default=None, ge=1)
+    due_at: AwareDatetime | None = None
 
 
 @contextmanager
@@ -171,7 +174,35 @@ async def draft(assignment_id: UUID, request: DraftRequest, teacher_id: Teacher)
     with service_errors():
         return await sync.create_draft(
             teacher_id, str(assignment_id), request.course_id, request.title, request.attachment, request.version,
+            due_at=request.due_at,
         )
+
+
+class PublicationPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+    class_id: UUID
+    version: int = Field(ge=1)
+
+
+class PublishReviewed(PublicationPreview):
+    preview_id: UUID
+    confirmed: Literal[True]
+
+
+@router.post("/classroom/drafts/{assignment_id}/preview", dependencies=[Depends(require_browser_assistant)])
+async def preview_publication(assignment_id: UUID, request: PublicationPreview, teacher_id: Teacher):
+    with service_errors():
+        return await classroom_publication.preview(
+            teacher_id, str(assignment_id), request.course_id, str(request.class_id), request.version)
+
+
+@router.post("/classroom/drafts/{assignment_id}/publish", dependencies=[Depends(require_browser_assistant)])
+async def publish_reviewed(assignment_id: UUID, request: PublishReviewed, teacher_id: Teacher):
+    with service_errors():
+        return await classroom_publication.publish(
+            teacher_id, str(assignment_id), request.course_id, str(request.class_id), request.version,
+            str(request.preview_id))
 
 
 class DraftReconcileRequest(BaseModel):

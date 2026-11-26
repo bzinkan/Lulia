@@ -5,10 +5,12 @@ All routes require X-Admin-Token header from an authenticated super admin.
 import hmac
 import os
 import time
+from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
@@ -24,6 +26,8 @@ from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import admin_password_login_enabled, google_signin_configured
 from src.lms_agents.tools.signup_access import can_administer
 from src.lms_agents.tools import storage
+from src.lms_agents.tools import browser_pilot_costs
+from src.lms_agents.tools.google_integration_sync import transaction
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -376,6 +380,40 @@ async def cost_estimate(session=Depends(require_admin)):
         return cost_summary(conn)
     finally:
         conn.close()
+
+
+@router.get("/browser-pilot")
+def browser_pilot_cost_report(month: Optional[str] = Query(None, pattern=r"^\d{4}-(?:0[1-9]|1[012])$"),
+                              calls: bool = False, session=Depends(require_admin)):
+    selected = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    if selected[:4] == "0000" or selected == "9999-12":
+        raise HTTPException(422, "Choose a supported calendar month.")
+    return {"month": selected, "rows": (browser_pilot_costs.calls if calls else browser_pilot_costs.tasks)(selected)}
+
+
+class BilledCall(BaseModel):
+    usage_id: UUID
+    billed_usd: Decimal = Field(ge=0, max_digits=14, decimal_places=8, allow_inf_nan=False)
+    billing_reference: str = Field(min_length=1, max_length=160, pattern=r".*\S.*")
+
+
+class Reconciliation(BaseModel):
+    calls: list[BilledCall] = Field(min_length=1, max_length=5000)
+
+
+@router.post("/browser-pilot/reconcile")
+def reconcile_browser_calls(body: Reconciliation, session=Depends(require_admin)):
+    if len({item.usage_id for item in body.calls}) != len(body.calls):
+        raise HTTPException(422, "Each call can appear only once.")
+    with transaction() as cur:
+        for item in body.calls:
+            cur.execute("""UPDATE llm_usage SET billed_usd=%s,billing_reference=%s
+                           WHERE usage_id=%s AND browser_task_id IS NOT NULL""",
+                        (item.billed_usd, item.billing_reference.strip(), str(item.usage_id)))
+            if cur.rowcount != 1:
+                raise HTTPException(404, "An entry did not match a pilot call. No changes were saved.")
+    log_admin_action(session["email"], "reconcile_browser_costs", "usage", None, {"count": len(body.calls)})
+    return {"matched": len(body.calls)}
 
 
 @router.get("/create-metrics")

@@ -14,9 +14,11 @@ import asyncio
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, EmailStr, Field
+
+from src.lms_agents.config.feature_flags import browser_assistant_enabled, report_share_extension_ids
 
 from src.lms_agents.tools import password_reset
 from src.lms_agents.tools.auth import hash_password, make_token, require_teacher, verify_password
@@ -67,6 +69,8 @@ class MeResponse(BaseModel):
     onboarding_complete: bool | None = None
     is_super_admin: bool = False
     report_share_synthetic: bool = False
+    browser_assistant_enabled: bool = False
+    browser_assistant_extension_ids: list[str] = Field(default_factory=list)
     has_password: bool = False
     signs_in_with_google: bool = False
 
@@ -256,7 +260,7 @@ async def change_password(
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(teacher_id: str = Depends(require_teacher)):
+async def me(response: Response, teacher_id: str = Depends(require_teacher)):
     """Return the current authenticated teacher's profile."""
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -268,11 +272,14 @@ async def me(teacher_id: str = Depends(require_teacher)):
             (teacher_id,),
         )
         row = cur.fetchone()
+        entitled = bool(row) and browser_assistant_enabled(teacher_id, cur=cur)
     finally:
         cur.close()
         conn.close()
     if not row:
         raise HTTPException(status_code=404, detail="Teacher not found")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization"
     return MeResponse(
         teacher_id=str(row["teacher_id"]),
         email=row["email"],
@@ -284,6 +291,8 @@ async def me(teacher_id: str = Depends(require_teacher)):
         report_share_synthetic=(
             bool(row.get("google_sub")) and verified_super_admin(row["email"], row.get("google_hd"))
         ),
+        browser_assistant_enabled=entitled,
+        browser_assistant_extension_ids=report_share_extension_ids(pilot_teacher=True) if entitled else [],
         has_password=bool(row.get("has_password")),
         signs_in_with_google=bool(row.get("google_sub")),
     )

@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #f8f2e9; color: #362d28; font: 15px/1.48 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 9px; padding: 15px; border-bottom: 1px solid #d8cbb9; background: #fffcf5; }
+h1, h2 { margin: 0; font-family: Georgia, serif; font-weight: 500; }
+h1 { flex: 1; font-size: 23px; } h2 { font-size: 19px; margin-bottom: 10px; }
+main { padding: 12px; display: grid; gap: 12px; }
+section { padding: 14px; background: #fffcf5; border: 1px solid #ded2c0; border-radius: 12px; }
+p { margin: 6px 0 0; } p:empty { display: none; }
+label { font-weight: 600; display: block; margin: 5px 0; }
+button, input, select, textarea { color: inherit; font: inherit; border-radius: 7px; border: 1px solid #b7a996; padding: 7px 9px; }
+input, textarea, select { background: white; width: 100%; min-width: 0; }
+button { background: #fffaf1; font-weight: 600; cursor: pointer; }
+button.primary { border-color: #904331; background: #914431; color: white; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #28715b; outline-offset: 2px; }
+textarea { resize: vertical; }
+.buttons, .line { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+ol { list-style: none; margin: 0; padding: 0; } li { overflow-wrap: anywhere; }
+#messages { max-height: 42vh; overflow: auto; }
+#messages li { padding: 7px 0; white-space: pre-wrap; border-bottom: 1px solid #eee4d5; }
+#messages strong { display: block; color: #466759; }
+#results button { text-align: left; margin: 4px 0; }
+#share { margin-top: 12px; }
+.check { display: flex; gap: 8px; align-items: baseline; font-weight: 400; }
+.check input { width: auto; }
+#pairHelp, #source, #info, #status { color: #605145; }
+#problem { color: #8a301f; }
+#pageSafety { border-color: #a67937; }
+#pageSafetyChoices { flex-wrap: wrap; margin-top: 12px; }
+#attention, #tools { display: contents; }
+#attention > section, #videoReview { border-inline-start: 4px solid #914431; }
+#capability { margin-top: 9px; }
+#siteTrail { border-top: 1px solid #ded2c0; margin-top: 12px; padding-top: 8px; list-style: decimal inside; font-size: 14px; color: #605145; }
+#siteEvidence, #practiceEvidence { margin: 6px 0; }

@@ -1609,7 +1609,7 @@ def planner_note(kind: str, counts: dict) -> str | None:
 
 def _load_material(cur, teacher_id, assignment_id):
     cur.execute(
-        """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,
+        """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,a.title,a.output_template_id,a.content_json,
                   (SELECT ia.access_url FROM interactive_activities ia
                    WHERE ia.assignment_id=a.assignment_id AND ia.teacher_id=a.teacher_id
                      AND ia.is_active AND ia.status IN ('ready','active','live')
@@ -1645,6 +1645,8 @@ def _student_link(assignment):
 
 def draft_attachments(teacher_id, assignment_id):
     from src.lms_agents.tools.assignment_pdf import html_for
+    from src.lms_agents.config.feature_flags import browser_assistant_enabled
+    from src.lms_agents.tools.classroom_publication import student_question_text
     from src.lms_agents.tools.google_connections import provider_enabled
 
     if not provider_enabled("classroom"):
@@ -1671,6 +1673,8 @@ def draft_attachments(teacher_id, assignment_id):
         attachments.append({"type": "link", "label": label, "url": link})
     if provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"] and html_for(assignment, "student").strip():
         attachments.append({"type": "pdf", "label": "Private student PDF"})
+    if browser_assistant_enabled(teacher_id) and student_question_text(assignment):
+        attachments.append({"type": "student_text", "label": "Student questions in Classroom instructions"})
     return {
         "attachments": attachments, "version": assignment["version"],
         "courses": courses, "course_ids": list(dict.fromkeys(course["id"] for course in courses)),
@@ -1810,8 +1814,10 @@ def _draft_connections_current(teacher_id, classroom_revision, drive_revision=No
         return {row["provider"]: str(row["revision"]) for row in cur.fetchall()} == expected
 
 
-async def create_draft(teacher_id, assignment_id, course_id, title, attachment, expected_version=None):
+async def create_draft(teacher_id, assignment_id, course_id, title, attachment, expected_version=None, *, due_at=None):
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
+    from src.lms_agents.config.feature_flags import browser_assistant_enabled
+    from src.lms_agents.tools.classroom_publication import set_due_time, student_question_text, text_receipt
 
     classroom, drive, assignment = await asyncio.to_thread(
         _draft_context, teacher_id, assignment_id, course_id, attachment, expected_version,
@@ -1832,6 +1838,11 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
         except PdfUnavailable:
             raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
         payload = None
+    elif attachment == "student_text":
+        description = student_question_text(assignment) if browser_assistant_enabled(teacher_id) else None
+        if not description:
+            raise SyncError("text_unavailable", "Choose an attachment that preserves the student activity.", 409)
+        payload = {"title": title, "description": description, "workType": "ASSIGNMENT", "state": "DRAFT"}
     else:
         try:
             payload = coursework_payload(title, link=_student_link(assignment))
@@ -1848,7 +1859,9 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             if drive_api:
                 file_id = await _upload_private_pdf(drive_api, title, pdf)
                 payload = coursework_payload(title, file_id=file_id)
-            await asyncio.to_thread(_record_draft_material, key, attempt_id, payload["materials"][0])
+            set_due_time(payload, due_at)
+            marker = text_receipt(payload["description"]) if attachment == "student_text" else payload["materials"][0]
+            await asyncio.to_thread(_record_draft_material, key, attempt_id, marker)
             draft = await api.json("POST", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork", json=payload)
             draft_id = draft.get("id")
             if not draft_id:
@@ -1922,6 +1935,9 @@ def matches_draft_receipt(coursework: dict, course_id: str, receipt: dict) -> bo
     if not (expected and possible_draft_receipt_match(coursework, course_id, receipt) and _coursework_created(coursework)):
         return False
     materials = coursework.get("materials") or []
+    if "student_text_sha256" in expected:
+        from src.lms_agents.tools.classroom_publication import text_receipt
+        return not materials and text_receipt(coursework.get("description") or "") == expected
     if len(materials) != 1:
         return False
     actual = materials[0]
@@ -2012,6 +2028,8 @@ async def reconcile_draft(teacher_id, assignment_id, course_id, version, resolut
     api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, "classroom", classroom["revision"])
     course_work = f"{CLASSROOM}/courses/{_q(course_id)}/courseWork"
     fields = "id,courseId,title,materials,creationTime,alternateLink,state,associatedWithDeveloper"
+    if (receipt.get("material") or {}).get("student_text_sha256"):
+        fields += ",description"
     draft = None
     if resolution == "found":
         if not coursework_id:

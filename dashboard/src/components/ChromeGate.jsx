@@ -6,6 +6,7 @@ import { ClassProvider } from './ClassContext';
 import AppChrome from './AppChrome';
 import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute } from '@/lib/routeModes';
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
+import { dashboardReturn, rememberBrowserReturn } from '@/lib/browserReturn.mjs';
 
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
@@ -56,7 +57,7 @@ export default function ChromeGate({ children }) {
     // Onboarding route: must be authed; bounce out if already done.
     if (isOnboarding) {
       if (!authed) { router.replace('/login'); return; }
-      if (teacher?.onboarding_complete) { router.replace('/dashboard'); return; }
+      if (teacher?.onboarding_complete) { router.replace(dashboardReturn()); return; }
       return;
     }
 
@@ -64,6 +65,7 @@ export default function ChromeGate({ children }) {
     if (isPublic || standalone) return;
 
     // App routes: require auth, then require completed onboarding.
+    if (pathname === '/dashboard' && (!authed || !teacher?.onboarding_complete)) rememberBrowserReturn(window.location.search);
     if (!authed) { router.replace('/login'); return; }
     if (!teacher?.onboarding_complete && !isAdminRoute(pathname)) { router.replace('/onboarding'); return; }
   }, [loading, authed, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, modeResolved, productMode]);

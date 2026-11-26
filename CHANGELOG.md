@@ -9,8 +9,31 @@ After Phase 80 went live Brian showed "What Lulia learned" saying his "6th grade
 - Next Week's offer shows the lessons the calendar dates for the chosen week, by day and named unit, before the teacher taps **Use these lessons**; a week it dates nothing in shows the next lessons it does date (`drive_pacing_offer(week_start=)`). Once used, each day opens on its dated lesson and can be changed.
 - A week a dated map dates nothing in continues after the last lesson it dates earlier, never back at the year's first lessons nobody marked taught (`pacing_week.pacing_options`).
 - The planner sees each paced lesson's unit, under the same class-list rule as its title (`pacing_model_days`).
-- "What Lulia learned" counts a guide's units. Alembic 0033 reads every linked Drive file again.
+- "What Lulia learned" counts a guide's units. Alembic 0037 reads every linked Drive file again.
 - Tests: `tests/test_unit_guide.py`.
+
+## Browser assistant 0.7.0 (2026-11-26, teacher account pilot)
+
+- Production pilot access is granted to an enrolled teaching account. **My browser task costs and credits** opens that teacher’s monthly usage and per-command cost history. The unpacked pilot pairs with the production dashboard using its registered Chrome extension ID.
+
+- The side panel describes what Lulia can do on the attached site, raises the current action or review above the conversation and shows what happened after a site action.
+- A later IXL or Quill export can check the same learner and scored item against a saved practice target. IXL class growth reports can compare the previous goals across the roster and show where scores are missing.
+- A teacher can skip a proposed video and find another for the same class and topic. The native worksheet’s teacher key includes a supporting video observation or transcript passage per question and a playback link when the evidence has a timestamp.
+- **Admin → Costs → Browser task pilot** reports usage and provider cost by command and lets the owner test a monthly allowance against completed materials. Actual billed charges can be matched to individual provider calls. Pilot reporting uses revisions `0034_growth_followup` and `0035_browser_task_usage`.
+
+## Teacher-directed browser tasks (2026-11-25, gated pilot)
+
+- Extension 0.6.0 screens the attached address before reading a page and checks ordinary pages against the selected class grade. A clearly inappropriate source stops the task. An uncertain page or video needs the teacher’s explicit review before Lulia can use it for that class.
+- Teachers can choose a class and ask for a YouTube lesson and native Lulia worksheet in one command. Lulia assesses the individual video for the class grade. Questions and the grading key use its transcript or observed teaching content. The saved worksheet includes the video link and is available for teacher-reviewed grading.
+- A teacher can give Lulia a command in the dashboard or Chrome side panel. The authenticated API uses OpenAI to plan supported steps. The extension searches the attached teaching site, opens instructional resources and returns a passage after teacher review.
+- IXL and Quill CSVs are processed in the browser. Teachers can also enter class totals. A reviewed count, skill, target and reporting period can drive a worksheet or exit ticket in Create, a Next Week note and a recommendation saved to Today. Sparse score columns, repeated exports and changed report filters have regression coverage.
+- Classroom supports a preview of a private draft, its course, recipients, due date and student material. Publication needs a separate teacher confirmation and a Google receipt. Alembic revision `0030_classroom_publication` stores publication state.
+- A teacher can review an individual IXL or Quill result, save a roster-linked practice target, see provider instructions in Chrome and use that target in Create. Lulia distinguishes a prepared plan from a teacher-confirmed provider action. Optional class history suggests follow-ups from repeated work. Revision `0031_student_practice` stores the plans and history.
+- In extension 0.4.1, teachers can open My Diagnostics and Assign Activities in the attached Quill tab using a command or a side-panel button. The teacher selects the recipients and assigns the pack in Quill.
+- On supported teaching-site forms, Chrome can submit one confirmed practice assignment and check the next page for the student and activity before Lulia uses the result.
+- **Work on this tab** lets a teacher direct a multi-page task on an ordinary teaching site. Chrome checks known site restrictions and visible policy notices, offers the applicable page controls and previews a submission. Revision `0033_site_work_results` keeps the reported outcome and instructional recommendation with the class.
+- Teachers can import a whole IXL Score Grid with an optional MAP Growth CSV in one review, edit individual goals, and save a printable class report with practice groups and missing coverage. A saved report can supply class skill counts to Create. Revision `0032_class_growth_reports` stores the reviewed results.
+- The pilot is off by default. Local setup, supported site actions and rollout checks are in [the browser assistant guide](docs/LULIA_FOR_CHROME_PLAN.md).
 
 ## Phase 80 — A month-grid planner in Drive sets the week (2026-11-26)
 
@@ -98,6 +121,18 @@ Brian linked a folder and Lulia showed 0 files in it. With the `drive.file` perm
 - A folder linked before this keeps working. An empty one is marked in amber ("Lulia can't read this folder until you select the files in it") with **Select files in this folder**, which opens it in the chooser under its name; its files then show open under it with ticks, and the button becomes **Select more files in this folder**.
 - The server still accepts folders, so nothing already linked breaks.
 - Tests: `dashboard/tests/drivePicker.test.mjs`.
+
+## Phase 71 — original report handoff (2026-11-25, superseded by the browser task pilot)
+
+Brian asked why Share a Report can't read a report tab the way the Claude or Codex browser extensions do. A website can't read another site's tab; an installed extension can, when the teacher clicks it. He read the plan (`docs/LULIA_FOR_CHROME_PLAN.md`: the install prompt, the Chrome Web Store's one-time $5 fee and review, school-managed devices, IXL first) and chose to build the IXL Score Grid path in this repo. Screen sharing stays as the way in that needs nothing installed.
+
+- `extension/` is a Manifest V3 extension with `activeTab`, `scripting` and `storage` only: no host permissions, no content scripts, no network calls. Clicking its icon reads the clicked tab once, and only on `ixl.com`, `quill.org` or `brainpop.com` (`handoff.hostProvider`). `reportPage.readReportPage` reads text, not pixels: headings, the filter labels Lulia knows (Class, Date range and a few more, from select boxes, definition lists or "Label: value" lines) and the cells of the largest `<table>` or ARIA grid, with hidden text left out. IXL's turned-on-their-side student names are plain text this way.
+- The handoff never reaches Lulia's server. The reading waits in `chrome.storage.session` (memory only) for at most ten minutes, and Share a Report collects it through `externally_connectable`, which Chrome opens only to `lulialessonlab.com` (and localhost for an unpacked copy), asking only the extension IDs Lulia is configured with (`useLuliaForChrome`). There is no `window.postMessage` path. It is handed over once and deleted. With Share a Report open, that tab comes forward; with none open, the extension opens `/dashboard?report=extension`, which opens the panel.
+- `extensionReading.mjs` checks the reading again, lays the table out as the tokens the OCR path produces and runs `reportEvidence.readReportFrame`, so the report must still be one Lulia knows, and the Confirm report step, counts, duplicate names, grades and Next Week rules are unchanged. A second click on the same page merges with no question.
+- Off by default: `LULIA_REPORT_SHARE_EXTENSION_IDS` (served as `report_share_extension_ids` in `/api/v1/config`) lists the IDs Lulia accepts; production has none until the store assigns one. The provider and mode flags apply to both paths. The unpacked copy has a pinned development ID, `amkphjjhladbnifgbibnckafibhohaln`; `extension/scripts/build-store.mjs` writes the store copy without the key and without localhost.
+- Checked end to end in Chrome 157 with the unpacked extension (loaded and pressed through the DevTools pipe) against a local Lulia: one press on the IXL Score Grid fixture showed "IXL Score Grid · Class: Room 12 Math · Date range: Nov 1, 2026 – Nov 21, 2026" to confirm, then "6 student rows read", both with Share a Report open and with no Lulia tab open. Chrome's own `management.getPermissionWarningsByManifest` lists no install warnings for the store copy. Not checked: a real IXL page (the fixture follows IXL's user guide, not its markup), a click by hand, and the Web Store.
+
+Tests: `extension/tests/reportPage.test.mjs`, `extension/tests/handoff.test.mjs` (16, now in CI), `dashboard/tests/extensionReading.test.mjs` (9), `tests/test_google_signin.py` (the config flags).
 
 ## Phase 70 — Google's own icons, and a key that matches the app (2026-11-25)
 

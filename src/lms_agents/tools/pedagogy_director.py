@@ -297,6 +297,25 @@ def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
     return brief
 
 
+def video_comprehension_brief(work_order: dict) -> dict:
+    """The verified video supplies the subject matter; the class pack supplies the reading level."""
+    grade, subject = str(work_order.get("grade_level") or ""), work_order.get("subject") or ""
+    pack = load_pack(grade, subject) or {}
+    rails = judge_rails(grade, subject)
+    return {
+        "_pack_id": pack.get("_pack_id"),
+        "template_recommendation": {"primary": "worksheet"},
+        "developmental_constraints": {"reading_level": f"Grade {grade}",
+                                      "max_sentence_length_words": rails.get("max_sentence_length_words")},
+        "content_rules": {"banned_terms": rails.get("banned_terms", [])},
+        "hard_bans_inherited": pack.get("hard_bans") or [],
+        "pedagogy_notes": "Write a viewing-comprehension worksheet for the selected grade. "
+                          "Use the concrete examples shown or explained in the supplied video evidence. "
+                          "Introduce unfamiliar terms in everyday language. Treat this as enrichment when the "
+                          "topic falls outside the grade's curriculum sequence; leave inapplicable standards empty.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Brief generation
 # ---------------------------------------------------------------------------
@@ -623,6 +642,9 @@ def generate_brief(
     """
     grade = str(work_order.get("grade_level", ""))
     subject = work_order.get("subject", "")
+
+    if (work_order.get("browser_material") or {}).get("video"):
+        return video_comprehension_brief(work_order)
 
     pack = load_pack(grade, subject)
     if pack is None:

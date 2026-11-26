@@ -463,11 +463,14 @@ class _OpenAIMessages:
                 if status == 400 and attempt < 3 and _adjust_after_refusal(params, str(exc)):
                     log.warning(f"[OpenAI] {params['model']} refused a parameter, retrying: {exc}")
                     continue
+                from src.lms_agents.tools.llm_usage import record_unreported_attempt
+                record_unreported_attempt(params["model"])
                 raise
         message = to_message(resp, params["model"])
         try:
-            from src.lms_agents.tools.llm_usage import record
-            record(message, params["model"], ms=int((time.perf_counter() - t0) * 1000))
+            from src.lms_agents.tools.llm_usage import record, reported_token_counts
+            record(message, params["model"], ms=int((time.perf_counter() - t0) * 1000),
+                   usage_reported=reported_token_counts(_get(resp, "usage")))
         except Exception:  # noqa: BLE001 - bookkeeping must never break a generation
             pass
         return message

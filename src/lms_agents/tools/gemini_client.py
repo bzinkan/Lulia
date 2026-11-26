@@ -4,6 +4,7 @@ Unified Gemini Client — shared by Slides, Forms, and any future Gemini integra
 Uses Gemini Flash for content generation. Falls back to Claude Haiku if Gemini fails.
 """
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
+from src.lms_agents.tools.llm_usage import provider_attempt, record_gemini, usage_context
 import json
 import logging
 import os
@@ -29,10 +30,13 @@ def generate_with_gemini(prompt: str, model: str | None = None) -> str:
     """Call Gemini Flash and return text response."""
     try:
         m = get_gemini_model(model)
-        response = m.generate_content(prompt)
+        model_id = model or GEMINI_MODEL
+        with usage_context(agent="gemini_content"), provider_attempt(model_id):
+            response = m.generate_content(prompt)
+        record_gemini(response, model_id, agent="gemini_content")
         return response.text
     except Exception as e:
-        log.error(f"[Gemini] API error: {e}")
+        log.error("[Gemini] API error (%s)", type(e).__name__)
         raise
 
 
@@ -55,7 +59,7 @@ def generate_with_fallback(prompt: str, model: str | None = None) -> str:
     try:
         return generate_with_gemini(prompt, model)
     except Exception as e:
-        log.warning(f"[Gemini] Failed ({e}), falling back to Claude Haiku")
+        log.warning("[Gemini] Failed (%s), falling back to Claude Haiku", type(e).__name__)
 
     # Fallback: Claude Haiku
     api_key = llm_api_key()

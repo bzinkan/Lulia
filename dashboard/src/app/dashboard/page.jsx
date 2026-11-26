@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { ScanLine } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import ShareReportPanel from '@/components/report-share/ShareReportPanel';
+import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import { currentPlanningNote, queuePlanningNote } from '@/lib/integrationHandoff.mjs';
@@ -31,9 +33,22 @@ export default function DashboardPage() {
   const router = useRouter();
   const lulia = useLulia();
   const reportConfig = useReportShareConfig();
+  const browser = useBrowserTask();
   const [sharingClassId, setSharingClassId] = useState(null);
   const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
   useEffect(() => { setSharingClassId(null); }, [activeClassId]);
+  // Lulia for Chrome opens /dashboard?report=extension when no Share a Report
+  // is open; open it here so the panel can collect the reading.
+  const extensionOn = reportConfig.extensionIds.length > 0;
+  useEffect(() => {
+    if (!activeClassId || !canShare || !extensionOn) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('report') !== 'extension') return;
+    params.delete('report');
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    setSharingClassId(activeClassId);
+  }, [activeClassId, canShare, extensionOn]);
 
   function useInNextWeek(summary) {
     if (!queuePlanningNote(teacher?.teacher_id, activeClassId, summary)) return false;
@@ -61,16 +76,19 @@ export default function DashboardPage() {
       )}
 
       {activeClassId && canShare && (
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <button type="button" onClick={() => setSharingClassId(activeClassId)}
             className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-stone-800">
             <ScanLine className="h-4 w-4" aria-hidden /> Share a Report
           </button>
+          {browser?.growthProviders.includes('ixl') &&
+            <Link href="/dashboard/growth-reports" className="text-sm font-semibold underline">IXL class growth reports</Link>}
         </div>
       )}
       {activeClassId && sharingClassId === activeClassId && canShare && (
         <ShareReportPanel key={JSON.stringify([teacher?.teacher_id, activeClassId])} classId={activeClassId} className={activeClass?.name}
           planningNote={currentPlanningNote(teacher?.teacher_id, activeClassId)} {...reportConfig}
+          onUseBrowserEvidence={browser ? fact => { setSharingClassId(null); return browser.task.evidence(fact); } : undefined}
           onClose={() => setSharingClassId(null)} onAddToNextWeek={useInNextWeek} onStageForNextWeek={useInNextWeek} />
       )}
       {activeClassId && (

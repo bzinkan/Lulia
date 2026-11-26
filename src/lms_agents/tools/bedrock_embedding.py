@@ -8,10 +8,12 @@ import json
 import logging
 import os
 from typing import Optional
+from types import SimpleNamespace
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError, NoCredentialsError
+from src.lms_agents.tools.llm_usage import current_context, provider_attempt, record, usage_context
 
 log = logging.getLogger(__name__)
 
@@ -59,20 +61,26 @@ def embed_text(text: str) -> list[float] | None:
         model_id = os.environ.get(
             "BEDROCK_EMBEDDING_MODEL", "amazon.titan-embed-text-v2:0"
         )
-        response = client.invoke_model(
-            modelId=model_id,
-            body=json.dumps({"inputText": truncated}),
-        )
-        result = json.loads(response["body"].read())
+        with usage_context(agent="retrieval_embedding"), provider_attempt(model_id):
+            try:
+                response = client.invoke_model(modelId=model_id, body=json.dumps({"inputText": truncated}))
+            except NoCredentialsError:
+                log.warning("AWS credentials not configured — embedding skipped")
+                return None
+            result = json.loads(response["body"].read())
+        if current_context().get("browser_task_id"):
+            count = result.get("inputTextTokenCount")
+            usage = SimpleNamespace(input_tokens=count, output_tokens=0) if type(count) is int and count > 0 else None
+            metadata = response.get("ResponseMetadata") or {}
+            record(SimpleNamespace(usage=usage, id=metadata.get("RequestId")), model_id,
+                   agent="retrieval_embedding", usage_reported=usage is not None and
+                   os.environ.get("AWS_REGION", "us-east-1") == "us-east-1")
         return result["embedding"]
-    except NoCredentialsError:
-        log.warning("AWS credentials not configured — embedding skipped")
-        return None
     except ClientError as e:
-        log.warning(f"Bedrock embedding failed: {e}")
+        log.warning("Bedrock embedding failed (%s)", (e.response.get("Error") or {}).get("Code", "ClientError"))
         return None
     except Exception as e:
-        log.warning(f"Unexpected embedding error: {e}")
+        log.warning("Unexpected embedding error (%s)", type(e).__name__)
         return None
 
 

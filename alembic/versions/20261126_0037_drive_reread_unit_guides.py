@@ -6,8 +6,8 @@ the next check read each file again; a file read since 0032 is read once more.
 """
 from alembic import op
 
-revision = "0033_drive_reread_unit_guides"
-down_revision = "0032_drive_reread_calendars"
+revision = "0037_drive_reread_unit_guides"
+down_revision = "0036_browser_pilot_accounts"
 branch_labels = None
 depends_on = None
 

@@ -13,3 +13,9 @@ paths = [
   '''data/''',
   '''Worksheets/''',
 ]
+# A Chrome extension's manifest "key" is the public half of an RSA key: it pins the
+# unpacked copy's ID (extension/manifest.json) and opens nothing. Only a whole
+# RSA-2048 public key matches; private keys begin differently.
+regexes = [
+  '''^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA[A-Za-z0-9+/]{340,}={0,2}$''',
+]
