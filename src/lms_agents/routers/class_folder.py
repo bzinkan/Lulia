@@ -263,11 +263,13 @@ def _points(value: float) -> str:
     return f"{value:g}"
 
 
-def gradebook_table(roster: list[dict], papers: list[dict]) -> tuple[list[str], list[list]]:
+def gradebook_table(roster: list[dict], papers: list[dict], overall: Optional[dict] = None) -> tuple[list[str], list[list]]:
     """The gradebook as values: one row per student, one column per sheet, approved
     papers only. ``papers`` is newest first, so a student with two approved papers on
     a sheet shows the newest. Numbers stay numbers (None for an empty cell), so the
-    CSV and the Excel file are written from the same rows."""
+    CSV and the Excel file are written from the same rows. ``overall`` (student id to
+    percent, Phase 89) is the gradebook's own figure, weights and all; without it the
+    percent is points earned over points possible."""
     sheets: dict[str, dict] = {}
     for paper in sorted(papers, key=lambda p: p["created_at"]):
         sheet = sheets.setdefault(paper["assignment_id"], {"title": paper["title"], "date": paper["created_at"],
@@ -295,15 +297,17 @@ def gradebook_table(roster: list[dict], papers: list[dict]) -> tuple[list[str], 
             possible += float(paper["possible"] or 0)
             cells.append(float(paper["earned"] or 0))
         number = student.get("class_number")
+        percent = round(earned / possible * 100, 1) if possible else None
+        if overall is not None:
+            percent = overall.get(student["student_id"])
         rows.append([number if number is not None and number >= 0 else None,
                      (student.get("display_name") or "").strip() or f"Student {number}"]
-                    + cells + [earned if possible else None, possible if possible else None,
-                               round(earned / possible * 100, 1) if possible else None])
+                    + cells + [earned if possible else None, possible if possible else None, percent])
     return head, rows
 
 
-def gradebook_csv(roster: list[dict], papers: list[dict]) -> str:
-    head, rows = gradebook_table(roster, papers)
+def gradebook_csv(roster: list[dict], papers: list[dict], overall: Optional[dict] = None) -> str:
+    head, rows = gradebook_table(roster, papers, overall)
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow([head[0], head[1]] + [safe_cell(h) for h in head[2:]])
@@ -328,8 +332,8 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 async def gradebook_excel(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """The gradebook as an Excel file (approved papers only), the same rows as the CSV."""
     from src.lms_agents.tools.office_sheets import gradebook_xlsx
-    cls, roster, papers = _gradebook_data(conn, str(class_id), teacher_id)
-    head, rows = gradebook_table(roster, papers)
+    cls, roster, papers, overall = _gradebook_data(conn, str(class_id), teacher_id)
+    head, rows = gradebook_table(roster, papers, overall)
     name = _file_name(cls)
     return Response(gradebook_xlsx(cls.get("name") or "Class", head, rows), media_type=XLSX_MIME,
                     headers={"Content-Disposition": f'attachment; filename="{name} gradebook.xlsx"'})
@@ -351,38 +355,23 @@ async def class_list_excel(class_id: UUID, teacher_id: str = Depends(require_tea
                     headers={"Content-Disposition": f'attachment; filename="{name} class list.xlsx"'})
 
 
-def _gradebook_data(conn, cid: str, teacher_id: str) -> tuple[dict, list[dict], list[dict]]:
-    """(class, roster, approved papers) for one teacher's class."""
+def _gradebook_data(conn, cid: str, teacher_id: str) -> tuple[dict, list[dict], list[dict], dict]:
+    """(class, roster, counted scores, overall) for one teacher's class, the whole year:
+    the gradebook's approved papers and typed scores (Phase 89). A student who has left
+    keeps their marks in the file."""
+    from src.lms_agents.tools import gradebook as gb
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cls = _class_or_404(cur, cid, teacher_id)
-        cur.execute(
-            """SELECT s.student_id::text, s.assignment_id::text, a.title, s.created_at,
-                      SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
-               FROM submissions s
-               JOIN assignments a ON a.assignment_id = s.assignment_id
-               JOIN grades g ON g.submission_id = s.submission_id
-               WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
-                 AND s.approved_at IS NOT NULL AND s.student_id IS NOT NULL
-               GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC""",
-            (teacher_id, cid),
-        )
-        papers = [dict(r) for r in cur.fetchall()]
-        roster = sheet_codes.roster(conn, cid)
-        listed = {s["student_id"] for s in roster}
-        former = sorted({p["student_id"] for p in papers} - listed)
-        if former:                      # a student who has left keeps their marks in the file
-            cur.execute("SELECT student_id::text, class_number, display_name FROM students WHERE student_id = ANY(%s::uuid[])",
-                        (former,))
-            roster += [dict(r) for r in cur.fetchall()]
     finally:
         cur.close()
-    return cls, roster, papers
+    roster, papers, overall = gb.export_rows(gb.load(conn, teacher_id, cid, None))
+    return cls, roster, papers, overall
 
 
 @router.get("/{class_id}/gradebook.csv")
 async def gradebook(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    cls, roster, papers = _gradebook_data(conn, str(class_id), teacher_id)
+    cls, roster, papers, overall = _gradebook_data(conn, str(class_id), teacher_id)
     name = _file_name(cls)
-    return Response(gradebook_csv(roster, papers), media_type="text/csv; charset=utf-8",
+    return Response(gradebook_csv(roster, papers, overall), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name} gradebook.csv"'})

@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 89 — The Lulia Gradebook (2026-11-26)
+
+Brian asked for a gradebook that a scan's grades go straight into, and approved a mockup (`review_set/gradebook_mockup`). The Grades page now has two tabs, **Review** (checking and approving drafts, as before) and **Gradebook**, with Scan & Grade on both; the class folder's Grades tab shows the same gradebook.
+
+- **By assignment:** students down the side, the newest work on the left. A scanned paper shows as soon as Lulia marks it, dashed as a draft or amber when it needs the teacher, and counts once approved. A sheet whose stack came back without a student's paper shows Missing.
+- **A score's box** lists the questions marked down (what the student wrote and the key) with Open paper; a cell with no paper takes a typed score (Enter saves and opens the next student), Excuse, Mark missing or Clear. A scanned paper's marks still change only in Review.
+- **Add a grade** for work Lulia did not scan (a lab, an IXL score). A column's menu opens the sheet, **copies its scores in class-number order** for a school's grade system, changes its kind of work, or hides it.
+- **What counts:** every point the same (the default) or weights by kind of work (tests, quizzes, classwork, homework, exit tickets); exit tickets do not count unless asked; missing work counts as 0 only if the teacher says so. Quarters are set once for every class and the gradebook opens on the current one.
+- **Cards:** class average, papers waiting for you (with a link to Review), missing work (with a filter), and students under 70% with the class's weakest standard.
+- **By standard:** Got it, Getting there or Not yet per student and standard, from approved questions tagged with it. A student's page shows their kinds of work, missing work, the standards they were marked down on most, every paper, Make practice on their weakest standard, and prints as a **Student report**.
+- The Excel, CSV and Google Sheets gradebook now carry typed scores and the gradebook's own overall.
+- `tools/gradebook.py` (no model), `routers/gradebook.py`; tables `gradebook_settings`, `gradebook_terms`, `gradebook_columns`, `gradebook_marks` (alembic 0039).
+- Tests: `tests/test_gradebook.py`, `dashboard/tests/gradebook.test.mjs`.
+
 ## Phase 88 — Mark days off on the Calendar (2026-11-26)
 
 Brian could not find a way to add a no-school day by hand. One existed, as small grey "Mark day" text under each date in Week view, and Month view had none; a break meant marking each day.

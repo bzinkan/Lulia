@@ -1,0 +1,395 @@
+'use client';
+// The gradebook (Phase 89): one class's students against its graded work. A scanned
+// paper shows here as soon as Lulia marks it (dashed, a draft) and counts once the
+// teacher approves it in Review. The teacher's own scores, excuses and missing marks
+// are kept here. No model call: the page only reads and shows.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ChevronDown, Download, Eye, Loader2, Plus } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import ClassFiles from '@/components/exports/ClassFiles';
+import {
+  CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
+} from '@/lib/gradebook.mjs';
+import { AddGradeModal, CellPopover, ColumnMenu, SettingsModal, TermsModal } from './GradebookModals';
+import Overall from './Overall';
+import StudentPanel from './StudentPanel';
+
+const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
+
+function Seg({ value, onChange, options }) {
+  return (
+    <div className="inline-flex p-[3px] rounded-xl" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+      {options.map(([id, label]) => (
+        <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
+          className="px-3 py-1.5 rounded-[9px] text-[12px] font-bold whitespace-nowrap"
+          style={{ background: value === id ? 'var(--coral)' : 'transparent', color: value === id ? 'white' : 'var(--text-mid)' }}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function cellStyle(cell, column, selected) {
+  const base = { minWidth: 64, height: 28 };
+  const ring = selected ? { outline: '2.5px solid var(--coral)', outlineOffset: 1 } : {};
+  switch (cell?.state) {
+    case 'ready': return { ...base, ...ring, color: 'var(--text-light)', fontStyle: 'italic', border: '1.5px dashed #D9CBB8', background: 'white' };
+    case 'needs_you': return { ...base, ...ring, color: '#B7791F', border: '1.5px solid #B7791F', background: '#FFF7E6' };
+    case 'missing': return { ...base, ...ring, color: '#C2412D', background: '#F8E1DA', fontSize: 11.5, fontWeight: 800 };
+    case 'excused': return { ...base, ...ring, color: 'var(--text-light)', background: '#F3EEE6', fontSize: 11.5, fontWeight: 800 };
+    case 'approved':
+    case 'typed': return { ...base, ...ring, color: isLow(cell, column) ? '#C2412D' : 'var(--text-dark)' };
+    default: return { ...base, ...ring, color: '#CDBFAE' };
+  }
+}
+
+function Card({ label, value, children }) {
+  return (
+    <div className="rounded-[16px] px-4 py-3 min-w-0" style={card}>
+      <div className="text-[10.5px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>{label}</div>
+      <div className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{value}</div>
+      <div className="text-[12px] leading-snug" style={{ color: 'var(--text-mid)' }}>{children}</div>
+    </div>
+  );
+}
+
+function names(list, limit = 3) {
+  if (!list.length) return '';
+  return list.slice(0, limit).join(', ') + (list.length > limit ? ` and ${list.length - limit} more` : '');
+}
+
+function CountsLine({ settings, onEdit }) {
+  const chip = 'text-[11px] font-extrabold px-2.5 py-[3px] rounded-full bg-white';
+  const chips = settings.weighted
+    ? CATEGORY_ORDER.filter((c) => Number(settings.weights[c]) > 0).map((c) => `${CATEGORY_LABELS[c]} ${Math.round(settings.weights[c])}%`)
+    : ['Every point counts the same'];
+  const off = settings.weighted
+    ? CATEGORY_ORDER.filter((c) => !(Number(settings.weights[c]) > 0)).map((c) => CATEGORY_LABELS[c])
+    : (settings.exit_tickets_count ? [] : ['Exit tickets']);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[12px] mb-2.5" style={{ color: 'var(--text-mid)' }}>
+      <span>Counts toward the grade:</span>
+      {chips.map((c) => <span key={c} className={chip} style={{ border: '1px solid var(--border)' }}>{c}</span>)}
+      {off.length > 0 && <span className={chip} style={{ border: '1px solid var(--border)' }}>{off.join(', ')} don&apos;t count</span>}
+      <span className={chip} style={{ border: '1px solid var(--border)' }}>
+        {settings.missing_counts_zero ? 'Missing counts as 0' : 'Missing doesn’t count until you enter it'}
+      </span>
+      <button type="button" onClick={onEdit} className="font-extrabold" style={{ color: 'var(--coral)' }}>Edit</button>
+    </div>
+  );
+}
+
+function AssignmentGrid({ data, columns, students, mode, selected, onCell, onColumn, onStudent }) {
+  return (
+    <table className="w-full text-[13px] border-collapse">
+      <thead>
+        <tr style={{ background: 'var(--cream)' }}>
+          <th className="sticky left-0 z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]"
+            style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>Student</th>
+          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Overall</th>
+          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Missing</th>
+          {columns.map((c) => {
+            const [label, colour] = columnType(c);
+            return (
+              <th key={c.key} className="text-left align-bottom px-2 py-2.5 min-w-[112px] max-w-[150px]"
+                style={{ opacity: c.hidden || !c.counts ? 0.72 : 1 }}>
+                <button type="button" onClick={(e) => onColumn(c, e.currentTarget.getBoundingClientRect())}
+                  className="text-left w-full" title="Open, copy scores, change kind or hide">
+                  <span className="inline-block text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-px rounded-[5px] mb-1 text-white"
+                    style={{ background: colour }}>{label}</span>
+                  <span className="block text-[12px] font-extrabold leading-tight line-clamp-2" style={{ color: 'var(--text-dark)' }}>{c.title}</span>
+                  <span className="block text-[10.5px] font-semibold mt-0.5" style={{ color: 'var(--text-light)' }}>
+                    {[shortDate(c.date), c.possible ? `${c.possible} pts` : null].filter(Boolean).join(' · ')}
+                  </span>
+                  <span className="block text-[11px] font-extrabold mt-1" style={{ color: 'var(--text-mid)' }}>
+                    {c.hidden ? 'Hidden' : !c.counts ? 'Doesn’t count'
+                      : c.average != null ? `${Math.round(c.average)}% average` : c.waiting ? 'Waiting for you' : '–'}
+                  </span>
+                </button>
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      <tbody>
+        {students.map((s) => (
+          <tr key={s.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
+            <td className="sticky left-0 z-[1] px-2 py-1.5 whitespace-nowrap" style={{ background: 'var(--warm-card)' }}>
+              <span className="inline-block w-[22px] mr-1.5 text-right text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{s.class_number ?? ''}</span>
+              <button type="button" onClick={() => onStudent(s.student_id)} className="font-bold text-left whitespace-nowrap hover:underline"
+                style={{ color: 'var(--text-dark)' }}>
+                {s.name}{s.former ? <span className="ml-1 text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>(left)</span> : null}
+              </button>
+            </td>
+            <td className="px-2"><Overall value={s.overall} /></td>
+            <td className="px-2 text-[12px] font-extrabold whitespace-nowrap" style={{ color: '#C2412D' }}>
+              {s.missing.length ? `${s.missing.length} missing` : ''}
+            </td>
+            {columns.map((c) => {
+              const cell = s.cells[c.key];
+              const isSel = selected && selected.studentId === s.student_id && selected.key === c.key;
+              return (
+                <td key={c.key} className="px-2 py-1">
+                  <button type="button" onClick={(e) => onCell(s, c, e.currentTarget.getBoundingClientRect())}
+                    className="inline-flex items-center justify-center px-2 rounded-lg text-[13px] font-bold"
+                    style={cellStyle(cell, c, isSel)}
+                    title={cell?.state === 'ready' ? 'Draft: scanned, not approved yet' : cell?.state === 'needs_you' ? 'Needs you in Review' : undefined}>
+                    {cellText(cell, c, mode)}
+                  </button>
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function StandardsGrid({ data, students, onStudent }) {
+  const { codes, cells, words } = data.standards;
+  if (!codes.length) {
+    return <p className="p-8 text-center text-[13px]" style={{ color: 'var(--text-mid)' }}>
+      Nothing approved yet that is tagged with a standard. Approve some papers and each standard shows here.</p>;
+  }
+  return (
+    <table className="w-full text-[13px] border-collapse">
+      <thead>
+        <tr style={{ background: 'var(--cream)' }}>
+          <th className="sticky left-0 z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]"
+            style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>Student</th>
+          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Overall</th>
+          {codes.map((code) => (
+            <th key={code} className="text-left align-bottom px-2 py-2.5 min-w-[120px] max-w-[170px]">
+              <span className="block text-[12.5px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{code}</span>
+              <span className="block text-[10.5px] font-semibold leading-tight line-clamp-2" style={{ color: 'var(--text-mid)' }}>{words[code] || ''}</span>
+              {data.standards.class[code] != null && (
+                <span className="block text-[11px] font-extrabold mt-1" style={{ color: 'var(--text-mid)' }}>Class {Math.round(data.standards.class[code])}%</span>
+              )}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {students.map((s) => (
+          <tr key={s.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
+            <td className="sticky left-0 z-[1] px-2 py-1.5 whitespace-nowrap" style={{ background: 'var(--warm-card)' }}>
+              <span className="inline-block w-[22px] mr-1.5 text-right text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{s.class_number ?? ''}</span>
+              <button type="button" onClick={() => onStudent(s.student_id)} className="font-bold text-left whitespace-nowrap hover:underline"
+                style={{ color: 'var(--text-dark)' }}>{s.name}</button>
+            </td>
+            <td className="px-2"><Overall value={s.overall} /></td>
+            {codes.map((code) => {
+              const c = (cells[s.student_id] || {})[code];
+              const lv = c && LEVELS[c.level];
+              return (
+                <td key={code} className="px-2 py-1">
+                  {lv ? (
+                    <span className="inline-flex items-center justify-center min-w-[96px] h-[26px] rounded-full text-[11.5px] font-extrabold"
+                      title={`${c.correct} of ${c.total} questions right`} style={{ background: lv[1], color: lv[2] }}>{lv[0]}</span>
+                  ) : <span className="text-[11.5px] font-bold" style={{ color: '#CDBFAE' }}>Not checked</span>}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export default function Gradebook({ classId, className, onReview }) {
+  const [termId, setTermId] = useState(null);
+  const [view, setView] = useState('assign');
+  const [mode, setMode] = useState('points');
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [modal, setModal] = useState(null);
+  const [pop, setPop] = useState(null);
+  const [colMenu, setColMenu] = useState(null);
+  const [studentId, setStudentId] = useState(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const load = useCallback(async () => {
+    if (!classId) return;
+    setLoading(true); setError(null);
+    try {
+      setData(await apiFetch(`/api/v1/gradebook/classes/${classId}${termId ? `?term_id=${termId}` : ''}`));
+    } catch {
+      setError('The gradebook could not be loaded. Try again in a moment.');
+    } finally {
+      setLoading(false);
+    }
+  }, [classId, termId]);
+
+  useEffect(() => { setData(null); setPop(null); setStudentId(null); }, [classId]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+
+  const columns = useMemo(() => (data ? data.columns.filter((c) => showHidden || !c.hidden) : []), [data, showHidden]);
+  const hiddenCount = data ? data.columns.filter((c) => c.hidden).length : 0;
+  const students = useMemo(() => {
+    if (!data) return [];
+    return onlyMissing ? data.students.filter((s) => s.missing.length) : data.students;
+  }, [data, onlyMissing]);
+
+  if (!classId) {
+    return <div className="rounded-card p-10 text-center text-[13.5px]" style={{ ...card, color: 'var(--text-mid)' }}>
+      Choose a class in the tabs at the top to see its gradebook.</div>;
+  }
+  if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
+  if (!data) return <div className="py-12 flex justify-center"><Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--coral)' }} /></div>;
+
+  const { summary, settings } = data;
+  const waiting = (summary.waiting?.ready || 0) + (summary.waiting?.needs_you || 0);
+  const termValue = data.term ? data.term.term_id : 'all';
+  const weakest = data.standards?.weakest;
+  const student = studentId ? data.students.find((s) => s.student_id === studentId) : null;
+  const popStudent = pop ? data.students.find((s) => s.student_id === pop.studentId) : null;
+  const popColumn = pop ? data.columns.find((c) => c.key === pop.key) : null;
+
+  function openCell(s, c, rect) { setColMenu(null); setPop({ studentId: s.student_id, key: c.key, rect }); }
+  function nextCell() {
+    if (!pop) return;
+    const i = students.findIndex((s) => s.student_id === pop.studentId);
+    const next = students[i + 1];
+    if (!next) { setPop(null); return; }
+    const rect = pop.rect ? { ...pop.rect, top: pop.rect.top + 37, bottom: pop.rect.bottom + 37, left: pop.rect.left } : null;
+    setPop({ studentId: next.student_id, key: pop.key, rect });
+  }
+
+  return (
+    <div className="relative">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2.5 mb-3">
+        <Seg value={view} onChange={setView} options={[['assign', 'By assignment'], ['std', 'By standard']]} />
+        {view === 'assign' && <Seg value={mode} onChange={setMode} options={[['points', 'Points'], ['percent', 'Percent']]} />}
+        <label className="sr-only" htmlFor="gb-term">Term</label>
+        <select id="gb-term" value={termValue}
+          onChange={(e) => (e.target.value === '__setup' ? setModal({ type: 'terms' }) : setTermId(e.target.value))}
+          className="px-3 py-2 rounded-xl text-[12px] font-bold bg-white" style={{ border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+          {data.terms.map((t) => <option key={t.term_id} value={t.term_id}>{t.name}</option>)}
+          <option value="all">All year</option>
+          <option value="__setup">{data.terms.length ? 'Change terms…' : 'Set up quarters…'}</option>
+        </select>
+        {loading && <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--text-light)' }} />}
+        <div className="flex-1" />
+        {hiddenCount > 0 && (
+          <button type="button" onClick={() => setShowHidden(!showHidden)} className="flex items-center gap-1 text-[12px] font-bold"
+            style={{ color: 'var(--text-mid)' }}>
+            <Eye className="w-3.5 h-3.5" /> {showHidden ? 'Hide hidden columns' : `${hiddenCount} hidden`}
+          </button>
+        )}
+        <button type="button" onClick={() => setModal({ type: 'add' })}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+          <Plus className="w-3.5 h-3.5" /> Add a grade
+        </button>
+        <div className="relative">
+          <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
+            style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+            <Download className="w-3.5 h-3.5" /> Export <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+          {exportOpen && (
+            <div className="absolute right-0 top-full mt-2 z-30 rounded-2xl p-3 w-[340px]"
+              style={{ ...card, background: 'white', boxShadow: '0 12px 36px rgba(60,40,20,.18)' }}>
+              <p className="text-[12px] mb-2" style={{ color: 'var(--text-mid)' }}>
+                The whole year&apos;s counted grades: approved papers and the scores you typed. It opens in Excel or Google Sheets.
+              </p>
+              <ClassFiles classId={classId} className={className || data.class.name} sheet="gradebook" primary={false} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+        <Card label="Class average" value={summary.class_average != null ? `${Math.round(summary.class_average)}%` : '–'}>
+          {data.term ? `${data.term.name}, approved work` : 'All year, approved work'}
+        </Card>
+        <Card label="Waiting for you" value={`${waiting} ${waiting === 1 ? 'paper' : 'papers'}`}>
+          {waiting ? <>{summary.waiting.ready} ready, {summary.waiting.needs_you} need you
+            {onReview && <> · <button type="button" onClick={onReview} className="font-extrabold" style={{ color: 'var(--coral)' }}>Review ›</button></>}</>
+            : 'Nothing to approve.'}
+        </Card>
+        <Card label="Missing" value={`${summary.missing} ${summary.missing === 1 ? 'paper' : 'papers'}`}>
+          {summary.missing ? <>{names(summary.missing_students)} · <button type="button" onClick={() => setOnlyMissing(!onlyMissing)}
+            className="font-extrabold" style={{ color: 'var(--coral)' }}>{onlyMissing ? 'Show everyone' : 'Show only them'} ›</button></>
+            : 'Every scanned sheet came back.'}
+        </Card>
+        <Card label="Under 70%" value={`${summary.under.length} ${summary.under.length === 1 ? 'student' : 'students'}`}>
+          {weakest ? <>Weakest: {weakest.code} ({Math.round(weakest.percent)}%) · <Link href="/reteach" className="font-extrabold"
+            style={{ color: 'var(--coral)' }}>Make a reteach ›</Link></> : summary.under.length ? names(summary.under) : 'Nobody yet.'}
+        </Card>
+      </div>
+
+      {view === 'assign' ? <CountsLine settings={settings} onEdit={() => setModal({ type: 'settings' })} />
+        : <div className="flex flex-wrap items-center gap-2 text-[12px] mb-2.5" style={{ color: 'var(--text-mid)' }}>
+            Each standard from approved questions tagged with it:
+            {Object.entries({ got: 'Got it 80%+', near: 'Getting there 60–79%', not: 'Not yet under 60%' }).map(([k, label]) => (
+              <span key={k} className="text-[11px] font-extrabold px-2.5 py-[3px] rounded-full" style={{ background: LEVELS[k][1], color: LEVELS[k][2] }}>{label}</span>
+            ))}
+          </div>}
+
+      {/* Grid */}
+      <div className="rounded-[18px] overflow-x-auto" style={card}>
+        {data.columns.length === 0 && view === 'assign' ? (
+          <div className="p-10 text-center text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
+            Nothing here yet{data.term ? ` for ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, or add a grade.
+          </div>
+        ) : students.length === 0 ? (
+          <div className="p-10 text-center text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
+            This class has no students yet. Add them in the class folder&apos;s Students tab.
+          </div>
+        ) : view === 'assign' ? (
+          <AssignmentGrid data={data} columns={columns} students={students} mode={mode} selected={pop}
+            onCell={openCell} onColumn={(c, rect) => { setPop(null); setColMenu({ key: c.key, rect }); }} onStudent={setStudentId} />
+        ) : (
+          <StandardsGrid data={data} students={students} onStudent={setStudentId} />
+        )}
+      </div>
+      {view === 'assign' && data.columns.length > 0 && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2.5 text-[11px]" style={{ color: 'var(--text-mid)' }}>
+          {[['white', '1px solid var(--border)', 'Approved, counts'], ['white', '1.5px dashed #D9CBB8', 'Draft: scanned, not approved yet'],
+            ['#FFF7E6', '1.5px solid #B7791F', 'Needs you in Review'], ['#F8E1DA', 'none', 'Missing'], ['#F3EEE6', 'none', 'Excused']].map(([bg, border, label]) => (
+            <span key={label} className="flex items-center gap-1.5">
+              <i className="inline-block w-[22px] h-[14px] rounded" style={{ background: bg, border }} />{label}
+            </span>
+          ))}
+          <span>Newest work on the left. Click a score to change it, a name for the student, a column to copy its scores.</span>
+        </div>
+      )}
+
+      {toast && (
+        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-[13px] font-bold text-white"
+          style={{ background: 'var(--text-dark)' }}>{toast}</div>
+      )}
+
+      {pop && popStudent && popColumn && (
+        <CellPopover classId={classId} student={popStudent} column={popColumn} cell={popStudent.cells[popColumn.key]}
+          rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} />
+      )}
+      {colMenu && (() => {
+        const column = data.columns.find((c) => c.key === colMenu.key);
+        return column ? <ColumnMenu classId={classId} column={column} students={data.students} rect={colMenu.rect}
+          onClose={() => setColMenu(null)} onSaved={load} onToast={setToast} /> : null;
+      })()}
+      {student && (
+        <StudentPanel classId={classId} className={className || data.class.name} student={student} data={data}
+          onClose={() => setStudentId(null)} />
+      )}
+      {modal?.type === 'settings' && <SettingsModal classId={classId} settings={settings} onClose={() => setModal(null)} onSaved={load} />}
+      {modal?.type === 'terms' && <TermsModal terms={data.terms} onClose={() => setModal(null)}
+        onSaved={() => { setModal(null); if (termId === null) load(); else setTermId(null); }} />}
+      {modal?.type === 'add' && <AddGradeModal classId={classId} onClose={() => setModal(null)}
+        onSaved={() => { setModal(null); load(); setToast('Added. Click a cell in the new column to type a score.'); }} />}
+    </div>
+  );
+}

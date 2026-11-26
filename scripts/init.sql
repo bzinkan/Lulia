@@ -1330,3 +1330,50 @@ ON CONFLICT (key) DO NOTHING;
 
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- The gradebook (Phase 89, alembic 0039): a class's weights, a teacher's terms, sheet
+-- column settings and added columns, and what the teacher typed into a cell.
+CREATE TABLE gradebook_settings (
+    class_id UUID PRIMARY KEY REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    weighted BOOLEAN NOT NULL DEFAULT false,
+    weights JSONB NOT NULL DEFAULT '{}'::jsonb,
+    exit_tickets_count BOOLEAN NOT NULL DEFAULT false,
+    missing_counts_zero BOOLEAN NOT NULL DEFAULT false,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE gradebook_terms (
+    term_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    name VARCHAR(40) NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    CHECK (end_date >= start_date)
+);
+CREATE INDEX idx_gradebook_terms_teacher ON gradebook_terms (teacher_id, start_date);
+
+CREATE TABLE gradebook_columns (
+    column_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    title VARCHAR(120),
+    category VARCHAR(20),
+    points_possible DECIMAL,
+    due_date DATE,
+    hidden BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (class_id, assignment_id)
+);
+
+CREATE TABLE gradebook_marks (
+    mark_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    column_id UUID NOT NULL REFERENCES gradebook_columns(column_id) ON DELETE CASCADE,
+    student_id UUID NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+    status VARCHAR(10) NOT NULL CHECK (status IN ('score', 'excused', 'missing')),
+    points DECIMAL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (column_id, student_id)
+);
