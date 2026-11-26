@@ -214,6 +214,75 @@ def dated_pacing(days: dict[date, list[str]]) -> dict | None:
     return {"units": units, "errors": []} if lessons >= 3 else None
 
 
+LESSON_NO = re.compile(r"(?<![A-Za-z])L(\d{1,2})\b|\blesson\s*(\d{1,2})\b", re.I)
+
+
+def _lesson_no(lines: list[str]) -> str | None:
+    for line in lines:
+        if match := LESSON_NO.search(line):
+            return match.group(1) or match.group(2)
+    return None
+
+
+def _letters(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9&]+", text.lower()))
+
+
+def _day_label(iso: str) -> str:
+    day = date.fromisoformat(iso)
+    return f"{day.strftime('%a')}, {day.strftime('%b')} {day.day}"
+
+
+def join_lesson_days(units: list[dict]) -> list[dict]:
+    """One lesson over every day a calendar gives it (Phase 83). Brian's calendar writes
+    "L2 graph polygons" on Wednesday and Thursday: that is one lesson of two days, not
+    two lessons. Days join when they are next to each other in the unit and name the
+    same lesson number, or when a day without a number repeats the words of the day
+    before ("Multiply decimals" after "L2 multiply decimals"). A test or quiz day never
+    joins. Each joined lesson keeps all its dates (`planned_dates`) and one period a day.
+    """
+    out = []
+    for unit in units:
+        lessons: list[dict] = []
+        for lesson in unit.get("lessons", []):
+            lines = [part.strip() for part in (lesson.get("title") or "").split(" · ") if part.strip()]
+            number = _lesson_no(lines)
+            last = lessons[-1] if lessons else None
+            joins = (
+                last is not None and lesson.get("planned_date") and last["_days"]
+                and lesson.get("kind") != "assessment" and last.get("kind") != "assessment"
+                and (
+                    (number is not None and number == last["_number"])
+                    or (number is None and len(_letters(" ".join(lines))) >= 6
+                        and _letters(" ".join(lines)) in _letters(" ".join(last["_lines"])))
+                )
+            )
+            if joins:
+                last["_days"].append((lesson["planned_date"], lines))
+                last["_lines"] += lines
+                continue
+            lessons.append({**lesson, "_number": number, "_lines": list(lines),
+                            "_days": [(lesson["planned_date"], lines)] if lesson.get("planned_date") else []})
+        finished = []
+        for lesson in lessons:
+            days, number = lesson.pop("_days"), lesson.pop("_number")
+            lines = lesson.pop("_lines")
+            if len(days) > 1:
+                code = f"L{number}" if number else None
+                named = next((line for line in lines if code and line.upper().startswith(code)
+                              and len(line.split()) > 1), None)
+                title = named or lesson["title"]
+                story = "; ".join(f"{_day_label(day)}: {' · '.join(day_lines)}" for day, day_lines in days)
+                lesson.update(
+                    title=title[:160], periods=len(days), planned_date=days[0][0],
+                    planned_dates=[day for day, _ in days],
+                    objective=f"{title}, {len(days)} days in your calendar. {story}"[:600],
+                )
+            finished.append(lesson)
+        out.append({**unit, "lessons": finished})
+    return out
+
+
 MIN_PLANNER_DAYS = 10
 
 

@@ -98,6 +98,7 @@ def _fetch_google(class_id: str, teacher_id: str) -> list[dict]:
                               jsonb_array_elements(CASE WHEN jsonb_typeof(u -> 'lessons') = 'array'
                                                         THEN u -> 'lessons' ELSE '[]'::jsonb END) l
                                WHERE l ? 'planned_date') AS dated,
+                      s.data ? 'planner' AS planner,
                       COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.data #> '{units_guide,units}') = 'array'
                                                        THEN s.data #> '{units_guide,units}' END), 0) AS units,
                       COALESCE((SELECT sum(ks.chunk_count) FROM knowledge_sources ks
@@ -123,7 +124,9 @@ def _google_line(source: dict) -> str:
     found = []
     if source.get("units"):
         found.append(f"{source['units']} units with their names, lesson counts and days")
-    if source.get("lessons"):
+    if source.get("lessons") and source.get("planner"):
+        found.append(f"lessons for {source['lessons']} school days for your pacing")
+    elif source.get("lessons"):
         found.append(f"{source['lessons']} {'dated ' if source.get('dated') else ''}lessons for your pacing")
     if source.get("days_off"):
         found.append(f"{source['days_off']} days off for your Calendar")

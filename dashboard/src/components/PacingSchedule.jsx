@@ -21,6 +21,9 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
       <legend className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-mid)' }}>Lessons by day</legend>
       {slots.map(slot => {
         const lesson = lessonsById.get(slot.lesson_id);
+        // A lesson the calendar gives several days says which of them this is (Phase 83).
+        const dates = lesson?.planned_dates || [];
+        const dayOf = dates.includes(slot.date) ? `Day ${dates.indexOf(slot.date) + 1} of ${dates.length}` : null;
         return (
           <div key={slot.date} className="grid sm:grid-cols-[minmax(74px,auto)_1fr] gap-2 rounded-xl p-2.5"
             style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
@@ -36,6 +39,7 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
               </select>
               {lesson && (
                 <div className="mt-1.5 space-y-1">
+                  {dayOf && <p className="text-[12px] font-bold" style={{ color: 'var(--coral)' }}>{dayOf}</p>}
                   <PacingLessonReference lesson={lesson} />
                   {lesson.objective && <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>}
                   {lesson.target_standards?.length > 0 && (

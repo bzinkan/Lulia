@@ -298,7 +298,10 @@ def test_paced_preview_uses_school_days_and_preserves_lesson_through_revision(co
     )
     assert all(item["fresh"] and item["work_order"]["standards_origin"] == "pacing" for item in built)
     assert "compare evidence" in built[0]["work_order"]["topic"] and "Zandria" not in built[0]["work_order"]["topic"]
-    assert "membrane's function" in built[1]["work_order"]["topic"]
+    # Each lesson day gets its worksheet and an exit ticket (Phase 84).
+    assert [(b["day"], b["template"]) for b in built] == [
+        ("tue", "worksheet"), ("tue", "exit_ticket"), ("thu", "worksheet"), ("thu", "exit_ticket")]
+    assert "membrane's function" in next(b for b in built if b["day"] == "thu")["work_order"]["topic"]
     plan_id = preview["plan_id"]
     forbidden_edit = httpx.put(f"{API}/api/v1/plans/{plan_id}/modify", headers=_auth(teacher),
                               json={"daily_plans": [_day("fri")]}, timeout=15)
@@ -308,7 +311,7 @@ def test_paced_preview_uses_school_days_and_preserves_lesson_through_revision(co
     ids = [material["assignment_id"] for material in materials]
     assert _sql(
         "SELECT assigned_date FROM assignments WHERE assignment_id = ANY(%s::uuid[]) ORDER BY assigned_date", ids,
-    ) == [(date(2026, 12, 1),), (date(2026, 12, 3),)]
+    ) == [(date(2026, 12, 1),), (date(2026, 12, 1),), (date(2026, 12, 3),), (date(2026, 12, 3),)]
 
 
 # ------------------------------------------------------------------ telling Lulia what to change

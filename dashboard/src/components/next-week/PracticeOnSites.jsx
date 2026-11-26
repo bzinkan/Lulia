@@ -24,7 +24,7 @@ function problem(error) {
  *
  * days: [{ key: 'mon', label: 'Mon, Nov 30' }]. lines: [{ day, site, what, ref }].
  */
-export default function PracticeOnSites({ classId, days, lines, onChange, disabled = false }) {
+export default function PracticeOnSites({ classId, days, lines, onChange, disabled = false, footer = null }) {
   const [sites, setSites] = useState(null);
   const [catalog, setCatalog] = useState([]);
   const [saved, setSaved] = useState([]);
@@ -91,6 +91,16 @@ export default function PracticeOnSites({ classId, days, lines, onChange, disabl
       <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
         Practice your class does on another site this week. Lulia plans around it and puts it on the day; it doesn&apos;t make it.
       </p>
+      {sites.length > 0 && !editing && (
+        <div className="flex flex-wrap gap-1.5 mt-2" aria-label="Your sites">
+          {sites.map(site => (
+            <span key={site.id} className="rounded-full px-2.5 py-1 text-[12px] font-bold"
+              style={{ background: 'white', border: '1px solid var(--coral)', color: 'var(--coral)' }}>
+              {site.name}
+            </span>
+          ))}
+        </div>
+      )}
 
       {(editing || sites.length === 0) && (
         <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
@@ -182,6 +192,7 @@ export default function PracticeOnSites({ classId, days, lines, onChange, disabl
           )}
         </div>
       )}
+      {footer}
       {error && <p role="alert" className="mt-2 text-[12px]" style={{ color: 'var(--red, #B91C1C)' }}>{error}</p>}
     </div>
   );

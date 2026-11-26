@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from copy import deepcopy
 
@@ -109,13 +110,30 @@ def full_name(word: str, unit: dict) -> str:
     return f"{word} {unit['number']}: {unit['name']}" if unit.get("number") is not None else unit["name"]
 
 
+def per_lesson(lessons: int | None, days: int | None) -> str | None:
+    """'about 3–4 days a lesson' from a whole unit's lessons and days, or None."""
+    if not lessons or not days:
+        return None
+    low, high = max(1, math.floor(days / lessons)), max(1, math.ceil(days / lessons))
+    if low == high:
+        return f"about {low} day{'s' if low > 1 else ''} a lesson"
+    return f"about {low}–{high} days a lesson"
+
+
 def describe(unit: dict) -> str:
-    """'4 lessons, about 14 days' plus the guide's notes, for the planner and the teacher."""
-    size = ", ".join(part for part in (
-        f"{unit['lessons']} lessons" if unit.get("lessons") else "",
-        f"about {unit['days']} days" if unit.get("days") else "",
-    ) if part)
-    text = f"{size} in the pacing guide" if size else ""
+    """What the guide says about the whole unit, never as one lesson's length (Phase 83):
+    'the pacing guide plans 4 lessons in about 14 days for the whole unit, about 3–4 days
+    a lesson', plus the guide's notes, for the planner and the teacher."""
+    lessons, days = unit.get("lessons"), unit.get("days")
+    if lessons and days:
+        text = (f"the pacing guide plans {lessons} lessons in about {days} days for the whole unit, "
+                f"{per_lesson(lessons, days)}")
+    elif lessons:
+        text = f"the pacing guide plans {lessons} lessons for the whole unit"
+    elif days:
+        text = f"the pacing guide plans about {days} days for the whole unit"
+    else:
+        text = ""
     if unit.get("notes"):
         text = f"{text}. Guide note: {'; '.join(unit['notes'])}" if text else f"Guide note: {'; '.join(unit['notes'])}"
     return text
@@ -154,6 +172,9 @@ def name_units(units: list[dict], guide: dict | None) -> list[dict]:
         unit["name"] = full_name(word, found)[:160]
         about = describe(found)
         for lesson in unit.get("lessons", []):
-            objective = f"{lesson.get('objective') or lesson.get('title')}. {unit['name']}"
-            lesson["objective"] = (f"{objective}, {about}." if about else f"{objective}.")[:600]
+            objective = (lesson.get("objective") or lesson.get("title") or "").rstrip(". ")
+            if lesson.get("periods", 1) == 1 and lesson.get("planned_date"):
+                objective += ", planned for 1 day"
+            lesson["objective"] = (f"{objective}. In {unit['name']}, {about}." if about
+                                   else f"{objective}. {unit['name']}.")[:600]
     return units

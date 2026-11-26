@@ -19,6 +19,7 @@ import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
+import BoardView from '@/components/BoardView';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
@@ -26,12 +27,19 @@ import {
   peekPlanningNote, planningNoteCapacity, queuePlanningNote, rememberPlanningNote,
 } from '@/lib/integrationHandoff.mjs';
 
+// What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day.
+// Slides are made from a finished sheet after approval.
 const MATERIALS = [
-  { id: 'worksheet', label: 'Worksheet', icon: FileText },
-  { id: 'quiz_test', label: 'Exit ticket + quiz', icon: CheckCircle },
-  { id: 'interactive', label: 'Interactive', icon: Sparkles },
-  { id: 'slides', label: 'Slides', icon: BookOpen },
+  { id: 'worksheet', label: 'Worksheet', hint: 'One per lesson', icon: FileText },
+  { id: 'quiz_test', label: 'Exit ticket + quiz', hint: 'Every day; a quiz on test days', icon: CheckCircle },
 ];
+const GROUPINGS = [
+  { id: 'partner', label: 'Partner work' },
+  { id: 'group', label: 'Group work' },
+  { id: 'stations', label: 'Stations' },
+];
+const CLASS_LENGTHS = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100, 110, 120];
+const SLIDE_SOURCES = new Set(['worksheet', 'morning_work', 'homework_packet', 'quiz_test', 'exit_ticket']);
 
 const ARTIFACT_ACTIONS = [
   { id: 'regenerate', label: 'Regenerate', icon: RefreshCw },
@@ -155,6 +163,13 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [lessonChoices, setLessonChoices] = useState({});
   const [focusRefresh, setFocusRefresh] = useState(0);
   const [practiceLines, setPracticeLines] = useState([]);
+  const [practiceSaving, setPracticeSaving] = useState(false);
+  const [practiceNotice, setPracticeNotice] = useState('');
+  // How long the class is and how it may be grouped, kept on the class (Phase 84).
+  const [periodLength, setPeriodLength] = useState(null);
+  const [grouping, setGrouping] = useState([]);
+  const [boardDay, setBoardDay] = useState(null);
+  const [slides, setSlides] = useState({});
   const weekDate = iso(weekStart);
 
   // Reading a day and asking for changes
@@ -205,6 +220,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     apiFetch(`/api/v1/next-week/focus?${params}`, { signal: request.signal }).then(data => {
       if (request.signal.aborted) return;
       const unit = data.units.find(item => item.unit_id === data.current_unit_id);
+      if (data.class_settings) {
+        setPeriodLength(data.class_settings.period_length_minutes);
+        setGrouping(data.class_settings.grouping || []);
+      }
       setFocus(data);
       setUnitId(unit?.unit_id || '');
       setPickedCodes(defaultCodes(unit));
@@ -241,6 +260,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     ? selectedPacingSlots.map(slot => slot.date)
     : Array.from({ length: selectedDayCount }, (_, i) => { const d = new Date(`${weekDate}T12:00:00`); d.setDate(d.getDate() + i); return iso(d); }));
   const planPractice = plan?.practice || plan?.plan_data?.practice || [];
+  const practicePayload = practiceLines
+    .filter(line => line.what.trim() && practiceDays.some(day => day.key === line.day))
+    .map(({ day, site, what, ref }) => ({ day, site, what: what.trim(), ...(ref ? { ref } : {}) }));
+  const practiceKey = list => JSON.stringify(list.map(line => [line.day, line.site, line.what, line.ref || null]));
+  const practiceChanged = Boolean(plan?.plan_id) && practiceKey(practicePayload) !== practiceKey(planPractice);
   const legacyReady = chosenUnit
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
     : note.trim().length > 0;
@@ -403,6 +427,61 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setInclude(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   }
 
+  async function saveClassSettings(change) {
+    if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
+    if (change.grouping) setGrouping(change.grouping);
+    try {
+      const saved = await apiFetch('/api/v1/next-week/class-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: activeClassId, ...change }),
+      });
+      setPeriodLength(saved.period_length_minutes);
+      setGrouping(saved.grouping || []);
+    } catch (e) {
+      setError(plainError(e));
+    }
+  }
+
+  // Slides from a finished sheet of the approved week (Phase 84): the same deck Create makes.
+  async function makeSlides(assignmentId) {
+    const planId = pack?.plan_id || plan?.plan_id;
+    if (!planId || slides[assignmentId]?.busy) return;
+    setSlides(prev => ({ ...prev, [assignmentId]: { busy: true } }));
+    try {
+      const made = await apiFetch(`/api/v1/next-week/${planId}/slides`, {
+        method: 'POST',
+        body: JSON.stringify({ assignment_id: assignmentId }),
+      });
+      setSlides(prev => ({ ...prev, [assignmentId]: { deckId: made.deck_id, summary: made.summary } }));
+    } catch (e) {
+      setSlides(prev => ({ ...prev, [assignmentId]: { error: plainError(e) } }));
+    }
+  }
+
+  async function makeAllSlides(items) {
+    for (const item of items) {
+      if (!slides[item.assignment_id]?.deckId) await makeSlides(item.assignment_id);
+    }
+  }
+
+  // Practice added or changed after the preview is built goes onto it, with no new preview (Phase 82).
+  async function savePracticeToPreview() {
+    if (!plan?.plan_id || practiceSaving) return;
+    setPracticeSaving(true); setPracticeNotice(''); setError(null);
+    try {
+      const data = await apiFetch(`/api/v1/next-week/${plan.plan_id}/practice`, {
+        method: 'PUT',
+        body: JSON.stringify({ practice: practicePayload }),
+      });
+      setPlan(prev => ({ ...prev, practice: data.practice, plan_data: prev?.plan_data ? { ...prev.plan_data, practice: data.practice } : prev?.plan_data }));
+      setPracticeNotice('This week’s preview has your practice now.');
+    } catch (e) {
+      setError(plainError(e));
+    } finally {
+      setPracticeSaving(false);
+    }
+  }
+
   async function preview() {
     if (!activeClassId || !canPreview) return;
     setBusy(true); setError(null); resetPreview();
@@ -413,15 +492,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           class_id: activeClassId,
           week_start: weekDate,
           days: selectedDayCount,
-          include,
+          include: include.filter(id => MATERIALS.some(m => m.id === id)),
           content_source: 'curriculum',
+          ...(periodLength ? { period_length_minutes: periodLength } : {}),
+          grouping,
           note: note.trim() || null,
           ...(usePacing
             ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
             : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
-          practice: practiceLines
-            .filter(line => line.what.trim() && practiceDays.some(day => day.key === line.day))
-            .map(({ day, site, what, ref }) => ({ day, site, what: what.trim(), ...(ref ? { ref } : {}) })),
+          practice: practicePayload,
         }),
       });
       setPlan(data);
@@ -760,24 +839,73 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </select>
             </label>
           </div>
+          <label className="block mt-3 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Class length
+            <select value={periodLength || 50} disabled={planningBusy}
+              onChange={e => saveClassSettings({ period_length_minutes: Number(e.target.value) })}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              {[...new Set([...CLASS_LENGTHS, periodLength || 50])].sort((a, b) => a - b).map(minutes => (
+                <option key={minutes} value={minutes}>{minutes} minutes</option>
+              ))}
+            </select>
+            <span className="block mt-1 font-normal text-[11px]">
+              Saved for this class. Each day opens with a {(periodLength || 50) >= 50 ? 10 : 5}-minute warm-up, then changes activity at least every 30 minutes.
+            </span>
+          </label>
           <div className="grid grid-cols-2 gap-2 mt-4">
-            {MATERIALS.map(({ id, label, icon: Icon }) => {
+            {MATERIALS.map(({ id, label, hint, icon: Icon }) => {
               const active = include.includes(id);
               return (
                 <button key={id} onClick={() => toggleMaterial(id)}
-                  className="flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-left"
+                  className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-left"
                   style={{
                     background: active ? 'rgba(216,108,82,0.1)' : 'var(--cream)',
                     color: active ? 'var(--coral)' : 'var(--text-mid)',
                     border: active ? '1px solid var(--coral)' : '1px solid var(--border)',
                   }}>
-                  <Icon className="w-4 h-4" /> {label}
+                  <Icon className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  <span>{label}<span className="block font-normal text-[11px]" style={{ color: 'var(--text-mid)' }}>{hint}</span></span>
                 </button>
               );
             })}
           </div>
+          <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
+            Slides: after you approve, make them from any sheet in the week.
+          </p>
+          <div className="mt-4">
+            <p className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Grouping on some days</p>
+            <div className="flex flex-wrap gap-2 mt-1.5">
+              {GROUPINGS.map(({ id, label }) => {
+                const active = grouping.includes(id);
+                return (
+                  <button key={id} type="button" aria-pressed={active} disabled={planningBusy}
+                    onClick={() => saveClassSettings({ grouping: active ? grouping.filter(g => g !== id) : [...grouping, id] })}
+                    className="rounded-full px-3 py-1.5 text-[12px] font-bold disabled:opacity-50"
+                    style={{
+                      background: active ? 'rgba(216,108,82,0.1)' : 'white',
+                      color: active ? 'var(--coral)' : 'var(--text-mid)',
+                      border: active ? '1px solid var(--coral)' : '1px solid var(--border)',
+                    }}>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] mt-1" style={{ color: 'var(--text-mid)' }}>
+              Lulia puts these on about half the days. Say more in &quot;Anything else for this week?&quot;
+            </p>
+          </div>
           <PracticeOnSites classId={activeClassId} days={practiceDays} lines={practiceLines}
-            onChange={next => { setPracticeLines(next); resetPreview(); }} disabled={planningBusy} />
+            onChange={next => { setPracticeLines(next); setPracticeNotice(''); }} disabled={planningBusy || practiceSaving}
+            footer={practiceChanged ? (
+              <button type="button" onClick={savePracticeToPreview} disabled={practiceSaving || planningBusy}
+                className="action-primary mt-3 rounded-xl px-3 py-2 text-[12px] font-bold disabled:opacity-50">
+                {practiceSaving ? 'Saving…' : 'Update this week’s preview'}
+              </button>
+            ) : practiceNotice ? (
+              <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{practiceNotice}</p>
+            ) : null} />
         </div>
       </section>
 
@@ -821,6 +949,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   </h3>
                   {day.pacing_lesson && day.pacing_lesson.title !== day.title && (
                     <p className="text-[12px] mt-1 font-bold" style={{ color: 'var(--text-mid)' }}>{day.pacing_lesson.title}</p>
+                  )}
+                  {(day.learning_objectives || [])[0] && (
+                    <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--teal, #4E8C96)' }}>
+                      {day.learning_objectives[0]}
+                    </p>
                   )}
                   <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
                     {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
@@ -944,6 +1077,23 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 <PacingLessonReference lesson={shownDay.pacing_lesson} />
               </div>
             )}
+            <div className="mt-3 flex flex-wrap items-start justify-between gap-3 rounded-xl px-3 py-2"
+              style={{ background: 'white', border: '1px solid var(--border)' }}>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--teal, #4E8C96)' }}>Learning objectives</p>
+                {(shownDay.learning_objectives || []).length ? (
+                  <ul className="mt-1 space-y-0.5">
+                    {shownDay.learning_objectives.map(text => (
+                      <li key={text} className="text-[14px] font-semibold" style={{ color: 'var(--text-dark)' }}>{text}</li>
+                    ))}
+                  </ul>
+                ) : <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>None yet. Ask Lulia to add one below.</p>}
+              </div>
+              <button type="button" onClick={() => setBoardDay(shownDay)}
+                className="action-primary rounded-xl px-3 py-2 text-[12px] font-bold">
+                Show on the board
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5 mt-3">
               {(shownDay.standards || []).map(code => (
                 <span key={code} className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
@@ -1000,11 +1150,25 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
       {(approving || generatedAssignments.length > 0) && (
         <section className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-          <div className="flex items-center gap-2 mb-4">
-            <ShieldCheck className="w-5 h-5" style={{ color: 'var(--sage)' }} />
-            <h2 className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>
-              Generated pack
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5" style={{ color: 'var(--sage)' }} />
+              <h2 className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>
+                Generated pack
+              </h2>
+            </div>
+            {(() => {
+              const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
+                && SLIDE_SOURCES.has(item.template) && item.template !== 'exit_ticket' && !slides[item.assignment_id]?.deckId);
+              return sheets.length > 1 ? (
+                <button type="button" onClick={() => makeAllSlides(sheets)}
+                  disabled={sheets.some(item => slides[item.assignment_id]?.busy)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
+                  style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                  <BookOpen className="w-3.5 h-3.5" /> Make slides for every worksheet
+                </button>
+              ) : null;
+            })()}
           </div>
           {generatedAssignments.length === 0 ? (
             <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
@@ -1038,6 +1202,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   <div className="mt-3">
                     <QualityScorecard quality={item.quality} />
                   </div>
+                  {slides[item.assignment_id]?.error && (
+                    <p role="alert" className="mt-2 text-[12px]" style={{ color: 'var(--red, #B91C1C)' }}>{slides[item.assignment_id].error}</p>
+                  )}
                   {item.assignment_id && isComplete && (
                     <div className="flex flex-wrap gap-2 mt-3">
                       <Link href={`/assignments/${item.assignment_id}`}
@@ -1052,6 +1219,21 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                         {qualityPassed ? 'Approve' : 'Needs quality'}
                       </button>
                       <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />
+                      {SLIDE_SOURCES.has(item.template) && (slides[item.assignment_id]?.deckId ? (
+                        <Link href={`/assignments/${slides[item.assignment_id].deckId}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
+                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
+                          <BookOpen className="w-3.5 h-3.5" /> Open slides
+                        </Link>
+                      ) : (
+                        <button type="button" onClick={() => makeSlides(item.assignment_id)}
+                          disabled={slides[item.assignment_id]?.busy}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
+                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                          {slides[item.assignment_id]?.busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
+                          {slides[item.assignment_id]?.busy ? 'Making slides…' : 'Make slides'}
+                        </button>
+                      ))}
                       {ARTIFACT_ACTIONS.map(({ id, label, icon: Icon }) => {
                         const key = `${item.assignment_id}:${id}`;
                         return (
@@ -1074,6 +1256,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           )}
         </section>
       )}
+      {boardDay && <BoardView day={boardDay} className={activeClass?.name} onClose={() => setBoardDay(null)} />}
     </div>
   );
 }

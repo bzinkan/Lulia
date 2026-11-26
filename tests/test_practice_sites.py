@@ -76,7 +76,9 @@ def test_a_calendar_lesson_does_not_repeat_its_unit():
         {"title": "Module 11 · Coordinate planes · L1", "objective": "Module 11 · Coordinate planes · L1"}]}],
         {"units": [{"number": 11, "name": "Coordinate planes", "lessons": 4, "days": 14, "notes": []}]})
     assert units[0]["name"] == "Module 11: Coordinate planes" and units[0]["lessons"][0]["title"] == "L1"
-    assert units[0]["lessons"][0]["objective"].startswith("Module 11 · Coordinate planes · L1. Module 11:")
+    assert units[0]["lessons"][0]["objective"] == (
+        "Module 11 · Coordinate planes · L1. In Module 11: Coordinate planes, the pacing guide plans 4 lessons in "
+        "about 14 days for the whole unit, about 3–4 days a lesson.")
 
 
 def test_a_calendar_map_in_use_is_offered_the_clearer_names(monkeypatch):
@@ -143,3 +145,37 @@ def test_next_week_keeps_the_teachers_sites_and_sends_checked_lines(monkeypatch)
     refused = client.post("/api/v1/next-week/preview", json={**body, "practice": [
         {"day": "fri", "site": "ixl", "what": "Area"}]})
     assert refused.status_code == 400 and "planned days" in refused.json()["error"]
+
+
+def test_practice_added_after_the_preview_goes_onto_it_without_a_new_preview():
+    from psycopg2.extras import Json
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("practice-after-preview")
+    other = _register("practice-other-teacher")
+    class_id = _new_class(teacher)
+    client = TestClient(app, headers=_auth(teacher))
+    assert client.put("/api/v1/next-week/practice-sites", json={"sites": [{"id": "ixl"}]}).status_code == 200
+    days = [{"day": "Monday", "title": "Coordinate planes", "procedures": []},
+            {"day": "Tuesday", "title": "All quadrants", "procedures": []}]
+    plan_id = str(uuid4())
+    _sql("""INSERT INTO lesson_plans (plan_id, class_id, teacher_id, duration_type, selected_days, week_start_date,
+                                      status, plan_data)
+            VALUES (%s, %s, %s, 'week', %s, '2026-11-30', 'suggested', %s)""",
+         plan_id, class_id, teacher["teacher_id"], Json(["mon", "tue"]), Json({"daily_plans": days, "revision": 2}))
+    line = {"day": "tue", "site": "ixl", "what": "Graph points on a coordinate plane"}
+
+    saved = client.put(f"/api/v1/next-week/{plan_id}/practice", json={"practice": [line]})
+    assert saved.status_code == 200, saved.text
+    stored = client.get(f"/api/v1/next-week/{plan_id}").json()["plan_data"]
+    assert stored["practice"][0]["what"] == "Graph points on a coordinate plane"
+    assert stored["daily_plans"] == days and stored["revision"] == 2          # the days are untouched
+    assert client.put(f"/api/v1/next-week/{plan_id}/practice",
+                      json={"practice": [{**line, "day": "wed"}]}).status_code == 400
+    assert TestClient(app, headers=_auth(other)).put(
+        f"/api/v1/next-week/{plan_id}/practice", json={"practice": []}).status_code == 403
+    cleared = client.put(f"/api/v1/next-week/{plan_id}/practice", json={"practice": []})
+    assert cleared.json()["practice"] == []
