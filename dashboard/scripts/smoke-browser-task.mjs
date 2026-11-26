@@ -76,6 +76,7 @@ const errors = [];
 let sentReportDetail = false;
 let lastDraft;
 let ixlReport;
+let quillReport;
 
 function plan(body) {
   if (body.message===foodCommand) return {steps:body.reviewed_for_request?['make_material']:['work_on_site','make_material'],
@@ -110,6 +111,8 @@ function mock(path, method, body) {
     browser_assistant_enabled:false, report_share_extension_ids:[]};
   if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:scenario === 'video_worksheet' ? '3' : '5'},
     ...(scenario === 'video_worksheet' ? [videoClass] : [])]};
+  if (path==='/class-folders/'+classId) return {class_id:classId,name:className,students:5,subject:'Math',grade_level:'5'};
+  if (path==='/lulia/browser-coaching/quill-reports') return {reports:quillReport?[quillReport]:[]};
   if (scenario === 'video_worksheet') {
     if (path === '/lulia/practice/' + seventhGrade) return {plans:[],remember:false,insights:[]};
     if (path === videoTask + '/plan') return {steps:['make_video_worksheet'],topic:'Water cycle',source:'none',
@@ -194,6 +197,7 @@ function mock(path, method, body) {
     return {...item,message:'The class material is ready.'};
   }
   if (path === coaching && method === 'POST') {
+    if (body.fact?.source==='quill' && body.reviewed) quillReport={id:itemId,class_id:classId,class_name:className,fact:body.fact};
     savedItem = {item_id:itemId,class_id:classId,kind:'browser_coaching',title:className + ' · ' + skill,
       status:'open',body:'4 of 5 scored learners were below 80.',action:{type:'link',label:'Open in Lulia',
         href:'/dashboard?browser=1&class=' + classId + '&coaching=' + itemId}};
@@ -359,6 +363,22 @@ async function classGrowth(page, cdp) {
     await panel.getByRole('button',{name:'Open dashboard',exact:true}).click();
     await panel.waitForFunction(async id => (await chrome.tabs.query({active:true,currentWindow:true}))[0]?.id === id,tabId);
     console.log('IXL class growth: direct import and the paired command opened the selected class. Open dashboard reused the same tab.');
+    await site.route('https://www.quill.org/**',route=>route.fulfill({contentType:'text/html',body:'<main>Fictional Quill dashboard</main>'}));
+    await site.goto('https://www.quill.org/teachers/progress_reports');
+    const quillPanel=await attachSite(cdp,site);
+    await quillPanel.getByRole('button',{name:'Import Quill report in Lulia'}).click();
+    const quill=page.getByRole('region',{name:'Quill reports'});
+    await quill.getByRole('combobox',{name:/^Evidence/}).selectOption('teacher');
+    await quill.getByLabel('Instructional skill to share').selectOption({label:'Sentence fragments'});
+    await quill.getByLabel('From',{exact:true}).fill('2026-11-01');
+    await quill.getByLabel('Through',{exact:true}).fill('2026-11-21');
+    await quill.getByLabel('Learners below target').fill('3');
+    await quill.getByLabel('Learners with scores').fill('5');
+    await quill.getByRole('button',{name:'Save reviewed Quill report'}).click();
+    await quillPanel.getByRole('button',{name:'Open report',exact:true}).click();
+    await page.waitForURL(url=>url.pathname==='/classes/'+classId && url.searchParams.get('report')===itemId);
+    await quill.getByText(className+' · 3 of 5 learners scored below 80%.').waitFor();
+    console.log('Quill: the extension opened the selected class importer, then reopened the exact saved class report from its receipt.');
   } finally { await site.close(); }
 }
 
