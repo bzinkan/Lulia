@@ -129,6 +129,13 @@ export default function CreatePage() {
     }
     const standard = query.get('standard');
     const classId = query.get('class');
+    // A link to one conversation, such as a reteach started from a Classroom results card.
+    const linked = query.get('thread');
+    if (linked && /^[0-9a-f-]{36}$/i.test(linked)) {
+      window.history.replaceState(null, '', '/create');
+      openThread(linked);
+      return;
+    }
     if (standard && classId) {
       window.history.replaceState(null, '', '/create');
       resetThread();

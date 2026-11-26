@@ -4,11 +4,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText, Folder, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
+import { useLulia } from '@/components/lulia/LuliaContext';
 import { apiFetch } from '@/lib/api';
 import {
   CLASS_GRADES, CLASS_SUBJECTS, NEW_CLASS, courseTitle, gradeWarning, initialRows, linksBody, newClassesFor, rowProblem, schoolYear,
 } from '@/lib/courseLinks';
-import { googleConnectionMessage, googleJson, googleRequest, pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn } from '@/lib/googleIntegrations';
+import {
+  classListSummary, connectAndReturn, copyClassLists, googleConnectionMessage, googleJson, googleRequest,
+  pickGoogleDriveItems, startGoogleConnection, takeDraftReturn, takeGoogleReturn, takeResume,
+} from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
 // Google's own product icons, served by Google and shown unaltered as its brand
@@ -79,16 +83,20 @@ function DriveSources({ sources, classes, recent, onRemove, onChooseFiles, busy,
             {chosen.filter(source => source.class_id === classId).map((source) => {
               const folder = source.kind === 'folder';
               const children = folder ? sources.filter(child => child.drive_folder_id === source.id) : [];
+              const fresh = recent.has(source.id) || children.some(child => recent.has(child.id));
+              const empty = folder && !children.length;
               const Icon = folder ? Folder : FileText;
               return (
-                <li key={source.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg p-2 text-sm ${recent.has(source.id) ? 'bg-green-50' : 'bg-gray-50'}`}>
+                <li key={source.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg p-2 text-sm ${empty ? 'bg-amber-50' : fresh ? 'bg-green-50' : 'bg-gray-50'}`}>
                   <div className="flex min-w-0 items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-label="Chosen" />
+                    {empty
+                      ? <span className="mt-0.5 h-4 w-4 shrink-0 rounded-full border-2 border-amber-500" aria-label="Waiting for files" />
+                      : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-label="Chosen" />}
                     <Icon className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-label={folder ? 'Folder' : 'File'} />
                     <div className="min-w-0">
                       <SourceName source={source} />
                       <p className="text-xs text-gray-500">
-                        {recent.has(source.id) ? 'Just chosen · ' : ''}{folder ? `Folder · ${children.length} ${children.length === 1 ? 'file' : 'files'} · ` : ''}{checkedText(source)}
+                        {fresh ? 'Just chosen · ' : ''}{folder ? `Folder · ${children.length} ${children.length === 1 ? 'file' : 'files'} linked · ` : ''}{checkedText(source)}
                       </p>
                     </div>
                   </div>
@@ -96,20 +104,23 @@ function DriveSources({ sources, classes, recent, onRemove, onChooseFiles, busy,
                   {folder && (
                     <div className="w-full space-y-2 pl-12">
                       {children.length > 0 ? (
-                        <details>
+                        <details open={children.length <= 8}>
                           <summary className="cursor-pointer">{children.length} linked {children.length === 1 ? 'file' : 'files'}</summary>
                           <ul className="ml-5 mt-1 space-y-1">
                             {children.map(child => (
-                              <li key={child.id}>
+                              <li key={child.id} className="flex flex-wrap items-center gap-x-2">
+                                <CheckCircle2 className="h-3.5 w-3.5 text-green-700" aria-label="Linked" />
                                 <SourceName source={child} />
-                                {child.error && <span className="ml-2 text-xs">Last check incomplete</span>}
-                                {child.directly_selected && <button type="button" className="ml-2 text-xs underline" disabled={busy} onClick={() => onRemove(child.id)}>Remove individual link</button>}
+                                {child.error && <span className="text-xs">Last check incomplete</span>}
+                                {child.directly_selected && <button type="button" className="text-xs underline" disabled={busy} onClick={() => onRemove(child.id)}>Remove individual link</button>}
                               </li>
                             ))}
                           </ul>
                         </details>
-                      ) : <p className="text-gray-600">No planning files linked yet.</p>}
-                      <button className={button} type="button" disabled={busy || !canChoose} onClick={() => onChooseFiles(source)}>Choose files in this folder</button>
+                      ) : <p className="text-amber-800">Lulia can&apos;t read this folder until you select the files in it.</p>}
+                      <button className={empty ? primary : button} type="button" disabled={busy || !canChoose} onClick={() => onChooseFiles(source)}>
+                        {empty ? 'Select files in this folder' : 'Select more files in this folder'}
+                      </button>
                     </div>
                   )}
                 </li>
@@ -236,6 +247,7 @@ function CourseLinker({ courses, classes, sources, busy, onSave, onCancel }) {
 export default function GoogleSettings() {
   const { teacher } = useAuth();
   const { activeClassId, classes, refreshClasses } = useClassContext();
+  const lulia = useLulia();
   const [providers, setProviders] = useState(null);
   const [sources, setSources] = useState([]);
   const [courses, setCourses] = useState(null);
@@ -272,11 +284,14 @@ export default function GoogleSettings() {
       setBackTo(callback.back ?? null);
       if (callback.leaving) return () => controller.abort();
     }
-    load(controller.signal).catch((cause) => {
+    load(controller.signal).then(() => {
+      // Back from Google after allowing class lists: finish the copy that was asked for.
+      if (!controller.signal.aborted && takeResume((resume) => resume.action === 'copy-class-lists')) runClassListCopy();
+    }).catch((cause) => {
       if (!controller.signal.aborted) setError(integrationError(cause).message);
     });
     return () => controller.abort();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(key, operation, { reload = true } = {}) {
     setBusy(key);
@@ -299,28 +314,46 @@ export default function GoogleSettings() {
     setRecent(new Set(rows.filter(source => source.provider === provider && !known.has(source.id)).map(source => source.id)));
   }
 
-  function chooseDriveSource(kind, folder) {
+  // Reads one source now; false when Google could not be read or a check was already running.
+  async function checkSource(source) {
+    try {
+      const result = await googleRequest('/sources/' + encodeURIComponent(source.id) + '/refresh', { method: 'POST' });
+      return !(result.failed || result.skipped);
+    } catch {
+      return false;
+    }
+  }
+
+  // A folder linked before Phase 72 holds only the files selected in it: it opens
+  // for its files, and its check links every selected file directly inside it.
+  async function selectFolderFiles(folder) {
+    const ids = await pickGoogleDriveItems(folder.external_id, `Select the files in ${folder.name} for Lulia`);
+    const checked = ids.length ? await checkSource(folder) : true;
+    return { folder, ids, checked };
+  }
+
+  function folderReport(rows, { folder, ids, checked }) {
+    if (!ids.length) return `${folder.name}: no files selected, so Lulia can't read it yet. Use "Select files in this folder" when you're ready.`;
+    const linked = new Set(rows.filter(row => row.drive_folder_id === folder.id).map(row => row.external_id));
+    const found = ids.filter(id => linked.has(id)).length;
+    const parts = [`${folder.name}: ${found} ${found === 1 ? 'file' : 'files'} linked.`];
+    if (!checked) parts.push('Some could not be read yet. Use Refresh now to try again.');
+    else if (found < ids.length) parts.push(`${ids.length - found} of the selected files are not directly inside it.`);
+    return parts.join(' ');
+  }
+
+  function chooseDriveSource(folder) {
     return act('drive', async () => {
-      const ids = await pickGoogleDriveItems(kind, folder?.external_id);
-      if (!ids.length) return;
-      if (folder) {
-        // Picker grants per-file access. Refresh rechecks membership in the selected folder on Drive.
-        let result;
-        try {
-          result = await googleRequest('/sources/' + encodeURIComponent(folder.id) + '/refresh', { method: 'POST' });
-        } catch (cause) {
-          await load();
-          return 'Files chosen. ' + integrationError(cause).message;
-        }
-        const rows = await load();
-        if (result.failed) return 'Files chosen. Some content could not be read. Use Refresh now to try again.';
-        if (result.skipped) return 'Files chosen. A check is in progress. Refresh to see the results.';
-        const linked = new Set(rows.filter(row => row.drive_folder_id === folder.id).map(row => row.external_id));
-        const count = ids.filter(id => linked.has(id)).length;
-        if (count < ids.length) return `Found ${count} of ${ids.length} selected files in this folder. Choose files directly inside it.`;
-        return `${count} ${count === 1 ? 'file' : 'files'} in ${folder.name} chosen and checked.`;
-      }
       const before = sources;
+      if (folder) {
+        const picked = await selectFolderFiles(folder);
+        if (!picked.ids.length) return;
+        const rows = await load();
+        markRecent(before, rows, 'drive');
+        return folderReport(rows, picked);
+      }
+      const ids = await pickGoogleDriveItems();
+      if (!ids.length) return;
       const chosen = [];
       const refused = [];
       for (const id of ids) {
@@ -332,12 +365,7 @@ export default function GoogleSettings() {
       }
       let unchecked = 0;
       for (const source of chosen) {
-        try {
-          const result = await googleRequest('/sources/' + encodeURIComponent(source.id) + '/refresh', { method: 'POST' });
-          if (result.failed || result.skipped) unchecked += 1;
-        } catch {
-          unchecked += 1;
-        }
+        if (!(await checkSource(source))) unchecked += 1;
       }
       const rows = await load();
       markRecent(before, rows, 'drive');
@@ -347,6 +375,22 @@ export default function GoogleSettings() {
       if (refused.length) parts.push(`${refused.length} could not be chosen: ${refused[0]}`);
       return parts.join(' ');
     }, { reload: false });
+  }
+
+  function runClassListCopy() {
+    return act('classroom', async () => {
+      const summary = classListSummary((await copyClassLists()).classes);
+      lulia?.refresh?.();
+      return summary;
+    });
+  }
+
+  // Class lists need one more Google permission, asked for only here.
+  function copyLists() {
+    if (!providers?.classroom?.can_read_rosters) {
+      return act('classroom', () => connectAndReturn('classroom', { roster: true, resume: { action: 'copy-class-lists' } }), { reload: false });
+    }
+    return runClassListCopy();
   }
 
   function openCourses() {
@@ -385,6 +429,7 @@ export default function GoogleSettings() {
         setCourses(null);
         const rowsAfter = await load();
         markRecent(before, rowsAfter, 'classroom');
+        lulia?.refresh?.();
         const linkedNow = rows.filter(row => row.classIds.length).length;
         return `Saved: ${linkedNow} of ${rows.length} ${rows.length === 1 ? 'course' : 'courses'} linked.`
           + (createdNames.length ? ` New ${createdNames.length === 1 ? 'class' : 'classes'}: ${createdNames.join(', ')}.` : '');
@@ -484,22 +529,32 @@ export default function GoogleSettings() {
                           </select>
                         </label>
                         <div className="flex flex-wrap gap-2">
-                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource('any')}>Choose from Google Drive</button>
+                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource()}>Choose from Google Drive</button>
                         </div>
-                        <p className="text-xs text-gray-600">Select files, whole folders, or both, several at once. For a shared drive, open it on the Shared drives tab, then select its folders or files.</p>
-                        <p className="text-xs text-gray-600">Google shows Lulia no previews: Lulia can only open what you choose, so the rest of your Drive stays private.</p>
+                        <p className="text-xs text-gray-600">Open any folder, or a shared drive on its own tab, and select as many files as you like: click each one, or click the first and Shift+click the last.</p>
+                        <p className="text-xs text-gray-600">Lulia reads only the files you select, so the rest of your Drive stays private.</p>
                         <p className="text-xs text-gray-600">Lulia can read Google Docs, the first tab of a Google Sheet, CSVs, and PDFs with selectable text.</p>
-                        <p className="text-xs text-gray-600">Linking a folder adds supported files directly inside it that Lulia can already open. Choose more files inside the folder to grant access. Link subfolders separately.</p>
                       </div>
                     )}
                     {id === 'drive' && (
                       <DriveSources sources={driveSources} classes={classes} recent={recent} busy={Boolean(busy)} canChoose={state.connected && !reconnect}
-                        onChooseFiles={folder => chooseDriveSource('file', folder)} onRemove={(sourceId) => removeSource('drive', sourceId)} />
+                        onChooseFiles={folder => chooseDriveSource(folder)} onRemove={(sourceId) => removeSource('drive', sourceId)} />
                     )}
                     {id === 'classroom' && !courses && (
-                      <button className={courseSources.length ? button : primary} type="button" disabled={!usable} onClick={openCourses}>
-                        {courseSources.length ? 'Change linked courses' : 'Link your courses'}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button className={courseSources.length ? button : primary} type="button" disabled={!usable} onClick={openCourses}>
+                          {courseSources.length ? 'Change linked courses' : 'Link your courses'}
+                        </button>
+                        {courseSources.length > 0 && (
+                          <button className={button} type="button" disabled={!usable} onClick={copyLists}>Copy class lists</button>
+                        )}
+                      </div>
+                    )}
+                    {id === 'classroom' && !courses && courseSources.length > 0 && (
+                      <p className="text-xs text-gray-600">
+                        Copy class lists adds each linked course&apos;s students to its Lulia class, so scanned papers sort by student. Names already there keep their numbers, and names never go to an AI model.
+                        {!state.can_read_rosters && ' Google asks you once to allow Lulia to see your class lists.'}
+                      </p>
                     )}
                     {id === 'classroom' && courses && (
                       <CourseLinker courses={courses} classes={classes} sources={courseSources} busy={Boolean(busy)}

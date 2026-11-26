@@ -21,6 +21,21 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
     return () => controller.abort();
   }, [classId]);
 
+  // A Classroom results card on a sheet sent from Lulia: make the reteach, then open it on Create.
+  async function reteach(id) {
+    setBusyId(id);
+    setNotice('');
+    try {
+      const made = await googleRequest('/recommendations/' + encodeURIComponent(id) + '/reteach', { method: 'POST' });
+      if (made.thread_id) window.location.assign('/create?thread=' + encodeURIComponent(made.thread_id));
+      else setNotice('The reteach is being made. Find it on Create.');
+    } catch (error) {
+      setNotice(integrationError(error).message);
+    } finally {
+      setBusyId('');
+    }
+  }
+
   async function dismiss(id) {
     setBusyId(id);
     setNotice('');
@@ -49,6 +64,14 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
               <h3 className="mt-1 font-semibold text-stone-900">{item.title}</h3>
               <p className="mt-1">{item.detail}</p>
               <div className="mt-3 flex flex-wrap gap-4">
+                {item.kind === 'reteach' && item.counts?.assignment_id && (item.counts.reteach_thread_id
+                  ? <a className="font-semibold underline" href={'/create?thread=' + encodeURIComponent(item.counts.reteach_thread_id)}>Open the reteach</a>
+                  : <button type="button" disabled={Boolean(busyId)} className="font-semibold underline disabled:opacity-50" onClick={() => reteach(item.id)}>
+                    {busyId === item.id ? 'Starting…' : 'Make a reteach'}
+                  </button>)}
+                {item.kind === 'calendar' && item.source_id && (
+                  <a className="font-semibold underline" href={'/calendar?drive_calendar=' + encodeURIComponent(item.source_id)}>Review days off</a>
+                )}
                 {url && <a className="underline" href={url} target="_blank" rel="noreferrer">Open source</a>}
                 {item.planner_note && <button type="button" disabled={disabled} className="font-semibold underline disabled:opacity-50" onClick={() => {
                   const ok = onAddToNextWeek(item.planner_note);

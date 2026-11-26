@@ -167,6 +167,7 @@ async def save_students(class_id: UUID, body: RosterIn, teacher_id: str = Depend
                 (str(class_id), numbers))
     conn.commit()
     cur.close()
+    lulia_watchers.touch_quietly(conn, teacher_id)   # a list is in: Lulia's list looks again at once
     return {"class_id": str(class_id), "students": sheet_codes.roster(conn, str(class_id))}
 
 

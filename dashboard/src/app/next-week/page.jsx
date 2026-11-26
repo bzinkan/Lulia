@@ -17,6 +17,7 @@ import { useAuth } from '@/components/AuthContext';
 import ShareReportPanel from '@/components/report-share/ShareReportPanel';
 import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
+import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
@@ -589,6 +590,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             {focus.note}
           </p>
         )}
+        <DrivePacingOffer offer={focus?.drive_pacing} disabled={planningBusy} onUsed={() => setFocusRefresh(n => n + 1)} />
 
         {focus && (
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">

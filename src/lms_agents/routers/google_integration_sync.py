@@ -54,6 +54,7 @@ def service_errors():
             "disconnected": (409, "disconnected", "Connect this Google service first."),
             "reconnect": (409, "reconnect", "Reconnect this Google service first."),
             "write_required": (403, "classroom_write_required", "Allow Classroom draft access to continue."),
+            "roster_required": (403, "classroom_roster_required", "Allow Lulia to see your Classroom class lists to continue."),
             "stale": (409, "stale", "The Google connection changed. Try again."),
         }.get(exc.code, (502, "google_unavailable", "Google could not finish the request."))
         raise HTTPException(status, detail={"code": code, "message": message}) from None
@@ -91,6 +92,18 @@ async def link_courses(request: CourseLinksRequest, teacher_id: Teacher):
         return {"sources": await sync.link_courses(teacher_id, links)}
 
 
+class ClassListRequest(BaseModel):
+    class_id: UUID | None = None
+
+
+@router.post("/classroom/class-lists")
+async def copy_class_lists(teacher_id: Teacher, request: ClassListRequest | None = None):
+    """Add each linked course's students to its Lulia class list (one class, or all)."""
+    class_ids = [str(request.class_id)] if request and request.class_id else None
+    with service_errors():
+        return {"classes": await sync.copy_class_lists(teacher_id, class_ids)}
+
+
 @router.delete("/sources/{source_id}", status_code=204)
 async def remove_source(source_id: UUID, teacher_id: Teacher):
     with service_errors():
@@ -115,10 +128,33 @@ async def pacing(source_id: UUID, teacher_id: Teacher):
         return await asyncio.to_thread(sync.pacing_preview, teacher_id, str(source_id))
 
 
+@router.get("/sources/{source_id}/calendar")
+async def calendar(source_id: UUID, teacher_id: Teacher):
+    """Days off read from a Drive school calendar, for review before they are saved."""
+    with service_errors():
+        return await asyncio.to_thread(sync.drive_calendar, teacher_id, str(source_id))
+
+
+@router.post("/sources/{source_id}/pacing/use")
+async def use_pacing(source_id: UUID, teacher_id: Teacher):
+    """Make this Drive pacing sheet the class's pacing map, keeping lesson progress."""
+    with service_errors():
+        saved = await asyncio.to_thread(sync.use_drive_pacing, teacher_id, str(source_id))
+    lessons = sum(len(unit["lessons"]) for unit in saved["units"])
+    return {"revision": saved["revision"], "units": len(saved["units"]), "lessons": lessons}
+
+
 @router.get("/recommendations")
 async def recommendations(teacher_id: Teacher, class_id: UUID | None = None):
     with service_errors():
         return {"recommendations": await asyncio.to_thread(sync.recommendations, teacher_id, str(class_id) if class_id else None)}
+
+
+@router.post("/recommendations/{recommendation_id}/reteach")
+async def reteach(recommendation_id: UUID, teacher_id: Teacher):
+    """Make a reteach for the Lulia sheet behind a Classroom results card (on the teacher's tap)."""
+    with service_errors():
+        return await sync.reteach_from_results(teacher_id, str(recommendation_id))
 
 
 @router.delete("/recommendations/{recommendation_id}", status_code=204)

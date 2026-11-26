@@ -5,6 +5,7 @@ import csv
 import io
 import re
 from contextlib import closing, contextmanager
+from datetime import date
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -19,6 +20,77 @@ MAX_LESSONS = 1_000
 MAX_PERIODS = 30
 _CSV_REQUIRED = {"unit", "title", "objective", "periods"}
 _CSV_FIELDS = _CSV_REQUIRED | {"target_standards", "review_standards", "hmh_url", "kind"}
+# A teacher's own pacing sheet names its columns its own way (Phase 74). Each field
+# takes the first column whose header is one of these; other columns are ignored.
+# Only a unit and a lesson are needed: a missing objective is the lesson's title and
+# missing periods are one.
+_HEADER_NAMES = {
+    "unit": ("unit", "unit name", "unit title", "module", "module name", "chapter", "unit/module", "topic area", "strand"),
+    "title": ("title", "lesson", "lesson title", "lesson name", "topic", "lesson topic", "lessons", "skill"),
+    "objective": ("objective", "objectives", "learning target", "learning targets", "learning objective", "i can",
+                  "i can statement", "i can statements", "goal", "description", "focus"),
+    "periods": ("periods", "days", "class periods", "number of days", "# of days", "# days", "days needed",
+                "duration", "length"),
+    "target_standards": ("target_standards", "target standards", "standards", "standard", "ccss", "standards addressed",
+                         "state standards", "state standard", "codes", "standard codes"),
+    "review_standards": ("review_standards", "review standards", "spiral review"),
+    "hmh_url": ("hmh_url", "hmh url", "hmh link"),
+    "kind": ("kind", "type", "lesson type"),
+    "planned_date": ("planned_date", "date", "dates", "week", "week of", "start date", "start", "taught on"),
+}
+_HEADER_ROWS = 10
+_MONTHS = {name: number for number, names in enumerate((
+    ("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"), ("may",), ("jun", "june"),
+    ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
+    ("dec", "december"),
+), start=1) for name in names}
+
+
+def _header_key(value: str) -> str:
+    return " ".join(value.strip().strip(":").lower().replace("_", " ").split())
+
+
+def _header_map(fields: list[str]) -> dict[str, int] | None:
+    """Column index of each field this header names, or None when it names no unit and lesson."""
+    found: dict[str, int] = {}
+    for index, field in enumerate(fields):
+        key = _header_key(field)
+        for name, aliases in _HEADER_NAMES.items():
+            if name not in found and key in {_header_key(alias) for alias in aliases}:
+                found[name] = index
+                break
+    return found if {"unit", "title"} <= found.keys() else None
+
+
+def school_year_start(today: date | None = None) -> int:
+    today = today or date.today()
+    return today.year if today.month >= 7 else today.year - 1
+
+
+def planned_date(value: str, first_year: int) -> str | None:
+    """The first date a pacing cell names, as YYYY-MM-DD: 2026-12-01, 12/1/2026, 12/1, Dec 1."""
+    value = value.strip()
+    if not value:
+        return None
+    if match := re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", value):
+        year, month, day = (int(part) for part in match.groups())
+    elif match := re.search(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b", value):
+        month, day = int(match.group(1)), int(match.group(2))
+        year = int(match.group(3)) if match.group(3) else None
+        if year is not None and year < 100:
+            year += 2000
+    elif match := re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})\b", value):
+        month, day, year = _MONTHS.get(match.group(1).lower()), int(match.group(2)), None
+        if month is None:
+            return None
+    else:
+        return None
+    if year is None:
+        year = first_year if month >= 7 else first_year + 1
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
 _ED_FRAGMENT = re.compile(
     r"/(?:discover/[A-Za-z0-9_-]+|allResources/[A-Za-z0-9_-]+/pCID/[A-Fa-f0-9]{32})"
 )
@@ -83,49 +155,94 @@ def _lesson(value: dict) -> dict:
         "kind": kind,
         "archived": value.get("archived", False),
         **({"source": "google_drive"} if value.get("source") == "google_drive" else {}),
+        **({"planned_date": value["planned_date"]} if _iso_date(value.get("planned_date")) else {}),
     }
 
 
-def _csv_row(row: dict) -> tuple[str, dict]:
+def _iso_date(value) -> bool:
     try:
-        periods = int(row["periods"].strip())
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
     except ValueError:
-        raise PacingProblem("Estimated periods must be a whole number.") from None
-    name = _required_text(row["unit"], "Unit name", 160)
+        return False
+
+
+_ASSESSMENT = re.compile(r"\b(test|quiz|assessment|exam|check ?point|cfa)\b", re.I)
+
+
+def _kind(value: str, title: str = "") -> str:
+    """lesson or assessment: from a Kind/Type column, else from a title like "Module 3 Quiz"."""
+    value = value.strip().lower()
+    if value in {"lesson", "assessment"}:
+        return value
+    if value:
+        return "assessment" if _ASSESSMENT.search(value) else "lesson"
+    return "assessment" if _ASSESSMENT.search(title) else ""
+
+
+def _csv_row(row: dict, first_year: int) -> tuple[str, dict]:
+    raw_periods = (row.get("periods") or "").strip()
+    if not raw_periods:
+        periods = 1
+    elif raw_periods.isdigit() or (raw_periods.startswith("-") and raw_periods[1:].isdigit()):
+        periods = int(raw_periods)
+    elif match := re.search(r"\d+", raw_periods):
+        periods = int(match.group())
+    else:
+        raise PacingProblem("Estimated periods must be a whole number.")
+    name = _required_text(row.get("unit") or "", "Unit name", 160)
+    title = " ".join((row.get("title") or "").split())
     lesson = _lesson({
         **row,
+        "title": title,
+        "objective": (row.get("objective") or "").strip() or title,
         "periods": periods,
-        "kind": row.get("kind", "").strip().lower(),
+        "kind": _kind(row.get("kind", ""), title),
         "target_standards": re.split(r"[,;]", row.get("target_standards", "")),
         "review_standards": re.split(r"[,;]", row.get("review_standards", "")),
+        "planned_date": planned_date(row.get("planned_date") or "", first_year),
     })
     return name, lesson
 
 
-def parse_import(csv_text: str, validate_standards=None) -> dict:
-    """Parse an editable draft. Invalid rows are reported by source line."""
+def parse_import(csv_text: str, validate_standards=None, *, today: date | None = None) -> dict:
+    """Parse an editable draft. Invalid rows are reported by source line.
+
+    The header may sit below a title row or two, columns may use the teacher's own
+    names, and a unit cell may be left blank under the first lesson of its unit.
+    """
     units: dict[str, dict] = {}
     errors = []
+    first_year = school_year_start(today)
     reader = csv.reader(io.StringIO(csv_text.removeprefix("\ufeff")), strict=True)
     try:
-        fields = [field.strip().lower() for field in next(reader, [])]
-        if len(fields) != len(set(fields)) or not _CSV_REQUIRED <= set(fields) <= _CSV_FIELDS:
+        columns = None
+        for _ in range(_HEADER_ROWS):
+            header = next(reader, None)
+            if header is None:
+                break
+            if columns := _header_map(header):
+                break
+        if not columns:
             return {"units": [], "errors": [{"row": 1, "message":
-                "Use the starter CSV columns. Unit, title, objective, and periods are required."}]}
+                "Lulia needs a Unit column and a Lesson (or Title) column. Objective, days, standards and dates are optional."}]}
         next_row = reader.line_num + 1
         lesson_count = 0
+        last_unit = ""
         for values in reader:
             row_number, next_row = next_row, reader.line_num + 1
-            if not values:
+            if not any(value.strip() for value in values):
                 continue
+            row = {name: values[index] if index < len(values) else "" for name, index in columns.items()}
+            if not row["title"].strip():
+                continue   # a heading, a note or a blank week: not a lesson
+            row["unit"] = row["unit"].strip() or last_unit
+            last_unit = row["unit"]
             lesson_count += 1
             if lesson_count > MAX_CSV_LESSONS:
                 errors.append({"row": row_number, "message": f"Import up to {MAX_CSV_LESSONS} lessons at a time."})
                 break
             try:
-                if len(values) != len(fields):
-                    raise PacingProblem("Check that the row has the same columns as the header.")
-                name, lesson = _csv_row(dict(zip(fields, values)))
+                name, lesson = _csv_row(row, first_year)
                 key = name.casefold()
                 if key not in units:
                     if len(units) >= MAX_UNITS:
@@ -246,6 +363,13 @@ def _standards(cur, info: dict, codes: list[str], *, target: bool) -> dict:
     return {code: indexed[key] for code in codes if (key := _standard_key(code, state, subject)) in indexed}
 
 
+def known_codes(class_id: str, teacher_id: str, target: list[str], review: list[str]) -> tuple[set[str], set[str]]:
+    """The target and review codes the class's standards catalog knows, as written."""
+    with _cursor() as cur:
+        info = _class_info(cur, class_id, teacher_id)
+        return (set(_standards(cur, info, target, target=True)), set(_standards(cur, info, review, target=False)))
+
+
 def pacing_standard_wordings(class_id: str, teacher_id: str, codes: list[str]) -> dict[str, str]:
     with _cursor() as cur:
         info = _class_info(cur, class_id, teacher_id)
@@ -333,7 +457,15 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
         maps = _standard_maps(cur, info, active_lessons)
         for lesson in active_lessons:
             _apply_standards(lesson, maps)
-        return _write(cur, class_id, draft["revision"], {"program": program, "edition": edition, "units": units})
+        map_data = {"program": program, "edition": edition, "units": units}
+        # A map made from a teacher's Drive pacing sheet remembers which file and
+        # version, so Next Week can offer the sheet again when it changes.
+        drive = draft.get("drive_source")
+        if drive is None and any(lesson.get("source") == "google_drive" for lesson in active_lessons):
+            drive = current.get("drive_source")   # edited on Curriculum: still the teacher's Drive sheet
+        if isinstance(drive, dict) and isinstance(drive.get("id"), str) and isinstance(drive.get("version"), str):
+            map_data["drive_source"] = {"id": drive["id"], "version": drive["version"][:120]}
+        return _write(cur, class_id, draft["revision"], map_data)
 
 
 def save_progress(class_id: str, teacher_id: str, lesson_id: str, update: dict) -> dict:

@@ -34,7 +34,7 @@ from src.lms_agents.tools.pedagogy_director import (
     question_cap,
     video_comprehension_brief,
 )
-from src.lms_agents.tools.rag_search import search_kb
+from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
 from src.lms_agents.tools import picture_library
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
@@ -1415,7 +1415,7 @@ def run_content_agent(
     if work_order.get("has_kb_coverage") and not video_worksheet:
         standards_codes = [s["code"] for s in curriculum_output.get("standards", [])]
         query = topic if topic else f"{subject} grade {grade} {' '.join(standards_codes)}"
-        results = search_kb(query=query, teacher_id=work_order.get("teacher_id"), class_id=work_order.get("class_id"),
+        results = search_kb(query=query, teacher_id=teacher_id, class_id=work_order.get("class_id"),
                             subject=subject, grade=grade, top_k=5)
         if results:
             kb_context = "\n\nRELEVANT CURRICULUM MATERIALS FROM KNOWLEDGE BASE:\n"
@@ -1435,6 +1435,25 @@ def run_content_agent(
         if not textbook_chunks and pedagogy_brief:
             # Check if the director attached any textbook chunks
             textbook_chunks = [c for c in (pedagogy_brief.get("_kb_chunks") or []) if c.get("_is_textbook")]
+
+    # The teacher's own lesson plans for this class, from their linked Google Drive
+    # (Phase 77). They shape wording, vocabulary and examples; the Topic still decides
+    # what the sheet is about (decision 29). Names were hidden before storage.
+    own_plans = [] if video_worksheet else search_teacher_plans(
+        topic or f"{subject} grade {grade} {' '.join(s['code'] for s in curriculum_output.get('standards', []))}",
+        teacher_id, work_order.get("class_id"),
+    )
+    if own_plans:
+        kb_context += (
+            "\n\nTHE TEACHER'S OWN LESSON PLANS FOR THIS CLASS (from their Google Drive). Where they fit the Topic, "
+            "use their vocabulary, their examples and the way they phrase things, so the sheet matches how this "
+            "teacher teaches it. They never widen the Topic, and nothing outside the Topic comes from them. Never "
+            "copy a STUDENT_ token onto the sheet:\n"
+        )
+        for plan in own_plans:
+            heading = f" — {plan['section_heading']}" if plan.get("section_heading") else ""
+            kb_context += f"\n--- {plan['source_name'].split(' · Drive ')[0]}{heading} ---\n{plan['content']}\n"
+        log.info(f"[Content Agent] Teacher plan grounding: {len(own_plans)} passages from Drive")
 
     if textbook_chunks:
         kb_context += "\n\nTEACHER'S TEXTBOOK (AUTHORITATIVE CONTENT SOURCE — use this vocabulary, "
@@ -2323,6 +2342,7 @@ def _fetch_kb_chunks_for_brief(work_order: dict, curriculum_output: dict) -> lis
         grade = work_order.get("grade_level", "")
         standard_codes = [s["code"] for s in curriculum_output.get("standards", [])]
         query = f"{subject} grade {grade} {' '.join(standard_codes)}"
+        # Scoped to this teacher and class: another teacher's materials never reach the brief.
         return search_kb(query=query, teacher_id=work_order.get("teacher_id"), class_id=work_order.get("class_id"),
                          subject=subject, grade=grade, top_k=5) or None
     except Exception as e:

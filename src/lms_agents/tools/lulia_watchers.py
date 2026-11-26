@@ -401,13 +401,39 @@ def _no_list_items(cur, teacher_id: str, classes: list[dict], rosters: dict) -> 
                 "AND class_id = ANY(%s::uuid[]) AND status IN ('complete', 'ready')",
                 (teacher_id, [c["class_id"] for c in empty]))
     used = {r["class_id"] for r in cur.fetchall()}
-    return [{
-        "kind": "no_list", "key": f"no_list:{c['class_id']}", "class_id": c["class_id"], "title": c["name"],
-        "body": "This class has no class list, so its papers cannot be sorted by student.",
-        "note_line": None,
-        "action": {"type": "link", "label": "Add the list", "href": f"/classes/{c['class_id']}?tab=students"},
-        "facts": {},
-    } for c in empty if c["class_id"] in used]
+    courses = _linked_courses(cur, teacher_id, [c["class_id"] for c in empty if c["class_id"] in used])
+    out = []
+    for c in empty:
+        if c["class_id"] not in used:
+            continue
+        course = courses.get(c["class_id"])
+        if course:
+            # A linked Classroom course can fill the list in one tap (Phase 78).
+            body = f"This class has no class list yet. Its Google Classroom course “{course}” can fill it in."
+            action = {"type": "copy_class_list", "label": "Copy from Classroom", "class_id": c["class_id"]}
+        else:
+            body = "This class has no class list, so its papers cannot be sorted by student."
+            action = {"type": "link", "label": "Add the list", "href": f"/classes/{c['class_id']}?tab=students"}
+        out.append({"kind": "no_list", "key": f"no_list:{c['class_id']}", "class_id": c["class_id"],
+                    "title": c["name"], "body": body, "note_line": None, "action": action, "facts": {}})
+    return out
+
+
+def _linked_courses(cur, teacher_id: str, class_ids: list[str]) -> dict[str, str]:
+    """The first linked Classroom course of each class, when Classroom is on and connected."""
+    from src.lms_agents.tools.google_connections import provider_enabled
+    if not class_ids or not provider_enabled("classroom"):
+        return {}
+    cur.execute(
+        """SELECT DISTINCT ON (s.class_id) s.class_id::text AS class_id, s.name
+             FROM google_integration_sources s
+             JOIN google_integration_connections c ON c.teacher_id = s.teacher_id AND c.provider = s.provider
+            WHERE s.teacher_id = %s::uuid AND s.provider = 'classroom' AND c.status = 'connected'
+              AND s.class_id = ANY(%s::uuid[])
+            ORDER BY s.class_id, s.name""",
+        (teacher_id, class_ids),
+    )
+    return {row["class_id"]: row["name"] for row in cur.fetchall()}
 
 
 def watch(conn, cur, teacher_id: str, today: date) -> list[dict]:

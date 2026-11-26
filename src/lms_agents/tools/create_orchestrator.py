@@ -812,6 +812,13 @@ async def run_turn(
                 if drawing:
                     body += f" Students can also label the {drawing['name']} drawing online."
                     extra.append(drawing_action(drawing))
+                # So a sheet is not made twice: what the class's Classroom already has on it.
+                if thread.get("class_id"):
+                    from src.lms_agents.tools.google_integration_sync import classroom_work_like
+                    seen = classroom_work_like(teacher_id, str(thread["class_id"]), topic)
+                    if seen:
+                        body += " Already in Google Classroom: " + "; ".join(
+                            f"“{work['title']}” ({work['when']})" for work in seen) + "."
                 if not thread.get("class_id") and ctx.get("grade") and ctx.get("subject"):
                     extra.append({"type": "save_class", "label": f"Save grade {ctx['grade']} {ctx['subject']} as a class"})
                 reply = _message(

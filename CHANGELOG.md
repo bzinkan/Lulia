@@ -21,6 +21,93 @@
 - Teachers can import a whole IXL Score Grid with an optional MAP Growth CSV in one review, edit individual goals, and save a printable class report with practice groups and missing coverage. A saved report can supply class skill counts to Create. Revision `0032_class_growth_reports` stores the reviewed results.
 - The pilot is off by default. Local setup, supported site actions and rollout checks are in [the browser assistant guide](docs/LULIA_FOR_CHROME_PLAN.md).
 
+## Phase 80 — A month-grid planner in Drive sets the week (2026-11-26)
+
+Brian's 6th grade math calendar in Drive is his year written day by day: a Google Doc of month tables, each date's box holding that day's lesson ("Mod 4 L1", "Add & subtract decimals") or a day off ("No School", "Thanksgiving Day", "PD"). Lulia stored it as lesson-plan passages, offered no days off and no pacing, and Next Week's "What Lulia learned" still asked him to upload a pacing guide.
+
+- `tools/calendar_grid.py` reads Drive's markdown export of month tables with no model call: the month label, the weekday header, bold date rows (with the month before and after), cells the export breaks across lines, links and escapes. On his file it finds 9 days off and about 57 dated lessons, grouped by the module each box names ("Mod 4", "Module 11", "M2L1").
+- A box is a day off only when it says little else (`off_line`), so "Brain break then review" stays a lesson; a half day keeps its lesson. A line that is a test ("test", "Test Mod 3") makes an assessment day; "Quiz quiz trade" and "Go over test" do not.
+- A Doc read as a planner (`read_planner`, at least 10 filled days) offers its days off on the usual card, becomes the class's dated pacing (Next Week's "Use my pacing guide" plans each week from the lessons dated in it), and keeps none of its text for sheets. A pacing table inside a Doc now reads like a pacing sheet.
+- The planner gets a Drive lesson's own words (`pacing_model_days(drive_text=)`) when the teacher has a class list, with every listed name turned into a token first; without a list it keeps the fixed text, as Phase 74 did.
+- "What Lulia learned" lists each linked Drive file and Classroom course with what Lulia took from it, counts them in its headline, and rebuilds itself when a linked file is read or a file uploaded after it was made (`teacher_dna.current_class_dna`; no model call; a summary the teacher edited is kept).
+- Tests: `tests/test_drive_planner.py`.
+
+## Phase 79 — School calendars in Drive, found and offered on the Calendar (2026-11-26)
+
+After the Phase 74 release Brian refreshed Drive and saw no days-off card. The live logs showed both "26-27 DeSales Calendar" files read as lesson plans: Phase 74 recognised a calendar only by four dates written like "Sep 7" or "9/7", and the card showed only on the Dashboard and Next Week, not on the Calendar he was looking at.
+
+- A Drive file named a calendar that names any month or date always goes to the school-calendar reader (`looks_like_school_calendar`); the reader decides, and a file it finds no days off in is read as a document as before. Dates with ordinals ("September 7th") now count for unnamed files too.
+- A file found to be a calendar keeps no lesson-plan passages (`_drop_grounding`), so a school calendar never shapes a sheet.
+- The Calendar page shows each "Add your school's days off" card with **Review days off**, which opens the usual review, and **Not needed**; saving the reviewed days removes the card.
+- Alembic 0032 reads every linked Drive file once more with the wider rule.
+- Tests: `tests/test_drive_pacing_calendar.py`.
+
+## Phase 78 — Lulia's list keeps up (2026-11-25)
+
+Brian copied his class lists from Classroom, and Lulia's panel still said a class had no class list. The list is read again only when something marks it stale or after five minutes, and saving or copying a class list did not mark it.
+
+- Saving a class list, copying class lists from Classroom and saving course links now mark Lulia's list stale (`lulia_watchers.touch`), and the class list, Settings and the panel read the list again at once, so the item leaves as soon as the list is in.
+- A class with no list whose Classroom course is linked says so ("Its Google Classroom course “6th Science” can fill it in.") and its button is **Copy from Classroom**, which copies the list right there (`action.type = copy_class_list`). The first time, Google asks to share class lists and comes back to the same page, where the copy finishes. Without a linked course the item still opens the class list.
+- Tests: `tests/test_lulia_class_list_item.py`.
+
+## Phase 77 — Sheets that follow the teacher's own lesson plans (2026-11-25)
+
+The fifth of Brian's five. Lulia kept only headings and codes from a linked Doc, so a sheet made for a class never used the teacher's own plans.
+
+- When a linked Google Doc or PDF is read (a new version), its text goes into the class's own knowledge base (`google_integration_sync.ground_drive_text`: lane `google_drive`, the class, `original_path` `google-drive:<source>`), after every name on the teacher's class lists becomes a STUDENT_ token, so no stored passage carries a name (decision 10). A changed file replaces its old copy; a file that could not be stored is read again at the next check.
+- Passages go when their file does: removing it, unlinking it with its folder (`_prune_drive_knowledge`, also after each Drive check), or disconnecting Drive.
+- When a sheet is written for the class, the passages nearest the Topic (at most three, only within a set distance: `rag_search.search_teacher_plans`) go into the Content Agent's prompt as THE TEACHER'S OWN LESSON PLANS: their vocabulary, examples and phrasing where they fit the Topic, which they never widen (decision 29). This works on Create, which otherwise reads no knowledge base.
+- **Fixed in passing**: `rag_search.search_kb` with no teacher searched every teacher's uploads, and the Assignment crew called it that way, so with knowledge-base coverage on (Next Week, the assignments page) another teacher's materials could reach a sheet's prompt. With no teacher it now searches only the shared open lanes (`SHARED_LANES`), and both crew calls pass the teacher and class.
+- Tests: `tests/test_drive_grounding.py`.
+
+## Phase 76 — A reteach from Classroom results (2026-11-25)
+
+The fourth of Brian's five. "Review class performance" gave a count of low grades and nothing to do with it.
+
+- When a Classroom assignment came from a Lulia sheet (its draft receipt names the courseWork, `_lulia_sheet_for`), the card names the sheet and its standards ("3 of 6 returned grades on your Lulia sheet “Comparing fractions” (5.NF.2) are below 70%") and carries the sheet's id. Other coursework keeps the count alone.
+- **Make a reteach** on that card (Dashboard and Next Week) runs on the teacher's tap only (`POST /integrations/google/recommendations/{id}/reteach`, `reteach_from_results`), through the same Create path as Lulia's own reteach: an 8-question worksheet, a topic built by code from the stored sheet, its standards kept, class-list names hidden. A second tap opens the reteach already started (`reteach_assignment_id` / `reteach_thread_id` on the card survive the next Classroom check), and the button becomes **Open the reteach**, which opens it on Create (`/create?thread=`).
+- Only counts of returned grades are read, as before; no student's name or work.
+- Tests: `tests/test_classroom_reteach.py`.
+
+## Phase 75 — Classroom on the Calendar, and no sheet made twice (2026-11-25)
+
+The third of Brian's five. Classroom coursework only showed as "due this week" cards.
+
+- Each Classroom check stores the course's published coursework due from six weeks back to six months ahead: titles, Classroom links and dates only (`google_integration_sync.classroom_due`, `data.calendar`). A link that is not on classroom.google.com is replaced by the course's.
+- The Calendar shows it under **Due in Classroom** on its day, with the course's name, and counts it in the month view (`/teacher-calendar/days` adds `classroom` per day, read from what Lulia stored; no Google call).
+- On Create, a topic reply names what the class's Classroom courses already have on that topic ("Already in Google Classroom: “Fractions quiz” (due Dec 3)"), so a sheet is not made twice (`classroom_work_like`: two shared words, or one of six letters or more, small words left out).
+- Tests: `tests/test_classroom_on_calendar.py`.
+
+## Phase 74 — A Drive pacing guide sets the week, and a Drive calendar its days off (2026-11-25)
+
+The second of Brian's five. A linked pacing sheet only made a "Review pacing updates" card, the pacing import refused any sheet that was not the starter CSV, and a linked school calendar did nothing.
+
+- **Pacing sheets as teachers write them** (`class_pacing.parse_import`): the header may sit below a title row (the first ten rows are searched), columns go by the teacher's own names (Module, Lesson, Days, Standards, Week of, ...; `_HEADER_NAMES`), other columns are ignored, a blank unit cell continues the unit above, a missing objective is the lesson's title, missing days are one, and a lesson titled like a quiz or test is an assessment. Only a unit and a lesson column are needed.
+- **Dates decide the week**: a Week/Date column becomes each lesson's `planned_date` (2026-12-01, 12/1, 12/1/26, Dec 1; the year from the school year), and `pacing_week.pacing_options` fills a week with the lessons dated inside it, then the ones after them. A map with no dates keeps its order of untaught lessons.
+- **One tap on Next Week**: when a class has a linked Drive pacing sheet, Next Week offers "Use my pacing guide" (`drive_pacing_offer` on `/next-week/focus`, `POST /integrations/google/sources/{id}/pacing/use`). The sheet becomes the class's pacing map, keeping the progress of every lesson that keeps its unit and title, leaving off codes the class's catalog does not know, and remembering the file and version (`map_data.drive_source`), so the offer returns as "Update from Drive" when the sheet changes. A map made another way is never replaced from there. A map from Drive is used without the `class_pacing` switch, which still gates the others.
+- **School calendars from Drive**: a linked file that reads like a school calendar (`looks_like_school_calendar`: its name says calendar, or it names days off and dates) is read once a version by the existing school-calendar reader, with class-list names hidden first, and a card "Add your school's days off" links to the Calendar, where the usual review opens with those dates (`GET /integrations/google/sources/{id}/calendar`). Nothing is saved until the teacher confirms there.
+- Alembic 0031 reads every linked Drive file once more with these readers.
+- Tests: `tests/test_drive_pacing_calendar.py`.
+
+## Phase 73 — Class lists from Google Classroom (2026-11-25)
+
+The first of five changes Brian asked for to make Lulia use his Drive files and Classroom links. A class with no class list cannot sort its scanned papers by student, and his classes had none.
+
+- **Copy class lists**, on the Classroom card in Settings and in each class folder's class list, adds each linked course's students to the Lulia class (`POST /api/v1/integrations/google/classroom/class-lists`, `google_integration_sync.copy_class_lists`). A class holding several courses gets them all once; a homeroom course linked to several classes reaches each.
+- No number moves to another child: a name already on the list keeps its number, a retired name comes back on its own number, and a new name takes the next free number after the highest in use (then any gap, 99 at most). Nothing is removed. New names go in family-name order.
+- It needs Google's `classroom.rosters.readonly` permission. Lulia asks for it only at the button, like the draft permission: the connection attempt records `roster_requested` (alembic 0030), asking for one extra permission keeps the other one the teacher gave, Google must grant it (`missing_roster_permission`), and reads check it (`roster_required`). After Google, the page finishes the copy by itself.
+- Names stay in Lulia's class list and never reach a model (decision 10).
+- Tests: `tests/test_google_class_lists.py`.
+
+## Phase 72 — Drive files, not folders (2026-11-25)
+
+Brian linked a folder and Lulia showed 0 files in it. With the `drive.file` permission Google lets an app read only the files a teacher selects, and choosing a folder in Google's chooser selects the folder alone, so a linked folder let Lulia read nothing new. Reading every file in a folder by itself would need Google's restricted "see all your Drive files" permission and its yearly security assessment. Brian chose files only.
+
+- **Choose from Google Drive** chooses files only, as many at once as needed, on the Drive and Shared drives tabs; folders are there to open (`pickGoogleDriveItems(parentId, heading)` no longer offers folders).
+- A folder linked before this keeps working. An empty one is marked in amber ("Lulia can't read this folder until you select the files in it") with **Select files in this folder**, which opens it in the chooser under its name; its files then show open under it with ticks, and the button becomes **Select more files in this folder**.
+- The server still accepts folders, so nothing already linked breaks.
+- Tests: `dashboard/tests/drivePicker.test.mjs`.
+
 ## Phase 71 — original report handoff (2026-11-25, superseded by the browser task pilot)
 
 Brian asked why Share a Report can't read a report tab the way the Claude or Codex browser extensions do. A website can't read another site's tab; an installed extension can, when the teacher clicks it. He read the plan (`docs/LULIA_FOR_CHROME_PLAN.md`: the install prompt, the Chrome Web Store's one-time $5 fee and review, school-managed devices, IXL first) and chose to build the IXL Score Grid path in this repo. Screen sharing stays as the way in that needs nothing installed.

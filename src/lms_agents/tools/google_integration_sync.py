@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from psycopg2.extras import execute_values, Json, RealDictCursor
 
+from src.lms_agents.tools import calendar_grid
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -99,6 +100,18 @@ def grade_recommendation(counts: dict) -> str | None:
     return None
 
 
+def _stable_draft(draft: dict) -> dict | None:
+    """A parsed pacing draft without its editing ids, or None when it has no lessons.
+    Repeated reads should not look like changes because the parser assigns fresh ids."""
+    if not draft["units"]:
+        return None
+    for unit in draft["units"]:
+        unit.pop("id", None)
+        for lesson in unit["lessons"]:
+            lesson.pop("id", None)
+    return draft
+
+
 def drive_signals(content: str, *, is_csv: bool = False) -> dict:
     """Retain compact planning metadata and validated pacing rows, never the entire document."""
     from src.lms_agents.tools.class_pacing import parse_import
@@ -125,15 +138,12 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
             title = row.get("title") or row.get("lesson") or row.get("topic")
             if title:
                 lessons.append({"title": " ".join(title.split())[:160]})
-        draft = parse_import(content)
-        if draft["units"]:
-            # Repeated reads should not appear as changes just because the existing
-            # pacing parser assigns fresh editing IDs on every preview.
-            for unit in draft["units"]:
-                unit.pop("id", None)
-                for lesson in unit["lessons"]:
-                    lesson.pop("id", None)
-            pacing = draft
+        pacing = _stable_draft(parse_import(content))
+    elif len(content) <= 250_000:
+        # A pacing table inside a Doc reads like a pacing sheet (Phase 80).
+        for table in calendar_grid.plain_tables(content):
+            if pacing := _stable_draft(parse_import(calendar_grid.table_csv(table))):
+                break
     if not is_csv:
         for line in content.splitlines():
             stripped = line.strip()
@@ -145,6 +155,61 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
             if len(lessons) == 100:
                 break
     return {"dates": dates, "standards": standards, "lessons": lessons, "pacing": pacing}
+
+
+CALENDAR_WORDS = re.compile(
+    r"\b(no school|no classes|school closed|holidays?|break|vacation|in-?service|teacher work ?day|"
+    r"professional development|pd day|early dismissal|calamity|first day|last day|conferences?)\b", re.I,
+)
+MONTH_DAY = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+\d{1,2}(?:st|nd|rd|th)?\b"
+    r"|\b\d{1,2}/\d{1,2}\b", re.I,
+)
+MONTH_NAME = re.compile(
+    r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b", re.I,
+)
+SCHOOL_YEAR = re.compile(r"\b(?:20)?(\d{2})\s*[-–/]\s*(?:20)?(\d{2})\b")
+
+
+def looks_like_school_calendar(content: str, name: str) -> bool:
+    """A school calendar: a file named one that names any month or date, or a file that
+    names many dates and the days school is out (Phase 74; Phase 79 reads a named
+    calendar whatever its date style, and the calendar reader decides)."""
+    if "calendar" in name.lower():
+        return bool(MONTH_NAME.search(content) or MONTH_DAY.search(content) or DATE_PATTERN.search(content))
+    dates = len(MONTH_DAY.findall(content)) + len(DATE_PATTERN.findall(content))
+    words = len(CALENDAR_WORDS.findall(content))
+    return words >= 3 and dates >= 6
+
+
+def calendar_school_year(name: str, content: str, today: date | None = None) -> str:
+    """'2026-2027' from the file's name or text (26-27, 2026-27), else this school year."""
+    for text in (name, content[:2000]):
+        for first, second in SCHOOL_YEAR.findall(text):
+            if int(second) == int(first) + 1:
+                return f"20{first}-20{second}"
+    today = today or date.today()
+    start = today.year if today.month >= 7 else today.year - 1
+    return f"{start}-{start + 1}"
+
+
+def _drive_calendar(teacher_id: str, name: str, content: str) -> dict | None:
+    """Days off from a school calendar in Drive, for the teacher to review. One cheap
+    model call a file version; names on the teacher's class lists are hidden first."""
+    from src.lms_agents.tools.claude_client import llm_api_key
+    from src.lms_agents.tools.roster_privacy import load_roster
+    from src.lms_agents.tools.school_calendar import parse_school_calendar_with_haiku
+    if not llm_api_key():
+        return None
+    with transaction() as cur:
+        roster = load_roster(cur, teacher_id)
+    school_year = calendar_school_year(name, content)
+    try:
+        entries = parse_school_calendar_with_haiku(roster.hide(content), school_year)
+    except Exception as exc:  # a calendar that cannot be read is not a failed check
+        log.warning("drive_calendar_unreadable", extra={"category": type(exc).__name__})
+        return None
+    return {"school_year": school_year, "entries": entries[:400]} if entries else None
 
 
 def coursework_payload(title: str, *, link: str | None = None, file_id: str | None = None) -> dict:
@@ -249,10 +314,12 @@ class GoogleAPI:
         raise SyncError("too_many_results", "This Google source has too many results to review safely.")
 
 
-async def api_for(teacher_id: str, provider: str, *, expected_revision=None, require_write=False) -> GoogleAPI:
+async def api_for(teacher_id: str, provider: str, *, expected_revision=None, require_write=False,
+                  require_roster=False) -> GoogleAPI:
     from src.lms_agents.tools.google_connections import get_access_token
     token = await get_access_token(
         teacher_id, provider, require_write=require_write, expected_revision=expected_revision,
+        require_roster=require_roster,
     )
     return GoogleAPI(token)
 
@@ -423,11 +490,106 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
                        SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE""",
                     (str(uuid4()), teacher_id, class_id, course_id, course_label(course), course["url"]),
                 )
+        from src.lms_agents.tools.lulia_watchers import touch
+        touch(cur, teacher_id)   # a linked course changes what Lulia's list can offer
         cur.execute(
             "SELECT * FROM google_integration_sources WHERE teacher_id=%s AND provider='classroom' ORDER BY name",
             (teacher_id,),
         )
         return [source_row(row) for row in cur.fetchall()]
+
+
+MAX_CLASS_NUMBER = 99
+
+
+def _name_key(name: str | None) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _student_name(raw: dict) -> tuple[str, str, str]:
+    name = (raw.get("profile") or {}).get("name") or {}
+    full = " ".join(str(name.get("fullName") or "").split())[:80]
+    return full, str(name.get("familyName") or "").casefold(), str(name.get("givenName") or "").casefold()
+
+
+def _free_numbers(used: set[int], count: int) -> list[int]:
+    """The next unused class numbers, after the highest in use, then any gap left."""
+    top = max([number for number in used if number > 0], default=0)
+    after = [n for n in range(top + 1, MAX_CLASS_NUMBER + 1) if n not in used]
+    gaps = [n for n in range(1, top) if n not in used]
+    return (after + gaps)[:count]
+
+
+async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) -> list[dict]:
+    """Add the students of each linked Classroom course to its Lulia class list.
+
+    Names already on the list keep their numbers, a name on the list but retired
+    comes back on its own number, and a new name gets the next free number, so no
+    number (and so no scan code or mark) moves to another child. Nothing is removed.
+    The names stay in Lulia's class list and never reach a model (decision 10).
+    """
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, "classroom")
+        cur.execute(
+            """SELECT s.class_id::text AS class_id, s.external_id, c.name AS class_name
+                 FROM google_integration_sources s
+                 JOIN classes c ON c.class_id = s.class_id AND c.teacher_id = s.teacher_id
+                WHERE s.teacher_id = %s AND s.provider = 'classroom'
+                  AND (%s::uuid[] IS NULL OR s.class_id = ANY(%s::uuid[]))
+                ORDER BY c.name""",
+            (teacher_id, class_ids, class_ids),
+        )
+        links = cur.fetchall()
+    if not links:
+        raise SyncError("no_linked_courses", "Link a Classroom course to this class first.", 409)
+    api = await api_for(teacher_id, "classroom", expected_revision=state["revision"], require_roster=True)
+    roster: dict[str, list[tuple[str, str, str]]] = {}
+    for course_id in dict.fromkeys(link["external_id"] for link in links):
+        rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/students", "students", {
+            "pageSize": 100, "fields": "nextPageToken,students(profile(name(fullName,givenName,familyName)))",
+        })
+        roster[course_id] = [person for person in map(_student_name, rows) if person[0]]
+    classes: dict[str, dict] = {}
+    for link in links:
+        classes.setdefault(link["class_id"], {"name": link["class_name"], "courses": []})["courses"].append(link["external_id"])
+    results = []
+    with transaction() as cur:
+        assert_connection(cur, teacher_id, "classroom", state["revision"])
+        for class_id, info in classes.items():
+            cur.execute("SELECT 1 FROM classes WHERE class_id = %s AND teacher_id = %s FOR UPDATE", (class_id, teacher_id))
+            if not cur.fetchone():
+                continue
+            people = {}
+            for course_id in info["courses"]:
+                for person in roster[course_id]:
+                    people.setdefault(_name_key(person[0]), person)
+            cur.execute("SELECT class_number, display_name, active FROM students WHERE class_id = %s", (class_id,))
+            existing = cur.fetchall()
+            used = {row["class_number"] for row in existing}
+            listed = {_name_key(row["display_name"]): row for row in existing if row["display_name"]}
+            already = returning = 0
+            new = []
+            for key, person in sorted(people.items(), key=lambda item: (item[1][1], item[1][2], item[1][0].casefold())):
+                row = listed.get(key)
+                if row and row["active"]:
+                    already += 1
+                elif row and row["class_number"] > 0:
+                    cur.execute("UPDATE students SET active = true WHERE class_id = %s AND class_number = %s",
+                                (class_id, row["class_number"]))
+                    returning += 1
+                else:
+                    new.append(person[0])
+            numbers = _free_numbers(used, len(new))
+            for number, name in zip(numbers, new):
+                cur.execute("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, %s, %s, true)",
+                            (class_id, number, name))
+            results.append({
+                "class_id": class_id, "class_name": info["name"], "courses": len(info["courses"]),
+                "added": len(numbers), "returned": returning, "already": already, "skipped": len(new) - len(numbers),
+            })
+        from src.lms_agents.tools.lulia_watchers import touch
+        touch(cur, teacher_id)   # Lulia's list looks again at once (Phase 78)
+    return results
 
 
 def remove_source(teacher_id: str, source_id: str) -> None:
@@ -450,6 +612,8 @@ def remove_source(teacher_id: str, source_id: str) -> None:
             cur.execute("""UPDATE google_integration_sources SET drive_folder_id=NULL
                            WHERE drive_folder_id=%s AND directly_selected""", (source_id,))
         cur.execute("DELETE FROM google_integration_sources WHERE id=%s", (source_id,))
+        if source["provider"] == "drive":
+            _prune_drive_knowledge(cur, teacher_id)
 
 
 def pacing_preview(teacher_id: str, source_id: str) -> dict:
@@ -474,6 +638,115 @@ def pacing_preview(teacher_id: str, source_id: str) -> dict:
         "preview": preview, "class_id": source["class_id"], "version": source["version"],
         "signals": {key: data[key] for key in ("lessons", "dates", "standards", "changes") if key in data},
     }
+
+
+def drive_calendar(teacher_id: str, source_id: str) -> dict:
+    """The days off read from a Drive school calendar, shaped like the Calendar's upload preview."""
+    from src.lms_agents.tools.google_connections import provider_enabled
+    if not provider_enabled("drive"):
+        raise SyncError("disabled", "Google Drive is unavailable.", 404)
+    with transaction() as cur:
+        cur.execute(
+            "SELECT name, data FROM google_integration_sources WHERE id = %s AND teacher_id = %s AND provider = 'drive'",
+            (source_id, teacher_id),
+        )
+        row = cur.fetchone()
+    calendar = ((row or {}).get("data") or {}).get("calendar")
+    if not calendar:
+        raise SyncError("no_calendar", "Lulia found no school calendar in this file.", 404)
+    return {"school_year": calendar["school_year"], "entries": calendar["entries"],
+            "total": len(calendar["entries"]), "source_name": row["name"]}
+
+
+def _drive_pacing_source(cur, teacher_id: str, class_id: str):
+    cur.execute(
+        """SELECT id::text AS id, name, version, data FROM google_integration_sources
+            WHERE teacher_id = %s AND class_id = %s AND provider = 'drive' AND NOT is_drive_folder
+              AND jsonb_typeof(data -> 'pacing' -> 'units') = 'array'
+              AND jsonb_array_length(data -> 'pacing' -> 'units') > 0
+            ORDER BY last_success_at DESC NULLS LAST, name LIMIT 1""",
+        (teacher_id, class_id),
+    )
+    return cur.fetchone()
+
+
+def drive_pacing_offer(teacher_id: str, class_id: str) -> dict | None:
+    """A linked Drive pacing sheet Next Week can plan from (Phase 74), or None.
+
+    status: new (no map yet, or one from another sheet), changed (the sheet changed
+    since it became the map), in_use, or map_exists (a map made another way, which
+    the teacher reviews on Curriculum).
+    """
+    from src.lms_agents.tools.class_pacing import load_pacing
+    from src.lms_agents.tools.google_connections import provider_enabled
+    if not provider_enabled("drive"):
+        return None
+    with transaction() as cur:
+        row = _drive_pacing_source(cur, teacher_id, class_id)
+    if not row:
+        return None
+    current = load_pacing(class_id)
+    drive = current.get("drive_source") or {}
+    if not current["revision"] or (drive and drive.get("id") != row["id"]):
+        status = "new"
+    elif drive.get("id") == row["id"]:
+        status = "in_use" if drive.get("version") == (row["version"] or "") else "changed"
+    else:
+        status = "map_exists"
+    lessons = [lesson for unit in row["data"]["pacing"]["units"] for lesson in unit["lessons"]]
+    return {
+        "source_id": row["id"], "name": row["name"], "lessons": len(lessons),
+        "dated": any(lesson.get("planned_date") for lesson in lessons), "status": status,
+    }
+
+
+def use_drive_pacing(teacher_id: str, source_id: str) -> dict:
+    """Make a linked Drive pacing sheet the class's pacing map (Phase 74).
+
+    Lessons that keep their unit and title keep their progress. Codes the class's
+    standards catalog does not know are left off instead of refusing the sheet. A
+    map made another way is never replaced from here: the teacher reviews the sheet
+    on Curriculum instead.
+    """
+    from src.lms_agents.tools import class_pacing
+    preview = pacing_preview(teacher_id, source_id)
+    class_id = str(preview["class_id"])
+    current = class_pacing.load_pacing(class_id, teacher_id)
+    if current["revision"] and not current.get("drive_source"):
+        raise SyncError("pacing_exists", "This class already has a pacing map. Review the Drive sheet on Curriculum.", 409)
+    lessons = [lesson for unit in preview["preview"]["units"] for lesson in unit["lessons"]]
+    target, review = class_pacing.known_codes(
+        class_id, teacher_id,
+        sorted({code for lesson in lessons for code in lesson["target_standards"]}),
+        sorted({code for lesson in lessons for code in lesson["review_standards"]}),
+    )
+    kept = {(unit["name"].casefold(), lesson["title"].casefold()): (unit["id"], lesson["id"])
+            for unit in current["units"] for lesson in unit["lessons"] if not lesson.get("archived")}
+    used_units, used_lessons, units = set(), set(), []
+    for unit in preview["preview"]["units"]:
+        pairs = [kept.get((unit["name"].casefold(), lesson["title"].casefold())) for lesson in unit["lessons"]]
+        unit_id = next((pair[0] for pair in pairs if pair and pair[0] not in used_units), unit["id"])
+        used_units.add(unit_id)
+        unit_lessons = []
+        for lesson, pair in zip(unit["lessons"], pairs):
+            lesson_id = pair[1] if pair and pair[1] not in used_lessons else lesson["id"]
+            used_lessons.add(lesson_id)
+            unit_lessons.append({
+                **lesson, "id": lesson_id, "source": "google_drive",
+                "target_standards": [code for code in lesson["target_standards"] if code in target],
+                "review_standards": [code for code in lesson["review_standards"] if code in review],
+            })
+        units.append({"id": unit_id, "name": unit["name"], "lessons": unit_lessons})
+    with transaction() as cur:
+        cur.execute("SELECT name FROM google_integration_sources WHERE id = %s AND teacher_id = %s", (source_id, teacher_id))
+        name = (cur.fetchone() or {}).get("name") or "Google Drive pacing guide"
+    try:
+        return class_pacing.save_pacing(class_id, teacher_id, {
+            "program": name[:160], "edition": "Google Drive", "units": units, "revision": current["revision"],
+            "drive_source": {"id": source_id, "version": preview["version"] or ""},
+        })
+    except class_pacing.PacingProblem as exc:
+        raise SyncError("pacing_invalid", str(exc), exc.status_code) from None
 
 
 def recommendations(teacher_id: str, class_id: str | None) -> list[dict]:
@@ -560,6 +833,36 @@ def _pdf_text(body: bytes) -> str:
     return "\n".join(lines)
 
 
+def _calendar_card(item: dict, calendar: dict) -> dict:
+    return {
+        "key": f"calendar:{item['version']}", "kind": "calendar", "title": "Add your school's days off",
+        "detail": f"Lulia found {len(calendar['entries'])} days off in {item['name']} for {calendar['school_year']}. "
+                  "Review them before they go on your Calendar.",
+        "url": item["url"], "counts": {},
+    }
+
+
+def _planner_result(item: dict, data: dict, previous: dict, planner: dict, content: str):
+    """A month-grid planner in a Doc (Phase 80), read by code with no model call: its
+    days off become a days-off card and its dated lessons the class's pacing, which
+    Next Week offers as "Use my pacing guide". None of its text is kept for sheets."""
+    if planner["pacing"]:
+        data["pacing"] = planner["pacing"]
+    lessons = sum(len(unit["lessons"]) for unit in (data["pacing"] or {}).get("units", []))
+    data["planner"] = {"days": planner["days"], "lessons": lessons, "days_off": len(planner["days_off"])}
+    recs = []
+    if planner["days_off"]:
+        data["calendar"] = {"school_year": calendar_school_year(item["name"], content), "entries": planner["days_off"][:400]}
+        if data["calendar"] != previous.get("calendar"):
+            recs.append(_calendar_card(item, data["calendar"]))
+    if previous.get("pacing") != data["pacing"]:
+        data["changes"] = {"pacing": {
+            "before": sum(len(unit["lessons"]) for unit in (previous.get("pacing") or {}).get("units", [])),
+            "after": lessons,
+        }}
+    return item, data, recs
+
+
 async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, list[dict]]:
     base = f"{DRIVE}/files/{_q(source['external_id'])}"
     metadata = await api.json("GET", base, params={"fields": DRIVE_FIELDS + ",parents", "supportsAllDrives": "true"})
@@ -582,6 +885,19 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
     except (csv.Error, ValueError):
         raise SyncError("unreadable_source", "This Google source could not be parsed.") from None
     previous = source.get("data") or {}
+    planner = None if mime in {DRIVE_SHEET, "text/csv"} else calendar_grid.read_planner(content)
+    if planner:
+        return _planner_result(item, data, previous, planner, content)
+    if not data["pacing"] and looks_like_school_calendar(content, item["name"]):
+        # A school calendar offers its days off for the Calendar instead of planning notes.
+        calendar = await asyncio.to_thread(_drive_calendar, str(source["teacher_id"]), item["name"], content)
+        if calendar:
+            data["calendar"] = calendar
+            if calendar != previous.get("calendar"):
+                return item, data, [_calendar_card(item, calendar)]
+            return item, data, []
+    if mime != DRIVE_SHEET and mime != "text/csv" and content.strip():
+        data["_text"] = content   # kept for the class's knowledge base, never stored with the source
     data["changes"] = {
         key: {"before": len(previous.get(key, [])), "after": len(data[key])}
         for key in ("lessons", "dates", "standards") if previous.get(key, []) != data[key]
@@ -641,12 +957,262 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
             counts = aggregate_returned_grades(submissions, entry["maxPoints"])
             row["counts"] = counts
             if detail := grade_recommendation(counts):
+                # A sheet sent from Lulia is named, with its standards, and can be retaught on tap (Phase 76).
+                sheet = None
+                if source.get("teacher_id"):
+                    sheet = await asyncio.to_thread(_lulia_sheet_for, str(source["teacher_id"]), source["external_id"], assignment)
+                if sheet:
+                    codes = [str(code) for code in sheet["standards_ids"] or [] if code][:3]
+                    standards = f" ({', '.join(codes)})" if codes else ""
+                    detail = (f"{counts['below_70']} of {counts['graded']} returned grades on your Lulia sheet "
+                              f"“{sheet['title']}”{standards} are below 70%. Make a reteach for it, or review the assignment first.")
+                    counts = {**counts, "assignment_id": sheet["assignment_id"]}
                 recs.append({
                     "key": f"results:{assignment}", "kind": "reteach", "title": "Review class performance",
                     "detail": detail, "url": source_link, "counts": counts,
                 })
         rows.append(row)
-    return {**item, "version": None}, {"assignments": rows}, recs
+    return {**item, "version": None}, {"assignments": rows, "calendar": classroom_due(work, item["url"], today)}, recs
+
+
+MAX_GROUNDING_CHARS = 60_000
+
+
+def _drive_path(source_id) -> str:
+    return f"google-drive:{source_id}"
+
+
+def _sections(text: str) -> list[dict]:
+    """Split a Doc's markdown or a PDF's text at its headings, for chunking."""
+    sections, heading, lines = [], None, []
+    for line in text.splitlines():
+        match = re.match(r"^\s*#{1,6}\s+(.+)", line)
+        if match:
+            if any(part.strip() for part in lines):
+                sections.append({"page": None, "heading": heading, "text": "\n".join(lines).strip()})
+            heading, lines = match.group(1).strip()[:200], []
+        else:
+            lines.append(line)
+    if any(part.strip() for part in lines):
+        sections.append({"page": None, "heading": heading, "text": "\n".join(lines).strip()})
+    return sections
+
+
+def ground_drive_text(teacher_id: str, source: dict, item: dict, text: str) -> int:
+    """Keep a linked Doc's or PDF's text in the class's own knowledge base, so sheets
+    for the class can follow the teacher's plans (Phase 77).
+
+    Names on the teacher's class lists become STUDENT_ tokens before anything is
+    stored, so no stored passage, and no prompt built from one, carries a name
+    (decision 10). The old copy of the file is replaced. Returns the chunks stored.
+    """
+    from src.lms_agents.tools.content_ingestion_core import ingest_sections
+    from src.lms_agents.tools.roster_privacy import load_roster
+    with transaction() as cur:
+        roster = load_roster(cur, teacher_id)
+        cur.execute("SELECT grade_level, subject FROM classes WHERE class_id = %s AND teacher_id = %s",
+                    (source["class_id"], teacher_id))
+        cls = cur.fetchone() or {}
+        cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive' AND original_path = %s",
+                    (teacher_id, _drive_path(source["id"])))
+    sections = _sections(roster.hide(text[:MAX_GROUNDING_CHARS]))
+    result = ingest_sections(
+        sections, name=f"{item['name']} · Drive {source['id']}", teacher_id=teacher_id,
+        subject=cls.get("subject"), grade_level=cls.get("grade_level"), upload_lane="google_drive",
+        file_type="google_drive", original_path=_drive_path(source["id"]), class_id=str(source["class_id"]), scope="class",
+    )
+    return int(result.get("chunk_count") or 0)
+
+
+def _drop_grounding(teacher_id: str, source: dict) -> None:
+    with transaction() as cur:
+        cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive' AND original_path = %s",
+                    (teacher_id, _drive_path(source["id"])))
+
+
+async def _ground(teacher_id: str, source: dict, item: dict, text: str) -> None:
+    """Store a file's text for the class; if that fails, read the file again next check."""
+    try:
+        await asyncio.to_thread(ground_drive_text, teacher_id, source, item, text)
+    except Exception as exc:
+        log.warning("drive_grounding_failed", extra={"category": type(exc).__name__})
+        with transaction() as cur:
+            cur.execute("UPDATE google_integration_sources SET version = NULL WHERE id = %s AND teacher_id = %s",
+                        (source["id"], teacher_id))
+
+
+def _prune_drive_knowledge(cur, teacher_id: str) -> int:
+    cur.execute(
+        """DELETE FROM knowledge_sources ks
+            WHERE ks.teacher_id = %s AND ks.upload_lane = 'google_drive'
+              AND NOT EXISTS (SELECT 1 FROM google_integration_sources s
+                               WHERE s.teacher_id = ks.teacher_id AND s.provider = 'drive'
+                                 AND s.class_id = ks.class_id AND ks.original_path = 'google-drive:' || s.id::text)""",
+        (teacher_id,),
+    )
+    return cur.rowcount
+
+
+def prune_drive_knowledge(teacher_id: str) -> int:
+    """Drop stored Drive passages whose file is no longer linked (removed, unlinked
+    with its folder, or disconnected)."""
+    with transaction() as cur:
+        return _prune_drive_knowledge(cur, teacher_id)
+
+
+def _lulia_sheet_for(teacher_id: str, course_id: str, coursework_id: str) -> dict | None:
+    """The Lulia sheet a Classroom assignment was sent from, if it was (its draft receipt)."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT a.assignment_id::text AS assignment_id, a.title, a.standards_ids
+                 FROM google_classroom_draft_receipts r
+                 JOIN assignments a ON a.assignment_id = r.assignment_id AND a.teacher_id = r.teacher_id
+                WHERE r.teacher_id = %s AND r.course_id = %s AND r.google_draft_id = %s AND r.status = 'created'
+                ORDER BY r.version DESC LIMIT 1""",
+            (teacher_id, course_id, coursework_id),
+        )
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+async def reteach_from_results(teacher_id: str, recommendation_id: str) -> dict:
+    """Make a reteach for the Lulia sheet behind a "Review class performance" card (Phase 76).
+
+    It runs on the teacher's tap only, through the same Create path as Lulia's own
+    reteach: the topic is built by code from the stored sheet, its standards are kept,
+    and class-list names are hidden. A second tap opens the one already started.
+    """
+    from src.lms_agents.tools import lulia_drafts
+    from src.lms_agents.tools.roster_privacy import load_roster
+    with transaction() as cur:
+        cur.execute(
+            """SELECT class_id::text AS class_id, counts FROM google_integration_recommendations
+                WHERE id = %s AND teacher_id = %s AND kind = 'reteach' AND active AND dismissed_at IS NULL""",
+            (recommendation_id, teacher_id),
+        )
+        rec = cur.fetchone()
+        counts = (rec or {}).get("counts") or {}
+        if not rec or not counts.get("assignment_id"):
+            raise SyncError("not_found", "There is no Lulia sheet behind this card.", 404)
+        if counts.get("reteach_assignment_id"):
+            cur.execute("SELECT status FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                        (counts["reteach_assignment_id"], teacher_id))
+            made = cur.fetchone()
+            if made and made["status"] in ("generating", "complete", "prepared"):
+                return {"assignment_id": counts["reteach_assignment_id"], "thread_id": counts.get("reteach_thread_id"),
+                        "started": False}
+        cur.execute(
+            """UPDATE google_integration_recommendations
+                  SET counts = (counts - 'reteach_assignment_id' - 'reteach_thread_id') || '{"reteach_claim": true}'::jsonb
+                WHERE id = %s AND teacher_id = %s AND NOT counts ? 'reteach_claim' RETURNING id""",
+            (recommendation_id, teacher_id),
+        )
+        if not cur.fetchone():
+            raise SyncError("reteach_running", "A reteach for this sheet is already being made.", 409)
+        sheet = lulia_drafts._sheet(cur, teacher_id, counts["assignment_id"])
+        roster = load_roster(cur, teacher_id)
+
+    def release(extra: dict | None = None):
+        with transaction() as cur:
+            cur.execute(
+                "UPDATE google_integration_recommendations SET counts = (counts - 'reteach_claim') || %s WHERE id = %s AND teacher_id = %s",
+                (Json(extra or {}), recommendation_id, teacher_id),
+            )
+
+    if not sheet:
+        release()
+        raise SyncError("not_found", "The sheet behind this card is gone.", 404)
+    order = sheet.get("work_order") if isinstance(sheet.get("work_order"), dict) else {}
+    topic = roster.hide(lulia_drafts.reteach_topic(order.get("topic") or sheet.get("title") or "this skill", {}))
+    codes = [str(code) for code in sheet.get("standards_ids") or [] if code]
+    lead = (f"A reteach of {sheet.get('title')}: {counts.get('below_70')} of {counts.get('graded')} returned grades "
+            "in Google Classroom were below 70%.")
+    conn = get_connection()
+    try:
+        made = await lulia_drafts._run_make(conn, teacher_id, rec["class_id"], topic, codes, lead,
+                                            lulia_drafts.RETEACH_QUESTIONS, False)
+    except lulia_drafts.DraftProblem as exc:
+        release()
+        raise SyncError("reteach_failed", str(exc), 409) from None
+    except Exception:
+        release()
+        raise
+    finally:
+        conn.close()
+    release({"reteach_assignment_id": made["assignment_id"], "reteach_thread_id": made["thread_id"]})
+    return {**made, "started": True}
+
+
+_SMALL_WORDS = frozenset("""about after again also and any are because been before being both but can could did
+does each from had has have her here his how into its just like make more most much must not only other our out over
+own same she should some such than that the their them then there these they this those through too under very was
+were what when where which while who why will with would your practice review worksheet sheet quiz test homework
+lesson day week unit module chapter part assignment activity""".split())
+
+
+def _topic_words(text: str) -> set[str]:
+    words = set()
+    for word in re.findall(r"[a-z]+", str(text).lower()):
+        if len(word) < 4 or word in _SMALL_WORDS:
+            continue
+        words.add(word[:-1] if len(word) > 4 and word.endswith("s") else word)
+    return words
+
+
+def topic_matches(topic: str, title: str) -> bool:
+    """A Classroom title on the same topic: two shared words, or one long one ("fractions")."""
+    shared = _topic_words(topic) & _topic_words(title)
+    return len(shared) >= 2 or any(len(word) >= 6 for word in shared)
+
+
+def classroom_work_like(teacher_id: str, class_id: str, topic: str, limit: int = 2) -> list[dict]:
+    """Coursework the class's linked Classroom courses already have on this topic, newest
+    first, from what Lulia last read (no Google call). Never raises: it is only a note."""
+    from src.lms_agents.tools.google_connections import provider_enabled
+    try:
+        if not topic or not provider_enabled("classroom"):
+            return []
+        with transaction() as cur:
+            cur.execute(
+                """SELECT data FROM google_integration_sources
+                   WHERE teacher_id = %s AND class_id = %s AND provider = 'classroom'""",
+                (teacher_id, class_id),
+            )
+            rows = cur.fetchall()
+    except Exception as exc:
+        log.warning("classroom_work_like_failed", extra={"category": type(exc).__name__})
+        return []
+    found = {}
+    for row in rows:
+        data = row["data"] or {}
+        for work in (data.get("calendar") or []) + (data.get("assignments") or []):
+            title = str(work.get("title") or "")
+            if work.get("id") in found or not topic_matches(topic, title):
+                continue
+            due = _date(work.get("due"))
+            found[work.get("id") or title] = {
+                "title": title, "due": due.isoformat() if due else "",
+                "when": f"due {due.strftime('%b')} {due.day}" if due else "assigned",
+            }
+    return sorted(found.values(), key=lambda work: work["due"], reverse=True)[:limit]
+
+
+def classroom_due(work: list[dict], course_url: str, today: date) -> list[dict]:
+    """Published coursework with a due date from six weeks back to six months ahead,
+    for the Calendar and for Create's "already in Classroom" note (Phase 75).
+    Titles, links and dates only."""
+    due = []
+    for entry in work:
+        day = _date(entry.get("dueDate"))
+        if day is None or not today - timedelta(days=45) <= day <= today + timedelta(days=183):
+            continue
+        link = entry.get("alternateLink") or course_url
+        due.append({
+            "id": str(entry["id"]), "title": str(entry.get("title") or "Classroom assignment")[:300],
+            "url": link if str(link).startswith("https://classroom.google.com/") else course_url,
+            "due": day.isoformat(),
+        })
+    return sorted(due, key=lambda entry: entry["due"])[:300]
 
 
 def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None, source_id: str | None = None):
@@ -737,7 +1303,10 @@ def _write_source(teacher_id, provider, revision, lease, source, item=None, data
                    (id,source_id,teacher_id,class_id,provider,dedupe_key,kind,title,detail,url,counts)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    ON CONFLICT (source_id,dedupe_key) DO UPDATE SET active=true,title=EXCLUDED.title,
-                       detail=EXCLUDED.detail,url=EXCLUDED.url,counts=EXCLUDED.counts""",
+                       detail=EXCLUDED.detail,url=EXCLUDED.url,
+                       counts=EXCLUDED.counts || jsonb_strip_nulls(jsonb_build_object(
+                           'reteach_assignment_id', google_integration_recommendations.counts->'reteach_assignment_id',
+                           'reteach_thread_id', google_integration_recommendations.counts->'reteach_thread_id'))""",
                 (str(uuid4()), source["id"], teacher_id, source["class_id"], provider, rec["key"],
                  rec["kind"], rec["title"], rec["detail"], rec["url"], Json(rec["counts"])),
             )
@@ -902,13 +1471,21 @@ async def refresh_sources(
             today = datetime.now(timezone.utc).date()
         for source in sources:
             try:
+                text = None
                 if provider == "drive":
                     api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, source)
                     result = await _read_drive(api, source)
+                    text = result[1].pop("_text", None) if result[1] else None
+                    if result[1] and (result[1].get("calendar") or result[1].get("planner")):
+                        # A school calendar or a month-grid planner is not a lesson plan:
+                        # keep none of its text for sheets (its lessons are the pacing).
+                        await asyncio.to_thread(_drop_grounding, teacher_id, source)
                 else:
                     result = await _read_classroom(api, source, today)
                 if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):
                     updated += 1
+                    if text:
+                        await _ground(teacher_id, source, result[0], text)
             except SyncError as exc:
                 if exc.code == "source_changed":
                     continue
@@ -933,6 +1510,11 @@ async def refresh_sources(
         raise
     finally:
         await asyncio.to_thread(_finish_refresh, teacher_id, provider, revision, lease, updated, not claim[2])
+        if provider == "drive":
+            try:
+                await asyncio.to_thread(prune_drive_knowledge, teacher_id)
+            except Exception as exc:  # cleanup only; the next check tries again
+                log.warning("drive_knowledge_prune_failed", extra={"category": type(exc).__name__})
     log.info("Google refresh finished: provider=%s updated=%s failed=%s", provider, updated, failed)
     return {"updated": updated, "failed": failed}
 
@@ -956,7 +1538,9 @@ def daily_candidates() -> list[list[str]]:
         return result
 
 
-def planner_note(kind: str, counts: dict) -> str:
+def planner_note(kind: str, counts: dict) -> str | None:
+    if kind == "calendar":
+        return None   # days off go on the Calendar, not into a week's note
     if kind == "reteach":
         return grade_recommendation(counts) or "Review class performance in the linked Google Classroom assignment."
     if kind == "upcoming":

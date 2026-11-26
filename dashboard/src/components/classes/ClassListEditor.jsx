@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react';
 import { CheckCircle, Loader2, Plus, Trash2, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { apiError } from '@/components/calendar/calendarShared';
+import { classListSummary, connectAndReturn, copyClassLists, googleRequest, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
+import { integrationError } from '@/lib/integrationHandoff.mjs';
+import { useLulia } from '@/components/lulia/LuliaContext';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 16, boxShadow: '0 4px 16px var(--shadow)' };
 const heading = { fontFamily: "'DM Serif Display', serif", color: 'var(--text-dark)' };
@@ -25,14 +28,61 @@ export default function ClassListEditor({ classId, onSaved }) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [classroom, setClassroom] = useState(null); // { linked, canRead } when a Classroom course is linked here
+  const [copying, setCopying] = useState(false);
+  const [notice, setNotice] = useState('');
+  const lulia = useLulia();
+
+  function loadRows() {
+    return apiFetch(`/api/v1/classes/${classId}/students`)
+      .then((d) => { setRows(d.students.map(toRow)); setDirty(false); return d.students; });
+  }
 
   useEffect(() => {
     if (!classId) return;
     setRows(null);
-    apiFetch(`/api/v1/classes/${classId}/students`)
-      .then((d) => { setRows(d.students.map(toRow)); setDirty(false); })
-      .catch((e) => setError(apiError(e)));
-  }, [classId]);
+    setNotice('');
+    loadRows().catch((e) => setError(apiError(e)));
+  }, [classId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Offer the linked Classroom course's students, when there is one.
+  useEffect(() => {
+    if (!classId) return undefined;
+    let active = true;
+    (async () => {
+      const providers = await loadGoogleProviders();
+      const state = providers.classroom;
+      if (!state?.enabled || !state.connected) return;
+      const data = await googleRequest('/sources').catch(() => ({ sources: [] }));
+      const linked = (data.sources || []).some((s) => s.provider === 'classroom' && s.class_id === classId);
+      if (!active || !linked) return;
+      setClassroom({ canRead: Boolean(state.can_read_rosters) });
+      // Back from Google after allowing class lists: finish the copy that was asked for.
+      if (takeResume((r) => r.action === 'copy-class-lists' && r.classId === classId)) copyFromClassroom(true);
+    })().catch(() => {});
+    return () => { active = false; };
+  }, [classId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function copyFromClassroom(allowed = classroom?.canRead) {
+    setError(null);
+    setNotice('');
+    if (!allowed) {
+      await connectAndReturn('classroom', { roster: true, resume: { action: 'copy-class-lists', classId } })
+        .catch((e) => setError(integrationError(e).message));
+      return;
+    }
+    setCopying(true);
+    try {
+      const result = await copyClassLists(classId);
+      await loadRows();
+      onSaved?.();
+      lulia?.refresh?.();
+      setNotice(classListSummary(result.classes));
+    } catch (e) {
+      setError(integrationError(e).message);
+    }
+    setCopying(false);
+  }
 
   function update(i, patch) {
     setRows((r) => r.map((row, j) => (j === i ? { ...row, ...patch } : row)));
@@ -60,6 +110,7 @@ export default function ClassListEditor({ classId, onSaved }) {
       setRows(d.students.map(toRow));
       setDirty(false);
       onSaved?.(d.students);
+      lulia?.refresh?.();
     } catch (e) { setError(apiError(e)); }
     setSaving(false);
   }
@@ -111,12 +162,18 @@ export default function ClassListEditor({ classId, onSaved }) {
           <div className="flex flex-wrap items-center gap-2 mt-3">
             <button style={ghost} onClick={() => addRows(1)}><Plus className="w-4 h-4" /> Add a student</button>
             {rows.length === 0 && <button style={ghost} onClick={() => addRows(25)}>Number 1 to 25</button>}
+            {classroom && (
+              <button style={ghost} disabled={copying || dirty} title={dirty ? 'Save your changes first' : undefined} onClick={() => copyFromClassroom()}>
+                {copying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />} Copy from Google Classroom
+              </button>
+            )}
             <button className="action-primary" style={primary} disabled={!dirty || saving || unanswered} onClick={save}>
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Save list
             </button>
           </div>
         </>
       )}
+      {notice && <p role="status" className="text-sm mt-2" style={{ color: 'var(--text-mid)' }}>{notice}</p>}
       {error && <p className="text-sm mt-2" style={{ color: 'var(--red)' }}>{error}</p>}
     </div>
   );
