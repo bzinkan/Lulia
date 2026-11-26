@@ -251,7 +251,9 @@ def run_planner(
             roster = load_roster(roster_cur, teacher_id)
             hidden_note = roster.hide(focus.get("note") or "")
             if paced:
-                instruction = pacing_week.pacing_model_days(focus["pacing_days"], roster.hide)
+                # A Drive lesson's own words go in only when a class list lets names be hidden.
+                instruction = pacing_week.pacing_model_days(
+                    focus["pacing_days"], roster.hide, drive_text=bool(roster.students))
                 focus = {**focus, "pacing_instruction": week_focus.scrub_students(instruction)}
                 pacing_prompt = (
                     "TEACHER'S PACING MAP. Use the assigned lesson on each date and its own objective and "

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText, Folder, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
+import { useLulia } from '@/components/lulia/LuliaContext';
 import { apiFetch } from '@/lib/api';
 import {
   CLASS_GRADES, CLASS_SUBJECTS, NEW_CLASS, courseTitle, gradeWarning, initialRows, linksBody, newClassesFor, rowProblem, schoolYear,
@@ -246,6 +247,7 @@ function CourseLinker({ courses, classes, sources, busy, onSave, onCancel }) {
 export default function GoogleSettings() {
   const { teacher } = useAuth();
   const { activeClassId, classes, refreshClasses } = useClassContext();
+  const lulia = useLulia();
   const [providers, setProviders] = useState(null);
   const [sources, setSources] = useState([]);
   const [courses, setCourses] = useState(null);
@@ -376,7 +378,11 @@ export default function GoogleSettings() {
   }
 
   function runClassListCopy() {
-    return act('classroom', async () => classListSummary((await copyClassLists()).classes));
+    return act('classroom', async () => {
+      const summary = classListSummary((await copyClassLists()).classes);
+      lulia?.refresh?.();
+      return summary;
+    });
   }
 
   // Class lists need one more Google permission, asked for only here.
@@ -423,6 +429,7 @@ export default function GoogleSettings() {
         setCourses(null);
         const rowsAfter = await load();
         markRecent(before, rowsAfter, 'classroom');
+        lulia?.refresh?.();
         const linkedNow = rows.filter(row => row.classIds.length).length;
         return `Saved: ${linkedNow} of ${rows.length} ${rows.length === 1 ? 'course' : 'courses'} linked.`
           + (createdNames.length ? ` New ${createdNames.length === 1 ? 'class' : 'classes'}: ${createdNames.join(', ')}.` : '');

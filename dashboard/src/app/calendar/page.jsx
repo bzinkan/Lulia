@@ -8,7 +8,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ChevronLeft, ChevronRight, Upload, Plus } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
-import { googleRequest } from '@/lib/googleIntegrations';
+import { googleRequest, loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
@@ -272,6 +272,40 @@ export default function CalendarPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Days off Lulia read from a school calendar in Drive, offered here where they go (Phase 79).
+  const [driveCalendars, setDriveCalendars] = useState([]);
+  const [openedCalendar, setOpenedCalendar] = useState(null);
+  useEffect(() => {
+    let live = true;
+    loadGoogleProviders().then((providers) => {
+      if (!providers.drive?.enabled || !providers.drive?.connected) return null;
+      return googleRequest('/recommendations');
+    }).then((result) => {
+      if (live && result) setDriveCalendars((result.recommendations || []).filter((r) => r.kind === 'calendar'));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  async function openDriveCalendar(rec) {
+    try {
+      setParsedCalendar(await googleRequest('/sources/' + encodeURIComponent(rec.source_id) + '/calendar'));
+      setOpenedCalendar(rec);
+    } catch {
+      setError('Lulia could not open the days off from that Drive calendar. Try Refresh now in Settings.');
+    }
+  }
+
+  async function dropDriveCalendar(rec) {
+    await googleRequest('/recommendations/' + encodeURIComponent(rec.id), { method: 'DELETE' }).catch(() => {});
+    setDriveCalendars((current) => current.filter((item) => item.id !== rec.id));
+  }
+
+  function calendarSaved() {
+    load();
+    if (openedCalendar) dropDriveCalendar(openedCalendar);
+    setOpenedCalendar(null);
+  }
+
   // From a Drive school calendar's card: review the days off Lulia read from it (Phase 74).
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -392,6 +426,20 @@ export default function CalendarPage() {
         </div>
       </div>
 
+      {driveCalendars.map((rec) => (
+        <div key={rec.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-[13px]"
+          style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+          <div className="min-w-0">
+            <p className="font-bold">{rec.title}</p>
+            <p style={{ color: 'var(--text-mid)' }}>{rec.detail}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <button type="button" className="action-primary rounded-xl px-3 py-2 font-bold" onClick={() => openDriveCalendar(rec)}>Review days off</button>
+            <button type="button" className="underline" style={{ color: 'var(--text-mid)' }} onClick={() => dropDriveCalendar(rec)}>Not needed</button>
+          </div>
+        </div>
+      ))}
+
       {error && (
         <div className="mb-3 p-3 rounded-xl text-[13px]"
           style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid #EF4444', color: '#B91C1C' }}>
@@ -454,7 +502,7 @@ export default function CalendarPage() {
       )}
       {parsedCalendar && (
         <SchoolCalendarPreviewModal parsed={parsedCalendar} teacherId={teacherId}
-          onSaved={load} onClose={() => setParsedCalendar(null)} />
+          onSaved={calendarSaved} onClose={() => { setParsedCalendar(null); setOpenedCalendar(null); }} />
       )}
     </div>
   );

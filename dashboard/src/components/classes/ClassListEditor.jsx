@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { apiError } from '@/components/calendar/calendarShared';
 import { classListSummary, connectAndReturn, copyClassLists, googleRequest, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
+import { useLulia } from '@/components/lulia/LuliaContext';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 16, boxShadow: '0 4px 16px var(--shadow)' };
 const heading = { fontFamily: "'DM Serif Display', serif", color: 'var(--text-dark)' };
@@ -30,6 +31,7 @@ export default function ClassListEditor({ classId, onSaved }) {
   const [classroom, setClassroom] = useState(null); // { linked, canRead } when a Classroom course is linked here
   const [copying, setCopying] = useState(false);
   const [notice, setNotice] = useState('');
+  const lulia = useLulia();
 
   function loadRows() {
     return apiFetch(`/api/v1/classes/${classId}/students`)
@@ -74,6 +76,7 @@ export default function ClassListEditor({ classId, onSaved }) {
       const result = await copyClassLists(classId);
       await loadRows();
       onSaved?.();
+      lulia?.refresh?.();
       setNotice(classListSummary(result.classes));
     } catch (e) {
       setError(integrationError(e).message);
@@ -107,6 +110,7 @@ export default function ClassListEditor({ classId, onSaved }) {
       setRows(d.students.map(toRow));
       setDirty(false);
       onSaved?.(d.students);
+      lulia?.refresh?.();
     } catch (e) { setError(apiError(e)); }
     setSaving(false);
   }

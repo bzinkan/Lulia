@@ -1,5 +1,34 @@
 # Changelog
 
+## Phase 80 — A month-grid planner in Drive sets the week (2026-11-26)
+
+Brian's 6th grade math calendar in Drive is his year written day by day: a Google Doc of month tables, each date's box holding that day's lesson ("Mod 4 L1", "Add & subtract decimals") or a day off ("No School", "Thanksgiving Day", "PD"). Lulia stored it as lesson-plan passages, offered no days off and no pacing, and Next Week's "What Lulia learned" still asked him to upload a pacing guide.
+
+- `tools/calendar_grid.py` reads Drive's markdown export of month tables with no model call: the month label, the weekday header, bold date rows (with the month before and after), cells the export breaks across lines, links and escapes. On his file it finds 9 days off and about 57 dated lessons, grouped by the module each box names ("Mod 4", "Module 11", "M2L1").
+- A box is a day off only when it says little else (`off_line`), so "Brain break then review" stays a lesson; a half day keeps its lesson. A line that is a test ("test", "Test Mod 3") makes an assessment day; "Quiz quiz trade" and "Go over test" do not.
+- A Doc read as a planner (`read_planner`, at least 10 filled days) offers its days off on the usual card, becomes the class's dated pacing (Next Week's "Use my pacing guide" plans each week from the lessons dated in it), and keeps none of its text for sheets. A pacing table inside a Doc now reads like a pacing sheet.
+- The planner gets a Drive lesson's own words (`pacing_model_days(drive_text=)`) when the teacher has a class list, with every listed name turned into a token first; without a list it keeps the fixed text, as Phase 74 did.
+- "What Lulia learned" lists each linked Drive file and Classroom course with what Lulia took from it, counts them in its headline, and rebuilds itself when a linked file is read or a file uploaded after it was made (`teacher_dna.current_class_dna`; no model call; a summary the teacher edited is kept).
+- Tests: `tests/test_drive_planner.py`.
+
+## Phase 79 — School calendars in Drive, found and offered on the Calendar (2026-11-26)
+
+After the Phase 74 release Brian refreshed Drive and saw no days-off card. The live logs showed both "26-27 DeSales Calendar" files read as lesson plans: Phase 74 recognised a calendar only by four dates written like "Sep 7" or "9/7", and the card showed only on the Dashboard and Next Week, not on the Calendar he was looking at.
+
+- A Drive file named a calendar that names any month or date always goes to the school-calendar reader (`looks_like_school_calendar`); the reader decides, and a file it finds no days off in is read as a document as before. Dates with ordinals ("September 7th") now count for unnamed files too.
+- A file found to be a calendar keeps no lesson-plan passages (`_drop_grounding`), so a school calendar never shapes a sheet.
+- The Calendar page shows each "Add your school's days off" card with **Review days off**, which opens the usual review, and **Not needed**; saving the reviewed days removes the card.
+- Alembic 0032 reads every linked Drive file once more with the wider rule.
+- Tests: `tests/test_drive_pacing_calendar.py`.
+
+## Phase 78 — Lulia's list keeps up (2026-11-25)
+
+Brian copied his class lists from Classroom, and Lulia's panel still said a class had no class list. The list is read again only when something marks it stale or after five minutes, and saving or copying a class list did not mark it.
+
+- Saving a class list, copying class lists from Classroom and saving course links now mark Lulia's list stale (`lulia_watchers.touch`), and the class list, Settings and the panel read the list again at once, so the item leaves as soon as the list is in.
+- A class with no list whose Classroom course is linked says so ("Its Google Classroom course “6th Science” can fill it in.") and its button is **Copy from Classroom**, which copies the list right there (`action.type = copy_class_list`). The first time, Google asks to share class lists and comes back to the same page, where the copy finishes. Without a linked course the item still opens the class list.
+- Tests: `tests/test_lulia_class_list_item.py`.
+
 ## Phase 77 — Sheets that follow the teacher's own lesson plans (2026-11-25)
 
 The fifth of Brian's five. Lulia kept only headings and codes from a linked Doc, so a sheet made for a class never used the teacher's own plans.

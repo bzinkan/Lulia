@@ -74,6 +74,12 @@ def test_school_calendars_are_told_from_other_files():
     assert sync.looks_like_school_calendar(calendar, "26 - 27 DeSales Calendar")
     assert sync.looks_like_school_calendar(calendar, "dates.pdf")
     assert not sync.looks_like_school_calendar("# Lesson 1: Ratios\nWarm up 12/1", "Lesson plans")
+    # Phase 79: a file named a calendar goes to the calendar reader whatever its date style.
+    ordinals = "Monday, September 7th - Labor Day, no school\nThursday, November 26th - Thanksgiving"
+    assert sync.looks_like_school_calendar(ordinals, "26 - 27 DeSales Calendar")
+    assert sync.looks_like_school_calendar("| August | | |\n| 1 | 2 | 3 |", "School calendar")
+    assert not sync.looks_like_school_calendar("Bell schedule and room numbers", "Calendar notes")
+    assert sync.MONTH_DAY.search("September 7th")
     assert sync.calendar_school_year("26 - 27 DeSales Calendar", "") == "2026-2027"
     assert sync.calendar_school_year("calendar", "School year 2026-27") == "2026-2027"
     assert sync.calendar_school_year("calendar", "", today=date(2027, 3, 1)) == "2026-2027"
@@ -101,6 +107,21 @@ def test_a_drive_calendar_offers_its_days_off_and_skips_planning_notes(monkeypat
     _, _, again = asyncio.run(sync._read_drive(Drive(), source))
     assert again == []
     assert sync.planner_note("calendar", {}) is None
+
+
+def test_a_named_calendar_with_no_days_off_is_read_as_a_document(monkeypatch):
+    class Drive:
+        async def json(self, method, url, params):
+            return {"id": "cal", "name": "Calendar of reading nights", "mimeType": sync.DRIVE_DOC, "version": "2"}
+
+        async def request(self, method, url, params):
+            return httpx.Response(200, text="September reading night: bring a book")
+
+    monkeypatch.setattr(sync, "_drive_calendar", lambda *_args: None)
+    source = {"external_id": "cal", "teacher_id": "t", "version": None, "data": {}, "directly_selected": True}
+    _, data, recs = asyncio.run(sync._read_drive(Drive(), source))
+    assert "calendar" not in data and data["_text"].startswith("September")
+    assert all(rec["kind"] != "calendar" for rec in recs)
 
 
 def test_a_linked_pacing_sheet_becomes_the_class_map_and_keeps_progress(monkeypatch):

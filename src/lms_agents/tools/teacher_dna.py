@@ -80,6 +80,60 @@ def _fetch_sources(class_id: str, teacher_id: str) -> list[dict]:
         conn.close()
 
 
+def _fetch_google(class_id: str, teacher_id: str) -> list[dict]:
+    """The class's linked Google files and courses, with what Lulia took from each (Phase 80)."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """SELECT s.provider, s.name, s.error, s.last_success_at,
+                      COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.data #> '{calendar,entries}') = 'array'
+                                                       THEN s.data #> '{calendar,entries}' END), 0) AS days_off,
+                      (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.data #> '{pacing,units}') = 'array'
+                                                                      THEN s.data #> '{pacing,units}' ELSE '[]'::jsonb END) u,
+                              jsonb_array_elements(CASE WHEN jsonb_typeof(u -> 'lessons') = 'array'
+                                                        THEN u -> 'lessons' ELSE '[]'::jsonb END) l) AS lessons,
+                      EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.data #> '{pacing,units}') = 'array'
+                                                                      THEN s.data #> '{pacing,units}' ELSE '[]'::jsonb END) u,
+                              jsonb_array_elements(CASE WHEN jsonb_typeof(u -> 'lessons') = 'array'
+                                                        THEN u -> 'lessons' ELSE '[]'::jsonb END) l
+                               WHERE l ? 'planned_date') AS dated,
+                      COALESCE((SELECT sum(ks.chunk_count) FROM knowledge_sources ks
+                                 WHERE ks.teacher_id = s.teacher_id AND ks.upload_lane = 'google_drive'
+                                   AND ks.original_path = 'google-drive:' || s.id::text), 0) AS passages
+                 FROM google_integration_sources s
+                WHERE s.teacher_id = %s::uuid AND s.class_id = %s::uuid AND NOT s.is_drive_folder
+                ORDER BY s.provider DESC, s.name
+                LIMIT 20""",
+            (teacher_id, class_id),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+        return rows
+    finally:
+        conn.close()
+
+
+def _google_line(source: dict) -> str:
+    name = f"“{source.get('name') or 'Untitled'}”"
+    if source["provider"] == "classroom":
+        return f"Google Classroom: {name} is linked; Lulia reads its due dates and returned scores."
+    found = []
+    if source.get("lessons"):
+        found.append(f"{source['lessons']} {'dated ' if source.get('dated') else ''}lessons for your pacing")
+    if source.get("days_off"):
+        found.append(f"{source['days_off']} days off for your Calendar")
+    if source.get("passages"):
+        found.append("lesson plans it follows when it makes sheets")
+    if found:
+        return f"Google Drive: {name} gave Lulia {', '.join(found[:-1]) + ' and ' + found[-1] if len(found) > 1 else found[0]}."
+    if source.get("error"):
+        return f"Google Drive: {name} could not be read. Open Settings to check it."
+    if not source.get("last_success_at"):
+        return f"Google Drive: {name} has not been read yet."
+    return f"Google Drive: {name} was read, but Lulia found no lessons, dates or plans it can use in it."
+
+
 def _summarize_sources(sources: list[dict]) -> dict:
     artifact_counts: dict[str, int] = {}
     scaffolds: dict[str, int] = {}
@@ -147,6 +201,13 @@ def analyze_class_dna(class_id: str, teacher_id: str) -> dict:
 
     sources = _fetch_sources(class_id, teacher_id)
     source_summary = _summarize_sources(sources)
+    try:
+        google = _fetch_google(class_id, teacher_id)
+    except Exception as e:   # Google tables missing on an old database: the summary still works
+        log.warning("[DNA] google sources failed: %s", e)
+        google = []
+    source_summary["google_sources"] = len(google)
+    source_summary["google_pacing"] = any(row.get("lessons") for row in google)
     teacher_style = get_teacher_style_profile(teacher_id) or {"has_profile": False}
 
     try:
@@ -195,6 +256,7 @@ def analyze_class_dna(class_id: str, teacher_id: str) -> dict:
         "headline": _headline(cls, source_summary, pacing_json),
         "what_lulia_learned": [
             f"Class: Grade {cls.get('grade_level')} {cls.get('subject')}",
+            *[_google_line(row) for row in google],
             _unit_line(pacing_json),
             _format_line(style_json),
             _scaffold_line(source_summary),
@@ -203,26 +265,30 @@ def analyze_class_dna(class_id: str, teacher_id: str) -> dict:
         "next_best_action": _next_best_action(source_summary, pacing_json),
     }
 
+    analyzed = source_summary["sources_total"] + len(google)
     payload = {
         "teacher_id": teacher_id,
         "class_id": class_id,
-        "sources_analyzed": source_summary["sources_total"],
+        "sources_analyzed": analyzed,
         "style_json": style_json,
         "pacing_json": pacing_json,
         "standards_json": standards_json,
         "summary_json": summary_json,
-        "status": "ready" if source_summary["sources_total"] else "needs_sources",
+        "status": "ready" if analyzed else "needs_sources",
     }
     return upsert_class_dna(payload)
 
 
 def _headline(cls: dict, source_summary: dict, pacing_json: dict) -> str:
-    if source_summary.get("sources_total"):
-        return (
-            f"Lulia knows this Grade {cls.get('grade_level')} {cls.get('subject')} class "
-            f"from {source_summary['sources_total']} uploaded source"
-            f"{'' if source_summary['sources_total'] == 1 else 's'}."
-        )
+    uploaded, google = source_summary.get("sources_total") or 0, source_summary.get("google_sources") or 0
+    if uploaded or google:
+        parts = []
+        if uploaded:
+            parts.append(f"{uploaded} uploaded source{'' if uploaded == 1 else 's'}")
+        if google:
+            parts.append(f"{google} linked Google source{'' if google == 1 else 's'}")
+        return (f"Lulia knows this Grade {cls.get('grade_level')} {cls.get('subject')} class "
+                f"from {' and '.join(parts)}.")
     if pacing_json.get("has_curriculum"):
         return "Lulia has your curriculum position and is ready for more sample materials."
     return "Upload a pacing guide and a few examples so Lulia can learn this class."
@@ -257,6 +323,8 @@ def _standards_line(standards_json: dict) -> str:
 
 
 def _next_best_action(source_summary: dict, pacing_json: dict) -> str:
+    if source_summary.get("google_pacing"):
+        return "Plan next week from your Drive lessons with Use my pacing guide on Next Week."
     if not pacing_json.get("has_curriculum"):
         return "Upload or generate a pacing guide."
     if source_summary.get("material_sources", 0) < 3:
@@ -311,6 +379,41 @@ def get_class_dna(class_id: str, teacher_id: str) -> dict | None:
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def _sources_newer(class_id: str, teacher_id: str, since) -> bool:
+    """A linked Google source read, or a file uploaded for the class, after ``since``."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """SELECT EXISTS (SELECT 1 FROM google_integration_sources
+                               WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND last_success_at > %s)
+                   OR EXISTS (SELECT 1 FROM knowledge_sources
+                               WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND uploaded_at > %s
+                                 AND upload_lane IN ('materials', 'curriculum', 'teacher_archive', 'teacher_reference'))""",
+            (teacher_id, class_id, since, teacher_id, class_id, since),
+        )
+        newer = bool(cur.fetchone()[0])
+        cur.close()
+        return newer
+    except Exception as e:
+        conn.rollback()
+        log.warning("[DNA] freshness check failed: %s", e)
+        return False
+    finally:
+        conn.close()
+
+
+def current_class_dna(class_id: str, teacher_id: str) -> dict | None:
+    """The class summary, built when there is none and rebuilt when a linked Google
+    source was read or a file uploaded since (Phase 80). No model call. A summary the
+    teacher edited is kept as they left it; their Refresh rebuilds it."""
+    dna = get_class_dna(class_id, teacher_id)
+    if dna and (_json(dna.get("teacher_edits_json"), {})
+                or not _sources_newer(class_id, teacher_id, dna.get("updated_at"))):
+        return dna
+    return analyze_class_dna(class_id, teacher_id)
 
 
 def update_class_dna(class_id: str, teacher_id: str, edits: dict) -> dict:

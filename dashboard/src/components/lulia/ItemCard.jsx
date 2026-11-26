@@ -92,7 +92,8 @@ export default function ItemCard({ item, compact = false }) {
   }
 
   function primary() {
-    if (action.type === 'link') router.push(action.href);
+    if (action.type === 'copy_class_list') attempt(() => lulia.copyClassList(action.class_id));
+    else if (action.type === 'link') router.push(action.href);
     else if (action.type === 'print') setPrinting({ id: action.assignment_id, title: action.sheet_title, finish: false });
     else attempt(() => lulia.run(item.item_id));
   }

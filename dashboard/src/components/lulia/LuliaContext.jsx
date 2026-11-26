@@ -2,6 +2,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { connectAndReturn, copyClassLists, takeResume } from '@/lib/googleIntegrations';
+import { integrationError } from '@/lib/integrationHandoff.mjs';
+
+const COPY_RESUME = 'lulia-copy-class-list';
 
 const LuliaCtx = createContext(null);
 
@@ -69,10 +73,30 @@ export function LuliaProvider({ enabled = true, children }) {
     return out;
   }, [refresh]);
 
+  // "Copy from Classroom" on a class with no list (Phase 78). The first time, Google
+  // asks to share class lists and comes back here, where the copy finishes.
+  const copyClassList = useCallback(async (classId) => {
+    try {
+      await copyClassLists(classId);
+    } catch (err) {
+      if (integrationError(err).code !== 'classroom_roster_required') throw new Error(integrationError(err).message);
+      await connectAndReturn('classroom', { roster: true, resume: { action: COPY_RESUME, classId } });
+      return;
+    }
+    await refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const resume = takeResume((r) => r.action === COPY_RESUME);
+    if (resume?.classId) copyClassList(resume.classId).catch(() => refresh());
+  }, [enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const value = useMemo(() => ({
     today,
     failed,
     refresh,
+    copyClassList,
     run: (id) => post(`/items/${id}/do`),
     later: (id) => post(`/items/${id}/later`),
     back: (id) => post(`/items/${id}/back`),
@@ -84,7 +108,7 @@ export function LuliaProvider({ enabled = true, children }) {
       await apiFetch('/api/v1/lulia/settings', { method: 'PUT', body: JSON.stringify(settings) });
       await refresh();
     },
-  }), [today, failed, refresh, post]);
+  }), [today, failed, refresh, post, copyClassList]);
 
   return <LuliaCtx.Provider value={value}>{children}</LuliaCtx.Provider>;
 }
