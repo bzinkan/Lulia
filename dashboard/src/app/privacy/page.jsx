@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="November 25, 2026"
+      updated="November 26, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -47,13 +47,18 @@ export default function PrivacyPage() {
         <p>If you choose Copy or Print, the reviewed draft goes to your clipboard or the printer or PDF destination you select. Your device, clipboard sync settings and print service determine where those copies are kept.</p>
       </LegalSection>
 
-      <LegalSection title="AI and student names">
+      <LegalSection title="Lulia for Chrome">
+        <p>Lulia for Chrome keeps the connection to your selected class in Chrome session storage. Lulia records the task type, outcome and provider usage to show you task costs and credits.</p>
+        <p>Our use and transfer of data obtained through Lulia for Chrome complies with the <a className="underline" href="https://developer.chrome.com/docs/webstore/program-policies/limited-use" target="_blank" rel="noreferrer">Chrome Web Store User Data Policy’s Limited Use requirements</a>.</p>
         <p>When you start Work on this tab, Lulia uses the command, eligible visible controls and instructional context from the selected site to plan each step. A recipient choice stays in Chrome. Lulia saves the site, outcome and instructional follow-up with your class so you can use it later. The extension shows a preview before submitting a change.</p>
         <p>When you use Lulia for Chrome, you choose the teaching tab and Lulia class. The extension lets you review and edit a resource passage before sharing it. Your command, the instructional text you approve and any reviewed class totals can go to OpenAI to plan the task. If you make material in Create, Lulia stores the material and its instructional context.</p>
         <p>IXL and Quill CSVs are processed on your device. You choose the class totals to use. When you save individual practice, Lulia stores the selected roster student, teaching tool, instructional skill, practice reference and whether you confirmed applying it. A question about a student can use their saved practice target with a student token in place of their name. Saving a recommendation to Today stores its class-level evidence.</p>
         <p>When you save an IXL class growth report, Lulia keeps the reporting period, reviewed skill counts, each roster student’s selected skill, SmartScore and practice goal, and which students need more evidence. If you include MAP Growth, the report also keeps the selected assessment, term and matched RIT scores and dates. The source files stay in your browser. Class worksheet requests can use skill counts covering at least five scored learners. Individual RIT scores stay out of model requests.</p>
         <p>On supported teaching sites, you review the student and activity in Chrome before an assignment is submitted. Lulia receives the instructional activity and verification status. You can opt in to suggestions based on work you do through Lulia for a class. Lulia then remembers the teaching tool, kind of activity and day, including the hostname for verified site assignments. Turning off suggestions deletes this activity history and keeps your saved plans.</p>
         <p>If you ask Lulia to send material to Classroom, you can review its course, recipients, dates and student copy before confirming publication.</p>
+      </LegalSection>
+
+      <LegalSection title="AI and student names">
         <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers its Name line and code strip. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent.</p>
         <p>These protections cannot catch everything. A student might write a name somewhere else on a page, and anything you type into a chat box or topic is sent to an AI service. Please do not type student names or other private student details into those boxes.</p>
       </LegalSection>

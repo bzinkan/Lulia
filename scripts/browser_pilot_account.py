@@ -11,9 +11,11 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 
 
 EXTENSION_ID = "amkphjjhladbnifgbibnckafibhohaln"
+REPORT_SHARE_CONFIG = Path(__file__).resolve().parents[1] / "infra" / "terraform" / "report_share.json"
 
 
 class PilotError(Exception):
@@ -61,7 +63,11 @@ def manage_account(action, digest):
                         ("browser_pilot_" + action, teacher["teacher_id"]))
             enabled = desired
         effective = browser_assistant_enabled(teacher["teacher_id"], cur=cur)
-        pinned = report_share_extension_ids(pilot_teacher=True) == [EXTENSION_ID]
+        # Compare the running API with the reviewed IDs shipped in this release.
+        rollout = json.loads(REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
+        expected_ids = {value.strip() for value in rollout["LULIA_REPORT_SHARE_EXTENSION_IDS"].split(",")}
+        actual_ids = set(report_share_extension_ids(pilot_teacher=True))
+        pinned = EXTENSION_ID in expected_ids and actual_ids == expected_ids
         public_off = not browser_assistant_enabled() and not report_share_extension_ids()
         if action == "enable" and not (effective and pinned and public_off):
             raise PilotError("Enrollment requires a working account gate, pinned pilot ID and closed public discovery.")

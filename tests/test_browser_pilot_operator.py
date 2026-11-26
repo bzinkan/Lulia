@@ -9,9 +9,14 @@ from scripts.browser_pilot_account import EXTENSION_ID, PilotError, manage_accou
 from src.lms_agents.tools.google_integration_sync import transaction
 
 
-def test_enrollment_round_trip_and_account_scope(monkeypatch):
+@pytest.mark.parametrize("store_id", [None, "a" * 32])
+def test_enrollment_round_trip_and_account_scope(monkeypatch, tmp_path, store_id):
+    release_ids = [EXTENSION_ID, store_id] if store_id else [EXTENSION_ID]
+    rollout = tmp_path / "report_share.json"
+    rollout.write_text(json.dumps({"LULIA_REPORT_SHARE_EXTENSION_IDS": ",".join(release_ids)}))
+    monkeypatch.setattr("scripts.browser_pilot_account.REPORT_SHARE_CONFIG", rollout)
     monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "pilot")
-    monkeypatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", EXTENSION_ID)
+    monkeypatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", ",".join(release_ids))
     teachers = [str(uuid4()) for _ in range(2)]
     def digest(teacher):
         return hashlib.sha256((teacher + "@pilot.example").encode()).hexdigest()
@@ -21,10 +26,11 @@ def test_enrollment_round_trip_and_account_scope(monkeypatch):
                         (teacher, teacher + "@pilot.example"))
     try:
         assert not manage_account("status", digest(teachers[0]))["effective"]
-        with monkeypatch.context() as mismatch:
-            mismatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", "")
-            with pytest.raises(PilotError, match="pinned"):
-                manage_account("enable", digest(teachers[0]))
+        for unexpected in ("", ",".join([*release_ids, "b" * 32])):
+            with monkeypatch.context() as mismatch:
+                mismatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", unexpected)
+                with pytest.raises(PilotError, match="pinned"):
+                    manage_account("enable", digest(teachers[0]))
         assert not manage_account("status", digest(teachers[0]))["enrolled"]
         for _ in range(2):
             assert manage_account("enable", digest(teachers[0])) == {
