@@ -98,6 +98,8 @@ def _fetch_google(class_id: str, teacher_id: str) -> list[dict]:
                               jsonb_array_elements(CASE WHEN jsonb_typeof(u -> 'lessons') = 'array'
                                                         THEN u -> 'lessons' ELSE '[]'::jsonb END) l
                                WHERE l ? 'planned_date') AS dated,
+                      COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.data #> '{units_guide,units}') = 'array'
+                                                       THEN s.data #> '{units_guide,units}' END), 0) AS units,
                       COALESCE((SELECT sum(ks.chunk_count) FROM knowledge_sources ks
                                  WHERE ks.teacher_id = s.teacher_id AND ks.upload_lane = 'google_drive'
                                    AND ks.original_path = 'google-drive:' || s.id::text), 0) AS passages
@@ -119,6 +121,8 @@ def _google_line(source: dict) -> str:
     if source["provider"] == "classroom":
         return f"Google Classroom: {name} is linked; Lulia reads its due dates and returned scores."
     found = []
+    if source.get("units"):
+        found.append(f"{source['units']} units with their names, lesson counts and days")
     if source.get("lessons"):
         found.append(f"{source['lessons']} {'dated ' if source.get('dated') else ''}lessons for your pacing")
     if source.get("days_off"):

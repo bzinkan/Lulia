@@ -577,7 +577,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           )}
         </div>
         <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
-          {usePacing && `${[pacing.program, pacing.edition].filter(Boolean).join(' · ')}. Choose a lesson for each day you want to plan. For multi-day lessons, choose the same lesson again.`}
+          {usePacing && `${[pacing.program, pacing.edition].filter(Boolean).join(' · ')}. ${pacing.lessons.some(lesson => lesson.planned_date)
+            ? 'Each day starts on the lesson your calendar dates for it. Change any day, or choose the same lesson again for a lesson that takes longer.'
+            : 'Choose a lesson for each day you want to plan. For multi-day lessons, choose the same lesson again.'}`}
           {!usePacing && focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
           {!usePacing && focus?.source === 'state' && (pacing
             ? `Choose from ${focus.state_code}'s units for this class.`

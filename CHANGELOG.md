@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 81 — A unit guide names the calendar's modules, and Next Week recommends the week (2026-11-26)
+
+After Phase 80 went live Brian showed "What Lulia learned" saying his "6th grade pacing guide" gave Lulia nothing. It is a Google Sheet with one row a unit (unit number, name, number of lessons, days, the months it was taught, a note like "Review fraction operations before starting mod 3"), so it had no lesson column. He also asked that "What are we covering?" recommend the unit and lessons, which the teacher can change.
+
+- `tools/unit_guide.py` reads a sheet (or a table in a Doc) whose header names a unit name with a unit number or a lesson count: units in the teacher's order with their lessons, days (an "actual" column first), months and notes. It is stored as `units_guide` on the source, with no model call; a sheet of lessons is still a pacing sheet.
+- A unit guide in the same class names the units a dated calendar only numbers ("Module 11" becomes "Module 11: Coordinate planes") and adds the unit's size and notes to each lesson's objective, in the preview, the saved map and the offer (`name_units`). The map's Drive version includes the guide's, so a changed guide offers "Update from Drive". A dated Drive file is preferred over an undated one.
+- Next Week's offer shows the lessons the calendar dates for the chosen week, by day and named unit, before the teacher taps **Use these lessons**; a week it dates nothing in shows the next lessons it does date (`drive_pacing_offer(week_start=)`). Once used, each day opens on its dated lesson and can be changed.
+- A week a dated map dates nothing in continues after the last lesson it dates earlier, never back at the year's first lessons nobody marked taught (`pacing_week.pacing_options`).
+- The planner sees each paced lesson's unit, under the same class-list rule as its title (`pacing_model_days`).
+- "What Lulia learned" counts a guide's units. Alembic 0037 reads every linked Drive file again.
+- Tests: `tests/test_unit_guide.py`.
+
 ## Browser assistant 0.7.0 (2026-11-26, teacher account pilot)
 
 - Production pilot access is granted to an enrolled teaching account. **My browser task costs and credits** opens that teacher’s monthly usage and per-command cost history. The unpacked pilot pairs with the production dashboard using its registered Chrome extension ID.

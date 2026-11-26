@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from psycopg2.extras import execute_values, Json, RealDictCursor
 
-from src.lms_agents.tools import calendar_grid
+from src.lms_agents.tools import calendar_grid, unit_guide
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
             standards.append(match.group())
         if len(standards) == 100:
             break
-    pacing = None
+    pacing, guide = None, None
     if is_csv and len(content) <= 250_000:
         reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff")))
         for index, row in enumerate(reader):
@@ -139,11 +139,16 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
             if title:
                 lessons.append({"title": " ".join(title.split())[:160]})
         pacing = _stable_draft(parse_import(content))
+        # A guide with one row a unit names the teacher's units (Phase 81).
+        guide = None if pacing else unit_guide.read_unit_guide(content)
     elif len(content) <= 250_000:
-        # A pacing table inside a Doc reads like a pacing sheet (Phase 80).
+        # A pacing table inside a Doc reads like a pacing sheet (Phase 80), or a unit guide (Phase 81).
         for table in calendar_grid.plain_tables(content):
             if pacing := _stable_draft(parse_import(calendar_grid.table_csv(table))):
                 break
+            guide = guide or unit_guide.read_unit_guide(calendar_grid.table_csv(table))
+        if pacing:
+            guide = None
     if not is_csv:
         for line in content.splitlines():
             stripped = line.strip()
@@ -154,7 +159,8 @@ def drive_signals(content: str, *, is_csv: bool = False) -> dict:
                     lessons.append({"title": heading})
             if len(lessons) == 100:
                 break
-    return {"dates": dates, "standards": standards, "lessons": lessons, "pacing": pacing}
+    return {"dates": dates, "standards": standards, "lessons": lessons, "pacing": pacing,
+            **({"units_guide": guide} if guide else {})}
 
 
 CALENDAR_WORDS = re.compile(
@@ -626,18 +632,62 @@ def pacing_preview(teacher_id: str, source_id: str) -> dict:
             "WHERE id = %s AND teacher_id = %s AND provider = 'drive'", (source_id, teacher_id),
         )
         source = cur.fetchone()
+        guide, guide_version = _class_unit_guide(cur, teacher_id, source["class_id"]) if source else (None, "")
     data = (source or {}).get("data") or {}
     if not data.get("pacing"):
         raise SyncError("no_pacing", "No compatible pacing rows have been read for this file.", 404)
-    preview = data["pacing"]
+    # A unit guide in the same class names the units this file only numbers (Phase 81).
+    preview = {**data["pacing"], "units": unit_guide.name_units(data["pacing"]["units"], guide)}
     for unit in preview["units"]:
         unit["id"] = str(uuid4())
         for lesson in unit["lessons"]:
             lesson["id"] = str(uuid4())
     return {
-        "preview": preview, "class_id": source["class_id"], "version": source["version"],
+        "preview": preview, "class_id": source["class_id"],
+        "version": _pacing_version(source["version"], guide_version if guide else None),
         "signals": {key: data[key] for key in ("lessons", "dates", "standards", "changes") if key in data},
     }
+
+
+def _class_unit_guide(cur, teacher_id: str, class_id) -> tuple[dict | None, str]:
+    """The class's linked unit guide (Phase 81) and its file version, or (None, "")."""
+    cur.execute(
+        """SELECT data -> 'units_guide' AS guide, version FROM google_integration_sources
+            WHERE teacher_id = %s AND class_id = %s AND provider = 'drive' AND NOT is_drive_folder
+              AND jsonb_typeof(data #> '{units_guide,units}') = 'array'
+            ORDER BY last_success_at DESC NULLS LAST, name LIMIT 1""",
+        (teacher_id, class_id),
+    )
+    row = cur.fetchone()
+    return (row["guide"], row["version"] or "") if row else (None, "")
+
+
+def _pacing_version(version: str | None, guide_version: str | None) -> str:
+    """The version a Drive pacing map is kept at: the file's, and the unit guide's that
+    named its units, so a changed guide offers "Update from Drive" too."""
+    return f"{version or ''}|{guide_version}"[:120] if guide_version is not None else (version or "")
+
+
+def _week_lessons(units: list[dict], week_start: date) -> dict | None:
+    """The lessons a dated pacing gives the school week from ``week_start``, else the
+    next ones it dates after it: what Next Week recommends before the teacher taps."""
+    end = week_start + timedelta(days=4)
+    dated = sorted(
+        ((date.fromisoformat(lesson["planned_date"]), index, unit["name"], lesson)
+         for index, (unit, lesson) in enumerate((u, l) for u in units for l in u["lessons"])
+         if lesson.get("planned_date") and not lesson.get("archived")),
+        key=lambda item: (item[0], item[1]),
+    )
+    chosen = [item for item in dated if week_start <= item[0] <= end]
+    when = "this_week"
+    if not chosen:
+        chosen, when = [item for item in dated if item[0] > end][:5], "next"
+    if not chosen:
+        return None
+    return {"when": when, "days": [
+        {"date": day.isoformat(), "unit": unit_name, "title": lesson["title"], "kind": lesson.get("kind") or "lesson"}
+        for day, _, unit_name, lesson in chosen[:5]
+    ]}
 
 
 def drive_calendar(teacher_id: str, source_id: str) -> dict:
@@ -664,18 +714,21 @@ def _drive_pacing_source(cur, teacher_id: str, class_id: str):
             WHERE teacher_id = %s AND class_id = %s AND provider = 'drive' AND NOT is_drive_folder
               AND jsonb_typeof(data -> 'pacing' -> 'units') = 'array'
               AND jsonb_array_length(data -> 'pacing' -> 'units') > 0
-            ORDER BY last_success_at DESC NULLS LAST, name LIMIT 1""",
+            ORDER BY jsonb_path_exists(data, '$.pacing.units[*].lessons[*].planned_date') DESC,
+                     last_success_at DESC NULLS LAST, name LIMIT 1""",
         (teacher_id, class_id),
     )
     return cur.fetchone()
 
 
-def drive_pacing_offer(teacher_id: str, class_id: str) -> dict | None:
+def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None = None) -> dict | None:
     """A linked Drive pacing sheet Next Week can plan from (Phase 74), or None.
 
-    status: new (no map yet, or one from another sheet), changed (the sheet changed
-    since it became the map), in_use, or map_exists (a map made another way, which
-    the teacher reviews on Curriculum).
+    status: new (no map yet, or one from another sheet), changed (the sheet, or the
+    unit guide that names its units, changed since it became the map), in_use, or
+    map_exists (a map made another way, which the teacher reviews on Curriculum).
+    Given ``week_start``, a dated sheet also says which lessons it gives that week
+    (``week``), named from the class's unit guide (Phase 81).
     """
     from src.lms_agents.tools.class_pacing import load_pacing
     from src.lms_agents.tools.google_connections import provider_enabled
@@ -683,21 +736,27 @@ def drive_pacing_offer(teacher_id: str, class_id: str) -> dict | None:
         return None
     with transaction() as cur:
         row = _drive_pacing_source(cur, teacher_id, class_id)
+        guide, guide_version = _class_unit_guide(cur, teacher_id, class_id) if row else (None, "")
     if not row:
         return None
+    version = _pacing_version(row["version"], guide_version if guide else None)
     current = load_pacing(class_id)
     drive = current.get("drive_source") or {}
     if not current["revision"] or (drive and drive.get("id") != row["id"]):
         status = "new"
     elif drive.get("id") == row["id"]:
-        status = "in_use" if drive.get("version") == (row["version"] or "") else "changed"
+        status = "in_use" if drive.get("version") == version else "changed"
     else:
         status = "map_exists"
-    lessons = [lesson for unit in row["data"]["pacing"]["units"] for lesson in unit["lessons"]]
-    return {
+    units = unit_guide.name_units(row["data"]["pacing"]["units"], guide)
+    lessons = [lesson for unit in units for lesson in unit["lessons"]]
+    offer = {
         "source_id": row["id"], "name": row["name"], "lessons": len(lessons),
         "dated": any(lesson.get("planned_date") for lesson in lessons), "status": status,
     }
+    if week_start and (week := _week_lessons(units, week_start)):
+        offer["week"] = week
+    return offer
 
 
 def use_drive_pacing(teacher_id: str, source_id: str) -> dict:
@@ -743,7 +802,7 @@ def use_drive_pacing(teacher_id: str, source_id: str) -> dict:
     try:
         return class_pacing.save_pacing(class_id, teacher_id, {
             "program": name[:160], "edition": "Google Drive", "units": units, "revision": current["revision"],
-            "drive_source": {"id": source_id, "version": preview["version"] or ""},
+            "drive_source": {"id": source_id, "version": preview["version"]},
         })
     except class_pacing.PacingProblem as exc:
         raise SyncError("pacing_invalid", str(exc), exc.status_code) from None
