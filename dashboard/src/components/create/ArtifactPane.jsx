@@ -19,7 +19,7 @@ function SheetFrame({ title, html }) {
     const frame = ref.current;
     function fit() {
       const doc = frame.contentDocument;
-      const available = doc?.documentElement.clientWidth;
+      const available = doc?.documentElement?.clientWidth;
       if (!available) return;
       const pages = Array.from(doc.querySelectorAll('.page'));
       const paper = Math.max(0, ...pages.map(page => page.offsetWidth));
