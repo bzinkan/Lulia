@@ -6,26 +6,38 @@ Check order: teacher override → tier requirement → rollout % → default.
 import hashlib
 import logging
 import os
+from contextlib import closing
 from psycopg2.extras import RealDictCursor
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
 
-def is_feature_enabled(teacher_id: str, flag_key: str) -> bool:
-    """Check if a feature is enabled for a specific teacher."""
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    # 1. Check teacher override
+def _teacher_override(cur, teacher_id: str, flag_key: str) -> bool | None:
     cur.execute(
         "SELECT enabled FROM teacher_feature_overrides WHERE teacher_id = %s::uuid AND flag_key = %s",
         (teacher_id, flag_key),
     )
     override = cur.fetchone()
-    if override:
+    return override["enabled"] if override else None
+
+
+def teacher_override_enabled(teacher_id: str, flag_key: str, *, cur=None) -> bool:
+    """Pilot enrollment requires an explicit grant, independent of public rollout defaults."""
+    if cur is not None:
+        return _teacher_override(cur, teacher_id, flag_key) is True
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+        return _teacher_override(cursor, teacher_id, flag_key) is True
+
+
+def is_feature_enabled(teacher_id: str, flag_key: str) -> bool:
+    """Check if a feature is enabled for a specific teacher."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    override = _teacher_override(cur, teacher_id, flag_key)
+    if override is not None:
         cur.close(); conn.close()
-        return override["enabled"]
+        return override
 
     # 2. Get flag config
     cur.execute("SELECT * FROM feature_flags WHERE key = %s", (flag_key,))

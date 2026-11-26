@@ -26,6 +26,7 @@ export const supportedReports = {
 };
 
 export const catalog = {
+  'comparing-fractions': ['Comparing fractions', /^compar(?:e|ing) fractions$/i, 'Compare two fractions on a number line and explain which is greater.'],
   'fraction-operations': ['Fraction operations', /^(fraction operations|(?:add|subtract|multiply|divide)(?:ing)? fractions|fractions)$/i, 'Model the operation with fraction diagrams.'],
   'unit-rates': ['Unit rates', /^(unit rates?|find unit rates?|ratios? and unit rates?)$/i, 'Compare two real-world rates with a double number line.'],
   ratios: ['Ratios', /^(ratios?|equivalent ratios?)$/i, 'Use a ratio table to compare two quantities.'],
@@ -63,7 +64,7 @@ const TOTAL_HEADER = /^(points possible|max(?:imum)? points|out of|total points)
 const NON_SCORE_HEADER = /^(time(?: spent)?|questions?(?: count| answered)?|skills? practiced|activity|activities|activity status|class average|status|completion|completed|progress|average time)$/i;
 const SCORE_HEADER = /^(scores?|score \(%\)|percentage|percent(?:age)? score|points earned|smartscore|proficiency|correct|result|results)$/i;
 const SMARTSCORE_HEADER = /^smart\s*score(?:\s*\(0[ –-]100\))?$/i;
-const IXL_SKILL_HEADER = /^[A-Z]{1,3}\.\d{1,3}(?:\s+\p{L}[\p{L}\s-]{1,100})?$/iu;
+const IXL_SKILL_HEADER = /^[A-Z]{1,3}\.\d{1,3}(?:\s+\S.{0,196})?$/iu;
 const AGGREGATE_HEADER = /^(skills?|writing skills?|topics?|trouble spots?)$/i;
 const QUIZ_HEADER = /^(overall score|quiz(?: score)?|quiz score \(%\))$/i;
 const AGGREGATE_METRIC = /^(?:(?:students?|learners?)\s+)?(?:below (?:target|proficiency)|need(?:s|ing)? (?:help|practice)|struggling|not yet proficient)$/i;
@@ -165,7 +166,7 @@ function prefixedLine(lines, pattern) {
 
 function contextFor(report, top, columns) {
   const fields = top.flatMap((line) => {
-    const match = line.text.match(/^(topic|skill|quiz|assignment|activity|class|student|date range|dates?|period|filter)\s*[:–-]\s*(.*)$/i);
+    const match = line.text.match(/^(topic|skill|quiz|assignment|activity|class|grade|subject|group|section|student|date range|dates?|period|filter)\s*[:–-]\s*(.*)$/i);
     if (!match) return [];
     const label = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase();
     const value = match[2].trim();
@@ -298,8 +299,9 @@ function readSkillsInRows(context, columns, lines) {
     : columns.slice(1).flatMap((column, index) => column.trusted && STUDENT_LABEL.test(column.text) && !isReportSummary(column.text) && !scoreColumn(column.text, 'smartscore')
       && !NON_SCORE_HEADER.test(column.text) && !TOTAL_HEADER.test(column.text) ? [{ label: column.text, index: index + 1 }] : []);
   if (!people.length) return null;
-  const skillRows = lines.map((line) => valuesFor(line.tokens, columns))
-    .filter((values) => values[0].confidentlyRead && (skillFor(values[0].text) || IXL_SKILL_HEADER.test(values[0].text)));
+  const valuesByRow = lines.map((line) => valuesFor(line.tokens, columns));
+  const isSkill = (values) => values[0].confidentlyRead && (skillFor(values[0].text) || IXL_SKILL_HEADER.test(values[0].text));
+  const skillRows = valuesByRow.filter(isSkill);
   if (!skillRows.length) return null;
   return {
     context,
@@ -307,7 +309,7 @@ function readSkillsInRows(context, columns, lines) {
       id: normalized(label), label, ambiguous: false,
       cells: skillRows.map((values) => readCell(values[index], context, values[0].text)),
     })),
-    aggregates: [], unreadable: 0,
+    aggregates: [], unreadable: valuesByRow.filter(values => !isSkill(values) && values.slice(1).some(cell => cell.text)).length,
   };
 }
 
@@ -428,7 +430,7 @@ function combineCells(older, incoming) {
 }
 
 export function requiresReportConfirmation(review, frame) {
-  if (!review || review.context.key !== frame.context.key) return true;
+  if (!review || review.context.key !== frame.context.key || (review.sample === true) !== (frame.sample === true)) return true;
   if (frame.viewportKey != null && frame.viewportKey === review.viewportKey) return false;
   if (!frame.context.classLabel || !frame.context.period || frame.context.uncertainLabels?.length) return true;
   if (frame.context.identityLabels.some((entry) => entry.label === 'Filter')) return false;
@@ -462,9 +464,11 @@ export function mergeFrame(review, frame) {
   }
   return {
     context: frame.context,
+    sample: frame.sample === true,
     rows, visibleRows, viewportKey: frame.viewportKey, lastId,
     aggregates: [...aggregates.values()],
     unreadable: Math.max(review?.unreadable ?? 0, frame.unreadable),
+    warnings: [...new Set([...(review?.warnings ?? []), ...(frame.warnings ?? [])])],
     pending: null,
   };
 }

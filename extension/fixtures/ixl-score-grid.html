@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<!-- A stand-in for a saved IXL Analytics "Score grid" page, written for Lulia's tests.
+     The class, the students and their scores are fictional. The layout follows IXL's
+     teacher user guide: skills down the side, students across the top with their names
+     turned on their side, a SmartScore in each cell and blank cells for skills not tried.
+     It is not IXL's markup; check the reader against a real saved page (names replaced)
+     before a pilot. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Score grid | IXL Analytics</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; color: #333; }
+    .site-nav { display: flex; gap: 24px; align-items: center; padding: 10px 20px; background: #0074e8; color: #fff; }
+    .site-nav a { color: #fff; text-decoration: none; }
+    .layout { display: flex; }
+    .report-menu { width: 180px; padding: 16px; background: #f4f6f8; }
+    .report-menu ul { list-style: none; padding: 0; }
+    .report-menu .current { font-weight: bold; }
+    main { padding: 16px 24px; }
+    .filters { display: flex; gap: 18px; align-items: center; margin-bottom: 16px; }
+    .score-grid { border-collapse: collapse; }
+    .score-grid th, .score-grid td { border: 1px solid #d8dde3; padding: 4px 8px; text-align: center; }
+    .score-grid tbody th { text-align: left; font-weight: normal; }
+    .student-name { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+    .category th { background: #eef2f6; font-weight: bold; }
+    .score.mastered { background: #ffd65a; }
+    .tip { position: absolute; }
+    .code { color: #777; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <header class="site-nav">
+    <a href="#">IXL</a>
+    <nav><a href="#">Learning</a> <a href="#">Assessment</a> <a href="#">Analytics</a></nav>
+    <span class="user">Ms. Rivera</span>
+  </header>
+  <div class="layout">
+    <aside class="report-menu">
+      <h3>Reports</h3>
+      <ul>
+        <li>Usage</li>
+        <li>Trouble spots</li>
+        <li class="current">Score grid</li>
+        <li>Skill score chart</li>
+        <li>Student score chart</li>
+      </ul>
+    </aside>
+    <main>
+      <h1>Score grid</h1>
+      <p>Use these fictional math scores to plan a lesson on fifth-grade skills.</p>
+      <form class="filters">
+        <label for="roster">Class</label>
+        <select id="roster">
+          <option>All students</option>
+          <option selected>Room 12 Math</option>
+        </select>
+        <label for="grade">Grade</label>
+        <select id="grade">
+          <option selected>Fifth grade</option>
+          <option>Sixth grade</option>
+        </select>
+        <div class="date-range">Date range: Nov 1, 2026 – Nov 21, 2026</div>
+      </form>
+      <table class="score-grid">
+        <thead>
+          <tr>
+            <th scope="col">Skill</th>
+            <th scope="col"><span class="student-name">Avery Brooks</span></th>
+            <th scope="col"><span class="student-name">Jordan Kim</span></th>
+            <th scope="col"><span class="student-name">Maya Ortiz</span></th>
+            <th scope="col"><span class="student-name">Noah Patel</span></th>
+            <th scope="col"><span class="student-name">Sofia Reyes</span></th>
+            <th scope="col"><span class="student-name">Liam Walsh</span></th>
+            <th scope="col">Class average</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="category"><th colspan="8">A. Place values and number sense</th></tr>
+          <tr>
+            <th scope="row"><span class="code">A.1</span> Place values</th>
+            <td><span class="score mastered">100</span><span class="tip" hidden>12 questions · 6 min</span></td>
+            <td>85</td>
+            <td>72</td>
+            <td>64</td>
+            <td>90</td>
+            <td></td>
+            <td>82</td>
+          </tr>
+          <tr>
+            <th scope="row"><span class="code">A.2</span> Compare decimals</th>
+            <td>78</td>
+            <td>60</td>
+            <td>81</td>
+            <td></td>
+            <td>95</td>
+            <td>55</td>
+            <td>74</td>
+          </tr>
+          <tr class="category"><th colspan="8">B. Fractions</th></tr>
+          <tr>
+            <th scope="row"><span class="code">B.4</span> Add and subtract fractions</th>
+            <td>58</td>
+            <td>66</td>
+            <td>91</td>
+            <td>47</td>
+            <td>70</td>
+            <td>62</td>
+            <td>66</td>
+          </tr>
+          <tr>
+            <th scope="row"><span class="code">B.7</span> Multiply fractions</th>
+            <td>88</td>
+            <td></td>
+            <td>79</td>
+            <td>52</td>
+            <td>100</td>
+            <td>45</td>
+            <td>73</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="legend">SmartScore: 0–69 needs practice · 70–89 excellent · 90–100 mastered</p>
+    </main>
+  </div>
+  <div class="popover" style="display: none">Class: Room 14 Science</div>
+</body>
+</html>

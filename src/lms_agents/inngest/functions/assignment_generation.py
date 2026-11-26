@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 def _usage(wo: dict, aid: str):
     """llm_usage context for one assignment: every Claude call in a step gets its ids."""
     return usage_context(
-        assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id")
+        assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id"),
+        browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
     )
 
 # Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
@@ -178,18 +179,20 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     def _format_student():
         from src.lms_agents.crews.assignment_crew import render_format_view, set_stage
         set_stage(aid, "rendering")
-        return render_format_view(
-            eff_wo, best["content"], best["rubric"], pedagogy_brief,
-            answer_key=False, skip_format=skip_format,
-        )
+        with _usage(wo, aid):
+            return render_format_view(
+                eff_wo, best["content"], best["rubric"], pedagogy_brief,
+                answer_key=False, skip_format=skip_format,
+            )
 
     @in_thread
     def _format_key():
         from src.lms_agents.crews.assignment_crew import render_format_view
-        return render_format_view(
-            eff_wo, best["content"], best["rubric"], pedagogy_brief,
-            answer_key=True, skip_format=skip_format,
-        )
+        with _usage(wo, aid):
+            return render_format_view(
+                eff_wo, best["content"], best["rubric"], pedagogy_brief,
+                answer_key=True, skip_format=skip_format,
+            )
 
     fmt_student = await step.run("format-student", _format_student)
     fmt_key = await step.run("format-key", _format_key)
@@ -204,10 +207,11 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     @in_thread
     def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
-        return finalize_assignment(
-            eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
-            pedagogy_brief=pedagogy_brief,
-        )
+        with _usage(wo, aid):
+            return finalize_assignment(
+                eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
+                pedagogy_brief=pedagogy_brief,
+            )
 
     await step.run("store", _finalize)
     return {"assignment_id": aid, "status": "complete"}

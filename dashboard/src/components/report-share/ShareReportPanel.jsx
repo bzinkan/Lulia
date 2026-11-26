@@ -1,13 +1,18 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
+import Link from 'next/link';
 import { MonitorUp, Square, X } from 'lucide-react';
+import { useAuth } from '@/components/AuthContext';
 import { makeReview, mergeFrame, readReportFrame, requiresReportConfirmation, supportedReports } from './reportEvidence.mjs';
+import { cleanReading, frameFromReading } from './extensionReading.mjs';
 import { NOTE_LIMIT, appendPlanningNote, planningNoteCapacity } from '@/lib/integrationHandoff.mjs';
 import ReportSkillReview from './ReportSkillReview';
+import ReportFileReview from './ReportFileReview';
 import ReviewedExport from './ReviewedExport';
 import { draftReducer, emptyDrafts, gradeForReview, growthForReview, hasDraftWork } from './reviewDrafts.mjs';
 import { syntheticTokens } from './syntheticReports.mjs';
+import { useLuliaForChrome } from './useLuliaForChrome';
 import { useReportCapture } from './useReportCapture';
 
 const EMPTY_PROVIDERS = [];
@@ -48,11 +53,14 @@ export function ShareReportPanel({
   onClose,
   onAddToNextWeek,
   onStageForNextWeek,
+  onUseBrowserEvidence,
   approvedProviders = EMPTY_PROVIDERS,
   approvedReportModes = EMPTY_MODES,
   approvedSurfaces = EMPTY_PROVIDERS,
+  extensionIds = EMPTY_PROVIDERS,
   allowSynthetic = false,
 }) {
+  const { teacher } = useAuth();
   const dialog = useRef(null);
   const evidenceRef = useRef(null);
   const allowed = Object.keys(supportedReports).filter((id) => approvedProviders.includes(id) && approvedReportModes[id]?.length);
@@ -69,7 +77,7 @@ export function ShareReportPanel({
   const [points, setPoints] = useState('10');
   const [grading, setGrading] = useState('goal');
   const [drafts, dispatch] = useReducer(draftReducer, emptyDrafts);
-  const [synthetic, setSynthetic] = useState(false);
+  const synthetic = evidence?.sample === true || (!evidence && pending?.sample === true);
   const [selectedLessons, setSelectedLessons] = useState(null);
   const [shortForm, setShortForm] = useState(false);
   const [confirmedLesson, setConfirmedLesson] = useState(null);
@@ -118,7 +126,6 @@ export function ShareReportPanel({
     setPending(null);
     setNotice('');
     clearDecisions();
-    setSynthetic(false);
   }
 
   function mayDiscard() {
@@ -146,9 +153,8 @@ export function ShareReportPanel({
     stop();
     resetReview();
     setProvider(id);
-    setSynthetic(true);
     setGrading(id === 'ixl' ? 'goal' : 'proportional');
-    setPending(readReportFrame(id, syntheticTokens(id)));
+    setPending({ ...readReportFrame(id, syntheticTokens(id)), sample: true });
   }
 
   function acceptContext() {
@@ -183,6 +189,49 @@ export function ShareReportPanel({
       return true;
     });
   }
+
+  // A reading from Lulia for Chrome goes through the same reader and the same
+  // confirmation as a shared tab. It never leaves this browser.
+  function receiveReading(raw) {
+    const reading = cleanReading(raw);
+    if (!reading) {
+      setNotice('Lulia for Chrome sent a page Lulia could not read. Click it again on the report tab.');
+      return;
+    }
+    const name = supportedReports[reading.provider].name;
+    if (!allowed.includes(reading.provider)) {
+      setNotice(name + ' reports are not turned on for this account yet.');
+      return;
+    }
+    const current = reading.provider === activeProvider ? evidenceRef.current : null;
+    const frame = frameFromReading(reading);
+    if (!frame) {
+      setNotice('That page is not a ' + name + ' report Lulia knows. Open ' + (reading.provider === 'ixl' ? 'the Score Grid' : 'a supported report') + ' and click Lulia for Chrome again.');
+      return;
+    }
+    if (current && !requiresReportConfirmation(current, frame)) {
+      const next = mergeFrame(current, frame);
+      evidenceRef.current = next;
+      setEvidence(next);
+      setNotice('');
+      return;
+    }
+    if (current) {
+      stop();
+      setPending(frame);
+      setNotice('');
+      return;
+    }
+    if (!mayDiscard()) return;
+    stop();
+    resetReview();
+    setProvider(reading.provider);
+    setMode('lessons');
+    setGrading(reading.provider === 'ixl' ? 'goal' : 'proportional');
+    setPending(frame);
+    setNotice('');
+  }
+  const extensionReady = useLuliaForChrome(extensionIds, receiveReading, classId, teacher?.teacher_id);
 
   function handleClose() {
     stop();
@@ -237,6 +286,16 @@ export function ShareReportPanel({
         <button type="button" className={BUTTON} aria-label="Close report review" onClick={() => { if (mayDiscard()) dialog.current?.close(); }}><X size={17} /></button>
       </header>
       <div className="space-y-4 p-5">
+        {onUseBrowserEvidence && allowed.includes('ixl') && approvedReportModes.ixl.includes('growth') &&
+          !live && !pending && !evidence && phase !== 'requesting' &&
+          <Link className="block text-sm font-semibold underline" href="/dashboard/growth-reports">
+            Build a class growth plan from an IXL Score Grid and optional MAP scores
+          </Link>}
+        {onUseBrowserEvidence && (
+          <ReportFileReview className={className}
+            allowedProviders={allowed.filter(id => approvedReportModes[id].includes('lessons'))}
+            onUseBrowserEvidence={onUseBrowserEvidence} />
+        )}
         <section className={CARD} aria-label="Choose a teaching tool">
           <p className="mb-3 text-sm text-[var(--text-mid)]">Lulia reads the visible report on this device. Stop sharing here or in your browser. Closing this review discards its student rows and drafts. You choose whether to look up a reviewed curriculum label, copy or print reviewed drafts, or send a class-level suggestion to Next Week.</p>
           {allowed.length ? (
@@ -261,7 +320,12 @@ export function ShareReportPanel({
               {supportedReports[activeProvider] && (
                 <p className="mt-2 text-xs text-[var(--text-mid)]">
                   Supported reports include {supportedReports[activeProvider].reports.map((report) => report[1]).join(', ')}. Pick only the report tab or its own window.
-                  {activeProvider === 'ixl' && ' If student column labels are rotated in the Score Grid, use the Skill Score Chart for a class review.'}
+                  {activeProvider === 'ixl' && !extensionReady && ' If student column labels are rotated in the Score Grid, use the Skill Score Chart for a class review.'}
+                </p>
+              )}
+              {extensionReady && (
+                <p className="mt-2 text-xs text-[var(--text-mid)]" role="status">
+                  Lulia for Chrome is connected. Open its side panel for browser tasks and class export review.
                 </p>
               )}
             </>
@@ -301,7 +365,9 @@ export function ShareReportPanel({
               <div>
                 <h3 className="font-semibold">{pending.context.source} {pending.context.name}</h3>
                 <p className="text-sm text-[var(--text-mid)]">{covers(pending.context)}</p>
-                <p className="mt-1 text-sm">Check the class, dates and report filters in the source before using this view for {synthetic ? 'the fictional sample class' : className || 'the selected class'}.</p>
+                <p className="mt-1 text-sm">Check the class, dates and report filters in the source before using this view for {pending.sample ? 'the fictional sample class' : className || 'the selected class'}.</p>
+                {pending.warnings?.map(message => <p key={message} className="mt-1 text-sm">{message}</p>)}
+                {!!pending.unreadable && <p className="mt-1 text-sm">{pending.unreadable} unreadable row(s) omitted.</p>}
                 {evidence && <>
                   <p className="mt-2 text-sm"><strong>Previous view</strong> · {covers(evidence.context)}</p>
                   <p className="mt-1 text-sm">The report changed or its filters could not be verified. Confirming starts a new review with the newly detected view.</p>
@@ -328,9 +394,10 @@ export function ShareReportPanel({
             </div>
             <p className="mt-2 text-sm" role="status">
               {evidence.rows.length} student rows read · {review.classTotal == null ? 'class size unknown' : review.classTotal + ' students in report'}
-              {evidence.unreadable ? ' · some rows were unreadable' : ''}
+              {evidence.unreadable ? ' · ' + evidence.unreadable + ' unreadable row(s) omitted' : ''}
               {evidence.rows.some((row) => row.ambiguous) ? ' · duplicate names need review' : ''}
             </p>
+            {evidence.warnings?.map(message => <p key={message} className="mt-1 text-sm">{message}</p>)}
             {live && <p className="mt-2 text-xs text-[var(--text-mid)]">Stop sharing to verify the results and take a reviewed draft with you.</p>}
             <div className="my-4 flex flex-wrap gap-2">
               {enabledModes.map(([id, label]) => (

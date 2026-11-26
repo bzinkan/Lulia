@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Lulia for Chrome",
+  "short_name": "Lulia",
+  "version": "0.7.0",
+  "description": "Work with teaching resources in the tab you attach, and continue the same class conversation in Lulia Lesson Lab.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxrIW017AFuC8VGjZzTGLc0jIKk1YIpeOYHVCSfx9FXoz7RRVDn7CrBvxVmm7vC0w5pjTMXHwsu9/py0QhbM5EVbeGR7NgrvO73KVNN+30XANjMwAf/13YfegcuZzgrAG9dsE/7Xf0nIsIm8eEQ769vCNOU+L+kd1ZMXGfozciRjqpSgCoofPV5EGR4yiVScxP6R6Be9/Gpld6NFQOX2IalJiB7w0xhJWALiAjxRqwnmcIlT4G8zXNSeWQsUXBmvmKeWTApylLcUWHYJq9k9gUDy+/JkEw75H414mal+KkXIZnX+J1gT7ItdTL+JetrndXHOIav6WEWA0kLK9rCajnQIDAQAB",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Attach this tab and open Ask Lulia",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "externally_connectable": {
+    "matches": ["https://lulialessonlab.com/*", "http://localhost/*"]
+  }
+}

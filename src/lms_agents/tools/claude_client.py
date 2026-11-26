@@ -114,7 +114,12 @@ class _Messages:
                 extra["thinking"] = thinking_off(kwargs.get("model"))
                 kwargs["extra_body"] = extra
         t0 = time.perf_counter()
-        resp = self._inner.create(*args, **kwargs)
+        try:
+            resp = self._inner.create(*args, **kwargs)
+        except Exception:
+            from src.lms_agents.tools.llm_usage import record_unreported_attempt
+            record_unreported_attempt(kwargs.get("model"))
+            raise
         if not kwargs.get("stream"):
             # One llm_usage row per call. Best effort: bookkeeping must never
             # break a generation.

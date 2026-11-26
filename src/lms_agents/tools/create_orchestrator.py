@@ -624,6 +624,7 @@ async def run_turn(
     parts: list[str] | None = None,
     look: str | None = None,
     prepared: bool = False,
+    browser_material: dict | None = None,
     standard_code: str | None = None,
     client=None,
 ) -> dict:
@@ -865,6 +866,8 @@ async def run_turn(
             }
             if prepared:      # Lulia is preparing this one: it counts for nothing until kept
                 payload["prepared"] = True
+            if browser_material is not None:
+                payload["browser_material"] = browser_material
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:
@@ -886,6 +889,8 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             thread["artifact_ids"].append(new_id)
+            if browser_material is not None:
+                ctx["browser_assignment_id"] = new_id
             ctx["artifact_id"] = new_id
             codes_line = _codes_line(codes)
             reply = _message(

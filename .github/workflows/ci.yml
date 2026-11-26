@@ -47,6 +47,8 @@ jobs:
       - run: npm ci
       - name: Test dashboard behavior
         run: node --test tests/*.test.mjs
+      - name: Test Lulia for Chrome
+        run: node --test ../extension/tests/*.test.mjs
       - run: npm run build
         env:
           NEXT_PUBLIC_API_URL: https://api.lulialessonlab.com

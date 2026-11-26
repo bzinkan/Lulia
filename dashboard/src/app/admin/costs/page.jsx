@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { adminFetch } from '@/lib/admin';
+import BrowserPilotCosts from '@/components/admin/BrowserPilotCosts';
 import { Card, Empty, ErrorNote, Loading, PageTitle, Row, Stat, money } from '@/components/admin/AdminUI';
 
 export default function AdminCosts() {
@@ -16,7 +17,7 @@ export default function AdminCosts() {
 
   return (
     <div>
-      <PageTitle title="Costs" subtitle="AI spend is recorded call by call. AWS is a fixed estimate; your AWS bill has the real number." />
+      <PageTitle title="Costs" subtitle="Model usage is priced per call. The browser pilot also tracks charges matched to provider billing records." />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <Stat label="AI this month" value={money(costs.ai_cost_month)} hint={`${costs.ai_calls_month} calls`} dot="coral" />
@@ -43,6 +44,7 @@ export default function AdminCosts() {
           )}
         </Card>
       </div>
+      <BrowserPilotCosts />
     </div>
   );
 }

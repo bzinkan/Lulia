@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
 import { connectAndReturn, googleJson, googleRequest, takeResume } from '@/lib/googleIntegrations';
-import { allowedGoogleUrl, classroomWorkId, integrationError } from '@/lib/integrationHandoff.mjs';
+import { allowedGoogleUrl, classroomWorkId, defaultClassroomCourse, integrationError } from '@/lib/integrationHandoff.mjs';
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-semibold text-stone-800 disabled:opacity-50';
 const input = 'mt-1 w-full rounded-lg border border-stone-300 bg-white p-2 text-sm font-normal';
@@ -22,8 +22,8 @@ export function useClassroomDraftAvailability() {
   return state;
 }
 
-export default function ClassroomDraftButton({ assignmentId, title, classroom }) {
-  const [open, setOpen] = useState(false);
+export default function ClassroomDraftButton({ assignmentId, title, classroom, publication }) {
+  const [open, setOpen] = useState(Boolean(publication && classroom?.connected));
   const [connecting, setConnecting] = useState(false);
 
   // Back from Google's permission page: open the draft window that asked for it.
@@ -51,23 +51,26 @@ export default function ClassroomDraftButton({ assignmentId, title, classroom })
         <Send className="h-4 w-4" aria-hidden /> Send to Classroom as draft
       </button>
       {open && <DraftReview key={assignmentId} assignmentId={assignmentId} initialTitle={title}
-        classroom={classroom} onClose={() => setOpen(false)} />}
+        classroom={classroom} publication={publication} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
+function DraftReview({ assignmentId, initialTitle, classroom, publication, onClose }) {
   const dialog = useRef(null);
   const [courses, setCourses] = useState([]);
   const [attachments, setAttachments] = useState([]);
   const [version, setVersion] = useState(null);
-  const [course, setCourse] = useState('');
+  const [selectedCourse, setCourse] = useState(null);
   const [attachment, setAttachment] = useState('');
   const [title, setTitle] = useState((initialTitle || 'Material').slice(0, 200));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [due, setDue] = useState(publication?.dueDate ? publication.dueDate + 'T' + (publication.dueTime || '23:59') : '');
+  const [loadPreview, setLoadPreview] = useState(0);
   const [needsRecovery, setNeedsRecovery] = useState(false);
   const [checkedCourse, setCheckedCourse] = useState(false);
   const [foundLink, setFoundLink] = useState('');
@@ -75,7 +78,37 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
   const [classId, setClassId] = useState(null);
   const [activeCourses, setActiveCourses] = useState(null);
   const [pick, setPick] = useState('');
+  const prepared = useRef(false);
   const path = '/classroom/drafts/' + encodeURIComponent(assignmentId);
+  const wantsPublication = Boolean(publication);
+  const requestedCourse = publication?.requestedCourse || '';
+  const requireChoice = Boolean(publication?.requireCourseChoice || requestedCourse);
+  const defaultCourse = defaultClassroomCourse(courses, activeCourses, requestedCourse, requireChoice);
+  const course = selectedCourse ?? defaultCourse;
+  const linkedChoices = requireChoice ? (activeCourses || []).filter(c => courses.some(link => link.id === c.id)) : courses;
+  const offerLink = !courses.length || (requireChoice && !defaultCourse);
+  useEffect(() => {
+    if (!result || !wantsPublication || !classId || !course || !version) return;
+    let live = true;
+    googleJson(path + '/preview', 'POST', {class_id:classId, course_id:course, version})
+      .then(next => { if (live) { setPreview(next); setError(null); } })
+      .catch(cause => { if (live) { setPreview(null); setError(integrationError(cause)); } });
+    return () => { live = false; };
+  }, [result,wantsPublication,classId,course,version,path,loadPreview]);
+
+  async function publish() {
+    if (!preview || !publication || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const receipt = await googleJson(path + '/publish','POST',{class_id:classId,course_id:course,version,
+        preview_id:preview.preview_id,confirmed:true});
+      if (receipt.status !== 'published' || !allowedGoogleUrl(receipt.url)) throw new Error('Missing publication receipt');
+      await publication.onPublished(receipt.url);
+      onClose();
+    } catch (cause) {
+      setPreview(null); setError(integrationError(cause));
+    } finally { setBusy(false); }
+  }
 
   function applyMaterial(material) {
     const available = material.attachments ?? [];
@@ -85,16 +118,17 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
     setAttachments(available);
     setAttachment(usable?.type ?? '');
     setClassId(material.class_id ?? null);
-    if ((material.courses ?? []).length === 1) setCourse(material.courses[0].id);
   }
 
-  // No Classroom course linked to this class yet: offer the teacher's active courses right here.
+  // Verify named destinations against current Google course names and sections.
   useEffect(() => {
-    if (loading || courses.length || !classId || activeCourses) return;
-    googleRequest('/classroom/courses')
-      .then((result) => setActiveCourses(result.courses || []))
-      .catch((cause) => setError(integrationError(cause)));
-  }, [loading, courses.length, classId, activeCourses]);
+    if (loading || (courses.length && !requireChoice) || !classId || activeCourses) return;
+    const controller = new AbortController();
+    googleRequest('/classroom/courses', {signal:controller.signal})
+      .then((result) => { if (!controller.signal.aborted) setActiveCourses(result.courses || []); })
+      .catch((cause) => { if (!controller.signal.aborted) setError(integrationError(cause)); });
+    return () => controller.abort();
+  }, [loading, courses.length, classId, activeCourses, requireChoice]);
 
   async function linkCourse() {
     if (!pick || !classId || busy) return;
@@ -129,14 +163,13 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
     return () => controller.abort();
   }, [path]);
 
-  async function send(event) {
-    event.preventDefault();
-    if (busy || result) return;
+  const createDraft = useCallback(async () => {
     setBusy(true);
     setError(null);
     try {
       setNotice('');
-      setResult(await googleJson(path, 'POST', { course_id: course, title: title.trim(), attachment, version }));
+      setResult(await googleJson(path, 'POST', { course_id: course, title: title.trim(), attachment, version,
+        ...(wantsPublication && due ? {due_at:new Date(due).toISOString()} : {}) }));
     } catch (cause) {
       const detail = integrationError(cause);
       setError(detail);
@@ -144,6 +177,19 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
     } finally {
       setBusy(false);
     }
+  }, [path,course,title,attachment,version,wantsPublication,due]);
+
+  useEffect(() => {
+    if (prepared.current || loading || !wantsPublication || !classroom.can_write || !title.trim() ||
+        selectedCourse !== null || !defaultCourse || course !== defaultCourse || attachments.filter(item => !item.disabled).length !== 1 ||
+        !attachment || !version) return;
+    prepared.current = true;
+    void createDraft();
+  }, [loading,wantsPublication,classroom.can_write,title,selectedCourse,defaultCourse,course,attachments,attachment,version,createDraft]);
+
+  function send(event) {
+    event.preventDefault();
+    if (!busy && !result) void createDraft();
   }
 
   async function reconcile(resolution) {
@@ -196,15 +242,32 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
         {loading && <p role="status" className="text-sm">Loading Classroom courses and the student copy…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error.message}</p>}
         {notice && <p role="status" className="text-sm">{notice}</p>}
-        {result ? (
+        {result && publication ? (
+          <section className="space-y-2 text-sm" aria-label="Classroom publication preview">
+            {preview ? <>
+              <h3 className="font-bold">{preview.title}</h3>
+              <p>{preview.recipients}</p>
+              <p>{preview.due_at ? 'Due ' + new Date(preview.due_at).toLocaleString() : 'No due date'}</p>
+              {preview.max_points != null && <p>{preview.max_points} points</p>}
+              <p className="whitespace-pre-wrap">{preview.description}</p>
+              {preview.materials.map((item,index) => <p className="break-all" key={index}>{item.title} · {item.url}</p>)}
+              {preview.status !== 'published' && resultUrl && <a className="block underline" href={resultUrl} target="_blank" rel="noreferrer">Edit private draft in Classroom</a>}
+              {preview.status !== 'published' && <button type="button" className={button} onClick={() => {setPreview(null);setLoadPreview(n => n + 1);}}>Refresh preview</button>}
+              {preview.status === 'published' ? <button className={button} type="button" onClick={() => publication.onPublished(preview.url)}>Use verified published assignment</button>
+                : <button type="button" disabled={busy} className={button} onClick={publish}>{busy ? 'Checking publication…' : 'Confirm and publish to this course'}</button>}
+            </> : <button type="button" className={button} onClick={() => setLoadPreview(n => n + 1)}>Check current Classroom preview</button>}
+          </section>
+        ) : result ? (
           <p role="status" className="text-sm">Classroom draft ready. {resultUrl && <a className="font-semibold underline" href={resultUrl} target="_blank" rel="noreferrer">Open in Classroom</a>}</p>
         ) : (
           <>
+            {requestedCourse && <p className="text-sm">Requested Classroom course: <strong>{requestedCourse}</strong></p>}
+            {requireChoice && !defaultCourse && <p className="text-sm">Choose the destination course before creating this draft.</p>}
             <label className="block text-sm font-semibold">
               Destination course
               <select className={input} value={course} onChange={(event) => setCourse(event.target.value)} disabled={busy || loading || needsRecovery} required>
-                <option value="">{courses.length ? 'Choose a course' : 'No linked course for this class'}</option>
-                {courses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
+                <option value="">{linkedChoices.length ? 'Choose a course' : 'No linked course selected'}</option>
+                {linkedChoices.map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
               </select>
             </label>
             <label className="block text-sm font-semibold">
@@ -218,9 +281,9 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
                 {attachments.map((item) => <option key={item.type} value={item.type} disabled={item.disabled}>{item.label}</option>)}
               </select>
             </label>
-            {!loading && !courses.length && (classId ? (
+            {!loading && offerLink && (classId ? (
               <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
-                <p>Which Classroom course is this class? Lulia remembers it for next time.</p>
+                <p>Link a Classroom course to this Lulia class.</p>
                 <div className="flex flex-wrap gap-2">
                   <select aria-label="Classroom course for this class" className="rounded-lg border border-stone-300 bg-white p-2 text-sm"
                     value={pick} onChange={(event) => setPick(event.target.value)} disabled={busy || !activeCourses}>
@@ -235,6 +298,9 @@ function DraftReview({ assignmentId, initialTitle, classroom, onClose }) {
             ))}
             {selectedAttachment?.type === 'link' && selectedAttachment.url && <p className="break-all text-xs text-stone-600">{selectedAttachment.url}</p>}
             {selectedAttachment?.type === 'pdf' && <p className="text-sm">The student PDF is uploaded privately and attached for student viewing.</p>}
+            {selectedAttachment?.type === 'student_text' && <p className="text-sm">The student questions will appear in the assignment instructions.</p>}
+            {publication && <label className="block text-sm font-semibold">Due date and time (optional)
+              <input type="datetime-local" className={input} value={due} onChange={e => setDue(e.target.value)} disabled={busy || needsRecovery} /></label>}
             {!classroom.can_write && !loading && <p className="text-sm">Classroom asks for assignment access before Lulia can create your first draft.</p>}
           </>
         )}

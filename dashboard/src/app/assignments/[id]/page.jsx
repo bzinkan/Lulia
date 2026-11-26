@@ -11,6 +11,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
 import ExportMenu from '@/components/exports/ExportMenu';
+import { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -307,7 +308,8 @@ export default function AssignmentDetail() {
         {failed && (
           <div className="p-10 text-center text-red-600 text-sm">Generation failed{assignment.error ? `: ${assignment.error}` : '.'}</div>
         )}
-        {!generating && !failed && html && (
+        {!generating && !failed && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
+        {html ? (
           <iframe
             title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
             srcDoc={html}
@@ -315,10 +317,10 @@ export default function AssignmentDetail() {
             className="w-full bg-white"
             style={{ height: '85vh', border: 0 }}
           />
-        )}
-        {!generating && !failed && !html && (
+        ) : (
           <div className="p-10 text-center text-gray-500 text-sm">No rendered copy is stored for this view.</div>
         )}
+        </VideoAnswerKey>}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
