@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {apiFetch} from '@/lib/api';
 import {Quiet} from './ItemCard';
+import {ScoredGoal} from '@/components/report-share/PracticeFollowup';
 
 const providers = {
   ixl: {
@@ -41,7 +42,7 @@ function ProviderInstructions({plan}) {
   </div>;
 }
 
-export default function PracticeHistory({classId, enabledProviders, insightProviders = enabledProviders, data, refresh, onUse, showProviderSteps, clearProviderSteps}) {
+export default function PracticeHistory({classId, enabledProviders, insightProviders = enabledProviders, data, refresh, onUse, onCompare, showProviderSteps, clearProviderSteps}) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
@@ -88,6 +89,15 @@ export default function PracticeHistory({classId, enabledProviders, insightProvi
           <p>{provider.name} · {plan.practice_ref}</p>
           <p className="text-xs font-semibold">{reported ? 'Teacher confirmed in ' + provider.name : prepared ? 'Prepared in Lulia' : 'Status unavailable'}</p>
           <p className="text-xs">{plan.evidence_kind === 'diagnostic' ? 'Based on the diagnostic you reviewed.' : 'Based on the student result you reviewed.'}</p>
+          {plan.baseline && <section aria-label="Growth toward saved goal" className="space-y-2">
+            <h5 className="font-semibold">Growth toward the saved goal</h5>
+            <ScoredGoal plan={plan} observation={plan.checks?.at(-1)}/>
+            {plan.checks?.length > 1 && <details><summary className="cursor-pointer">Earlier checks</summary>
+              <ul className="space-y-2">{plan.checks.slice(0,-1).map(check =>
+                <li key={check.date_to}><ScoredGoal plan={plan} observation={check}/></li>)}</ul></details>}
+            {!plan.checks?.length && <p>Review a later export for this learner to check the goal.</p>}
+            {onCompare && <Quiet disabled={pending} onClick={() => onCompare(plan)}>Compare a later export</Quiet>}
+          </section>}
           {prepared && <details className="space-y-2" onToggle={event => {
             if (!event.currentTarget.open && handoff?.id === plan.id) { clearProviderSteps?.(); setHandoff(null); }
           }}>

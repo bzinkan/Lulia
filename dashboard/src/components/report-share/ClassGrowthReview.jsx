@@ -126,7 +126,7 @@ function Workspace({classId,className,defaultGrade,defaultSubject,initialReportI
       {detail?.id === selection && <div ref={reportNode}><ClassGrowthReport report={detail} className={className}/></div>}
       {detailError ? <p role="alert">{detailError} <Quiet onClick={() => setDetailAttempt(n => n + 1)}>Reload report</Quiet></p>
         : detail?.id !== selection && <p role="status">Opening class report…</p>}
-    </> : <ClassGrowthImportForm {...{classId,className,defaultGrade,defaultSubject}} onSave={save}/>}
+    </> : <ClassGrowthImportForm {...{classId,className,defaultGrade,defaultSubject,reports}} onSave={save}/>}
     <section aria-label="Saved class growth reports" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-4">
       <h2 className="font-serif text-xl">Saved class reports</h2>
       {listError ? <p role="alert">{listError} <Quiet onClick={() => setListAttempt(n => n + 1)}>Reload saved reports</Quiet></p>

@@ -1,8 +1,9 @@
 """Teacher-facing billing — plan info, credit balance, checkout, invoices."""
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -12,7 +13,9 @@ from pydantic import BaseModel
 from src.lms_agents.tools.stripe_client import (
     create_customer, create_checkout_session, create_portal_session, cancel_subscription, pack_price_matches,
 )
-from src.lms_agents.tools.credit_manager import estimate_cost
+from src.lms_agents.routers.browser_coaching import require_browser_assistant
+from src.lms_agents.tools import browser_pilot_costs
+from src.lms_agents.tools.credit_manager import credits_enforced, estimate_cost
 from src.lms_agents.config.feature_flags import billing_enabled, launch_mode
 from src.lms_agents.config.pricing import TIERS, LAUNCH_TIERS, CREDIT_PACKS, get_stripe_price_id
 from src.lms_agents.tools.auth import require_teacher
@@ -113,6 +116,21 @@ async def credit_usage(
     cur.close()
     total_used = sum(u["credits_used"] for u in usage)
     return {"usage": usage, "total_used": total_used}
+
+
+@router.get("/browser-tasks", dependencies=[Depends(require_browser_assistant)])
+def browser_task_usage(response: Response, teacher_id: str = Depends(require_teacher),
+                       month: Optional[str] = Query(None, pattern=r"^\d{4}-(?:0[1-9]|1[012])$")):
+    """The signed-in pilot teacher's own task costs and generation credits."""
+    selected = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    if selected.startswith("0000") or selected == "9999-12":
+        raise HTTPException(422, "Choose a supported calendar month.")
+    rows = browser_pilot_costs.tasks(selected, teacher_id=teacher_id)
+    visible = ("task_id", "started_at", "kind", "outcome", "metered_usd", "actual_usd",
+               "credits_used", "projected_credits")
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"month": selected, "credits_enforced": credits_enforced(),
+            "tasks": [{field: row[field] for field in visible} for row in reversed(rows)]}
 
 
 @router.get("/transactions")

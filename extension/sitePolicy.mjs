@@ -1,6 +1,7 @@
 // Read visible notices and, once per teacher-initiated session, a small public
 // same-origin policy page. Policy text and URLs never enter the planning prompt.
-export async function sitePolicy(origin, checkLink) {
+export async function sitePolicy(origin, checkLink, fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   if (location.origin!==origin || window!==window.top) return {error:'Reattach this teaching tab.'};
   const result = {read:true,write:true,reason:'',source:''};
   function inspect(text, source) {
@@ -26,26 +27,34 @@ export async function sitePolicy(origin, checkLink) {
   if (!checkLink || !result.read) return result;
   const links = [...document.querySelectorAll('a[href]')].filter(a=>a.getClientRects().length &&
     /^(?:acceptable use(?: policy)?|terms(?: (?:of (?:service|use)|and conditions))?|automation policy|site policy)$/i.test(a.innerText.trim()));
-  const urls = [...new Set(links.map(a=>a.href))].filter(h=>{
-    const u=new URL(h); return u.origin===origin && !u.username && !u.password && !u.search && !u.hash;
-  }).slice(0,2);
-  for (const url of urls) {
+  const urls = [...new Set(links.map(a=>a.href))].slice(0,3);
+  if (checkLink===true) return {...result,policyLinks:urls};
+  const unresolved=()=>({...result,read:false,write:false,reason:'Lulia could not check the linked site policy. Use the teaching site directly.',source:''});
+  for (const url of checkLink) {
+    if (!urls.includes(url) || !fingerprint || !globalThis.__luliaSchoolSafety?.permitsURL(url)) return unresolved();
     try {
       const response=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(1600)});
       if (!response.ok || !/text\/(?:html|plain)/i.test(response.headers.get('content-type') || '') ||
-          Number(response.headers.get('content-length'))>65536 || !response.body) continue;
+          Number(response.headers.get('content-length'))>65536 || !response.body ||
+          !globalThis.__luliaSchoolSafety?.permitsURL(response.url || url)) return unresolved();
       const reader=response.body.getReader(), decoder=new TextDecoder();
       let total=0, text='';
-      while (total<65536) {
+      for (;;) {
         const chunk=await reader.read();
         if (chunk.done) break;
-        if (total+chunk.value.length>65536) { await reader.cancel(); break; }
+        if (!globalThis.__luliaSchoolSafety?.isCurrent(fingerprint) || total+chunk.value.length>65536) { await reader.cancel(); return unresolved(); }
         total+=chunk.value.length; text+=decoder.decode(chunk.value,{stream:true});
       }
       text+=decoder.decode();
       // Avoid parsing embedded DOM resources from untrusted linked pages.
-      inspect(text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' '),url);
-    } catch { /* A missing or unreadable public policy supplies no new rule. */ }
+      const plain=text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' ');
+      const checked=await globalThis.__luliaSchoolSafety.assessText('Site policy',plain);
+      if (!['allow','warn'].includes(checked.verdict) || !globalThis.__luliaSchoolSafety.isCurrent(fingerprint)) return unresolved();
+      inspect(plain,url);
+      // A brief or uncertain policy can positively prohibit all access.
+      // It cannot supply permission to continue on the site.
+      if (result.read && checked.verdict==='warn' && checked.concern!=='context') return unresolved();
+    } catch { return unresolved(); }
   }
   return result;
 }

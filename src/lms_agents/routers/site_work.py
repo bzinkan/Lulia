@@ -9,14 +9,15 @@ from pydantic import Field, model_validator
 
 from src.lms_agents.routers.browser_coaching import require_browser_assistant
 from src.lms_agents.routers.student_practice import Input, Teacher, _class_cursor
-from src.lms_agents.tools import auth, site_work
+from src.lms_agents.tools import auth, browser_pilot, site_work
 from src.lms_agents.tools.browser_task import PlanningUnavailable
 from src.lms_agents.tools.lulia_drafts import local_today
 from src.lms_agents.tools.roster_privacy import load_roster
 
 
 router = APIRouter(prefix="/lulia/browser-tasks/{class_id}/site-work",
-                   dependencies=[Depends(require_browser_assistant)], tags=["Browser assistant"])
+                    dependencies=[Depends(require_browser_assistant), Depends(browser_pilot.command_scope)],
+                    tags=["Browser assistant"])
 
 
 def _summary_token(scope, host, finding, recommendation):
@@ -104,10 +105,12 @@ def save_result(class_id: UUID, request: Result, teacher_id: Teacher):
         if existing:
             if tuple(existing[k] for k in ("host", "status", "summary", "recommendation")) != values:
                 raise HTTPException(409, "This run already has a different result.")
-            return existing
-        cur.execute("""INSERT INTO site_work_results(teacher_id,class_id,run_id,host,status,summary,recommendation)
+        else:
+            cur.execute("""INSERT INTO site_work_results(teacher_id,class_id,run_id,host,status,summary,recommendation)
                     VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING """ + _FIELDS, (*scope, run, *values))
-        return cur.fetchone()
+            existing = cur.fetchone()
+        browser_pilot.site_receipt(cur, request.status)
+        return existing
 
 
 @router.get("/results")

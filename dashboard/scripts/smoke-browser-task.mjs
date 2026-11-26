@@ -1,7 +1,7 @@
 // Run against a local production Next dashboard and an isolated, fictional Moodle course.
 // Set SMOKE_OUTPUT_DIR, MOODLE_COURSE_URL and MOODLE_TEST_PASSWORD. Set CHROME_BINARY
 // if using system Chrome. Playwright and Chrome supporting Extensions.triggerAction are required.
-// SMOKE_SCENARIO=report, resource, practice, class_growth or site_work selects one path. The practice scenario
+// SMOKE_SCENARIO=report, resource, practice, class_growth, site_work or video_worksheet selects one path. The practice scenario
 // starts a real, loopback-only practice site. Lulia's API responses are deterministic.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -15,9 +15,10 @@ const {chromium} = createRequire(import.meta.url)('playwright');
 const app = new URL(process.env.SMOKE_DASHBOARD_URL || 'http://localhost:3178');
 const output = process.env.SMOKE_OUTPUT_DIR;
 const scenario = process.env.SMOKE_SCENARIO || 'both';
+const reviewVideo = process.env.SMOKE_VIDEO_REVIEW === '1';
 const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 assert.ok(output && local(app.hostname), 'Set SMOKE_OUTPUT_DIR and use a loopback dashboard');
-assert.ok(['both', 'report', 'resource', 'practice', 'class_growth', 'site_work'].includes(scenario));
+assert.ok(['both', 'report', 'resource', 'practice', 'class_growth', 'site_work','video_worksheet','school_pages'].includes(scenario));
 const extension = 'amkphjjhladbnifgbibnckafibhohaln';
 // Optionally exercise the real results routes with the same disposable teacher and class as smoke-class-growth.
 const resultApi = scenario === 'site_work' && process.env.SMOKE_API_URL ? new URL(process.env.SMOKE_API_URL) : null;
@@ -35,6 +36,14 @@ if (resultApi) {
 const teacher = resultApi ? '25000000-0000-4000-a000-000000000001' : '10000000-0000-4000-a000-100000000001';
 const classId = resultApi ? '25000000-0000-4000-a000-000000000002' : '10000000-0000-4000-a000-100000000002';
 const className = resultApi ? 'Math Pilot' : 'Pilot Math';
+const seventhGrade = '10000000-0000-4000-a000-100000000007';
+const videoClass = {class_id:seventhGrade,name:'Earth Science',subject:'Science',grade_level:'7'};
+const videoTask = '/lulia/browser-tasks/' + seventhGrade;
+const videoCommand = 'Find a YouTube video on the water cycle and make a worksheet for it.';
+const skippedId = 'skipped0001';
+const videoMaterial = {title:'Tracing water through a watershed',thread_id:'20000000-0000-4000-a000-100000000007',
+  assignment_id:'30000000-0000-4000-a000-100000000007',video:{title:'Water storage in a watershed',
+    url:'https://www.youtube.com/watch?v=abcdefghijk',grade_level:'7'}};
 const skill = 'Comparing fractions';
 const due = '2026-11-27';
 const fact = {source:'ixl', method:'csv', skill, numerator:4, denominator:5, target:80, dateFrom:'2026-11-01', dateTo:'2026-11-25'};
@@ -86,11 +95,35 @@ function plan(body) {
 }
 
 function mock(path, method, body) {
+  if (path === task + '/outcome' && method === 'POST') return {recorded:true};
   if (path === '/auth/me') return {teacher_id:teacher, name:'Pilot Teacher',email:'pilot@example.test',state_code:'MO',onboarding_complete:true};
   if (path === '/config') return {product_mode:'launch', report_share_providers:['ixl','quill'],
     report_share_modes:{ixl:scenario === 'class_growth' ? ['lessons','growth'] : ['lessons'],quill:['lessons']},
     browser_assistant_enabled:true, report_share_extension_ids:[extension]};
-  if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:'5'}]};
+  if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:scenario === 'video_worksheet' ? '3' : '5'},
+    ...(scenario === 'video_worksheet' ? [videoClass] : [])]};
+  if (scenario === 'video_worksheet') {
+    if (path === '/lulia/practice/' + seventhGrade) return {plans:[],remember:false,insights:[]};
+    if (path === videoTask + '/plan') return {steps:['make_video_worksheet'],topic:'Water cycle',source:'none',
+      format:'worksheet',directions:'Use the chosen video.',reply:'I’ll find a video for Earth Science.'};
+    if (path === videoTask + '/material') {
+      if (reviewVideo && !body.excluded_video_ids?.includes(skippedId)) return {video_review:{
+        title:'Floodwater in the city',url:'https://www.youtube.com/watch?v=' + skippedId,grade_level:'7',
+        reason:'Preview the flood footage for your class.',token:'first-review'}};
+      if (reviewVideo && body.video_review_token !== 'fixture-review') return {video_review:{
+        ...videoMaterial.video,reason:'The video includes images of flood damage. Preview the footage for your class.',token:'fixture-review'}};
+      return {...videoMaterial,message:'Your water cycle worksheet is in Create.'};
+    }
+    const {title,thread_id,assignment_id,video} = videoMaterial;
+    const artifact = {assignment_id,title,class_id:seventhGrade,status:'complete',version:1,
+      output_template_id:'worksheet',question_count:3,template_label:'Worksheet'};
+    if (path === '/assignments/' + assignment_id) return {...artifact,work_order:{browser_material:{video}},
+      video_answer_sources:[{number:1,question:'What happened to the rain?',answer:'It seeped into the ground.',
+        source_text:'The rain seeps into the soil beneath the surface.',kind:'video_observations',seconds:52,url:video.url + '&t=52s'}],
+      student_html:'<p>What happened to the rain collected in the watershed?</p>',answer_key_html:'<p>It seeped into the ground.</p>'};
+    if (path === '/create/threads/' + thread_id) return {thread_id,title,class_id:seventhGrade,
+      messages:[{role:'assistant',text:'Your worksheet is ready.',artifact_id:assignment_id}],artifact_ids:[assignment_id],artifacts:{[assignment_id]:artifact}};
+  }
   if (path === '/classes/' + classId + '/students') return {class_id:classId,students:[]};
   if (path === practice + '/growth-reports' && method === 'GET') return {reports:[]};
   if (path === '/lulia/today') return {note:{headline:'Your class',lines:[]},items:savedItem ? [savedItem] : [],later:[]};
@@ -233,7 +266,7 @@ async function report(page) {
   console.log('Quill: reviewed dated Premium export, confirmed class-level 3/5 need and provider coaching link.');
 }
 
-async function attachSite(cdp, site) {
+async function attachSite(cdp, site, waitForSource = true) {
   await site.bringToFront();
   const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
   const selected = targetInfos.find(target => target.url === site.url());
@@ -245,7 +278,7 @@ async function attachSite(cdp, site) {
   const option = panel.locator('#class option').filter({hasText:className});
   await option.waitFor({state:'attached'});
   await panel.selectOption('#class',await option.getAttribute('value'));
-  await panel.locator('#source').filter({hasText:'Attached tab · ' + new URL(site.url()).hostname}).waitFor();
+  if (waitForSource) await panel.locator('#source').filter({hasText:'Attached tab · ' + new URL(site.url()).hostname}).waitFor();
   return panel;
 }
 
@@ -277,6 +310,101 @@ async function classGrowth(page, cdp) {
   } finally { await site.close(); }
 }
 
+async function videoWorksheet(page, cdp) {
+  const site = await context.newPage();
+  await site.route('https://www.youtube.com/**',route => route.fulfill({contentType:'text/html',body:'<main>Fictional YouTube page</main>'}));
+  await site.goto('https://www.youtube.com/');
+  const panel = await attachSite(cdp,site);
+  const pick = panel.getByRole('combobox',{name:'Lulia class'});
+  const choice = pick.locator('option').filter({hasText:'Earth Science · Grade 7'});
+  await choice.waitFor({state:'attached'});
+  const newDashboard = context.waitForEvent('page');
+  await pick.selectOption(await choice.getAttribute('value'));
+  const selected = await newDashboard;
+  await selected.getByRole('combobox',{name:'Class for this task'}).waitFor();
+  await panel.waitForFunction(() => document.querySelector('#class').selectedOptions[0].text.includes('Earth Science · Grade 7 · tab'));
+  assert.equal(await page.getByLabel('Class for this task').inputValue(),classId);
+  await panel.getByLabel('What would you like to do?').fill(videoCommand);
+  await panel.getByRole('button',{name:'Ask Lulia',exact:true}).click();
+  const worksheet = panel.getByRole('button',{name:'Open worksheet in Lulia'});
+  if (reviewVideo) {
+    await panel.getByRole('button',{name:'Review video in Lulia'}).click();
+    const review = selected.getByRole('region',{name:'Review video'});
+    await review.waitFor();
+    assert.equal(await worksheet.isVisible(),false);
+    await review.getByRole('link',{name:'Floodwater in the city'}).waitFor();
+    assert.equal(count(videoTask + '/material').length,1);
+    await review.getByRole('button',{name:'Skip this video'}).click();
+    await selected.getByRole('button',{name:'Find another video for Earth Science'}).click();
+    await review.getByRole('link',{name:videoMaterial.video.title}).waitFor();
+    assert.equal(await review.getByRole('link',{name:videoMaterial.video.title}).getAttribute('href'),videoMaterial.video.url);
+    assert.deepEqual(last(videoTask + '/material').excluded_video_ids,[skippedId]);
+    assert.equal(await selected.evaluate(() => JSON.stringify(sessionStorage).includes('fixture-review')),false);
+    await review.getByRole('button',{name:'Use this video for Earth Science · Grade 7'}).click();
+    const requests = count(videoTask + '/material');
+    await worksheet.waitFor();
+    assert.equal(last(videoTask + '/material').operation_id,requests[0].body.operation_id);
+    assert.equal(last(videoTask + '/material').video_review_token,'fixture-review');
+  }
+  await worksheet.waitFor();
+  assert.equal(count(videoTask + '/plan').length,1);
+  assert.equal(last(videoTask + '/plan').attached_provider,'youtube');
+  assert.equal(last(videoTask + '/plan').has_site_attachment,false);
+  assert.equal(count(videoTask + '/material').length,reviewVideo ? 3 : 1);
+  assert.equal(last(videoTask + '/material').youtube_video,true);
+  assert.equal(count(task + '/material').length,0);
+  assert.equal(await panel.getByRole('button',{name:'Work on this tab'}).count(),0);
+  await worksheet.click();
+  await selected.getByRole('heading',{name:videoMaterial.title,exact:true}).waitFor();
+  await selected.getByRole('button',{name:'View saved sheet'}).click();
+  const source = selected.getByRole('link',{name:videoMaterial.video.title}).last();
+  assert.equal(await source.getAttribute('href'),videoMaterial.video.url);
+  await selected.getByRole('link',{name:'scan completed worksheets'}).last().waitFor();
+  await selected.getByRole('button',{name:'With key'}).click();
+  const moment = selected.getByRole('link',{name:'Watch at 0:52'});
+  assert.equal(await moment.getAttribute('href'), videoMaterial.video.url + '&t=52s');
+  await selected.getByText('Video observation',{exact:true}).click();
+  await selected.getByText('The rain seeps into the soil beneath the surface.',{exact:true}).waitFor();
+  console.log('YouTube worksheet: one command from the attached tab opened a saved, source-linked worksheet for the selected seventh-grade class. The original third-grade conversation stayed open.');
+}
+
+async function schoolPages(cdp) {
+  const site = await context.newPage();
+  const origin = 'https://curriculum.example';
+  await site.route(origin + '/**',route => route.fulfill({contentType:'text/html',
+    body:new URL(route.request().url()).pathname === '/community'
+      ? '<main><h1>Today’s offers</h1><p>Claim your sportsbook bonus and place your bets now. Canary withheld text.</p></main>'
+      : '<main><h1>Middle school history lesson</h1><p>Use primary sources to examine how rationing affected families during World War II.</p></main>'}));
+  await site.goto(origin + '/history');
+  const first = await attachSite(cdp,site);
+  await first.getByRole('button',{name:'Work on this tab',exact:true}).click();
+  const approval = 'Use this page for Pilot Math · Grade 5';
+  await first.getByRole('button',{name:approval}).waitFor();
+  assert.equal(await first.getByRole('button',{name:'Ask Lulia',exact:true}).isVisible(),false);
+  await first.getByRole('button',{name:'Skip this page'}).click();
+  await first.getByRole('button',{name:approval}).waitFor({state:'hidden'});
+  await first.close();
+  const second = await attachSite(cdp,site);
+  await second.getByRole('button',{name:'Work on this tab',exact:true}).click();
+  await second.getByRole('button',{name:approval}).click();
+  await second.getByRole('button',{name:'Release tab'}).waitFor();
+  await site.goto(origin + '/community');
+  const changed = await attachSite(cdp,site);
+  await changed.getByRole('button',{name:'Work on this tab',exact:true}).click();
+  await changed.getByRole('heading',{name:'Lulia blocked this page'}).waitFor();
+  assert.equal(await changed.getByRole('button',{name:approval}).isVisible(),false);
+  assert.doesNotMatch(await changed.locator('body').innerText(),/curriculum\.example|sportsbook|Canary/i);
+  assert.doesNotMatch(await changed.evaluate(async () => JSON.stringify(await chrome.storage.session.get(null))),/sportsbook|Canary/i);
+  await site.goto(origin + '/watch-porn');
+  const blocked = await attachSite(cdp,site,false);
+  await blocked.getByRole('heading',{name:'Lulia blocked this page'}).waitFor();
+  assert.equal(await blocked.getByRole('button',{name:approval}).isVisible(),false);
+  assert.equal(await blocked.getByRole('button',{name:'Work on this tab',exact:true}).isVisible(),false);
+  assert.doesNotMatch(await blocked.locator('body').innerText(),/curriculum\.example|watch-porn/);
+  assert.deepEqual(calls.filter(c => c.method === 'POST'),[]);
+  console.log('School page safety: a fifth-grade history warning allowed a deliberate skip or approval; an unsuitable page on the same host and a prohibited URL both blocked without override. No page was sent to the dashboard API.');
+}
+
 // This site deliberately has its own native form, success notice and published policy.
 async function ordinarySite(page, cdp) {
   const writes = [];
@@ -284,8 +412,9 @@ async function ordinarySite(page, cdp) {
   const server = createServer(async (req,res) => {
     const path = new URL(req.url,'http://localhost').pathname;
     res.setHeader('Content-Type','text/html; charset=utf-8');
-    if (path === '/portal') res.end('<main><h1>Teaching portal</h1><a href="/activities">Activities library</a></main>');
-    else if (path === '/activities') res.end('<main><h1>Activity builder</h1><form method="post" action="/save">' +
+    const lesson = '<p>This math lesson uses fraction strips to compare equivalent fractions.</p>';
+    if (path === '/portal') res.end('<main><h1>Teaching portal</h1>'+lesson+'<a href="/activities">Activities library</a></main>');
+    else if (path === '/activities') res.end('<main><h1>Activity builder</h1>'+lesson+'<form method="post" action="/save">' +
       '<label>Activity title<input name="title" required></label><button>Save activity</button></form>' +
       '<table><tr><td>Canary private roster</td></tr></table></main>');
     else if (path === '/save' && req.method === 'POST') {
@@ -293,8 +422,8 @@ async function ordinarySite(page, cdp) {
       for await (const part of req) data += part;
       writes.push(new URLSearchParams(data).get('title'));
       res.writeHead(303,{location:'/receipt'}); res.end();
-    } else if (path === '/receipt') res.end('<main><h1>Activities</h1><p role="status">Activity saved</p></main>');
-    else if (path === '/restricted') res.end('<main><h1>Another teaching site</h1><a href="/activities">Activities library</a>' +
+    } else if (path === '/receipt') res.end('<main><h1>Activities</h1>'+lesson+'<p role="status">Activity saved</p></main>');
+    else if (path === '/restricted') res.end('<main><h1>Another teaching site</h1>'+lesson+'<a href="/activities">Activities library</a>' +
       '<footer><a href="/terms">Acceptable use</a></footer></main>');
     else if (path === '/terms') { policyReads++; res.end('<main><p>Automated access is prohibited.</p></main>'); }
     else { res.writeHead(404); res.end(); }
@@ -320,20 +449,31 @@ async function ordinarySite(page, cdp) {
   try {
     await site.goto(origin + '/portal');
     const panel = await attach();
+    await panel.waitForFunction(() => document.querySelector('#capability').textContent.includes('Work on this tab'));
     await start(panel,siteCommand);
     await site.waitForURL(origin + '/activities',{timeout:30000});
     await panel.locator('#siteReview').waitFor();
     await site.locator('#lulia-site-work-indicator').getByText(/^Lulia is working here/).waitFor();
     assert.match(await panel.locator('#siteReview').textContent(),/Fraction strips/);
+    assert.equal(await panel.locator('#attention > #siteWork').isVisible(),true);
+    assert.match(await panel.locator('#siteTitle').textContent(),/Fraction strips/);
+    assert.match(await panel.locator('#siteTrail').textContent(),/Opened .*Activities library.*Prepared .*Activity title/i);
+    assert.equal(await panel.getByRole('button',{name:'Stop task',exact:true}).count(),1);
     assert.deepEqual(writes,[]);
-    const [verified] = await Promise.all([receipt('verified'),panel.locator('#siteConfirm').click()]);
+    const [verified,completion] = await Promise.all([receipt('verified'),
+      page.waitForRequest(req=>req.url().endsWith(task+'/outcome') && req.method()==='POST' && req.postDataJSON()?.outcome==='completed'),
+      panel.locator('#siteConfirm').click()]);
     await site.waitForURL(origin + '/receipt',{timeout:30000});
     await site.getByRole('status').filter({hasText:'Activity saved'}).waitFor();
     assert.equal(verified.status(),200);
+    const taskHeader='x-lulia-browser-task';
+    assert.match(completion.headers()[taskHeader],/^[\da-f-]{36}$/i);
+    assert.equal(completion.headers()[taskHeader],verified.request().headers()[taskHeader]);
     const {summary:savedSummary,recommendation:savedRecommendation} = await verified.json();
     assert.match(savedSummary,/Fraction strips/);
     if (resultApi) assert.ok(savedRecommendation);
     assert.deepEqual(writes,['Fraction strips']);
+    await panel.waitForFunction(() => document.querySelector('#siteEvidence').textContent.includes('new site notice included “saved”'));
     assert.equal(last(siteResults).receipt.status,'verified');
     if (liveSitePlan) {
       assert.equal(count(task + '/plan').length,1);
@@ -388,7 +528,8 @@ async function ordinarySite(page, cdp) {
       const {id:windowId} = await chrome.windows.getCurrent();
       const s = await chrome.runtime.sendMessage({type:'state',windowId});
       return {attachment:s.attachment,pair:s.choices.some(c=>c.key===s.pair),armed:s.siteArmed,stage:s.siteWork?.stage,
-        status:s.snapshot?.status,policy:s.sitePolicy?.reason,info:s.info,problem:document.querySelector('#problem')?.textContent};
+        status:s.snapshot?.status,policy:s.sitePolicy?.reason,safety:s.pageSafety?.verdict,safetyReason:s.pageSafety?.reason,
+        info:s.info,problem:document.querySelector('#problem')?.textContent};
     }));
     throw error;
   } finally {
@@ -509,7 +650,7 @@ try {
     if (!local(url.hostname)) return route.abort();
     const path = url.pathname.slice('/api/v1'.length);
     const headers = {'access-control-allow-origin':app.origin,'access-control-allow-methods':'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers':'content-type,authorization'};
+      'access-control-allow-headers':'content-type,authorization,x-lulia-browser-task'};
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     const method = req.method(), body = req.postData() ? JSON.parse(req.postData()) : null;
     calls.push({method,path,body});
@@ -542,6 +683,8 @@ try {
   if (scenario === 'practice') await nativePractice(page,cdp);
   if (scenario === 'class_growth') await classGrowth(page,cdp);
   if (scenario === 'site_work') await ordinarySite(page,cdp);
+  if (scenario === 'video_worksheet') await videoWorksheet(page,cdp);
+  if (scenario === 'school_pages') await schoolPages(cdp);
   assert.equal(sentReportDetail,false,'CSV names or filenames appeared in an outgoing request');
   assert.doesNotMatch(JSON.stringify(calls),/canary|fictional-pilot-token/i);
   assert.deepEqual(errors,[]);

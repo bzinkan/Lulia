@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attachmentFor, destinationKey, safeResource, snapshotForPanel, teacherPage } from '../bridge.mjs';
+import { attachmentFor, capabilityForPanel, destinationKey, safeResource, snapshotForPanel, teacherPage } from '../bridge.mjs';
 import { searchResourcePage, reviewResourcePage } from '../resources.mjs';
 
 test('the toolbar distinguishes official export sites, local fixtures and usable resources', () => {
@@ -21,6 +21,20 @@ test('each destination binds the teacher, class, origin and browser tab', () => 
   for (const change of [{ origin: 'http://localhost:3001' }, { tabId: 19 }, { teacherId: 't2' }, { classId: 'c2' }]) {
     assert.notEqual(destinationKey(base), destinationKey({ ...base, ...change }));
   }
+});
+
+test('site guidance distinguishes vendor workflows and reports ordinary controls only once inspected', () => {
+  const ordinary=attachmentFor('https://lessons.example/activities');
+  assert.match(capabilityForPanel(ordinary),/Choose Work on this tab/);
+  assert.match(capabilityForPanel(ordinary,null,true),/checks each new page/);
+  assert.match(capabilityForPanel(ordinary,{read:false}),/limits Lulia’s access/);
+  const readOnly=capabilityForPanel(ordinary,{read:true,write:false,browse:true,change:false});
+  assert.match(readOnly,/follow teaching links.*You make changes directly/);
+  assert.doesNotMatch(readOnly,/search this page|prepare a change/);
+  assert.match(capabilityForPanel(ordinary,{read:true,write:true,search:true,change:true}),/search this page.*confirm submission/);
+  assert.match(capabilityForPanel(attachmentFor('https://www.ixl.com/math')),/IXL export.*You suggest/);
+  assert.match(capabilityForPanel(attachmentFor('https://www.quill.org/teachers')),/Quill diagnostic or export.*You choose/);
+  assert.match(capabilityForPanel(attachmentFor('https://www.youtube.com/')),/class grade.*gradable worksheet/);
 });
 
 test('only top-level teacher app pages can connect', () => {

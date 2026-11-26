@@ -3,7 +3,9 @@
 // own, so everything it uses lives inside it. It reads text only: the page's
 // headings, the filter labels it can see and the cells of its largest table.
 // It sends nothing anywhere; the popup decides what happens next.
-export function readReportPage(doc = document) {
+export function readReportPage(doc = document, fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
+  doc ||= document;
   const MAX_ROWS = 400;
   const MAX_COLUMNS = 120;
   const MAX_TEXT = 200;

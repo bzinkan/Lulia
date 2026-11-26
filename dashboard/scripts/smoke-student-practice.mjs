@@ -38,6 +38,13 @@ function response(path, method, body) {
     plans.unshift(plan);
     return plan;
   }
+  if (path.startsWith(practice + '/plans/') && path.endsWith('/checks') && method === 'POST') {
+    const plan = plans.find(p => path === practice + '/plans/' + p.id + '/checks');
+    assert.equal(body.item,plan.baseline.item);
+    const {date_from,date_to,score} = body;
+    plan.checks = [{date_from,date_to,score}];
+    return plan.checks[0];
+  }
   if (path.startsWith(practice + '/plans/') && path.endsWith('/teacher-confirmation') && method === 'POST') {
     const plan = plans.find(p => path === practice + '/plans/' + p.id + '/teacher-confirmation');
     if (plan && body.confirmed === true) { plan.status = 'teacher_reported'; return plan; }
@@ -47,6 +54,7 @@ function response(path, method, body) {
     return {steps:['review_student_practice'],source:'none',requested_provider:/quill/i.test(body.message) ? 'quill' : 'ixl'};
   }
   if (path === tasks + '/material' && method === 'POST') return material;
+  if (path === tasks + '/outcome' && method === 'POST') return {recorded:true};
   return null;
 }
 
@@ -63,7 +71,7 @@ try {
     if (!url.pathname.startsWith('/api/v1/')) return route.continue();
     const path = url.pathname.slice('/api/v1'.length);
     const headers = {'access-control-allow-origin':app.origin,'access-control-allow-methods':'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers':'content-type,authorization'};
+      'access-control-allow-headers':'content-type,authorization,x-lulia-browser-task'};
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     const method = req.method(), body = req.postDataJSON();
     calls.push({path, method, body});
@@ -94,6 +102,8 @@ try {
   assert.equal(await duplicate.evaluate(option => option.disabled),true,await duplicate.textContent());
   await review.getByLabel('Learner in the export').selectOption({label:'Local Canary'});
   await review.getByText(/Start with B.2 Compare fractions/).waitFor();
+  await review.getByLabel('Period start').fill('2026-09-01');
+  await review.getByLabel('Period end').fill('2026-09-30');
   assert.equal(await review.getByLabel('Instructional skill').inputValue(),'Comparing fractions');
   await review.getByLabel('IXL permanent skill ID').fill('m2c');
   const save = review.getByRole('button',{name:'Save reviewed practice in Lulia'});
@@ -107,14 +117,30 @@ try {
   const saved = calls.find(c => c.path === practice + '/plans').body;
   const {operation_id,...approved} = saved;
   assert.match(operation_id,/^[a-f\d-]{36}$/i);
-  assert.deepEqual(approved,{provider:'ixl',student_id:student.student_id,skill:'Comparing fractions',practice_ref:'M2C',evidence_kind:'export'});
+  assert.deepEqual(approved,{provider:'ixl',student_id:student.student_id,skill:'Comparing fractions',practice_ref:'M2C',evidence_kind:'export',
+    baseline:{item:'B.2 Compare fractions',score:48,target:80,date_from:'2026-09-01',date_to:'2026-09-30'}});
   await first.getByText('Apply this plan in IXL').click();
   assert.equal(await first.getByRole('link',{name:'Open IXL'}).getAttribute('href'),'https://www.ixl.com/');
   await first.getByRole('button',{name:'I suggested this skill in IXL'}).click();
   await first.getByText('Teacher confirmed in IXL').waitFor();
+  assert.equal(await first.count(),1,'Refreshing an updated plan should render exactly one copy of its history');
   await first.getByRole('button',{name:'Make follow-up material'}).click();
   await task.getByRole('link',{name:'Open material in Create'}).waitFor();
   assert.equal(calls.find(c => c.path === tasks + '/material').body.topic,'Comparing fractions');
+
+  await ask('Compare the latest IXL export to this student’s saved growth goal.');
+  await review.getByLabel('Lulia student').selectOption(student.student_id);
+  await review.getByLabel('Practice evidence').selectOption('export');
+  const newer = 'Skill,Local Canary\nA.1 Place value,40\nB.2 Compare fractions,82';
+  await review.getByLabel('Choose a local IXL CSV').setInputFiles({name:'new-scores.csv',mimeType:'text/csv',buffer:Buffer.from(newer)});
+  await review.getByLabel('Learner in the export').selectOption({label:'Local Canary'});
+  await review.getByLabel('Period start').fill('2026-10-01');
+  await review.getByLabel('Period end').fill('2026-10-31');
+  await review.getByText(/Up 34 SmartScore points. Target met/).waitFor();
+  await review.getByRole('button',{name:'Confirm learner match and save follow-up'}).click();
+  await first.getByText(/Up 34 SmartScore points. Target met/).waitFor();
+  assert.equal(plans.length,1);
+  assert.deepEqual(plans[0].checks,[{date_from:'2026-10-01',date_to:'2026-10-31',score:82}]);
 
   await ask('Use Quill diagnostic recommendations to plan practice for one student.');
   await review.getByLabel('Lulia student').selectOption(student.student_id);
@@ -137,6 +163,26 @@ try {
   await history.getByText('Quill · Dialogue Practice').waitFor();
   assert.equal(plans[0].evidence_kind,'diagnostic');
   assert.equal(plans[0].skill,'Punctuating dialogue in narrative writing');
+  await ask('Review a scored Quill export for this learner.');
+  await review.getByLabel('Lulia student').selectOption(student.student_id);
+  await method.selectOption('export');
+  const heading = 'Class,Student,Student ID,Date,Activity,Score';
+  const quillFile = rows => ({name:'quill-results.csv',mimeType:'text/csv',buffer:Buffer.from([heading,...rows].join('\n'))});
+  await review.getByLabel('Choose a local Quill CSV').setInputFiles(quillFile(['Blue,Local Canary,123,11/10/2026,Commas,52.5%']));
+  await review.getByLabel('Learner in the export').selectOption({label:'Local Canary'});
+  await review.getByLabel('Exact Quill practice pack or activity title').fill('Comma practice');
+  await review.getByRole('checkbox',{name:/I matched/}).check();
+  await save.click();
+  const quillPlan = history.getByRole('article').filter({hasText:'Quill · Comma practice'});
+  await quillPlan.getByRole('button',{name:'Compare a later export'}).click();
+  assert.equal(await review.getByLabel('Lulia student').inputValue(),student.student_id);
+  assert.equal(await method.inputValue(),'export');
+  await review.getByLabel('Choose a local Quill CSV').setInputFiles(quillFile([
+    'Blue,Local Canary,123,11/20/2026,Commas,74%','Blue,Local Canary,123,11/21/2026,Verb tense,22%']));
+  await review.getByLabel('Learner in the export').selectOption({label:'Local Canary'});
+  await review.getByText(/Up 21.5 percentage points. Continue practice/).waitFor();
+  await review.getByRole('button',{name:'Confirm learner match and save follow-up'}).click();
+  await quillPlan.getByText(/Up 21.5 percentage points. Continue practice/).waitFor();
   await page.reload();
   await page.getByRole('button',{name:'Work with a site'}).click();
   await task.getByRole('button',{name:'Practice history'}).click();
@@ -148,13 +194,13 @@ try {
   await history.getByRole('list',{name:'Suggestions from practice history'}).waitFor({state:'detached'});
   assert.equal(await rememberHistory.isChecked(),false);
   assert.equal(remember,false);
-  assert.equal(await history.getByRole('article').count(),2);
+  assert.equal(await history.getByRole('article').count(),3);
   assert.doesNotMatch(JSON.stringify(calls),/canary/i);
   const modelRequests = calls.filter(c => c.path === tasks + '/plan' || c.path === tasks + '/material');
   assert.doesNotMatch(JSON.stringify(modelRequests),/Synthetic Learner|Dialogue Practice|M2C/i);
   assert.ok(!JSON.stringify(modelRequests).includes(student.student_id));
   assert.deepEqual(errors,[]);
-  console.log('Passed IXL export review, Quill diagnostic review, selected-recipient plan saves, teacher confirmation, Create reuse, history reload and preference controls.');
+  console.log('Passed IXL and Quill scored follow-ups, diagnostic review, selected-recipient plans, teacher confirmation, Create reuse, history reload and preferences.');
 } catch (error) {
   console.error('Location',page?.url(),'Dashboard errors',errors,'API routes', [...new Set(calls.map(c => c.method + ' ' + c.path))]);
   if (page && new URL(page.url()).origin === app.origin) console.error('Visible controls',await page.getByRole('button').allTextContents());

@@ -11,6 +11,7 @@ from src.lms_agents.tools.browser_task import PlanningUnavailable, StrictInput
 from src.lms_agents.tools.claude_client import get_client, llm_api_key
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.roster_privacy import TOKEN_RE
+from src.lms_agents.tools.school_sites import blocked_host
 
 Verb = Literal["open", "click", "fill", "select", "finish"]
 Status = Literal["verified", "uncertain", "stopped", "blocked", "complete"]
@@ -21,7 +22,8 @@ OptionRef = Annotated[str, Field(pattern=r"^o[0-9]{1,3}$")]
 def ordinary_host(value):
     host = value.lower().removesuffix(".")
     if (not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))
-            or ("." not in host and host != "localhost")
+            or ("." not in host and host != "localhost") or blocked_host(host)
+            or re.search(r"(?:^|\.)(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$", host)
             or re.search(r"(?:^|\.)(?:quill\.org|ixl\.(?:com|ca|co\.uk|com\.au|co\.nz|ie)|lulialessonlab\.com)$", host)):
         raise ValueError("Attach an ordinary teaching site to continue.")
     return host

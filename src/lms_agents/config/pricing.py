@@ -2,6 +2,7 @@
 Pricing Configuration — tiers, credits, and costs.
 """
 import os
+import re
 
 TIERS = {
     "free": {"price_cents": 0, "credits_per_month": 25, "max_classes": 1, "max_students": 30},
@@ -69,6 +70,12 @@ def get_credit_cost(template_id: str) -> int:
 # LLM_CACHED_INPUT_PER_MTOK and cache writes at no extra cost. tools/llm_usage.py
 # applies them. Keys match by exact id, then by the longest prefix (dated ids).
 LLM_PRICES_PER_MTOK = {
+    # Paid standard Gemini Developer API, including audio/video and thinking tokens.
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    # Standard Gemini Developer API and US East (N. Virginia) on-demand Titan V2.
+    # https://ai.google.dev/gemini-api/docs/pricing and https://docs.aws.amazon.com/solutions/latest/generative-ai-application-builder-on-aws/cost.html
+    "gemini-2.5-pro": (1.25, 10.00),
+    "amazon.titan-embed-text-v2:0": (0.02, 0),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-4-5": (1.00, 5.00),
@@ -84,6 +91,8 @@ LLM_PRICES_PER_MTOK = {
 
 # Cached-input price per MTok where the provider lists one (OpenAI).
 LLM_CACHED_INPUT_PER_MTOK = {
+    "gemini-3.5-flash-lite": 0.03,
+    "gemini-2.5-pro": 0.125,
     "gpt-6.2-astra": 0.40,
     "gpt-6.2-sol": 0.10,
     "gpt-6.1-sol": 0.10,
@@ -99,8 +108,10 @@ def _lookup(table: dict, model: str | None):
         return None
     if model in table:
         return table[model]
-    matches = [key for key in table if model.startswith(key)]
-    return table[max(matches, key=len)] if matches else None
+    # A dated snapshot inherits its base model's rate. A similarly named Pro,
+    # experimental or differently sized model can have an entirely different rate.
+    base = re.sub(r"-(?:\d{8}|\d{4}-\d{2}-\d{2}|\d{3})$", "", model)
+    return table.get(base)
 
 
 def llm_price_per_mtok(model: str | None):

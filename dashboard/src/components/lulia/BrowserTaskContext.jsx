@@ -5,6 +5,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { connectBrowserBridge } from '@/lib/browserBridge.mjs';
 import { createBrowserTask } from '@/lib/browserTask.mjs';
+import { pilotOutcomes } from '@/lib/browserPilot.mjs';
+import { gradeLabel } from '@/lib/worksheetLibrary';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import { useClassContext } from '@/components/ClassContext';
@@ -21,8 +23,9 @@ function BrowserLink({onQuery}) {
   return null;
 }
 
-async function post(path, body) {
-  try { return await apiFetch(path,{method:'POST',body:JSON.stringify(body)}); }
+async function post(path, body, taskId) {
+  try { return await apiFetch(path,{method:'POST',body:JSON.stringify(body),
+    ...(taskId && {headers:{'X-Lulia-Browser-Task':taskId}})}); }
   catch (error) { throw new Error(problemText(error)); }
 }
 
@@ -33,7 +36,8 @@ export function BrowserTaskProvider({children}) {
   const classGrowthEnabled = config.approvedProviders.includes('ixl') && config.approvedReportModes.ixl?.includes('growth');
   const shareClassGrowth = Boolean(classGrowthEnabled && config.approvedReportModes.ixl?.includes('lessons'));
   const {refresh} = useLulia();
-  const enabled = config.browserAssistantEnabled && !!teacherId && !!activeClass;
+  const enabled = config.browserAssistantEnabled && !!teacherId && !!activeClass &&
+    (!activeClass.teacher_id || activeClass.teacher_id === teacherId);
   const scope = JSON.stringify([teacherId, activeClassId]);
   const ids = config.extensionIds.join(',');
   const [active,setActive] = useState(null);
@@ -41,6 +45,7 @@ export function BrowserTaskProvider({children}) {
   const [openRequest,setOpenRequest] = useState(0);
   const [importProvider,setImportProvider] = useState(null);
   const [ready,setReady] = useState(false);
+  const [extensionUpdateRequired,setExtensionUpdateRequired] = useState(false);
   const [linkError,setLinkError] = useState('');
   const [practice,setPractice] = useState(null);
   const currentScope = useRef(null);
@@ -49,7 +54,9 @@ export function BrowserTaskProvider({children}) {
   const memory = useRef(null);
   const bridge = useRef(null);
   const [query,setQuery] = useState('');
+  const openedLink = useRef(null);
   const className = activeClass?.name || '';
+  const gradeLevel = activeClass?.grade_level;
   const clearProviderSteps = useCallback(() => bridge.current?.clearProviderSteps(),[]);
   function open() { setOpenRequest(n => n + 1); }
   const refreshPractice = useCallback(async () => {
@@ -78,8 +85,12 @@ export function BrowserTaskProvider({children}) {
     const resultKey = 'lulia.browser.pending-site-result.' + scope;
     let restore;
     try { restore = JSON.parse(sessionStorage.getItem(key)); } catch {}
+    const outcomes = pilotOutcomes(sessionStorage,'lulia.browser.outcomes.' + scope,(id,outcome) =>
+      post('/api/v1/lulia/browser-tasks/' + encodeURIComponent(activeClassId) + '/outcome',{outcome},id));
+    void outcomes.flush();
+    window.addEventListener('online',outcomes.flush);
     const task = createBrowserTask({
-      classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh, shareClassGrowth,
+      classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh, shareClassGrowth, onOutcome:outcomes.add,
       siteBridge:() => bridge.current,
       pendingSiteResult:{
         read() { try { return JSON.parse(sessionStorage.getItem(resultKey)); } catch { return null; } },
@@ -110,10 +121,12 @@ export function BrowserTaskProvider({children}) {
       },
       changed(next) {
         setState(next);
-        bridge.current?.publish({taskId:next.taskId,messages:next.messages,status:next.status});
+        bridge.current?.publish({taskId:next.taskId,messages:next.messages,status:next.status,
+          videoReviewPending:next.phase === 'review_video',
+          worksheetThreadId:next.material?.video && next.material.assignment_id ? next.material.thread_id : undefined});
         try {
           if (next.material) sessionStorage.setItem(key, JSON.stringify({
-            material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id},
+            taskId:next.taskId,material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id,video:next.material.video},
             dueDate:next.dueDate, dueTime:next.dueTime, classroom:next.phase === 'prepare_classroom',
             requireCourseChoice:next.requireCourseChoice,
           }));
@@ -121,12 +134,15 @@ export function BrowserTaskProvider({children}) {
         } catch {}
       },
     });
-    setState(task.state()); setActive({scope,task}); setReady(false); setLinkError('');
+    setState(task.state()); setActive({scope,task}); setReady(false); setLinkError(''); setExtensionUpdateRequired(false);
     setImportProvider(null);
     if (restore?.classroom && restore.material?.thread_id) open();
     const connection = connectBrowserBridge({
-      extensionIds:ids.split(','), teacherId,classId:activeClassId,className,
-      onCommand:task.command,onResource:task.resource,onStop:task.stop,onReady:setReady,onSitePractice:task.siteResult,
+      extensionIds:ids.split(','), teacherId,classId:activeClassId,className,gradeLevel,
+      onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,
+      onExtensionUpdateRequired:() => setExtensionUpdateRequired(true),
+      onReady(connected) { setReady(connected); if (connected) setExtensionUpdateRequired(false); },
+      onCommand:task.command,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
       onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
       onImport:provider => {
         if (provider === 'ixl' && classGrowthEnabled && task.state().phase === 'review_class_growth') {
@@ -137,18 +153,29 @@ export function BrowserTaskProvider({children}) {
       },
     });
     bridge.current = connection;
-    connection.publish({taskId:task.state().taskId,messages:[],status:task.state().status});
+    const initial = task.state();
+    connection.publish({taskId:initial.taskId,messages:[],status:initial.status,
+      worksheetThreadId:initial.material?.video && initial.material.assignment_id ? initial.material.thread_id : undefined});
     void task.restoreSiteResult();
-    return () => { task.dispose(); connection.close(); bridge.current=null; };
-  },[enabled,scope,ids,teacherId,activeClassId,className,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
+    return () => { window.removeEventListener('online',outcomes.flush); task.dispose(); connection.close(); bridge.current=null; };
+  },[enabled,scope,ids,teacherId,activeClassId,className,gradeLevel,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
+
+  useEffect(() => {
+    if (active?.scope === scope) bridge.current?.setClasses(classes.filter(c => !c.teacher_id || c.teacher_id === teacherId).map(c => ({
+      id:c.class_id,label:[c.name,gradeLabel(c.grade_level)].filter(Boolean).join(' · '),
+    })));
+  },[active,scope,classes,teacherId]);
 
   useEffect(() => {
     const q = new URLSearchParams(query);
-    if (!enabled || active?.scope !== scope || q.get('browser') !== '1') return;
+    if (q.get('browser') !== '1') { openedLink.current=null; return; }
+    if (!enabled || active?.scope !== scope) return;
     const target = q.get('class'), item = q.get('coaching');
+    if (target && !item && openedLink.current === query) return;
     if (target && target !== activeClassId && classes.some(c => c.class_id === target)) {
       setActiveClassId(target); return;
     }
+    if (target && !item && target === activeClassId) openedLink.current=query;
     const controller = new AbortController();
     open();
     if (item && target === activeClassId) {
@@ -160,7 +187,7 @@ export function BrowserTaskProvider({children}) {
   },[active,activeClassId,classes,enabled,query,scope,setActiveClassId]);
 
   const value = enabled && active?.scope === scope ? {
-    task:active.task,state,ready,open,openRequest,linkError,className,importProvider,closeImport:() => setImportProvider(null),
+    task:active.task,state,ready,open,openRequest,linkError,extensionUpdateRequired,className,importProvider,closeImport:() => setImportProvider(null),
     providers:config.approvedProviders.filter(id => config.approvedReportModes[id]?.includes('lessons')),
     growthProviders:config.approvedProviders.filter(id => ['ixl','quill'].includes(id) && config.approvedReportModes[id]?.includes('growth')),
     showProviderSteps:plan => bridge.current?.showProviderSteps({provider:plan.provider,practiceRef:plan.practice_ref,evidenceKind:plan.evidence_kind}),

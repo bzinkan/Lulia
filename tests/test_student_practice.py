@@ -13,6 +13,63 @@ from src.lms_agents.tools.google_integration_sync import transaction
 from src.lms_agents.tools.roster_privacy import load_roster
 
 
+@pytest.mark.parametrize("provider,ref,score", [("ixl", "M2C", 66), ("quill", "Practice with Phrases", 66.5)])
+def test_followup_matches_saved_learner_goal_and_dates(classroom, provider, ref, score):
+    request, teacher, other, cid, second, student, _, plan = classroom
+    start = {"item": "Original skill", "score": 58, "target": 85, "date_from": "2026-10-01", "date_to": "2026-10-15"}
+    payload = {**plan, "provider": provider, "practice_ref": ref, "baseline": start, "evidence_kind": "export"}
+    assert request("POST", "/plans", {**payload, "baseline": {**start, "item": "Practice for Fictional Learner"}}).status_code == 422
+    saved = request("POST", "/plans", payload).json()
+    assert saved["baseline"] == start
+    assert request("POST", "/plans", {**payload, "baseline": {**start, "score": 59}}).status_code == 409
+    path = "/plans/" + saved["id"] + "/checks"
+    check = {"item": start["item"], "score": score, "date_from": "2026-10-16", "date_to": "2026-10-30"}
+    for mismatch in ({"item": "Different skill"}, {"date_from": "2026-10-08"}, {"date_to": "2026-10-15"}, {"score": True}):
+        assert request("POST", path, {**check, **mismatch}).status_code == 422
+    assert request("POST", path, check, as_teacher=other).status_code == 404
+    assert request("POST", path, check, which=second).status_code == 404
+    if provider == "ixl":
+        assert request("POST", path, {**check, "score": 60.5}).status_code == 422
+    response = request("POST", path, check)
+    assert response.status_code == 200, response.text
+    observation = {k: check[k] for k in ("score", "date_from", "date_to")}
+    assert response.json() == observation
+    assert request("POST", path, check).json() == observation
+    assert request("POST", path, {**check, "score": 0}).status_code == 409
+    assert request("GET").json()["plans"][0]["checks"] == [observation]
+    with transaction() as cur:
+        context = practice_history.planner_context(cur, teacher, cid, load_roster(cur, teacher), [student])
+        assert start["item"] not in str(context) and "score" not in str(context)
+
+
+def test_class_followup_separates_current_starting_skill_and_earlier_goal(classroom):
+    request, _, other, _, second, student, elsewhere, _ = classroom
+    path = "/growth-reports"
+    row = {"student_id": student, "status": "reviewed", "skill": "Division", "score": 60, "goal": "Try division independently."}
+    start = {"operation_id": str(uuid4()), "grade": "5", "subject": "Math", "date_from": "2026-09-01",
+             "date_to": "2026-09-30", "target": 80, "students": [row], "skills": [{"skill": "Division", "scored": 1, "below": 1}]}
+    result = request("POST", path, start)
+    assert result.status_code == 200, result.text
+    prior = result.json()
+    new = {**start, "operation_id": str(uuid4()), "date_from": "2026-10-01", "date_to": "2026-10-31", "target": 95,
+           "students": [{**row, "skill": "Addition", "score": 22, "goal": "Model addition."}],
+           "skills": [{"skill": s, "scored": 1, "below": 1} for s in ("Addition", "Division")],
+           "baseline_report_id": prior["id"], "followup_scores": {student: {"skill": "Division", "score": 83}}}
+    for mismatch in ({"date_from": "2026-09-15"}, {"grade": "6"}, {"subject": "ELA"},
+                     {"followup_scores": {student: {"skill": "Addition", "score": 22}}}):
+        assert request("POST", path, {**new, **mismatch}).status_code == 422
+    assert request("POST", path, new, as_teacher=other).status_code == 404
+    assert request("POST", path, new, which=second).status_code == 404
+    other_roster = {**new, "students": [{**new["students"][0], "student_id": elsewhere}], "followup_scores": {}}
+    assert request("POST", path, other_roster, which=second).status_code == 404
+    saved = request("POST", path, new).json()
+    assert saved["baseline_report"] == prior
+    assert saved["target"] == 95 and prior["target"] == 80
+    assert saved["students"][0]["skill"] == "Addition" and saved["followup_scores"] == {student: 83}
+    assert request("POST", path, new).json() == request("GET", path + "/" + saved["id"]).json() == saved
+    assert request("POST", path, {**new, "followup_scores": {}}).status_code == 409
+
+
 @pytest.fixture
 def classroom(monkeypatch):
     monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "1")
@@ -61,6 +118,8 @@ def test_review_save_and_separate_teacher_confirmation(classroom, monkeypatch):
     assert request("POST", "/plans", plan).json() == saved
     assert request("POST", "/plans", {**plan, "evidence_kind": "export"}).status_code == 409
     assert request("GET").json() == {"remember": False, "plans": [saved], "insights": []}
+    assert request("POST", "/plans/" + saved["id"] + "/checks", {"item": "Unit rates", "score": 65,
+                   "date_from": "2026-11-02", "date_to": "2026-11-10"}).status_code == 422
     confirm = "/plans/" + saved["id"] + "/teacher-confirmation"
     for invalid in (False, "true", 1):
         assert request("POST", confirm, {"confirmed": invalid}).status_code == 422

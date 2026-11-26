@@ -21,6 +21,7 @@ def browser(monkeypatch):
     monkeypatch.setenv("DEV_AUTH_BYPASS", "0")
     app = FastAPI()
     app.include_router(routes.router)
+    app.include_router(routes.assignments.router)
     teacher, other, classroom = (str(uuid4()) for _ in range(3))
     with transaction() as cur:
         for identity in (teacher, other):
@@ -35,6 +36,10 @@ def browser(monkeypatch):
                               teacher=teacher, headers=headers(teacher), other=headers(other))
     finally:
         with transaction() as cur:
+            cur.execute("DELETE FROM grades USING submissions s, assignments a WHERE grades.submission_id=s.submission_id "
+                        "AND s.assignment_id=a.assignment_id AND a.teacher_id=%s AND a.class_id=%s", (teacher, classroom))
+            cur.execute("DELETE FROM submissions USING assignments a WHERE submissions.assignment_id=a.assignment_id "
+                        "AND a.teacher_id=%s AND a.class_id=%s", (teacher, classroom))
             cur.execute("DELETE FROM assignments WHERE class_id=%s AND teacher_id=%s", (classroom, teacher))
             cur.execute("DELETE FROM teachers WHERE teacher_id IN (%s,%s)", (teacher, other))
 
@@ -128,3 +133,202 @@ def test_new_review_can_replace_existing_source_and_refunds_invalid_plan(monkeyp
         plan()
     assert exc.value.status == 502
     give.assert_called_once()
+
+
+def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(browser, monkeypatch):
+    from src.lms_agents.tools import youtube_worksheet
+    from src.lms_agents.tools.browser_video import YouTubeLesson
+
+    lesson = YouTubeLesson(youtube_id="tEsT12345Ab", title="A water cycle experiment",
+                           evidence="The narrator seals a warm jar. Drops form on the cold metal lid.",
+                           evidence_kind="video_observations")
+    resolve = Mock(return_value=("5", lesson))
+    monkeypatch.setattr(youtube_worksheet, "resolve_youtube_lesson", resolve)
+    monkeypatch.setattr(create, "match_codes", lambda *a, **kw: [])
+    events = []
+    async def send(event):
+        events.append(event)
+        return [event.id]
+    monkeypatch.setattr(inngest_client, "send", send)
+    packet = dict(operation_id=str(uuid4()), topic="Water cycle", directions="Use short answers.",
+                  format="worksheet", youtube_video=True)
+    def post(data=packet, headers=browser.headers):
+        return browser.client.post(browser.base + "/material", headers=headers, json=data)
+    assert post(headers=browser.other).status_code == 404
+    assert post({**packet, "resource": {"title": "Other", "host": "youtube.com", "excerpt": "Invented", "reviewed": True}}).status_code == 422
+    resolve.assert_not_called()
+    made = post()
+    assert made.status_code == 200, made.text
+    receipt = made.json()
+    assert receipt["video"] == {"title": lesson.title, "url": lesson.url, "grade_level": "5",
+                                "coverage": "First 12 minutes, or the full video if shorter"}
+    assert post().json()["video"] == receipt["video"]
+    resolve.assert_called_once_with(browser.teacher, browser.classroom, "Water cycle")
+    assert len(events) == 1
+    work = events[0].data["work_order"]
+    assert work["output_template_id"] == "worksheet" and work["grade_level"] == "5"
+    assert work["class_id"] == browser.classroom
+    assert work["browser_material"]["video"] == receipt["video"]
+    captured = Mock(return_value='{"title":"Water cycle","questions":[]}')
+    monkeypatch.setattr(assignment_crew, "_call_claude", captured)
+    obsolete_brief = {"template_recommendation": {"primary": "exit_ticket"},
+                      "content_scope": {"out_of_scope_domains": ["FORBIDDEN_VIDEO_TOPIC"]},
+                      "topic_scope": {"topic":"water cycle", "excludes":["FORBIDDEN_VIDEO_TOPIC"]}}
+    assignment_crew.run_content_agent(None, work, {}, obsolete_brief)
+    assert work["output_template_id"] == "worksheet"
+    assert lesson.evidence in captured.call_args.args[3]
+    assert "FORBIDDEN_VIDEO_TOPIC" not in captured.call_args.args[3]
+    assert "enrichment" in captured.call_args.args[3]
+    captured.return_value = '{"answer_key":[]}'
+    assignment_crew.run_rubric_agent(None, work, {"questions":[]})
+    assert lesson.evidence in captured.call_args.args[3]
+    captured.return_value = '{"defects":[]}'
+    assignment_crew.run_qa_agent(None, work, {}, {"questions":[]}, {}, obsolete_brief)
+    assert lesson.evidence in captured.call_args.args[3]
+    assert receipt["video"]["coverage"] in captured.call_args.args[3]
+    assert "FORBIDDEN_VIDEO_TOPIC" not in captured.call_args.args[3]
+    with transaction() as cur:
+        cur.execute("SELECT context->'browser_video' AS video FROM create_threads WHERE thread_id=%s", (receipt["thread_id"],))
+        assert cur.fetchone()["video"] == receipt["video"]
+        cur.execute("UPDATE create_threads SET context=context-'browser_video'-'browser_assignment_id' WHERE thread_id=%s",
+                    (receipt["thread_id"],))
+        cur.execute("UPDATE assignments SET stage='brief' WHERE assignment_id=%s", (receipt["assignment_id"],))
+    retry = post().json()
+    assert retry["assignment_id"] == receipt["assignment_id"] and retry["video"] == receipt["video"]
+    assert len(events) == 1 and resolve.call_count == 1
+    # Complete the queued fixture through the native assignment store, then exercise the
+    # same grader a real submission reaches. The teacher has not approved this grade.
+    from src.lms_agents.crews.grading_crew import grade_digital_submission
+    question = {"question_number": 1, "type": "short_answer", "text": "What forms on the lid?",
+                "answer": "water drops", "points": 1}
+    content = {"title": lesson.title, "questions": [question]}
+    rubric = {"answer_key": [{"question_number": 1, "correct_answer": "water drops", "points": 1, "source_ref": "v1"}]}
+    with pytest.raises(ValueError, match="Cite one supporting video source"):
+        assignment_crew._store_assignment(work, content, {"answer_key": [dict(rubric["answer_key"][0], source_ref="fake")]}, {}, {})
+    with pytest.raises(ValueError, match="video evidence"):
+        assignment_crew._store_assignment(work, content, rubric, {}, {}, assignment_id=receipt["assignment_id"])
+    captured.return_value = '{"defects":[],"verified_video_sources":{"1":"v1"}}'
+    qa = assignment_crew.run_qa_agent(None, work, {}, content, rubric)
+    assert qa["checks"]["video_evidence"]["pass"]
+    assignment_crew._store_assignment(work, content, rubric, qa, {}, assignment_id=receipt["assignment_id"])
+    assignment_path = "/assignments/" + receipt["assignment_id"]
+    detail = browser.client.get(assignment_path, headers=browser.headers)
+    assert detail.status_code == 200, detail.text
+    answer, = detail.json()["video_answer_sources"]
+    assert (answer["answer"], answer["source_text"]) == ("water drops", lesson.evidence)
+    assert "url" not in answer  # Untimed evidence must not acquire an invented time.
+    with transaction() as cur:
+        cur.execute("UPDATE assignments SET visibility='public' WHERE assignment_id=%s", (receipt["assignment_id"],))
+    shared = browser.client.get(assignment_path, headers=browser.other).json()
+    assert "work_order" not in shared and "video_answer_sources" not in shared
+    score = grade_digital_submission(receipt["assignment_id"], {"1": "water drops"})
+    assert score["total_earned"] == score["total_possible"] == 1
+    with transaction() as cur:
+        cur.execute("SELECT approved_at FROM submissions WHERE submission_id=%s", (score["submission_id"],))
+        assert cur.fetchone()["approved_at"] is None
+
+
+def test_video_worksheet_without_evidence_never_starts_a_generic_assignment(browser, monkeypatch):
+    from src.lms_agents.tools import youtube_worksheet
+    monkeypatch.setattr(youtube_worksheet, "resolve_youtube_lesson",
+                        Mock(side_effect=youtube_worksheet.VideoLessonUnavailable(422, "No suitable video evidence.")))
+    queued = Mock(side_effect=AssertionError("A title is insufficient to create the worksheet"))
+    monkeypatch.setattr(inngest_client, "send", queued)
+    response = browser.client.post(browser.base + "/material", headers=browser.headers, json={
+        "operation_id": str(uuid4()), "topic":"Water cycle", "format": "worksheet", "directions":"", "youtube_video": True})
+    assert response.status_code == 422
+    assert "evidence" in response.json()["detail"]
+    queued.assert_not_called()
+
+
+def test_video_worksheet_requires_a_scorable_key_for_every_question(monkeypatch):
+    work = {"topic": "Water cycle", "grade_level": "3", "subject": "Science",
+            "output_template_id": "worksheet", "question_count": 2,
+            "browser_material": {"video": {"title": "A warm jar"}, "reference": {"excerpt": "Drops form on the lid."}}}
+    content = {"questions": [{"question_number": 1, "text": "What formed on the lid?", "answer": "water drops"},
+                             {"question_number": 2, "text": "Why did droplets form?"}]}
+    monkeypatch.setattr(assignment_crew, "_call_claude", Mock(return_value='{"defects":[]}'))
+    verdict = assignment_crew.run_qa_agent(None, work, {}, content, {})
+    assert verdict["checks"]["video_answer_key"]["pass"] is False
+    assert not assignment_crew.qa_verdict_passes(verdict)
+    with pytest.raises(ValueError, match="answer key"):
+        assignment_crew._store_assignment(work, content, {}, verdict, {})
+
+    content["questions"][1]["answer"] = "water vapor cooled"
+    grounding = {"defects":[{"kind":"off_topic", "severity":"blocking", "question":2,
+                             "what":"Question 2 relies on an experiment absent from the evidence."}]}
+    with pytest.raises(ValueError, match="video evidence"):
+        assignment_crew._store_assignment(work, content, {}, grounding, {})
+
+
+def test_sensitive_video_waits_without_a_draft_and_requires_its_class_grade_and_request(browser, monkeypatch):
+    from src.lms_agents.tools import video_review, youtube_worksheet
+    from src.lms_agents.tools.browser_video import YouTubeLesson
+
+    lesson = YouTubeLesson("v0000000001", "Examining historical sources", "A narrator compares two museum photographs.")
+    lookup = Mock(side_effect=youtube_worksheet.VideoReviewNeeded("5", lesson))
+    monkeypatch.setattr(youtube_worksheet, "resolve_youtube_lesson", lookup)
+    monkeypatch.setattr(create, "match_codes", lambda *a, **kw: [])
+    events = []
+    async def send(event):
+        events.append(event)
+        return [event.id]
+    monkeypatch.setattr(inngest_client, "send", send)
+    packet = dict(operation_id=str(uuid4()), topic="Primary sources", format="worksheet", directions="", youtube_video=True)
+    def post(**changes):
+        return browser.client.post(browser.base + "/material", headers=browser.headers, json={**packet, **changes})
+    def saved_counts():
+        with transaction() as cur:
+            cur.execute("""SELECT (SELECT count(*) FROM create_threads WHERE class_id=%s) AS threads,
+                                  (SELECT count(*) FROM assignments WHERE class_id=%s) AS assignments""",
+                        (browser.classroom, browser.classroom))
+            return dict(cur.fetchone())
+    preview = post()
+    assert preview.status_code == 200, preview.text
+    assert "no-store" in preview.headers["cache-control"]
+    review = preview.json()["video_review"]
+    assert review["url"] == lesson.url and review["grade_level"] == "5" and review["reason"]
+    assert "evidence" not in review
+    token = review["token"]
+    assert post(video_review_token="invalid-token").status_code == 409
+    assert post(video_review_token=token, operation_id=str(uuid4())).status_code == 409
+    assert post(video_review_token=token, topic="Ancient cities").status_code == 409
+    assert post(video_review_token=token, excluded_video_ids=[lesson.youtube_id]).status_code == 409
+    assert post(excluded_video_ids=["not a video"]).status_code == 422
+    with transaction() as cur:
+        cur.execute("UPDATE classes SET grade_level='3' WHERE class_id=%s", (browser.classroom,))
+    assert post(video_review_token=token).status_code == 409
+    with transaction() as cur:
+        cur.execute("UPDATE classes SET grade_level='5' WHERE class_id=%s", (browser.classroom,))
+    import time
+    cipher = video_review._cipher()
+    expired = cipher.encrypt_at_time(cipher.decrypt(token.encode()), int(time.time()) - 601)
+    assert post(video_review_token=expired.decode()).status_code == 409
+    assert saved_counts() == {"threads": 0, "assignments": 0} and not events
+    next_lesson = YouTubeLesson("v0000000002", "Reading museum labels", "Two labels give dates and origins.")
+    lookup.side_effect = youtube_worksheet.VideoReviewNeeded("5", next_lesson)
+    skipped = {"excluded_video_ids": [lesson.youtube_id]}
+    replacement = post(**skipped).json()["video_review"]
+    lookup.assert_called_with(browser.teacher, browser.classroom, "Primary sources", excluded_ids=(lesson.youtube_id,))
+    assert replacement["url"] == next_lesson.url and saved_counts() == {"threads": 0, "assignments": 0}
+    approval = dict(**skipped, video_review_token=replacement["token"])
+    approved = post(**approval)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["video"]["url"] == next_lesson.url
+    assert post(**approval).json()["assignment_id"] == approved.json()["assignment_id"]
+    assert post(video_review_token=token).status_code == 409
+    assert saved_counts() == {"threads": 1, "assignments": 1} and len(events) == 1 and lookup.call_count == 2
+
+
+@pytest.mark.parametrize("host", ["lesson.example.xxx", "study.bet365.com"])
+def test_denied_hosts_never_become_planner_evidence_or_practice_history(host):
+    from pydantic import ValidationError
+    from src.lms_agents.tools.site_work import Observation
+    from src.lms_agents.routers.student_practice import Activity
+
+    with pytest.raises(ValidationError):
+        planner.Resource(host=host, reviewed=True, title="Lesson", excerpt="Teacher selected this passage.")
+    with pytest.raises(ValidationError):
+        Observation(host=host, revision=uuid4(), controls=[])
+    with pytest.raises(ValidationError):
+        Activity(provider="site", host=host, event_id=uuid4(), kind="practice_verified")

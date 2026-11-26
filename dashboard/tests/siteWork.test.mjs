@@ -76,6 +76,26 @@ test('a lost save response retries only the result and retains its idempotent ke
   assert.equal(task.state().phase,'done');
 });
 
+test('a safety stop invalidates an outstanding page action and drops stale receipts without writing a site result',async () => {
+  let resolve;
+  const writes = [];
+  const {task,packet,sent,stops,calls} = setup({continuation:true,step:() => new Promise(r => {resolve=r;}),
+    pendingSiteResult:{read:() => null,write:value => writes.push(value)}});
+  await task.command('Review the course and make a worksheet.');
+  const first = packet();
+  const waiting = task.siteObservation(first);
+  task.sourceSafetyStop({taskId:first.taskId});
+  resolve({action:{kind:'click',ref:'c1'}});
+  await waiting;
+  await task.siteOutcome({...first,host:'unreviewed.invalid',status:'stopped',detail:'Restricted'});
+  assert.equal(task.state().phase,'stopped');
+  assert.doesNotMatch(JSON.stringify(task.state()),/unreviewed|Restricted/);
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(stops,[]);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(calls.map(c => c.path.split('/').at(-1)),['plan','step']);
+});
+
 test('reopening the dashboard recovers an unsaved receipt without restarting work on the teaching site',async () => {
   let stored = null;
   const pendingSiteResult = {read:() => stored,write:v => { stored=v; }};

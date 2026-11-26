@@ -13,16 +13,32 @@
     <button type="button" id="open">Open Lulia</button>
   </header>
   <main>
+    <div id="attention"></div>
     <section aria-label="Connection">
       <label for="class">Lulia class</label>
-      <select id="class"><option value="">Choose an open class</option></select>
+      <select id="class"><option value="">Choose a class</option></select>
       <p id="pairHelp"></p>
       <p id="source"></p>
+      <p id="capability"></p>
     </section>
 
+    <section id="pageSafety" hidden aria-labelledby="pageSafetyTitle">
+      <h2 id="pageSafetyTitle"></h2>
+      <p id="pageSafetyReason" role="status"></p>
+      <div class="buttons" id="pageSafetyChoices" hidden>
+        <button type="button" id="cancelPageSafety">Skip this page</button>
+        <button type="button" id="confirmPageSafety" class="primary"></button>
+      </div>
+    </section>
+
+    <section id="videoReview" hidden aria-labelledby="videoReviewTitle">
+      <h2 id="videoReviewTitle">Preview the video for your class</h2>
+      <button type="button" class="primary" id="openVideoReview">Review video in Lulia</button>
+    </section>
     <section id="conversation" hidden aria-label="Conversation">
       <ol id="messages"></ol>
       <p role="status" id="status"></p>
+      <button type="button" id="openWorksheet" hidden>Open worksheet in Lulia</button>
       <form id="ask">
         <label for="command">What would you like to do?</label>
         <textarea id="command" rows="2" maxlength="800" required></textarea>
@@ -33,14 +49,11 @@
       </form>
     </section>
 
-    <section id="siteWork" hidden aria-label="Work on this teaching tab">
-      <h2>Work on this tab</h2>
+    <div id="tools">
+    <section id="siteWork" hidden aria-labelledby="siteTitle">
+      <h2 id="siteTitle">Work on this tab</h2>
       <p id="sitePolicyLine"></p>
       <a id="sitePolicyLink" hidden target="_blank" rel="noopener noreferrer">Site policy</a>
-      <div class="buttons">
-        <button type="button" class="primary" id="workTab">Work on this tab</button>
-        <button type="button" id="siteStop" hidden>Stop site work</button>
-      </div>
       <form id="siteChoices" hidden>
         <label for="sitePrivate" id="siteChoiceLabel">Choose on this site</label>
         <select id="sitePrivate" required></select>
@@ -51,6 +64,12 @@
         <p id="siteSummary"></p>
         <ul id="siteFields"></ul>
         <button type="button" class="primary" id="siteConfirm">Confirm this change</button>
+      </div>
+      <p id="siteEvidence" role="status"></p>
+      <ol id="siteTrail" aria-label="Recent actions on this site" hidden></ol>
+      <div class="buttons">
+        <button type="button" class="primary" id="workTab">Work on this tab</button>
+        <button type="button" id="siteStop" hidden>Stop site work</button>
       </div>
     </section>
     <section id="resources" hidden aria-label="Attached teaching resource">
@@ -77,7 +96,8 @@
     </section>
 
     <section id="practice" hidden aria-label="Practice assignment">
-      <h2>Assign practice</h2>
+      <h2 id="practiceTitle">Assign practice</h2>
+      <p id="practiceEvidence" role="status"></p>
       <button type="button" id="preparePractice">Choose practice on this site</button>
       <form id="practiceChoices" hidden>
         <label for="practiceStudent">Student on the teaching site</label>
@@ -98,7 +118,10 @@
 
     <section id="provider" hidden>
       <h2 id="providerTitle"></h2>
-      <p id="providerHelp"></p>
+      <div id="quillNavigation" role="group" aria-label="Open a page in the attached Quill tab" hidden>
+        <button type="button" id="quillDiagnostics">Open My Diagnostics</button>
+        <button type="button" id="quillActivities">Open Assign Activities</button>
+      </div>
       <div id="providerSteps" hidden>
         <h3>Apply the plan</h3>
         <strong id="providerPractice"></strong>
@@ -111,6 +134,7 @@
       </div>
       <button type="button" id="report" hidden>Open fictional report for review</button>
     </section>
+    </div>
     <p id="info" aria-live="polite"></p>
     <p id="problem" role="alert"></p>
   </main>

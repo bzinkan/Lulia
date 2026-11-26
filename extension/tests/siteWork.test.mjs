@@ -10,16 +10,23 @@ function world() {
   const client={key:'["lulia",1,"teacher","class"]',snapshot:{taskId:'task'},port:{}};
   const result={policy:{read:true,write:true},verified:false,doc:'doc-1',controls:[{ref:'c1',kind:'link',label:'Activities'}]};
   const site=siteExecutor({api:{tabs:{update:async (id,update)=>calls.push({navigate:update.url})}},
+    checkPage:async (_tab,doc,key)=>{
+      if (result.pause) throw Object.assign(new Error('Review this lesson'),{name:'SchoolPause'});
+      if (doc) assert.equal(doc,result.doc); if (key) assert.equal(key,result.doc);
+    },
+    blockNavigation:async ()=>{ throw Object.assign(new Error('Blocked destination'),{name:'SchoolPause'}); },
     get:k=>receipts.get(k), put:(k,v)=>receipts.set(k,v), post:(_port,packet)=>sent.push(packet),
-    async inject(_a,func,args,documentId) {
+    async inject(_a,func,args,documentId,beforeExecute) {
       if (documentId && documentId!==result.doc) throw Error('Page changed');
-      if (func===sitePolicy) return {...result.policy,documentId:result.doc};
+      if (beforeExecute) await beforeExecute();
+      if (func===sitePolicy) { calls.push({policy:args[1]}); return {...result.policy,documentId:result.doc}; }
       if (func===siteIndicator) { calls.push({indicator:args[2]}); return {ok:true}; }
       assert.equal(func,sitePage);
       const mode=args[1];
       calls.push({mode});
-      if (mode==='observe') return {controls:result.controls,documentId:result.doc};
-      if (mode==='readback') return {verified:result.verified};
+      if (mode==='capabilities') return {available:result.available};
+      if (mode==='observe') return {controls:result.controls,available:result.available,evidence:result.evidence,documentId:result.doc,pageKey:result.doc};
+      if (mode==='readback') return {verified:result.verified,signal:result.signal};
       if (mode==='commit') return result.commit || {sent:true};
       if (args[2].action.kind==='open') return {navigate:attached.origin+'/activity'};
       if (args[2].action.kind==='fill') return {staged:true};
@@ -56,13 +63,28 @@ test('teacher opt-in precedes inspection; navigation, staged field, exact previe
   await assert.rejects(site.panel(state,client,scratch,confirm));
   assert.equal(scratch.site.stage,'sent');
   assert.ok(!sent.some(p=>p.status==='verified'));
-  result.verified=true;
+  result.verified=true; result.signal='saved';
   await site.readback(state,client,scratch);
   assert.equal(sent.at(-1).status,'verified');
+  assert.deepEqual(scratch.siteReceipt.trail,['Opened “Activities”','Prepared “Title”','Confirmed “Save activity”']);
+  assert.match(scratch.siteReceipt.evidence,/new site notice included “saved”/i);
+  assert.doesNotMatch(JSON.stringify(scratch.siteReceipt),/Drew Rowan/);
   assert.match(sent.at(-1).detail,/saved.*Comparing fractions/i);
   assert.doesNotMatch(JSON.stringify(sent),/Drew Rowan/);
   assert.equal(calls.filter(x=>x.mode==='commit').length,1);
   assert.equal(calls.at(-1).indicator,false);
+});
+
+test('arming before a command checks capabilities without sending a page observation or any evidence',async()=>{
+  for (const [read,write] of [[true,true],[true,false],[false,false]]) {
+    const {site,state,client,scratch,result,calls,sent}=world();
+    result.policy={read,write,reason:write ? '' : 'Site restriction'};
+    result.available={browse:true,search:true,change:true};
+    await site.panel(state,client,scratch,{type:'workTab'});
+    assert.deepEqual(scratch.siteCapabilities,{read,write,browse:read,search:read,change:write});
+    assert.deepEqual(calls.filter(c=>c.mode).map(c=>c.mode),read ? ['capabilities'] : []);
+    assert.deepEqual(sent,[]);
+  }
 });
 
 test('a known unsent click never starts readback or recovers as a write attempt',async()=>{
@@ -78,6 +100,48 @@ test('a known unsent click never starts readback or recovers as a write attempt'
   scratch.siteArmed=true;
   await site.begin(state,client,scratch);
   assert.equal(sent.at(-1).type,'siteObservation');
+});
+
+test('a completed reading names the short instructional evidence actually sent to the planner in this observation',async()=>{
+  const {site,state,client,scratch,result,sent,act}=world();
+  scratch.siteArmed=true;
+  result.evidence='Compare equivalent fractions using a common number line.';
+  await site.begin(state,client,scratch);
+  assert.equal(sent.at(-1).observation.evidence,result.evidence);
+  await act({kind:'finish',outcome:'complete'});
+  assert.match(scratch.siteReceipt.evidence,/page’s learning objective read “Compare equivalent fractions/);
+  assert.doesNotMatch(JSON.stringify(sent.at(-1)),/common number line/);
+});
+
+test('capability inspection returns only executable control types and never collects choices or passages',async()=>{
+  const origin='https://lessons.example';
+  const control=(tagName,title,attrs={})=>({tagName,isConnected:true,
+    getAttribute:key=>key==='aria-label' ? title : null,hasAttribute:()=>false,closest:()=>null,
+    getClientRects:()=>[{}],matches:selector=>selector==='a[href]' ? tagName==='A' :
+      selector.startsWith('button,') ? tagName==='BUTTON' : false,...attrs});
+  const link=control('A','Activity library',{href:origin+'/library'});
+  const privateSelect=control('SELECT','Students');
+  Object.defineProperty(privateSelect,'options',{get:()=>assert.fail('Collected private options')});
+  const save=control('BUTTON','Save activity');
+  const search=control('INPUT','Find lessons',{name:'query',type:'search'});
+  const form={method:'get',action:origin+'/find',querySelector:()=>null,elements:[search]};
+  search.form=form;
+  const elements=[link,privateSelect,save,search];
+  const controlsOnly=selector=>{
+    assert.ok(selector.startsWith('a[href],button,select,input,textarea'),'No content selectors during preflight');
+    return elements;
+  };
+  globalThis.window={}; window.top=window; globalThis.location={origin,href:origin+'/course'};
+  globalThis.getComputedStyle=()=>({visibility:'visible',opacity:'1'});
+  globalThis.document={querySelector:()=>({querySelectorAll:controlsOnly}),querySelectorAll:controlsOnly};
+  try {
+    assert.deepEqual(await sitePage(origin,'capabilities',{}),{available:{browse:true,change:true,search:true}});
+    form.elements.push(control('INPUT','Internal setting',{name:'setting',type:'hidden'}));
+    assert.deepEqual(await sitePage(origin,'capabilities',{}),{available:{browse:true,change:true,search:false}});
+    assert.equal(globalThis.__luliaSiteWork,undefined);
+  } finally {
+    for (const key of ['window','location','getComputedStyle','document','__luliaSiteWork']) delete globalThis[key];
+  }
 });
 
 test('form confirmation includes all recipients and aborts when field handlers alter the reviewed submission',async()=>{
@@ -143,6 +207,54 @@ test('site restrictions and stop invalidate the pending step; finish alone canno
   await site.begin(state,client,scratch);
   await act({kind:'finish',outcome:'blocked'});
   assert.equal(sent.at(-1).status,'blocked');
+});
+
+test('a changed page cannot complete the previous observation or confirm its change',async()=>{
+  const {site,state,client,scratch,result,sent,act,calls}=world();
+  scratch.siteArmed=true;
+  await site.begin(state,client,scratch);
+  result.pause=true;
+  await act({kind:'finish',outcome:'complete'});
+  assert.equal(scratch.site.stage,'schoolReview');
+  assert.ok(!sent.some(p=>p.type==='siteResult'));
+  assert.ok(!calls.some(c=>c.mode==='commit'));
+});
+
+test('a misleading Terms label cannot make the reader fetch a prohibited policy destination',async()=>{
+  const {site,state,client,scratch,result,sent,calls}=world();
+  result.policy.policyLinks=[state.attached.origin+'/live-casino/terms'];
+  scratch.siteArmed=true;
+  await site.begin(state,client,scratch);
+  assert.equal(sent.at(-1).status,'blocked');
+  assert.ok(!calls.some(c=>Array.isArray(c.policy)));
+  assert.ok(!calls.some(c=>c.mode==='observe'));
+  assert.doesNotMatch(JSON.stringify(sent),/live-casino/);
+});
+
+test('a linked policy response is classified locally before its restrictions can be used',async()=>{
+  const origin='https://school.test',url=origin+'/terms';
+  globalThis.window={}; window.top=window; globalThis.location={origin,pathname:'/lessons'};
+  const priorFetch=globalThis.fetch;
+  const link={href:url,innerText:'Terms',getClientRects:()=>[1],closest:()=>null};
+  globalThis.document={querySelectorAll:s=>s==='a[href]' ? [link] : []};
+  const calls=[];
+  globalThis.__luliaSchoolSafety={isCurrent:()=>true,permitsURL:u=>u===url,
+    assessText:async (_title,body)=>{calls.push(body);return {verdict:'block'};}};
+  globalThis.fetch=async ()=>new Response('Locally screened policy fixture',{status:200,headers:{'content-type':'text/plain'}});
+  try {
+    const result=await sitePolicy(origin,[url],'fingerprint');
+    assert.equal(result.read,false);
+    assert.equal(calls.length,1);
+    assert.doesNotMatch(JSON.stringify(result),/screened policy fixture/);
+    globalThis.__luliaSchoolSafety.assessText=async ()=>({verdict:'warn',concern:'grade'});
+    globalThis.fetch=async ()=>new Response('Automated access is prohibited.',{headers:{'content-type':'text/plain'}});
+    const explicit=await sitePolicy(origin,[url],'fingerprint');
+    assert.equal(explicit.read,false);
+    assert.equal(explicit.source,url);
+    assert.match(explicit.reason,/restricts automated access/);
+  } finally {
+    globalThis.fetch=priorFetch; delete globalThis.window; delete globalThis.document; delete globalThis.location; delete globalThis.__luliaSchoolSafety;
+  }
 });
 
 test('visible policy checks distinguish permission, writing and access',async()=>{

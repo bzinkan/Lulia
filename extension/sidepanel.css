@@ -26,3 +26,10 @@ ol { list-style: none; margin: 0; padding: 0; } li { overflow-wrap: anywhere; }
 .check input { width: auto; }
 #pairHelp, #source, #info, #status { color: #605145; }
 #problem { color: #8a301f; }
+#pageSafety { border-color: #a67937; }
+#pageSafetyChoices { flex-wrap: wrap; margin-top: 12px; }
+#attention, #tools { display: contents; }
+#attention > section, #videoReview { border-inline-start: 4px solid #914431; }
+#capability { margin-top: 9px; }
+#siteTrail { border-top: 1px solid #ded2c0; margin-top: 12px; padding-top: 8px; list-style: decimal inside; font-size: 14px; color: #605145; }
+#siteEvidence, #practiceEvidence { margin: 6px 0; }

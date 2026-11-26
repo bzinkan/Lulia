@@ -5,6 +5,19 @@ import { learnersInClass, practiceForLearner, reviewedPractice } from '../src/co
 
 const studentId = '11111111-1111-4111-8111-111111111111';
 
+test('a dated baseline keeps just the reviewed item, own measurement, period and target', () => {
+  const plan = {provider:'ixl',student_id:studentId,skill:'Comparing fractions',practice_ref:'A7B',evidence_kind:'export'};
+  const baseline = {item:'B.2 Compare fractions · Grade 5 · Math',score:0,target:80,date_from:'2026-09-01',date_to:'2026-09-30'};
+  assert.deepEqual(reviewedPractice({...plan,baseline:{...baseline,raw:'Private Learner'}}).baseline,baseline);
+  for (const overrides of [{item:'Private Learner Math'}, {score:null}, {score:80.5}, {target:101}, {date_to:'2026-09-31'}]) {
+    assert.equal(reviewedPractice({...plan,baseline:{...baseline,...overrides}},['Private Learner']),null);
+  }
+  const input = ['Grade: 5,Subject: Math','Skill,Test Person','B.2 Compare fractions,42'].join('\n');
+  const report = parseReportExport('ixl',input);
+  const learner = learnersInClass(report,'')[0];
+  assert.equal(practiceForLearner(learner,false,80,false,report.filters).recommended.item,baseline.item);
+});
+
 test('an IXL grid ranks one selected learner by recorded SmartScore and excludes duplicate student columns', () => {
   const report = parseReportExport('ixl', 'Skill,Casey Rae,Morgan Ray,Morgan Ray\nA.1 Place value,95,60,77\nB.2 Compare fractions,48,45,\nC.1 Ratios,,65,73');
   const people = learnersInClass(report, '');

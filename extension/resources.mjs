@@ -1,6 +1,7 @@
 // Chrome injects these self-contained functions only into the toolbar-attached document.
 // Candidate URLs and selected passages stay in the extension until the teacher reviews them.
-export function searchResourcePage(origin, rawQuery, requested = {}) {
+export function searchResourcePage(origin, rawQuery, requested = {}, fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   if (location.origin !== origin) return {error:'The attached tab changed. Click the Lulia icon on the resource again.'};
   const query = String(rawQuery || '').trim().slice(0, 160);
   if (!query) return {error:'Enter a topic to find.'};
@@ -12,6 +13,7 @@ export function searchResourcePage(origin, rawQuery, requested = {}) {
     if (!link.getClientRects().length || link.hasAttribute('download')) continue;
     let url;
     try { url = new URL(link.href, location.href); } catch { continue; }
+    if (fingerprint && !globalThis.__luliaSchoolSafety?.permitsURL(url.href)) continue;
     if (url.origin !== origin || url.username || url.password || url.href.split('#')[0] === location.href.split('#')[0]) continue;
     // Exclude account, submission, roster and state-changing endpoints. Ordinary resource links
     // may carry non-sensitive numeric resource IDs (e.g. Moodle /mod/page/view.php?id=14).
@@ -33,6 +35,7 @@ export function searchResourcePage(origin, rawQuery, requested = {}) {
     const form = field.form;
     if (!form || form.method.toLowerCase() !== 'get' || !field.name || !field.getClientRects().length) continue;
     const url = new URL(form.action || location.href, location.href);
+    if (fingerprint && !globalThis.__luliaSchoolSafety?.permitsURL(url.href)) continue;
     if (url.origin !== origin || url.username || url.password || !/search|query|find/i.test(url.pathname + ' ' + form.getAttribute('role') + ' ' + field.type + ' ' + field.name)) continue;
     const inputs = [...form.elements].filter(el => el !== field && el.name && !el.disabled && el.type !== 'submit');
     // Carry ordinary instructional filters only. Rosters, accounts, authentication values
@@ -55,8 +58,9 @@ export function searchResourcePage(origin, rawQuery, requested = {}) {
   return {matches:[]};
 }
 
-export function reviewResourcePage(origin) {
+export function reviewResourcePage(origin, fingerprint) {
   if (location.origin !== origin) return {error:'The attached tab changed. Click the Lulia icon on the resource again.'};
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   const scope = document.querySelector('main, [role="main"], #region-main');
   const selection = window.getSelection();
   const sensitive = 'form, table, [role=grid], [role=table], [contenteditable], input, textarea, [hidden]';

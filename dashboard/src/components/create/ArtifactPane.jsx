@@ -8,6 +8,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
 import ExportMenu from '@/components/exports/ExportMenu';
+import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 export const STAGES = [
   { id: 'brief', label: 'Reading the standards' },
@@ -315,6 +316,7 @@ export default function ArtifactPane({
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
           <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
+            <VideoWorksheetSource video={assignment?.work_order?.browser_material?.video} />
           {artifact.trust?.label && (
             <p className="text-[11px] flex items-center gap-1" style={{ color: artifact.trust.key_checked && !artifact.trust.key_problems ? 'var(--sage)' : artifact.trust.key_problems ? 'var(--coral)' : 'var(--text-light)' }}>
               {artifact.trust.key_checked ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
@@ -377,7 +379,8 @@ export default function ArtifactPane({
             </div>
           )
         ) : assignment ? (
-          html ? (
+          <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
+          {html ? (
             <iframe
               title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
               srcDoc={html}
@@ -399,7 +402,8 @@ export default function ArtifactPane({
                 ? 'The teacher copy of a shelf sheet opens from the Open page.'
                 : 'No rendered copy for this view.'}
             </div>
-          )
+          )}
+          </VideoAnswerKey>
         ) : (
           <div className="h-full flex items-center justify-center gap-2 text-[13px]" style={{ color: 'var(--text-light)' }}>
             <Loader2 className="w-4 h-4 animate-spin" /> Loading the sheet…

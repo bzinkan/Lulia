@@ -1,11 +1,21 @@
 # Changelog
 
+## Browser assistant 0.7.0 (2026-11-26, local pilot)
+
+- The side panel describes what Lulia can do on the attached site, raises the current action or review above the conversation and shows what happened after a site action.
+- A later IXL or Quill export can check the same learner and scored item against a saved practice target. IXL class growth reports can compare the previous goals across the roster and show where scores are missing.
+- A teacher can skip a proposed video and find another for the same class and topic. The native worksheet’s teacher key includes a supporting video observation or transcript passage per question and a playback link when the evidence has a timestamp.
+- **Admin → Costs → Browser task pilot** reports usage and provider cost by command and lets the owner test a monthly allowance against completed materials. Actual billed charges can be matched to individual provider calls. Pilot reporting uses revisions `0034_growth_followup` and `0035_browser_task_usage`.
+
 ## Teacher-directed browser tasks (2026-11-25, gated pilot)
 
+- Extension 0.6.0 screens the attached address before reading a page and checks ordinary pages against the selected class grade. A clearly inappropriate source stops the task. An uncertain page or video needs the teacher’s explicit review before Lulia can use it for that class.
+- Teachers can choose a class and ask for a YouTube lesson and native Lulia worksheet in one command. Lulia assesses the individual video for the class grade. Questions and the grading key use its transcript or observed teaching content. The saved worksheet includes the video link and is available for teacher-reviewed grading.
 - A teacher can give Lulia a command in the dashboard or Chrome side panel. The authenticated API uses OpenAI to plan supported steps. The extension searches the attached teaching site, opens instructional resources and returns a passage after teacher review.
 - IXL and Quill CSVs are processed in the browser. Teachers can also enter class totals. A reviewed count, skill, target and reporting period can drive a worksheet or exit ticket in Create, a Next Week note and a recommendation saved to Today. Sparse score columns, repeated exports and changed report filters have regression coverage.
 - Classroom supports a preview of a private draft, its course, recipients, due date and student material. Publication needs a separate teacher confirmation and a Google receipt. Alembic revision `0030_classroom_publication` stores publication state.
 - A teacher can review an individual IXL or Quill result, save a roster-linked practice target, see provider instructions in Chrome and use that target in Create. Lulia distinguishes a prepared plan from a teacher-confirmed provider action. Optional class history suggests follow-ups from repeated work. Revision `0031_student_practice` stores the plans and history.
+- In extension 0.4.1, teachers can open My Diagnostics and Assign Activities in the attached Quill tab using a command or a side-panel button. The teacher selects the recipients and assigns the pack in Quill.
 - On supported teaching-site forms, Chrome can submit one confirmed practice assignment and check the next page for the student and activity before Lulia uses the result.
 - **Work on this tab** lets a teacher direct a multi-page task on an ordinary teaching site. Chrome checks known site restrictions and visible policy notices, offers the applicable page controls and previews a submission. Revision `0033_site_work_results` keeps the reported outcome and instructional recommendation with the class.
 - Teachers can import a whole IXL Score Grid with an optional MAP Growth CSV in one review, edit individual goals, and save a printable class report with practice groups and missing coverage. A saved report can supply class skill counts to Create. Revision `0032_class_growth_reports` stores the reviewed results.

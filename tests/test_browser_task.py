@@ -38,6 +38,18 @@ def test_browser_plan_preserves_requested_work_and_rejects_arbitrary_actions():
         validated_steps(["find_resource", "publish"])
 
 
+def test_youtube_worksheet_uses_video_evidence_without_scraping_or_a_second_sheet(monkeypatch):
+    request = BrowserRequest(message="Find a video on the water cycle and make a worksheet for it.",
+                             attached_provider="youtube")
+    raw = dict(steps=["find_resource", "make_video_worksheet", "make_material", "stage_next_week"],
+               topic="Water cycle", format="worksheet", directions="", query="", reply="Finding a lesson.")
+    monkeypatch.setattr(planner.lulia_ask, "_take_call", lambda *_: True)
+    model = SimpleNamespace(messages=SimpleNamespace(create=lambda **_: SimpleNamespace(
+        content=[SimpleNamespace(type="tool_use", name="propose_task", input=raw)])))
+    assert plan("teacher", request, Roster([]), "2026-11-25", client=model).steps == [
+        "make_video_worksheet", "stage_next_week"]
+
+
 def test_provider_passages_and_direct_identifiers_are_rejected_before_planning():
     with pytest.raises(ValidationError):
         BrowserRequest(message="Read this", resource={"reviewed": True, "title": "Grid",

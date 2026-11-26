@@ -1,5 +1,7 @@
 'use client';
 
+import {compareGoal, periodLabel} from './growthFollowup.mjs';
+
 const skillLimit = 5;
 const rowLabel = student => student.student_name || 'Former class member';
 const countWith = (n, singular, plural = singular + 's') => n + ' ' + (n === 1 ? singular : plural);
@@ -57,6 +59,7 @@ export default function ClassGrowthReport({report, className, evidenceByStudent,
       {report.map_term && <p>MAP Growth · {[report.map_subject,report.map_test,report.map_term].filter(Boolean).join(' · ')}.
         {' '}RIT available for {mapCount} of {report.students.length} learners.</p>}
     </header>
+    {report.baseline_report && <SavedGoals report={report}/>}
     {reviewed.length > 0 && <>
       <SkillSummary skills={report.skills} target={report.target}/>
       <PracticeGroups students={reviewed} target={report.target}/>
@@ -95,4 +98,30 @@ export default function ClassGrowthReport({report, className, evidenceByStudent,
           ? 'No matched IXL learner.' : 'No usable IXL SmartScore in this scope.'}{student.rit != null && ' MAP Growth RIT ' + student.rit + '.'}</li>)}</ul>
     </section>}
   </article>;
+}
+
+function SavedGoals({report}) {
+  const earlier = report.baseline_report;
+  const scores = report.followup_scores || {};
+  const goals = earlier.students.filter(s => s.status === 'reviewed');
+  const originalCount = earlier.reviewed_count ?? goals.length;
+  const current = new Set(report.students.map(s => s.student_id));
+  const total = goals.filter(s => Number.isFinite(scores[s.student_id])).length;
+  const met = goals.filter(s => Number.isFinite(scores[s.student_id]) && scores[s.student_id] >= earlier.target).length;
+  return <section aria-label="Progress on saved class goals" className="space-y-2">
+    <h3 className="font-semibold">Progress on saved class goals</h3>
+    <p>{periodLabel(earlier)} compared with {periodLabel(report)} · Earlier target {earlier.target} SmartScore</p>
+    <p>{total} of {originalCount} earlier goals have a comparable score. {met} met the earlier target. {originalCount - total} lack a new score.</p>
+    {originalCount > goals.length && <p>{originalCount - goals.length} earlier learner records are unavailable.</p>}
+    <ul className="space-y-2">{goals.map(s => {
+      const score = scores[s.student_id];
+      return <li key={s.student_id} className="break-inside-avoid">
+        <strong>{rowLabel(s)} · {s.skill}</strong>
+        {s.goal && <p>{s.goal}</p>}
+        <p>Starting SmartScore {s.score} · {Number.isFinite(score) ? 'New SmartScore ' + score :
+          current.has(s.student_id) ? 'No comparable score for this skill in the new export.' : 'Learner outside the new report roster.'}</p>
+        {current.has(s.student_id) && <p>{compareGoal(s.score,score,earlier.target,'ixl')}</p>}
+      </li>;
+    })}</ul>
+  </section>;
 }

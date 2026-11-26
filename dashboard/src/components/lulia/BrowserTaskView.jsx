@@ -12,6 +12,9 @@ import { useBrowserTask } from './BrowserTaskContext';
 import PracticeReviewStep from './PracticeReviewStep';
 import PracticeHistory from './PracticeHistory';
 import SiteWorkHistory from './SiteWorkHistory';
+import VideoWorksheetSource from '@/components/create/VideoWorksheetSource';
+import { useClassContext } from '@/components/ClassContext';
+import { gradeLabel } from '@/lib/worksheetLibrary';
 
 const help = {
   ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
@@ -46,8 +49,9 @@ function ClassroomStep({material, dueDate, dueTime, requestedCourse, requireCour
 }
 
 export default function BrowserTaskView() {
-  const {task,state,open,ready,className,classId,providers,growthProviders,linkError,importProvider,closeImport,
+  const {task,state,open,ready,className,classId,providers,growthProviders,linkError,extensionUpdateRequired,importProvider,closeImport,
     practiceData,practiceError,refreshPractice,showProviderSteps,clearProviderSteps} = useBrowserTask();
+  const {classes,setActiveClassId} = useClassContext();
   const [message,setMessage] = useState('');
   const [importing,setImporting] = useState(false);
   const [practicePanel,setPracticePanel] = useState('');
@@ -57,10 +61,15 @@ export default function BrowserTaskView() {
   const availableProviders = requestedProvider ? providers.filter(id => id === requestedProvider) : providers;
   const sourceHelp = help[state.fact?.source];
   const reviewUrl = allowedGoogleUrl(state.publishedUrl);
-  const reviewingStudent = state.phase === 'review_student_practice' || practicePanel === 'student';
-  const showingHistory = state.phase === 'practice_history' || practicePanel === 'history';
+  const comparePlan = practiceData?.plans?.find(plan => practicePanel === 'compare:' + plan.id);
+  const reviewingStudent = !!comparePlan || state.phase === 'review_student_practice' || practicePanel === 'student';
+  const showingHistory = !comparePlan && (state.phase === 'practice_history' || practicePanel === 'history');
   return <section className="space-y-3 text-sm" aria-label="Browser task">
-    <p className="font-bold">{className}</p>
+    <label className="block font-semibold" htmlFor="browser-task-class">Class for this task</label>
+    <select id="browser-task-class" className="w-full rounded-lg border border-[var(--border)] p-2"
+      disabled={busy} value={classId} onChange={event => setActiveClassId(event.target.value)}>
+      {classes.map(c => <option key={c.class_id} value={c.class_id}>{[c.name,gradeLabel(c.grade_level)].filter(Boolean).join(' · ')}</option>)}
+    </select>
     {state.messages.length === 0 && <p>Ask Lulia to find a teaching resource, use class results, or prepare an assignment.</p>}
     <div aria-live="polite" className="space-y-2 max-h-72 overflow-auto">
       {state.messages.map((m,i) => <p key={i} className="rounded-lg bg-[var(--warm-card)] p-2"><strong>{m.role === 'user' ? 'You' : 'Lulia'}</strong> · {m.text}</p>)}
@@ -77,6 +86,20 @@ export default function BrowserTaskView() {
       </div>
     </form>
     {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
+    {state.phase === 'review_video' && state.videoReview && <section aria-label="Review video"
+      className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-3">
+      <h3 className="font-bold">Review this video for {className} · {gradeLabel(state.videoReview.grade_level)}</h3>
+      <a className="underline" href={state.videoReview.url} target="_blank" rel="noopener noreferrer">{state.videoReview.title}</a>
+      <p>{state.videoReview.reason}</p>
+      <div className="flex flex-wrap gap-2">
+        <Primary type="button" onClick={() => task.decideVideo(state.videoReview.id,true)}>
+          Use this video for {className} · {gradeLabel(state.videoReview.grade_level)}</Primary>
+        <Quiet type="button" onClick={() => task.decideVideo(state.videoReview.id,false)}>Skip this video</Quiet>
+      </div>
+    </section>}
+    {state.phase === 'video_skipped' && <Primary type="button" onClick={() => task.findAnotherVideo()}>
+      Find another video for {className}
+    </Primary>}
     {state.phase === 'site_attach' && <Quiet onClick={task.attachSite}>Continue on the attached tab</Quiet>}
     {state.phase === 'site_save_error' && <Quiet onClick={task.retrySiteSave}>Retry saving the result</Quiet>}
     {(showingHistory || state.phase === 'review_class_growth' || state.growthReportId || importProvider === 'ixl') &&
@@ -85,20 +108,23 @@ export default function BrowserTaskView() {
           state.growthReportId ? '?report=' + encodeURIComponent(state.growthReportId) : '')}>
         {state.growthReportId && state.phase !== 'review_class_growth' ? 'Open saved class growth report' : 'IXL class growth reports'}
       </Link> : state.phase === 'review_class_growth' && <p>IXL class growth reports are unavailable for this class.</p>)}
-    {reviewingStudent && <PracticeReviewStep key={classId + state.taskId} classId={classId} providers={growthProviders}
-      requested={state.phase === 'review_student_practice' ? state.proposal?.requested_provider || state.attachedProvider : null}
-      task={task} onSaved={async show => {setPracticePanel(show ? 'history' : ''); await refreshPractice();}} />}
+    {reviewingStudent && <PracticeReviewStep key={classId + state.taskId + (comparePlan?.id || '')} classId={classId} providers={growthProviders}
+      requested={comparePlan?.provider || (state.phase === 'review_student_practice' ? state.proposal?.requested_provider || state.attachedProvider : null)}
+      task={task} plans={practiceData?.plans} initialPlan={comparePlan}
+      onSaved={async show => {setPracticePanel(show || comparePlan ? 'history' : ''); await refreshPractice();}} />}
     {showingHistory && (practiceData
-      ? <PracticeHistory key={classId} classId={classId} enabledProviders={growthProviders} insightProviders={[...growthProviders,...providers]} data={practiceData}
+      ? <PracticeHistory key={'practice-' + classId} classId={classId} enabledProviders={growthProviders} insightProviders={[...growthProviders,...providers]} data={practiceData}
           showProviderSteps={showProviderSteps} clearProviderSteps={clearProviderSteps}
-          refresh={refreshPractice} onUse={plan => { setPracticePanel(''); return task.usePlan(plan); }} />
+          refresh={refreshPractice} onCompare={plan => setPracticePanel('compare:' + plan.id)}
+          onUse={plan => { setPracticePanel(''); return task.usePlan(plan); }} />
       : <p role="status">{practiceError || 'Loading practice history…'} {practiceError && <Quiet onClick={refreshPractice}>Retry history</Quiet>}</p>)}
-    {showingHistory && <SiteWorkHistory key={classId} classId={classId} latestId={state.siteResult?.run_id}
+    {showingHistory && <SiteWorkHistory key={'sites-' + classId} classId={classId} latestId={state.siteResult?.run_id}
       onUse={siteResult => task.command('Make a follow-up worksheet using this saved teaching-site result.',{siteResult})}/>}
     {practicePanel && !['review_student_practice','practice_history'].includes(state.phase) &&
       <Quiet onClick={() => setPracticePanel('')}>{practicePanel === 'history' ? 'Close practice history' : 'Close student review'}</Quiet>}
     {state.practice?.status === 'verified' && <Quiet disabled={busy} onClick={() => task.command('Make a follow-up activity for the practice assignment you just verified.')}>Make follow-up practice in Create</Quiet>}
-    {state.phase === 'find_resource' && !ready && <p>The Chrome extension must be installed and connected to this class.</p>}
+    {extensionUpdateRequired ? <p role="status">Update the Lulia browser extension and reload this dashboard to use a teaching tab.</p>
+      : state.phase === 'find_resource' && !ready && <p>The browser extension must be installed and connected to this class.</p>}
     {showImport && (availableProviders.length ? <ReportFileReview key={state.taskId} className={className} allowedProviders={availableProviders}
       onUseBrowserEvidence={async fact => {
         const accepted = await task.evidence(fact);
@@ -119,7 +145,9 @@ export default function BrowserTaskView() {
         <Quiet disabled={state.saved} onClick={task.save}>{state.saved ? 'Saved in Today' : 'Save for later in Today'}</Quiet>
         <Quiet onClick={task.dismiss}>Dismiss suggestion</Quiet></div>
     </div>}
-    {state.material && <Link className="block font-bold underline" href={'/create?thread=' + encodeURIComponent(state.material.thread_id)}>Open material in Create</Link>}
+    {state.material && <Link className="block font-bold underline" href={'/create?thread=' + encodeURIComponent(state.material.thread_id)}>
+      {state.material.video ? 'Open worksheet in Create' : 'Open material in Create'}</Link>}
+    {state.material?.assignment_id && <VideoWorksheetSource video={state.material.video} />}
     {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Next Week</Link>}
     {state.phase === 'prepare_classroom' && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
       dueDate={state.dueDate} dueTime={state.dueTime} requestedCourse={state.requestedCourse}

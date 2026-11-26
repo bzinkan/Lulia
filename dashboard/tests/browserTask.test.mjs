@@ -8,6 +8,98 @@ const fact = {source:'ixl', method:'csv', skill:'Comparing fractions', numerator
   target:80, dateFrom:'2026-11-01', dateTo:'2026-11-20'};
 const proposal = {topic:'Comparing fractions', directions:'Use number lines.', format:'exit_ticket', reply:'I can prepare that.'};
 
+test('a YouTube command uses the chosen class to make one native worksheet without reading the tab', async () => {
+  const calls = [];
+  const video = {title:'How clouds form',url:'https://www.youtube.com/watch?v=abcdefghijk',grade_level:'3'};
+  const task = createBrowserTask({classId:'third-grade',search:() => assert.fail('unexpected tab read'),api: async (path,body) => {
+    calls.push({path,body});
+    if (path.endsWith('/plan')) return {...proposal,topic:'Water cycle',steps:['make_video_worksheet']};
+    return {thread_id:'t',assignment_id:'a',video,message:'Your video worksheet is in Create.'};
+  }});
+  await task.command('Find a video about the water cycle and make a worksheet for it.',{provider:'youtube'});
+  assert.equal(calls[0].body.attached_provider,'youtube');
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].path,'/api/v1/lulia/browser-tasks/third-grade/material');
+  assert.deepEqual(calls[1].body,{operation_id:calls[1].body.operation_id,topic:'Water cycle',
+    directions:'Use number lines.',format:'worksheet',youtube_video:true});
+  assert.deepEqual(task.state().material.video,video);
+  assert.equal(task.state().phase,'done');
+});
+
+test('a grade-specific video review pauses before creation and requires the current teacher choice', async () => {
+  const calls = [];
+  const review = {title:'How historians study conflict',url:'https://www.youtube.com/watch?v=abcdefghijk',
+    grade_level:'7',reason:'This lesson discusses wartime civilian experiences.',token:'private-review-token'};
+  const task = createBrowserTask({classId:'history',api:async (path,body) => {
+    if (path.endsWith('/plan')) return {...proposal,steps:['make_video_worksheet']};
+    calls.push(body);
+    return body.video_review_token ? {thread_id:'t',assignment_id:'a',message:'Ready.'} : {video_review:review};
+  }});
+  await task.command('Find a YouTube history lesson and make a worksheet.');
+  const pending = task.state().videoReview;
+  assert.equal(task.state().phase,'review_video');
+  assert.equal(task.state().material,null);
+  assert.equal(pending.title,review.title);
+  assert.ok(!JSON.stringify(task.state()).includes('private-review-token'));
+  await task.retry();
+  await task.decideVideo('old-review',true);
+  assert.equal(calls.length,1);
+  await Promise.all([task.decideVideo(pending.id,true),task.decideVideo(pending.id,true)]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],{...calls[0],video_review_token:review.token});
+  assert.equal(task.state().phase,'done');
+  assert.equal(task.state().videoReview,null);
+});
+
+test('declining a video or stopping an unsafe page creates no assignment or site history', async () => {
+  let writes=0;
+  const task = createBrowserTask({classId:'biology',api:async (path) => {
+    if (path.endsWith('/plan')) return {...proposal,steps:['make_video_worksheet']};
+    assert.ok(path.endsWith('/material'));
+    writes++;
+    return {video_review:{title:'Puberty explained',url:'https://www.youtube.com/watch?v=abcdefghijk',
+      grade_level:'5',reason:'Review this health lesson.',token:'sensitive'}};
+  }});
+  await task.command('Find a video for this health lesson.');
+  const id=task.state().videoReview.id;
+  await task.decideVideo(id,false);
+  await task.decideVideo(id,true);
+  assert.equal(writes,1);
+  assert.equal(task.state().material,null);
+  assert.equal(task.state().videoReview,null);
+  task.sourceSafetyStop({taskId:task.state().taskId,uncertain:true});
+  assert.match(task.state().status,/check the teaching site/i);
+});
+
+test('find another keeps the selected class and command, skips previous sources and only approves the current review', async () => {
+  const calls = [];
+  const choices = ['one00000000','two00000000','end00000000'];
+  const task = createBrowserTask({classId:'fifth-grade',api:async (path,body) => {
+    calls.push({path,body});
+    if (path.endsWith('/plan')) return {...proposal,steps:['make_video_worksheet']};
+    const selected = choices[(body.excluded_video_ids || []).length];
+    return body.video_review_token ? {assignment_id:'a',thread_id:'t',message:'Ready'} :
+      {video_review:{title:'Health',url:'https://www.youtube.com/watch?v='+selected,grade_level:'5',reason:'Review.',token:selected}};
+  }});
+  await task.command('Make a fifth-grade health video worksheet.');
+  const taskId = task.state().taskId;
+  const first = task.state().videoReview.id;
+  await task.decideVideo(first,false);
+  assert.equal(task.state().phase,'video_skipped');
+  await task.findAnotherVideo();
+  await task.decideVideo(first,true);
+  await task.decideVideo(task.state().videoReview.id,false);
+  await task.findAnotherVideo();
+  await task.decideVideo(task.state().videoReview.id,true);
+  assert.equal(task.state().taskId,taskId);
+  assert.equal(task.state().phase,'done');
+  assert.equal(calls.filter(c=>c.path.endsWith('/plan')).length,1);
+  assert.deepEqual(calls.slice(1).map(c=>c.body.excluded_video_ids || []),[[],choices.slice(0,1),choices.slice(0,2),choices.slice(0,2)]);
+  assert.equal(new Set(calls.slice(1).map(c=>c.body.operation_id)).size,1);
+  assert.ok(calls.slice(1).every(c=>c.path.includes('/fifth-grade/') && c.body.topic===proposal.topic));
+  assert.equal(calls.at(-1).body.video_review_token,choices[2]);
+});
+
 test('a whole-class import opens one review and continues only with the saved report in that task', async () => {
   let opened;
   const calls = [], reportId = crypto.randomUUID();
@@ -52,6 +144,21 @@ test('a class report alone finishes without a second planning call or external w
   assert.match(task.state().status,/saved in Lulia/);
   task.reset();
   assert.equal(task.state().growthReportId,null);
+});
+
+test('a reviewed follow-up completes the command while keeping learner names, report items and scores out of the task',async () => {
+  const calls = [];
+  const task = createBrowserTask({classId:'class',api:async (path,body) => {
+    calls.push({path,body}); return {...proposal,steps:['review_student_practice']};
+  }});
+  await task.command('Check the saved Quill growth goal with a new export.');
+  const plan = {student_name:'Private Learner',skill:'Punctuation',provider:'quill',status:'prepared',
+    baseline:{item:'Comma series',score:40},checks:[{score:76.5}]};
+  await task.studentPlan(plan,true);
+  assert.equal(task.state().phase,'practice_history');
+  assert.equal(calls.length,1);
+  assert.match(task.state().messages.at(-1).text,/Follow-up result saved/);
+  assert.doesNotMatch(JSON.stringify([calls,task.state()]),/Private Learner|Comma series|76\.5/);
 });
 
 test('a request for Algebra B cannot auto-draft in the sole linked Algebra A; resuming requires a new choice', async () => {

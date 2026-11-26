@@ -1,5 +1,5 @@
 import { catalog } from './reportEvidence.mjs';
-import { instructionalSkillForItem } from './reportImport.mjs';
+import { instructionalSkillForItem, validReportPeriod } from './reportImport.mjs';
 
 const catalogEntries = Object.values(catalog);
 export const instructionalSkills = catalogEntries.map(([label]) => label).sort();
@@ -41,14 +41,17 @@ export function learnersInClass(report, classLabel) {
   return [...people.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export function practiceForLearner(person, dated, target, filteredToOneStudent = false) {
+export function practiceForLearner(person, dated, target, filteredToOneStudent = false, filters) {
   const result = {items:[], unscored:0, ambiguous:0, invalidDate:0, recommended:null};
   if (!person || (person.ambiguous && !(person.canConfirmSingleLearner && filteredToOneStudent))) return result;
   const byItem = new Map();
   for (const row of person.records) {
     if (dated && !row.date) { result.invalidDate++; continue; }
-    if (!byItem.has(row.skill)) byItem.set(row.skill, []);
-    if (row.score !== null) byItem.get(row.skill).push(row);
+    const grade = row.grade || filters?.grade;
+    const subject = row.subject || filters?.subject;
+    const item = filters && row.itemTitle ? [row.itemTitle,grade && 'Grade ' + grade,subject].filter(Boolean).join(' · ') : row.skill;
+    if (!byItem.has(item)) byItem.set(item, []);
+    if (row.score !== null) byItem.get(item).push(row);
   }
   for (const [item, rows] of byItem) {
     if (!rows.length) { result.unscored++; continue; }
@@ -62,18 +65,22 @@ export function practiceForLearner(person, dated, target, filteredToOneStudent =
   return result;
 }
 
-function publicTitle(value, privateNames) {
+function publicTitle(value, privateNames, limit = MAX_PRACTICE_TITLE) {
   if (typeof value !== 'string') return null;
   const ref = value.trim();
   const privateOrLink = /@|:\/\/|\bwww\.|\b[\w-]+\.[a-z]{2,}\b|[<>]|\d{6,}|\b\d{3}-\d{2}-\d{4}\b|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b|\b(?:student|learner|roster)[\s_-]*(?:name|number|id|#|:)/i;
   const words = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') || '';
   const normalized = ' ' + words(ref) + ' ';
   if (privateNames.some(name => name && words(name) && normalized.includes(' ' + words(name) + ' '))) return null;
-  return ref.length > 0 && ref.length <= MAX_PRACTICE_TITLE && /\p{L}/u.test(ref) &&
+  return ref.length > 0 && ref.length <= limit && /\p{L}/u.test(ref) &&
     !/[\p{C}\p{Zl}\p{Zp}]/u.test(ref) && !privateOrLink.test(ref) ? ref : null;
 }
 
-export function reviewedPractice({provider, student_id, skill, practice_ref, evidence_kind}, privateNames = []) {
+export function trackableItem(item, privateNames) {
+  return Boolean(publicTitle(item,privateNames,180));
+}
+
+export function reviewedPractice({provider, student_id, skill, practice_ref, evidence_kind, baseline}, privateNames = []) {
   if (!['ixl','quill'].includes(provider) || !['export','diagnostic'].includes(evidence_kind) ||
       !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(student_id) ||
       typeof practice_ref !== 'string') return null;
@@ -81,5 +88,13 @@ export function reviewedPractice({provider, student_id, skill, practice_ref, evi
   const ref = practice_ref.trim();
   const reference = provider === 'quill' ? publicTitle(ref, privateNames) : /^[a-z0-9]{3}$/i.test(ref) && ref.toUpperCase();
   if (!goal || !reference) return null;
-  return {provider, student_id, skill:goal, practice_ref:reference, evidence_kind};
+  const plan = {provider, student_id, skill:goal, practice_ref:reference, evidence_kind};
+  if (baseline) {
+    const {item,score,target,date_from,date_to} = baseline;
+    if (evidence_kind !== 'export' || !trackableItem(item,privateNames) || !validReportPeriod(date_from,date_to) ||
+        ![score,target].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
+        (provider === 'ixl' && !Number.isInteger(score))) return null;
+    plan.baseline = {item:item.trim(),score,target,date_from,date_to};
+  }
+  return plan;
 }

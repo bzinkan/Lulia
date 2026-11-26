@@ -21,6 +21,7 @@ import json
 import logging
 import os
 from typing import Optional
+from src.lms_agents.tools.llm_usage import provider_attempt, record_gemini, usage_context
 
 log = logging.getLogger(__name__)
 
@@ -225,8 +226,9 @@ def _call_gemini(user_prompt: str, model: Optional[str]) -> str:
         "max_output_tokens": MAX_OUTPUT_TOKENS,
         "temperature": 0.4,
     }
+    model_id = model or DEFAULT_MODEL
     m = genai.GenerativeModel(
-        model or DEFAULT_MODEL,
+        model_id,
         system_instruction=_CANVAS_SYSTEM,
         generation_config=gen_config,
     )
@@ -235,7 +237,9 @@ def _call_gemini(user_prompt: str, model: Optional[str]) -> str:
     # makes ONE call; on timeout this raises → the caller falls back to the
     # deterministic Python template (a plain worksheet beats a stuck one).
     timeout_s = int(os.environ.get("GEMINI_RENDER_TIMEOUT", "190"))
-    resp = m.generate_content(user_prompt, request_options={"timeout": timeout_s})
+    with usage_context(agent="worksheet_renderer"), provider_attempt(model_id):
+        resp = m.generate_content(user_prompt, request_options={"timeout": timeout_s})
+    record_gemini(resp, model_id, agent="worksheet_renderer")
     text = resp.text or ""
     if not text.strip():
         raise RuntimeError("Gemini returned empty worksheet HTML")

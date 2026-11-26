@@ -6,6 +6,7 @@ import {Primary, Quiet} from '@/components/lulia/ItemCard';
 import {MAX_EXPORT_BYTES, validReportPeriod} from './reportImport.mjs';
 import {buildClassGrowthReview, growthGoal, parseIxl, parseMap} from './classGrowthImport.mjs';
 import ClassGrowthReport from './ClassGrowthReport';
+import {classGoalScores, laterWindow, periodLabel} from './growthFollowup.mjs';
 
 const field = 'mt-1 block w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm';
 const guides = {
@@ -68,7 +69,7 @@ function initialValue(options, fallback) {
   return String(fallback ?? '');
 }
 
-export default function ClassGrowthImportForm({classId, className, defaultGrade, defaultSubject, onSave}) {
+export default function ClassGrowthImportForm({classId, className, defaultGrade, defaultSubject, reports, onSave}) {
   const [roster,setRoster] = useState(null);
   const [rosterError,setRosterError] = useState(false);
   const [rosterAttempt,setRosterAttempt] = useState(0);
@@ -83,6 +84,9 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
   const [startingSkills,setStartingSkills] = useState({});
   const [goals,setGoals] = useState({});
   const [reviewing,setReviewing] = useState(false);
+  const [priorChoice,setPriorChoice] = useState(null);
+  const [loadedPrior,setLoadedPrior] = useState(null);
+  const [priorAttempt,setPriorAttempt] = useState(0);
   const [saving,setSaving] = useState(false);
   const [notice,setNotice] = useState('');
   const [mapInputKey,setMapInputKey] = useState(0);
@@ -117,9 +121,26 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
     try { return {review:buildClassGrowthReview({ixl,map,roster,scope:checkedScope,overrides})}; }
     catch (error) { return {error:error.message}; }
   },[reviewing,ixl,map,roster,checkedScope,overrides]);
+  const earlier = (reports || []).filter(r => reviewing && r.grade.toLowerCase() === checkedScope.grade.toLowerCase() &&
+    r.subject.toLowerCase() === checkedScope.subject.toLowerCase() && laterWindow(r,{date_from:scope.dateFrom,date_to:scope.dateTo}))
+    .sort((a,b) => b.date_to.localeCompare(a.date_to));
+  const priorId = priorChoice === '' ? '' : (earlier.find(r => r.id === priorChoice) || earlier[0])?.id;
+  useEffect(() => {
+    if (!priorId) return;
+    const controller = new AbortController();
+    setLoadedPrior(null);
+    apiFetch('/api/v1/lulia/practice/' + encodeURIComponent(classId) + '/growth-reports/' + encodeURIComponent(priorId),
+      {signal:controller.signal}).then(report => {
+      if (!controller.signal.aborted) setLoadedPrior({id:priorId,report});
+    }).catch(() => {if (!controller.signal.aborted) setLoadedPrior({id:priorId,error:true});});
+    return () => controller.abort();
+  },[classId,priorId,priorAttempt]);
+  const prior = priorId && loadedPrior?.id === priorId ? loadedPrior.report : null;
+  const waitingForPrior = !!priorId && !prior;
 
   function resetReview() {
     setReviewing(false);
+    setPriorChoice(null);
     setOverrides({});
     setStartingSkills({});
     setGoals({});
@@ -169,6 +190,7 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
     validReportPeriod(scope.dateFrom,scope.dateTo) && Number.isInteger(checkedScope.target) && checkedScope.target >= 0 &&
     checkedScope.target <= 100 && (!map || (!!assessment && !!term));
   const review = result.review;
+  const goalScores = prior && review ? classGoalScores(prior,review.students) : {};
   const flaggedGoals = new Set(review?.students.filter(s => {
     const edited = goals[s.student_id]?.trim();
     return s.status === 'reviewed' && edited && !review.allowsInstruction(edited);
@@ -177,7 +199,8 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
   const missingScope = ixl ? [
     !ixl.classes.length && 'class', !ixl.subjects.length && 'subject', !ixl.grades.length && 'grade',
   ].filter(Boolean) : [];
-  const payload = review && {grade:checkedScope.grade,subject:checkedScope.subject,date_from:scope.dateFrom,
+  const payload = review && {...(prior && {baseline_report_id:prior.id,followup_scores:goalScores}),
+    grade:checkedScope.grade,subject:checkedScope.subject,date_from:scope.dateFrom,
     date_to:scope.dateTo,target:checkedScope.target,map_term:assessment ? term : null,
     map_subject:assessment?.subject || null,map_test:assessment?.test || null,
     skills:review.skills.map(({skill,scored,below}) => ({skill,scored,below})),
@@ -189,10 +212,12 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
     })};
   const names = new Map((roster || []).map(s => [s.student_id,s.display_name || ('Class #' + s.class_number)]));
   const evidenceByStudent = new Map(review?.students.map(s => [s.student_id,s.ixlItems]) || []);
-  const report = payload && {...payload,students:payload.students.map(s => ({...s,student_name:names.get(s.student_id),
+  const report = payload && {...payload,baseline_report:prior,
+    followup_scores:Object.fromEntries(Object.entries(goalScores).map(([id,item]) => [id,item.score])),
+    students:payload.students.map(s => ({...s,student_name:names.get(s.student_id),
     goal:s.status === 'reviewed' && Object.hasOwn(goals,s.student_id) ? goals[s.student_id] : s.goal}))};
   async function save() {
-    if (inFlight.current || !payload || review.conflicts || flaggedGoals.size || flaggedTerm ||
+    if (inFlight.current || !payload || waitingForPrior || review.conflicts || flaggedGoals.size || flaggedTerm ||
         !payload.students.some(s => s.status === 'reviewed')) return;
     inFlight.current = true;
     setSaving(true); setNotice('');
@@ -288,13 +313,21 @@ export default function ClassGrowthImportForm({classId, className, defaultGrade,
       {result.error && <p role="alert">{result.error}</p>}
       {report && <fieldset disabled={saving} className="min-w-0 space-y-4">
         <RosterMatches matches={review.matches} roster={roster} overrides={overrides} onChange={rematch} conflicts={review.conflicts}/>
+        {earlier.length > 0 && <label className="block font-semibold">Compare with saved class goals
+          <select className={field} value={priorId || ''} onChange={e => setPriorChoice(e.target.value)}>
+            <option value="">Save without a comparison</option>
+            {earlier.map(r => <option key={r.id} value={r.id}>{periodLabel(r)} · Target {r.target}</option>)}
+          </select></label>}
+        {waitingForPrior && (loadedPrior?.id === priorId && loadedPrior.error ?
+          <p role="alert">Couldn’t load the earlier goals. <Quiet onClick={() => setPriorAttempt(n => n + 1)}>Retry earlier report</Quiet></p>
+          : <p role="status">Loading earlier class goals…</p>)}
         {flaggedTerm && <p role="alert">Use Change files or scope to enter a MAP testing term such as “Fall 2026”. Remove any names or identifiers.</p>}
         {!!(ixl.omitted || ixl.omittedColumns || map?.omitted || review.omittedScores) &&
           <p className="text-sm">{ixl.omitted || 0} incomplete IXL entries, {ixl.omittedColumns || 0} omitted IXL columns,
             {' '}{map?.omitted || 0} incomplete MAP entries, and {review.omittedScores || 0} conflicting or unusable scores excluded.</p>}
         <ClassGrowthReport report={report} className={className} evidenceByStudent={evidenceByStudent} onSkillChange={changeSkill} flaggedGoals={flaggedGoals}
           onGoalChange={(id,value) => setGoals(old => ({...old,[id]:value}))}/>
-        <Primary disabled={saving || !!review.conflicts || !!flaggedGoals.size || !!flaggedTerm || !report.students.some(s => s.status === 'reviewed')} onClick={save}>
+        <Primary disabled={saving || waitingForPrior || !!review.conflicts || !!flaggedGoals.size || !!flaggedTerm || !report.students.some(s => s.status === 'reviewed')} onClick={save}>
           {saving ? 'Saving class report…' : 'Save class growth report'}
         </Primary>
         {!!notice && <p role="alert">{notice} <Quiet onClick={retryRoster}>Check current roster</Quiet></p>}

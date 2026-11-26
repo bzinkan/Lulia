@@ -17,6 +17,7 @@ import logging
 import os
 import uuid
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any, Iterator, Optional
 
 log = logging.getLogger(__name__)
@@ -69,6 +70,8 @@ def estimate_cost_usd(
         return 0.0
     in_price, out_price = prices
     cached_price = llm_cached_input_per_mtok(model)
+    if model.startswith("gemini-2.5-pro") and input_tokens + cache_read_tokens > 200_000:
+        in_price, out_price, cached_price = 2.50, 15.00, 0.25
     if cached_price is None:
         cached_price = in_price * 0.10
     total = (
@@ -80,10 +83,18 @@ def estimate_cost_usd(
     return total / 1_000_000
 
 
+def reported_token_counts(usage: Any) -> bool:
+    for key in ("input_tokens", "output_tokens"):
+        value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        if type(value) is not int or value < 0:
+            return False
+    return True
+
+
 def usage_from_response(resp: Any) -> dict | None:
     """Token counts from an anthropic Messages response (None for streams/no usage)."""
     usage = getattr(resp, "usage", None)
-    if usage is None:
+    if usage is None and not current_context().get("browser_task_id"):
         return None
 
     def _int(name: str) -> int:
@@ -120,7 +131,11 @@ def record(resp: Any, model: str | None, ms: int | None = None, **extra: Any) ->
     for key, value in extra.items():
         if value is not None:
             ctx[key] = value
+    from src.lms_agents.config.pricing import llm_price_per_mtok
     model_id = model or getattr(resp, "model", None) or ""
+    searches = int(ctx.get("web_search_calls", 0))
+    # OpenAI hosted web search: $10/1000 actual tool invocations, in addition to tokens.
+    tool_cost = searches * 0.01
     row = {
         **usage,
         "model": model_id,
@@ -130,13 +145,19 @@ def record(resp: Any, model: str | None, ms: int | None = None, **extra: Any) ->
         "teacher_id": _uuid_or_none(ctx.get("teacher_id")),
         "work_order_id": (str(ctx["work_order_id"])[:120] if ctx.get("work_order_id") else None),
         "ms": ms,
+        "browser_task_id": _uuid_or_none(ctx.get("browser_task_id")),
+        "provider_response_id": getattr(resp, "id", None) or None,
+        "web_search_calls": searches,
+        "tool_cost_usd": tool_cost,
+        "measured": bool(llm_price_per_mtok(model_id) and reported_token_counts(getattr(resp, "usage", None))
+                         and ctx.get("usage_reported", True)),
     }
     row["cost_usd"] = round(
         estimate_cost_usd(
             model_id, row["input_tokens"], row["output_tokens"],
             row["cache_read_tokens"], row["cache_write_tokens"],
-        ),
-        6,
+        ) + tool_cost,
+        10 if row["browser_task_id"] else 6,
     )
     try:
         _insert(row)
@@ -150,6 +171,51 @@ def record(resp: Any, model: str | None, ms: int | None = None, **extra: Any) ->
     return row
 
 
+def record_gemini(response, model: str, agent: str = "browser_video_review"):
+    """Count the actual input, cached input, generated and thinking tokens once."""
+    meta = getattr(response, "usage_metadata", None)
+    usage = None
+    reported = False
+    if meta is not None:
+        def count(name):
+            value = getattr(meta, name, None)
+            return value if type(value) is int and value >= 0 else None
+        prompt = count("prompt_token_count")
+        candidates = count("candidates_token_count")
+        total = count("total_token_count")
+        cached = count("cached_content_token_count") or 0
+        tools = count("tool_use_prompt_token_count") or 0
+        output = (candidates or 0) + (count("thoughts_token_count") or 0)
+        # Older Gemini clients omit the thinking-token field. Their reported total
+        # still includes thoughts, generated answers and any tool-use prompt input.
+        have_total = total is not None and prompt is not None and total >= prompt + tools
+        if have_total:
+            output = total - prompt - tools
+        reported = bool(prompt and cached <= prompt and (candidates is not None or have_total))
+        usage = SimpleNamespace(
+            input_tokens=max(0, (prompt or 0) - cached) + tools,
+            cache_read_input_tokens=cached,
+            output_tokens=output,
+        )
+    return record(SimpleNamespace(usage=usage, id=getattr(response, "response_id", None)), model,
+                  agent=agent, usage_reported=reported)
+
+
+def record_unreported_attempt(model: str):
+    """An interrupted provider call has unknown usage until billing reconciliation."""
+    if current_context().get("browser_task_id"):
+        record(None, model)
+
+
+@contextmanager
+def provider_attempt(model: str):
+    try:
+        yield
+    except Exception:
+        record_unreported_attempt(model)
+        raise
+
+
 def _insert(row: dict) -> None:
     from src.lms_agents.tools.db import get_connection
 
@@ -159,14 +225,20 @@ def _insert(row: dict) -> None:
         cur.execute(
             """INSERT INTO llm_usage
                (assignment_id, thread_id, teacher_id, work_order_id, agent, model,
-                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ms)
-               VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ms,
+                browser_task_id, provider_response_id, measured, web_search_calls, tool_cost_usd)
+               VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s::uuid, %s, %s, %s, %s)
+               ON CONFLICT (browser_task_id,provider_response_id)
+               WHERE browser_task_id IS NOT NULL AND provider_response_id IS NOT NULL DO NOTHING""",
             (
                 row.get("assignment_id"), row.get("thread_id"), row.get("teacher_id"),
                 row.get("work_order_id"), row.get("agent"), row.get("model"),
                 row.get("input_tokens", 0), row.get("output_tokens", 0),
                 row.get("cache_read_tokens", 0), row.get("cache_write_tokens", 0),
                 row.get("cost_usd", 0), row.get("ms"),
+                row.get("browser_task_id"), row.get("provider_response_id"), row["measured"],
+                row["web_search_calls"], row["tool_cost_usd"],
             ),
         )
         conn.commit()

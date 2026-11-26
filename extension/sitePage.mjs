@@ -1,6 +1,7 @@
 // Injected into Chrome's isolated world in the toolbar-attached main document.
 // A model ref binds to a DOM object here. Selectors, field values and personal options never leave for the planner.
-export async function sitePage(origin, mode, data) {
+export async function sitePage(origin, mode, data, fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   const fail = error => mode==='commit' ? {unsent:true} : {error};
   if (location.origin !== origin || window !== window.top) return fail('The teaching tab changed.');
   const clean = str => String(str || '').replace(/\s+/g,' ').trim();
@@ -17,6 +18,7 @@ export async function sitePage(origin, mode, data) {
   function urlFor(value) {
     try {
       const u = new URL(value,location.href);
+      if (fingerprint && !globalThis.__luliaSchoolSafety?.permitsURL(u.href)) return null;
       return u.origin === origin && !u.username && !u.password && !restricted.test(u.pathname) && !unsafe.test(u.href) ? u : null;
     } catch { return null; }
   }
@@ -103,25 +105,37 @@ export async function sitePage(origin, mode, data) {
     if (globalThis.__luliaSiteWork?.id!==data.sessionId && document.referrer!==data.fromURL) return {verified:false};
     const baseline = globalThis.__luliaSiteWork?.submissionBaseline || data.baseline || [];
     const fresh = notices().filter(s => !baseline.includes(s));
-    return {verified:fresh.some(s => (data.expected || []).some(word => s.toLowerCase().includes(word)))};
+    const signal=(data.expected || []).find(word=>fresh.some(s=>s.toLowerCase().includes(word)));
+    return signal ? {verified:true,signal} : {verified:false};
   }
   let state = globalThis.__luliaSiteWork;
-  if (!state || state.id !== data.sessionId) {
+  const capabilitiesOnly=mode==='capabilities';
+  if (!capabilitiesOnly && (!state || state.id !== data.sessionId)) {
     if (mode !== 'observe') return fail('This document changed. Inspect the page again.');
     state = {id:data.sessionId,staged:new Map()};
     globalThis.__luliaSiteWork=state;
   }
-  if (mode === 'observe') {
-    state.revision = data.revision;
-    state.refs = new Map();
+  if (mode === 'observe' || capabilitiesOnly) {
+    if (!capabilitiesOnly) { state.revision = data.revision; state.refs = new Map(); }
     const controls = [], readOnlyRefs=[], selector='a[href],button,select,input,textarea,[role=tab],[role=button]';
+    const available={browse:false,search:false,change:false};
+    let recognized=0;
     const main=document.querySelector('main,[role=main],#region-main') || document.body;
     const elements=new Set([...main.querySelectorAll(selector),...document.querySelectorAll(selector)]);
     for (const el of elements) {
-      if (controls.length >= 32) break;
+      if (recognized >= 32) break;
       const info = inspect(el);
       if (!info) continue;
-      const ref = 'c' + (controls.length+1);
+      const ref = 'c' + (++recognized);
+      const browse=(info.kind==='link' && ordinaryLink(el,info.localLabel)) ||
+        (info.kind==='button' && (togglesView(el,info.localLabel) || pagination(el,info.localLabel)));
+      const search=['select','search'].includes(info.kind) && !info.priv && !!getSearch(el,'');
+      if (browse) available.browse=true;
+      if (search) available.search=true;
+      if ((info.kind==='link' || info.kind==='button') && !browse && mutation.test(info.localLabel) &&
+          (!el.target || el.target==='_self') && (!el.formTarget || el.formTarget==='_self') &&
+          (!el.form?.target || el.form.target==='_self')) available.change=true;
+      if (capabilitiesOnly) continue;
       const entry = {...info,el,href:info.kind==='link' ? el.href : null,options:[]};
       const control = {ref,kind:info.kind,label:info.label.slice(0,100)};
       if (info.kind === 'select') {
@@ -132,10 +146,9 @@ export async function sitePage(origin, mode, data) {
       }
       state.refs.set(ref,entry);
       controls.push(control);
-      if ((info.kind==='link' && ordinaryLink(el,info.localLabel)) ||
-          (info.kind==='button' && (togglesView(el,info.localLabel) || pagination(el,info.localLabel))) ||
-          (['select','search'].includes(info.kind) && !info.priv && el.form?.method.toLowerCase()==='get')) readOnlyRefs.push(ref);
+      if (browse || search) readOnlyRefs.push(ref);
     }
+    if (capabilitiesOnly) return {available};
     const snippets=[];
     for (const el of main.querySelectorAll('p,dt,h2,h3,[aria-label="Learning objective" i],[aria-label="Learning objectives" i]')) {
       if (!visible(el) || el.closest(privateArea+',form,[contenteditable]') || el.querySelector('form,table,input,textarea,select')) continue;
@@ -152,7 +165,7 @@ export async function sitePage(origin, mode, data) {
           !/\b(?:student\s*(?:name|id|#|:)|learner\s*(?:name|id|#|:)|participants?|gradebook|roster|score\s*:|my name|diagnosis)\b/i.test(value)) snippets.push(value);
       if (snippets.length===2) break;
     }
-    return {controls,readOnlyRefs,...(snippets.length ? {evidence:snippets.join(' ').slice(0,750)} : {})};
+    return {controls,readOnlyRefs,available,...(snippets.length ? {evidence:snippets.join(' ').slice(0,750)} : {})};
   }
   if (state.revision !== data.revision) return fail('The reviewed page has changed.');
   const action = data.action || {}, entry = state.refs.get(action.ref);
@@ -168,13 +181,14 @@ export async function sitePage(origin, mode, data) {
     let last=null;
     for (let i=0;i<20;i++) {
       await new Promise(resolve=>setTimeout(resolve,150));
+      if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {changed:true,url:location.href};
       const now=pageSignature();
       if (now!==before && now===last && !document.querySelector('main[aria-busy=true],[role=main][aria-busy=true]')) return {changed:true,url:location.href};
       last=now;
     }
     return {changed:false};
   }
-  function getSearch(value) {
+  function getSearch(el,value) {
     if (!el.form || el.form.method.toLowerCase() !== 'get' || !el.name || !urlFor(el.form.action) ||
         /[/?&](?:assign|save|publish|update|submit|confirm|remove)(?:[/=&?.]|$)/i.test(el.form.action)) return null;
     const dest = urlFor(el.form.action);
@@ -249,7 +263,7 @@ export async function sitePage(origin, mode, data) {
     }
     if (action.kind==='fill' && ['search','text'].includes(kind)) {
       if (typeof action.value !== 'string' || !action.value.trim() || action.value.length>300 || identifier.test(action.value)) return fail('Choose short instructional text without private details.');
-      const search = kind==='search' && getSearch(action.value);
+      const search = kind==='search' && getSearch(el,action.value);
       if (search) return {navigate:search};
       if (data.readOnly) return fail('This site restricts automated submissions. Use its reading controls.');
       if (!el.form) return fail('This field may save immediately. Complete it on the teaching site.');
@@ -267,7 +281,7 @@ export async function sitePage(origin, mode, data) {
       const option = entry.options[index];
       if (kind==='select' && (!option || option.parentElement?.closest('select')!==el || option.disabled)) return fail('Choose a current option.');
       if (kind==='select' && data.expectedLabel && clean(option.label)!==data.expectedLabel) return fail('The recipient changed. Choose again.');
-      const search = !entry.priv && kind==='select' && getSearch(option.value);
+      const search = !entry.priv && kind==='select' && getSearch(el,option.value);
       if (search) return {navigate:search};
       if (data.readOnly) return fail('This site restricts automated submissions. Use its reading controls.');
       state.staged.set(el,{label:entry.localLabel,option,value:kind==='choice' ? true : option.value,
@@ -301,6 +315,7 @@ export async function sitePage(origin, mode, data) {
       (s.option && (s.option.parentElement?.closest('select')!==field || s.option.disabled || s.option.value!==s.value || clean(s.option.label)!==s.display)));
     if (changed()) return fail('A selected field changed.');
     for (const [field,s] of staged) {
+      if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
       const property=['checkbox','radio'].includes(field.type) ? 'checked' : 'value';
       const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),property)?.set;
       if (setter) setter.call(field,s.value); else field[property]=s.value;
@@ -308,6 +323,7 @@ export async function sitePage(origin, mode, data) {
       field.dispatchEvent(new Event('change',{bubbles:true}));
     }
     if (staged.length) await new Promise(resolve=>setTimeout(resolve,100));
+    if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
     if (globalThis.__luliaSiteWork!==state || changed() || (el.form && !el.form.reportValidity()) ||
         !sameDestination() || reviewedForm(false).fingerprint!==pending.fingerprint) return fail('The reviewed form changed before submission.');
     state.staged.clear();
@@ -319,7 +335,8 @@ export async function sitePage(origin, mode, data) {
   return fail('This page action is unavailable.');
 }
 
-export function siteIndicator(origin,sessionId,show) {
+export function siteIndicator(origin,sessionId,show,fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   if (location.origin!==origin || window!==window.top) return {ok:false};
   const prior=globalThis.__luliaSiteIndicator;
   if (!show) {

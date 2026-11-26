@@ -2,25 +2,26 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch as authenticatedFetch } from '@/lib/api';
-import { MAX_EXPORT_BYTES, parseReportExport } from './reportImport.mjs';
-import { instructionalSkills, learnersInClass, MAX_PRACTICE_TITLE, practiceForLearner, reviewedPractice } from './studentPractice.mjs';
+import { MAX_EXPORT_BYTES, parseReportExport, validReportPeriod } from './reportImport.mjs';
+import { instructionalSkills, learnersInClass, MAX_PRACTICE_TITLE, practiceForLearner, reviewedPractice, trackableItem } from './studentPractice.mjs';
+import PracticeFollowup from './PracticeFollowup';
 
 const input = 'mt-1 block w-full rounded-lg border border-[var(--border)] bg-white px-2 py-1.5';
 const button = 'rounded-lg bg-[#a84934] px-3 py-2 font-semibold text-white disabled:opacity-50';
 const sourceName = provider => provider === 'ixl' ? 'IXL' : 'Quill';
 const rosterLabel = student => [student.display_name, 'Class #' + student.class_number].filter(Boolean).join(' · ');
 
-export default function StudentPracticeReview({provider, classId, onReview, apiFetch = authenticatedFetch}) {
+export default function StudentPracticeReview({provider, classId, onReview, plans = [], initialPlan, onCheck, apiFetch = authenticatedFetch}) {
   if (!classId || !onReview || !['ixl','quill'].includes(provider)) return null;
-  return <StudentReview key={classId + ':' + provider} {...{provider, classId, onReview, apiFetch}} />;
+  return <StudentReview key={classId + ':' + provider} {...{provider, classId, onReview, plans, initialPlan, onCheck, apiFetch}} />;
 }
 
-function StudentReview({provider, classId, onReview, apiFetch}) {
+function StudentReview({provider, classId, onReview, plans, initialPlan, onCheck, apiFetch}) {
   const [roster, setRoster] = useState(null);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
-  const [studentId, setStudentId] = useState('');
-  const [kind, setKind] = useState('diagnostic');
+  const [studentId, setStudentId] = useState(initialPlan?.student_id || '');
+  const [kind, setKind] = useState(initialPlan ? 'export' : 'diagnostic');
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
@@ -56,12 +57,13 @@ function StudentReview({provider, classId, onReview, apiFetch}) {
         </select>
       </label>
       {kind === 'diagnostic' ? <PracticeProposal key={studentId + ':diagnostic'} {...{provider, student, onReview, kind, privateNames}} />
-        : <ExportEvidence key={studentId + ':export'} {...{provider, student, onReview, privateNames}} />}
+        : <ExportEvidence key={studentId + ':export'} {...{provider, student, onReview, privateNames, onCheck, initialPlan}}
+            plans={plans.filter(p => p.student_id === studentId && p.provider === provider)} />}
     </>}
   </section>;
 }
 
-function ExportEvidence({provider, student, onReview, privateNames}) {
+function ExportEvidence({provider, student, onReview, privateNames, plans, onCheck, initialPlan}) {
   const [report, setReport] = useState(null);
   const [classLabel, setClassLabel] = useState('');
   const [learner, setLearner] = useState('');
@@ -69,18 +71,27 @@ function ExportEvidence({provider, student, onReview, privateNames}) {
   const [target, setTarget] = useState('80');
   const [error, setError] = useState('');
   const [filtered, setFiltered] = useState(false);
+  const [dates,setDates] = useState({date_from:'',date_to:''});
   const request = useRef(0);
   const classChosen = report && (!report.classes.length || report.classes.includes(classLabel));
   const people = useMemo(() => classChosen ? learnersInClass(report, classLabel) : [], [classChosen, report, classLabel]);
   const person = people.find(row => row.key === learner);
   const validTarget = target.trim() !== '' && Number.isFinite(Number(target)) && Number(target) >= 0 && Number(target) <= 100;
-  const ranked = useMemo(() => practiceForLearner(person, report?.dated, Number(target), filtered), [report, person, target, filtered]);
+  const ranked = useMemo(() => practiceForLearner(person, report?.dated, Number(target), filtered,report?.filters), [report, person, target, filtered]);
+  const restrictedNames = useMemo(() => [...new Set([...privateNames,...(report?.records || [])
+    .flatMap(row => [row.sourceName,row.student])])],[privateNames,report]);
   const selected = ranked.items.find(row => row.item === item) || ranked.recommended;
+  const period = selected?.date ? {date_from:selected.date,date_to:selected.date} : dates;
+  const eligible = selected && trackableItem(selected.item,restrictedNames);
+  const invalidPeriod = (period.date_from || period.date_to) && !validReportPeriod(period.date_from,period.date_to);
+  const baseline = eligible && (period.date_from || period.date_to) ?
+    {item:selected.item,score:selected.score,target:Number(target),...period} : null;
 
   async function readFile(event) {
     const file = event.target.files?.[0];
     const serial = ++request.current;
     setReport(null); setClassLabel(''); setLearner(''); setItem(''); setError(''); setFiltered(false);
+    setDates({date_from:'',date_to:''});
     if (!file) return;
     try {
       if (file.size > MAX_EXPORT_BYTES) throw new Error('Choose a CSV smaller than 5 MB.');
@@ -128,6 +139,15 @@ function ExportEvidence({provider, student, onReview, privateNames}) {
         <input className={input} type="number" min="0" max="100" value={target} onChange={e => setTarget(e.target.value)} />
       </label>
       <p>{report.dated ? 'For each item, Lulia uses the latest scored day in this file.' : 'The scores reflect the report period chosen at export. This file has no row dates.'}</p>
+      {!report.dated && <fieldset className="space-y-2">
+        <legend className="font-semibold">Export dates</legend>
+        <p>Enter the period you selected in {sourceName(provider)} to compare goals across exports.</p>
+        <div className="grid grid-cols-2 gap-2">{[['date_from','Period start'],['date_to','Period end']].map(([key,label]) =>
+          <label key={key}>{label}<input type="date" className={input} value={dates[key]}
+            onChange={e => setDates({...dates,[key]:e.target.value})}/></label>)}</div>
+      </fieldset>}
+      {onCheck && plans.length > 0 && <PracticeFollowup key={classLabel + ':' + learner}
+        plans={plans} items={ranked.items} dates={dates} onCheck={onCheck} initialId={initialPlan?.id}/>}
       {(ranked.ambiguous > 0 || ranked.unscored > 0 || ranked.invalidDate > 0) && <p>
         Excluded {ranked.ambiguous} items with conflicting scores, {ranked.unscored} items without scores and {ranked.invalidDate} undated entries.
       </p>}
@@ -144,15 +164,17 @@ function ExportEvidence({provider, student, onReview, privateNames}) {
             </option>)}
           </select>
         </label>}
-        {selected && <PracticeProposal key={JSON.stringify([classLabel, learner, selected.item])}
-          {...{provider, student, onReview}} kind="export" initialSkill={selected.skill} sourceLearner={person.label}
-          privateNames={[...privateNames, person.records[0].sourceName, person.records[0].student]} />}
+        {selected && !eligible && <p>Only the public practice you choose below can be saved. This item’s title is unsuitable for score tracking.</p>}
+        {invalidPeriod && <p role="status">Enter both export dates in chronological order, or clear both fields to save only the practice plan.</p>}
+        {selected && !invalidPeriod && <PracticeProposal key={JSON.stringify([classLabel, learner, selected.item,baseline])}
+          {...{provider, student, onReview,baseline}} kind="export" initialSkill={selected.skill} sourceLearner={person.label}
+          privateNames={restrictedNames} />}
       </>}
     </>}
   </div>;
 }
 
-function PracticeProposal({provider, student, onReview, kind, privateNames, initialSkill = '', sourceLearner}) {
+function PracticeProposal({provider, student, onReview, kind, privateNames, baseline, initialSkill = '', sourceLearner}) {
   const [choice, setChoice] = useState(initialSkill || (kind === 'export' ? 'custom' : ''));
   const [custom, setCustom] = useState('');
   const [reference, setReference] = useState('');
@@ -161,7 +183,7 @@ function PracticeProposal({provider, student, onReview, kind, privateNames, init
   const [checked, setChecked] = useState(false);
   const submitting = useRef(false);
   const skill = choice === 'custom' ? custom : choice;
-  const payload = reviewedPractice({provider, student_id:student.student_id, skill, practice_ref:reference, evidence_kind:kind},privateNames);
+  const payload = reviewedPractice({provider, student_id:student.student_id, skill, practice_ref:reference, evidence_kind:kind,baseline},privateNames);
   function edit(setter, value) {
     setter(value); setChecked(false); setNotice('');
   }
@@ -202,6 +224,7 @@ function PracticeProposal({provider, student, onReview, kind, privateNames, init
     {skill && reference && !payload && <p role="status">Check that the skill and practice reference contain only instructional information. {provider === 'ixl' ? 'Use the three-character permanent skill ID.' : 'Use the public Quill title.'}</p>}
     {payload && <>
       <p>{rosterLabel(student)} · {skill} · {sourceName(provider)} · {payload.practice_ref}</p>
+      {payload.baseline && <p>Save {baseline.item} at {baseline.score} with target {baseline.target} for comparison with a later export.</p>}
       <label className="flex items-start gap-2">
         <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} />
         {sourceLearner ? 'I matched ' + sourceLearner + ' to this Lulia student and checked the practice in ' + sourceName(provider) + '.'

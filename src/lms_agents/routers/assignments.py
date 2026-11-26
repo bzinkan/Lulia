@@ -482,7 +482,7 @@ async def get_assignment(
                   standards_ids, questions, answer_key, qa_report,
                   status, file_paths, visibility, use_count, approval_status,
                   approved_at, created_at, plan_id, source_assignment_id,
-                  content_json, work_order, pack_id, renderer, version, stage
+                  content_json, work_order, pack_id, renderer, version, stage, key_corrections
            FROM assignments
            WHERE assignment_id = %s""",
         (str(assignment_id),),
@@ -499,6 +499,10 @@ async def get_assignment(
     if str(teacher_id) != str(row["teacher_id"]):
         for _k in ("teacher_id", "class_id", "work_order_id", "work_order"):
             d.pop(_k, None)
+    elif ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
+        from src.lms_agents.tools.browser_video import video_answer_sources
+        d["video_answer_sources"] = video_answer_sources(d)
+    d.pop("key_corrections", None)
     # Surface the fields the (polling) client expects at the top level, mirroring
     # the old synchronous response shape: rendered HTML lives in file_paths, and
     # qa_score/qa_approved/question_count are derived from the stored columns.

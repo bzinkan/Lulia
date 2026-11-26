@@ -1,8 +1,8 @@
 // One teacher command owns one extension session. Retrying a lost save never replays a page action.
 export function createSiteWork({base,api,bridge,update,finished,pending}) {
   let active = null;
-  function clear() {
-    if (active && !active.receipt) bridge()?.stopSiteWork(active.taskId,active.sessionId);
+  function clear(notifyExtension = true) {
+    if (notifyExtension && active && !active.receipt) bridge()?.stopSiteWork(active.taskId,active.sessionId);
     active = null;
   }
   function live(packet) {
@@ -49,7 +49,7 @@ export function createSiteWork({base,api,bridge,update,finished,pending}) {
       const observation = {host:o.host,revision:o.revision,controls:o.controls.map(c => ({
         ref:c.ref,kind:c.kind,label:c.label,...(c.options && {options:c.options.map(v => ({ref:v.ref,label:v.label}))}),
       })),...(o.evidence && {evidence:o.evidence}),...(o.capabilities && {capabilities:o.capabilities})};
-      const decision = await api(base + '/site-work/step',{message:run.message,observation,history:run.history});
+      const decision = await api(base + '/site-work/step',{message:run.message,observation,history:run.history},run.taskId);
       if (!current()) return;
       const {action} = decision;
       if (!action || !['open','click','fill','select','finish'].includes(action.kind)) throw new Error('The next site action is unavailable.');
@@ -67,7 +67,7 @@ export function createSiteWork({base,api,bridge,update,finished,pending}) {
     run.saving = true;
     update({phase:'site_saving',status:'Saving the site result in Lulia…'});
     try {
-      const saved = await api(base + '/site-work/results',run.receipt);
+      const saved = await api(base + '/site-work/results',run.receipt,run.taskId);
       if (pending?.read()?.run_id === run.receipt.run_id) pending.write(null);
       if (active !== run) return;
       active = null;
@@ -87,14 +87,15 @@ export function createSiteWork({base,api,bridge,update,finished,pending}) {
     run.receipt = {run_id:run.sessionId,host,status,summary:finalRead && run.last.summary || detail,
       recommendation:finalRead && run.last.recommendation || null,receipt:{host,status,detail},
       ...(finalRead && run.last.token && {summary_token:run.last.token})};
-    pending?.write(run.receipt);
+    pending?.write({...run.receipt,taskId:run.taskId});
     await save(run);
   }
   return {begin,observe,outcome,clear,
     restore() {
       const receipt = pending?.read();
       if (active || !receipt?.run_id || !receipt.receipt) return;
-      active = {sessionId:receipt.run_id,receipt};
+      const {taskId,...savedReceipt} = receipt;
+      active = {sessionId:receipt.run_id,taskId,receipt:savedReceipt};
       return save(active);
     },
     stop() {

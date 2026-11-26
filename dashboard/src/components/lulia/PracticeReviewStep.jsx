@@ -5,13 +5,22 @@ import { apiFetch } from '@/lib/api';
 import StudentPracticeReview from '@/components/report-share/StudentPracticeReview';
 import { problemText } from './LuliaContext';
 
-export default function PracticeReviewStep({classId, providers, requested, task, onSaved}) {
+export default function PracticeReviewStep({classId, providers, requested, task, onSaved, plans, initialPlan}) {
   const [choice,setChoice] = useState('');
   const [error,setError] = useState('');
   const [saving,setSaving] = useState(false);
   const attempt = useRef(null);
   const busy = useRef(false);
   const provider = requested || choice || (providers.length === 1 ? providers[0] : '');
+  async function saveCheck(plan, observation) {
+    const id = task.state().taskId;
+    await apiFetch('/api/v1/lulia/practice/' + encodeURIComponent(classId) + '/plans/' + encodeURIComponent(plan.id) + '/checks',
+      {method:'POST',body:JSON.stringify(observation)});
+    if (id === task.state().taskId) {
+      await task.studentPlan(plan,true);
+      await onSaved(task.state().phase === 'idle' || task.state().phase === 'practice_history');
+    }
+  }
   async function save(values) {
     if (busy.current) return false;
     busy.current = true;
@@ -48,7 +57,8 @@ export default function PracticeReviewStep({classId, providers, requested, task,
         {providers.map(id => <option key={id} value={id}>{id === 'ixl' ? 'IXL' : 'Quill'}</option>)}
       </select>
     </label>}
-    {provider && <StudentPracticeReview key={provider} provider={provider} classId={classId} apiFetch={apiFetch} onReview={save} />}
+    {provider && <StudentPracticeReview key={provider} provider={provider} classId={classId} plans={plans} initialPlan={initialPlan}
+      apiFetch={apiFetch} onCheck={saveCheck} onReview={save} />}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

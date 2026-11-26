@@ -1,6 +1,7 @@
 // Chrome serializes this function into its isolated world on the attached main frame.
 // The page's option values and control references stay in that document.
-export function practicePage(origin, command, input) {
+export function practicePage(origin, command, input, fingerprint) {
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
   const fail = error => ({error});
   if (location.origin !== origin || window !== window.top) return fail('Reattach the original teaching tab.');
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -69,6 +70,7 @@ export function practicePage(origin, command, input) {
           !/^(?:assign|suggest)(?:[ _-](?:skill|activity|practice|activity pack))?$/i.test(button.value))) continue;
       const verb = /^suggest/i.test(buttonText) ? 'Suggest' : 'Assign';
       const url = new URL(form.action);
+      if (fingerprint && !globalThis.__luliaSchoolSafety?.permitsURL(url.href)) continue;
       if (url.origin !== origin || url.username || url.password || url.search || url.hash ||
           !/(?:^|[/_-])(?:assign(?:ment)?s?|suggest(?:ion)?s?)(?:$|[/_.-])/i.test(url.pathname) ||
           /(?:delete|remove|grades?|bulk|batch|unassign|reset)/i.test(url.pathname)) continue;
@@ -131,7 +133,10 @@ export function practicePage(origin, command, input) {
   found.student.value = student.value;
   found.practice.value = activity.value;
   if (!found.form.checkValidity() || found.student.value !== student.value || found.practice.value !== activity.value) return fail('Complete the required practice form fields on the site.');
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
+  if (fingerprint && !globalThis.__luliaSchoolSafety?.permitsURL(found.form.action)) return {unsent:true};
   delete globalThis[key];
+  const referrer=location.href.split('#')[0];
   HTMLFormElement.prototype.requestSubmit.call(found.form, found.button);
-  return {submitted:true,baseline:Array.isArray(before),referrer:location.href.split('#')[0]};
+  return {submitted:true,baseline:Array.isArray(before),referrer};
 }

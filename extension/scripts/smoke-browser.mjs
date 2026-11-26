@@ -13,7 +13,7 @@ const bridge = await readFile(new URL('../../dashboard/src/lib/browserBridge.mjs
 const fixture = await readFile(new URL('../fixtures/ixl-score-grid.html', import.meta.url));
 const extensionPath = fileURLToPath(new URL('..', import.meta.url));
 const EXT = 'amkphjjhladbnifgbibnckafibhohaln';
-const source = 'Fractions with unlike denominators can be compared on a common number line.';
+const source = 'Compare fractions with unlike denominators on a common number line.';
 const practice = createPracticeFixture();
 const http = createServer((req, res) => {
   const url = new URL(req.url,'http://localhost');
@@ -22,8 +22,8 @@ const http = createServer((req, res) => {
   if (url.pathname === '/dashboard') return res.end('<main><h1>Local class</h1></main>');
   if (url.pathname === '/ixl-score-grid.html') return res.end(fixture);
   if (practice.handle(req,res)) return;
-  if (url.pathname === '/course/view.php') return res.end('<main><h1>Course materials</h1><form role="search" method="GET" action="/search"><input name="q" type="search"></form></main>');
-  if (url.pathname === '/search') return res.end('<main><h1>Results</h1><a href="/mod/page/view.php?id=13">Comparing fractions</a></main>');
+  if (url.pathname === '/course/view.php') return res.end('<main><h1>Course materials</h1><p>Find classroom activities for comparing fractions on a number line.</p><form role="search" method="GET" action="/search"><input name="q" type="search"></form></main>');
+  if (url.pathname === '/search') return res.end('<main><h1>Results</h1><p>These classroom activities compare fractions on a number line.</p><a href="/mod/page/view.php?id=13">Comparing fractions</a></main>');
   if (url.pathname === '/mod/page/view.php') return res.end('<main><h1>Comparing fractions</h1><article><p>'+source+'</p></article></main>');
   return res.end('<main>Unknown page</main>');
 });
@@ -50,7 +50,7 @@ try {
       window.providerCommands = [];
       const {connectBrowserBridge} = await import('/bridge.mjs');
       window.bridge = connectBrowserBridge({
-        extensionIds:[id],teacherId,classId,className:classId,
+        extensionIds:[id],teacherId,classId,className:classId,gradeLevel:'5',
         onReady:ready => {window.ready=ready;},
         onCommand:(text,context) => {window.received.push(text); window.providerCommands.push(context.provider); window.bridge.publish({taskId:'task-1',status:'Finding resource',messages:[{role:'user',text}]});},
         onResource:resource => window.received.push(resource),
@@ -91,6 +91,7 @@ try {
   assert.deepEqual(visibleToPanel.sort(),['Room 12','Room 14']);
   const classKey = await panel.locator('#class option').evaluateAll(options => options.find(o => o.textContent.includes('Room 12')).value);
   await panel.selectOption('#class',classKey);
+  await panel.waitForFunction(() => document.querySelector('#capability').textContent.includes('Work on this tab'));
   await panel.locator('#command').fill('Find a resource on comparing fractions.');
   await panel.locator('#ask button.primary').click();
   await first.waitForFunction(() => window.received.length === 1);
@@ -122,6 +123,7 @@ try {
     await panel.locator('#practiceActivity').selectOption({label:skill});
     await panel.locator('#practiceChoices button').click();
     await panel.waitForFunction(() => !document.querySelector('#practiceReview').hidden);
+    assert.equal(await panel.locator('#attention > #practice').isVisible(),true);
     const preview = await panel.locator('#practiceSummary').textContent();
     assert.ok(preview.includes('Drew Rowan') && preview.includes(skill) && preview.includes('Room 12'));
     await panel.locator('#practiceAllowed').check();
@@ -246,11 +248,13 @@ try {
     await cdp.send('Extensions.triggerAction',{id,targetId:tabs.targetInfos.find(t => t.url === url).targetId});
     await panel.bringToFront();
     await panel.waitForFunction(label => document.querySelector('#source').textContent.includes(label),new URL(url).hostname);
+    assert.match(await panel.locator('#capability').textContent(),provider==='ixl' ? /You suggest.*in IXL/ : /You choose.*in Quill/);
     const plan = {provider,practiceRef,evidenceKind:'diagnostic'};
     assert.equal(await other.evaluate(plan => bridge.showProviderSteps(plan),plan),false);
     assert.equal(await first.evaluate(plan => bridge.showProviderSteps(plan),plan),true);
     await panel.bringToFront();
     await panel.waitForFunction(value => !document.querySelector('#providerSteps').hidden && document.querySelector('#providerPractice').textContent === value,practiceRef);
+    assert.equal(await panel.locator('#attention > #provider').isVisible(),true);
     assert.ok((await panel.locator('#providerDirections').textContent()).includes(provider === 'ixl' ? 'star' : 'Practice Recommendations'));
     assert.equal(await first.evaluate(() => bridge.preparePractice()),false);
     assert.equal(await panel.evaluate(() => document.querySelector('#practice').hidden),true);
@@ -258,14 +262,23 @@ try {
     assert.ok(!saved.includes(practiceRef));
     await first.evaluate(() => bridge.clearProviderSteps());
     await panel.waitForFunction(() => document.querySelector('#providerSteps').hidden);
+    assert.equal(await panel.locator('#quillNavigation').isVisible(),provider === 'quill');
+    if (provider === 'quill') {
+      await panel.locator('#quillDiagnostics').click();
+      await course.waitForURL('https://www.quill.org/teachers/progress_reports/diagnostic_reports');
+      await panel.bringToFront();
+      await panel.locator('#command').fill('Open Assign Activities');
+      await panel.locator('#ask button.primary').click();
+      await course.waitForURL('https://www.quill.org/assign');
+    }
   }
-  console.log('PASS: IXL and Quill hosted-origin guides, paired delivery, reviewed instructional reference, native instructions and scoped clearing');
+  console.log('PASS: IXL and Quill guides, paired delivery, scoped clearing and Quill navigation by button and command');
   // Deliberately overlap the two app registrations, as can happen during an auth
   // transition. The older connection must stay retired after its retry interval.
   await first.evaluate(async id => {
     const {connectBrowserBridge} = await import('/bridge.mjs');
     window.replacement = connectBrowserBridge({extensionIds:[id],teacherId:'new-teacher',
-      classId:'Room 20',className:'Room 20',onReady:value => {window.newReady=value;}});
+      classId:'Room 20',className:'Room 20',gradeLevel:'5',onReady:value => {window.newReady=value;}});
   },id);
   await first.waitForFunction(() => window.newReady && !window.ready && !window.reportReady);
   await panel.bringToFront();
