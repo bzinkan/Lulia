@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 77 — Sheets that follow the teacher's own lesson plans (2026-11-25)
+
+The fifth of Brian's five. Lulia kept only headings and codes from a linked Doc, so a sheet made for a class never used the teacher's own plans.
+
+- When a linked Google Doc or PDF is read (a new version), its text goes into the class's own knowledge base (`google_integration_sync.ground_drive_text`: lane `google_drive`, the class, `original_path` `google-drive:<source>`), after every name on the teacher's class lists becomes a STUDENT_ token, so no stored passage carries a name (decision 10). A changed file replaces its old copy; a file that could not be stored is read again at the next check.
+- Passages go when their file does: removing it, unlinking it with its folder (`_prune_drive_knowledge`, also after each Drive check), or disconnecting Drive.
+- When a sheet is written for the class, the passages nearest the Topic (at most three, only within a set distance: `rag_search.search_teacher_plans`) go into the Content Agent's prompt as THE TEACHER'S OWN LESSON PLANS: their vocabulary, examples and phrasing where they fit the Topic, which they never widen (decision 29). This works on Create, which otherwise reads no knowledge base.
+- **Fixed in passing**: `rag_search.search_kb` with no teacher searched every teacher's uploads, and the Assignment crew called it that way, so with knowledge-base coverage on (Next Week, the assignments page) another teacher's materials could reach a sheet's prompt. With no teacher it now searches only the shared open lanes (`SHARED_LANES`), and both crew calls pass the teacher and class.
+- Tests: `tests/test_drive_grounding.py`.
+
 ## Phase 76 — A reteach from Classroom results (2026-11-25)
 
 The fourth of Brian's five. "Review class performance" gave a count of low grades and nothing to do with it.

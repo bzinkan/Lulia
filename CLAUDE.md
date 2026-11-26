@@ -326,6 +326,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | 74 | **A Drive pacing guide sets the week, and a Drive calendar its days off** (2026-11-25; the second of Brian's five). Pacing sheets read with the teacher's own columns, a title row and dates; their dates fill each week; Next Week offers "Use my pacing guide", which makes the sheet the class's pacing map and keeps progress; a Drive school calendar's days off open for review on the Calendar (alembic 0031). Tests: `tests/test_drive_pacing_calendar.py`. |
 | 75 | **Classroom on the Calendar, and no sheet made twice** (2026-11-25; the third of Brian's five). Coursework due in a linked course shows on its day under Due in Classroom, and Create names Classroom work already on the topic. Tests: `tests/test_classroom_on_calendar.py`. |
 | 76 | **A reteach from Classroom results** (2026-11-25; the fourth of Brian's five). Low Classroom grades on a sheet sent from Lulia name the sheet and its standards, and Make a reteach starts an 8-question reteach on Create on the teacher's tap, once. Tests: `tests/test_classroom_reteach.py`. |
+| 77 | **Sheets that follow the teacher's own lesson plans** (2026-11-25; the last of Brian's five). Linked Docs and PDFs are kept, names hidden, in the class's own knowledge base and the passages nearest the Topic shape the sheet; passages go with their file. Fixed: a search with no teacher reached every teacher's uploads. Tests: `tests/test_drive_grounding.py`. |
 
 ## Local Development
 

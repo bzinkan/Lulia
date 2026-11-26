@@ -553,6 +553,9 @@ def disconnect(teacher_id: str, provider: str) -> bool:
             (teacher_id, provider),
         )
         row = cur.fetchone()
+        if provider == "drive":
+            # The passages Lulia kept from linked Drive files go with the connection (Phase 77).
+            cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive'", (teacher_id,))
         if not row:
             return True
         # Serialize disconnect with new consent for this teacher. Google revokes all tokens

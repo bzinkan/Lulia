@@ -591,6 +591,8 @@ def remove_source(teacher_id: str, source_id: str) -> None:
             cur.execute("""UPDATE google_integration_sources SET drive_folder_id=NULL
                            WHERE drive_folder_id=%s AND directly_selected""", (source_id,))
         cur.execute("DELETE FROM google_integration_sources WHERE id=%s", (source_id,))
+        if source["provider"] == "drive":
+            _prune_drive_knowledge(cur, teacher_id)
 
 
 def pacing_preview(teacher_id: str, source_id: str) -> dict:
@@ -845,6 +847,8 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
                     "url": item["url"], "counts": {},
                 }]
             return item, data, []
+    if mime != DRIVE_SHEET and mime != "text/csv" and content.strip():
+        data["_text"] = content   # kept for the class's knowledge base, never stored with the source
     data["changes"] = {
         key: {"before": len(previous.get(key, [])), "after": len(data[key])}
         for key in ("lessons", "dates", "standards") if previous.get(key, []) != data[key]
@@ -920,6 +924,85 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
                 })
         rows.append(row)
     return {**item, "version": None}, {"assignments": rows, "calendar": classroom_due(work, item["url"], today)}, recs
+
+
+MAX_GROUNDING_CHARS = 60_000
+
+
+def _drive_path(source_id) -> str:
+    return f"google-drive:{source_id}"
+
+
+def _sections(text: str) -> list[dict]:
+    """Split a Doc's markdown or a PDF's text at its headings, for chunking."""
+    sections, heading, lines = [], None, []
+    for line in text.splitlines():
+        match = re.match(r"^\s*#{1,6}\s+(.+)", line)
+        if match:
+            if any(part.strip() for part in lines):
+                sections.append({"page": None, "heading": heading, "text": "\n".join(lines).strip()})
+            heading, lines = match.group(1).strip()[:200], []
+        else:
+            lines.append(line)
+    if any(part.strip() for part in lines):
+        sections.append({"page": None, "heading": heading, "text": "\n".join(lines).strip()})
+    return sections
+
+
+def ground_drive_text(teacher_id: str, source: dict, item: dict, text: str) -> int:
+    """Keep a linked Doc's or PDF's text in the class's own knowledge base, so sheets
+    for the class can follow the teacher's plans (Phase 77).
+
+    Names on the teacher's class lists become STUDENT_ tokens before anything is
+    stored, so no stored passage, and no prompt built from one, carries a name
+    (decision 10). The old copy of the file is replaced. Returns the chunks stored.
+    """
+    from src.lms_agents.tools.content_ingestion_core import ingest_sections
+    from src.lms_agents.tools.roster_privacy import load_roster
+    with transaction() as cur:
+        roster = load_roster(cur, teacher_id)
+        cur.execute("SELECT grade_level, subject FROM classes WHERE class_id = %s AND teacher_id = %s",
+                    (source["class_id"], teacher_id))
+        cls = cur.fetchone() or {}
+        cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive' AND original_path = %s",
+                    (teacher_id, _drive_path(source["id"])))
+    sections = _sections(roster.hide(text[:MAX_GROUNDING_CHARS]))
+    result = ingest_sections(
+        sections, name=f"{item['name']} · Drive {source['id']}", teacher_id=teacher_id,
+        subject=cls.get("subject"), grade_level=cls.get("grade_level"), upload_lane="google_drive",
+        file_type="google_drive", original_path=_drive_path(source["id"]), class_id=str(source["class_id"]), scope="class",
+    )
+    return int(result.get("chunk_count") or 0)
+
+
+async def _ground(teacher_id: str, source: dict, item: dict, text: str) -> None:
+    """Store a file's text for the class; if that fails, read the file again next check."""
+    try:
+        await asyncio.to_thread(ground_drive_text, teacher_id, source, item, text)
+    except Exception as exc:
+        log.warning("drive_grounding_failed", extra={"category": type(exc).__name__})
+        with transaction() as cur:
+            cur.execute("UPDATE google_integration_sources SET version = NULL WHERE id = %s AND teacher_id = %s",
+                        (source["id"], teacher_id))
+
+
+def _prune_drive_knowledge(cur, teacher_id: str) -> int:
+    cur.execute(
+        """DELETE FROM knowledge_sources ks
+            WHERE ks.teacher_id = %s AND ks.upload_lane = 'google_drive'
+              AND NOT EXISTS (SELECT 1 FROM google_integration_sources s
+                               WHERE s.teacher_id = ks.teacher_id AND s.provider = 'drive'
+                                 AND s.class_id = ks.class_id AND ks.original_path = 'google-drive:' || s.id::text)""",
+        (teacher_id,),
+    )
+    return cur.rowcount
+
+
+def prune_drive_knowledge(teacher_id: str) -> int:
+    """Drop stored Drive passages whose file is no longer linked (removed, unlinked
+    with its folder, or disconnected)."""
+    with transaction() as cur:
+        return _prune_drive_knowledge(cur, teacher_id)
 
 
 def _lulia_sheet_for(teacher_id: str, course_id: str, coursework_id: str) -> dict | None:
@@ -1333,13 +1416,17 @@ async def refresh_sources(
             today = datetime.now(timezone.utc).date()
         for source in sources:
             try:
+                text = None
                 if provider == "drive":
                     api.check_current = partial(asyncio.to_thread, _check_drive_source, teacher_id, revision, lease, source)
                     result = await _read_drive(api, source)
+                    text = result[1].pop("_text", None) if result[1] else None
                 else:
                     result = await _read_classroom(api, source, today)
                 if await asyncio.to_thread(_write_source, teacher_id, provider, revision, lease, source, *result):
                     updated += 1
+                    if text:
+                        await _ground(teacher_id, source, result[0], text)
             except SyncError as exc:
                 if exc.code == "source_changed":
                     continue
@@ -1364,6 +1451,11 @@ async def refresh_sources(
         raise
     finally:
         await asyncio.to_thread(_finish_refresh, teacher_id, provider, revision, lease, updated, not claim[2])
+        if provider == "drive":
+            try:
+                await asyncio.to_thread(prune_drive_knowledge, teacher_id)
+            except Exception as exc:  # cleanup only; the next check tries again
+                log.warning("drive_knowledge_prune_failed", extra={"category": type(exc).__name__})
     log.info("Google refresh finished: provider=%s updated=%s failed=%s", provider, updated, failed)
     return {"updated": updated, "failed": failed}
 
