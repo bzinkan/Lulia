@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 76 — A reteach from Classroom results (2026-11-25)
+
+The fourth of Brian's five. "Review class performance" gave a count of low grades and nothing to do with it.
+
+- When a Classroom assignment came from a Lulia sheet (its draft receipt names the courseWork, `_lulia_sheet_for`), the card names the sheet and its standards ("3 of 6 returned grades on your Lulia sheet “Comparing fractions” (5.NF.2) are below 70%") and carries the sheet's id. Other coursework keeps the count alone.
+- **Make a reteach** on that card (Dashboard and Next Week) runs on the teacher's tap only (`POST /integrations/google/recommendations/{id}/reteach`, `reteach_from_results`), through the same Create path as Lulia's own reteach: an 8-question worksheet, a topic built by code from the stored sheet, its standards kept, class-list names hidden. A second tap opens the reteach already started (`reteach_assignment_id` / `reteach_thread_id` on the card survive the next Classroom check), and the button becomes **Open the reteach**, which opens it on Create (`/create?thread=`).
+- Only counts of returned grades are read, as before; no student's name or work.
+- Tests: `tests/test_classroom_reteach.py`.
+
 ## Phase 75 — Classroom on the Calendar, and no sheet made twice (2026-11-25)
 
 The third of Brian's five. Classroom coursework only showed as "due this week" cards.

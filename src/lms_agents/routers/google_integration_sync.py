@@ -147,6 +147,13 @@ async def recommendations(teacher_id: Teacher, class_id: UUID | None = None):
         return {"recommendations": await asyncio.to_thread(sync.recommendations, teacher_id, str(class_id) if class_id else None)}
 
 
+@router.post("/recommendations/{recommendation_id}/reteach")
+async def reteach(recommendation_id: UUID, teacher_id: Teacher):
+    """Make a reteach for the Lulia sheet behind a Classroom results card (on the teacher's tap)."""
+    with service_errors():
+        return await sync.reteach_from_results(teacher_id, str(recommendation_id))
+
+
 @router.delete("/recommendations/{recommendation_id}", status_code=204)
 async def dismiss_recommendation(recommendation_id: UUID, teacher_id: Teacher):
     with service_errors():

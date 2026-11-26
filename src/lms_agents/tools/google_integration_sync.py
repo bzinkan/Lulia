@@ -904,12 +904,105 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
             counts = aggregate_returned_grades(submissions, entry["maxPoints"])
             row["counts"] = counts
             if detail := grade_recommendation(counts):
+                # A sheet sent from Lulia is named, with its standards, and can be retaught on tap (Phase 76).
+                sheet = None
+                if source.get("teacher_id"):
+                    sheet = await asyncio.to_thread(_lulia_sheet_for, str(source["teacher_id"]), source["external_id"], assignment)
+                if sheet:
+                    codes = [str(code) for code in sheet["standards_ids"] or [] if code][:3]
+                    standards = f" ({', '.join(codes)})" if codes else ""
+                    detail = (f"{counts['below_70']} of {counts['graded']} returned grades on your Lulia sheet "
+                              f"“{sheet['title']}”{standards} are below 70%. Make a reteach for it, or review the assignment first.")
+                    counts = {**counts, "assignment_id": sheet["assignment_id"]}
                 recs.append({
                     "key": f"results:{assignment}", "kind": "reteach", "title": "Review class performance",
                     "detail": detail, "url": source_link, "counts": counts,
                 })
         rows.append(row)
     return {**item, "version": None}, {"assignments": rows, "calendar": classroom_due(work, item["url"], today)}, recs
+
+
+def _lulia_sheet_for(teacher_id: str, course_id: str, coursework_id: str) -> dict | None:
+    """The Lulia sheet a Classroom assignment was sent from, if it was (its draft receipt)."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT a.assignment_id::text AS assignment_id, a.title, a.standards_ids
+                 FROM google_classroom_draft_receipts r
+                 JOIN assignments a ON a.assignment_id = r.assignment_id AND a.teacher_id = r.teacher_id
+                WHERE r.teacher_id = %s AND r.course_id = %s AND r.google_draft_id = %s AND r.status = 'created'
+                ORDER BY r.version DESC LIMIT 1""",
+            (teacher_id, course_id, coursework_id),
+        )
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+async def reteach_from_results(teacher_id: str, recommendation_id: str) -> dict:
+    """Make a reteach for the Lulia sheet behind a "Review class performance" card (Phase 76).
+
+    It runs on the teacher's tap only, through the same Create path as Lulia's own
+    reteach: the topic is built by code from the stored sheet, its standards are kept,
+    and class-list names are hidden. A second tap opens the one already started.
+    """
+    from src.lms_agents.tools import lulia_drafts
+    from src.lms_agents.tools.roster_privacy import load_roster
+    with transaction() as cur:
+        cur.execute(
+            """SELECT class_id::text AS class_id, counts FROM google_integration_recommendations
+                WHERE id = %s AND teacher_id = %s AND kind = 'reteach' AND active AND dismissed_at IS NULL""",
+            (recommendation_id, teacher_id),
+        )
+        rec = cur.fetchone()
+        counts = (rec or {}).get("counts") or {}
+        if not rec or not counts.get("assignment_id"):
+            raise SyncError("not_found", "There is no Lulia sheet behind this card.", 404)
+        if counts.get("reteach_assignment_id"):
+            cur.execute("SELECT status FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                        (counts["reteach_assignment_id"], teacher_id))
+            made = cur.fetchone()
+            if made and made["status"] in ("generating", "complete", "prepared"):
+                return {"assignment_id": counts["reteach_assignment_id"], "thread_id": counts.get("reteach_thread_id"),
+                        "started": False}
+        cur.execute(
+            """UPDATE google_integration_recommendations
+                  SET counts = (counts - 'reteach_assignment_id' - 'reteach_thread_id') || '{"reteach_claim": true}'::jsonb
+                WHERE id = %s AND teacher_id = %s AND NOT counts ? 'reteach_claim' RETURNING id""",
+            (recommendation_id, teacher_id),
+        )
+        if not cur.fetchone():
+            raise SyncError("reteach_running", "A reteach for this sheet is already being made.", 409)
+        sheet = lulia_drafts._sheet(cur, teacher_id, counts["assignment_id"])
+        roster = load_roster(cur, teacher_id)
+
+    def release(extra: dict | None = None):
+        with transaction() as cur:
+            cur.execute(
+                "UPDATE google_integration_recommendations SET counts = (counts - 'reteach_claim') || %s WHERE id = %s AND teacher_id = %s",
+                (Json(extra or {}), recommendation_id, teacher_id),
+            )
+
+    if not sheet:
+        release()
+        raise SyncError("not_found", "The sheet behind this card is gone.", 404)
+    order = sheet.get("work_order") if isinstance(sheet.get("work_order"), dict) else {}
+    topic = roster.hide(lulia_drafts.reteach_topic(order.get("topic") or sheet.get("title") or "this skill", {}))
+    codes = [str(code) for code in sheet.get("standards_ids") or [] if code]
+    lead = (f"A reteach of {sheet.get('title')}: {counts.get('below_70')} of {counts.get('graded')} returned grades "
+            "in Google Classroom were below 70%.")
+    conn = get_connection()
+    try:
+        made = await lulia_drafts._run_make(conn, teacher_id, rec["class_id"], topic, codes, lead,
+                                            lulia_drafts.RETEACH_QUESTIONS, False)
+    except lulia_drafts.DraftProblem as exc:
+        release()
+        raise SyncError("reteach_failed", str(exc), 409) from None
+    except Exception:
+        release()
+        raise
+    finally:
+        conn.close()
+    release({"reteach_assignment_id": made["assignment_id"], "reteach_thread_id": made["thread_id"]})
+    return {**made, "started": True}
 
 
 _SMALL_WORDS = frozenset("""about after again also and any are because been before being both but can could did
@@ -1072,7 +1165,10 @@ def _write_source(teacher_id, provider, revision, lease, source, item=None, data
                    (id,source_id,teacher_id,class_id,provider,dedupe_key,kind,title,detail,url,counts)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    ON CONFLICT (source_id,dedupe_key) DO UPDATE SET active=true,title=EXCLUDED.title,
-                       detail=EXCLUDED.detail,url=EXCLUDED.url,counts=EXCLUDED.counts""",
+                       detail=EXCLUDED.detail,url=EXCLUDED.url,
+                       counts=EXCLUDED.counts || jsonb_strip_nulls(jsonb_build_object(
+                           'reteach_assignment_id', google_integration_recommendations.counts->'reteach_assignment_id',
+                           'reteach_thread_id', google_integration_recommendations.counts->'reteach_thread_id'))""",
                 (str(uuid4()), source["id"], teacher_id, source["class_id"], provider, rec["key"],
                  rec["kind"], rec["title"], rec["detail"], rec["url"], Json(rec["counts"])),
             )
