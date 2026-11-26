@@ -30,7 +30,7 @@ export function destinationKey({ origin, tabId, teacherId, classId }) {
 export function capabilityForPanel(attachment, capabilities, armed=false) {
   if (!attachment) return '';
   if (attachment.mode==='fixture') return 'Open this fictional report to review it in the selected class.';
-  if (attachment.mode==='video') return 'Find a video for your class grade. You can also make a gradable worksheet or teaching slides with questions.';
+  if (attachment.mode==='video') return 'Preview a video for your class grade. Find another or use it for a gradable worksheet or slides with questions.';
   if (attachment.mode==='export') return attachment.provider==='quill'
     ? 'Lulia can plan from your Quill diagnostic or export and open the assignment page. You choose the students and assign the pack in Quill.'
     : 'Lulia can build a growth plan from your IXL export or reviewed diagnostic. You suggest the skill to the student in IXL.';
@@ -79,7 +79,9 @@ export function snapshotForPanel(value = {}) {
       if (snapshot.taskId && validId(value.videoSlidesId)) snapshot.videoSlidesId = value.videoSlidesId;
       if (snapshot.taskId && value.retryVideoMaterial === true && !snapshot.working &&
           !snapshot.worksheetThreadId && !snapshot.videoSlidesId) snapshot.retryVideoMaterial = true;
-      if (snapshot.taskId && value.canCreateVideoSlides === true && !snapshot.working && !snapshot.videoSlidesId)
+      if (value.videoChoicePending === true && !snapshot.working && !snapshot.worksheetThreadId && !snapshot.videoSlidesId)
+        snapshot.videoChoicePending = true;
+      if (!snapshot.videoChoicePending && snapshot.taskId && value.canCreateVideoSlides === true && !snapshot.working && !snapshot.videoSlidesId)
         snapshot.canCreateVideoSlides = true;
     }
   }

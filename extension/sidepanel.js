@@ -31,7 +31,9 @@ function render(next) {
   if (scope !== staleScope) { resetForm(); staleScope = scope; }
   state = next;
   const paired = Boolean(next.pair);
-  if (submitting && (submitting.taskId !== next.snapshot.taskId || submitting.pair !== next.pair || held)) submitting = null;
+  if (submitting && (submitting.taskId !== next.snapshot.taskId || submitting.pair !== next.pair || held ||
+    next.snapshot.working || (submitting.choiceUrl &&
+      (!next.snapshot.videoChoicePending || submitting.choiceUrl !== next.snapshot.worksheetVideo?.url)))) submitting = null;
   const waiting = !!submitting && Date.now() < submitting.until;
   const missed = !!submitting && !waiting;
   const working = !held && (waiting || next.snapshot.working === true);
@@ -65,7 +67,10 @@ function render(next) {
   else if (next.snapshot.worksheetState === 'delayed') detail = 'Your video is available while you check the worksheet in Lulia.';
   else if (next.snapshot.worksheetState === 'pending') detail = 'You can watch now while Lulia prepares the worksheet.';
   else if (next.snapshot.videoSlidesId) detail = 'Your teaching slides and presenter notes are in Lulia.';
-  el('resultDetail').textContent = detail;
+  const choosing = !!video && !working && next.snapshot.videoChoicePending === true;
+  el('videoChoices').hidden = !choosing;
+  el('openFullResults').classList.toggle('primary',!choosing);
+  el('resultDetail').textContent = choosing ? '' : detail;
   const resultKey = video ? JSON.stringify([next.pair,next.snapshot.taskId,video.url]) : '';
   if (video && next.snapshot.videoFound && resultKey !== displayedVideo) {
     requestAnimationFrame(() => {
@@ -106,7 +111,7 @@ function render(next) {
     : next.snapshot.worksheetState === 'pending' ? 'View worksheet progress in Lulia' : 'Open worksheet in Lulia';
   el('retryWorksheet').hidden = !video || (next.snapshot.worksheetState !== 'failed' && !next.snapshot.retryVideoMaterial);
   el('retryWorksheet').textContent = next.snapshot.retryVideoMaterial ? 'Retry with this video' : 'Retry worksheet with this video';
-  el('createVideoSlides').hidden = !video || !next.snapshot.canCreateVideoSlides;
+  el('createVideoSlides').hidden = !video || choosing || !next.snapshot.canCreateVideoSlides;
   el('openVideoSlides').hidden = !video || !next.snapshot.videoSlidesId;
   el('openStudentSlides').hidden = !video || !next.snapshot.worksheetAssignmentId;
   const site=next.siteWork;
@@ -292,6 +297,12 @@ el('openWorksheet').onclick = () => act('openWorksheet');
 el('class').onchange = event => act('pair',{key:event.target.value});
 el('stop').onclick = () => { submitting = null; void act('stop'); };
 el('retryWorksheet').onclick = () => act(state?.snapshot.retryVideoMaterial ? 'retryVideoMaterial' : 'retryWorksheet');
+el('videoChoices').onclick = event => {
+  const choice = event.target.closest('button')?.dataset.videoChoice;
+  if (choice && state?.snapshot.videoChoicePending) {
+    void submitTask('chooseVideo',{choice,videoUrl:state.snapshot.worksheetVideo.url});
+  }
+};
 el('createVideoSlides').onclick = () => submitTask('createVideoSlides');
 el('openVideoSlides').onclick = () => act('openVideoSlides');
 el('openStudentSlides').onclick = () => act('openStudentSlides');
@@ -320,7 +331,8 @@ el('checkPractice').onclick = () => act('checkPractice',{nonce:state.practice.no
 el('cancelPractice').onclick = () => act('cancelPractice',{nonce:state.practice.nonce});
 async function submitTask(type, data = {}) {
   if (!state || el('ask').querySelector('button.primary').disabled) return false;
-  submitting = {pair:state.pair,taskId:state.snapshot.taskId,until:Date.now()+10000};
+  submitting = {pair:state.pair,taskId:state.snapshot.taskId,until:Date.now()+10000,
+    choiceUrl:state.snapshot.videoChoicePending && state.snapshot.worksheetVideo?.url};
   render(state);
   el('taskProgress').scrollIntoView({block:'nearest'});
   if (await act(type,data)) return true;

@@ -8,6 +8,25 @@ const validVideo = video => typeof video?.title === 'string' && !!video.title.tr
 export const awaitingWorksheet = status => status === 'pending' || status === 'delayed';
 const delayedWorksheet = 'This worksheet is taking longer than usual. You can check it in Lulia or start another task.';
 
+const videoSteps = ['find_video','make_video_worksheet','make_video_slides'];
+const laterVideoSteps = ['stage_next_week','prepare_classroom'];
+const candidatePrompt = 'Watch the video, then choose another, make a worksheet, or make slides with questions.';
+
+function followupVideoChoice(message, suggested) {
+  const text = message.trim().replace(/[.!?]+$/, '').toLowerCase();
+  if (/https?:\/\//.test(text)) return null;
+  const alternate = /\b(?:find|show|try|pick|choose|suggest)\s+(?:me\s+)?(?:an? )?(?:another|different|shorter|longer)\b/;
+  if (alternate.test(text) || /^(?:no(?:pe)?$|no[, ]+(?:thanks|not this|not that)|not (?:this|that) one|(?:an? )?(?:another|different|shorter|longer)\b|i (?:do not|don't|don’t) (?:like|want) (?:it|this|that))/.test(text)) return 'another';
+  if (/^(?:(?:yes|okay|ok|sure|please|great|that (?:one )?works|this (?:one )?works|i like (?:it|this one|that one))[,!.\s]+)?(?:(?:use|keep) (?:this|that)(?: (?:one|video))?(?: and | to |, )?)?(?:make|create|build|generate|prepare)\s+(?:(?:me|a|the|some|teaching|slide|class|video)\s+)*(?:worksheet|work sheet|slides|presentation)\b/.test(text)
+      && !/\b(?:about|instead|another|different|find|search|on the topic of)\b/.test(text)) {
+    return /\b(?:slides|presentation)\b/.test(text) ? 'slides' : 'worksheet';
+  }
+  if (/^(?:yes|ok|okay|sure|use (?:it|this(?: one| video)?|that(?: one| video)?)|go ahead|this (?:one )?works)$/.test(text)) {
+    return suggested === 'make_video_slides' ? 'slides' : suggested === 'make_video_worksheet' ? 'worksheet' : null;
+  }
+  return null;
+}
+
 const blank = () => ({
   taskId: crypto.randomUUID(), messages: [], phase: 'idle', status: '', request: '', proposal: null,
   fact: null, resource: null, material: null, dueDate: '', dueTime:'', requestedCourse:'', requireCourseChoice:false,
@@ -28,6 +47,7 @@ export function panelSnapshot({taskId, messages, status, phase, material, materi
     snapshot.worksheetVideo = {title:foundVideo.video.title,url:foundVideo.video.url};
     if (foundVideo.fresh) snapshot.videoFound = true;
   }
+  if (phase === 'choose_video' && snapshot.worksheetVideo) snapshot.videoChoicePending = true;
   if (snapshot.worksheetVideo && nativeId.test(videoSlidesId)) snapshot.videoSlidesId = videoSlidesId;
   if (snapshot.worksheetVideo && phase === 'error' && retryVideoMaterial && !snapshot.worksheetThreadId && !snapshot.videoSlidesId) snapshot.retryVideoMaterial = true;
   if (snapshot.worksheetVideo && phase === 'done' && !snapshot.videoSlidesId) snapshot.canCreateVideoSlides = true;
@@ -76,9 +96,28 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   let referencedVideo = null;
   let verifiedEvidence = null;
   let refreshedEvidence = false;
+  let selectedForMaterial = null;
   const skippedVideos = new Set();
   let remaining = [];
   let retryWork = null;
+  const searchState = restore?.videoSelection;
+  if (restore?.taskId && searchState && videoSteps.includes(searchState.step) &&
+      typeof searchState.topic === 'string' && searchState.topic.trim() && Array.isArray(searchState.excluded)) {
+    for (const id of searchState.excluded) if (/^[\w-]{11}$/.test(id)) skippedVideos.add(id);
+    remaining = [searchState.step,...(searchState.after || []).filter(s => laterVideoSteps.includes(s))];
+    const video = current.foundVideo?.video;
+    const candidate = validVideo(video) && !skippedVideos.has(new URL(video.url).searchParams.get('v'));
+    const proposal = {topic:searchState.topic,directions:searchState.directions,video_language:searchState.language,
+      due_date:searchState.dueDate,due_time:searchState.dueTime};
+    current = {...current,taskId:restore.taskId,proposal,videoSelection:searchState,requestedCourse:searchState.requestedCourse || '',
+      requireCourseChoice:!!searchState.requestedCourse,studentSlides:searchState.studentSlides === true,
+      phase:candidate ? 'choose_video' : 'error',status:candidate ? candidatePrompt : 'Retry to continue this video search.',
+      foundVideo:candidate ? current.foundVideo : null};
+    activeCommandId = current.taskId;
+    retryWork = skippedVideos.size < 100 ? advance : null;
+    if (!retryWork) current.status = 'You have skipped 100 videos for this search. Start a new search with a different topic.';
+    if (candidate) referencedVideo = {id:new URL(video.url).searchParams.get('v'),url:video.url,video,language:searchState.language || video.language,recover:true};
+  }
   const interrupted = restore?.pendingVideoMaterial;
   if (current.foundVideo && nativeId.test(interrupted?.operationId) &&
       ['make_video_slides','make_video_worksheet'].includes(interrupted.step) &&
@@ -86,6 +125,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     const video = current.foundVideo.video;
     operation = interrupted.operationId;
     const id = new URL(video.url).searchParams.get('v');
+    selectedForMaterial = id;
     referencedVideo = {id,url:video.url,video,language:interrupted.language,recover:true};
     const after = Array.isArray(interrupted.after) ? interrupted.after.filter(s => ['stage_next_week','prepare_classroom'].includes(s)) : [];
     remaining = [interrupted.step,...after];
@@ -143,12 +183,12 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     videoReviewToken = null;
     videoApproved = false;
     skippedVideos.clear();
-    update({taskId:crypto.randomUUID(), phase:'stopped', status:'Stopped. Work already made remains in Create.', resource:null,videoReview:null});
+    update({taskId:crypto.randomUUID(), phase:'stopped', status:'Stopped. Work already made remains in Create.', resource:null,videoReview:null,videoSelection:null,foundVideo:null});
   }
   function fail(err) {
     reportOutcome('failed');
     const msg = err instanceof Error ? err.message : 'The task could not continue.';
-    const retryVideoMaterial = current.phase === 'making' && ['make_video_slides','make_video_worksheet'].includes(remaining[0]);
+    const retryVideoMaterial = !!current.pendingVideoMaterial && current.phase === 'making' && ['make_video_slides','make_video_worksheet'].includes(remaining[0]);
     update({phase:'error',status:msg,retryVideoMaterial});
   }
 
@@ -176,7 +216,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     update({phase:'making',status:'Finding a YouTube video and checking it for this class…'});
     let response;
     try {
-      response = await api(base + '/video', {operation_id:operation,topic:proposal.topic,
+      response = await api(base + '/video', {operation_id:operation,topic:current.videoSelection?.queryTopic || proposal.topic,
         ...(id && !skippedVideos.has(id) && {video_id:id}), ...(language && {video_language:language}),
         ...(skippedVideos.size && {excluded_video_ids:[...skippedVideos]}),
         ...(videoApproved && videoReviewToken && {video_review_token:videoReviewToken})},current.taskId);
@@ -190,6 +230,8 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     }
     if (token !== version) return null;
     if (response.video_review) {
+      const reviewId = watchLink.test(response.video_review.url) && new URL(response.video_review.url).searchParams.get('v');
+      if (skippedVideos.has(reviewId)) throw new Error('No different video was found. Try refining the search.');
       pauseVideoReview(response.video_review);
       return null;
     }
@@ -201,12 +243,20 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     videoApproved = false;
     const handoff = response.video_source_token;
     const videoId = new URL(video.url).searchParams.get('v');
+    if (skippedVideos.has(videoId)) throw new Error('No different video was found. Try refining the search.');
     if (id && !skippedVideos.has(id) && id !== videoId) throw new Error('Lulia could not verify the selected YouTube video. Try again.');
     verifiedEvidence = {url:video.url,language:language || video.language,token:handoff};
     referencedVideo = {operation,id:videoId,url:video.url,video,language:language || video.language,token:handoff};
     update({foundVideo:{taskId:current.taskId,video,fresh:true}});
     if (!finding && !handoff) throw new Error('Video found. Retry to verify it before creating class material.');
     return referencedVideo;
+  }
+
+  function searchDetails(step) {
+    const p = current.proposal;
+    return {step,topic:p.topic,directions:p.directions || '',language:p.video_language || null,after:remaining.slice(1),
+      excluded:[...skippedVideos],studentSlides:current.studentSlides,requestedCourse:current.requestedCourse,
+      dueDate:p.due_date,dueTime:p.due_time};
   }
 
   async function advance(token) {
@@ -257,26 +307,28 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         }
         return;
       }
-      if (['find_video','make_video_worksheet','make_video_slides','make_material'].includes(step)) {
+      if (videoSteps.includes(step) || step === 'make_material') {
         const videoSlides = step === 'make_video_slides', videoWorksheet = step === 'make_video_worksheet';
         const finding = step === 'find_video';
         operation ||= crypto.randomUUID();
         let selected;
         if (finding || videoWorksheet || videoSlides) {
           if (videoWorksheet) update({material:null,materialTaskId:null,publishedUrl:''});
+          if ((finding || !selectedForMaterial) && !current.videoSelection) {
+            update({videoSelection:searchDetails(step)});
+          }
           selected = await checkedVideo(proposal,token,finding);
           if (!selected || token !== version) return;
-          if (finding) {
+          if (finding || selectedForMaterial !== selected.id) {
             say('assistant','I found ' + selected.video.title + ' for this class.');
-            operation = null;
-            remaining.shift();
-            completed.add(step);
-            continue;
+            update({phase:'choose_video',status:candidatePrompt});
+            return;
           }
         }
-        const status = videoSlides ? 'Creating teaching slides and questions from your video…' :
-          videoWorksheet ? 'Preparing your worksheet from this video…' : 'Starting the material in Create…';
-        update({phase:'making',status,...(selected && {pendingVideoMaterial:{operationId:operation,step,topic:proposal.topic,
+        const status = videoSlides ? 'Creating teaching slides and questions. Target time is 3–5 minutes.' :
+          videoWorksheet ? 'Preparing your worksheet. Target time is 3–5 minutes.' : 'Starting the material in Create…';
+        const startedAt = current.pendingVideoMaterial?.operationId === operation && current.pendingVideoMaterial.startedAt || Date.now();
+        update({phase:'making',status,videoSelection:null,...(selected && {pendingVideoMaterial:{operationId:operation,startedAt,step,topic:proposal.topic,
           directions:proposal.directions || '',language:selected.language || null,studentSlides:current.studentSlides,
           after:remaining.slice(1),requestedCourse:current.requestedCourse,dueDate:proposal.due_date,dueTime:proposal.due_time}})});
         const body = {operation_id:operation,directions:proposal.directions || '',
@@ -403,10 +455,71 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     try { await work(token); } catch (error) { if (token === version) fail(error); }
     finally { if (token === version) busy = false; }
   }
+  function refineVideoQuery(search, message) {
+    // Generic rejection keeps any earlier preference. A new direction refines the same lesson topic.
+    const generic = /^(?:no(?:pe)?[,!. ]*)?(?:(?:please )?(?:find|show|try|pick|choose|suggest) (?:me )?)?(?:a different|another|different)(?: (?:one|video))?(?: please)?[.?! ]*$/i;
+    if (!message || generic.test(message) || message.length <= 6) return search;
+    return {...search,queryTopic:(search.topic.slice(0,100) + ' · ' + message).slice(0,180)};
+  }
+
+  async function chooseVideo(choice,taskId,videoUrl,refinement = '') {
+    if (disposed || busy || current.phase !== 'choose_video' || current.taskId !== taskId ||
+        current.foundVideo?.taskId !== taskId || current.foundVideo.video.url !== videoUrl ||
+        !['another','worksheet','slides'].includes(choice)) return;
+    const id = new URL(videoUrl).searchParams.get('v');
+    if (choice === 'another') {
+      skippedVideos.add(id);
+      selectedForMaterial = null;
+      referencedVideo = null;
+      verifiedEvidence = null;
+      recheckVideoId = null;
+      approvedWatchId = null;
+      videoApproved = false;
+      videoReviewToken = null;
+      operation = null;
+      const search = refineVideoQuery(current.videoSelection,refinement);
+      update({phase:'making',foundVideo:null,status:'Finding another video for your class…',
+        proposal:{...current.proposal,video_id:null},videoSelection:{...search,excluded:[...skippedVideos]}});
+      if (skippedVideos.size >= 100) {
+        remaining = [];
+        retryWork = null;
+        reportOutcome('failed');
+        update({phase:'error',status:'You have skipped 100 videos for this search. Start a new search with a different topic.'});
+        return;
+      }
+    } else {
+      selectedForMaterial = id;
+      const step = choice === 'slides' ? 'make_video_slides' : 'make_video_worksheet';
+      remaining = [step,...remaining.slice(1)];
+      const source = current.foundVideo.video;
+      if (referencedVideo?.id !== id) referencedVideo = {id,url:videoUrl,video:source,language:source.language,recover:true};
+      const directions = refinement ? [current.proposal.directions,refinement].filter(Boolean).join(' ').slice(0,800) : current.proposal.directions;
+      update({phase:'making',status:'Starting your ' + (choice === 'slides' ? 'slides' : 'worksheet') + '…',
+        proposal:{...current.proposal,directions,video_id:id}});
+    }
+    await run(advance);
+  }
+
   async function command(text, context = {}) {
     const message = String(text || '').trim().slice(0,800);
     if (!message || busy || disposed) return;
     if (['work_on_site','site_saving','site_save_error'].includes(current.phase)) return;
+    if (current.videoSelection && ['choose_video','error','video_skipped'].includes(current.phase)) {
+      const choice = followupVideoChoice(message,current.videoSelection.step);
+      if (choice === 'another' && current.phase !== 'choose_video') {
+        if (skippedVideos.size >= 100) return;
+        say('user',message);
+        update({phase:'making',status:'Finding another video for your class…',foundVideo:null,
+          proposal:{...current.proposal,video_id:null},videoSelection:refineVideoQuery(current.videoSelection,message)});
+        await run(advance);
+        return;
+      }
+      if (choice && current.phase === 'choose_video') {
+        say('user',message);
+        await chooseVideo(choice,current.taskId,current.foundVideo.video.url,message);
+        return;
+      }
+    }
     if (!['error','practice_unconfirmed','worksheet_pending','worksheet_delayed','worksheet_failed'].includes(current.phase)) reportOutcome('stopped');
     site.clear();
     onOpen();
@@ -417,6 +530,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     recheckVideoId = null;
     approvedWatchId = null;
     refreshedEvidence = false;
+    selectedForMaterial = null;
     remaining = [];
     completed.clear();
     verifiedReceipts.clear();
@@ -437,7 +551,9 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       video:previous?.url === selectedUrl ? previous : null,
       language:(previous?.url === selectedUrl && previous.language) || (verifiedEvidence?.url === selectedUrl && verifiedEvidence.language),
       token:verifiedEvidence?.url === selectedUrl ? verifiedEvidence.token : null} : null;
-    update({taskId:crypto.randomUUID(), phase:'planning',status:'Planning the next step…',request:message,videoReview:null,worksheetState:null,foundVideo:null,videoSlidesId:null,studentSlides:false,pendingVideoMaterial:null,
+    // Asking for material from an exact watch link or the attached watch page is itself a source choice.
+    selectedForMaterial = referencedVideo?.id || message.match(/https:\/\/(?:www\.)?youtube\.com\/watch\?v=([\w-]{11})(?![\w-])|https:\/\/youtu\.be\/([\w-]{11})(?![\w-])/i)?.slice(1).find(Boolean) || null;
+    update({taskId:crypto.randomUUID(), videoSelection:null,phase:'planning',status:'Planning the next step…',request:message,videoReview:null,worksheetState:null,foundVideo:null,videoSlidesId:null,studentSlides:false,pendingVideoMaterial:null,
       requestedCourse:'',requireCourseChoice:false,attachedProvider:provider,hasSiteAttachment:context?.hasSiteAttachment === true,
       ...(context?.growthReportId && {growthReportId:context.growthReportId,fact:null,resource:null,practice:null,siteResult:null}),
       ...(context?.siteResult && {siteResult:context.siteResult,growthReportId:null,fact:null,resource:null,practice:null})});
@@ -495,7 +611,13 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   }
 
   return {
-    state:() => current, command, stop,
+    state:() => current, command, stop, chooseVideo,
+    materialDelayed(taskId,operationId) {
+      if (current.phase !== 'making' || taskId !== current.taskId || operationId !== current.pendingVideoMaterial?.operationId) return;
+      const slides = current.pendingVideoMaterial.step === 'make_video_slides';
+      update({status:slides ? 'Your slides are taking longer than five minutes. Still waiting for the saved presentation…'
+        : 'Your worksheet is taking longer than five minutes. Still checking for the saved worksheet…'});
+    },
     worksheetProgress(taskId, assignmentId, result) {
       if (disposed || taskId !== current.taskId || taskId !== current.materialTaskId ||
           assignmentId !== current.material?.assignment_id || !awaitingWorksheet(current.worksheetState)) return;
@@ -535,6 +657,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     },
     async createVideoSlides() {
       const snapshot = panelSnapshot(current);
+      if (snapshot.videoChoicePending) return chooseVideo('slides',current.taskId,snapshot.worksheetVideo.url);
       if (disposed || busy || !snapshot.canCreateVideoSlides) return;
       const {title,url} = snapshot.worksheetVideo;
       await command('Create teaching slides with questions for this exact YouTube video: ' + url + '\n' + title,{provider:'youtube'});
@@ -558,8 +681,14 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         skippedVideos.add(new URL(current.videoReview.url).searchParams.get('v'));
         videoReviewToken = null;
         videoApproved = false;
+        selectedForMaterial = null;
+        referencedVideo = null;
+        recheckVideoId = null;
+        approvedWatchId = null;
         retryWork = null;
-        update({phase:'video_skipped',videoReview:null,status:'Video skipped.'});
+        const search = current.videoSelection || searchDetails(remaining[0]);
+        update({phase:'video_skipped',videoReview:null,foundVideo:null,status:'Video skipped.',pendingVideoMaterial:null,
+          videoSelection:{...search,excluded:[...skippedVideos]}});
         return;
       }
       videoApproved = true;
@@ -568,6 +697,11 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     },
     async findAnotherVideo() {
       if (disposed || busy || current.phase !== 'video_skipped' || !skippedVideos.size) return;
+      if (skippedVideos.size >= 100) {
+        update({phase:'error',status:'You have skipped 100 videos for this search. Start a new search with a different topic.'});
+        retryWork = null;
+        return;
+      }
       await run(advance);
     },
     sourceSafetyStop(packet) {

@@ -155,6 +155,11 @@ async def _checked_video(conn, class_id, teacher_id, roster, request, fingerprin
         raise HTTPException(exc.status, str(exc)) from exc
     if not lesson or not lesson.evidence.strip():
         raise HTTPException(422, "No video with teaching evidence was available for this topic and class.")
+    if lesson.youtube_id in request.excluded_video_ids:
+        raise HTTPException(422, "I couldn't verify a different video for this class. "
+                                 "Try refining the topic or share another watch link.")
+    if request.video_id and lesson.youtube_id != request.video_id:
+        raise HTTPException(422, "Lulia could not verify the exact selected video for this class.")
     video = {"title": roster.hide(lesson.title), "url": lesson.url, "grade_level": grade}
     if warning:
         return {"video_review": {**video, "reason": warning, "token": video_review.issue(scope, lesson)}}, None
@@ -217,6 +222,7 @@ async def make_video_slides(class_id: UUID, data: VideoSlides, request: Request,
             return {"assignment_id":aid, "title":existing["title"], "slide_count":int(existing["n"]),
                     "video":previous["video"]}
 
+    selected_at = browser_pilot.select_video_material("make_video_slides", data.operation_id) if data.video_id else None
     checked, lesson = await _checked_video(conn, class_id, teacher_id, roster, data, fingerprint)
     if "video_review" in checked:
         conn.rollback()
@@ -225,6 +231,8 @@ async def make_video_slides(class_id: UUID, data: VideoSlides, request: Request,
     sources = worksheet_sources(roster.hide(lesson.evidence), lesson.evidence_kind)
     if not sources:
         raise HTTPException(422, "There is not enough evidence in this video to make a presentation.")
+    if selected_at:
+        browser_pilot.confirm_video_material("make_video_slides", data.operation_id)
     with conn.cursor() as cur:
         cur.execute("SELECT subject FROM classes WHERE class_id=%s AND teacher_id=%s", (str(class_id), teacher_id))
         subject = roster.hide(cur.fetchone()[0] or "")
@@ -238,6 +246,8 @@ async def make_video_slides(class_id: UUID, data: VideoSlides, request: Request,
         raise HTTPException(503, "Lulia could not prepare the presentation. Try again.") from None
 
     material = {"request":fingerprint, "video":video, "reference":{"evidence_kind":lesson.evidence_kind,"sources":sources}}
+    if selected_at:
+        material["selected_at"] = selected_at
     if browser_pilot.task_id():
         material["pilot_task_id"] = browser_pilot.task_id()
     work_order = {"teacher_id":str(teacher_id), "class_id":str(class_id), "grade_level":video["grade_level"],
@@ -366,6 +376,8 @@ async def make_material(class_id: UUID, request: Material, response: Response, t
         brief["reference"] = {"title": roster.hide(request.resource.title), "excerpt": roster.hide(request.resource.excerpt)}
     if request.youtube_video:
         from src.lms_agents.tools.browser_video import worksheet_sources
+        if request.video_id:
+            brief["selected_at"] = browser_pilot.select_video_material("make_video_worksheet", request.operation_id)
         try:
             launch_limits.check_fresh_cap(str(teacher_id), conn)
         except launch_limits.DailyCapReached as exc:
@@ -375,6 +387,8 @@ async def make_material(class_id: UUID, request: Material, response: Response, t
             conn.rollback()
             response.headers["Cache-Control"] = "private, no-store"
             return result
+        if request.video_id:
+            browser_pilot.confirm_video_material("make_video_worksheet", request.operation_id)
         video = result["video"]
         source_token = result["video_source_token"]
         brief["video"] = video

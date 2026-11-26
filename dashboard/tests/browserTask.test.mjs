@@ -8,6 +8,11 @@ const fact = {source:'ixl', method:'csv', skill:'Comparing fractions', numerator
   target:80, dateFrom:'2026-11-01', dateTo:'2026-11-20'};
 const proposal = {topic:'Comparing fractions', directions:'Use number lines.', format:'exit_ticket', reply:'I can prepare that.'};
 
+function pick(task, action = 'worksheet') {
+  assert.equal(panelSnapshot(task.state()).videoChoicePending,true);
+  return task.chooseVideo(action,task.state().taskId,task.state().foundVideo.video.url);
+}
+
 test('a YouTube command uses the chosen class to make one native worksheet without reading the tab', async () => {
   const calls = [];
   const video = {title:'How clouds form',url:'https://www.youtube.com/watch?v=abcdefghijk',grade_level:'3'};
@@ -18,6 +23,7 @@ test('a YouTube command uses the chosen class to make one native worksheet witho
     return {thread_id:'t',assignment_id:'a',video,message:'Your video worksheet is in Create.'};
   }});
   await task.command('Find a video about the water cycle and make a worksheet for it.',{provider:'youtube'});
+  await pick(task,'worksheet');
   assert.equal(calls[0].body.attached_provider,'youtube');
   assert.equal(calls.length,3);
   assert.equal(calls[1].path,'/api/v1/lulia/browser-tasks/third-grade/video');
@@ -42,6 +48,7 @@ test('the working indicator follows active planner, verification and generation 
       {assignment_id:'a',thread_id:'th',video_source_token:'checked',video:{title:'Science',url:'https://www.youtube.com/watch?v=abcdefghijk'}}});
   assert.equal(panelSnapshot(task.state()).working,false);
   await task.command('Find a science video and make the worksheet.');
+  await pick(task,'worksheet');
   for (const text of ['Planning','Finding a YouTube video','Preparing your worksheet']) {
     assert.ok(snapshots.some(s => s.working && s.status.includes(text)));
   }
@@ -69,7 +76,7 @@ test('a video-only command returns a reviewed watch link without creating a work
   assert.deepEqual(panelSnapshot(task.state()).worksheetVideo,{url:video.url,title:video.title});
   assert.equal(panelSnapshot(task.state()).worksheetThreadId,undefined);
   assert.equal(task.state().material,null);
-  assert.equal(task.state().phase,'done');
+  assert.equal(task.state().phase,'choose_video');
   await task.command('Find a different video.');
   assert.equal(panelSnapshot(task.state()).videoFound,undefined);
 });
@@ -90,10 +97,10 @@ test('a follow-up worksheet can use the video just found without changing its so
     }});
     await task.command('Find a water cycle video.');
     await task.command(message);
-    if (message === 'Make a worksheet for that video.') assert.equal(lastMessage.includes(video.url),true);
+    if (message === 'Make a worksheet for that video.') assert.equal(task.state().material.video.url,video.url);
     return lastMessage;
   };
-  assert.equal(await id('Make a worksheet for that video.'),'Make a worksheet for that video.\nSelected video: '+video.url);
+  assert.equal(await id('Make a worksheet for that video.'),'Find a water cycle video.');
   for (const message of ['Make a worksheet from a different video.', 'Make a new science worksheet.']) {
     assert.equal(await id(message),message);
   }
@@ -129,15 +136,14 @@ test('a teacher can create one saved presentation from the verified video', asyn
   }});
   await task.command('Find a food webs video.');
   const first = task.state().taskId;
-  assert.equal(panelSnapshot(task.state()).canCreateVideoSlides,true);
+  assert.equal(panelSnapshot(task.state()).videoChoicePending,true);
   await Promise.all([task.createVideoSlides(),task.createVideoSlides()]);
-  assert.notEqual(task.state().taskId,first);
-  assert.equal(calls.length,4);
-  assert.ok(calls[2].body.message.includes(video.url));
-  assert.ok(calls[3].path.endsWith('/science/video-slides'));
-  assert.equal(calls[3].body.video_id,'abcdefghijk');
-  assert.equal(calls[3].body.video_language,'English');
-  assert.equal(calls[3].body.video_source_token,'private-checked-evidence');
+  assert.equal(task.state().taskId,first);
+  assert.equal(calls.length,3);
+  assert.ok(calls[2].path.endsWith('/science/video-slides'));
+  assert.equal(calls[2].body.video_id,'abcdefghijk');
+  assert.equal(calls[2].body.video_language,'English');
+  assert.equal(calls[2].body.video_source_token,'private-checked-evidence');
   assert.equal(panelSnapshot(task.state()).videoSlidesId,deck);
   assert.equal(panelSnapshot(task.state()).canCreateVideoSlides,undefined);
   assert.doesNotMatch(JSON.stringify(task.state()),/private-checked-evidence/);
@@ -160,6 +166,7 @@ test('combined creation publishes the confirmed source before generation and ret
     return {video,assignment_id:crypto.randomUUID()};
   }});
   await task.command('Find a food webs video and create teaching slides.');
+  await pick(task,'slides');
   const failed = panelSnapshot(task.state());
   assert.deepEqual(failed.worksheetVideo,video);
   assert.equal(failed.retryVideoMaterial,true);
@@ -183,6 +190,7 @@ test('reloading after a lost material receipt resumes the original operation wit
     throw new Error('Connection lost after submitting.');
   }});
   await task.command('Find the video and make teaching slides.');
+  await pick(task,'slides');
   const snapshot = task.state();
   const restore = {taskId:snapshot.taskId,standaloneVideo:video,pendingVideoMaterial:snapshot.pendingVideoMaterial};
   assert.doesNotMatch(JSON.stringify(restore),/private-evidence/);
@@ -237,6 +245,7 @@ test('slides for a newly found video wait for class review and require a native 
   assert.equal(panelSnapshot(task.state()).canCreateVideoSlides,undefined);
   assert.equal(task.state().phase,'review_video');
   await task.decideVideo(task.state().videoReview.id,true);
+  await pick(task,'slides');
   assert.equal(approved,true);
   assert.equal(task.state().phase,'error');
   assert.equal(panelSnapshot(task.state()).videoSlidesId,undefined);
@@ -254,6 +263,7 @@ test('worksheet completion, retry and billing use the recorded assignment outcom
       return {thread_id:'thread',assignment_id:'assignment',video};
     }});
   await task.command('Make a video worksheet.');
+  await pick(task,'worksheet');
   const {taskId} = task.state();
   assert.equal(calls.at(-1).body.video_id,'abcdefghijk');
   assert.equal(calls.at(-1).body.video_language,'en');
@@ -286,6 +296,7 @@ test('only a ready native worksheet can open student slides from its standard Ex
     ? {...proposal,student_slides:true,steps:['make_video_worksheet']}
     : {assignment_id:assignment,thread_id:'t',video_source_token:'checked',video:{title:'Energy transfer',url:'https://www.youtube.com/watch?v=abcdefghijk'}}});
   await task.command('Make student fillable slides from a food webs video.');
+  await pick(task,'worksheet');
   assert.equal(panelSnapshot(task.state()).worksheetAssignmentId,undefined);
   task.worksheetProgress(task.state().taskId,assignment,{status:'complete'});
   assert.equal(panelSnapshot(task.state()).worksheetAssignmentId,assignment);
@@ -337,6 +348,7 @@ test('a multi-step video task finishes when worksheet and Classroom work are bot
     api:async path => path.endsWith('/plan') ? {...proposal,steps:['make_video_worksheet','prepare_classroom']} :
       {assignment_id:'a',thread_id:'t',video_source_token:'checked',video}});
   await task.command('Make a worksheet and prepare it for Classroom.');
+  await pick(task,'worksheet');
   assert.equal(task.state().phase,'prepare_classroom');
   task.worksheetProgress(task.state().taskId,'a',{status:'complete'});
   assert.equal(task.state().phase,'prepare_classroom');
@@ -380,6 +392,7 @@ test('a grade-specific video review pauses before creation and requires the curr
   await task.decideVideo('old-review',true);
   assert.equal(calls.length,1);
   await Promise.all([task.decideVideo(pending.id,true),task.decideVideo(pending.id,true)]);
+  await pick(task);
   assert.equal(calls.length,3);
   assert.deepEqual(calls[1],{...calls[0],video_review_token:review.token});
   assert.equal(calls[2].video_source_token,'approved');
@@ -428,6 +441,7 @@ test('find another keeps the selected class and command, skips previous sources 
   await task.decideVideo(task.state().videoReview.id,false);
   await task.findAnotherVideo();
   await task.decideVideo(task.state().videoReview.id,true);
+  await pick(task);
   assert.equal(task.state().taskId,taskId);
   assert.equal(task.state().phase,'worksheet_pending');
   assert.equal(calls.filter(c=>c.path.endsWith('/plan')).length,1);
@@ -646,4 +660,146 @@ test('hosted provider commands carry the attached tool into individual review', 
   assert.equal(requests.length,1);
   assert.equal(task.state().phase,'practice_history');
   assert.equal(task.state().practice.status,'prepared');
+});
+
+test('a search pauses a combined request before writing, and rejects stale and repeated choices', async () => {
+  const videos = ['first000001','second00002','third000003'].map(id => ({title:id,url:'https://www.youtube.com/watch?v='+id}));
+  const calls = [];
+  const api = async(path,body) => {
+    calls.push({path,body});
+    if (path.endsWith('/plan')) return {...proposal,topic:'Water cycle',steps:['make_video_worksheet']};
+    if (path.endsWith('/video')) {
+      const skip=body.excluded_video_ids || [];
+      const video = videos.find(v => !skip.includes(v.title));
+      return {video,video_source_token:'checked-'+video.title};
+    }
+    return {video:videos[2],assignment_id:crypto.randomUUID(),thread_id:'thread'};
+  };
+  const task = createBrowserTask({classId:'science',api});
+  await task.command('Find a water cycle video and make a worksheet.');
+  const {taskId}=task.state();
+  assert.equal(panelSnapshot(task.state()).videoChoicePending,true);
+  assert.equal(calls.length,2);
+  await task.chooseVideo('another',taskId,videos[0].url);
+  await task.chooseVideo('worksheet',taskId,videos[0].url);
+  assert.deepEqual(calls.at(-1).body.excluded_video_ids,[videos[0].title]);
+  await task.command('No, find another.');
+  assert.deepEqual(calls.at(-1).body.excluded_video_ids,videos.slice(0,2).map(v=>v.title));
+  assert.equal(task.state().foundVideo.video.url,videos[2].url);
+  await Promise.all([task.chooseVideo('worksheet',taskId,videos[2].url),task.chooseVideo('slides',taskId,videos[2].url)]);
+  assert.equal(calls.filter(c=>c.path.endsWith('/material')).length,1);
+  assert.equal(calls.filter(c=>c.path.endsWith('/video-slides')).length,0);
+  assert.equal(calls.at(-1).body.video_source_token,'checked-'+videos[2].title);
+  assert.equal(calls.at(-1).body.directions,proposal.directions);
+});
+
+test('a rejected video stays excluded when the dashboard reloads between candidates', async () => {
+  const initial = {title:'Water cycle',url:'https://www.youtube.com/watch?v=first000001'};
+  const alternative = {title:'Water cycle animation',url:'https://www.youtube.com/watch?v=second00002'};
+  let lookup;
+  const task = createBrowserTask({classId:'science',api:async path => {
+    if (path.endsWith('/plan')) return {...proposal,steps:['make_video_worksheet']};
+    if (lookup) throw new Error('Unexpected lookup.');
+    if (!task.state().videoSelection.excluded.length) return {video:initial,video_source_token:'private'};
+    await new Promise(resolve => {lookup=resolve;});
+    return {video:alternative,video_source_token:'another-private-token'};
+  }});
+  await task.command('Find a water cycle video and make a worksheet.');
+  const id=task.state().taskId;
+  const pending = task.command('Find me a shorter one.');
+  const saved = structuredClone(task.state().videoSelection);
+  assert.deepEqual(saved.excluded,['first000001']);
+  assert.doesNotMatch(JSON.stringify(saved),/private/);
+  task.dispose();
+  lookup();
+  await pending;
+  const requests=[];
+  const restored=createBrowserTask({classId:'science',restore:{taskId:id,videoSelection:saved},api:async(path,body)=>{
+    requests.push({path,body});
+    return path.endsWith('/video') ? {video:alternative,video_source_token:'checked'} : {video:alternative,thread_id:'t',assignment_id:'a'};
+  }});
+  await restored.chooseVideo('worksheet',id,initial.url);
+  assert.equal(requests.length,0);
+  await restored.command('Find another, under four minutes please.');
+  assert.deepEqual(requests[0].body.excluded_video_ids,['first000001']);
+  assert.match(requests[0].body.topic,/under four minutes/);
+  await restored.chooseVideo('worksheet',id,initial.url);
+  assert.equal(requests.length,1);
+  assert.equal(restored.state().phase,'choose_video');
+  await restored.command('That one works, make a worksheet.');
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].body.video_id,'second00002');
+  assert.equal(restored.state().phase,'worksheet_pending');
+});
+
+test('a five-minute notice applies only to the confirmed material operation', async () => {
+  const video={title:'Water cycle',url:'https://www.youtube.com/watch?v=first000001'};
+  let finish;
+  const task=createBrowserTask({classId:'science',api:async(path)=>{
+    if (path.endsWith('/plan')) return {...proposal,steps:['find_video']};
+    if (path.endsWith('/video')) return {video,video_source_token:'checked'};
+    await new Promise(resolve=>{finish=resolve});
+    return {video,assignment_id:crypto.randomUUID()};
+  }});
+  await task.command('Find a water cycle video.');
+  assert.equal(task.state().pendingVideoMaterial,null);
+  const saving=pick(task,'slides');
+  await new Promise(resolve=>setImmediate(resolve));
+  const {taskId,pendingVideoMaterial}=task.state();
+  assert.ok(pendingVideoMaterial.startedAt <= Date.now());
+  task.materialDelayed(taskId,crypto.randomUUID());
+  assert.doesNotMatch(task.state().status,/longer/);
+  task.materialDelayed(taskId,pendingVideoMaterial.operationId);
+  assert.match(task.state().status,/slides.*five minutes/);
+  assert.equal(panelSnapshot(task.state()).working,true);
+  finish();
+  await saving;
+  task.materialDelayed(taskId,pendingVideoMaterial.operationId);
+  assert.ok(task.state().status.includes('ready'));
+});
+
+test('replayed rejected video or warning never becomes eligible for a material', async () => {
+  const video={title:'Water cycle',url:'https://www.youtube.com/watch?v=first000001'};
+  let withWarning = false;
+  let writes = 0;
+  const task=createBrowserTask({classId:'science',api:async(path)=>{
+    if (path.endsWith('/plan')) return {...proposal,steps:['make_video_slides']};
+    if (!path.endsWith('/video')) { writes++; return {}; }
+    return withWarning ? {video_review:{...video,reason:'Preview this scene.',grade_level:'5',token:'held'}} : {video,video_source_token:'checked'};
+  }});
+  await task.command('Find a water cycle video and make slides.');
+  const id=task.state().taskId;
+  await pick(task,'another');
+  assert.equal(task.state().phase,'error');
+  assert.equal(task.state().foundVideo,null);
+  withWarning=true;
+  await task.command('Find another.');
+  assert.equal(task.state().phase,'error');
+  assert.equal(task.state().videoReview,null);
+  await task.chooseVideo('slides',id,video.url);
+  assert.equal(writes,0);
+});
+
+test('restored candidate creates exactly the selected material, rechecks the source server-side and keeps classroom steps', async () => {
+  const video={title:'Water cycle',url:'https://www.youtube.com/watch?v=first000001',language:'English'};
+  const original=createBrowserTask({classId:'science',api:async path=>path.endsWith('/plan')
+    ? {...proposal,steps:['make_video_worksheet','prepare_classroom'],requested_course:'Science'}
+    : {video,video_source_token:'private'}});
+  await original.command('Find a water cycle video and prepare the worksheet for Classroom.');
+  const before=original.state();
+  const restore={taskId:before.taskId,standaloneVideo:before.foundVideo.video,videoSelection:before.videoSelection};
+  assert.doesNotMatch(JSON.stringify(restore),/private/);
+  const calls=[];
+  const restored=createBrowserTask({classId:'science',restore,api:async(path,body)=>{
+    calls.push({path,body});
+    return {video,thread_id:'t',assignment_id:'a'};
+  }});
+  assert.equal(panelSnapshot(restored.state()).videoFound,undefined);
+  await restored.command('Yes.');
+  assert.equal(calls.length,1);
+  assert.ok(calls[0].path.endsWith('/material'));
+  assert.equal(calls[0].body.video_id,'first000001');
+  assert.equal(calls[0].body.video_source_token,undefined);
+  assert.equal(restored.state().phase,'prepare_classroom');
+  assert.equal(restored.state().requestedCourse,'Science');
 });

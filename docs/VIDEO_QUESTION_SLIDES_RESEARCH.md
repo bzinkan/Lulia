@@ -12,7 +12,7 @@ Brisk separately describes Boost, a student-facing activity where the teacher pi
 | --- | --- |
 | Find a suitable video | Start with one command and the selected class grade. Show work in progress and return the specific title and full watch URL. |
 | Discuss the example the class saw | Bind questions and teacher answers to checked evidence from the selected video. Keep a source reference for the teacher. |
-| Make slides immediately or later | Accept a combined command or offer a slide button after video discovery. Save the native presentation in the Lulia class. |
+| Make slides immediately or later | After video discovery, offer another video, a worksheet or teaching slides. Wait for the teacher’s choice before saving a native presentation in the Lulia class. |
 | Present at the teacher’s pace | A teacher advances slides and discusses the questions. A normal link opens YouTube. |
 | Keep the browser workspace predictable | Navigate the original attached YouTube tab if it is still on the requested page. Open the saved deck in the paired Lulia tab. |
 

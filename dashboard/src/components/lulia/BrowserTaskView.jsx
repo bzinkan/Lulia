@@ -153,13 +153,18 @@ export default function BrowserTaskView() {
       <strong className="block">{foundVideo.title}</strong>
       <a className="block break-all underline" href={foundVideo.url} target="_blank" rel="noopener noreferrer">{foundVideo.url}</a>
     </p>}
+    {videoResult.videoChoicePending && foundVideo && <div className="flex flex-wrap gap-2" role="group" aria-label="Choose what to do with this video">
+      <Quiet type="button" onClick={() => task.chooseVideo('another',state.taskId,foundVideo.url)}>Find another</Quiet>
+      <Quiet type="button" onClick={() => task.chooseVideo('worksheet',state.taskId,foundVideo.url)}>Make a worksheet</Quiet>
+      <Quiet type="button" onClick={() => task.chooseVideo('slides',state.taskId,foundVideo.url)}>Make slides with questions</Quiet>
+    </div>}
     {showMaterial && <Link className="block font-bold underline" href={'/create?thread=' + encodeURIComponent(state.material.thread_id)}>
       {awaitingWorksheet(state.worksheetState) ? 'Check worksheet progress in Create' :
         state.worksheetState === 'failed' ? 'View this attempt in Create' : state.material.video ? 'Open worksheet in Create' : 'Open material in Create'}</Link>}
     {showMaterial && state.material?.video && <VideoWorksheetSource video={state.material.video} printable={state.worksheetState === 'ready'} />}
     {videoResult.worksheetAssignmentId && <Link className="block font-bold underline"
       href={'/assignments/' + videoResult.worksheetAssignmentId + '?export=student-slides'}>Student slides for Chromebooks</Link>}
-    {videoResult.canCreateVideoSlides && <Quiet type="button" onClick={task.createVideoSlides}>Create teaching slides with questions</Quiet>}
+    {!videoResult.videoChoicePending && videoResult.canCreateVideoSlides && <Quiet type="button" onClick={task.createVideoSlides}>Create teaching slides with questions</Quiet>}
     {videoResult.videoSlidesId && <Link className="block font-bold underline" href={'/assignments/' + videoResult.videoSlidesId}>Open teaching slides in Lulia</Link>}
     {state.phase === 'worksheet_failed' && <Primary type="button" onClick={task.retryWorksheet}>Retry worksheet with this video</Primary>}
     {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Next Week</Link>}

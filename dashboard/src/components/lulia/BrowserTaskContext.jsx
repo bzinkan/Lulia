@@ -124,8 +124,8 @@ export function BrowserTaskProvider({children}) {
         bridge.current?.publish(panelSnapshot(next));
         try {
           const standalone = next.foundVideo?.taskId === next.taskId && next.materialTaskId !== next.taskId && next.foundVideo.video;
-          if (next.material || standalone) sessionStorage.setItem(key, JSON.stringify({
-            taskId:next.taskId,materialTaskId:next.materialTaskId,...(standalone && {standaloneVideo:standalone,videoSlidesId:next.videoSlidesId,pendingVideoMaterial:next.pendingVideoMaterial}),
+          if (next.material || standalone || next.videoSelection) sessionStorage.setItem(key, JSON.stringify({
+            taskId:next.taskId,materialTaskId:next.materialTaskId,videoSelection:next.videoSelection,...(standalone && {standaloneVideo:standalone,videoSlidesId:next.videoSlidesId,pendingVideoMaterial:next.pendingVideoMaterial}),
             ...(next.material && {material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id,video:next.material.video}}),
             dueDate:next.dueDate, dueTime:next.dueTime, classroom:next.phase === 'prepare_classroom',
             requireCourseChoice:next.requireCourseChoice,studentSlides:next.studentSlides,
@@ -142,7 +142,7 @@ export function BrowserTaskProvider({children}) {
       onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,onOpenTaskResult:open,
       onExtensionUpdateRequired:() => setExtensionUpdateRequired(true),
       onReady(connected) { setReady(connected); if (connected) setExtensionUpdateRequired(false); },
-      onCommand:task.command,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onRetryVideoMaterial:task.retry,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
+      onCommand:task.command,onChooseVideo:task.chooseVideo,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onRetryVideoMaterial:task.retry,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
       onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
       onImport:provider => {
         if (provider === 'ixl' && classGrowthEnabled && task.state().phase === 'review_class_growth') {
@@ -159,6 +159,14 @@ export function BrowserTaskProvider({children}) {
   },[enabled,scope,ids,teacherId,activeClassId,className,gradeLevel,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
 
   const taskId = state?.taskId;
+  const generationStart = state?.phase === 'making' ? state.pendingVideoMaterial?.startedAt : null;
+  const operationId = state?.pendingVideoMaterial?.operationId;
+  useEffect(() => {
+    if (!enabled || active?.scope !== scope || !generationStart || !operationId) return;
+    const remainingMs = Math.max(0,generationStart + 5 * 60_000 - Date.now());
+    const timer = setTimeout(() => active.task.materialDelayed(taskId,operationId),remainingMs);
+    return () => clearTimeout(timer);
+  },[enabled,active,scope,generationStart,operationId,taskId]);
   const assignmentId = awaitingWorksheet(state?.worksheetState) && state.materialTaskId === taskId
     ? state.material?.assignment_id : null;
   useEffect(() => {

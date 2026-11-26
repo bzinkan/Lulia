@@ -46,6 +46,7 @@ def tasks(month, *, teacher_id=None):
                 GROUP BY u.browser_task_id
             )
             SELECT t.task_id::text,t.teacher_id::text,t.started_at,t.kind,
+                round(extract(epoch FROM (t.material_ready_at-t.material_selected_at)))::int AS generation_seconds,
                 CASE WHEN t.outcome IN ('blocked','uncertain','stopped') THEN t.outcome
                      WHEN t.outcome='active' AND t.last_step='clarification' THEN 'needs_input'
                      WHEN m.failed THEN 'failed'

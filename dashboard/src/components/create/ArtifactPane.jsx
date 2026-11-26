@@ -323,7 +323,7 @@ export default function ArtifactPane({
       <section className={shell} style={shellStyle}>
         <div className="flex flex-col items-start gap-3 p-6">
           <h3 className="font-serif text-[18px]">Taking longer than usual</h3>
-          <p className="text-[13px]">This started over 20 minutes ago. Lulia is still checking for a finished copy.</p>
+          <p className="text-[13px]">This has taken five minutes or longer. Lulia is still checking for a finished copy.</p>
           {artifact.stage_label && <p className="text-[12px]">Last reported step · {artifact.stage_label}</p>}
           {onCheckStatus && <button type="button" className="cw-button" onClick={onCheckStatus} disabled={checkingStatus}>
             {checkingStatus ? 'Checking…' : 'Check status now'}

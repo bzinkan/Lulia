@@ -179,7 +179,8 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
         "For a request to find, recommend or open a teaching video on YouTube, use find_video. "
         "For a slide presentation about a video, including a deck with student questions, choose "
         "make_video_slides and format slides. Use the questions and other teacher preferences in directions. "
-        "That tool finds or checks the requested video and creates a presentation. "
+        "When Lulia finds a video, the teacher previews it and can choose a different video, "
+        "a worksheet or teaching slides. Wait for their choice before saying material is being made. "
         "find_video returns a verified watch link for the selected class. It also handles requests for a video "
         "without a named provider. A request for just a video never creates a worksheet. "
         "Set video_language only when the teacher specifies the instructional language of the video, "
@@ -190,7 +191,7 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
         "For a request to find a YouTube video and make a worksheet about what it teaches, choose "
         "make_video_worksheet. A request to find a video from an attached YouTube tab also means YouTube. "
         "This single tool finds a lesson for the selected class grade, obtains actual teaching evidence and "
-        "creates a native, gradable worksheet. Use only the requested instructional topic in topic (for example "
+        "creates a native, gradable worksheet when the teacher selects it. Use only the requested instructional topic in topic (for example "
         "'water cycle'), keep additional teacher instructions in directions, set format worksheet, source none "
         "and leave requested_provider null. It works without a tab. Do not also request find_resource, "
         "work_on_site or make_material for that worksheet. Preserve requested later steps. "
@@ -285,7 +286,9 @@ def plan(teacher_id, request: BrowserRequest, roster, day, *, practice_context=N
                 teacher_requests = [text, *(msg.text for msg in request.conversation if msg.role == "user")]
                 if not any(result.video_language.casefold() in message.casefold() for message in teacher_requests):
                     result.video_language = None
-            if video_step not in result.steps:
+            if not result.video_id:
+                result.reply = "I’ll find a video for this class so you can preview it and choose what to make."
+            elif video_step not in result.steps:
                 result.reply = {
                     "find_video": "I’ll look for a video for this class.",
                     "make_video_worksheet": "I’ll check the video and use what it teaches to make the worksheet.",

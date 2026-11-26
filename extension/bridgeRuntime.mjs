@@ -19,6 +19,9 @@ function watchIdOf(value) {
   const id = page.searchParams.get('v');
   return id && /^[\w-]{11}$/.test(id) ? id : null;
 }
+function sameYouTubePage(first, second) {
+  return first === second || (!!watchIdOf(first) && watchIdOf(first) === watchIdOf(second));
+}
 const EMPTY = {messages:[], taskId:'', status:''};
 const SCHOOL_BLOCK = 'Lulia can’t work with this page. Choose another teaching resource.';
 const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -100,15 +103,34 @@ export function installBrowserBridge(api) {
     const scratch = local(client.windowId);
     const request = scratch.videoRequest;
     if (!snapshot.videoFound || !request || request.id !== requestId || request.pair !== client.key) return;
-    delete scratch.videoRequest;
+    const url = snapshot.worksheetVideo.url;
+    if (request.seen.has(url) || (request.taskId && request.taskId !== snapshot.taskId)) return;
+    request.seen.add(url);
+    request.taskId = snapshot.taskId;
     const state = await view(client.windowId);
     if (state.pair !== client.key || state.schoolBlocked || state.attached?.id !== request.attachmentId ||
         state.attached.tabId !== request.tabId || state.attached.provider !== 'youtube') return;
     const tab = await api.tabs.get(request.tabId).catch(() => null);
-    if (!tab || tab.windowId !== client.windowId || tab.url !== request.startUrl ||
-        (tab.pendingUrl && tab.pendingUrl !== tab.url)) return;
-    const url = snapshot.worksheetVideo.url;
-    if (tab.url !== url) await api.tabs.update(request.tabId,{url}).catch(() => null);
+    // A subsequent candidate can replace the last one shown by this search. If
+    // the teacher has navigated to a different page, leave the watch link in the panel.
+    if (!tab || tab.windowId !== client.windowId || !sameYouTubePage(tab.url,request.expectedUrl) ||
+        (tab.pendingUrl && !sameYouTubePage(tab.pendingUrl,tab.url))) {
+      delete scratch.videoRequest;
+      return;
+    }
+    if (!sameYouTubePage(tab.url,url) && !await api.tabs.update(request.tabId,{url}).catch(() => null)) {
+      delete scratch.videoRequest;
+      return;
+    }
+    request.expectedUrl = url;
+  }
+  function videoNavigationRequest(client, attached, tab, previousUrl) {
+    if (attached?.provider !== 'youtube' || !tab || tab.windowId !== client.windowId ||
+        attachmentFor(tab.url,dev())?.origin !== attached.origin ||
+        (tab.pendingUrl && !sameYouTubePage(tab.pendingUrl,tab.url)) ||
+        (previousUrl && !sameYouTubePage(tab.url,previousUrl))) return null;
+    return {id:crypto.randomUUID(),pair:client.key,tabId:tab.id,attachmentId:attached.id,
+      expectedUrl:tab.url,seen:new Set(previousUrl ? [previousUrl] : [])};
   }
   function connected(windowId) { return [...dashboards.values()].filter(client => client.windowId === windowId); }
   // Chrome hides tab URLs until a site grants access. Connected ports and the
@@ -528,7 +550,21 @@ export function installBrowserBridge(api) {
         if (!post(client.port,{type:'openTaskResult',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to open this result.');
       } else if (msg.type === 'retryVideoMaterial' && client.snapshot.retryVideoMaterial && !state.schoolBlocked && !scratch.pageSafety) {
         if (!post(client.port,{type:'retryVideoMaterial',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to retry.');
-      } else if (msg.type === 'createVideoSlides' && client.snapshot.canCreateVideoSlides && !state.schoolBlocked && !scratch.pageSafety) {
+      } else if (msg.type === 'chooseVideo') {
+        if (state.schoolBlocked || scratch.pageSafety || !client.snapshot.videoChoicePending ||
+            msg.videoUrl !== client.snapshot.worksheetVideo?.url || !['another','worksheet','slides'].includes(msg.choice))
+          throw new Error('This choice has changed. Choose the video currently shown.');
+        let navigation;
+        if (msg.choice === 'another' && state.attached?.provider === 'youtube') {
+          const tab = await api.tabs.get(state.attached.tabId).catch(() => null);
+          navigation = videoNavigationRequest(client,state.attached,tab,msg.videoUrl);
+        }
+        delete scratch.videoRequest;
+        if (!post(client.port,{type:'chooseVideo',choice:msg.choice,videoUrl:msg.videoUrl,taskId:client.snapshot.taskId,
+          ...(navigation && {videoRequestId:navigation.id})})) throw new Error('Reconnect Lulia to choose this video.');
+        if (navigation) scratch.videoRequest = navigation;
+        return {...await panelState(windowId),commandSent:true};
+      } else if (msg.type === 'createVideoSlides' && !client.snapshot.videoChoicePending && client.snapshot.canCreateVideoSlides && !state.schoolBlocked && !scratch.pageSafety) {
         if (!post(client.port,{type:'createVideoSlides',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to make your slides.');
         return {...await panelState(windowId),commandSent:true};
       } else if ((msg.type === 'openWorksheet' && client.snapshot.worksheetThreadId) ||
@@ -556,8 +592,8 @@ export function installBrowserBridge(api) {
             attachedProvider = live.provider;
             if (live.provider === 'youtube' && tab.windowId === windowId && (!tab.pendingUrl || tab.pendingUrl === tab.url)) {
               attachedVideoId = watchIdOf(tab.url);
-              videoRequest = {id:crypto.randomUUID(),pair:client.key,tabId:tab.id,
-                attachmentId:state.attached.id,startUrl:tab.url};
+              videoRequest = videoNavigationRequest(client,state.attached,tab,
+                client.snapshot.videoChoicePending && client.snapshot.worksheetVideo?.url);
             }
           }
         }
@@ -754,7 +790,8 @@ export function installBrowserBridge(api) {
             const videoRequest=former.videoRequest;
             const gradeNotice=former.pageSafety?.verdict==='block' ? former.pageSafety : null;
             resetWindow(windowId);
-            if (videoRequest && msg.videoRequestId === videoRequest.id) local(windowId).videoRequest=videoRequest;
+            if (videoRequest && msg.videoRequestId === videoRequest.id && (!videoRequest.taskId || next.taskId === videoRequest.taskId))
+              local(windowId).videoRequest=videoRequest;
             if (armed) local(windowId).siteArmed=true;
             if (priorGrant) local(windowId).pageGrant=priorGrant;
             if (sourceCommand) local(windowId).sourceTask=next.taskId;

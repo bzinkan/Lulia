@@ -223,3 +223,22 @@ def test_linked_video_is_verified_in_the_requested_language_or_fails_without_sub
     with pytest.raises(video.VideoLessonUnavailable, match="linked video"):
         video.resolve_youtube_lesson("teacher", "class", "water cycle", video_id=requested)
     observe.assert_not_called()
+
+
+def test_alternative_skips_repeated_catalog_and_live_results_before_inspection(monkeypatch):
+    rejected = YouTubeLesson("v0000000091", "First lesson", "First transcript.")
+    alternative = "v0000000092"
+    monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-only")
+    monkeypatch.setattr(video, "find_youtube_lesson", Mock(return_value=("5", rejected)))
+    monkeypatch.setattr(video, "_search", Mock(return_value=[rejected.youtube_id, alternative]))
+    title = Mock(return_value="A different water cycle lesson")
+    observe = Mock(return_value=video.Assessment("allow", True, "Observed teaching."))
+    monkeypatch.setattr(video, "_title", title)
+    monkeypatch.setattr(video, "_observe", observe)
+    _, chosen = video.resolve_youtube_lesson("teacher", "class", "water cycle", (rejected.youtube_id,))
+    assert chosen.youtube_id == alternative
+    title.assert_called_once_with(alternative)
+    observe.assert_called_once_with(alternative, "water cycle", "5", "English")
+
+    with pytest.raises(video.VideoLessonUnavailable, match="different video"):
+        video.resolve_youtube_lesson("teacher", "class", "water cycle", (rejected.youtube_id, alternative))

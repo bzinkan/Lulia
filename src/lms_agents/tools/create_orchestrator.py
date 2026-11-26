@@ -299,6 +299,7 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
     "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
+    "work_order->'browser_material'->>'selected_at' AS generation_started_at, "
     "content_json->'deck'->>'slide_count' AS slide_count, "
     "(content_json IS NOT NULL) AS has_content"
 )
@@ -341,6 +342,7 @@ def _artifact_summary(row: dict) -> dict:
         "error": error,
         "activity_url": activity_url,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "generation_started_at": row.get("generation_started_at"),
     }
 
 

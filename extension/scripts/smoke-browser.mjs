@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const bridge = await readFile(new URL('../../dashboard/src/lib/browserBridge.mjs', import.meta.url));
+const taskModules = new Map(await Promise.all(['browserTask','generationProgress','siteWork'].map(async name =>
+  ['/' + name + '.mjs',await readFile(new URL('../../dashboard/src/lib/' + name + '.mjs',import.meta.url))])));
 const fixture = await readFile(new URL('../fixtures/ixl-score-grid.html', import.meta.url));
 const extensionPath = fileURLToPath(new URL('..', import.meta.url));
 const EXT = 'amkphjjhladbnifgbibnckafibhohaln';
@@ -17,6 +19,7 @@ const source = 'Compare fractions with unlike denominators on a common number li
 const practice = createPracticeFixture();
 const http = createServer((req, res) => {
   const url = new URL(req.url,'http://localhost');
+  if (taskModules.has(url.pathname)) {res.setHeader('Content-Type','text/javascript'); return res.end(taskModules.get(url.pathname));}
   if (url.pathname === '/bridge.mjs') {res.setHeader('Content-Type','text/javascript'); return res.end(bridge);}
   res.setHeader('Content-Type','text/html; charset=utf-8');
   if (url.pathname === '/dashboard') return res.end('<main><h1>Local class</h1></main>');
@@ -55,6 +58,7 @@ try {
         onCommand:(text,context) => {
           window.received.push(text);
           window.providerCommands.push(context.provider);
+          if (window.videoTask) return window.videoTask.command(text,context);
           window.currentTask = crypto.randomUUID();
           const video = context.provider === 'youtube';
           window.bridge.publish({taskId:window.currentTask,working:video,
@@ -67,11 +71,7 @@ try {
           result.textContent = 'Verified video for this class';
           document.querySelector('main').append(result);
         },
-        onCreateVideoSlides:() => {
-          window.videoSlideSourceTask = window.currentTask;
-          window.currentTask = crypto.randomUUID();
-          window.bridge.publish({taskId:currentTask,working:true,status:'Creating teaching slides with questions…'});
-        },
+        onChooseVideo:(choice,taskId,videoUrl) => window.videoTask?.chooseVideo(choice,taskId,videoUrl),
         onResource:resource => window.received.push(resource),
         onSitePractice:receipt => window.practiceReceipts.push(receipt),
       });
@@ -327,6 +327,37 @@ try {
   await panel.selectOption('#class',foodClassKey);
   const youtubeHome = 'https://www.youtube.com/';
   const foodWebs = {title:'Food webs in a pond',url:'https://www.youtube.com/watch?v=FoodWeb5abc'};
+  const forest = {title:'Forest food webs',url:'https://www.youtube.com/watch?v=Forest5abcd'};
+  const ocean = {title:'Ocean food webs',url:'https://www.youtube.com/watch?v=Ocean5abcde'};
+  const deck = '52123f00-1234-4234-a234-123456789abc';
+  await videoRoom.evaluate(async ({sources,deck}) => {
+    const {createBrowserTask,panelSnapshot} = await import('/browserTask.mjs');
+    window.videoCalls = [];
+    window.videoTask = createBrowserTask({classId:'Food webs class',
+      changed:state => {
+        window.currentTask = state.taskId;
+        window.bridge.publish(panelSnapshot(state));
+      },
+      api:async (path,body) => {
+        window.videoCalls.push({path,body});
+        if (path.endsWith('/plan')) return {topic:'food webs',directions:'Use examples from the video.',
+          steps:[body.message.includes('worksheet') ? 'make_video_worksheet' : 'find_video'],reply:'Finding a video.'};
+        const sourceId = source => new URL(source.url).searchParams.get('v');
+        if (path.endsWith('/video')) {
+          const source = sources.find(s => !body.excluded_video_ids?.includes(sourceId(s)));
+          if (!source) throw Error('No more fixture videos.');
+          if (window.videoCalls.filter(c => c.path.endsWith('/video')).length === 1)
+            await new Promise(resolve => {window.releaseFirstVideo = resolve;});
+          return {video:source,video_source_token:'checked-' + sourceId(source)};
+        }
+        const video = sources.find(s => sourceId(s) === body.video_id);
+        if (!video || body.video_source_token !== 'checked-' + body.video_id) throw Error('Wrong source accepted');
+        if (path.endsWith('/material')) return {video,thread_id:crypto.randomUUID(),assignment_id:crypto.randomUUID()};
+        if (!path.endsWith('/video-slides')) throw Error('Unexpected route ' + path);
+        await new Promise(resolve => {window.releaseDeck = resolve;});
+        return {video,assignment_id:deck};
+      }});
+  },{sources:[foodWebs,forest,ocean],deck});
   await course.route(youtubeHome+'**', route => route.fulfill({contentType:'text/html',body:'<main>YouTube teaching fixture</main>'}));
   await course.goto(youtubeHome);
   await course.bringToFront();
@@ -338,19 +369,16 @@ try {
   const newTabs = [];
   const detectNewTab = page => newTabs.push(page);
   context.on('page',detectNewTab);
-  const videoCommand = 'Find a food webs video for my class.';
+  const videoCommand = 'Find a food webs video for my class and make a worksheet.';
   await panel.locator('#command').fill(videoCommand);
   await panel.locator('#ask button.primary').click();
   await videoRoom.waitForFunction(text => received.at(-1) === text && providerCommands.at(-1) === 'youtube',videoCommand);
   await panel.waitForFunction(() => !document.querySelector('#working').hidden &&
-    document.querySelector('#status').textContent.includes('Finding a video for Grade 5'));
+    document.querySelector('#status').textContent.includes('Finding a YouTube video'));
   assert.ok(await panel.locator('#working').isVisible());
   assert.ok(await panel.locator('#ask button.primary').isDisabled());
   assert.equal(course.url(),youtubeHome);
-  const sourceTask = await videoRoom.evaluate(video => {
-    bridge.publish({taskId:currentTask,status:'Video found',videoFound:true,worksheetVideo:video,canCreateVideoSlides:true});
-    return currentTask;
-  },foodWebs);
+  const sourceTask = await videoRoom.evaluate(() => {window.releaseFirstVideo(); return window.currentTask;});
   await course.waitForURL(foodWebs.url);
   const finalTabs = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
   assert.equal(finalTabs.targetInfos.find(t => t.url === foodWebs.url).targetId,youtubeTarget.targetId);
@@ -376,15 +404,39 @@ try {
   assert.equal(await panel.locator('#working').isVisible(),false);
   assert.equal(await panel.locator('#openWorksheet').isVisible(),false);
   assert.ok(await panel.locator('#ask button.primary').isEnabled());
-  await panel.getByRole('button',{name:'Create slides with questions'}).click();
-  await videoRoom.waitForFunction(original => window.videoSlideSourceTask === original && currentTask !== original, sourceTask);
-  await panel.waitForFunction(() => !document.querySelector('#working').hidden &&
-    document.querySelector('#status').textContent.includes('Creating teaching slides'));
-  assert.ok(await panel.locator('#working').isVisible());
-  const deck = '52123f00-1234-4234-a234-123456789abc';
-  await videoRoom.evaluate(({deck,video}) => {
-    bridge.publish({taskId:currentTask,status:'Teaching slides ready',worksheetVideo:video,videoSlidesId:deck});
-  },{deck,video:foodWebs});
+  const another = panel.getByRole('button',{name:'Find another',exact:true});
+  const worksheet = panel.getByRole('button',{name:'Make a worksheet',exact:true});
+  const slides = panel.getByRole('button',{name:'Make slides with questions',exact:true});
+  await another.waitFor();
+  assert.ok(await worksheet.isVisible() && await slides.isVisible());
+  assert.equal(await videoRoom.evaluate(() => videoCalls.some(c => /\/(material|video-slides)$/.test(c.path))),false);
+  await another.click();
+  await course.waitForURL(forest.url);
+  await panel.getByRole('link',{name:forest.url,exact:true}).waitFor();
+  await panel.locator('#command').fill('No, find another');
+  await panel.locator('#ask button.primary').click();
+  await course.waitForURL(ocean.url);
+  await panel.getByRole('link',{name:ocean.url,exact:true}).waitFor();
+  assert.deepEqual(await videoRoom.evaluate(() => videoCalls.filter(c => c.path.endsWith('/video')).at(-1).body.excluded_video_ids),
+    ['FoodWeb5abc','Forest5abcd']);
+  assert.equal(await videoRoom.evaluate(() => videoCalls.some(c => /\/(material|video-slides)$/.test(c.path))),false);
+  await worksheet.click();
+  await videoRoom.waitForFunction(() => videoTask.state().worksheetState === 'pending');
+  await videoRoom.evaluate(() => {
+    const {material,taskId}=videoTask.state();
+    videoTask.worksheetProgress(taskId,material.assignment_id,{status:'complete'});
+  });
+  await panel.getByRole('button',{name:'Open worksheet in Lulia',exact:true}).waitFor();
+  assert.equal(await videoRoom.evaluate(() => videoCalls.find(c => c.path.endsWith('/material')).body.video_id),'Ocean5abcde');
+  // Start a separate search. Its worksheet and slide choices must not act on the previous search.
+  await panel.locator('#command').fill('Find a food webs video for tomorrow');
+  await panel.locator('#ask button.primary').click();
+  await course.waitForURL(foodWebs.url);
+  await slides.click();
+  await videoRoom.waitForFunction(() => typeof window.releaseDeck === 'function');
+  await panel.waitForFunction(() => !document.querySelector('#working').hidden);
+  assert.equal(await videoRoom.evaluate(() => videoCalls.find(c => c.path.endsWith('/video-slides')).body.video_id),'FoodWeb5abc');
+  await videoRoom.evaluate(() => window.releaseDeck());
   const openSlides = panel.getByRole('button',{name:'Open slides in Lulia'});
   await openSlides.waitFor();
   assert.equal(await panel.locator('#working').isVisible(),false);
@@ -397,7 +449,7 @@ try {
   assert.equal(newTabs.length,0);
   await panel.bringToFront();
   await panel.selectOption('#class',classKey);
-  console.log('PASS: food-webs lookup, visible progress, same-tab watch URL, full results in the paired class, create slides with questions and open the deck');
+  console.log('PASS: teacher previews three distinct videos in the same tab, chooses the worksheet source, and makes slides from another approved video in the paired class');
   // Deliberately overlap the two app registrations, as can happen during an auth
   // transition. The older connection must stay retired after its retry interval.
   await first.evaluate(async id => {

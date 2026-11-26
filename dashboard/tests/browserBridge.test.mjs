@@ -189,3 +189,22 @@ test('only the originating YouTube command can authorize opening its video',()=>
   assert.equal(sent.at(-1).videoRequestId,undefined);
   bridge.close();
 });
+
+test('same-task video choices require the rendered source and preserve navigation ownership for the next result',()=>{
+  const changes=[];
+  const {bridge,receive,sent}=connect({onChooseVideo:(choice,task,url)=>{
+    changes.push([choice,task,url]); bridge.publish({taskId:task,working:true});
+  }});
+  const taskId='search', videoUrl='https://www.youtube.com/watch?v=WaterCycleA', newGrant='1e67b410-ff84-42b0-aa79-16096991d983';
+  receive({type:'ready',schoolSafety:1});
+  bridge.publish({taskId,videoChoicePending:true,worksheetVideo:{title:'Water cycle',url:videoUrl}});
+  receive({type:'chooseVideo',taskId,choice:'worksheet',videoUrl:videoUrl.slice(0,-1)+'B'});
+  receive({type:'chooseVideo',taskId:'old',choice:'slides',videoUrl});
+  receive({type:'chooseVideo',taskId,choice:'invalid',videoUrl});
+  assert.deepEqual(changes,[]);
+  receive({type:'chooseVideo',taskId,choice:'another',videoUrl,videoRequestId:newGrant});
+  receive({type:'chooseVideo',taskId,choice:'slides',videoUrl});
+  assert.deepEqual(changes,[['another',taskId,videoUrl]]);
+  assert.equal(sent.at(-1).videoRequestId,newGrant);
+  bridge.close();
+});

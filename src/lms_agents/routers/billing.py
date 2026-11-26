@@ -127,7 +127,7 @@ def browser_task_usage(response: Response, teacher_id: str = Depends(require_tea
         raise HTTPException(422, "Choose a supported calendar month.")
     rows = browser_pilot_costs.tasks(selected, teacher_id=teacher_id)
     visible = ("task_id", "started_at", "kind", "outcome", "metered_usd", "actual_usd",
-               "credits_used", "projected_credits")
+               "credits_used", "projected_credits", "generation_seconds")
     response.headers["Cache-Control"] = "private, no-store"
     return {"month": selected, "credits_enforced": credits_enforced(),
             "tasks": [{field: row[field] for field in visible} for row in reversed(rows)]}

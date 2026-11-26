@@ -109,3 +109,17 @@ def test_lookup_discards_video_when_grade_has_changed(browser, monkeypatch, grad
     response = browser.client.post(browser.base + "/video", headers=browser.headers,
                                    json={"topic": "Water cycle", "operation_id": str(uuid4())})
     assert response.status_code == status and "video" not in response.json()
+
+
+@pytest.mark.parametrize("outcome", ["clear", "needs_review"])
+def test_rejected_candidate_returned_by_resolver_is_never_offered_or_approved(browser, monkeypatch, outcome):
+    lesson = YouTubeLesson("v0000000099", "Previously rejected", "Evidence from the rejected lesson.")
+    resolver = (Mock(return_value=("5", lesson)) if outcome == "clear"
+                else Mock(side_effect=youtube_worksheet.VideoReviewNeeded("5", lesson)))
+    monkeypatch.setattr(youtube_worksheet, "resolve_youtube_lesson", resolver)
+    response = browser.client.post(browser.base + "/video", headers=browser.headers,
+                                   json={"topic": "Water cycle", "operation_id": str(uuid4()),
+                                         "excluded_video_ids": [lesson.youtube_id]})
+    assert response.status_code == 422
+    assert "different video" in response.json()["detail"]
+    assert lesson.youtube_id not in response.text and lesson.title not in response.text

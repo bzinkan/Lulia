@@ -1,4 +1,5 @@
 """Pilot accounting for one teacher command. No page, prompt or student content."""
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -54,6 +55,42 @@ def planned(steps, reply_kind):
                     (kind, not steps and reply == "clarification", steps[-1] if steps else reply, task_id()))
     if not steps and reply == "answer":
         finish("completed")
+
+
+def select_video_material(kind, operation_id):
+    """Include source validation in latency and preserve the first request time on replay."""
+    if not task_id():
+        return datetime.now(timezone.utc).isoformat()
+    operation = str(operation_id)
+    with transaction() as cur:
+        cur.execute("""UPDATE browser_pilot_tasks SET
+                    material_selected_at=CASE WHEN material_operation_id=%s THEN material_selected_at
+                                              ELSE clock_timestamp() END,
+                    material_operation_id=%s
+                    WHERE task_id=%s AND (material_kind IS NULL
+                                          OR (material_operation_id=%s AND material_kind=%s))
+                    RETURNING material_selected_at""", (operation, operation, task_id(), operation, kind))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(409, "Another material was already selected for this task. Open its results in Lulia.")
+        return row["material_selected_at"].isoformat()
+
+
+def confirm_video_material(kind, operation_id):
+    """Commit one verified choice before dispatch, even when two dashboard tabs race."""
+    if not task_id():
+        return
+    with transaction() as cur:
+        cur.execute("""UPDATE browser_pilot_tasks SET material_kind=%s,
+                    kind=CASE WHEN kind IN ('planning','find_video','make_video_worksheet','make_video_slides')
+                              THEN %s ELSE kind END,
+                    last_step=CASE WHEN last_step IN ('find_video','make_video_worksheet','make_video_slides')
+                                   THEN %s ELSE last_step END,
+                    outcome=CASE WHEN outcome='completed' AND last_step='find_video' THEN 'active' ELSE outcome END
+                    WHERE task_id=%s AND material_operation_id=%s AND (material_kind IS NULL OR material_kind=%s)
+                    RETURNING task_id""", (kind, kind, kind, task_id(), str(operation_id), kind))
+        if not cur.fetchone():
+            raise HTTPException(409, "The video selection changed in another tab. Open the current task in Lulia.")
 
 
 def finish(outcome, *, last_step=None, before_call=False):

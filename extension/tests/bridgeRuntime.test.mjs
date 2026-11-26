@@ -556,3 +556,39 @@ test('full results focuses the paired dashboard and opens only its current task'
   assert.deepEqual(visits,[{id:11,active:true}]);
   assert.deepEqual(client.sent.at(-1),{type:'openTaskResult',taskId:'food-webs'});
 });
+
+test('each teacher choice belongs to the displayed candidate and alternatives reuse the attached tab',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','room',11,1);
+  const tab={id:31,windowId:1,url:'https://www.youtube.com/'};
+  const visits=[];
+  api.tabs.get=async()=>({...tab});
+  api.tabs.update=async(id,change)=>{ visits.push([id,change.url]); Object.assign(tab,change); return {...tab}; };
+  api.action.onClicked.emit(tab);
+  const paired=await panel(1,'pair',{key:client.key});
+  const scope={pair:client.key,taskId:'',attachmentId:paired.attachment.id};
+  await panel(1,'command',{...scope,text:'Find a water cycle video and make a worksheet'});
+  let grant=client.sent.at(-1).videoRequestId;
+  const taskId='search', urlA='https://www.youtube.com/watch?v=WaterCycleA', urlB=urlA.slice(0,-1)+'B', urlC=urlA.slice(0,-1)+'C';
+  function propose(url) {
+    client.port.onMessage.emit({type:'snapshot',videoRequestId:grant,snapshot:{taskId,
+      worksheetVideo:{title:'Water cycle',url},videoChoicePending:true,videoFound:true}});
+  }
+  propose(urlA);
+  assert.equal((await panel(1,'state')).snapshot.videoChoicePending,true);
+  assert.equal((await panel(1,'chooseVideo',{...scope,taskId,choice:'worksheet',videoUrl:urlC})).ok,false);
+  tab.url += '&t=16s';
+  await panel(1,'chooseVideo',{...scope,taskId,choice:'another',videoUrl:urlA});
+  assert.equal(client.sent.at(-1).type,'chooseVideo');
+  grant=client.sent.at(-1).videoRequestId;
+  assert.ok(grant);
+  propose(urlB);
+  assert.equal((await panel(1,'state')).videoIsOpen,true);
+  assert.equal((await panel(1,'chooseVideo',{...scope,taskId,choice:'slides',videoUrl:urlA})).ok,false);
+  // The dashboard can advance to its next candidate within the authorized search.
+  propose(urlC);
+  await panel(1,'state');
+  const response=await panel(1,'chooseVideo',{...scope,taskId,choice:'worksheet',videoUrl:urlC});
+  assert.equal(response.commandSent,true);
+  assert.equal(client.sent.at(-1).videoUrl,urlC);
+  assert.deepEqual(visits,[[tab.id,urlA],[tab.id,urlB],[tab.id,urlC]]);
+});

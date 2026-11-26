@@ -179,6 +179,7 @@ export default function CreatePage() {
             assignment_id: artifactId,
             title: a.title, status: a.status, stage: a.stage,
             created_at: a.created_at || prev[artifactId]?.created_at,
+            generation_started_at: a.generation_started_at || prev[artifactId]?.generation_started_at,
             stage_label: STAGES.find((s) => s.id === a.stage)?.label || null,
             output_template_id: a.output_template_id,
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),

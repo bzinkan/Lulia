@@ -1,3 +1,9 @@
+export function formatGenerationTime(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0) return '—';
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? minutes + 'm ' + seconds % 60 + 's' : seconds + 's';
+}
+
 export function summarizeTasks(rows) {
   const completed = rows.filter(row => row.outcome === 'completed');
   const fullyPriced = rows.every(row => row.metered_usd != null);

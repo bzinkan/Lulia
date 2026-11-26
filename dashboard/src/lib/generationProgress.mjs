@@ -1,10 +1,11 @@
 // Older assignment rows use a UTC timestamp without a zone suffix.
 export function generationDelayed(artifact, nowMs = Date.now()) {
-  if (artifact?.status !== 'generating' || typeof artifact.created_at !== 'string') return false;
-  const iso = artifact.created_at;
+  if (artifact?.status !== 'generating') return false;
+  const iso = artifact.generation_started_at || artifact.created_at;
+  if (typeof iso !== 'string') return false;
   const zone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
   const startMs = Date.parse(zone ? iso : iso + 'Z');
-  return Number.isFinite(startMs) && nowMs - startMs >= 20 * 60_000;
+  return Number.isFinite(startMs) && nowMs - startMs >= 5 * 60_000;
 }
 
 export function previewToggleText(artifact, open) {

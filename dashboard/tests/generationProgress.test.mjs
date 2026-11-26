@@ -4,13 +4,15 @@ import { generationDelayed, generationMessage, generationReadFailure, previewTog
 
 const now = Date.parse('2026-11-26T19:40:00Z');
 
-test('legacy UTC assignment dates become delayed only after twenty minutes of generation', () => {
-  for (const created_at of ['2026-11-26T19:20:00', '2026-11-26T19:20:00Z', '2026-11-26T14:20:00-05:00']) {
+test('legacy UTC assignment dates become delayed only after five minutes of generation', () => {
+  for (const created_at of ['2026-11-26T19:35:00', '2026-11-26T19:35:00Z', '2026-11-26T14:35:00-05:00']) {
     assert.equal(generationDelayed({status: 'generating', created_at}, now), true);
   }
-  for (const created_at of ['2026-11-26T19:20:01Z', 'invalid', null]) {
+  for (const created_at of ['2026-11-26T19:35:01Z', 'invalid', null]) {
     assert.equal(generationDelayed({status: 'generating', created_at}, now), false);
   }
+  assert.equal(generationDelayed({status:'generating', created_at:'2026-11-26T19:39:00Z',
+    generation_started_at:'2026-11-26T19:35:00Z'}, now), true);
   for (const status of ['complete', 'failed']) {
     assert.equal(generationDelayed({status, created_at: '2026-11-25T10:00:00'}, now), false);
   }
