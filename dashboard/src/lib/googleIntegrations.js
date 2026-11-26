@@ -148,7 +148,6 @@ function loadPicker() {
   return pickerLoad;
 }
 
-const driveFolder = 'application/vnd.google-apps.folder';
 const planningFileTypes = [
   'application/vnd.google-apps.document',
   'application/vnd.google-apps.spreadsheet',
@@ -156,32 +155,30 @@ const planningFileTypes = [
   'application/pdf',
 ];
 
-// The teacher may choose several items at once: files and whole folders
-// ('any', the default), folders only ('folder'), or files inside a linked
-// folder (a parentId). Outside a linked folder Google's chooser has two tabs:
-// Drive (the teacher's own files and files shared with them) and Shared
-// drives, which only shows when asked for. Lists, not thumbnails: with the
-// drive.file permission Google shows Lulia no preview of a file not yet chosen.
-export async function pickGoogleDriveItems(kind = 'any', parentId) {
+// The teacher chooses files, several at once. Google lets Lulia read only the
+// files a teacher selects (choosing a folder would select the folder alone), so
+// folders are for opening, not choosing. Outside a linked folder the chooser has
+// two tabs: Drive (the teacher's own files and files shared with them) and
+// Shared drives, which only shows when asked for. Lists, not thumbnails: with
+// the drive.file permission Google shows Lulia no preview of an unchosen file.
+// A parentId opens a folder linked before Phase 72, to add files from it.
+export async function pickGoogleDriveItems(parentId, heading) {
   const [picker, config] = await Promise.all([
     loadPicker(),
     googleRequest('/drive/picker-token', { method: 'POST' }),
   ]);
   const insideFolder = Boolean(parentId);
-  const folders = !insideFolder && kind !== 'file';
-  const files = insideFolder || kind !== 'folder';
   const view = (sharedDrives) => {
     const docs = new picker.DocsView(picker.ViewId.DOCS);
     docs.setIncludeFolders(!insideFolder);
-    docs.setSelectFolderEnabled(folders);
-    docs.setMimeTypes([...(files ? planningFileTypes : []), ...(folders ? [driveFolder] : [])].join(','));
+    docs.setSelectFolderEnabled(false);
+    docs.setMimeTypes(planningFileTypes.join(','));
     if (picker.DocsViewMode) docs.setMode(picker.DocsViewMode.LIST);
     if (sharedDrives) docs.setEnableDrives(true);
     else if (insideFolder) docs.setParent(parentId);
     return docs;
   };
-  const title = insideFolder ? 'Choose files in this folder'
-    : !files ? 'Choose planning folders' : folders ? 'Choose planning files and folders' : 'Choose planning files';
+  const title = heading || (insideFolder ? 'Select the files in this folder' : 'Choose planning files');
   return new Promise((resolve, reject) => {
     const builder = new picker.PickerBuilder()
       .setTitle(title)

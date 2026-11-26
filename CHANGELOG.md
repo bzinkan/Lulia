@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 72 — Drive files, not folders (2026-11-25)
+
+Brian linked a folder and Lulia showed 0 files in it. With the `drive.file` permission Google lets an app read only the files a teacher selects, and choosing a folder in Google's chooser selects the folder alone, so a linked folder let Lulia read nothing new. Reading every file in a folder by itself would need Google's restricted "see all your Drive files" permission and its yearly security assessment. Brian chose files only.
+
+- **Choose from Google Drive** chooses files only, as many at once as needed, on the Drive and Shared drives tabs; folders are there to open (`pickGoogleDriveItems(parentId, heading)` no longer offers folders).
+- A folder linked before this keeps working. An empty one is marked in amber ("Lulia can't read this folder until you select the files in it") with **Select files in this folder**, which opens it in the chooser under its name; its files then show open under it with ticks, and the button becomes **Select more files in this folder**.
+- The server still accepts folders, so nothing already linked breaks.
+- Tests: `dashboard/tests/drivePicker.test.mjs`.
+
 ## Phase 70 — Google's own icons, and a key that matches the app (2026-11-25)
 
 Brian asked for the real Drive and Classroom icons on the Settings cards, and for the Password key to match the app's other icons.
