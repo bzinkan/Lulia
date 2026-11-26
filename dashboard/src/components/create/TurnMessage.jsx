@@ -1,5 +1,6 @@
 'use client';
 import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
+import { generationDelayed } from '@/lib/generationProgress.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 
 const STATUS_ICON = {
@@ -29,6 +30,8 @@ export default function TurnMessage({
   }
 
   const artifact = message.artifact_id ? artifacts[message.artifact_id] : null;
+  const delayed = generationDelayed(artifact);
+  const material = artifact?.output_template_id === 'slide_deck' ? 'Slides' : 'Worksheet';
   const codes = message.codes || [];
   const cards = message.cards || [];
   const actions = message.actions || [];
@@ -125,11 +128,11 @@ export default function TurnMessage({
             </span>
             <span className="min-w-0">
               <span className="block text-[12.5px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>
-                {artifact?.title || 'Your sheet'}
+                {delayed ? material + ' is taking longer than usual' : artifact?.status === 'failed' ? material + ' could not be created' : (artifact?.title || 'Your sheet')}
               </span>
               <span className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-light)' }}>
-                {STATUS_ICON[artifact?.status] || null}
-                {artifact?.status === 'generating'
+                {delayed ? <AlertCircle className="w-3.5 h-3.5" /> : STATUS_ICON[artifact?.status] || null}
+                {delayed ? 'View generation status' : artifact?.status === 'generating'
                   ? (artifact?.stage_label || 'Starting…')
                   : artifact?.status === 'failed'
                     ? 'Generation failed'

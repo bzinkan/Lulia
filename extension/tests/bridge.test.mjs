@@ -62,6 +62,11 @@ test('a worksheet source only links to its canonical YouTube watch page', () => 
   const worksheetThreadId = '12345678-1234-1234-1234-123456789abc';
   const url = 'https://www.youtube.com/watch?v=a0b1C2d3_-Z';
   const video = {title:'Water cycle', url};
+  const delayed = snapshotForPanel({taskId:'task',worksheetState:'delayed',worksheetThreadId,worksheetAssignmentId:worksheetThreadId});
+  assert.equal(delayed.worksheetState,'delayed');
+  assert.equal(delayed.worksheetThreadId,worksheetThreadId);
+  assert.equal(delayed.worksheetAssignmentId,undefined);
+  assert.equal(delayed.working,undefined);
   const snapshot = worksheetVideo => snapshotForPanel({worksheetThreadId, worksheetVideo});
   assert.deepEqual(snapshot({...video, transcript:'omitted'}).worksheetVideo, video);
   assert.equal(snapshot({title:' ',url}).worksheetVideo, undefined);

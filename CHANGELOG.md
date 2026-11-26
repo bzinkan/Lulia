@@ -1,5 +1,11 @@
 # Changelog
 
+## Chrome extension 0.7.1 release candidate
+
+- A teacher can find a grade-appropriate YouTube video, open it in the attached tab, and see the exact watch link in the extension. The same result can become a class worksheet or a presentation with discussion questions. **View full results in Lulia** returns to the paired class conversation.
+- Video worksheets use the class print look. Completed worksheets can be exported as student-fillable slides using the existing Google Slides and PowerPoint options. The Create preview fits the available space, including when Chrome’s side panel is open.
+- Create and the extension reflect the worksheet worker’s progress. Older pending jobs offer a read-only status check. A confirmed failure ends the wait, and a reserve charge for that failed generation is eligible for an idempotent refund.
+
 ## Phase 87 — A look for grades 7-9 and for 10-12 (2026-11-26)
 
 Brian: "a k-2 class work will look different than 3-5 or 6...then 7-9, and highschool 10-12...All should look somewhat different according to age level." K-2 wore cut paper and grades 3 to 6 the workbook, but grades 7 to 12 all printed the classic sheet. He chose two looks from mockups of four stored sheets (`review_set/looks_7_12`).

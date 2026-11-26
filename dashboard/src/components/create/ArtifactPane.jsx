@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
@@ -7,8 +7,44 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
+import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
+
+// The stored sheet is a fixed-width print document. Fit its printed pages only
+// in this screen preview, keeping the document used for printing and scans intact.
+function SheetFrame({ title, html }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const frame = ref.current;
+    function fit() {
+      const doc = frame.contentDocument;
+      const available = doc?.documentElement.clientWidth;
+      if (!available) return;
+      const pages = Array.from(doc.querySelectorAll('.page'));
+      const paper = Math.max(0, ...pages.map(page => page.offsetWidth));
+      if (!paper) return;
+      if (!doc.querySelector('style[data-lulia-preview]')) {
+        const style = doc.createElement('style');
+        style.dataset.luliaPreview = '';
+        style.textContent = '@media screen {body {zoom: var(--lulia-preview-scale, 1)}}';
+        doc.head.appendChild(style);
+      }
+      doc.documentElement.style.setProperty('--lulia-preview-scale', String(Math.min(1, available / paper)));
+    }
+    frame.addEventListener('load', fit);
+    const observer = new ResizeObserver(fit);
+    observer.observe(frame);
+    fit();
+    return () => {
+      observer.disconnect();
+      frame.removeEventListener('load', fit);
+    };
+  }, [html]);
+
+  return <iframe ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
+    className="cw-print-preview block w-full bg-white border-0" />;
+}
 
 export const STAGES = [
   { id: 'brief', label: 'Reading the standards' },
@@ -159,7 +195,7 @@ function StageStrip({ stage }) {
  */
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
-  onRefine, onLook, onSend, onCheckKey, onReport, className = '', style = {},
+  onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -271,6 +307,21 @@ export default function ArtifactPane({
     );
   }
 
+  if (artifact.status === 'generating' && generationDelayed(artifact)) {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex flex-col items-start gap-3 p-6">
+          <h3 className="font-serif text-[18px]">Taking longer than usual</h3>
+          <p className="text-[13px]">This started over 20 minutes ago. Lulia is still checking for a finished copy.</p>
+          {artifact.stage_label && <p className="text-[12px]">Last reported step · {artifact.stage_label}</p>}
+          {onCheckStatus && <button type="button" className="cw-button" onClick={onCheckStatus} disabled={checkingStatus}>
+            {checkingStatus ? 'Checking…' : 'Check status now'}
+          </button>}
+        </div>
+      </section>
+    );
+  }
+
   if (artifact.status === 'generating') {
     return (
       <section className={shell} style={shellStyle}>
@@ -312,9 +363,9 @@ export default function ArtifactPane({
           onClose={() => setPrinting(null)}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
-        <div className="min-w-0 flex-1">
-          <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
+      <div className="min-w-0 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <h3 className="font-serif text-[16px]" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
           <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
           <VideoWorksheetSource video={assignment?.work_order?.browser_material?.video} printable={!isDeck} />
           {artifact.trust?.label && (
@@ -324,37 +375,39 @@ export default function ArtifactPane({
             </p>
           )}
         </div>
-        {isActivity ? (
-          <>
-            <button type="button" disabled={!activityUrl} onClick={copyStudentLink} className={`action-primary ${btn}`} style={{ border: 'none' }}>
-              <Copy className="w-3.5 h-3.5" /> Copy student link
+        <div className="cw-artifact-actions mt-2 flex flex-wrap items-center gap-2">
+          {isActivity ? (
+            <>
+              <button type="button" disabled={!activityUrl} onClick={copyStudentLink} className={`action-primary ${btn}`} style={{ border: 'none' }}>
+                <Copy className="w-3.5 h-3.5" /> Copy student link
+              </button>
+              {activityUrl && (
+                <a href={activityUrl} target="_blank" rel="noopener noreferrer" className={btn} style={btnStyle}>
+                  <ExternalLink className="w-3.5 h-3.5" /> Open
+                </a>
+              )}
+            </>
+          ) : (<>
+          <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
+            <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
+            <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
+              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
-            {activityUrl && (
-              <a href={activityUrl} target="_blank" rel="noopener noreferrer" className={btn} style={btnStyle}>
-                <ExternalLink className="w-3.5 h-3.5" /> Open
-              </a>
-            )}
-          </>
-        ) : (<>
-        <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
-          <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
-          <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
-            <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
+          </div>
+          <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
+            {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+            {busy === 'checking' ? 'Checking the key…' : 'Print'}
           </button>
+          <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
+            {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
+          </button>
+          <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab}
+            label={isDeck ? 'Export teaching slides' : 'Export worksheet'} className={btn} style={btnStyle} />
+          <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
+            <ExternalLink className="w-3.5 h-3.5" /> Open
+          </Link>
+          </>)}
         </div>
-        <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
-          {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
-          {busy === 'checking' ? 'Checking the key…' : 'Print'}
-        </button>
-        <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
-          {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
-        </button>
-        <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab}
-          label={isDeck ? 'Export teaching slides' : 'Export worksheet'} className={btn} style={btnStyle} />
-        <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
-          <ExternalLink className="w-3.5 h-3.5" /> Open
-        </Link>
-        </>)}
       </div>
 
       {notice && (
@@ -381,13 +434,7 @@ export default function ArtifactPane({
         ) : assignment ? (
           <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
           {html ? (
-            <iframe
-              title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
-              srcDoc={html}
-              sandbox="allow-same-origin"
-              className="w-full h-full bg-white"
-              style={{ border: 0, minHeight: 320 }}
-            />
+            <SheetFrame title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`} html={html} />
           ) : tab === 'student' && assignment?.file_paths?.asset_url ? (
             // A shelf copy keeps its designed HTML as a file, not inline (Phase 4).
             <iframe

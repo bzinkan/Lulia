@@ -41,3 +41,10 @@ ol { list-style: none; margin: 0; padding: 0; } li { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { #working span { animation: none; } }
 #worksheetSource { margin: 10px 0; }
 #videoTitle, #worksheetVideo { display: block; overflow-wrap: anywhere; }
+
+#videoResult { padding: 10px 12px; margin-bottom: 8px; border: 1px solid #c5d7ca; border-radius: 8px; background: #f4f8f3; }
+#videoLocation { margin: 0; color: #305c4b; font-weight: 600; }
+#videoResult #worksheetSource { margin: 4px 0; }
+#videoTitle { font-size: 16px; }
+#resultDetail { margin: 8px 0; }
+#conversation > button { margin-bottom: 4px; }

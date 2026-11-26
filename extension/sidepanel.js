@@ -15,6 +15,7 @@ let practiceKey = '';
 let siteKey='';
 let trailKey='';
 let submitting = null;
+let displayedVideo = '';
 
 function resetForm() {
   previewNonce = '';
@@ -57,7 +58,22 @@ function render(next) {
   el('pairHelp').textContent = next.connectingClass ? 'Connecting to ' + next.connectingClass + '…' : '';
   const video = paired && !held && !waiting && next.snapshot.worksheetVideo;
   const videoLink = el('worksheetVideo');
-  el('worksheetSource').hidden = !video;
+  el('videoResult').hidden = !video;
+  el('videoLocation').textContent = next.videoIsOpen ? 'Open in your YouTube tab' : 'Watch on YouTube';
+  let detail = 'Continue this class conversation in Lulia.';
+  if (next.snapshot.worksheetState === 'ready') detail = 'Your worksheet and answer key are in Lulia.';
+  else if (next.snapshot.worksheetState === 'delayed') detail = 'Your video is available while you check the worksheet in Lulia.';
+  else if (next.snapshot.worksheetState === 'pending') detail = 'You can watch now while Lulia prepares the worksheet.';
+  else if (next.snapshot.videoSlidesId) detail = 'Your teaching slides and presenter notes are in Lulia.';
+  el('resultDetail').textContent = detail;
+  const resultKey = video ? JSON.stringify([next.pair,next.snapshot.taskId,video.url]) : '';
+  if (video && next.snapshot.videoFound && resultKey !== displayedVideo) {
+    requestAnimationFrame(() => {
+      const typing = document.activeElement === el('command') && el('command').value.trim();
+      if (!typing && displayedVideo === resultKey) el('videoResult').scrollIntoView({block:'nearest'});
+    });
+  }
+  displayedVideo = resultKey;
   if (video) {
     if (el('videoTitle').textContent !== video.title) el('videoTitle').textContent = video.title;
     if (videoLink.textContent !== video.url) videoLink.textContent = video.url;
@@ -86,8 +102,10 @@ function render(next) {
   el('capability').textContent=capabilityForPanel(next.attachment,next.siteCapabilities,next.siteArmed);
   el('conversation').hidden = !paired;
   el('openWorksheet').hidden = !paired || waiting || !next.snapshot.worksheetThreadId;
-  el('openWorksheet').textContent = next.snapshot.worksheetState === 'pending' ? 'View worksheet progress in Lulia' : 'Open worksheet in Lulia';
-  el('retryWorksheet').hidden = !video || next.snapshot.worksheetState !== 'failed';
+  el('openWorksheet').textContent = next.snapshot.worksheetState === 'delayed' ? 'Check worksheet in Lulia'
+    : next.snapshot.worksheetState === 'pending' ? 'View worksheet progress in Lulia' : 'Open worksheet in Lulia';
+  el('retryWorksheet').hidden = !video || (next.snapshot.worksheetState !== 'failed' && !next.snapshot.retryVideoMaterial);
+  el('retryWorksheet').textContent = next.snapshot.retryVideoMaterial ? 'Retry with this video' : 'Retry worksheet with this video';
   el('createVideoSlides').hidden = !video || !next.snapshot.canCreateVideoSlides;
   el('openVideoSlides').hidden = !video || !next.snapshot.videoSlidesId;
   el('openStudentSlides').hidden = !video || !next.snapshot.worksheetAssignmentId;
@@ -106,7 +124,7 @@ function render(next) {
   el('workTab').hidden=next.siteArmed;
   el('siteStop').hidden=!next.siteArmed && !site;
   el('siteStop').textContent=site ? 'Stop task' : 'Release tab';
-  el('stop').hidden=!!site || !next.snapshot.taskId;
+  el('stop').hidden=!!site || !next.snapshot.taskId || next.snapshot.worksheetState === 'delayed';
   el('siteChoices').hidden=site?.stage!=='private';
   el('siteReview').hidden=site?.stage!=='review';
   el('sitePolicyLine').textContent=next.sitePolicy?.reason || '';
@@ -269,10 +287,11 @@ el('confirmPageSafety').onclick = () => {
 el('cancelPageSafety').onclick = () => {
   if (state?.pageSafety?.verdict === 'warn') void act('cancelPageSafety',{nonce:state.pageSafety.nonce});
 };
+el('openFullResults').onclick = () => act('openFullResults');
 el('openWorksheet').onclick = () => act('openWorksheet');
 el('class').onchange = event => act('pair',{key:event.target.value});
 el('stop').onclick = () => { submitting = null; void act('stop'); };
-el('retryWorksheet').onclick = () => act('retryWorksheet');
+el('retryWorksheet').onclick = () => act(state?.snapshot.retryVideoMaterial ? 'retryVideoMaterial' : 'retryWorksheet');
 el('createVideoSlides').onclick = () => submitTask('createVideoSlides');
 el('openVideoSlides').onclick = () => act('openVideoSlides');
 el('openStudentSlides').onclick = () => act('openStudentSlides');
@@ -303,6 +322,7 @@ async function submitTask(type, data = {}) {
   if (!state || el('ask').querySelector('button.primary').disabled) return false;
   submitting = {pair:state.pair,taskId:state.snapshot.taskId,until:Date.now()+10000};
   render(state);
+  el('taskProgress').scrollIntoView({block:'nearest'});
   if (await act(type,data)) return true;
   submitting = null;
   render(state);

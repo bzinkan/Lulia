@@ -11,6 +11,7 @@ import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
+import { generationDelayed, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
@@ -53,6 +54,9 @@ export default function CreatePage() {
   const [artifacts, setArtifacts] = useState({});
   const [artifactId, setArtifactId] = useState(null);
   const [assignment, setAssignment] = useState(null);
+  const [statusRefresh, setStatusRefresh] = useState(0);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusError, setStatusError] = useState(null);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [busyCard, setBusyCard] = useState(null);
@@ -154,22 +158,27 @@ export default function CreatePage() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, sending]);
 
-  // The sheet on screen: poll every 2 s while it generates, fetch the stored
-  // copy once it is complete.
+  // Read the selected assignment. Very old jobs need fewer background checks,
+  // but a teacher can always request its current status immediately.
   useEffect(() => {
+    setStatusError(null);
+    setCheckingStatus(false);
     if (!artifactId) { setAssignment(null); return undefined; }
     const current = artifacts[artifactId];
     let cancelled = false;
+    let timer;
     async function fetchAssignment() {
       try {
         const a = await apiFetch(`/api/v1/assignments/${artifactId}`);
         if (cancelled) return;
+        setStatusError(null);
         setArtifacts((prev) => ({
           ...prev,
           [artifactId]: {
             ...(prev[artifactId] || {}),
             assignment_id: artifactId,
             title: a.title, status: a.status, stage: a.stage,
+            created_at: a.created_at || prev[artifactId]?.created_at,
             stage_label: STAGES.find((s) => s.id === a.stage)?.label || null,
             output_template_id: a.output_template_id,
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
@@ -181,24 +190,23 @@ export default function CreatePage() {
           },
         }));
         if (a.status === 'complete') setAssignment(a);
-        return a.status;
+        if (a.status === 'generating') {
+          timer = setTimeout(fetchAssignment, generationDelayed(a) ? 60_000 : 2000);
+        }
       } catch (e) {
-        if (!cancelled) setError(friendlyError(e, 'Could not load the sheet.'));
-        return 'failed';
+        if (cancelled) return;
+        setStatusError(friendlyError(e, 'Could not check the generation status.'));
+        if (current?.status === 'generating') timer = setTimeout(fetchAssignment, 30_000);
+      } finally {
+        if (!cancelled) setCheckingStatus(false);
       }
     }
-    if (current?.status === 'generating') {
-      let timer = null;
-      const tick = async () => {
-        const status = await fetchAssignment();
-        if (!cancelled && status === 'generating') timer = setTimeout(tick, 2000);
-      };
-      timer = setTimeout(tick, 2000);
-      return () => { cancelled = true; if (timer) clearTimeout(timer); };
+    if (current?.status !== 'failed') {
+      setCheckingStatus(true);
+      fetchAssignment();
     }
-    if (current?.status === 'complete' || !current) fetchAssignment();
-    return () => { cancelled = true; };
-  }, [artifactId, artifacts[artifactId]?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [artifactId, artifacts[artifactId]?.status, statusRefresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function sendTurn(body) {
     if (operationBusy.current || opening) return;
@@ -407,12 +415,15 @@ export default function CreatePage() {
           <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>Worksheet preview</h2>
+              <div><h2>{currentArtifact?.output_template_id === 'slide_deck' ? 'Slide' : 'Worksheet'} {currentArtifact && currentArtifact.status !== 'complete' ? 'status' : 'preview'}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
-                  {viewing ? 'Hide sheet' : 'View saved sheet'}
+                  {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'This thread has no saved worksheet yet.' : 'Your sheet appears here when it’s ready.'}</p>}
               </div>
             </div>
+            {statusError && <p role="status" className="cw-panel p-3 text-sm">{statusError}{' '}
+              <button type="button" className="cw-link" onClick={() => setStatusRefresh(n => n + 1)}>Check again</button>
+            </p>}
             {viewing && <ArtifactPane
               artifact={currentArtifact}
               assignment={assignment && assignment.assignment_id === artifactId ? assignment : null}
@@ -422,6 +433,8 @@ export default function CreatePage() {
               onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
               onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
               onSend={onSend}
+              onCheckStatus={() => setStatusRefresh(n => n + 1)}
+              checkingStatus={checkingStatus}
               onCheckKey={onCheckKey}
               onReport={onReport}
               className="cw-artifact"

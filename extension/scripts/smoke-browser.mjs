@@ -60,6 +60,13 @@ try {
           window.bridge.publish({taskId:window.currentTask,working:video,
             status:video ? 'Finding a video for Grade 5…' : 'Finding resource',messages:[{role:'user',text}]});
         },
+        onOpenTaskResult:() => {
+          const result = document.createElement('section');
+          result.dataset.taskId = window.currentTask;
+          result.setAttribute('aria-label','Full task results');
+          result.textContent = 'Verified video for this class';
+          document.querySelector('main').append(result);
+        },
         onCreateVideoSlides:() => {
           window.videoSlideSourceTask = window.currentTask;
           window.currentTask = crypto.randomUUID();
@@ -121,6 +128,8 @@ try {
   const videoLink = panel.getByRole('link',{name:watch,exact:true});
   await videoLink.waitFor();
   assert.equal(await panel.locator('#videoTitle').textContent(),'Water cycle');
+  assert.equal(await panel.locator('#videoLocation').textContent(),'Watch on YouTube');
+  assert.ok(await videoLink.isVisible());
   assert.equal(await videoLink.getAttribute('href'),watch);
   await context.route(watch, route => route.fulfill({contentType:'text/html',body:'<h1>Source video</h1>'}));
   const [watchTab] = await Promise.all([context.waitForEvent('page'),videoLink.click()]);
@@ -348,6 +357,22 @@ try {
   await panel.getByRole('link',{name:foodWebs.url,exact:true}).waitFor();
   assert.equal(await panel.locator('#worksheetVideo').getAttribute('href'),foodWebs.url);
   assert.equal(await panel.locator('#videoTitle').textContent(),foodWebs.title);
+  await panel.waitForFunction(() => document.querySelector('#videoLocation').textContent === 'Open in your YouTube tab');
+  assert.ok(await panel.locator('#videoResult').isVisible());
+  assert.ok(await panel.evaluate(() => Boolean(document.querySelector('#videoResult').compareDocumentPosition(
+    document.querySelector('#messages')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  const pairedTabId = await panel.evaluate(async () => {
+    const {id:windowId} = await chrome.windows.getCurrent();
+    const state = await chrome.runtime.sendMessage({type:'state',windowId});
+    return state.choices.find(choice => choice.key === state.pair).tabId;
+  });
+  await panel.getByRole('button',{name:'View full results in Lulia',exact:true}).click();
+  const fullResult = videoRoom.getByRole('region',{name:'Full task results'});
+  await fullResult.waitFor();
+  assert.equal(await fullResult.getAttribute('data-task-id'),sourceTask);
+  assert.equal(await panel.evaluate(async () => (await chrome.tabs.query({active:true,currentWindow:true}))[0].id),pairedTabId);
+  assert.equal(await first.getByRole('region',{name:'Full task results'}).count(),0);
+  await panel.bringToFront();
   assert.equal(await panel.locator('#working').isVisible(),false);
   assert.equal(await panel.locator('#openWorksheet').isVisible(),false);
   assert.ok(await panel.locator('#ask button.primary').isEnabled());
@@ -372,7 +397,7 @@ try {
   assert.equal(newTabs.length,0);
   await panel.bringToFront();
   await panel.selectOption('#class',classKey);
-  console.log('PASS: food-webs lookup, visible progress, same-tab watch URL, create slides with questions and open the deck in the paired class tab');
+  console.log('PASS: food-webs lookup, visible progress, same-tab watch URL, full results in the paired class, create slides with questions and open the deck');
   // Deliberately overlap the two app registrations, as can happen during an auth
   // transition. The older connection must stay retired after its retry interval.
   await first.evaluate(async id => {

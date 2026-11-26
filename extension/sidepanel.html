@@ -46,15 +46,20 @@
         <strong id="working" hidden><span aria-hidden="true"></span>Lulia is working</strong>
         <p id="status"></p>
       </div>
-      <ol id="messages"></ol>
-      <p id="worksheetSource" hidden><strong id="videoTitle"></strong>
-        <a id="worksheetVideo" target="_blank" rel="noopener noreferrer"></a>
-      </p>
+      <div id="videoResult" role="region" hidden aria-labelledby="videoTitle">
+        <p id="videoLocation"></p>
+        <p id="worksheetSource"><strong id="videoTitle"></strong>
+          <a id="worksheetVideo" target="_blank" rel="noopener noreferrer"></a>
+        </p>
+        <p id="resultDetail"></p>
+        <button type="button" class="primary" id="openFullResults">View full results in Lulia</button>
+      </div>
       <button type="button" id="openWorksheet" hidden>Open worksheet in Lulia</button>
       <button type="button" id="createVideoSlides" hidden>Create slides with questions</button>
       <button type="button" id="openVideoSlides" hidden>Open slides in Lulia</button>
       <button type="button" id="openStudentSlides" hidden>Student slides for Chromebooks</button>
       <button type="button" id="retryWorksheet" hidden>Retry worksheet with this video</button>
+      <ol id="messages"></ol>
       <form id="ask">
         <label for="command">What would you like to do?</label>
         <textarea id="command" rows="2" maxlength="800" required></textarea>

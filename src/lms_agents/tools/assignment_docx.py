@@ -123,6 +123,16 @@ def _boxes(scaffolds: dict, teacher: bool, *, sections: bool = False) -> tuple[l
     return before, after
 
 
+def uses_alternate_question_text(row: dict) -> bool:
+    """Older and video-generated questions can store their prompt as text."""
+    content = row.get("content_json")
+    if not isinstance(content, dict):
+        return False
+    questions = content.get("questions") or []
+    return any(isinstance(q, dict) and not _text(q.get("question_text")) and _text(q.get("text"))
+               for q in questions)
+
+
 def _question(q: dict, key: dict, teacher: bool, show_points: bool) -> dict:
     from src.lms_agents.tools.template_renderer import _visual_for, answers_on_picture
 
@@ -131,7 +141,7 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool) -> dict:
     visual = _visual_for(q, teacher) if isinstance(q.get("visual"), dict) else None
     return {
         "number": number,
-        "text": _text(q.get("question_text")),
+        "text": _text(q.get("question_text")) or _text(q.get("text")),
         "visual": visual,
         "write_lines": 0 if teacher or answers_on_picture(q) else 1,
         "answer": (entry.get("correct_answer") or _text(q.get("answer"))) if teacher else "",
@@ -541,7 +551,8 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
         version = 1
     fixes = row.get("key_corrections") if isinstance(row.get("key_corrections"), dict) else {}
     mark = "." + hashlib.sha1(json.dumps(fixes, sort_keys=True).encode()).hexdigest()[:8] if fixes else ""
-    return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{LAYOUT}{mark}.docx"
+    layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
+    return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{layout}{mark}.docx"
 
 
 def ensure_docx(assignment_id: str, row: dict, variant: str = "student", *, download_name: str | None = None,

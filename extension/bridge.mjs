@@ -64,7 +64,7 @@ export function snapshotForPanel(value = {}) {
     ...(value.videoReviewPending === true && {videoReviewPending:true})};
   if (validId(threadId)) {
     snapshot.worksheetThreadId = threadId;
-    if (['pending','ready','failed'].includes(value.worksheetState)) snapshot.worksheetState = value.worksheetState;
+    if (['pending','delayed','ready','failed'].includes(value.worksheetState)) snapshot.worksheetState = value.worksheetState;
     if (snapshot.worksheetState === 'ready' && validId(value.worksheetAssignmentId))
       snapshot.worksheetAssignmentId = value.worksheetAssignmentId;
   }
@@ -77,6 +77,8 @@ export function snapshotForPanel(value = {}) {
       snapshot.worksheetVideo = {title, url:'https://www.youtube.com/watch?v=' + id};
       if (snapshot.taskId && value.videoFound === true) snapshot.videoFound = true;
       if (snapshot.taskId && validId(value.videoSlidesId)) snapshot.videoSlidesId = value.videoSlidesId;
+      if (snapshot.taskId && value.retryVideoMaterial === true && !snapshot.working &&
+          !snapshot.worksheetThreadId && !snapshot.videoSlidesId) snapshot.retryVideoMaterial = true;
       if (snapshot.taskId && value.canCreateVideoSlides === true && !snapshot.working && !snapshot.videoSlidesId)
         snapshot.canCreateVideoSlides = true;
     }

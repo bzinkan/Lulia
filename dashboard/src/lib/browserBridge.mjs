@@ -2,7 +2,7 @@
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, gradeLevel, onCommand, onResource, onStop,
   onReady, onImport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect,
-  onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
+  onOpenTaskResult,onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onRetryVideoMaterial,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
   const retries = new Map();
@@ -57,7 +57,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
       else if (!onReading && ((msg.type === 'command' && typeof msg.text === 'string') ||
         (msg.taskId === snapshot.taskId && (!taskOwner || taskOwner.port === port) &&
-          ((msg.type === 'retryWorksheet' && snapshot.worksheetState === 'failed') ||
+          ((msg.type === 'retryVideoMaterial' && snapshot.retryVideoMaterial === true) ||
+           (msg.type === 'retryWorksheet' && snapshot.worksheetState === 'failed') ||
            (msg.type === 'createVideoSlides' && snapshot.canCreateVideoSlides === true))))) {
         // An accepted command publishes its new task ID before awaiting the planner.
         // A second command rejected while busy must leave the original task's port in place.
@@ -65,7 +66,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
           typeof msg.videoRequestId === 'string' && /^[a-f0-9-]{36}$/i.test(msg.videoRequestId) ? msg.videoRequestId : null;
         receivingCommand = {id,port,videoRequestId};
         try {
-          if (msg.type === 'retryWorksheet') onRetryWorksheet?.();
+          if (msg.type === 'retryVideoMaterial') onRetryVideoMaterial?.();
+          else if (msg.type === 'retryWorksheet') onRetryWorksheet?.();
           else if (msg.type === 'createVideoSlides') onCreateVideoSlides?.();
           else onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
             ...(msg.attachedProvider === 'youtube' && typeof msg.attachedVideoId === 'string' &&
@@ -82,6 +84,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
                  (!siteOwner || siteOwner.port === port)) {
         siteOwner = null;
         onSourceSafetyStop?.({taskId:msg.taskId,uncertain:msg.uncertain === true});
+      } else if (msg.type === 'openTaskResult' && !onReading && msg.taskId === snapshot.taskId && snapshot.worksheetVideo) {
+        onOpenTaskResult?.();
       } else if (msg.type === 'openVideoReview' && !onReading && snapshot.videoReviewPending && msg.taskId === snapshot.taskId) {
         onOpenVideoReview?.();
       } else if (msg.type === 'sitePractice' && !onReading) {

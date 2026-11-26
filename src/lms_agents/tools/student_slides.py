@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from typing import Any
 
-from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts
+from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools.assignment_pptx import (
     CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _place_picture, _size_for, _textbox,
@@ -120,6 +121,25 @@ def _passage_chunks(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
     return chunks
 
 
+def _video_url(row: dict) -> str | None:
+    order = row.get("work_order") or {}
+    material = order.get("browser_material") or {}
+    url = (material.get("video") or {}).get("url")
+    if isinstance(url, str) and re.fullmatch(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}", url):
+        return url
+    return None
+
+
+def _layout(row: dict) -> int:
+    # Keep existing files for worksheets whose exported contents are unchanged.
+    return LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+
+
+def drive_variant(row: dict) -> str:
+    layout = _layout(row)
+    return "chromebook" if layout == 1 else f"chromebook-s{layout}"
+
+
 def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[bytes, int]:
     """(pptx bytes, slide count) of a sheet as a typing activity. SYNC: call via a thread."""
     from pptx import Presentation
@@ -152,6 +172,11 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
     _textbox(cover, 0.6, 1.0, width, 1.4, [(parts["title"], 40, True, INK)])
     _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, INK)], anchor="middle")
     _answer_box(cover, 2.0, 2.5, 6.0, 0.7, "Type your name.")
+    video_url = _video_url(row)
+    if video_url:
+        watch = _textbox(cover, 8.35, 2.5, SLIDE_W - 8.95, 0.7,
+                         [("Watch the source video", 18, True, TEAL)], anchor="middle")
+        watch.text_frame.paragraphs[0].runs[0].hyperlink.address = video_url
     directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
     _textbox(cover, 0.6, 3.6, width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
     if parts.get("word_bank"):
@@ -193,7 +218,7 @@ def slides_key(assignment_id: str, row: dict) -> str:
         version = max(1, int(row.get("version") or 1))
     except (TypeError, ValueError):
         version = 1
-    return f"assignments/{assignment_id}/v{version}/student-slides.s{LAYOUT}.pptx"
+    return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}.pptx"
 
 
 def ensure_student_slides(assignment_id: str, row: dict, *, download_name: str | None = None) -> dict[str, Any]:

@@ -479,14 +479,14 @@ def assignment_generation_status(
 
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT status, stage FROM assignments
+            """SELECT status, stage, created_at AT TIME ZONE 'UTC' FROM assignments
                WHERE assignment_id = %s AND teacher_id = %s AND class_id = %s""",
             (str(assignment_id), str(teacher_id), str(class_id)),
         )
         row = cur.fetchone()
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    return {"status": row[0], "stage_label": STAGE_LABELS.get(row[1])}
+    return {"status": row[0], "stage_label": STAGE_LABELS.get(row[1]), "created_at": row[2].isoformat() if row[2] else None}
 
 
 @router.get("/{assignment_id}")
@@ -861,6 +861,8 @@ async def assignment_student_slides(
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     if str(teacher_id) != str(row["teacher_id"]):
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    if row["status"] not in {"complete", "completed", "ready"}:
+        return JSONResponse({"error": "Wait until the worksheet is ready."}, status_code=409)
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
     download_name = None
     if download:

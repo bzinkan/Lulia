@@ -479,6 +479,7 @@ test('a fresh panel search opens the verified watch page once in the original Yo
   publish(request.videoRequestId,{videoFound:true,worksheetVideo:video});
   const done=await panel(1,'state');
   assert.deepEqual(done.snapshot.worksheetVideo,video);
+  assert.equal(done.videoIsOpen,true);
   assert.deepEqual(navigations,[{id:31,url:video.url}]);
   tab.url='https://www.youtube.com/';
   publish(request.videoRequestId,{videoFound:true,worksheetVideo:video});
@@ -498,7 +499,9 @@ test('a changed YouTube tab keeps the returned link without interrupting the tea
   tab.url+='feed/subscriptions';
   const video={title:'Rain',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'};
   client.port.onMessage.emit({type:'snapshot',videoRequestId,snapshot:{taskId:'task',videoFound:true,worksheetVideo:video}});
-  assert.deepEqual((await panel(1,'state')).snapshot.worksheetVideo,video);
+  const result=await panel(1,'state');
+  assert.deepEqual(result.snapshot.worksheetVideo,video);
+  assert.equal(result.videoIsOpen,false);
 });
 
 test('the selected video can become a slide deck in its paired Lulia tab',async()=>{
@@ -517,4 +520,39 @@ test('the selected video can become a slide deck in its paired Lulia tab',async(
   assert.deepEqual(visits,[{id:11,active:true,url:'https://lulialessonlab.com/assignments/'+deck}]);
   client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'bad',worksheetVideo:video,videoSlidesId:'https://outside.invalid'}});
   assert.equal((await panel(1,'state')).snapshot.videoSlidesId,undefined);
+});
+
+test('only a finished worksheet offers its native Chromebook export',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','room',11,1);
+  const assignmentId=crypto.randomUUID(), threadId=crypto.randomUUID();
+  const video={title:'Water cycle',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'};
+  const visits=[];
+  api.tabs.update=async(id,change)=>{ visits.push({id,...change}); return {id}; };
+  await panel(1,'pair',{key:client.key});
+  const scope={pair:client.key,taskId:'sheet',attachmentId:''};
+  function progress(worksheetState,id) {
+    client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'sheet',worksheetVideo:video,worksheetState,
+      worksheetThreadId:threadId,worksheetAssignmentId:id}});
+  }
+  progress('pending',assignmentId);
+  assert.equal((await panel(1,'openStudentSlides',scope)).ok,false);
+  progress('ready','/assignments/foreign?export=elsewhere');
+  assert.equal((await panel(1,'openStudentSlides',scope)).ok,false);
+  progress('ready',assignmentId);
+  assert.equal((await panel(1,'openStudentSlides',scope)).ok,true);
+  assert.deepEqual(visits,[{id:11,active:true,url:'https://lulialessonlab.com/assignments/'+assignmentId+'?export=student-slides'}]);
+});
+
+test('full results focuses the paired dashboard and opens only its current task',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','science',11,1);
+  const visits=[];
+  api.tabs.update=async(id,change)=>{visits.push({id,...change}); return {id};};
+  await panel(1,'pair',{key:client.key});
+  client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'food-webs',
+    worksheetVideo:{title:'Food webs',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'}}});
+  const scope={pair:client.key,attachmentId:''};
+  assert.equal((await panel(1,'openFullResults',{...scope,taskId:'water-cycle'})).ok,false);
+  assert.equal((await panel(1,'openFullResults',{...scope,taskId:'food-webs'})).ok,true);
+  assert.deepEqual(visits,[{id:11,active:true}]);
+  assert.deepEqual(client.sent.at(-1),{type:'openTaskResult',taskId:'food-webs'});
 });

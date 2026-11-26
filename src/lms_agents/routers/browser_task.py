@@ -178,6 +178,8 @@ async def find_video(class_id: UUID, data: VideoLookup, request: Request, respon
     conn.rollback()
     response.headers["Cache-Control"] = "private, no-store"
     if "video" in result:
+        # The ledger checks the final step of the original plan. A lookup for a worksheet
+        # or teaching deck must leave the task open while its material is being created.
         browser_pilot.finish("completed", last_step="find_video")
     return result
 

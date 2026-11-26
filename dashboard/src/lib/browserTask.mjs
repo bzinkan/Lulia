@@ -1,9 +1,13 @@
+import { generationDelayed } from './generationProgress.mjs';
 import { createSiteWork } from './siteWork.mjs';
 
 // Owned by one authenticated dashboard tab. The extension mirrors this instance.
 const watchLink = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/;
 const nativeId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const validVideo = video => typeof video?.title === 'string' && !!video.title.trim() && watchLink.test(video.url);
+export const awaitingWorksheet = status => status === 'pending' || status === 'delayed';
+const delayedWorksheet = 'This worksheet is taking longer than usual. You can check it in Lulia or start another task.';
+
 const blank = () => ({
   taskId: crypto.randomUUID(), messages: [], phase: 'idle', status: '', request: '', proposal: null,
   fact: null, resource: null, material: null, dueDate: '', dueTime:'', requestedCourse:'', requireCourseChoice:false,
@@ -11,7 +15,7 @@ const blank = () => ({
   siteResult:null, hasSiteAttachment:false, videoReview:null, worksheetState:null, foundVideo:null, videoSlidesId:null, studentSlides:false,
 });
 
-export function panelSnapshot({taskId, messages, status, phase, material, materialTaskId, worksheetState, foundVideo, videoSlidesId}) {
+export function panelSnapshot({taskId, messages, status, phase, material, materialTaskId, worksheetState, foundVideo, videoSlidesId, retryVideoMaterial}) {
   const working = ['planning','making','work_on_site','site_saving','worksheet_pending'].includes(phase);
   const snapshot = {taskId, messages, status, working, videoReviewPending:phase === 'review_video'};
   if (materialTaskId === taskId && material?.assignment_id && material.thread_id && material.video && phase !== 'worksheet_unavailable') {
@@ -25,6 +29,7 @@ export function panelSnapshot({taskId, messages, status, phase, material, materi
     if (foundVideo.fresh) snapshot.videoFound = true;
   }
   if (snapshot.worksheetVideo && nativeId.test(videoSlidesId)) snapshot.videoSlidesId = videoSlidesId;
+  if (snapshot.worksheetVideo && phase === 'error' && retryVideoMaterial && !snapshot.worksheetThreadId && !snapshot.videoSlidesId) snapshot.retryVideoMaterial = true;
   if (snapshot.worksheetVideo && phase === 'done' && !snapshot.videoSlidesId) snapshot.canCreateVideoSlides = true;
   return snapshot;
 }
@@ -70,9 +75,28 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   let videoApproved = false;
   let referencedVideo = null;
   let verifiedEvidence = null;
+  let refreshedEvidence = false;
   const skippedVideos = new Set();
   let remaining = [];
   let retryWork = null;
+  const interrupted = restore?.pendingVideoMaterial;
+  if (current.foundVideo && nativeId.test(interrupted?.operationId) &&
+      ['make_video_slides','make_video_worksheet'].includes(interrupted.step) &&
+      typeof interrupted.topic === 'string' && typeof interrupted.directions === 'string') {
+    const video = current.foundVideo.video;
+    operation = interrupted.operationId;
+    const id = new URL(video.url).searchParams.get('v');
+    referencedVideo = {id,url:video.url,video,language:interrupted.language,recover:true};
+    const after = Array.isArray(interrupted.after) ? interrupted.after.filter(s => ['stage_next_week','prepare_classroom'].includes(s)) : [];
+    remaining = [interrupted.step,...after];
+    current = {...current,phase:'error',worksheetState:null,retryVideoMaterial:true,pendingVideoMaterial:interrupted,
+      proposal:{topic:interrupted.topic,directions:interrupted.directions,video_id:id,video_language:interrupted.language,
+        due_date:interrupted.dueDate,due_time:interrupted.dueTime},studentSlides:interrupted.studentSlides === true,
+      requestedCourse:interrupted.requestedCourse || '',requireCourseChoice:!!interrupted.requestedCourse,
+      status:'Your video is saved. Retry to check or finish the original material request.'};
+    activeCommandId = current.taskId;
+    retryWork = advance;
+  }
   const completed = new Set();
   const verifiedReceipts = new Set();
   let lastSource = null;
@@ -96,7 +120,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   }
   function reportOutcome(outcome) {
     if (!activeCommandId || activeCommandId !== current.taskId) return;
-    if (outcome === 'completed' && current.materialTaskId === current.taskId && current.worksheetState === 'pending') return;
+    if (outcome === 'completed' && current.materialTaskId === current.taskId && awaitingWorksheet(current.worksheetState)) return;
     onOutcome?.(activeCommandId,outcome);
     if (outcome === 'completed' || outcome === 'stopped' || outcome === 'blocked') activeCommandId = null;
   }
@@ -109,7 +133,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       remaining = []; return;
     }
     site.clear();
-    if (current.phase !== 'worksheet_pending' && current.phase !== 'worksheet_failed') reportOutcome('stopped');
+    if (!['worksheet_pending','worksheet_delayed','worksheet_failed'].includes(current.phase)) reportOutcome('stopped');
     activeCommandId = null;
     version++;
     busy = false;
@@ -124,7 +148,65 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
   function fail(err) {
     reportOutcome('failed');
     const msg = err instanceof Error ? err.message : 'The task could not continue.';
-    update({phase:'error',status:msg});
+    const retryVideoMaterial = current.phase === 'making' && ['make_video_slides','make_video_worksheet'].includes(remaining[0]);
+    update({phase:'error',status:msg,retryVideoMaterial});
+  }
+
+  function pauseVideoReview({title,url,reason,grade_level,token:reviewToken}) {
+    if (!title || !reason || !grade_level || !reviewToken || !watchLink.test(url)) {
+      throw new Error('The video review is unavailable. Start a new task.');
+    }
+    videoApproved = false;
+    videoReviewToken = reviewToken;
+    approvedWatchId = new URL(url).searchParams.get('v');
+    update({phase:'review_video',status:'Preview the video and decide whether to use it for this class.',
+      videoReview:{id:crypto.randomUUID(),title,url,reason,grade_level}});
+    onOpen();
+  }
+
+  async function checkedVideo(proposal, token, finding) {
+    const sameOperation = !finding && referencedVideo?.operation === operation;
+    const id = recheckVideoId || (sameOperation && referencedVideo.id) || proposal.video_id || (!finding && referencedVideo?.id);
+    const selected = id && !skippedVideos.has(id) && referencedVideo?.id === id ? referencedVideo : null;
+    const language = proposal.video_language || selected?.language;
+    if (!finding && selected?.video && (selected.token || selected.recover) && (!language || language === selected.language)) {
+      if (current.foundVideo?.taskId !== current.taskId) update({foundVideo:{taskId:current.taskId,video:selected.video,fresh:false}});
+      return selected;
+    }
+    update({phase:'making',status:'Finding a YouTube video and checking it for this class…'});
+    let response;
+    try {
+      response = await api(base + '/video', {operation_id:operation,topic:proposal.topic,
+        ...(id && !skippedVideos.has(id) && {video_id:id}), ...(language && {video_language:language}),
+        ...(skippedVideos.size && {excluded_video_ids:[...skippedVideos]}),
+        ...(videoApproved && videoReviewToken && {video_review_token:videoReviewToken})},current.taskId);
+    } catch (error) {
+      if (token !== version) return null;
+      if (!videoApproved || !String(error?.message).startsWith('This video preview has expired')) throw error;
+      recheckVideoId = approvedWatchId;
+      videoReviewToken = null;
+      videoApproved = false;
+      return checkedVideo(proposal,token,finding);
+    }
+    if (token !== version) return null;
+    if (response.video_review) {
+      pauseVideoReview(response.video_review);
+      return null;
+    }
+    const video = response.video;
+    if (!validVideo(video)) throw new Error('Lulia could not verify a playable YouTube link for this class. Try again.');
+    recheckVideoId = null;
+    approvedWatchId = null;
+    videoReviewToken = null;
+    videoApproved = false;
+    const handoff = response.video_source_token;
+    const videoId = new URL(video.url).searchParams.get('v');
+    if (id && !skippedVideos.has(id) && id !== videoId) throw new Error('Lulia could not verify the selected YouTube video. Try again.');
+    verifiedEvidence = {url:video.url,language:language || video.language,token:handoff};
+    referencedVideo = {operation,id:videoId,url:video.url,video,language:language || video.language,token:handoff};
+    update({foundVideo:{taskId:current.taskId,video,fresh:true}});
+    if (!finding && !handoff) throw new Error('Video found. Retry to verify it before creating class material.');
+    return referencedVideo;
   }
 
   async function advance(token) {
@@ -176,85 +258,70 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         return;
       }
       if (['find_video','make_video_worksheet','make_video_slides','make_material'].includes(step)) {
-        const videoSlides = step === 'make_video_slides';
-        const videoWorksheet = step === 'make_video_worksheet';
+        const videoSlides = step === 'make_video_slides', videoWorksheet = step === 'make_video_worksheet';
         const finding = step === 'find_video';
-        const needsVideo = finding || videoWorksheet || videoSlides;
-        const videoId = recheckVideoId || proposal.video_id || (!finding && referencedVideo?.id);
-        const useSelected = videoId && videoId === referencedVideo?.id && !skippedVideos.has(videoId);
-        const language = proposal.video_language || (useSelected && referencedVideo.language);
-        const evidence = useSelected && referencedVideo.token && (!proposal.video_language || proposal.video_language === referencedVideo.language)
-          ? referencedVideo.token : null;
-        operation = operation || crypto.randomUUID();
-        let status = 'Starting the material in Create…';
-        if (needsVideo) status = 'Finding a YouTube video and checking it for this class…';
-        if (videoSlides) status = useSelected ? 'Creating teaching slides and questions from your video…' : 'Finding a video and creating teaching slides with questions…';
-        update({phase:'making',...(videoWorksheet && {material:null,publishedUrl:''}),status});
-        const endpoint = videoSlides ? '/video-slides' : finding ? '/video' : '/material';
-        const body = {operation_id:operation,
-          ...(!finding && {directions:proposal.directions || ''}),
-          ...(needsVideo ? {topic:proposal.topic,
-            ...(evidence && !finding && {video_source_token:evidence}),
-            ...(videoWorksheet && {format:'worksheet',youtube_video:true}),
-            ...(videoId && !skippedVideos.has(videoId) && {video_id:videoId}),
-            ...(language && {video_language:language}),
-            ...(skippedVideos.size && {excluded_video_ids:[...skippedVideos]}),
-            ...(videoApproved && videoReviewToken && {video_review_token:videoReviewToken})}
+        operation ||= crypto.randomUUID();
+        let selected;
+        if (finding || videoWorksheet || videoSlides) {
+          if (videoWorksheet) update({material:null,materialTaskId:null,publishedUrl:''});
+          selected = await checkedVideo(proposal,token,finding);
+          if (!selected || token !== version) return;
+          if (finding) {
+            say('assistant','I found ' + selected.video.title + ' for this class.');
+            operation = null;
+            remaining.shift();
+            completed.add(step);
+            continue;
+          }
+        }
+        const status = videoSlides ? 'Creating teaching slides and questions from your video…' :
+          videoWorksheet ? 'Preparing your worksheet from this video…' : 'Starting the material in Create…';
+        update({phase:'making',status,...(selected && {pendingVideoMaterial:{operationId:operation,step,topic:proposal.topic,
+          directions:proposal.directions || '',language:selected.language || null,studentSlides:current.studentSlides,
+          after:remaining.slice(1),requestedCourse:current.requestedCourse,dueDate:proposal.due_date,dueTime:proposal.due_time}})});
+        const body = {operation_id:operation,directions:proposal.directions || '',
+          ...(selected ? {topic:proposal.topic,video_id:selected.id,
+            ...(selected.token && {video_source_token:selected.token}),
+            ...(selected.recover && videoApproved && videoReviewToken && {video_review_token:videoReviewToken}),
+            ...(selected.language && {video_language:selected.language}),
+            ...(videoWorksheet && {format:'worksheet',youtube_video:true})}
             : {topic:proposal.topic || current.fact?.skill || current.resource?.title, format:proposal.format, resource:useResource ? current.resource : null})};
         let response;
         try {
-          response = await api(base + endpoint,body,current.taskId);
+          response = await api(base + (videoSlides ? '/video-slides' : '/material'),body,current.taskId);
         } catch (error) {
           if (token !== version) return;
           if (body.video_review_token && String(error?.message).startsWith('This video preview has expired')) {
-            recheckVideoId = approvedWatchId;
-            videoReviewToken = null;
             videoApproved = false;
+            videoReviewToken = null;
             return advance(token);
           }
-          if (!body.video_source_token || !String(error?.message).startsWith('This saved video has expired')) throw error;
-          // Recheck the exact watch ID and grade when the short-lived evidence handoff expires.
-          referencedVideo = {...referencedVideo,token:null};
+          if (!selected || refreshedEvidence || !String(error?.message).startsWith('This saved video has expired')) throw error;
+          refreshedEvidence = true;
+          referencedVideo = {...selected,token:null};
           verifiedEvidence = null;
           return advance(token);
         }
         if (token !== version) return;
         const {video_source_token:sourceToken,...material} = response;
-        if (needsVideo && material.video_review) {
-          const {title,url,reason,grade_level,token:reviewToken} = material.video_review;
-          if (!title || !reason || !grade_level || !reviewToken ||
-              !watchLink.test(url)) throw new Error('The video review is unavailable. Start a new task.');
-          videoApproved = false;
-          videoReviewToken = reviewToken;
-          approvedWatchId = new URL(url).searchParams.get('v');
-          update({phase:'review_video',status:'Preview the video and decide whether to use it for this class.',
-            videoReview:{id:crypto.randomUUID(),title,url,reason,grade_level}});
-          onOpen();
+        if (selected?.recover && material.video_review) {
+          pauseVideoReview(material.video_review);
           return;
         }
-        videoReviewToken = null;
-        recheckVideoId = null;
-        approvedWatchId = null;
-        videoApproved = false;
-        if (needsVideo && !validVideo(material.video)) {
-          throw new Error('Lulia could not verify a playable YouTube link for this class. Try again.');
+        if (selected && (!validVideo(material.video) || material.video.url !== selected.url)) {
+          throw new Error('Lulia could not confirm that the material used your selected video. Retry to check this task.');
         }
-        const foundVideo = {taskId:current.taskId,video:material.video,fresh:true};
-        if (videoSlides && !nativeId.test(material.assignment_id)) {
-          throw new Error('Lulia could not confirm a saved presentation. Retry to check this task.');
-        }
-        if (needsVideo && (sourceToken || verifiedEvidence?.url !== material.video.url)) {
-          verifiedEvidence = {url:material.video.url,token:sourceToken || null};
-        }
-        if (finding || videoSlides) {
-          update({foundVideo,...(videoSlides && {videoSlidesId:material.assignment_id})});
-          say('assistant',videoSlides ? 'I saved your teaching slides with questions in Lulia.' : 'I found ' + material.video.title + ' for this class.');
+        if (sourceToken && selected) verifiedEvidence = {url:selected.url,language:selected.language,token:sourceToken};
+        if (videoSlides) {
+          if (!nativeId.test(material.assignment_id)) throw new Error('Lulia could not confirm a saved presentation. Retry to check this task.');
+          update({videoSlidesId:material.assignment_id,pendingVideoMaterial:null});
+          say('assistant','I saved your teaching slides with questions in Lulia.');
           operation = null;
           remaining.shift();
           completed.add(step);
           continue;
         }
-        update({material, materialTaskId:current.taskId,...(videoWorksheet && {foundVideo}),worksheetState:videoWorksheet && material.assignment_id ? 'pending' : null, publishedUrl:'', dueDate:proposal.due_date || '', dueTime:proposal.due_time || ''});
+        update({material, materialTaskId:current.taskId,pendingVideoMaterial:null,worksheetState:videoWorksheet && material.assignment_id ? 'pending' : null, publishedUrl:'', dueDate:proposal.due_date || '', dueTime:proposal.due_time || ''});
         say('assistant',videoWorksheet ? 'I found ' + material.video.title + '. I’m preparing the worksheet from what it teaches.' : material.message);
         if (!material.assignment_id) {
           reportOutcome('failed');
@@ -285,15 +352,17 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         }
         if (!current.material?.assignment_id) throw new Error('Create an activity in this task before preparing a Classroom draft.');
         update({phase:step,dueDate:proposal.due_date || current.dueDate,dueTime:proposal.due_time || current.dueTime,
-          status:'Review the assignment in Lulia before publishing to Classroom.'});
+          status:awaitingWorksheet(current.worksheetState) ? 'Preparing the worksheet for your Classroom review…'
+            : 'Review the assignment in Lulia before publishing to Classroom.'});
         return;
       }
       remaining.shift();
       completed.add(step);
     }
     if (version === token) {
-      if (current.materialTaskId === current.taskId && current.worksheetState === 'pending') {
-        update({phase:'worksheet_pending',status:'Video found. Preparing your worksheet…'});
+      if (current.materialTaskId === current.taskId && awaitingWorksheet(current.worksheetState)) {
+        update(current.worksheetState === 'delayed' ? {phase:'worksheet_delayed',status:delayedWorksheet} :
+          {phase:'worksheet_pending',status:'Video found. Preparing your worksheet…'});
         return;
       }
       update({phase:'done',status:current.videoSlidesId ? 'Your teaching slides and questions are ready.' :
@@ -338,7 +407,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     const message = String(text || '').trim().slice(0,800);
     if (!message || busy || disposed) return;
     if (['work_on_site','site_saving','site_save_error'].includes(current.phase)) return;
-    if (!['error','practice_unconfirmed','worksheet_pending','worksheet_failed'].includes(current.phase)) reportOutcome('stopped');
+    if (!['error','practice_unconfirmed','worksheet_pending','worksheet_delayed','worksheet_failed'].includes(current.phase)) reportOutcome('stopped');
     site.clear();
     onOpen();
     operation = null;
@@ -347,6 +416,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     skippedVideos.clear();
     recheckVideoId = null;
     approvedWatchId = null;
+    refreshedEvidence = false;
     remaining = [];
     completed.clear();
     verifiedReceipts.clear();
@@ -364,9 +434,10 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
       else if (validVideo(previous)) selectedUrl = previous.url;
     }
     referencedVideo = selectedUrl ? {url:selectedUrl,id:new URL(selectedUrl).searchParams.get('v'),
-      language:previous?.url === selectedUrl ? previous.language : null,
+      video:previous?.url === selectedUrl ? previous : null,
+      language:(previous?.url === selectedUrl && previous.language) || (verifiedEvidence?.url === selectedUrl && verifiedEvidence.language),
       token:verifiedEvidence?.url === selectedUrl ? verifiedEvidence.token : null} : null;
-    update({taskId:crypto.randomUUID(), phase:'planning',status:'Planning the next step…',request:message,videoReview:null,worksheetState:null,foundVideo:null,videoSlidesId:null,studentSlides:false,
+    update({taskId:crypto.randomUUID(), phase:'planning',status:'Planning the next step…',request:message,videoReview:null,worksheetState:null,foundVideo:null,videoSlidesId:null,studentSlides:false,pendingVideoMaterial:null,
       requestedCourse:'',requireCourseChoice:false,attachedProvider:provider,hasSiteAttachment:context?.hasSiteAttachment === true,
       ...(context?.growthReportId && {growthReportId:context.growthReportId,fact:null,resource:null,practice:null,siteResult:null}),
       ...(context?.siteResult && {siteResult:context.siteResult,growthReportId:null,fact:null,resource:null,practice:null})});
@@ -427,7 +498,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     state:() => current, command, stop,
     worksheetProgress(taskId, assignmentId, result) {
       if (disposed || taskId !== current.taskId || taskId !== current.materialTaskId ||
-          assignmentId !== current.material?.assignment_id || current.worksheetState !== 'pending') return;
+          assignmentId !== current.material?.assignment_id || !awaitingWorksheet(current.worksheetState)) return;
       if (result?.status === 'failed') {
         remaining = [];
         retryWork = null;
@@ -436,20 +507,25 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         update({worksheetState:'failed',phase:'worksheet_failed',
           status:'Lulia couldn’t finish this worksheet. You can retry with the same video.'});
       } else if (['complete','completed','ready'].includes(result?.status)) {
-        if (['worksheet_pending','done'].includes(current.phase)) {
+        if (['worksheet_pending','worksheet_delayed','done'].includes(current.phase)) {
           update({worksheetState:'ready',phase:'done',status:current.studentSlides
             ? 'Your worksheet is ready. Open its Export menu to make student slides for Chromebooks.'
             : 'Your worksheet and answer key are ready.'});
           reportOutcome('completed');
         } else {
           // A later step, such as a Classroom review, still belongs to this command.
-          update({worksheetState:'ready'});
+          update({worksheetState:'ready',...(current.phase === 'prepare_classroom' &&
+            {status:'Review the assignment in Lulia before publishing to Classroom.'})});
         }
       } else if (result?.status === 'unavailable') {
         activeCommandId = null;
         remaining = [];
         update({phase:'worksheet_unavailable',worksheetState:null,
           status:'This worksheet is no longer available in this class. You can start a new task.'});
+      } else if (generationDelayed(result)) {
+        if (current.worksheetState !== 'delayed') {
+          update({worksheetState:'delayed',...(current.phase === 'worksheet_pending' && {phase:'worksheet_delayed'}),status:delayedWorksheet});
+        }
       } else if (current.phase === 'worksheet_pending') {
         const status = result?.status === 'generating'
           ? (result.stage_label || 'Preparing your worksheet') + '…'
@@ -556,6 +632,7 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
     },
     async retry() {
       if (busy || current.phase !== 'error') return;
+      refreshedEvidence = false;
       if (retryWork) await run(retryWork);
     },
     async save() {

@@ -4,7 +4,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useRef, us
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { connectBrowserBridge } from '@/lib/browserBridge.mjs';
-import { createBrowserTask, panelSnapshot } from '@/lib/browserTask.mjs';
+import { awaitingWorksheet, createBrowserTask, panelSnapshot } from '@/lib/browserTask.mjs';
 import { pilotOutcomes } from '@/lib/browserPilot.mjs';
 import { gradeLabel } from '@/lib/worksheetLibrary';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
@@ -125,7 +125,7 @@ export function BrowserTaskProvider({children}) {
         try {
           const standalone = next.foundVideo?.taskId === next.taskId && next.materialTaskId !== next.taskId && next.foundVideo.video;
           if (next.material || standalone) sessionStorage.setItem(key, JSON.stringify({
-            taskId:next.taskId,materialTaskId:next.materialTaskId,...(standalone && {standaloneVideo:standalone,videoSlidesId:next.videoSlidesId}),
+            taskId:next.taskId,materialTaskId:next.materialTaskId,...(standalone && {standaloneVideo:standalone,videoSlidesId:next.videoSlidesId,pendingVideoMaterial:next.pendingVideoMaterial}),
             ...(next.material && {material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id,video:next.material.video}}),
             dueDate:next.dueDate, dueTime:next.dueTime, classroom:next.phase === 'prepare_classroom',
             requireCourseChoice:next.requireCourseChoice,studentSlides:next.studentSlides,
@@ -139,10 +139,10 @@ export function BrowserTaskProvider({children}) {
     if (restore?.classroom && restore.material?.thread_id) open();
     const connection = connectBrowserBridge({
       extensionIds:ids.split(','), teacherId,classId:activeClassId,className,gradeLevel,
-      onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,
+      onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,onOpenTaskResult:open,
       onExtensionUpdateRequired:() => setExtensionUpdateRequired(true),
       onReady(connected) { setReady(connected); if (connected) setExtensionUpdateRequired(false); },
-      onCommand:task.command,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
+      onCommand:task.command,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onRetryVideoMaterial:task.retry,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
       onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
       onImport:provider => {
         if (provider === 'ixl' && classGrowthEnabled && task.state().phase === 'review_class_growth') {
@@ -159,7 +159,7 @@ export function BrowserTaskProvider({children}) {
   },[enabled,scope,ids,teacherId,activeClassId,className,gradeLevel,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
 
   const taskId = state?.taskId;
-  const assignmentId = state?.worksheetState === 'pending' && state.materialTaskId === taskId
+  const assignmentId = awaitingWorksheet(state?.worksheetState) && state.materialTaskId === taskId
     ? state.material?.assignment_id : null;
   useEffect(() => {
     if (!enabled || active?.scope !== scope || !assignmentId) return;
@@ -176,8 +176,9 @@ export function BrowserTaskProvider({children}) {
       if (controller.signal.aborted || currentScope.current !== scope) return;
       active.task.worksheetProgress(taskId,assignmentId,result);
       const latest = active.task.state();
-      if (latest.taskId === taskId && latest.worksheetState === 'pending') {
-        timer = setTimeout(poll, document.hidden || !result ? 12000 : 4000);
+      if (latest.taskId === taskId && awaitingWorksheet(latest.worksheetState)) {
+        const interval = latest.worksheetState === 'delayed' ? 60000 : document.hidden || !result ? 12000 : 4000;
+        timer = setTimeout(poll, interval);
       }
     };
     void poll();

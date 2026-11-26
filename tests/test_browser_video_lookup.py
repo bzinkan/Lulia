@@ -52,6 +52,22 @@ def test_video_only_returns_a_watch_link_and_accounts_for_search_without_workshe
         assert cur.fetchone() == {"threads": 0, "worksheets": 0, "ledger": 0}
 
 
+@pytest.mark.parametrize("last_step", ["make_video_slides", "make_video_worksheet", "prepare_classroom"])
+def test_lookup_for_class_material_keeps_command_open(browser, monkeypatch, last_step):
+    task = str(uuid4())
+    with transaction() as cur:
+        cur.execute("INSERT INTO browser_pilot_tasks(task_id,teacher_id,class_id,kind,last_step) VALUES(%s,%s,%s,%s,%s)",
+                    (task, browser.teacher, browser.classroom, "make_video_worksheet", last_step))
+    lesson = YouTubeLesson("v0000000002", "Condensation", "Warm air cools above the water.")
+    monkeypatch.setattr(youtube_worksheet, "resolve_youtube_lesson", Mock(return_value=("5", lesson)))
+    response = browser.client.post(browser.base + "/video", headers={**browser.headers, "X-Lulia-Browser-Task": task},
+                                   json={"operation_id": str(uuid4()), "topic": "Water cycle"})
+    assert response.is_success and response.json()["video_source_token"]
+    with transaction() as cur:
+        cur.execute("SELECT outcome FROM browser_pilot_tasks WHERE task_id=%s", (task,))
+        assert cur.fetchone()["outcome"] != "completed"
+
+
 def test_sensitive_video_lookup_requires_same_class_grade_and_search_on_approval(browser, monkeypatch):
     lesson = YouTubeLesson("v0000000002", "History in the classroom", "The narrator compares historical sources.")
     packet = {"operation_id": str(uuid4()), "topic": "Comparing historical sources",

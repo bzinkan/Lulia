@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
-import { factSummary, panelSnapshot } from '@/lib/browserTask.mjs';
+import { awaitingWorksheet, factSummary, panelSnapshot } from '@/lib/browserTask.mjs';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import ReportFileReview from '@/components/report-share/ReportFileReview';
 import { Primary, Quiet } from './ItemCard';
@@ -85,7 +85,7 @@ export default function BrowserTaskView() {
         {!showImport && providers.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setImporting(true)}>Use class results</Quiet>}
         {!reviewingStudent && growthProviders.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('student')}>Review student practice</Quiet>}
         {!showingHistory && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('history')}>Practice history</Quiet>}
-        {!['idle','done','stopped','site_saving','site_save_error','site_paused','worksheet_pending','worksheet_failed','worksheet_unavailable'].includes(state.phase) && <Quiet type="button" onClick={() => {setPracticePanel(''); task.stop();}}>Stop task</Quiet>}
+        {!['idle','done','stopped','site_saving','site_save_error','site_paused','worksheet_pending','worksheet_delayed','worksheet_failed','worksheet_unavailable'].includes(state.phase) && <Quiet type="button" onClick={() => {setPracticePanel(''); task.stop();}}>Stop task</Quiet>}
       </div>
     </form>
     {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
@@ -154,7 +154,7 @@ export default function BrowserTaskView() {
       <a className="block break-all underline" href={foundVideo.url} target="_blank" rel="noopener noreferrer">{foundVideo.url}</a>
     </p>}
     {showMaterial && <Link className="block font-bold underline" href={'/create?thread=' + encodeURIComponent(state.material.thread_id)}>
-      {state.worksheetState === 'pending' ? 'View worksheet progress in Create' :
+      {awaitingWorksheet(state.worksheetState) ? 'Check worksheet progress in Create' :
         state.worksheetState === 'failed' ? 'View this attempt in Create' : state.material.video ? 'Open worksheet in Create' : 'Open material in Create'}</Link>}
     {showMaterial && state.material?.video && <VideoWorksheetSource video={state.material.video} printable={state.worksheetState === 'ready'} />}
     {videoResult.worksheetAssignmentId && <Link className="block font-bold underline"
@@ -163,7 +163,7 @@ export default function BrowserTaskView() {
     {videoResult.videoSlidesId && <Link className="block font-bold underline" href={'/assignments/' + videoResult.videoSlidesId}>Open teaching slides in Lulia</Link>}
     {state.phase === 'worksheet_failed' && <Primary type="button" onClick={task.retryWorksheet}>Retry worksheet with this video</Primary>}
     {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Next Week</Link>}
-    {state.phase === 'prepare_classroom' && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
+    {state.phase === 'prepare_classroom' && !awaitingWorksheet(state.worksheetState) && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
       dueDate={state.dueDate} dueTime={state.dueTime} requestedCourse={state.requestedCourse}
       requireCourseChoice={state.requireCourseChoice} onPublished={task.published} />}
     {reviewUrl && <a className="block font-bold underline" href={reviewUrl} target="_blank" rel="noreferrer">Open published assignment</a>}

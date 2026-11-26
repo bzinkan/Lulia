@@ -10,6 +10,15 @@ import { blockedSchoolURL, inspectSchoolPage, assessSchoolContent, normalizeScho
 const windowKey = id => 'browser.window.' + id;
 const reportKey = id => 'browser.report.' + id;
 const text = (v, max) => typeof v === 'string' ? v.trim().slice(0,max) : '';
+function watchIdOf(value) {
+  if (!value) return null;
+  let page;
+  try { page = new URL(value); } catch { return null; }
+  if (!['https://www.youtube.com','https://m.youtube.com','https://youtube.com'].includes(page.origin) ||
+      page.username || page.password || page.pathname !== '/watch') return null;
+  const id = page.searchParams.get('v');
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
 const EMPTY = {messages:[], taskId:'', status:''};
 const SCHOOL_BLOCK = 'Lulia can’t work with this page. Choose another teaching resource.';
 const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -371,7 +380,14 @@ export function installBrowserBridge(api) {
     if (safety) return {ok:true,choices,pair:client?.key || '',snapshot:{...EMPTY,taskId:client?.snapshot.taskId || ''},
       attachment:attached ? {id:attached.id,mode:attached.mode} : null, matches:[],filters:[],info:'',
       pageSafety:{verdict:safety.verdict,reason:safety.reason,nonce:safety.nonce,grade:safety.grade}};
-    return {ok:true, choices, pair:client?.key || '', connectingClass:state.pendingClass?.name, snapshot:client?.snapshot || EMPTY,practice,siteWork,
+    let videoIsOpen = false;
+    const video = client?.snapshot.worksheetVideo;
+    if (video && attached?.provider === 'youtube') {
+      const tab = await api.tabs.get(attached.tabId).catch(() => null);
+      const id = watchIdOf(video.url);
+      videoIsOpen = tab?.windowId === windowId && watchIdOf(tab.url) === id && (!tab.pendingUrl || watchIdOf(tab.pendingUrl) === id);
+    }
+    return {ok:true, choices, videoIsOpen, pair:client?.key || '', connectingClass:state.pendingClass?.name, snapshot:client?.snapshot || EMPTY,practice,siteWork,
       pageSafety:null,
       siteArmed:!!scratch.siteArmed,sitePolicy:scratch.sitePolicy,
       siteCapabilities:attached?.mode==='resource' && client ? scratch.siteCapabilities : null,
@@ -507,6 +523,11 @@ export function installBrowserBridge(api) {
         await navigateQuill(windowId,state.attached,quillDestination || msg.destination);
       } else if (msg.type === 'retryWorksheet' && client.snapshot.worksheetState === 'failed' && client.snapshot.worksheetVideo) {
         post(client.port,{type:'retryWorksheet',taskId:client.snapshot.taskId});
+      } else if (msg.type === 'openFullResults' && client.snapshot.worksheetVideo && !state.schoolBlocked && !scratch.pageSafety) {
+        await api.tabs.update(client.tabId,{active:true});
+        if (!post(client.port,{type:'openTaskResult',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to open this result.');
+      } else if (msg.type === 'retryVideoMaterial' && client.snapshot.retryVideoMaterial && !state.schoolBlocked && !scratch.pageSafety) {
+        if (!post(client.port,{type:'retryVideoMaterial',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to retry.');
       } else if (msg.type === 'createVideoSlides' && client.snapshot.canCreateVideoSlides && !state.schoolBlocked && !scratch.pageSafety) {
         if (!post(client.port,{type:'createVideoSlides',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to make your slides.');
         return {...await panelState(windowId),commandSent:true};
@@ -534,9 +555,7 @@ export function installBrowserBridge(api) {
           if (live?.origin === state.attached.origin && live.provider === state.attached.provider) {
             attachedProvider = live.provider;
             if (live.provider === 'youtube' && tab.windowId === windowId && (!tab.pendingUrl || tab.pendingUrl === tab.url)) {
-              const page = new URL(tab.url);
-              const watchId = page.pathname === '/watch' && page.searchParams.get('v');
-              if (['www.youtube.com','youtube.com','m.youtube.com'].includes(page.hostname) && watchId && /^[\w-]{11}$/.test(watchId)) attachedVideoId = watchId;
+              attachedVideoId = watchIdOf(tab.url);
               videoRequest = {id:crypto.randomUUID(),pair:client.key,tabId:tab.id,
                 attachmentId:state.attached.id,startUrl:tab.url};
             }

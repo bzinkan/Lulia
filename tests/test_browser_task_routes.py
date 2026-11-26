@@ -98,7 +98,9 @@ def test_material_retries_the_same_task_and_passes_reviewed_reference_to_writer(
     assert browser.client.get(status_url, headers=browser.other, params=params).status_code == 404
     assert browser.client.get(status_url, headers=browser.headers, params={"class_id": str(uuid4())}).status_code == 404
     status = browser.client.get(status_url, headers=browser.headers, params=params)
-    assert status.is_success and status.json() == {"status": "generating", "stage_label": None}
+    assert status.is_success and status.json()["status"] == "generating"
+    assert status.json()["stage_label"] is None
+    assert status.json()["created_at"].endswith("+00:00")
     assert events[0].id == events[1].id == "browser-material-" + made.json()["assignment_id"]
     assert events[0].data == events[1].data
     captured = Mock(return_value='{"title":"Cake fractions","questions":[]}')
