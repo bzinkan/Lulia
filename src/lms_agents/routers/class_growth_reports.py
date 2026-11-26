@@ -13,14 +13,15 @@ from pydantic import BeforeValidator, Field, model_validator
 from src.lms_agents.routers.browser_coaching import require_browser_assistant
 from src.lms_agents.routers.student_practice import Input, Teacher, _class_cursor, _event, _require_mode, later_window
 from src.lms_agents.tools.roster_privacy import load_roster
+from src.lms_agents.tools.google_integration_sync import transaction
 
 
 def require_growth_reports():
     _require_mode("ixl", "growth")
 
 
-router = APIRouter(prefix="/lulia/practice/{class_id}/growth-reports",
-                   dependencies=[Depends(require_browser_assistant), Depends(require_growth_reports)])
+router = APIRouter(prefix="/lulia", dependencies=[Depends(require_browser_assistant), Depends(require_growth_reports)])
+class_reports = APIRouter(prefix="/practice/{class_id}/growth-reports")
 
 
 def _instructional_text(value):
@@ -131,7 +132,20 @@ def _detail(cur, scope, report_id):
     return report
 
 
-@router.get("")
+@router.get("/imported-reports")
+def imported_reports(teacher_id: Teacher):
+    """The private Library index needs report metadata only, including reports saved before the index existed."""
+    with transaction() as cur:
+        cur.execute("""SELECT r.id::text, r.class_id::text, c.name AS class_name, r.subject,
+                              r.date_from, r.date_to, r.grade, r.reviewed_count, r.student_count
+                       FROM class_growth_reports r
+                       JOIN classes c ON c.class_id=r.class_id AND c.teacher_id=r.teacher_id
+                       WHERE r.teacher_id=%s AND c.archived_at IS NULL
+                       ORDER BY r.created_at DESC, r.id""", (teacher_id,))
+        return {"reports": cur.fetchall()}
+
+
+@class_reports.get("")
 def reports(class_id: UUID, teacher_id: Teacher):
     scope = (teacher_id, str(class_id))
     with _class_cursor(*scope) as cur:
@@ -140,14 +154,14 @@ def reports(class_id: UUID, teacher_id: Teacher):
         return {"reports": cur.fetchall()}
 
 
-@router.get("/{report_id}")
+@class_reports.get("/{report_id}")
 def get_report(class_id: UUID, report_id: UUID, teacher_id: Teacher):
     scope = (teacher_id, str(class_id))
     with _class_cursor(*scope) as cur:
         return _detail(cur, scope, str(report_id))
 
 
-@router.post("")
+@class_reports.post("")
 def save_report(class_id: UUID, request: SaveReport, teacher_id: Teacher):
     scope = (teacher_id, str(class_id))
     excluded = {"operation_id"} if request.baseline_report_id else {"operation_id", "baseline_report_id", "followup_scores"}
@@ -201,3 +215,6 @@ def save_report(class_id: UUID, request: SaveReport, teacher_id: Teacher):
                                                 if s.student_id in request.followup_scores else None) for s in request.students])
         _event(cur, scope, request.operation_id, "ixl", "report_reviewed")
         return _detail(cur, scope, report_id)
+
+
+router.include_router(class_reports)

@@ -5,6 +5,7 @@ import {apiFetch} from '@/lib/api';
 import {Primary, Quiet} from '@/components/lulia/ItemCard';
 import ClassGrowthImportForm from './ClassGrowthImportForm';
 import ClassGrowthReport from './ClassGrowthReport';
+import {growthReportName} from '@/lib/growthReportLinks.mjs';
 
 function requestError(error, fallback) {
   const body = /\{.*\}$/s.exec(error?.message || '')?.[0];
@@ -121,7 +122,7 @@ function Workspace({classId,className,defaultGrade,defaultSubject,initialReportI
             <Primary disabled={making} onClick={makeMaterial}>{making ? 'Opening Lulia…' : 'Make a follow-up worksheet'}</Primary>}
         </>}
       </div>
-      {savedId === selection && <p role="status">Class growth report saved.</p>}
+      {savedId === selection && <p role="status">Saved to {className} → Reports → IXL.</p>}
       {actionError && <p role="alert">{actionError}</p>}
       {detail?.id === selection && <div ref={reportNode}><ClassGrowthReport report={detail} className={className}/></div>}
       {detailError ? <p role="alert">{detailError} <Quiet onClick={() => setDetailAttempt(n => n + 1)}>Reload report</Quiet></p>
@@ -135,7 +136,7 @@ function Workspace({classId,className,defaultGrade,defaultSubject,initialReportI
         : <ul className="divide-y divide-[var(--border)]">{reports.map(report => <li key={report.id}>
           <button type="button" disabled={saving} aria-current={selection === report.id || undefined} className="w-full rounded-lg py-2 text-left text-sm hover:underline"
             onClick={() => {setSavedId('');setSelection(report.id);}}>
-            <span className="font-semibold">{report.subject} · Grade {report.grade}</span> · {report.date_from} through {report.date_to}
+            <span className="font-semibold">{growthReportName(report)}</span> · Grade {report.grade}
             <span className="block text-[var(--text-mid)]">{report.reviewed_count} of {report.student_count} learners with IXL scores
               {report.map_term && ' · MAP ' + report.map_term}</span>
           </button>

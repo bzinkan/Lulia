@@ -1,8 +1,17 @@
 import {capabilityForPanel} from './bridge.mjs';
+import {classPointsPanel} from './classPoints.mjs';
+import {optioncPanel} from './optioncPanel.mjs';
 
 const el = id => document.getElementById(id);
 const {id:windowId} = await chrome.windows.getCurrent();
 let state = null;
+const dojo = classPointsPanel(el,async(type,data)=>{
+  const response=await chrome.runtime.sendMessage({type,windowId,pair:state?.pair,taskId:state?.snapshot.taskId,
+    attachmentId:state?.attachment?.id,...data});
+  if (!response?.ok) throw new Error(response?.error || 'Reconnect your class in Lulia.');
+  return response;
+});
+const optionC = optioncPanel(el,windowId,()=>state);
 let pending = 0;
 let queue = Promise.resolve();
 let previewNonce = '';
@@ -29,7 +38,11 @@ function render(next) {
   const held = ['warn','block'].includes(safety?.verdict);
   const scope = JSON.stringify([next.pair, next.attachment?.id, next.snapshot.taskId, held && (safety.nonce || safety.verdict)]);
   if (scope !== staleScope) { resetForm(); staleScope = scope; }
+  if (state?.focus?.activeId !== next.focus?.activeId || state?.attachment?.id !== next.attachment?.id)
+    el('focusHelp').textContent = '';
   state = next;
+  dojo.sync(next);
+  optionC.render(next);
   const paired = Boolean(next.pair);
   if (submitting && (submitting.taskId !== next.snapshot.taskId || submitting.pair !== next.pair || held ||
     next.snapshot.working || (submitting.choiceUrl &&
@@ -37,6 +50,26 @@ function render(next) {
   const waiting = !!submitting && Date.now() < submitting.until;
   const missed = !!submitting && !waiting;
   const working = !held && (waiting || next.snapshot.working === true);
+  const target = next.attachment;
+  const away = next.focus?.away;
+  const hostname = target?.provider === 'ixl' ? 'IXL' : target?.provider === 'quill' ? 'Quill' :
+    target?.provider === 'optionc' ? 'OptionC' : target?.provider === 'classdojo' ? 'ClassDojo' :
+    target?.provider === 'youtube' ? 'YouTube' : target?.host || 'the attached tab';
+  const room = next.choices.find(c=>c.key===next.pair)?.name;
+  const needsTeacher = held || next.optioncReview || ['review','private'].includes(next.siteWork?.stage) ||
+    ['review','choose'].includes(next.practice?.stage) || next.snapshot.videoChoicePending ||
+    (!!paired && (target?.mode==='export' || target?.provider==='classdojo'));
+  const targetStatus = away ? 'You switched tabs. Still attached to ' : needsTeacher ? 'Waiting for you · ' :
+    working || next.siteWork || next.optioncWorking ? 'Working in ' : 'Attached to ';
+  const targetText = targetStatus + hostname + (room ? ' · '+room : '');
+  el('workingTarget').hidden = !target;
+  el('workingTarget').dataset.host = target?.host || '';
+  if (el('targetLabel').textContent !== targetText) el('targetLabel').textContent = targetText;
+  el('focusActions').hidden = !target || !away;
+  el('attachFocused').hidden = !!next.focus?.dashboard;
+  el('returnAttached').textContent = 'Return to '+hostname;
+  el('markLabel').hidden = !target || !chrome.permissions?.request;
+  el('markGroup').checked = !!next.focus?.grouped;
   const progress = el('taskProgress');
   progress.classList.toggle('inProgress',working);
   el('working').hidden = !working;
@@ -103,7 +136,7 @@ function render(next) {
     for (const id of ['source','capability','info','problem']) el(id).textContent = '';
     return;
   }
-  el('source').textContent = next.attachment ? 'Attached tab · ' + next.attachment.host : 'Click the Lulia toolbar icon on a teaching site to attach its tab.';
+  el('source').textContent = target ? '' : 'Click the Lulia toolbar icon on a teaching site to attach its tab.';
   el('capability').textContent=capabilityForPanel(next.attachment,next.siteCapabilities,next.siteArmed);
   el('conversation').hidden = !paired;
   el('openWorksheet').hidden = !paired || waiting || !next.snapshot.worksheetThreadId;
@@ -126,7 +159,7 @@ function render(next) {
     if (el(id).parentElement!==target) target.append(el(id));
   }
   el('siteWork').hidden=!paired || next.attachment?.mode!=='resource';
-  el('workTab').hidden=next.siteArmed;
+  el('workTab').hidden=next.siteArmed || away;
   el('siteStop').hidden=!next.siteArmed && !site;
   el('siteStop').textContent=site ? 'Stop task' : 'Release tab';
   el('stop').hidden=!!site || !next.snapshot.taskId || next.snapshot.worksheetState === 'delayed';
@@ -212,8 +245,11 @@ function render(next) {
   }
   el('report').hidden = !fixture || !paired;
   el('import').hidden = next.attachment?.mode !== 'export' || !paired;
+  el('import').textContent = provider === 'IXL' && next.snapshot.classGrowthAvailable ? 'Import IXL Score Grid' : 'Review an export in Lulia';
+  el('growthSaved').hidden = !paired || provider !== 'IXL' || !next.snapshot.growthReportId;
+  el('openGrowthReport').onclick = () => act('openGrowthReport',{reportId:next.snapshot.growthReportId});
   el('guide').hidden = next.attachment?.mode !== 'export';
-  el('guide').textContent = quillTab ? 'Export instructions (Quill Premium)' : 'Export instructions';
+  el('guide').textContent = quillTab ? 'Export instructions (Quill Premium)' : 'How to download from IXL';
   el('guide').href = next.attachment?.provider === 'ixl'
     ? 'https://www.ixl.com/help-center/article/2441328/how_do_i_export_my_students__scores'
     : 'https://support.quill.org/en/articles/1049942-how-do-i-use-the-data-export-feature-quill-premium';
@@ -279,12 +315,24 @@ async function deliver(type, packet) {
     render(response);
     return true;
   } catch (error) {
-    el('problem').textContent = error.message; return false;
+    el(type==='attachFocused' || type==='returnAttached' ? 'focusHelp' : 'problem').textContent = error.message;
+    return false;
   }
 }
 
 el('open').onclick = () => act('open');
 el('loadClasses').onclick = el('open').onclick;
+el('attachFocused').onclick = () => act('attachFocused',{activeId:state?.focus?.activeId});
+el('returnAttached').onclick = () => act('returnAttached');
+el('markGroup').onchange = async event => {
+  const enabled = event.target.checked;
+  try {
+    if (enabled && !await chrome.permissions.request({permissions:['tabGroups']})) {
+      el('markGroup').checked=false; return;
+    }
+    if (!await act('markGroup',{enabled})) el('markGroup').checked=!!state?.focus?.grouped;
+  } catch { el('markGroup').checked=false; }
+};
 el('openVideoReview').onclick = () => act('openVideoReview');
 el('confirmPageSafety').onclick = () => {
   if (state?.pageSafety?.verdict === 'warn') void act('confirmPageSafety',{nonce:state.pageSafety.nonce,confirmed:true});
@@ -342,6 +390,12 @@ async function submitTask(type, data = {}) {
 }
 el('ask').onsubmit = async e => {
   e.preventDefault();
+  if (dojo.handles(el('command').value)) {
+    const command=el('command').value;
+    el('command').value='';
+    await dojo.start(command); return;
+  }
+  if (optionC.start(el('command').value)) {el('command').value='';return;}
   if (await submitTask('command',{text:el('command').value})) el('command').value = '';
 };
 el('search').onsubmit = e => {
@@ -356,3 +410,4 @@ el('share').onsubmit = e => {
 await act('state');
 setInterval(() => { if (!document.hidden) void act('state'); }, 1400);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void act('state'); });
+chrome.tabs.onActivated.addListener(event=>{ if (event.windowId===windowId) void act('state'); });

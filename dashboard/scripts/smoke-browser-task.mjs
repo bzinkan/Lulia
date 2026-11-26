@@ -71,6 +71,7 @@ const calls = [];
 const errors = [];
 let sentReportDetail = false;
 let lastDraft;
+let ixlReport;
 
 function plan(body) {
   if (scenario === 'site_work') return {steps:['work_on_site'],reply:'I can work through the attached teaching tab.'};
@@ -125,8 +126,15 @@ function mock(path, method, body) {
     if (path === '/create/threads/' + thread_id) return {thread_id,title,class_id:seventhGrade,
       messages:[{role:'assistant',text:'Your worksheet is ready.',artifact_id:assignment_id}],artifact_ids:[assignment_id],artifacts:{[assignment_id]:artifact}};
   }
-  if (path === '/classes/' + classId + '/students') return {class_id:classId,students:[]};
-  if (path === practice + '/growth-reports' && method === 'GET') return {reports:[]};
+  if (path === '/classes/' + classId + '/students') return {class_id:classId,students:scenario === 'class_growth' ?
+    [{student_id:'42000000-0000-4000-a000-000000000001',display_name:'Ava Example',class_number:1}] : []};
+  if (path === practice + '/growth-reports' && method === 'GET') return {reports:ixlReport ? [ixlReport] : []};
+  if (scenario === 'class_growth' && path === practice + '/growth-reports' && method === 'POST') {
+    ixlReport = {...body,id:body.operation_id,student_count:1,reviewed_count:1,
+      students:body.students.map(row => ({...row,student_name:'Ava Example'}))};
+    return ixlReport;
+  }
+  if (ixlReport && path === practice + '/growth-reports/' + ixlReport.id) return ixlReport;
   if (path === '/lulia/today') return {note:{headline:'Your class',lines:[]},items:savedItem ? [savedItem] : [],later:[]};
   if (path === '/dashboard/home') return {stats:{},mastery:{},today:{schedule:[]},weekly_activity:[],upcoming:[]};
   if (path === '/lulia/ask/history') return {messages:[]};
@@ -279,7 +287,7 @@ async function attachSite(cdp, site, waitForSource = true) {
   const option = panel.locator('#class option').filter({hasText:className});
   await option.waitFor({state:'attached'});
   await panel.selectOption('#class',await option.getAttribute('value'));
-  if (waitForSource) await panel.locator('#source').filter({hasText:'Attached tab · ' + new URL(site.url()).hostname}).waitFor();
+  if (waitForSource) await panel.waitForFunction(host=>document.querySelector('#workingTarget').dataset.host===host,new URL(site.url()).hostname);
   return panel;
 }
 
@@ -291,23 +299,36 @@ async function classGrowth(page, cdp) {
       body:'<main>Fictional IXL dashboard · Canary private roster</main>'}));
     await site.goto('https://www.ixl.com/dashboard');
     const panel = await attachSite(cdp,site);
-    await panel.getByRole('button',{name:'Review an export in Lulia'}).waitFor();
+    await panel.getByRole('button',{name:'Import IXL Score Grid'}).click();
+    await page.waitForURL(url => url.pathname === '/dashboard/growth-reports' && !!url.searchParams.get('class') && !!url.searchParams.get('import'));
+    await page.getByLabel('Choose IXL CSV').waitFor();
+    assert.equal(count(task + '/plan').length,0);
+    await page.getByLabel('Choose IXL CSV').setInputFiles({name:'fictional-grid.csv',mimeType:'text/csv',
+      buffer:Buffer.from('Skill,Ava Example\nDecimal place value,72')});
+    await page.getByLabel('IXL period start').fill('2026-11-01');
+    await page.getByLabel('IXL period end').fill('2026-11-25');
+    await page.getByRole('button',{name:'Review class plan'}).click();
+    await page.getByRole('button',{name:'Save class growth report'}).click();
+    await panel.getByRole('button',{name:'Open report',exact:true}).click();
+    await page.waitForURL(url => url.searchParams.get('class') === classId && url.searchParams.get('report') === ixlReport?.id);
+    await page.getByRole('article',{name:'Class growth report'}).waitFor();
+    assert.doesNotMatch(JSON.stringify(last(practice + '/growth-reports')),/Ava Example|fictional-grid/);
     const paired = await panel.locator('#class option:checked').textContent();
     const tabId = Number(/ · tab (\d+)$/.exec(paired)?.[1]);
     assert.ok(tabId);
     await panel.getByLabel('What would you like to do?').fill(classGrowthCommand);
     await panel.getByRole('button',{name:'Ask Lulia',exact:true}).click();
     await page.waitForURL(url => url.pathname === '/dashboard/growth-reports' && !!url.searchParams.get('task'));
-    await page.getByRole('region',{name:'Import class results'}).getByLabel('IXL Score Grid CSV').waitFor();
+    await page.getByRole('region',{name:'Import class results'}).getByLabel('Choose IXL CSV').waitFor();
     await page.getByLabel('MAP Growth RIT CSV (optional)').waitFor();
     assert.equal(count(task + '/plan').length,1);
     assert.equal(last(task + '/plan').message,classGrowthCommand);
     assert.equal(last(task + '/plan').attached_provider,'ixl');
-    assert.equal(count(practice + '/growth-reports').length,0);
+    assert.equal(count(practice + '/growth-reports').length,1);
     assert.equal(count(task + '/material').length,0);
-    await panel.getByRole('button',{name:'Open Lulia',exact:true}).click();
+    await panel.getByRole('button',{name:'Open dashboard',exact:true}).click();
     await panel.waitForFunction(async id => (await chrome.tabs.query({active:true,currentWindow:true}))[0]?.id === id,tabId);
-    console.log('IXL class growth: paired toolbar command opened the class import workspace and Open Lulia foregrounded its dashboard tab.');
+    console.log('IXL class growth: direct import and the paired command opened the selected class. Open dashboard reused the same tab.');
   } finally { await site.close(); }
 }
 
@@ -461,9 +482,10 @@ async function ordinarySite(page, cdp) {
     assert.match(await panel.locator('#siteTrail').textContent(),/Opened .*Activities library.*Prepared .*Activity title/i);
     assert.equal(await panel.getByRole('button',{name:'Stop task',exact:true}).count(),1);
     assert.deepEqual(writes,[]);
+    await site.bringToFront();
     const [verified,completion] = await Promise.all([receipt('verified'),
       page.waitForRequest(req=>req.url().endsWith(task+'/outcome') && req.method()==='POST' && req.postDataJSON()?.outcome==='completed'),
-      panel.locator('#siteConfirm').click()]);
+      panel.locator('#siteConfirm').evaluate(button=>button.click())]);
     await site.waitForURL(origin + '/receipt',{timeout:30000});
     await site.getByRole('status').filter({hasText:'Activity saved'}).waitFor();
     assert.equal(verified.status(),200);
@@ -564,7 +586,8 @@ async function nativePractice(page, cdp) {
     assert.equal(count(task + '/plan').length,1);
     assert.ok(!last(task + '/plan').reviewed_practice);
     await panel.locator('#practiceAllowed').check();
-    await panel.locator('#confirmPractice').click();
+    await site.bringToFront();
+    await panel.locator('#confirmPractice').evaluate(button=>button.click());
     await site.waitForURL(url => url.pathname === '/practice/result');
     await site.getByRole('row').filter({hasText:'Drew Rowan'}).getByRole('cell',{name:'Assigned'}).waitFor();
     assert.deepEqual(fixture.records,[{student:'Drew Rowan',skill:'Fraction models'}]);

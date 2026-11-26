@@ -49,6 +49,8 @@ test('the teacher attaches a tab and opens the side panel without host permissio
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'sidePanel']);
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
+  assert.deepEqual(manifest.optional_permissions,['tabGroups']);
+  assert.equal(manifest.commands._execute_action.suggested_key.default,'Alt+Shift+L');
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.optional_host_permissions, undefined);

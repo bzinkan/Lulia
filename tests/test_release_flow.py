@@ -128,7 +128,10 @@ def test_a_failed_migration_changes_no_service():
 def test_release_applies_report_switches_and_preserves_other_live_configuration():
     config = json.loads(deploy.REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
     assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES", "LULIA_REPORT_SHARE_SURFACES",
-                           "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED"}
+                           "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
+                           "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"}
+    assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"
+    assert config["LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"] == "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d"
     google = {"name": "GOOGLE_DRIVE_ENABLED", "value": "1"}
     stale = {"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""}
     secret = {"name": "DB_PASSWORD", "valueFrom": "example-parameter-reference"}

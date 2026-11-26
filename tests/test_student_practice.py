@@ -92,7 +92,8 @@ def classroom(monkeypatch):
     with TestClient(app) as client:
         def request(method, path="", data=None, *, as_teacher=teacher, which=class_id):
             headers = {"Authorization": "Bearer " + auth.make_token(as_teacher, as_teacher + "@test.example")} if as_teacher else {}
-            return client.request(method, f"/api/v1/lulia/practice/{which}" + path, json=data, headers=headers)
+            base = "/api/v1/lulia" if path == "/imported-reports" else f"/api/v1/lulia/practice/{which}"
+            return client.request(method, base + path, json=data, headers=headers)
 
         plan = {"operation_id": str(uuid4()), "student_id": student, "provider": "ixl", "skill": "Unit rates",
                 "practice_ref": "a7b", "evidence_kind": "diagnostic"}
@@ -265,6 +266,11 @@ def test_reviewed_class_growth_report_ownership_privacy_and_retries(classroom, m
     assert request("POST", path, report).json() == saved
     assert request("POST", path, {**report, "grade": "6"}).status_code == 409
     assert request("GET", path).json()["reports"][0]["id"] == saved["id"]
+    library = request("GET", "/imported-reports").json()["reports"]
+    assert len(library) == 1 and library[0]["id"] == saved["id"] and library[0]["class_id"] == cid
+    assert "students" not in library[0] and "Fictional Learner" not in str(library)
+    assert request("GET", "/imported-reports", as_teacher=other).json() == {"reports": []}
+    assert request("GET", "/imported-reports", as_teacher=None).status_code == 401
     detail = path + "/" + saved["id"]
     assert request("GET", detail).json() == saved
     assert request("GET", detail, which=second).status_code == 404
@@ -281,6 +287,7 @@ def test_reviewed_class_growth_report_ownership_privacy_and_retries(classroom, m
         assert practice_history.class_growth_context(cur, other, cid, saved["id"]) is None
         assert practice_history.class_growth_context(cur, teacher, second, saved["id"]) is None
     monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:lessons")
+    assert request("GET", "/imported-reports").status_code == 404
     assert request("GET", path).status_code == request("GET", detail).status_code == 404
     monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth")
     assert request("GET", detail).json() == saved

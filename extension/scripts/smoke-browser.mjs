@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const bridge = await readFile(new URL('../../dashboard/src/lib/browserBridge.mjs', import.meta.url));
-const taskModules = new Map(await Promise.all(['browserTask','generationProgress','siteWork'].map(async name =>
+const taskModules = new Map(await Promise.all(['browserTask','generationProgress','siteWork','teacherSiteRequests'].map(async name =>
   ['/' + name + '.mjs',await readFile(new URL('../../dashboard/src/lib/' + name + '.mjs',import.meta.url))])));
 const fixture = await readFile(new URL('../fixtures/ixl-score-grid.html', import.meta.url));
 const extensionPath = fileURLToPath(new URL('..', import.meta.url));
@@ -74,6 +74,7 @@ try {
         onChooseVideo:(choice,taskId,videoUrl) => window.videoTask?.chooseVideo(choice,taskId,videoUrl),
         onResource:resource => window.received.push(resource),
         onSitePractice:receipt => window.practiceReceipts.push(receipt),
+        onTeacherSiteRequest:msg=>window.handleTeacherSiteRequest(msg),
       });
     },{classId,id,teacherId});
     await page.waitForFunction(() => window.ready === true);
@@ -206,7 +207,11 @@ try {
   await panel.waitForFunction(() => document.querySelector('#practiceChoices').hidden);
   await stagePractice('practice-1','Fraction models');
   assert.equal(practice.records.length,0);
-  await panel.locator('#confirmPractice').click();
+  // The test hosts the side panel in a separate tab. Real panel clicks keep
+  // the resource tab active. Exercise the return action before confirming.
+  await panel.bringToFront();
+  await panel.locator('#returnAttached').click();
+  await panel.locator('#confirmPractice').evaluate(button=>button.click());
   await practiceTab.waitForURL(url => url.pathname === '/practice/result');
   await first.waitForFunction(() => practiceReceipts.some(r => r.status === 'verified'));
   const receipt = await first.evaluate(() => practiceReceipts.find(r => r.status === 'verified'));
@@ -221,7 +226,8 @@ try {
   for (const privateValue of ['Drew','Rowan','u12','Fraction models','fixture-only']) assert.ok(!session.includes(privateValue));
   await practiceTab.goto(practiceUrl);
   await stagePractice('practice-2','Ratio tables');
-  await panel.locator('#confirmPractice').click();
+  await practiceTab.bringToFront();
+  await panel.locator('#confirmPractice').evaluate(button=>button.click());
   await practiceTab.waitForURL(url => url.pathname === '/practice/no-report');
   await first.waitForFunction(() => practiceReceipts.some(r => r.taskId === 'practice-2'));
   assert.equal(await first.evaluate(() => practiceReceipts.find(r => r.taskId === 'practice-2').status),'uncertain');
@@ -231,7 +237,8 @@ try {
   await practiceTab.goto(practiceUrl);
   await panel.waitForFunction(() => document.querySelector('#checkPractice').hidden);
   await stagePractice('practice-delayed','Clock models');
-  await panel.locator('#confirmPractice').click();
+  await practiceTab.bringToFront();
+  await panel.locator('#confirmPractice').evaluate(button=>button.click());
   await Promise.race([practice.pendingPractice,new Promise((_,reject) => setTimeout(() => reject(new Error('The local site did not receive the delayed POST')),12000).unref())]);
   await panel.selectOption('#class',otherKey);
   await first.waitForFunction(() => practiceReceipts.some(r => r.taskId === 'practice-delayed' && r.status === 'uncertain'));
@@ -293,7 +300,7 @@ try {
     const tabs = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
     await cdp.send('Extensions.triggerAction',{id,targetId:tabs.targetInfos.find(t => t.url === url).targetId});
     await panel.bringToFront();
-    await panel.waitForFunction(label => document.querySelector('#source').textContent.includes(label),new URL(url).hostname);
+    await panel.waitForFunction(host => document.querySelector('#workingTarget').dataset.host===host,new URL(url).hostname);
     assert.match(await panel.locator('#capability').textContent(),provider==='ixl' ? /You suggest.*in IXL/ : /You choose.*in Quill/);
     const plan = {provider,practiceRef,evidenceKind:'diagnostic'};
     assert.equal(await other.evaluate(plan => bridge.showProviderSteps(plan),plan),false);
@@ -319,6 +326,68 @@ try {
     }
   }
   console.log('PASS: IXL and Quill guides, paired delivery, scoped clearing and Quill navigation by button and command');
+  // Only the fictional Lulia API is used for this handoff. Intercept the provider
+  // document before navigation so no ClassDojo account or remote server is touched.
+  const dojoURL='https://teach.classdojo.com/classes/demo';
+  await course.route('https://teach.classdojo.com/**',route=>route.fulfill({contentType:'text/html',
+    body:'<main><h1>ClassDojo fixture</h1><button id="points">Give feedback</button></main>'}));
+  const dojoCalls=[], confirmed=new Set();
+  const dojoRows=[
+    {studentId:'a',name:'Ada Example',approved:true,earned:0},
+    {studentId:'b',name:'Ben Example',approved:true,earned:8},
+    {studentId:'c',name:'Cam Example',approved:false,earned:8},
+  ];
+  await first.route('**/classdojo/*',async route=>{
+    const req=route.request(), input=req.postDataJSON(), path=new URL(req.url()).pathname;
+    assert.match(path,/\/Room%2012\/teacher-sites\/classdojo\/(source|confirm)$/);
+    assert.equal(req.method(),'POST');
+    const operation=req.headers()['x-smoke-operation'];
+    dojoCalls.push({path,input,operation});
+    if (path.endsWith('/confirm')) {
+      assert.deepEqual(input,{assignmentId:'decimals',revision:'score-1',studentIds:['a']});
+      confirmed.add('a');
+      return route.fulfill({json:{awarded:[...confirmed]}});
+    }
+    const roster=dojoRows.map(({studentId,name,approved})=>({studentId,name,approved}));
+    return route.fulfill({json:{source:{assignmentId:'decimals',title:'Decimal addition',revision:'score-1',rows:roster},
+      awarded:[...confirmed]}});
+  });
+  await first.evaluate(async()=>{
+    const {teacherSiteRequest}=await import('/teacherSiteRequests.mjs');
+    window.handleTeacherSiteRequest=msg=>teacherSiteRequest(async(path,body,operationId)=>{
+      const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Smoke-Operation':operationId},
+        body:JSON.stringify(body)});
+      return response.json();
+    },'Room 12',msg);
+  });
+  await course.goto(dojoURL);
+  await course.evaluate(()=>{
+    window.providerClicks=0;
+    document.addEventListener('click',()=>window.providerClicks++);
+  });
+  await course.bringToFront();
+  const dojoTab=(await cdp.send('Target.getTargets',{filter:[{type:'tab'}]})).targetInfos.find(t=>t.url===dojoURL);
+  await cdp.send('Extensions.triggerAction',{id,targetId:dojoTab.targetId});
+  await panel.bringToFront();
+  await panel.locator('#dojoChecklist').waitFor();
+  await panel.locator('#command').fill('Give my fifth graders a point for completed decimal work');
+  await panel.locator('#ask button.primary').click();
+  await panel.locator('#dojoStatus').filter({hasText:'2 ready'}).waitFor();
+  assert.equal(await panel.locator('#dojoRows input').count(),2);
+  await panel.getByLabel('Ben Example').uncheck();
+  await panel.getByRole('button',{name:'I awarded these points'}).click();
+  await panel.locator('#dojoStatus').filter({hasText:'Teacher confirmed'}).waitFor();
+  await panel.locator('#dojoStart').click();
+  await panel.locator('#dojoStatus').filter({hasText:'1 already confirmed'}).waitFor();
+  assert.equal(await panel.getByLabel('Ada Example').isDisabled(),true);
+  assert.equal(await panel.getByLabel('Ben Example').isChecked(),true);
+  assert.equal(await panel.getByLabel('Cam Example').count(),0);
+  assert.equal(dojoCalls.length,3);
+  assert.equal(dojoCalls[0].operation,dojoCalls[1].operation);
+  assert.notEqual(dojoCalls[0].operation,dojoCalls[2].operation);
+  assert.equal(await course.evaluate(()=>window.providerClicks),0);
+  assert.equal(course.url(),dojoURL);
+  console.log('PASS: ClassDojo teacher handoff includes an approved zero, skips a pending grade, records only the selected award and remembers it on a repeat request');
   // Submit through the actual side panel and hold the dashboard response so the
   // native progress state can be checked before the verified source arrives.
   const videoRoom = await dashboard('Food webs class');
@@ -365,7 +434,7 @@ try {
   const youtubeTarget = youtubeTabs.targetInfos.find(t => t.url === youtubeHome);
   await cdp.send('Extensions.triggerAction',{id,targetId:youtubeTarget.targetId});
   await panel.bringToFront();
-  await panel.waitForFunction(() => document.querySelector('#source').textContent.includes('youtube.com'));
+  await panel.waitForFunction(() => document.querySelector('#workingTarget').dataset.host.endsWith('youtube.com'));
   const newTabs = [];
   const detectNewTab = page => newTabs.push(page);
   context.on('page',detectNewTab);

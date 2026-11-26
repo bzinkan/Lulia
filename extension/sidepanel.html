@@ -12,6 +12,14 @@
     <h1>Ask Lulia</h1>
     <button type="button" id="open" hidden>Open dashboard</button>
   </header>
+  <aside id="workingTarget" hidden aria-label="Working tab">
+    <strong id="targetLabel" role="status"></strong>
+    <div id="focusActions" class="buttons" hidden>
+      <button id="attachFocused" type="button">Work on this tab</button>
+      <button id="returnAttached" type="button">Return to attached tab</button>
+    </div>
+    <p id="focusHelp" role="status"></p>
+  </aside>
   <main>
     <div id="attention"></div>
     <section aria-label="Connection">
@@ -25,6 +33,7 @@
       </div>
       <p id="pairHelp"></p>
       <p id="source"></p>
+      <label id="markLabel" class="check" hidden><input type="checkbox" id="markGroup">Label the working tab with a Lulia tab group</label>
       <p id="capability"></p>
     </section>
 
@@ -37,6 +46,12 @@
       </div>
     </section>
 
+    <section id="optioncGradeTask" hidden aria-labelledby="optioncTitle">
+      <h2 id="optioncTitle">OptionC grade entry</h2>
+      <p id="optioncStatus" role="status"></p>
+      <div id="optioncActions"></div>
+      <button type="button" id="optioncStop">Stop grade task</button>
+    </section>
     <section id="videoReview" hidden aria-labelledby="videoReviewTitle">
       <h2 id="videoReviewTitle">Preview the video for your class</h2>
       <button type="button" class="primary" id="openVideoReview">Review video in Lulia</button>
@@ -142,6 +157,15 @@
       <button type="button" hidden id="cancelPractice">Cancel preview</button>
     </section>
 
+    <section id="dojoChecklist" hidden aria-label="ClassDojo point checklist">
+      <h2>ClassDojo points</h2>
+      <button id="dojoStart" type="button">Find approved work</button>
+      <p id="dojoStatus" aria-live="polite"></p>
+      <select id="dojoAssignments" aria-label="Graded assignment" hidden></select>
+      <div id="dojoRows" role="group" aria-label="Students with approved grades"></div>
+      <p>In ClassDojo, choose Select multiple, select these students, then Give feedback. Choose your Completed work skill worth +1. Check only the students you awarded here.</p>
+      <button id="dojoConfirm" type="button" hidden>I awarded these points</button>
+    </section>
     <section id="provider" hidden>
       <h2 id="providerTitle"></h2>
       <div id="quillNavigation" role="group" aria-label="Open a page in the attached Quill tab" hidden>
@@ -159,6 +183,7 @@
         <a id="guide" hidden target="_blank" rel="noopener noreferrer">Export instructions</a>
       </div>
       <button type="button" id="report" hidden>Open fictional report for review</button>
+      <div id="growthSaved" hidden><span>IXL report saved · </span><button type="button" id="openGrowthReport">Open report</button></div>
     </section>
     </div>
     <p id="info" aria-live="polite"></p>

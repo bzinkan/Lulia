@@ -1,7 +1,7 @@
 // A first-party dashboard tab is the authority for a Chrome side panel. Each port is scoped
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, gradeLevel, onCommand, onResource, onStop,
-  onReady, onImport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect,
+  onReady, onImport, onGrowthReport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect, onTeacherSiteRequest,
   onOpenTaskResult,onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onChooseVideo,onRetryVideoMaterial,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
@@ -54,6 +54,13 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
           sendSnapshot(port);
           if (classChoices.length) send(port,{type:'classChoices',classes:classChoices});
         }
+      } else if (msg.type === 'teacherSiteRequest' && !onReading && onTeacherSiteRequest) {
+        const answer = result => {
+          if (!closed && ports.get(id) === port && ready.has(id))
+            send(port,{type:'teacherSiteReply',id:msg.id,...result});
+        };
+        Promise.resolve().then(()=>onTeacherSiteRequest(msg)).then(data=>answer({data}),
+          err=>answer({error:err.message || 'Lulia could not finish the classroom request.'}));
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
       else if (!onReading && ((msg.type === 'command' && typeof msg.text === 'string') ||
         (msg.taskId === snapshot.taskId && (!taskOwner || taskOwner.port === port) &&
@@ -104,6 +111,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       else if (msg.type === 'resource' && !onReading) onResource?.(msg.resource);
       else if (msg.type === 'stop' && !onReading) onStop?.();
       else if (msg.type === 'openImport' && !onReading && onImport) onImport(msg.provider);
+      else if (msg.type === 'openGrowthReport' && !onReading && msg.reportId && msg.reportId === snapshot.growthReportId)
+        onGrowthReport?.(msg.reportId);
       else if ((msg.type === 'openReport' || msg.type === 'openImport') && !onReading) {
         if (onReport) onReport();
         else globalThis.location.assign('/dashboard?report=extension');

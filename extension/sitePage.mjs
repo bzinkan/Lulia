@@ -305,6 +305,7 @@ export async function sitePage(origin, mode, data, fingerprint) {
     return {preview:true,label:entry.localLabel,fields,material:instructionalMaterial(),baseline:state.pending.baseline,expected,fromURL:location.href.split('#')[0]};
   }
   if (mode === 'commit') {
+    if (document.hidden) return {unsent:true};
     const pending=state.pending;
     delete state.pending;
     const sameDestination=()=>pending && pending.el===el && pending.ref===action.ref && el.form===pending.form &&
@@ -324,7 +325,7 @@ export async function sitePage(origin, mode, data, fingerprint) {
     }
     if (staged.length) await new Promise(resolve=>setTimeout(resolve,100));
     if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
-    if (globalThis.__luliaSiteWork!==state || changed() || (el.form && !el.form.reportValidity()) ||
+    if (document.hidden || globalThis.__luliaSiteWork!==state || changed() || (el.form && !el.form.reportValidity()) ||
         !sameDestination() || reviewedForm(false).fingerprint!==pending.fingerprint) return fail('The reviewed form changed before submission.');
     state.staged.clear();
     const baseline=notices();

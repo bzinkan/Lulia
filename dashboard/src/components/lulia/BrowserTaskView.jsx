@@ -15,6 +15,7 @@ import SiteWorkHistory from './SiteWorkHistory';
 import VideoWorksheetSource from '@/components/create/VideoWorksheetSource';
 import { useClassContext } from '@/components/ClassContext';
 import { gradeLabel } from '@/lib/worksheetLibrary';
+import {growthReportHref} from '@/lib/growthReportLinks.mjs';
 
 const help = {
   ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
@@ -107,9 +108,8 @@ export default function BrowserTaskView() {
     {state.phase === 'site_attach' && <Quiet onClick={task.attachSite}>Continue on the attached tab</Quiet>}
     {state.phase === 'site_save_error' && <Quiet onClick={task.retrySiteSave}>Retry saving the result</Quiet>}
     {(showingHistory || state.phase === 'review_class_growth' || state.growthReportId || importProvider === 'ixl') &&
-      (growthProviders.includes('ixl') ? <Link className="block font-bold underline" href={'/dashboard/growth-reports' +
-        (state.phase === 'review_class_growth' ? '?task=' + encodeURIComponent(state.taskId) :
-          state.growthReportId ? '?report=' + encodeURIComponent(state.growthReportId) : '')}>
+      (growthProviders.includes('ixl') ? <Link className="block font-bold underline" href={growthReportHref(classId,
+        state.phase === 'review_class_growth' ? {taskId:state.taskId} : {reportId:state.growthReportId})}>
         {state.growthReportId && state.phase !== 'review_class_growth' ? 'Open saved class growth report' : 'IXL class growth reports'}
       </Link> : state.phase === 'review_class_growth' && <p>IXL class growth reports are unavailable for this class.</p>)}
     {reviewingStudent && <PracticeReviewStep key={classId + state.taskId + (comparePlan?.id || '')} classId={classId} providers={growthProviders}

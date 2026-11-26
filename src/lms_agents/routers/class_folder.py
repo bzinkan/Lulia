@@ -351,7 +351,7 @@ async def class_list_excel(class_id: UUID, teacher_id: str = Depends(require_tea
                     headers={"Content-Disposition": f'attachment; filename="{name} class list.xlsx"'})
 
 
-def _gradebook_data(conn, cid: str, teacher_id: str) -> tuple[dict, list[dict], list[dict]]:
+def _gradebook_data(conn, cid: str, teacher_id: str, *, active_only=False, assignment_id=None) -> tuple[dict, list[dict], list[dict]]:
     """(class, roster, approved papers) for one teacher's class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -364,11 +364,14 @@ def _gradebook_data(conn, cid: str, teacher_id: str) -> tuple[dict, list[dict], 
                JOIN grades g ON g.submission_id = s.submission_id
                WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
                  AND s.approved_at IS NOT NULL AND s.student_id IS NOT NULL
-               GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC""",
-            (teacher_id, cid),
+                 AND (%s::uuid IS NULL OR s.assignment_id = %s::uuid)
+               GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC, s.submission_id""",
+            (teacher_id, cid, assignment_id, assignment_id),
         )
         papers = [dict(r) for r in cur.fetchall()]
         roster = sheet_codes.roster(conn, cid)
+        if active_only:
+            return cls, roster, papers
         listed = {s["student_id"] for s in roster}
         former = sorted({p["student_id"] for p in papers} - listed)
         if former:                      # a student who has left keeps their marks in the file

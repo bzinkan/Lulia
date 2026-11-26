@@ -1,5 +1,17 @@
 # Lulia for Chrome pilot
 
+## Administrative tasks in 0.8.0
+
+Choose a class and attach its teaching site. **Alt+Shift+L** invokes the toolbar action when the shortcut is available. The panel shows the attached site and class even when the teacher looks at a different tab. Select **Return** to continue there or **Work on this tab** to change the target.
+
+On IXL, choose **Import IXL Score Grid** and select the downloaded CSV. Roster matching and file review take place in Lulia. Reopen a saved report in the class folder or in **Library → Imported reports**.
+
+On the NextGen OptionC teacher site, “Put sixth-grade decimal assignment grades in” looks for approved scores, then finds the section, grading period and assignment. Check proposed overwrites and skips before approving the batch. If the assignment is missing, review its settings and creation together with the scores. Verified entries and unresolved rows appear in **Classes → Grades → Teaching site results**.
+
+The school teacher enrolled in the OptionC pilot can approve live assignment entries. The store reviewer can preview grades. The agent can follow visible links such as **Teacher Tools** or **Academic Workspace**, then look again for the class and assignment. It receives navigation choices and public menu captions. Student names, scores and page text stay out of the navigation prompt. If the agent runs out of routes it can identify, the panel lets the teacher open the gradebook and continue the same task.
+
+On ClassDojo, ask for points for completed work. The extension prepares a checklist from the selected assignment's approved grades. Award the skill in ClassDojo, then choose **I awarded these points** in Lulia. Previously confirmed recipients are marked when the same assignment is reopened.
+
 The teacher starts a task in **Lulia → Work with a site** or in the Chrome side panel. The dashboard and side panel share the conversation for one signed-in teacher, class and browser tab. A teacher can keep two class dashboards open and choose which one receives a resource.
 
 ## What a teacher can do
@@ -20,11 +32,12 @@ An attached site must permit the requested operation. The extension supports vis
 
 ## Build a class growth report from exports
 
-1. In Lulia, select the class and open **Dashboard → IXL class growth reports**. Teachers can also ask “Use my IXL Score Grid and MAP scores to make a growth plan for each student” in **Work with a site** or the paired Chrome panel. The dashboard link works without the extension or a model call.
+1. On the attached IXL tab, choose the Lulia class and click **Import IXL Score Grid**. The paired Lulia tab opens **Choose IXL CSV** for that class. A teacher can also open **Classes → their class → Reports → IXL → Import IXL Score Grid**, or ask “Use my IXL Score Grid and MAP scores to make a growth plan for each student.” The import button works without a model call.
 2. In IXL Analytics, open **Scores → Score Grid**, choose the class, subject, skill grade and reporting period, then export the CSV beside the report title. Select it once in Lulia. If the file lacks a grade or date column, the teacher identifies the scope used to export it. [IXL export guide](https://www.ixl.com/userguides/us/IXLUserGuide.pdf)
 3. Optionally select a MAP Growth CSV with an overall RIT score. For an NWEA ZIP, extract `ComboStudentAssessment.csv` or `AssessmentResults.csv` first. Choose the relevant subject, test and term. A file with only student IDs can require manual matching. [NWEA data exports](https://teach.mapnwea.org/assist/help_map/Content/Data/AboutExportingTestResultData.htm)
 4. Review the roster matches, adjust individual goals and save once. Lulia shows which learners have scores, class skill counts, suggested practice groups and who needs more evidence. Each matched RIT is displayed as a separate benchmark. Individual targets start from recorded IXL skill performance. The teacher can reopen or print the saved report and request a follow-up worksheet from class counts for skills with at least five scored learners.
-5. When reviewing a later Score Grid, choose an earlier report for the same class, subject and skill grade. Lulia checks each learner’s original skill against its new score, even if a different skill now needs practice. The comparison shows the earlier target, dates, coverage and suggested next practice. Learners with missing or ambiguous scores stay visible.
+5. After saving, use **Open report** in the extension, **Reports → IXL** in the class folder, or **Library → Imported reports**. All three open the same reviewed report.
+6. When reviewing a later Score Grid, choose an earlier report for the same class, subject and skill grade. Lulia checks each learner’s original skill against its new score, even if a different skill now needs practice. The comparison shows the earlier target, dates, coverage and suggested next practice. Learners with missing or ambiguous scores stay visible.
 
 For an individual IXL or Quill goal, save a reviewed scored item in **Review student practice**. A Quill activity uses its scored date. For an undated IXL grid, enter the export period to establish a baseline. In **Practice history**, choose **Compare a later export**, match the learner, and confirm the follow-up. Identical period ends and partially overlapping windows cannot establish a later result. Cumulative exports can share the same start. An older plan or diagnostic without a starting score needs a dated export before it can show change.
 

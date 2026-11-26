@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {gradePreview} from '../optioncGrades.mjs';
+import {optioncRuntime} from '../optioncRuntime.mjs';
+
+test('reviewed zero, replacement, duplicates, flags, missing and point mismatches remain distinct',()=>{
+  const source={rows:[
+    ['a','Ada North',0,20],['b','Ben Fox',19,20],['c','Cy Lane',9,10],
+    ['d','Dana West',null,null],['e','Eli Reed',14,20],['f','Fin Cole',20,20],
+    ['g','Gil Snow',18,20],['h','Gil Snow',19,20],
+  ].map(([studentId,name,earned,possible])=>({studentId,name,earned,possible}))};
+  const dest={points:20,rows:[
+    ['North, Ada',''],['Ben Fox','12'],['Cy Lane',''],['Dana West',''],
+    ['Eli Reed','EX'],['Fin Cole','20'],['Gil Snow',''],
+  ].map(([name,before])=>({name,before,editable:true}))};
+  const result=gradePreview(source,dest);
+  assert.deepEqual(result.map(r=>r.action),['enter','replace','skip','skip','skip','unchanged','skip','skip']);
+  assert.equal(result[0].earned,0);
+  assert.equal(result[1].before,'12');
+  assert.equal(result[4].reason,'Special grade in OptionC');
+  dest.rows.push({name:'Ada North',before:'',editable:true});
+  assert.equal(gradePreview(source,dest)[0].action,'skip');
+});
+
+test('only the exact reviewed, permitted, focused batch can write and each attempted row requires a readback',async()=>{
+  const id='11111111-1111-4111-8111-111111111111',origin='https://nextgensms.optionc.com';
+  const client={windowId:1,key:'class-1'},state={pair:client.key,attached:{id:'attach',origin,provider:'optionc',tabId:2}};
+  const tab={id:2,url:origin+'/gradebook',active:true,status:'complete',windowId:1};
+  let actual='',doc='a',writes=0;
+  const api={storage:{session:{get:async key=>({[key]:state})}},windows:{get:async()=>({focused:true})},
+    tabs:{get:async()=>tab,update:async(tabId,details)=>{assert.equal(details.url,tab.url);doc='b';}},
+    scripting:{executeScript:async({func,args})=>{
+      if(func.name==='siteIndicator')return [];
+      if(args[1]==='write') {actual=String(args[2].earned);writes++;return [{documentId:doc,result:{ok:true}}];}
+      return [{documentId:doc,result:{context:{section:'Math',term:'Q1'},grid:true,points:20,rows:[{name:'Ada North',before:actual,editable:true}]}}];
+    }}};
+  const scratch={optioncSource:{operationId:id,assignmentId:'a',revision:'r1',title:'Decimals',className:'Math',
+    rows:[{studentId:'s',name:'Ada North',earned:0,possible:20}]}};
+  const base={operationId:id,assignmentId:'a',revision:'r1',section:'Math',term:'Q1'};
+  const invoke=(op,extra)=>optioncRuntime(api,state,client,scratch,{...base,op,...extra});
+  const {nonce}=await invoke('preview');
+  await assert.rejects(invoke('write',{studentId:'s',nonce}),/approv/i);
+  scratch.optioncPermit={taskId:id,assignmentId:'a',revision:'r1',nonce,attachmentId:'attach',pair:state.pair,expiresAt:Date.now()+10000};
+  tab.active=false;await assert.rejects(invoke('write',{studentId:'s',nonce}),/Return/);tab.active=true;
+  actual='5';await assert.rejects(invoke('write',{studentId:'s',nonce}),/changed/);actual='';
+  await invoke('write',{studentId:'s',nonce});
+  assert.equal(writes,1);assert.equal(actual,'0');
+  assert.deepEqual((await invoke('reload',{nonce})).statuses,[{studentId:'s',verified:true}]);
+  await assert.rejects(invoke('write',{studentId:'s',nonce}),/Review/);assert.equal(writes,1);
+});
+
+test('a discovered OptionC navigation link is scoped to its observation, document and task',async()=>{
+  const id='11111111-1111-4111-8111-111111111111',origin='https://nextgensms.optionc.com';
+  const client={windowId:1,key:'class-1'},state={pair:client.key,attached:{id:'attach',origin,provider:'optionc',tabId:2}};
+  const kind='link_923456789abcdef0';
+  let currentDoc='first',offered=[{kind,label:'teacher tools'}],navigations=0;
+  const api={storage:{session:{get:async key=>({[key]:state})}},windows:{get:async()=>({focused:true})},
+    tabs:{get:async()=>({id:2,url:origin+'/dashboard',active:true,status:'complete',windowId:1})},
+    scripting:{executeScript:async({func,args,target})=>{
+      if(func.name==='siteIndicator') return [];
+      if(target.documentIds && !target.documentIds.includes(currentDoc)) throw new Error('Stale document');
+      if(args[1]==='navigate') {assert.deepEqual(target.documentIds,[currentDoc]);navigations++;}
+      return [{documentId:currentDoc,result:{controls:[],navigationLinks:offered}}];
+    }}};
+  const scratch={optioncSource:{operationId:id,assignmentId:'a',revision:'r1',title:'Decimals',className:'Math'}};
+  const invoke=(op,extra={})=>optioncRuntime(api,state,client,scratch,{operationId:id,assignmentId:'a',revision:'r1',op,...extra});
+  await assert.rejects(invoke('navigate',{kind,documentId:currentDoc}));
+  const observed=await invoke('observe');
+  assert.deepEqual(observed.navigationLinks,offered);
+  await assert.rejects(invoke('navigate',{kind}));
+  await assert.rejects(invoke('navigate',{kind:'link_aaaaaaaaaaaaaaaa',documentId:currentDoc}));
+  assert.equal(navigations,0);
+  await invoke('navigate',{kind,documentId:observed.documentId});
+  await assert.rejects(invoke('navigate',{kind,documentId:observed.documentId}));
+  assert.equal(navigations,1);
+  await invoke('observe');currentDoc='second';
+  await assert.rejects(invoke('navigate',{kind,documentId:observed.documentId}));
+  offered=[];await invoke('observe');
+  await assert.rejects(invoke('navigate',{kind,documentId:currentDoc}));
+  assert.equal(navigations,1);
+});

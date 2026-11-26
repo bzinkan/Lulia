@@ -24,7 +24,7 @@ function fixture() {
     runtime:{id:'dev',getURL:() => panelUrl, getManifest:() => ({externally_connectable:{matches:[origin+'/*']}}),
       onConnectExternal:event(),onMessage:event()},
     storage:{local:store(),session:store()}, action:{onClicked:event()},
-    tabs:{onRemoved:event(),onUpdated:event()}, windows:{onRemoved:event()},
+    tabs:{onRemoved:event(),onUpdated:event(),query:async()=>[]}, windows:{onRemoved:event(),get:async()=>({focused:true})},
     sidePanel:{open:async () => {}},
   };
   installBrowserBridge(api);
@@ -41,6 +41,61 @@ function fixture() {
   }
   return {connect,panel,api};
 }
+
+test('tab switching never reads the new page, keeps the class and routes Return or an explicit retarget', async()=>{
+  const {api,panel,connect}=fixture(), client=connect('teacher','sixth',11,1);
+  const original={id:64,windowId:1,url:'https://www.ixl.com/math'};
+  const second={id:65,windowId:1};
+  let active=original;
+  api.tabs.get=async id=>[original,second].find(tab=>tab.id===id);
+  api.tabs.query=async()=>[active];
+  api.tabs.update=async id=>(active=await api.tabs.get(id));
+  api.commands={getAll:async()=>[{name:'_execute_action',shortcut:'Alt+Shift+L'}]};
+  api.scripting={executeScript:()=>assert.fail('Tab switches must never trigger page reads')};
+  api.action.onClicked.emit(original);
+  const paired=await panel(1,'pair',{key:client.key});
+  const scope={attachmentId:paired.attachment.id,pair:client.key};
+  active=second;
+  const away=await panel(1,'state');
+  assert.equal(away.focus.away,true);
+  assert.equal(away.attachment.provider,'ixl');
+  const denied=await panel(1,'attachFocused',{...scope,activeId:65});
+  assert.match(denied.error,/toolbar icon or press Alt\+Shift\+L/);
+  assert.equal((await panel(1,'returnAttached',scope)).focus.away,false);
+  active=second; second.url='https://www.quill.org/teachers';
+  const changed=await panel(1,'attachFocused',{...scope,activeId:65});
+  assert.equal(changed.attachment.provider,'quill');
+  assert.equal(changed.pair,client.key);
+  assert.notEqual(changed.attachment.id,scope.attachmentId);
+  assert.equal((await panel(1,'returnAttached',scope)).ok,false);
+  api.tabs.onRemoved.emit(65,{windowId:1});
+  assert.equal((await panel(1,'state')).attachment,null);
+});
+
+test('IXL import and saved receipt use only the paired class and dashboard', async () => {
+  const {api,connect,panel} = fixture();
+  const chosen = connect('teacher','math',11,1);
+  const other = connect('teacher','science',12,1);
+  const ixl = {id:31,windowId:1,url:'https://www.ixl.com/math'};
+  const updates = [];
+  api.tabs.get = async () => ixl;
+  api.tabs.update = async (id,fields) => {updates.push({id,...fields});};
+  api.action.onClicked.emit(ixl);
+  const attached = await panel(1,'pair',{key:chosen.key});
+  const id = '60000000-0000-4000-a000-000000000001';
+  const action = {pair:chosen.key,attachmentId:attached.attachment.id,taskId:''};
+  assert.equal((await panel(1,'import',action)).ok,true);
+  assert.ok(chosen.sent.some(m => m.type === 'openImport' && m.provider === 'ixl'));
+  assert.ok(!other.sent.some(m => m.type === 'openImport'));
+  assert.deepEqual(updates.at(-1),{id:11,active:true});
+  chosen.port.onMessage.emit({type:'snapshot',snapshot:{growthReportId:id}});
+  assert.equal((await panel(1,'state')).snapshot.growthReportId,id);
+  assert.equal((await panel(1,'openGrowthReport',{...action,reportId:'stale'})).ok,false);
+  assert.equal((await panel(1,'openGrowthReport',{...action,reportId:id})).ok,true);
+  assert.equal(updates.at(-1).id,11);
+  assert.ok(chosen.sent.some(m => m.type === 'openGrowthReport' && m.reportId === id));
+  assert.ok(!other.sent.some(m => m.type === 'openGrowthReport'));
+});
 
 test('a known blocked address never enters a page script, a class message or extension storage', async () => {
   const {connect,panel,api} = fixture();
@@ -193,7 +248,7 @@ test('an ambiguous teacher edit is used only after a click for those exact edits
 
 for (const blocked of [false,true]) test('a pending native submission waits for its '+(blocked?'blocked':'safe')+' receipt destination',async()=>{
   const {api,panel,connect}=fixture(), client=connect('teacher','class',11,1);
-  const tab={id:32,windowId:1,url:'https://course.test/lesson',status:'complete'};
+  const tab={id:32,windowId:1,url:'https://course.test/lesson',status:'complete',active:true};
   const destination='https://course.test/'+(blocked?'live-casino/receipt':'receipt');
   let doc='form',commits=0,readbacks=0;
   api.tabs.get=async()=>tab;
@@ -221,6 +276,11 @@ for (const blocked of [false,true]) test('a pending native submission waits for 
   client.port.onMessage.emit({type:'siteAction',taskId:'task',id:'two',sessionId:observation.sessionId,
     revision:observation.observation.revision,action:{kind:'click',ref:'c1'}});
   const review=await panel(1,'state');
+  tab.active=false;
+  const away=await panel(1,'siteConfirm',{...scope,nonce:review.siteWork.nonce,confirmed:true});
+  assert.match(away.error,/Return to the attached tab/);
+  assert.equal(commits,0);
+  tab.active=true;
   const pending=await panel(1,'siteConfirm',{...scope,nonce:review.siteWork.nonce,confirmed:true});
   assert.equal(pending.siteWork.stage,'sent');
   assert.equal(commits,1); assert.equal(readbacks,0);

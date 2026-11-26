@@ -130,6 +130,7 @@ export function practicePage(origin, command, input, fingerprint) {
   if (before?.some(([s,p,status]) => s === student.label && p === activity.label && assigned.test(status))) return fail('This student already has that practice.');
   if (command === 'review') return {student:student.label,practice:activity.label,verb:found.verb};
   if (command !== 'submit') return fail('Review the assignment first.');
+  if (document.hidden) return {unsent:true};
   found.student.value = student.value;
   found.practice.value = activity.value;
   if (!found.form.checkValidity() || found.student.value !== student.value || found.practice.value !== activity.value) return fail('Complete the required practice form fields on the site.');

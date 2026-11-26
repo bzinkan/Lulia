@@ -17,7 +17,10 @@ async def command_scope(request: Request, class_id: UUID, teacher_id: Annotated[
         yield
         return
     scope = (str(task_id), str(teacher_id), str(class_id))
-    await run_in_threadpool(_check_scope, scope, request.url.path.endswith("/plan"))
+    # Site lookup may resolve the teacher's command to another class. Register
+    # its one task only after that lookup selects the actual class.
+    if not request.url.path.endswith(("/teacher-sites/optionc/source", "/teacher-sites/classdojo/source")):
+        await run_in_threadpool(_check_scope, scope, request.url.path.endswith("/plan"))
     with usage_context(browser_task_id=str(task_id), teacher_id=str(teacher_id)):
         yield
 
