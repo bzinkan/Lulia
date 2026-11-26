@@ -644,7 +644,7 @@ def pacing_preview(teacher_id: str, source_id: str) -> dict:
             lesson["id"] = str(uuid4())
     return {
         "preview": preview, "class_id": source["class_id"],
-        "version": _pacing_version(source["version"], guide_version if guide else None),
+        "version": _pacing_version(source["version"], guide_version if guide else None, bool(data.get("planner"))),
         "signals": {key: data[key] for key in ("lessons", "dates", "standards", "changes") if key in data},
     }
 
@@ -662,10 +662,19 @@ def _class_unit_guide(cur, teacher_id: str, class_id) -> tuple[dict | None, str]
     return (row["guide"], row["version"] or "") if row else (None, "")
 
 
-def _pacing_version(version: str | None, guide_version: str | None) -> str:
-    """The version a Drive pacing map is kept at: the file's, and the unit guide's that
-    named its units, so a changed guide offers "Update from Drive" too."""
-    return f"{version or ''}|{guide_version}"[:120] if guide_version is not None else (version or "")
+PLANNER_NAMING = "n2"   # bump when unit_guide.name_units changes what a calendar's lessons are called
+
+
+def _pacing_version(version: str | None, guide_version: str | None, planner: bool = False) -> str:
+    """The version a Drive pacing map is kept at: the file's, the unit guide's that
+    named its units, and for a month-grid calendar how Lulia names its lessons, so a
+    changed guide or naming offers "Update from Drive" too."""
+    parts = [version or ""]
+    if guide_version is not None:
+        parts.append(guide_version)
+    if planner:
+        parts.append(PLANNER_NAMING)
+    return "|".join(parts)[:120]
 
 
 def _week_lessons(units: list[dict], week_start: date) -> dict | None:
@@ -739,7 +748,7 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
         guide, guide_version = _class_unit_guide(cur, teacher_id, class_id) if row else (None, "")
     if not row:
         return None
-    version = _pacing_version(row["version"], guide_version if guide else None)
+    version = _pacing_version(row["version"], guide_version if guide else None, bool(row["data"].get("planner")))
     current = load_pacing(class_id)
     drive = current.get("drive_source") or {}
     if not current["revision"] or (drive and drive.get("id") != row["id"]):
@@ -754,6 +763,8 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
         "source_id": row["id"], "name": row["name"], "lessons": len(lessons),
         "dated": any(lesson.get("planned_date") for lesson in lessons), "status": status,
     }
+    if status == "changed" and (drive.get("version") or "").split("|")[0] == (row["version"] or ""):
+        offer["why"] = "details"   # the file is the same; its unit names or lesson names are newer
     if week_start and (week := _week_lessons(units, week_start)):
         offer["week"] = week
     return offer

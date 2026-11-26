@@ -207,6 +207,14 @@ export function LessonModal({ date, lesson, onClose }) {
       {lesson.objective && (
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
       )}
+      {(lesson.practice || []).map((line, i) => (
+        <p key={i} className="text-[13px] mb-2 rounded-xl px-3 py-2" style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>
+          <span className="font-bold">Practice on {line.site_name}:</span> {line.what}{line.ref ? ` (${line.ref})` : ''}
+          {line.url && (
+            <> · <a href={line.url} target="_blank" rel="noopener noreferrer" className="font-bold" style={{ color: 'var(--coral)' }}>Open {line.site_name}</a></>
+          )}
+        </p>
+      ))}
       {lesson.procedures.length === 0 ? (
         <p className="text-[13px] italic" style={{ color: 'var(--text-light)' }}>The plan has no steps for this day.</p>
       ) : (

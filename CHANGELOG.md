@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 82 — Practice on the teacher's own sites (2026-11-26)
+
+Brian asked whether Pack setup should take IXL, Quill and the like. They are not things Lulia makes, so they are a row of their own: the teacher adds the sites they use and writes what the class practises there on a day.
+
+- **Practice on your sites** in Pack setup: the teacher adds sites from a list of 23 (IXL, Quill, Khan Academy, DeltaMath, Zearn, i-Ready, HMH Ed, Lexia, Reflex, Desmos, Gimkit, Blooket and more) or types any other by name (up to ten of their own, which carry no link); nothing is on it until they do (`teachers.practice_sites`, alembic 0038; `GET`/`PUT /next-week/practice-sites`). A practice line is a planned day, one of those sites and what to practise, typed or picked from a skill the teacher saved from their own IXL or Quill export when the browser assistant is on. Lulia never guesses a skill code, signs in to a site or assigns anything by itself.
+- Lines are checked in code (`tools/practice_sites.py`): a planned day, an added site, plain instructional text with no link, and no name from the teacher's class lists (decision 10). The planner is told about them so no sheet repeats them, and they are stored on the plan as `practice`, which a revision keeps.
+- The preview's day cards and day dialog show each line, with **Open IXL** and, for teachers with the browser assistant, **Assign in Chrome**; the Calendar shows them under the day's lesson.
+- A calendar's lessons no longer repeat their unit ("Module 11 · Coordinate planes · L1" under Module 11: Coordinate planes is "L1"; `unit_guide.tidy_title`). A map already in use is offered the clearer names as "Lulia has clearer unit and lesson names", not as a change in Drive (`PLANNER_NAMING` in the map's Drive version).
+- Tests: `tests/test_practice_sites.py`.
+
 ## Phase 81 — A unit guide names the calendar's modules, and Next Week recommends the week (2026-11-26)
 
 After Phase 80 went live Brian showed "What Lulia learned" saying his "6th grade pacing guide" gave Lulia nothing. It is a Google Sheet with one row a unit (unit number, name, number of lessons, days, the months it was taught, a note like "Review fraction operations before starting mod 3"), so it had no lesson column. He also asked that "What are we covering?" recommend the unit and lessons, which the teacher can change.

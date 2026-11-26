@@ -1327,3 +1327,6 @@ CREATE TABLE class_pacing_maps (
 INSERT INTO feature_flags (key, name, description, default_enabled)
 VALUES ('class_pacing', 'Class pacing', 'Plan next week from a class lesson sequence.', false)
 ON CONFLICT (key) DO NOTHING;
+
+-- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;

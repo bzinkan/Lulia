@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
-from src.lms_agents.tools import pacing_week
+from src.lms_agents.tools import pacing_week, practice_sites
 from src.lms_agents.tools.class_pacing import load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
@@ -41,6 +41,23 @@ class PacingSelection(BaseModel):
     days: list[PacedDay] = Field(min_length=1, max_length=5)
 
 
+class PracticeLine(BaseModel):
+    """Practice the teacher assigns on one of their own sites (Phase 82)."""
+    day: str = Field(min_length=3, max_length=10)
+    site: str = Field(min_length=1, max_length=60)
+    what: str = Field(min_length=1, max_length=practice_sites.MAX_WHAT * 2)
+    ref: str | None = Field(default=None, max_length=80)
+
+
+class PracticeSite(BaseModel):
+    id: str | None = Field(default=None, max_length=60)
+    name: str | None = Field(default=None, max_length=80)
+
+
+class PracticeSitesRequest(BaseModel):
+    sites: list[PracticeSite] = Field(default_factory=list, max_length=len(practice_sites.CATALOG) + practice_sites.MAX_OWN_SITES)
+
+
 class NextWeekPreviewRequest(BaseModel):
     class_id: str
     week_start: str | None = None
@@ -55,6 +72,7 @@ class NextWeekPreviewRequest(BaseModel):
     standards: list[str] | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
     pacing: PacingSelection | None = None
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
 
 
 class NextWeekApproveRequest(BaseModel):
@@ -165,6 +183,58 @@ def next_week_focus(
     return options
 
 
+@router.get("/practice-sites")
+def get_practice_sites(class_id: UUID | None = Query(None), teacher_id: str = Depends(require_teacher)):
+    """The practice sites the teacher added, the sites they can add, and, for a class,
+    the skills they saved from their own IXL or Quill exports (Phase 82). No model call."""
+    if class_id:
+        _class_for_teacher(str(class_id), teacher_id)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        sites = practice_sites.load_sites(cur, teacher_id)
+        try:
+            saved = practice_sites.saved_targets(cur, teacher_id, str(class_id)) if class_id else []
+        except Exception:   # saved targets are a convenience; their absence never blocks planning
+            conn.rollback()
+            saved = []
+        cur.close()
+    finally:
+        conn.close()
+    return {"sites": sites, "catalog": list(practice_sites.CATALOG), "saved": saved}
+
+
+@router.put("/practice-sites")
+def put_practice_sites(req: PracticeSitesRequest, teacher_id: str = Depends(require_teacher)):
+    """Replace the teacher's list of practice sites."""
+    from src.lms_agents.tools.roster_privacy import load_roster
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            sites = practice_sites.clean_sites([site.model_dump() for site in req.sites], load_roster(cur, teacher_id))
+        except practice_sites.PracticeProblem as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        practice_sites.save_sites(cur, teacher_id, sites)
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+    return {"sites": sites}
+
+
+def _clean_practice(teacher_id: str, lines: list[PracticeLine], days: list[str]) -> list[dict]:
+    from src.lms_agents.tools.roster_privacy import load_roster
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        sites, roster = practice_sites.load_sites(cur, teacher_id), load_roster(cur, teacher_id)
+        cur.close()
+    finally:
+        conn.close()
+    return practice_sites.clean_lines([line.model_dump() for line in lines], sites, days, roster)
+
+
 # Plain `def` on the routes that call a model: FastAPI runs them on a worker thread. A preview
 # takes over a minute, and on the event loop it stopped the server answering health checks.
 @router.post("/preview")
@@ -213,6 +283,13 @@ def preview_next_week(
         except FocusProblem as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
+    practice = []
+    if req.practice:
+        try:
+            practice = _clean_practice(teacher_id, req.practice, list(selected_days))
+        except practice_sites.PracticeProblem as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     result = run_planner(
         class_id=req.class_id,
         teacher_id=teacher_id,
@@ -226,6 +303,7 @@ def preview_next_week(
         standards_input=req.standards_input,
         period_length_minutes=req.period_length_minutes or cls.get("period_length_minutes"),
         focus=focus,
+        practice=practice,
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
