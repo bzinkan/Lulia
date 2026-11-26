@@ -132,10 +132,14 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
 
 
 def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> dict | None:
-    if week_start is None or week_start.weekday() != 0 or not is_feature_enabled(teacher_id, "class_pacing"):
+    if week_start is None or week_start.weekday() != 0:
         return None
     pacing_map = load_pacing(class_id)
     if not pacing_map or not pacing_map["revision"]:
+        return None
+    # A map the teacher made from their own Drive pacing sheet is always used (Phase 74);
+    # other maps stay behind the class_pacing switch.
+    if not pacing_map.get("drive_source") and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
     result = pacing_week.pacing_options(pacing_map, [
@@ -155,6 +159,9 @@ def next_week_focus(
     pacing = _pacing_options(str(class_id), teacher_id, week_start)
     if pacing is not None:
         options["pacing"] = pacing
+    from src.lms_agents.tools.google_integration_sync import drive_pacing_offer
+    if offer := drive_pacing_offer(teacher_id, str(class_id)):
+        options["drive_pacing"] = offer
     return options
 
 

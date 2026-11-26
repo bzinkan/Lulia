@@ -34,6 +34,9 @@ CLASSROOM_COURSES_READ = "https://www.googleapis.com/auth/classroom.courses.read
 CLASSROOM_WORK_READ = "https://www.googleapis.com/auth/classroom.coursework.students.readonly"
 CLASSROOM_SUBMISSIONS_READ = "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly"
 CLASSROOM_WORK_WRITE = "https://www.googleapis.com/auth/classroom.coursework.students"
+# Asked for only when a teacher copies class lists (Phase 73): the names live in
+# Lulia's class list and never reach a model (decision 10).
+CLASSROOM_ROSTERS_READ = "https://www.googleapis.com/auth/classroom.rosters.readonly"
 
 
 class GoogleConnectionError(RuntimeError):
@@ -129,12 +132,16 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def authorization_url(config: ProviderConfig, state: str, nonce: str, verifier: str, write: bool) -> str:
+def authorization_url(
+    config: ProviderConfig, state: str, nonce: str, verifier: str, write: bool, roster: bool = False,
+) -> str:
     # The consent screen uses Google's canonical name; persisted Classroom grants
     # use its equivalent coursework name, including connections predating this flow.
     scopes = [CLASSROOM_SUBMISSIONS_READ if scope == CLASSROOM_WORK_READ else scope for scope in config.scopes]
     if config.provider == "classroom" and write:
         scopes.append(CLASSROOM_WORK_WRITE)
+    if config.provider == "classroom" and roster:
+        scopes.append(CLASSROOM_ROSTERS_READ)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     query = urlencode({
         "client_id": config.client_id, "redirect_uri": config.redirect_uri,
@@ -167,6 +174,7 @@ def _api_scopes(config: ProviderConfig, payload: dict) -> set[str]:
 
 def token_from_response(
     config: ProviderConfig, payload: dict, write: bool, now: datetime, *, same_account: Mapping | None = None,
+    roster: bool = False,
 ) -> tuple[dict | None, list[str]]:
     """Return validated credentials, or None to keep an identical existing grant."""
     required = set(config.scopes)
@@ -177,6 +185,10 @@ def token_from_response(
         if CLASSROOM_WORK_WRITE not in returned:
             raise GoogleConnectionError("missing_draft_permission", "Google did not grant Classroom draft permission.")
         required.add(CLASSROOM_WORK_WRITE)
+    if config.provider == "classroom" and roster:
+        if CLASSROOM_ROSTERS_READ not in returned:
+            raise GoogleConnectionError("missing_roster_permission", "Google did not grant permission to see class lists.")
+        required.add(CLASSROOM_ROSTERS_READ)
     expires_at = _token_expiration(payload, now)
     refresh_token = payload.get("refresh_token")
     # Google can omit the refresh token on repeat consent. Only reuse the same
@@ -230,6 +242,7 @@ def public_status(enabled: bool, row: Mapping | None = None) -> dict:
         "daily_enabled": row.get("daily_enabled", False), "timezone": row.get("timezone") or "UTC",
         "last_success_at": row.get("last_success_at"), "status": status,
         "can_write": connected and CLASSROOM_WORK_WRITE in (row.get("granted_scopes") or []),
+        "can_read_rosters": connected and CLASSROOM_ROSTERS_READ in (row.get("granted_scopes") or []),
     }
 
 
@@ -267,27 +280,34 @@ def set_sync_preference(teacher_id: str, provider: str, enabled: bool, zone: str
     return public_status(True, row)
 
 
-def prepare_authorization(teacher_id: str, provider: str, origin: str, write: bool) -> str:
+def prepare_authorization(teacher_id: str, provider: str, origin: str, write: bool, roster: bool = False) -> str:
     config = require_provider(provider)
     if write and provider != "classroom":
         raise GoogleConnectionError("denied", "Only Classroom supports draft permission.")
+    if roster and provider != "classroom":
+        raise GoogleConnectionError("denied", "Only Classroom has class lists.")
     handoff = secrets.token_urlsafe(32)
     with _transaction() as cur:
         _lock_teacher(cur, teacher_id)
-        if write:
+        if write or roster:
             active = _connection(cur, teacher_id, provider)
             if not active or active["status"] != "connected":
-                raise GoogleConnectionError("disconnected", "Connect Classroom before enabling drafts.")
+                raise GoogleConnectionError("disconnected", "Connect Classroom before allowing more access.")
+            # Asking for one extra permission keeps the other one the teacher already gave.
+            granted = set(active["granted_scopes"] or [])
+            write = write or CLASSROOM_WORK_WRITE in granted
+            roster = roster or CLASSROOM_ROSTERS_READ in granted
         cur.execute(
             """INSERT INTO google_integration_oauth_attempts
-                   (teacher_id, provider, origin, write_requested, handoff_digest, expires_at)
-               VALUES (%s, %s, %s, %s, %s, now() + %s * interval '1 second')
+                   (teacher_id, provider, origin, write_requested, roster_requested, handoff_digest, expires_at)
+               VALUES (%s, %s, %s, %s, %s, %s, now() + %s * interval '1 second')
                ON CONFLICT (teacher_id, provider) DO UPDATE
                SET origin = EXCLUDED.origin, write_requested = EXCLUDED.write_requested,
+                   roster_requested = EXCLUDED.roster_requested,
                    handoff_digest = EXCLUDED.handoff_digest, expires_at = EXCLUDED.expires_at,
                    state_digest = NULL, browser_digest = NULL, encrypted_verifier = NULL,
                    nonce = NULL, consumed_at = NULL""",
-            (teacher_id, provider, origin, write, _digest(handoff), STATE_SECONDS),
+            (teacher_id, provider, origin, write, roster, _digest(handoff), STATE_SECONDS),
         )
     return f"{config.redirect_uri.rsplit('/', 1)[0]}/authorize?{urlencode({'handoff': handoff})}"
 
@@ -303,14 +323,15 @@ def begin_authorization(provider: str, handoff: str) -> tuple[str, str]:
                SET handoff_digest = NULL, state_digest = %s, browser_digest = %s,
                    encrypted_verifier = %s, nonce = %s, expires_at = now() + %s * interval '1 second'
                WHERE provider = %s AND handoff_digest = %s AND expires_at > now()
-               RETURNING write_requested""",
+               RETURNING write_requested, roster_requested""",
             (_digest(state), _digest(browser), encrypted_verifier, nonce, STATE_SECONDS,
              provider, _digest(handoff)),
         )
         attempt = cur.fetchone()
     if not attempt:
         raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
-    return authorization_url(config, state, nonce, verifier, attempt["write_requested"]), browser
+    url = authorization_url(config, state, nonce, verifier, attempt["write_requested"], attempt["roster_requested"])
+    return url, browser
 
 
 def consume_authorization(provider: str, state: str, cookie: str) -> Mapping:
@@ -323,7 +344,7 @@ def consume_authorization(provider: str, state: str, cookie: str) -> Mapping:
                SET consumed_at = now()
                WHERE provider = %s AND state_digest = %s AND browser_digest = %s
                  AND consumed_at IS NULL AND expires_at > now()
-               RETURNING teacher_id, provider, state_digest, origin, write_requested,
+               RETURNING teacher_id, provider, state_digest, origin, write_requested, roster_requested,
                          encrypted_verifier, nonce""",
             (provider, _digest(state), _digest(cookie)),
         )
@@ -395,10 +416,12 @@ def _store_connection(attempt: Mapping, subject: str, email: str, config: Provid
             raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
         current = _connection(cur, teacher_id, provider, for_update=True)
         same_account = current if current and current["google_subject"] == subject else None
-        if attempt["write_requested"] and not same_account:
+        roster = bool(attempt.get("roster_requested"))
+        if (attempt["write_requested"] or roster) and not same_account:
             raise GoogleConnectionError("account_mismatch", "Choose the Google account already connected to Classroom.")
         tokens, scopes = token_from_response(
             config, payload, attempt["write_requested"], datetime.now(timezone.utc), same_account=same_account,
+            roster=roster,
         )
         if tokens is None:
             # A simultaneous refresh may already be rotating the saved token.
@@ -463,6 +486,7 @@ def _update_if_current(teacher_id: str, provider: str, row: Mapping, encrypted: 
 
 async def get_access_token(
     teacher_id: str, provider: str, require_write: bool = False, *, expected_revision: str | UUID | None = None,
+    require_roster: bool = False,
 ) -> str:
     """Get a current token, never updating an account that changed during a refresh."""
     config = require_provider(provider)
@@ -476,6 +500,8 @@ async def get_access_token(
             raise GoogleConnectionError("reconnect", "Reconnect Google to refresh access.")
         if require_write and CLASSROOM_WORK_WRITE not in (row["granted_scopes"] or []):
             raise GoogleConnectionError("write_required", "Allow Classroom draft creation first.")
+        if require_roster and CLASSROOM_ROSTERS_READ not in (row["granted_scopes"] or []):
+            raise GoogleConnectionError("roster_required", "Allow Lulia to see your Classroom class lists first.")
         now = datetime.now(timezone.utc)
         try:
             tokens = decrypt_tokens(row["encrypted_tokens"])
@@ -527,6 +553,9 @@ def disconnect(teacher_id: str, provider: str) -> bool:
             (teacher_id, provider),
         )
         row = cur.fetchone()
+        if provider == "drive":
+            # The passages Lulia kept from linked Drive files go with the connection (Phase 77).
+            cur.execute("DELETE FROM knowledge_sources WHERE teacher_id = %s AND upload_lane = 'google_drive'", (teacher_id,))
         if not row:
             return True
         # Serialize disconnect with new consent for this teacher. Google revokes all tokens

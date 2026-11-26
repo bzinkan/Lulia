@@ -1,5 +1,54 @@
 # Changelog
 
+## Phase 77 — Sheets that follow the teacher's own lesson plans (2026-11-25)
+
+The fifth of Brian's five. Lulia kept only headings and codes from a linked Doc, so a sheet made for a class never used the teacher's own plans.
+
+- When a linked Google Doc or PDF is read (a new version), its text goes into the class's own knowledge base (`google_integration_sync.ground_drive_text`: lane `google_drive`, the class, `original_path` `google-drive:<source>`), after every name on the teacher's class lists becomes a STUDENT_ token, so no stored passage carries a name (decision 10). A changed file replaces its old copy; a file that could not be stored is read again at the next check.
+- Passages go when their file does: removing it, unlinking it with its folder (`_prune_drive_knowledge`, also after each Drive check), or disconnecting Drive.
+- When a sheet is written for the class, the passages nearest the Topic (at most three, only within a set distance: `rag_search.search_teacher_plans`) go into the Content Agent's prompt as THE TEACHER'S OWN LESSON PLANS: their vocabulary, examples and phrasing where they fit the Topic, which they never widen (decision 29). This works on Create, which otherwise reads no knowledge base.
+- **Fixed in passing**: `rag_search.search_kb` with no teacher searched every teacher's uploads, and the Assignment crew called it that way, so with knowledge-base coverage on (Next Week, the assignments page) another teacher's materials could reach a sheet's prompt. With no teacher it now searches only the shared open lanes (`SHARED_LANES`), and both crew calls pass the teacher and class.
+- Tests: `tests/test_drive_grounding.py`.
+
+## Phase 76 — A reteach from Classroom results (2026-11-25)
+
+The fourth of Brian's five. "Review class performance" gave a count of low grades and nothing to do with it.
+
+- When a Classroom assignment came from a Lulia sheet (its draft receipt names the courseWork, `_lulia_sheet_for`), the card names the sheet and its standards ("3 of 6 returned grades on your Lulia sheet “Comparing fractions” (5.NF.2) are below 70%") and carries the sheet's id. Other coursework keeps the count alone.
+- **Make a reteach** on that card (Dashboard and Next Week) runs on the teacher's tap only (`POST /integrations/google/recommendations/{id}/reteach`, `reteach_from_results`), through the same Create path as Lulia's own reteach: an 8-question worksheet, a topic built by code from the stored sheet, its standards kept, class-list names hidden. A second tap opens the reteach already started (`reteach_assignment_id` / `reteach_thread_id` on the card survive the next Classroom check), and the button becomes **Open the reteach**, which opens it on Create (`/create?thread=`).
+- Only counts of returned grades are read, as before; no student's name or work.
+- Tests: `tests/test_classroom_reteach.py`.
+
+## Phase 75 — Classroom on the Calendar, and no sheet made twice (2026-11-25)
+
+The third of Brian's five. Classroom coursework only showed as "due this week" cards.
+
+- Each Classroom check stores the course's published coursework due from six weeks back to six months ahead: titles, Classroom links and dates only (`google_integration_sync.classroom_due`, `data.calendar`). A link that is not on classroom.google.com is replaced by the course's.
+- The Calendar shows it under **Due in Classroom** on its day, with the course's name, and counts it in the month view (`/teacher-calendar/days` adds `classroom` per day, read from what Lulia stored; no Google call).
+- On Create, a topic reply names what the class's Classroom courses already have on that topic ("Already in Google Classroom: “Fractions quiz” (due Dec 3)"), so a sheet is not made twice (`classroom_work_like`: two shared words, or one of six letters or more, small words left out).
+- Tests: `tests/test_classroom_on_calendar.py`.
+
+## Phase 74 — A Drive pacing guide sets the week, and a Drive calendar its days off (2026-11-25)
+
+The second of Brian's five. A linked pacing sheet only made a "Review pacing updates" card, the pacing import refused any sheet that was not the starter CSV, and a linked school calendar did nothing.
+
+- **Pacing sheets as teachers write them** (`class_pacing.parse_import`): the header may sit below a title row (the first ten rows are searched), columns go by the teacher's own names (Module, Lesson, Days, Standards, Week of, ...; `_HEADER_NAMES`), other columns are ignored, a blank unit cell continues the unit above, a missing objective is the lesson's title, missing days are one, and a lesson titled like a quiz or test is an assessment. Only a unit and a lesson column are needed.
+- **Dates decide the week**: a Week/Date column becomes each lesson's `planned_date` (2026-12-01, 12/1, 12/1/26, Dec 1; the year from the school year), and `pacing_week.pacing_options` fills a week with the lessons dated inside it, then the ones after them. A map with no dates keeps its order of untaught lessons.
+- **One tap on Next Week**: when a class has a linked Drive pacing sheet, Next Week offers "Use my pacing guide" (`drive_pacing_offer` on `/next-week/focus`, `POST /integrations/google/sources/{id}/pacing/use`). The sheet becomes the class's pacing map, keeping the progress of every lesson that keeps its unit and title, leaving off codes the class's catalog does not know, and remembering the file and version (`map_data.drive_source`), so the offer returns as "Update from Drive" when the sheet changes. A map made another way is never replaced from there. A map from Drive is used without the `class_pacing` switch, which still gates the others.
+- **School calendars from Drive**: a linked file that reads like a school calendar (`looks_like_school_calendar`: its name says calendar, or it names days off and dates) is read once a version by the existing school-calendar reader, with class-list names hidden first, and a card "Add your school's days off" links to the Calendar, where the usual review opens with those dates (`GET /integrations/google/sources/{id}/calendar`). Nothing is saved until the teacher confirms there.
+- Alembic 0031 reads every linked Drive file once more with these readers.
+- Tests: `tests/test_drive_pacing_calendar.py`.
+
+## Phase 73 — Class lists from Google Classroom (2026-11-25)
+
+The first of five changes Brian asked for to make Lulia use his Drive files and Classroom links. A class with no class list cannot sort its scanned papers by student, and his classes had none.
+
+- **Copy class lists**, on the Classroom card in Settings and in each class folder's class list, adds each linked course's students to the Lulia class (`POST /api/v1/integrations/google/classroom/class-lists`, `google_integration_sync.copy_class_lists`). A class holding several courses gets them all once; a homeroom course linked to several classes reaches each.
+- No number moves to another child: a name already on the list keeps its number, a retired name comes back on its own number, and a new name takes the next free number after the highest in use (then any gap, 99 at most). Nothing is removed. New names go in family-name order.
+- It needs Google's `classroom.rosters.readonly` permission. Lulia asks for it only at the button, like the draft permission: the connection attempt records `roster_requested` (alembic 0030), asking for one extra permission keeps the other one the teacher gave, Google must grant it (`missing_roster_permission`), and reads check it (`roster_required`). After Google, the page finishes the copy by itself.
+- Names stay in Lulia's class list and never reach a model (decision 10).
+- Tests: `tests/test_google_class_lists.py`.
+
 ## Phase 72 — Drive files, not folders (2026-11-25)
 
 Brian linked a folder and Lulia showed 0 files in it. With the `drive.file` permission Google lets an app read only the files a teacher selects, and choosing a folder in Google's chooser selects the folder alone, so a linked folder let Lulia read nothing new. Reading every file in a folder by itself would need Google's restricted "see all your Drive files" permission and its yearly security assessment. Brian chose files only.

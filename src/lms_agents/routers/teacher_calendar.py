@@ -151,6 +151,7 @@ async def calendar_days(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     lessons: dict[str, dict] = {}
     materials: dict[str, list[dict]] = {}
+    classroom: dict[str, list[dict]] = {}
 
     if class_id:
         cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s", (str(class_id),))
@@ -207,6 +208,24 @@ async def calendar_days(
                 "version": row["version"],
             })
 
+        # What the class's linked Classroom courses have due, as Lulia last read
+        # them (Phase 75). No Google call here, and only titles and dates.
+        from src.lms_agents.tools.google_connections import provider_enabled
+        if provider_enabled("classroom"):
+            cur.execute(
+                """SELECT name, data -> 'calendar' AS due FROM google_integration_sources
+                   WHERE teacher_id = %s::uuid AND class_id = %s AND provider = 'classroom'""",
+                (teacher_id, str(class_id)),
+            )
+            for row in cur.fetchall():
+                for work in row["due"] if isinstance(row["due"], list) else []:
+                    day = str(work.get("due") or "")
+                    if first.isoformat() <= day <= last.isoformat():
+                        classroom.setdefault(day, []).append({
+                            "title": str(work.get("title") or "Classroom assignment"),
+                            "url": work.get("url"), "course": row["name"],
+                        })
+
     cur.execute(
         """SELECT date, day_type, label FROM school_calendar
            WHERE teacher_id = %s::uuid AND date BETWEEN %s AND %s""",
@@ -244,6 +263,7 @@ async def calendar_days(
             "lesson": lessons.get(key),
             "materials": materials.get(key, []),
             "items": items.get(key, []),
+            "classroom": classroom.get(key, []),
         })
         d += timedelta(days=1)
 

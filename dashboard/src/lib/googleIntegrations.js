@@ -27,8 +27,8 @@ export function takeDraftReturn(result = 'connected') {
   }
 }
 
-export async function startGoogleConnection(provider, write = false, beforeNavigation) {
-  const result = await googleJson('/' + provider + '/connect', 'POST', { write });
+export async function startGoogleConnection(provider, write = false, beforeNavigation, roster = false) {
+  const result = await googleJson('/' + provider + '/connect', 'POST', { write, roster });
   beforeNavigation?.();
   window.location.assign(result.authorization_url);
 }
@@ -43,6 +43,8 @@ export function googleConnectionMessage(service, result) {
         : 'Try Drive again and allow Lulia to use the Drive files you choose.';
     case 'missing_draft_permission':
       return 'Google didn’t grant permission to create Classroom drafts. Return to your material and allow Lulia to manage coursework when Google asks.';
+    case 'missing_roster_permission':
+      return 'Google didn’t grant permission to see your class lists. Try Copy class lists again and allow Lulia to see your classes’ students.';
     case 'offline_access_missing':
       return `Google didn’t return the access Lulia needs to keep ${service.name} connected. Please try connecting again.`;
     case 'denied':
@@ -62,14 +64,31 @@ const RETURN_KEY = 'lulia.google.return';
 const RESUME_KEY = 'lulia.google.resume';
 const RETURN_MINUTES = 15;
 
-export function connectAndReturn(provider, { write = false, resume = null } = {}) {
+export function connectAndReturn(provider, { write = false, roster = false, resume = null } = {}) {
   return startGoogleConnection(provider, write, () => {
     try {
       window.sessionStorage.setItem(RETURN_KEY, JSON.stringify({
         path: window.location.pathname + window.location.search, resume, at: Date.now(),
       }));
     } catch {}
-  });
+  }, roster);
+}
+
+/** Copy each linked Classroom course's students into its Lulia class list (one class, or all). */
+export function copyClassLists(classId) {
+  return googleJson('/classroom/class-lists', 'POST', classId ? { class_id: classId } : {});
+}
+
+/** One line for what a copy did, per class. */
+export function classListSummary(classes = []) {
+  return classes.map((item) => {
+    const parts = [];
+    if (item.added) parts.push(`${item.added} added`);
+    if (item.returned) parts.push(`${item.returned} back on the list`);
+    if (item.already) parts.push(`${item.already} already there`);
+    if (item.skipped) parts.push(`${item.skipped} did not fit (99 numbers at most)`);
+    return `${item.class_name}: ${parts.join(', ') || 'no students in the linked course'}.`;
+  }).join(' ');
 }
 
 /** On the page Google sent the teacher back to: where to go next, or null. */
