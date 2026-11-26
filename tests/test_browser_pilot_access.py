@@ -11,8 +11,9 @@ from test_browser_task_routes import browser
 
 def test_discovery_execution_and_revocation_use_the_same_teacher_grant(browser, monkeypatch):
     pinned_id = "amkphjjhladbnifgbibnckafibhohaln"
+    store_id = "a" * 32
     monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "pilot")
-    monkeypatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", pinned_id)
+    monkeypatch.setenv("LULIA_REPORT_SHARE_EXTENSION_IDS", ",".join([pinned_id, store_id]))
     monkeypatch.setenv("LULIA_REPORT_SHARE_PROVIDERS", "ixl,quill")
     client = TestClient(app)
     public = client.get("/api/v1/config").json()
@@ -30,7 +31,7 @@ def test_discovery_execution_and_revocation_use_the_same_teacher_grant(browser, 
         owner = client.get(profile, headers=browser.headers)
         assert owner.status_code == 200 and "no-store" in owner.headers["Cache-Control"]
         assert owner.json()["browser_assistant_enabled"] is True
-        assert owner.json()["browser_assistant_extension_ids"] == [pinned_id]
+        assert owner.json()["browser_assistant_extension_ids"] == [pinned_id, store_id]
         other = client.get(profile + "?teacher_id=" + browser.teacher, headers=browser.other).json()
         assert other["browser_assistant_enabled"] is False and other["browser_assistant_extension_ids"] == []
         assert client.get(history, headers=browser.headers).status_code == 200

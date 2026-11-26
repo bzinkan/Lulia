@@ -11,31 +11,39 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 
 
 EXTENSION_ID = "amkphjjhladbnifgbibnckafibhohaln"
+REPORT_SHARE_CONFIG = Path(__file__).resolve().parents[1] / "infra" / "terraform" / "report_share.json"
 
 
 class PilotError(Exception):
     pass
 
 
-def manage_account(action, digest):
+def exact_account(cur, digest):
+    cur.execute("""SELECT teacher_id::text,account_status FROM teachers
+                   WHERE encode(sha256(convert_to(lower(trim(email)), 'UTF8')), 'hex')=%s FOR SHARE""", (digest,))
+    accounts = cur.fetchall()
+    if len(accounts) != 1:
+        raise PilotError("Expected one existing teacher with that exact sign-in email.")
+    return accounts[0]
+
+
+def manage_account(action, digest, peer_digest=None):
     from src.lms_agents.config.feature_flags import browser_assistant_enabled, report_share_extension_ids
     from src.lms_agents.tools.google_integration_sync import transaction
 
+    if peer_digest is not None and (action != "enable" or peer_digest == digest):
+        raise PilotError("A paired enrollment requires enable and two different accounts.")
     pilot_mode = os.getenv("LULIA_BROWSER_ASSISTANT_ENABLED", "").strip().lower() == "pilot"
     with transaction() as cur:
         cur.execute("SELECT default_enabled FROM feature_flags WHERE key='browser_assistant' FOR UPDATE")
         flag = cur.fetchone()
         if not flag:
             raise PilotError("The browser pilot migration is missing.")
-        cur.execute("""SELECT teacher_id::text,account_status FROM teachers
-                       WHERE encode(sha256(convert_to(lower(trim(email)), 'UTF8')), 'hex')=%s FOR SHARE""", (digest,))
-        accounts = cur.fetchall()
-        if len(accounts) != 1:
-            raise PilotError("Expected one existing teacher with that exact sign-in email.")
-        teacher = accounts[0]
+        teacher = exact_account(cur, digest)
         scope = (teacher["teacher_id"],)
         cur.execute("""SELECT teacher_id::text FROM teacher_feature_overrides
                        WHERE flag_key='browser_assistant' AND enabled""")
@@ -45,7 +53,13 @@ def manage_account(action, digest):
         if action == "enable":
             if not pilot_mode or flag["default_enabled"] or teacher["account_status"] != "active":
                 raise PilotError("Enrollment requires pilot mode, a default-off flag and an active teacher account.")
-            if other_count:
+            if peer_digest is not None:
+                peer = exact_account(cur, peer_digest)
+                if peer["account_status"] != "active":
+                    raise PilotError("The designated peer account must be active.")
+                if enrolled.difference(scope) != {peer["teacher_id"]}:
+                    raise PilotError("The designated peer must be the only other enrolled account.")
+            elif other_count:
                 raise PilotError("Another account already has the pilot enabled.")
         desired = action == "enable"
         if action != "status" and enabled != desired:
@@ -61,7 +75,11 @@ def manage_account(action, digest):
                         ("browser_pilot_" + action, teacher["teacher_id"]))
             enabled = desired
         effective = browser_assistant_enabled(teacher["teacher_id"], cur=cur)
-        pinned = report_share_extension_ids(pilot_teacher=True) == [EXTENSION_ID]
+        # Compare the running API with the reviewed IDs shipped in this release.
+        rollout = json.loads(REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
+        expected_ids = {value.strip() for value in rollout["LULIA_REPORT_SHARE_EXTENSION_IDS"].split(",")}
+        actual_ids = set(report_share_extension_ids(pilot_teacher=True))
+        pinned = EXTENSION_ID in expected_ids and actual_ids == expected_ids
         public_off = not browser_assistant_enabled() and not report_share_extension_ids()
         if action == "enable" and not (effective and pinned and public_off):
             raise PilotError("Enrollment requires a working account gate, pinned pilot ID and closed public discovery.")
@@ -95,7 +113,7 @@ def result_receipt(logs, group, stream, *, sleep=time.sleep):
     raise PilotError("No receipt was available for this task. Check its CloudWatch stream or run status.")
 
 
-def run_deployed(action, digest, release):
+def run_deployed(action, digest, release, peer_digest=None):
     import boto3
 
     session = boto3.Session(profile_name="lulia", region_name="us-east-1")
@@ -111,6 +129,8 @@ def run_deployed(action, digest, release):
     if not container["image"].endswith("/lulia-api:" + release):
         raise PilotError("The running API does not match the specified release.")
     command = ["python", "-m", "scripts.browser_pilot_account", action, "--email-sha256", digest]
+    if peer_digest is not None:
+        command.extend(["--with-enrolled-account-sha256", peer_digest])
     result = ecs.run_task(cluster=cluster, taskDefinition=definition["taskDefinitionArn"], launchType="FARGATE",
                           count=1, networkConfiguration=service["networkConfiguration"], startedBy="browser-pilot",
                           overrides={"containerOverrides": [{"name": "api", "command": command}]})
@@ -133,6 +153,8 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--email")
     target.add_argument("--email-sha256")
+    parser.add_argument("--with-enrolled-account-sha256", metavar="DIGEST",
+                        help="Enable alongside this one already-enrolled account, by its normalized email digest.")
     parser.add_argument("--ecs", action="store_true")
     parser.add_argument("--release", help="Full deployed commit SHA for --ecs")
     args = parser.parse_args()
@@ -143,11 +165,15 @@ def main():
     digest = args.email_sha256 or hashlib.sha256(args.email.strip().lower().encode()).hexdigest()
     if not re.fullmatch("[0-9a-f]{64}", digest):
         parser.error("Invalid account digest.")
+    peer_digest = args.with_enrolled_account_sha256
+    if peer_digest is not None and (args.action != "enable" or peer_digest == digest
+                                    or not re.fullmatch("[0-9a-f]{64}", peer_digest)):
+        parser.error("Paired enrollment requires enable and a different, valid peer account digest.")
     try:
         if args.ecs:
-            run_deployed(args.action, digest, args.release)
+            run_deployed(args.action, digest, args.release, peer_digest)
         else:
-            print("Browser pilot: " + json.dumps(manage_account(args.action, digest)))
+            print("Browser pilot: " + json.dumps(manage_account(args.action, digest, peer_digest)))
     except PilotError as exc:
         print("Browser pilot: " + str(exc), file=sys.stderr)
         return 1

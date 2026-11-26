@@ -106,7 +106,7 @@ The class-report browser check is `dashboard/scripts/smoke-class-growth.mjs`. It
 
 ## Before a public release
 
-For the account pilot, the release sets `LULIA_BROWSER_ASSISTANT_ENABLED=pilot` and registers the unpacked pilot ID. The default-off database flag admits an individual teacher through an explicit override. After the Deploy workflow passes, use the deployed commit and the teacher’s exact existing sign-in email:
+For the account pilot, the release sets `LULIA_BROWSER_ASSISTANT_ENABLED=pilot` and registers the unpacked pilot ID and the assigned Chrome Web Store ID in `infra/terraform/report_share.json`. The operator checks the running IDs against the list shipped with the release. The default-off database flag admits an individual teacher through an explicit override. After the Deploy workflow passes, use the deployed commit and the teacher’s exact existing sign-in email:
 
 ```powershell
 python scripts/browser_pilot_account.py enable --email <teacher-email> --ecs --release <full-main-commit>
@@ -114,6 +114,8 @@ python scripts/browser_pilot_account.py status --email <teacher-email> --ecs --r
 ```
 
 The operator needs the `lulia` AWS profile and boto3. The receipt confirms effective access for the account, a matching extension ID, closed public discovery and the number of other enrolled accounts. The same command with `disable` revokes the grant. If a task started but returned no receipt, use `status` to verify the outcome.
+
+For a designated Store reviewer with a separate synthetic class, use the same enable command with the reviewer as the target and `--with-enrolled-account-sha256 <teacher-email-digest>`. The digest is the SHA-256 of the trimmed, lowercased sign-in email. The teacher must be active and already enrolled, and the operator rejects a third enrollment. To restore a revoked teacher grant while the reviewer is enrolled, reverse the two accounts. Use `disable` on the reviewer when its access should end.
 
 Use real teacher exports from the supported IXL and Quill report views with identifying data removed. Check headings, sparse cells, denominators and review wording. Use a teacher-controlled test Classroom to verify the OAuth return, private draft, destination, preview, explicit publication, remote receipt and retry.
 
