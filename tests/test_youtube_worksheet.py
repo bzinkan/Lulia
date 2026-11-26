@@ -107,10 +107,13 @@ def test_video_evidence_requires_relevance_and_distinct_observed_moments(monkeyp
         {"seconds": 10, "observation": "The presenter heats a shallow pan and liquid water evaporates."},
         {"seconds": 52, "observation": "Small droplets form on a chilled lid as the water vapor cools."},
         {"seconds": 107, "observation": "Droplets collect and fall into the cup beneath the lid."}]
-    def inspect(decision, points, whole=True):
+    def inspect(decision, points, whole=True, matches_language=True):
         client.models.generate_content.return_value = Obj(text=json.dumps({
-            "grade_safety":decision,"whole_video_checked":whole,"teaches_topic":True,"points":points}))
+            "grade_safety":decision,"whole_video_checked":whole,"teaches_topic":True,"points":points,
+            "matches_language": matches_language}))
         return video._observe("12345678abc","water cycle","3")
+    assert inspect("allow",facts,matches_language=False).evidence is None
+    assert inspect("allow",facts,matches_language=None).evidence is None
     assert inspect("block",facts).evidence is None
     assert inspect("allow",[facts[0]] * 3).evidence is None
     assert inspect("allow",facts,False).decision == "review"
@@ -199,3 +202,24 @@ def test_live_search_skips_blocked_then_prefers_clear_over_warning(monkeypatch):
     with pytest.raises(video.VideoReviewNeeded) as review:
         video.resolve_youtube_lesson("teacher","class","history")
     assert review.value.lesson.youtube_id == candidates[1]
+
+
+def test_linked_video_is_verified_in_the_requested_language_or_fails_without_substitution(monkeypatch):
+    monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "configured")
+    monkeypatch.setattr(video, "find_youtube_lesson", lambda *args: ("5", None))
+    monkeypatch.setattr(video, "_title", lambda vid: "The Water Cycle")
+    requested = "Teach123abc"
+    other = "Other123abc"
+    search = Mock(return_value=[other, requested])
+    observe = Mock(return_value=video.Assessment("allow", True, "Observed teaching"))
+    monkeypatch.setattr(video, "_search", search)
+    monkeypatch.setattr(video, "_observe", observe)
+    _, lesson = video.resolve_youtube_lesson("teacher", "class", "water cycle", video_id=requested, language="Spanish")
+    assert lesson.youtube_id == requested
+    observe.assert_called_once_with(requested, "water cycle", "5", "Spanish")
+    assert "Spanish" in search.call_args.args
+    observe.reset_mock()
+    search.return_value = [other]
+    with pytest.raises(video.VideoLessonUnavailable, match="linked video"):
+        video.resolve_youtube_lesson("teacher", "class", "water cycle", video_id=requested)
+    observe.assert_not_called()

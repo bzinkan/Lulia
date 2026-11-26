@@ -52,7 +52,19 @@ try {
       window.bridge = connectBrowserBridge({
         extensionIds:[id],teacherId,classId,className:classId,gradeLevel:'5',
         onReady:ready => {window.ready=ready;},
-        onCommand:(text,context) => {window.received.push(text); window.providerCommands.push(context.provider); window.bridge.publish({taskId:'task-1',status:'Finding resource',messages:[{role:'user',text}]});},
+        onCommand:(text,context) => {
+          window.received.push(text);
+          window.providerCommands.push(context.provider);
+          window.currentTask = crypto.randomUUID();
+          const video = context.provider === 'youtube';
+          window.bridge.publish({taskId:window.currentTask,working:video,
+            status:video ? 'Finding a video for Grade 5…' : 'Finding resource',messages:[{role:'user',text}]});
+        },
+        onCreateVideoSlides:() => {
+          window.videoSlideSourceTask = window.currentTask;
+          window.currentTask = crypto.randomUUID();
+          window.bridge.publish({taskId:currentTask,working:true,status:'Creating teaching slides with questions…'});
+        },
         onResource:resource => window.received.push(resource),
         onSitePractice:receipt => window.practiceReceipts.push(receipt),
       });
@@ -60,7 +72,18 @@ try {
     await page.waitForFunction(() => window.ready === true);
     return page;
   }
-  const first = await dashboard('Room 12'), other = await dashboard('Room 14');
+  // The normal first-run panel opens this local dashboard in the same browser window.
+  const panel = await context.newPage();
+  await panel.goto('chrome-extension://'+id+'/sidepanel.html');
+  const loadClasses = panel.getByRole('button',{name:'Load my classes'});
+  await loadClasses.waitFor({timeout:5000});
+  assert.equal(await panel.locator('#class').isVisible(),false);
+  await panel.evaluate(origin => chrome.storage.local.set({luliaOrigin:origin}),new URL(localApp).origin);
+  const openedDashboard = context.waitForEvent('page');
+  await loadClasses.click();
+  const opened = await openedDashboard;
+  await opened.waitForURL(localApp+'?browser=1');
+  const first = await dashboard('Room 12',opened), other = await dashboard('Room 14');
   const course = await context.newPage();
   const courseUrl = process.env.MOODLE_COURSE_URL || 'http://127.0.0.1:'+port+'/course/view.php?id=2';
   if (process.env.MOODLE_COURSE_URL) {
@@ -76,11 +99,11 @@ try {
   const courseTab = targetInfos.find(target => target.url === course.url());
   assert.ok(courseTab, 'Chrome exposes the teaching course as a tab target');
   await cdp.send('Extensions.triggerAction',{id,targetId:courseTab.targetId});
-  // Headless Chrome exposes the native side panel UI inconsistently as a DevTools target.
-  // Exercise its actual packaged HTML and message sender in a tab in the same browser window.
-  const panel = await context.newPage();
-  await panel.goto('chrome-extension://'+id+'/sidepanel.html');
+  await panel.bringToFront();
   await panel.waitForFunction(() => document.querySelector('#class').options.length === 3);
+  assert.equal(await panel.locator('#class').isVisible(),true);
+  assert.equal(await loadClasses.isVisible(),false);
+  assert.equal(await panel.getByRole('button',{name:'Open dashboard'}).isVisible(),true);
   const otherWindowPage = context.waitForEvent('page');
   await panel.evaluate(url => chrome.windows.create({url,focused:false}).then(() => undefined),localApp);
   const separate = await dashboard('Room 99',await otherWindowPage,'teacher-2');
@@ -92,10 +115,24 @@ try {
   const classKey = await panel.locator('#class option').evaluateAll(options => options.find(o => o.textContent.includes('Room 12')).value);
   await panel.selectOption('#class',classKey);
   await panel.waitForFunction(() => document.querySelector('#capability').textContent.includes('Work on this tab'));
+  const watch = 'https://www.youtube.com/watch?v=a0b1C2d3_-Z';
+  await first.evaluate(url => bridge.publish({taskId:'previous-video',
+    worksheetThreadId:'12345678-1234-1234-1234-123456789abc',worksheetVideo:{title:'Water cycle',url}}),watch);
+  const videoLink = panel.getByRole('link',{name:watch,exact:true});
+  await videoLink.waitFor();
+  assert.equal(await panel.locator('#videoTitle').textContent(),'Water cycle');
+  assert.equal(await videoLink.getAttribute('href'),watch);
+  await context.route(watch, route => route.fulfill({contentType:'text/html',body:'<h1>Source video</h1>'}));
+  const [watchTab] = await Promise.all([context.waitForEvent('page'),videoLink.click()]);
+  await watchTab.waitForURL(watch);
+  await watchTab.close();
+  await panel.bringToFront();
   await panel.locator('#command').fill('Find a resource on comparing fractions.');
   await panel.locator('#ask button.primary').click();
   await first.waitForFunction(() => window.received.length === 1);
   await panel.waitForFunction(() => document.querySelector('#status').textContent === 'Finding resource');
+  assert.equal(await videoLink.count(),0);
+  assert.equal(await panel.locator('#worksheetVideo').getAttribute('href'),null);
   assert.deepEqual(await other.evaluate(() => received),[]);
   assert.deepEqual(await separate.evaluate(() => received),[]);
   assert.equal(await first.evaluate(() => bridge.search('comparing fractions')),true);
@@ -273,6 +310,69 @@ try {
     }
   }
   console.log('PASS: IXL and Quill guides, paired delivery, scoped clearing and Quill navigation by button and command');
+  // Submit through the actual side panel and hold the dashboard response so the
+  // native progress state can be checked before the verified source arrives.
+  const videoRoom = await dashboard('Food webs class');
+  await panel.waitForFunction(() => [...document.querySelector('#class').options].some(o => o.textContent.includes('Food webs class')));
+  const foodClassKey = await panel.locator('#class option').evaluateAll(options => options.find(o => o.textContent.includes('Food webs class')).value);
+  await panel.selectOption('#class',foodClassKey);
+  const youtubeHome = 'https://www.youtube.com/';
+  const foodWebs = {title:'Food webs in a pond',url:'https://www.youtube.com/watch?v=FoodWeb5abc'};
+  await course.route(youtubeHome+'**', route => route.fulfill({contentType:'text/html',body:'<main>YouTube teaching fixture</main>'}));
+  await course.goto(youtubeHome);
+  await course.bringToFront();
+  const youtubeTabs = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
+  const youtubeTarget = youtubeTabs.targetInfos.find(t => t.url === youtubeHome);
+  await cdp.send('Extensions.triggerAction',{id,targetId:youtubeTarget.targetId});
+  await panel.bringToFront();
+  await panel.waitForFunction(() => document.querySelector('#source').textContent.includes('youtube.com'));
+  const newTabs = [];
+  const detectNewTab = page => newTabs.push(page);
+  context.on('page',detectNewTab);
+  const videoCommand = 'Find a food webs video for my class.';
+  await panel.locator('#command').fill(videoCommand);
+  await panel.locator('#ask button.primary').click();
+  await videoRoom.waitForFunction(text => received.at(-1) === text && providerCommands.at(-1) === 'youtube',videoCommand);
+  await panel.waitForFunction(() => !document.querySelector('#working').hidden &&
+    document.querySelector('#status').textContent.includes('Finding a video for Grade 5'));
+  assert.ok(await panel.locator('#working').isVisible());
+  assert.ok(await panel.locator('#ask button.primary').isDisabled());
+  assert.equal(course.url(),youtubeHome);
+  const sourceTask = await videoRoom.evaluate(video => {
+    bridge.publish({taskId:currentTask,status:'Video found',videoFound:true,worksheetVideo:video,canCreateVideoSlides:true});
+    return currentTask;
+  },foodWebs);
+  await course.waitForURL(foodWebs.url);
+  const finalTabs = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
+  assert.equal(finalTabs.targetInfos.find(t => t.url === foodWebs.url).targetId,youtubeTarget.targetId);
+  await panel.getByRole('link',{name:foodWebs.url,exact:true}).waitFor();
+  assert.equal(await panel.locator('#worksheetVideo').getAttribute('href'),foodWebs.url);
+  assert.equal(await panel.locator('#videoTitle').textContent(),foodWebs.title);
+  assert.equal(await panel.locator('#working').isVisible(),false);
+  assert.equal(await panel.locator('#openWorksheet').isVisible(),false);
+  assert.ok(await panel.locator('#ask button.primary').isEnabled());
+  await panel.getByRole('button',{name:'Create slides with questions'}).click();
+  await videoRoom.waitForFunction(original => window.videoSlideSourceTask === original && currentTask !== original, sourceTask);
+  await panel.waitForFunction(() => !document.querySelector('#working').hidden &&
+    document.querySelector('#status').textContent.includes('Creating teaching slides'));
+  assert.ok(await panel.locator('#working').isVisible());
+  const deck = '52123f00-1234-4234-a234-123456789abc';
+  await videoRoom.evaluate(({deck,video}) => {
+    bridge.publish({taskId:currentTask,status:'Teaching slides ready',worksheetVideo:video,videoSlidesId:deck});
+  },{deck,video:foodWebs});
+  const openSlides = panel.getByRole('button',{name:'Open slides in Lulia'});
+  await openSlides.waitFor();
+  assert.equal(await panel.locator('#working').isVisible(),false);
+  assert.equal(await panel.locator('#worksheetVideo').getAttribute('href'),foodWebs.url);
+  await openSlides.click();
+  await videoRoom.waitForURL(new URL('/assignments/'+deck,localApp).href);
+  assert.equal(first.url(),localApp);
+  assert.equal(course.url(),foodWebs.url);
+  context.off('page',detectNewTab);
+  assert.equal(newTabs.length,0);
+  await panel.bringToFront();
+  await panel.selectOption('#class',classKey);
+  console.log('PASS: food-webs lookup, visible progress, same-tab watch URL, create slides with questions and open the deck in the paired class tab');
   // Deliberately overlap the two app registrations, as can happen during an auth
   // transition. The older connection must stay retired after its retry interval.
   await first.evaluate(async id => {

@@ -5,6 +5,7 @@ CRITICAL: charge_credits uses database transactions to prevent race conditions.
 """
 import logging
 import os
+from contextlib import closing
 from uuid import uuid4
 
 import psycopg2
@@ -349,34 +350,37 @@ def estimate_cost(template_id: str, accommodation_count: int = 0) -> int:
     return base + (accommodation_count * get_credit_cost("accommodation_version"))
 
 
+def refund_generation_charge(cur, teacher_id: str, reference_id: str, reason: str, *, reference_type=None) -> dict:
+    """Reverse the matching charge once, in the caller's assignment/ledger transaction."""
+    cur.execute("""SELECT transaction_id, amount, metadata FROM credit_transactions_v2
+                   WHERE teacher_id=%s AND reference_id=%s AND type='generation_charge' AND amount < 0
+                     AND (%s::text IS NULL OR reference_type=%s)
+                   ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+                (teacher_id, reference_id, reference_type, reference_type))
+    charge = cur.fetchone()
+    if not charge:
+        return {"success": False, "skipped": "no charge found"}
+    charge_id = str(charge["transaction_id"])
+    cur.execute("""SELECT 1 FROM credit_transactions_v2 WHERE teacher_id=%s AND type='refund' AND reference_id=%s""",
+                (teacher_id, charge_id))
+    if cur.fetchone():
+        return {"success": False, "skipped": "already refunded"}
+
+    amount = -charge["amount"]
+    # Before purchased credits existed, all charges came from the monthly balance.
+    purchased = (charge["metadata"] or {}).get("purchased_used", 0)
+    monthly = amount - purchased
+    cur.execute("""UPDATE teachers SET credit_balance=COALESCE(credit_balance,0)+%s,
+                   credits_purchased=COALESCE(credits_purchased,0)+%s WHERE teacher_id=%s
+                   RETURNING credit_balance+credits_purchased AS total""", (monthly, purchased, teacher_id))
+    balance = cur.fetchone()["total"]
+    cur.execute("""INSERT INTO credit_transactions_v2
+                   (transaction_id,teacher_id,type,amount,balance_after,reference_id,description)
+                   VALUES (%s,%s,'refund',%s,%s,%s,%s)""", (str(uuid4()), teacher_id, amount, balance, charge_id, reason))
+    return {"success": True, "refunded": amount, "balance_after": balance}
+
+
 def refund_for_reference(teacher_id: str, reference_id: str, reason: str = "") -> dict:
-    """Idempotently refund the generation charge recorded for a reference
-    (e.g. an assignment_id). Looks up the most recent generation_charge for the
-    reference and refunds it once; a no-op if there was no charge or it was
-    already refunded. Safe to call from an Inngest on_failure handler (which may
-    re-run)."""
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute(
-            """SELECT transaction_id FROM credit_transactions_v2
-               WHERE teacher_id = %s AND reference_id = %s
-                 AND type = 'generation_charge' AND amount < 0
-               ORDER BY created_at DESC LIMIT 1""",
-            (teacher_id, reference_id),
-        )
-        charge = cur.fetchone()
-        if not charge:
-            return {"success": False, "skipped": "no charge found"}
-        charge_txn_id = str(charge["transaction_id"])
-        # Already refunded? A refund row references the original charge txn id.
-        cur.execute(
-            "SELECT 1 FROM credit_transactions_v2 WHERE type = 'refund' AND reference_id = %s LIMIT 1",
-            (charge_txn_id,),
-        )
-        if cur.fetchone():
-            return {"success": False, "skipped": "already refunded"}
-    finally:
-        cur.close()
-        conn.close()
-    return refund_credits(teacher_id, charge_txn_id, reason)
+    """Refund the generation charge for a reference as a standalone transaction."""
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        return refund_generation_charge(cur, teacher_id, reference_id, reason)

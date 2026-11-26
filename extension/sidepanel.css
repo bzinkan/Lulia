@@ -33,3 +33,11 @@ ol { list-style: none; margin: 0; padding: 0; } li { overflow-wrap: anywhere; }
 #capability { margin-top: 9px; }
 #siteTrail { border-top: 1px solid #ded2c0; margin-top: 12px; padding-top: 8px; list-style: decimal inside; font-size: 14px; color: #605145; }
 #siteEvidence, #practiceEvidence { margin: 6px 0; }
+
+#taskProgress.inProgress { padding: 10px 12px; margin-bottom: 8px; background: #edf4ef; border-left: 3px solid #356955; border-radius: 6px; }
+#working { color: #224d3e; }
+#working span { display: inline-block; width: .85em; height: .85em; vertical-align: -.08em; margin-right: .5em; border: 2px solid #a7c7ba; border-top-color: #245642; border-radius: 50%; animation: working-spin .85s linear infinite; }
+@keyframes working-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { #working span { animation: none; } }
+#worksheetSource { margin: 10px 0; }
+#videoTitle, #worksheetVideo { display: block; overflow-wrap: anywhere; }

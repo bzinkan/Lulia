@@ -87,7 +87,31 @@ export function installBrowserBridge(api) {
     local(windowId).attached=attached;
     return {...state,attached};
   }
+  async function openFoundVideo(client, snapshot, requestId) {
+    const scratch = local(client.windowId);
+    const request = scratch.videoRequest;
+    if (!snapshot.videoFound || !request || request.id !== requestId || request.pair !== client.key) return;
+    delete scratch.videoRequest;
+    const state = await view(client.windowId);
+    if (state.pair !== client.key || state.schoolBlocked || state.attached?.id !== request.attachmentId ||
+        state.attached.tabId !== request.tabId || state.attached.provider !== 'youtube') return;
+    const tab = await api.tabs.get(request.tabId).catch(() => null);
+    if (!tab || tab.windowId !== client.windowId || tab.url !== request.startUrl ||
+        (tab.pendingUrl && tab.pendingUrl !== tab.url)) return;
+    const url = snapshot.worksheetVideo.url;
+    if (tab.url !== url) await api.tabs.update(request.tabId,{url}).catch(() => null);
+  }
   function connected(windowId) { return [...dashboards.values()].filter(client => client.windowId === windowId); }
+  // Chrome hides tab URLs until a site grants access. Connected ports and the
+  // tab this extension opened let us reuse Lulia without the tabs permission.
+  async function dashboardTab(tabId, windowId, origin) {
+    if (!Number.isInteger(tabId)) return null;
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    if (!tab || tab.windowId !== windowId) return null;
+    const address = tab.pendingUrl || tab.url;
+    if (address && !address.startsWith(origin + '/')) return null;
+    return tab;
+  }
   function classChoices(windowId) {
     const clients = connected(windowId);
     const unopened = new Map();
@@ -422,19 +446,28 @@ export function installBrowserBridge(api) {
       if (choice.tabId === null) {
         const [origin,,teacherId,classId] = JSON.parse(choice.key);
         if (state.pendingClass?.choice !== choice.key) {
-          const tab = await api.tabs.create({windowId,active:false,url:origin + '/dashboard?browser=1&class=' + encodeURIComponent(classId)});
+          const url = origin + '/dashboard?browser=1&class=' + encodeURIComponent(classId);
+          const owned = state.workspace;
+          const signedIn = connected(windowId).find(c =>
+            c.tabId === owned?.tabId && c.origin === origin && c.teacherId === teacherId);
+          const existing = signedIn && await dashboardTab(signedIn.tabId,windowId,origin);
+          const tab = existing ? await api.tabs.update(existing.id,{url}) : await api.tabs.create({windowId,active:false,url});
           const key = destinationKey({origin,teacherId,classId,tabId:tab.id});
-          await put(windowKey(windowId),{...state,pair:null,pendingClass:{choice:choice.key,key,tabId:tab.id,name:choice.name}});
+          await put(windowKey(windowId),{...state,pair:null,workspace:{tabId:tab.id,origin},
+            pendingClass:{choice:choice.key,key,tabId:tab.id,name:choice.name}});
         }
       } else await put(windowKey(windowId), {...state,pair:msg.key,pendingClass:null});
     } else if (msg.type === 'open') {
-      if (client) await api.tabs.update(client.tabId, {active:true});
-      else if (state.pendingClass) await api.tabs.update(state.pendingClass.tabId,{active:true});
-      else {
-        const {luliaOrigin:remembered} = await api.storage.local.get('luliaOrigin');
-        const origin = luliaOrigin(remembered, dev()) ? remembered : LULIA_ORIGIN;
-        await api.tabs.create({windowId, url:origin + '/dashboard?browser=1'});
+      const pending = state.pendingClass && {tabId:state.pendingClass.tabId,origin:JSON.parse(state.pendingClass.key)[0]};
+      const candidates = [client, pending, ...connected(windowId), state.workspace];
+      for (const candidate of candidates) {
+        if (!candidate || !await dashboardTab(candidate.tabId,windowId,candidate.origin)) continue;
+        if (await api.tabs.update(candidate.tabId,{active:true}).catch(() => null)) return panelState(windowId);
       }
+      const {luliaOrigin:remembered} = await api.storage.local.get('luliaOrigin');
+      const origin = luliaOrigin(remembered, dev()) ? remembered : LULIA_ORIGIN;
+      const tab = await api.tabs.create({windowId,url:origin + '/dashboard?browser=1'});
+      await put(windowKey(windowId),{...state,workspace:{tabId:tab.id,origin}});
     } else {
       validateSelection(state, client, msg);
       const quillDestination = msg.type === 'command' && state.attached?.mode === 'export' && state.attached.provider === 'quill'
@@ -472,22 +505,50 @@ export function installBrowserBridge(api) {
         post(client.port,{type:'openVideoReview',taskId:client.snapshot.taskId});
       } else if (msg.type === 'quillNavigate' || quillDestination) {
         await navigateQuill(windowId,state.attached,quillDestination || msg.destination);
-      } else if (msg.type === 'openWorksheet' && client.snapshot.worksheetThreadId) {
-        await api.tabs.update(client.tabId,{active:true,url:client.origin + '/create?thread=' + encodeURIComponent(client.snapshot.worksheetThreadId)});
+      } else if (msg.type === 'retryWorksheet' && client.snapshot.worksheetState === 'failed' && client.snapshot.worksheetVideo) {
+        post(client.port,{type:'retryWorksheet',taskId:client.snapshot.taskId});
+      } else if (msg.type === 'createVideoSlides' && client.snapshot.canCreateVideoSlides && !state.schoolBlocked && !scratch.pageSafety) {
+        if (!post(client.port,{type:'createVideoSlides',taskId:client.snapshot.taskId})) throw new Error('Reconnect Lulia to make your slides.');
+        return {...await panelState(windowId),commandSent:true};
+      } else if ((msg.type === 'openWorksheet' && client.snapshot.worksheetThreadId) ||
+                 (msg.type === 'openVideoSlides' && client.snapshot.videoSlidesId) ||
+                 (msg.type === 'openStudentSlides' && client.snapshot.worksheetAssignmentId)) {
+        if (state.workspace?.tabId === client.tabId) {
+          await put(windowKey(windowId),{...state,workspace:{tabId:client.tabId,origin:client.origin}});
+        }
+        let path = '/create?thread=' + encodeURIComponent(client.snapshot.worksheetThreadId);
+        if (msg.type === 'openVideoSlides') path = '/assignments/' + client.snapshot.videoSlidesId;
+        if (msg.type === 'openStudentSlides') path = '/assignments/' + client.snapshot.worksheetAssignmentId + '?export=student-slides';
+        await api.tabs.update(client.tabId,{active:true,url:client.origin + path});
       } else if (msg.type === 'command') {
         if (state.schoolBlocked || scratch.pageSafety?.verdict==='block') throw new SchoolPause(SCHOOL_BLOCK);
         if (state.attached?.mode==='resource') requireReview(await inspect(state.attached));
         const command = text(msg.text, 800);
         let attachedProvider = null;
+        let videoRequest;
+        let attachedVideoId;
+        delete scratch.videoRequest;
         if (['ixl','quill','youtube'].includes(state.attached?.provider)) {
           const tab = await api.tabs.get(state.attached.tabId).catch(() => null);
           const live = attachmentFor(tab?.url,dev());
-          if (live?.origin === state.attached.origin && live.provider === state.attached.provider) attachedProvider = live.provider;
+          if (live?.origin === state.attached.origin && live.provider === state.attached.provider) {
+            attachedProvider = live.provider;
+            if (live.provider === 'youtube' && tab.windowId === windowId && (!tab.pendingUrl || tab.pendingUrl === tab.url)) {
+              const page = new URL(tab.url);
+              const watchId = page.pathname === '/watch' && page.searchParams.get('v');
+              if (['www.youtube.com','youtube.com','m.youtube.com'].includes(page.hostname) && watchId && /^[\w-]{11}$/.test(watchId)) attachedVideoId = watchId;
+              videoRequest = {id:crypto.randomUUID(),pair:client.key,tabId:tab.id,
+                attachmentId:state.attached.id,startUrl:tab.url};
+            }
+          }
         }
         const ordinary=state.attached?.mode==='resource';
         if (!command || !post(client.port, {type:'command', text:command,attachedProvider,
+          ...(videoRequest && {videoRequestId:videoRequest.id}), ...(attachedVideoId && {attachedVideoId}),
           ...(ordinary ? {hasSiteAttachment:true,siteArmed:!!scratch.siteArmed} : {})})) throw new Error('Reconnect Lulia to send this command.');
+        if (videoRequest) scratch.videoRequest = videoRequest;
         if (ordinary) scratch.sourceCommand=true;
+        return {...await panelState(windowId),commandSent:true};
       } else if (['workTab','siteStop','siteChoose','siteConfirm'].includes(msg.type)) {
         if (msg.type==='workTab' && state.attached?.mode==='resource') requireReview(await inspect(state.attached));
         await site.panel(state,client,scratch,msg);
@@ -671,14 +732,17 @@ export function installBrowserBridge(api) {
             const armed=former.siteArmed && !former.site;
             const priorGrant=former.pageGrant;
             const sourceCommand=former.sourceCommand;
+            const videoRequest=former.videoRequest;
             const gradeNotice=former.pageSafety?.verdict==='block' ? former.pageSafety : null;
             resetWindow(windowId);
+            if (videoRequest && msg.videoRequestId === videoRequest.id) local(windowId).videoRequest=videoRequest;
             if (armed) local(windowId).siteArmed=true;
             if (priorGrant) local(windowId).pageGrant=priorGrant;
             if (sourceCommand) local(windowId).sourceTask=next.taskId;
             if (gradeNotice) local(windowId).pageSafety=gradeNotice;
           }
           client.snapshot = next;
+          if (next.videoFound) await openFoundVideo(client,next,msg.videoRequestId);
         } else if (['beginSiteWork','siteAction','stopSiteWork'].includes(msg.type)) {
           const state=await view(windowId), scratch=local(windowId);
           const current=state.pair===client.key && msg.taskId===client.snapshot.taskId;
@@ -772,19 +836,29 @@ export function installBrowserBridge(api) {
     void run(async () => {
       await api.storage.session.remove(reportKey(tabId));
       const state = await get(windowKey(windowId)) || {};
+      const closedWorkspace = state.workspace?.tabId === tabId;
+      if (closedWorkspace) delete state.workspace;
       if (state.attached?.tabId === tabId || state.pendingClass?.tabId === tabId || (state.pair && JSON.parse(state.pair)[1] === tabId)) {
         if (state.attached?.tabId === tabId) delete state.attached;
         if (state.pendingClass?.tabId === tabId) delete state.pendingClass;
         if (state.pair && JSON.parse(state.pair)[1] === tabId) delete state.pair;
         resetWindow(windowId);
         await put(windowKey(windowId),state);
-      }
+      } else if (closedWorkspace) await put(windowKey(windowId),state);
     }).catch(() => {});
   });
   api.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (!change.status && !change.url) return;
     void run(async () => {
       const binding=await get(windowKey(tab.windowId));
+      if (binding?.workspace?.tabId === tabId) {
+        const address = change.url || tab.pendingUrl || tab.url;
+        const left = address ? !address.startsWith(binding.workspace.origin + '/')
+          : change.status === 'loading' && binding.workspace.loaded;
+        if (left) delete binding.workspace;
+        else if (change.status === 'complete') binding.workspace.loaded = true;
+        await put(windowKey(tab.windowId),binding);
+      }
       if (binding?.attached?.tabId!==tabId) return;
       if (blockedSchoolURL(change.url || tab.url) || blockedSchoolURL(tab.pendingUrl)) {
         await deny(tab.windowId,binding,SCHOOL_BLOCK,true); return;

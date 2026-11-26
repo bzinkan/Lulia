@@ -58,6 +58,21 @@ test('only teacher-reviewed instructional text crosses the browser bridge', () =
   assert.deepEqual(snapshotForPanel({taskId:'93', messages:[{role:'assistant',text:'Draft ready',raw:{student:'Private'}}],status:'Ready', scores:[4]}), {taskId:'93',messages:[{role:'assistant',text:'Draft ready'}],status:'Ready'});
 });
 
+test('a worksheet source only links to its canonical YouTube watch page', () => {
+  const worksheetThreadId = '12345678-1234-1234-1234-123456789abc';
+  const url = 'https://www.youtube.com/watch?v=a0b1C2d3_-Z';
+  const video = {title:'Water cycle', url};
+  const snapshot = worksheetVideo => snapshotForPanel({worksheetThreadId, worksheetVideo});
+  assert.deepEqual(snapshot({...video, transcript:'omitted'}).worksheetVideo, video);
+  assert.equal(snapshot({title:' ',url}).worksheetVideo, undefined);
+  for (const href of ['javascript:alert(1)', url.replace('youtube.com', 'youtube.com.example'),
+    url + '&next=elsewhere', url.slice(0,-1), url + '/elsewhere']) {
+    assert.equal(snapshot({...video,url:href}).worksheetVideo, undefined);
+  }
+  assert.equal(snapshotForPanel({worksheetVideo:video}).worksheetVideo, undefined);
+  assert.equal(snapshot(undefined).worksheetThreadId, worksheetThreadId);
+});
+
 test('resource operations can be injected without closures and refuse origin changes', () => {
   for (const operation of [searchResourcePage, reviewResourcePage]) {
     const injected = new Function('location', 'return ('+operation.toString()+')')({origin:'https://other.test'});

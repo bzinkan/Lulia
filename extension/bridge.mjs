@@ -30,7 +30,7 @@ export function destinationKey({ origin, tabId, teacherId, classId }) {
 export function capabilityForPanel(attachment, capabilities, armed=false) {
   if (!attachment) return '';
   if (attachment.mode==='fixture') return 'Open this fictional report to review it in the selected class.';
-  if (attachment.mode==='video') return 'Lulia can find a video for your class grade and make a gradable worksheet from what it teaches. You preview videos that need review.';
+  if (attachment.mode==='video') return 'Find a video for your class grade. You can also make a gradable worksheet or teaching slides with questions.';
   if (attachment.mode==='export') return attachment.provider==='quill'
     ? 'Lulia can plan from your Quill diagnostic or export and open the assignment page. You choose the students and assign the pack in Quill.'
     : 'Lulia can build a growth plan from your IXL export or reviewed diagnostic. You suggest the skill to the student in IXL.';
@@ -53,15 +53,35 @@ export function teacherPage(sender, development = false) {
   return page.origin === sender.origin && !publicOrStudent.test(page.pathname);
 }
 
+const validId = id => typeof id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id);
 const clipped = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 
 export function snapshotForPanel(value = {}) {
   const messages = Array.isArray(value.messages) ? value.messages.slice(-24).flatMap((m) =>
     ['user', 'assistant'].includes(m?.role) && typeof m.text === 'string' ? [{role:m.role, text:clipped(m.text, 4000)}] : []) : [];
   const threadId = value.worksheetThreadId;
-  return {taskId:clipped(value.taskId, 80), messages, status:clipped(value.status, 300),
-    ...(value.videoReviewPending === true && {videoReviewPending:true}),
-    ...(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(threadId) && {worksheetThreadId:threadId})};
+  const snapshot = {taskId:clipped(value.taskId, 80), messages, status:clipped(value.status, 300),
+    ...(value.videoReviewPending === true && {videoReviewPending:true})};
+  if (validId(threadId)) {
+    snapshot.worksheetThreadId = threadId;
+    if (['pending','ready','failed'].includes(value.worksheetState)) snapshot.worksheetState = value.worksheetState;
+    if (snapshot.worksheetState === 'ready' && validId(value.worksheetAssignmentId))
+      snapshot.worksheetAssignmentId = value.worksheetAssignmentId;
+  }
+  if (value.working === true && snapshot.taskId && !snapshot.videoReviewPending) snapshot.working = true;
+  if (!snapshot.videoReviewPending && (snapshot.worksheetThreadId || (!threadId && snapshot.taskId))) {
+    const title = clipped(value.worksheetVideo?.title, 200);
+    const url = value.worksheetVideo?.url;
+    const id = typeof url === 'string' && /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(url)?.[1];
+    if (title && id) {
+      snapshot.worksheetVideo = {title, url:'https://www.youtube.com/watch?v=' + id};
+      if (snapshot.taskId && value.videoFound === true) snapshot.videoFound = true;
+      if (snapshot.taskId && validId(value.videoSlidesId)) snapshot.videoSlidesId = value.videoSlidesId;
+      if (snapshot.taskId && value.canCreateVideoSlides === true && !snapshot.working && !snapshot.videoSlidesId)
+        snapshot.canCreateVideoSlides = true;
+    }
+  }
+  return snapshot;
 }
 
 export function safeResource(value, origin) {

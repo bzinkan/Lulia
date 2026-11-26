@@ -59,6 +59,8 @@ def test_class_grade_and_transcript_determine_selected_video(catalog):
     grade, lesson = browser_video.find_youtube_lesson(teacher, elementary, topic)
     assert (grade, lesson.title, lesson.evidence, lesson.evidence_kind) == ("3", title, evidence, "transcript")
     assert lesson.url == "https://www.youtube.com/watch?v=BeginCycle1"
+    assert browser_video.find_youtube_lesson(teacher, elementary, topic, video_id="OtherOwner2") == ("3", None)
+    assert browser_video.find_youtube_lesson(teacher, elementary, topic, video_id="BeginCycle1")[1] == lesson
     assert browser_video.find_youtube_lesson(teacher, elementary, topic, [lesson.youtube_id]) == ("3", None)
     grade, older = browser_video.find_youtube_lesson(teacher, middle, topic)
     assert (grade, older.youtube_id) == ("7", "UpperCycle2")

@@ -34,12 +34,14 @@ function errorCode(error) {
  * save asks Google for permission on the spot and finishes after coming back.
  */
 export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More',
-  studentSlidesOnly = false }) {
+  studentSlidesOnly = false, initiallyOpen = false }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
   const [drive, setDrive] = useState(null);
   const ref = useRef(null);
+
+  useEffect(() => { if (initiallyOpen) setOpen(true); }, [assignmentId, initiallyOpen]);
 
   useEffect(() => {
     let live = true;

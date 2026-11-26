@@ -46,6 +46,34 @@ test('only the paired, current review opens and a safety stop discards all page 
   bridge.close();
 });
 
+test('worksheet retries require the current failed task and a paired port', () => {
+  let count = 0;
+  const {bridge,receive} = connect({onRetryWorksheet:() => count++});
+  bridge.publish({taskId:'task',worksheetState:'failed'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'retryWorksheet',taskId:'old'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  bridge.publish({taskId:'task',worksheetState:'pending'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  assert.equal(count,1);
+  bridge.close();
+});
+
+test('slides are offered only for a confirmed source on the paired current task', () => {
+  let count = 0;
+  const {bridge,receive} = connect({onCreateVideoSlides:() => count++});
+  bridge.publish({taskId:'lesson',canCreateVideoSlides:true});
+  receive({type:'createVideoSlides',taskId:'lesson'});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'createVideoSlides',taskId:'previous'});
+  receive({type:'createVideoSlides',taskId:'lesson'});
+  bridge.publish({taskId:'deck',videoReviewPending:true});
+  receive({type:'createVideoSlides',taskId:'deck'});
+  assert.equal(count,1);
+  bridge.close();
+});
+
 test('the separate report-only bridge can receive the reviewed fixture and cannot start a browser task',() => {
   const reads = [];
   const {bridge,receive} = connect({onReading:r => reads.push(r),onCommand:() => assert.fail()});
@@ -147,4 +175,17 @@ test('a second paired copy cannot supply page data or a result for the originati
     if (id === other) assert.deepEqual(sources, []);
   }
   assert.deepEqual(sources, ['Fraction strips','Fractions','site stopped']);
+});
+
+test('only the originating YouTube command can authorize opening its video',()=>{
+  const request='12345678-1234-4234-9234-123456789abc';
+  const {bridge,sent,receive}=connect({onCommand:()=>bridge.publish({taskId:'new',working:true})});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'command',attachedProvider:'youtube',text:'Find food webs',videoRequestId:request});
+  assert.equal(sent.at(-1).videoRequestId,request);
+  bridge.publish({taskId:'new',videoFound:true});
+  assert.equal(sent.at(-1).videoRequestId,request);
+  bridge.publish({taskId:'another',videoFound:true});
+  assert.equal(sent.at(-1).videoRequestId,undefined);
+  bridge.close();
 });

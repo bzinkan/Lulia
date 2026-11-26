@@ -467,6 +467,28 @@ async def my_assignments(
     return {"items": items, "count": len(items)}
 
 
+@router.get("/{assignment_id}/generation-status")
+def assignment_generation_status(
+    assignment_id: UUID,
+    class_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Small, owner-scoped progress response for a class worksheet."""
+    from src.lms_agents.tools.create_orchestrator import STAGE_LABELS
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT status, stage FROM assignments
+               WHERE assignment_id = %s AND teacher_id = %s AND class_id = %s""",
+            (str(assignment_id), str(teacher_id), str(class_id)),
+        )
+        row = cur.fetchone()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    return {"status": row[0], "stage_label": STAGE_LABELS.get(row[1])}
+
+
 @router.get("/{assignment_id}")
 async def get_assignment(
     assignment_id: UUID,

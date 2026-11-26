@@ -43,7 +43,7 @@ def planned(steps, reply_kind):
     if not task_id():
         return
     # Keep the original workflow when a review or intermediate result triggers replanning.
-    kinds = ("make_video_worksheet", "prepare_classroom", "make_material", "review_class_growth",
+    kinds = ("make_video_slides", "make_video_worksheet", "find_video", "prepare_classroom", "make_material", "review_class_growth",
              "review_student_practice", "assign_site_practice", "work_on_site", "review_export")
     reply = "answer" if reply_kind == "answer" else "clarification"
     kind = next((s for s in kinds if s in steps), steps[0] if steps else reply)

@@ -2,7 +2,7 @@
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, gradeLevel, onCommand, onResource, onStop,
   onReady, onImport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect,
-  onOpenVideoReview,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
+  onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
   const retries = new Map();
@@ -16,6 +16,10 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   let taskOwner = null;
   let siteOwner = null;
   const send = (p, event) => { try { p.postMessage(event); return true; } catch { return false; } };
+  function sendSnapshot(port) {
+    const requestId = taskOwner?.port === port && taskOwner.videoRequestId;
+    send(port,{type:'snapshot',snapshot,...(requestId && {videoRequestId:requestId})});
+  }
   function settle(key, ok) {
     const pending = searches.get(key);
     if (!pending) return;
@@ -47,16 +51,25 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         }
         ready.add(id); onReady?.(true);
         if (!onReading) {
-          send(port, {type:'snapshot',snapshot});
+          sendSnapshot(port);
           if (classChoices.length) send(port,{type:'classChoices',classes:classChoices});
         }
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
-      else if (msg.type === 'command' && !onReading && typeof msg.text === 'string') {
+      else if (!onReading && ((msg.type === 'command' && typeof msg.text === 'string') ||
+        (msg.taskId === snapshot.taskId && (!taskOwner || taskOwner.port === port) &&
+          ((msg.type === 'retryWorksheet' && snapshot.worksheetState === 'failed') ||
+           (msg.type === 'createVideoSlides' && snapshot.canCreateVideoSlides === true))))) {
         // An accepted command publishes its new task ID before awaiting the planner.
         // A second command rejected while busy must leave the original task's port in place.
-        receivingCommand = {id,port};
+        const videoRequestId = msg.type === 'command' && msg.attachedProvider === 'youtube' &&
+          typeof msg.videoRequestId === 'string' && /^[a-f0-9-]{36}$/i.test(msg.videoRequestId) ? msg.videoRequestId : null;
+        receivingCommand = {id,port,videoRequestId};
         try {
-          onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
+          if (msg.type === 'retryWorksheet') onRetryWorksheet?.();
+          else if (msg.type === 'createVideoSlides') onCreateVideoSlides?.();
+          else onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
+            ...(msg.attachedProvider === 'youtube' && typeof msg.attachedVideoId === 'string' &&
+              /^[\w-]{11}$/.test(msg.attachedVideoId) && {attachedVideoId:msg.attachedVideoId}),
             hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true});
         } finally { receivingCommand = null; }
       } else if ((msg.type === 'siteObservation' || msg.type === 'siteResult') && !onReading) {
@@ -138,7 +151,7 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         siteOwner = null;
       }
       snapshot = value;
-      for (const id of ready) send(ports.get(id), {type:'snapshot',snapshot});
+      for (const id of ready) sendSnapshot(ports.get(id));
     },
     setClasses(classes) {
       classChoices = classes;

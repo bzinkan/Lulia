@@ -1,6 +1,7 @@
 """Find a grade-appropriate YouTube lesson with evidence of what it actually teaches."""
 import re
 import textwrap
+from urllib.parse import parse_qs, urlsplit
 from dataclasses import dataclass
 
 from src.lms_agents.tools.google_integration_sync import transaction
@@ -10,6 +11,21 @@ from src.lms_agents.tools.standards_match import match_stems
 
 MAX_TRANSCRIPT_CHARS = 12_000
 MAX_SECONDS = 720
+
+
+
+def youtube_watch_id(link: str) -> str | None:
+    url = urlsplit(link)
+    if url.scheme != "https" or url.username is not None or url.password is not None:
+        return None
+    if url.netloc.casefold() == "youtu.be":
+        video_id = url.path.removeprefix("/")
+    elif url.netloc.casefold() in {"youtube.com", "www.youtube.com", "m.youtube.com"} and url.path == "/watch":
+        values = parse_qs(url.query).get("v", [])
+        video_id = values[0] if len(values) == 1 else ""
+    else:
+        return None
+    return video_id if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) else None
 
 
 class VideoClassUnavailable(ValueError):
@@ -129,7 +145,7 @@ def _worksheet_passages(transcript: str, topic: str) -> tuple[str, str]:
     return separator.join(excerpts), "transcript_excerpts"
 
 
-def find_youtube_lesson(teacher_id, class_id, topic: str, excluded_ids=()) -> tuple[str, YouTubeLesson | None]:
+def find_youtube_lesson(teacher_id, class_id, topic: str, excluded_ids=(), video_id=None) -> tuple[str, YouTubeLesson | None]:
     """Return the selected class's grade and best transcript-backed catalog match, if any."""
     with transaction() as cur:
         cur.execute("SELECT grade_level FROM classes WHERE teacher_id=%s AND class_id=%s AND archived_at IS NULL",
@@ -147,6 +163,7 @@ def find_youtube_lesson(teacher_id, class_id, topic: str, excluded_ids=()) -> tu
             WHERE v.hosting_type='youtube_embed' AND v.status IN ('ready', 'complete')
               AND v.youtube_video_id ~ '^[A-Za-z0-9_-]{11}$' AND btrim(v.title)<>''
               AND NOT (v.youtube_video_id = ANY(%(skipped)s::text[]))
+              AND (%(video_id)s::text IS NULL OR v.youtube_video_id=%(video_id)s)
               AND (v.scope='public' OR (v.scope='teacher' AND v.teacher_id=%(teacher)s)
                    OR (v.scope='class' AND v.class_id=%(class)s AND
                        (v.teacher_id IS NULL OR v.teacher_id=%(teacher)s)))
@@ -159,7 +176,7 @@ def find_youtube_lesson(teacher_id, class_id, topic: str, excluded_ids=()) -> tu
                      v.duration_seconds ASC NULLS LAST, v.video_id
             LIMIT 1
         """, {"topic": topic, "grade": grade, "band": _grade_to_band(grade),
-              "teacher": str(teacher_id), "class": str(class_id), "skipped": list(excluded_ids)})
+              "teacher": str(teacher_id), "class": str(class_id), "skipped": list(excluded_ids), "video_id": video_id})
         video = cur.fetchone()
     if not video:
         return grade, None

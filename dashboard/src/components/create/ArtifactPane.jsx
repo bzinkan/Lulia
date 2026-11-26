@@ -316,7 +316,7 @@ export default function ArtifactPane({
         <div className="min-w-0 flex-1">
           <h3 className="font-serif text-[16px] truncate" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
           <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
-            <VideoWorksheetSource video={assignment?.work_order?.browser_material?.video} />
+          <VideoWorksheetSource video={assignment?.work_order?.browser_material?.video} printable={!isDeck} />
           {artifact.trust?.label && (
             <p className="text-[11px] flex items-center gap-1" style={{ color: artifact.trust.key_checked && !artifact.trust.key_problems ? 'var(--sage)' : artifact.trust.key_problems ? 'var(--coral)' : 'var(--text-light)' }}>
               {artifact.trust.key_checked ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
@@ -350,7 +350,7 @@ export default function ArtifactPane({
           {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
         </button>
         <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab}
-          label={isDeck ? 'PowerPoint' : 'More'} className={btn} style={btnStyle} />
+          label={isDeck ? 'Export teaching slides' : 'Export worksheet'} className={btn} style={btnStyle} />
         <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
           <ExternalLink className="w-3.5 h-3.5" /> Open
         </Link>

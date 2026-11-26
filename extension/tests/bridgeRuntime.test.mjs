@@ -335,6 +335,7 @@ test('YouTube commands from a selected class reach Lulia without page inspection
   assert.equal(state.attachment.mode,'video');
   assert.equal((await panel(1,'command',{...scope,text:'Find a video and make a worksheet.'})).ok,true);
   assert.equal(client.sent.at(-1).attachedProvider,'youtube');
+  assert.equal(client.sent.at(-1).attachedVideoId,'abcdefghijk');
   assert.ok(!client.sent.at(-1).hasSiteAttachment);
   assert.equal((await panel(1,'workTab',scope)).ok,false);
   assert.equal((await panel(1,'search',{...scope,query:'water cycle'})).ok,false);
@@ -399,4 +400,121 @@ test('Quill navigation leaves compound commands intact and rejects stale tabs or
   delete tab.pendingUrl;
   assert.equal((await request('quillNavigate',{destination:'activities'})).ok,false);
   assert.deepEqual(visits,[]);
+});
+
+test('opening classes reuses the pending dashboard and then the connected dashboard in this window', async () => {
+  const {api, panel, connect} = fixture();
+  const tabs = new Map(), visits = [];
+  api.tabs.create = async opts => {
+    const tab = {...opts, id:tabs.size + 20};
+    tabs.set(tab.id,tab);
+    return tab;
+  };
+  api.tabs.get = async id => tabs.get(id);
+  api.tabs.update = async (id, opts) => { visits.push({id,...opts}); return tabs.get(id); };
+  const [first, second] = await Promise.all([panel(1,'open'), panel(1,'open')]);
+  assert.ok(first.ok && second.ok);
+  assert.equal(tabs.size,1);
+  assert.deepEqual(visits,[{id:20,active:true}]);
+  // A teacher who already has a signed-in class tab should not get another dashboard.
+  const existing = connect('teacher','science',74,2);
+  tabs.set(74,{id:74,windowId:2,url:'https://lulialessonlab.com/classes'});
+  assert.equal((await panel(2,'state')).choices[0].key,existing.key);
+  assert.ok((await panel(2,'open')).ok);
+  assert.equal(tabs.size,2);
+  assert.deepEqual(visits.at(-1),{id:74,active:true});
+  // A tab that the teacher moved into another window or took to another site is theirs.
+  tabs.set(20,{id:20,windowId:3});
+  assert.ok((await panel(1,'open')).ok);
+  assert.equal(tabs.size,3);
+  tabs.set(22,{id:22,windowId:1,url:'https://example.org/lesson'});
+  assert.ok((await panel(1,'open')).ok);
+  assert.equal(tabs.size,4);
+});
+
+test('switching classes navigates the extension-created workspace instead of accumulating class tabs', async () => {
+  const {api, panel, connect} = fixture();
+  const tabs = new Map(), visits = [];
+  api.tabs.create = async opts => {
+    const tab = {...opts,id:41+tabs.size};
+    tabs.set(tab.id,tab);
+    return tab;
+  };
+  api.tabs.get = async id => tabs.get(id);
+  api.tabs.update = async (id, opts) => {
+    visits.push({id,...opts});
+    return Object.assign(tabs.get(id),opts);
+  };
+  assert.ok((await panel(1,'open')).ok);
+  const science = connect('teacher','science',41,1);
+  science.port.onMessage.emit({type:'classChoices',classes:[{id:'history',label:'History'}]});
+  const history = (await panel(1,'state')).choices.find(c => c.name==='History');
+  assert.ok((await panel(1,'pair',{key:history.key})).ok);
+  assert.equal(tabs.size,1);
+  assert.deepEqual(visits,[{id:41,url:'https://lulialessonlab.com/dashboard?browser=1&class=history'}]);
+  const destination = connect('teacher','history',41,1);
+  assert.equal((await panel(1,'state')).pair,destination.key);
+});
+
+test('a fresh panel search opens the verified watch page once in the original YouTube tab',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','room',11,1);
+  const tab={id:31,windowId:1,url:'https://www.youtube.com/'};
+  const navigations=[];
+  api.tabs.get=async()=>({...tab});
+  api.tabs.update=async(id,change)=>{ navigations.push({id,...change}); Object.assign(tab,change); return tab; };
+  api.action.onClicked.emit(tab);
+  const paired=await panel(1,'pair',{key:client.key});
+  const scope={pair:client.key,taskId:'',attachmentId:paired.attachment.id};
+  await panel(1,'command',{...scope,text:'Find a food web video'});
+  const request=client.sent.find(m=>m.type==='command');
+  assert.ok(request.videoRequestId);
+  const video={title:'Food webs',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'};
+  const publish=(id,fields)=>client.port.onMessage.emit({type:'snapshot',videoRequestId:id,snapshot:{taskId:'new-task',...fields}});
+  publish(request.videoRequestId,{working:true});
+  assert.equal((await panel(1,'state')).snapshot.working,true);
+  publish('unrelated',{videoFound:true,worksheetVideo:video});
+  publish(request.videoRequestId,{videoReviewPending:true,worksheetVideo:video});
+  assert.equal((await panel(1,'state')).snapshot.worksheetVideo,undefined);
+  assert.deepEqual(navigations,[]);
+  publish(request.videoRequestId,{videoFound:true,worksheetVideo:video});
+  const done=await panel(1,'state');
+  assert.deepEqual(done.snapshot.worksheetVideo,video);
+  assert.deepEqual(navigations,[{id:31,url:video.url}]);
+  tab.url='https://www.youtube.com/';
+  publish(request.videoRequestId,{videoFound:true,worksheetVideo:video});
+  await panel(1,'state');
+  assert.equal(navigations.length,1);
+});
+
+test('a changed YouTube tab keeps the returned link without interrupting the teacher',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','room',11,1);
+  const tab={id:31,windowId:1,url:'https://www.youtube.com/'};
+  api.tabs.get=async()=>tab;
+  api.tabs.update=()=>assert.fail('A tab the teacher navigated must stay put');
+  api.action.onClicked.emit(tab);
+  const state=await panel(1,'pair',{key:client.key});
+  await panel(1,'command',{pair:client.key,taskId:'',attachmentId:state.attachment.id,text:'Find a video about rain'});
+  const {videoRequestId}=client.sent.find(m=>m.type==='command');
+  tab.url+='feed/subscriptions';
+  const video={title:'Rain',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'};
+  client.port.onMessage.emit({type:'snapshot',videoRequestId,snapshot:{taskId:'task',videoFound:true,worksheetVideo:video}});
+  assert.deepEqual((await panel(1,'state')).snapshot.worksheetVideo,video);
+});
+
+test('the selected video can become a slide deck in its paired Lulia tab',async()=>{
+  const {connect,panel,api}=fixture(), client=connect('teacher','room',11,1);
+  const deck='07342c98-7654-4321-8765-123456789abc';
+  const video={title:'Food webs',url:'https://www.youtube.com/watch?v=a0b1C2d3_-Z'};
+  const visits=[];
+  api.tabs.update=async(id,change)=>{ visits.push({id,...change}); return {id}; };
+  await panel(1,'pair',{key:client.key});
+  client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'chosen',worksheetVideo:video,canCreateVideoSlides:true}});
+  const scope={pair:client.key,taskId:'chosen',attachmentId:''};
+  await panel(1,'createVideoSlides',scope);
+  assert.deepEqual(client.sent.at(-1),{type:'createVideoSlides',taskId:'chosen'});
+  client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'deck',worksheetVideo:video,videoSlidesId:deck}});
+  await panel(1,'openVideoSlides',{...scope,taskId:'deck'});
+  assert.deepEqual(visits,[{id:11,active:true,url:'https://lulialessonlab.com/assignments/'+deck}]);
+  client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'bad',worksheetVideo:video,videoSlidesId:'https://outside.invalid'}});
+  assert.equal((await panel(1,'state')).snapshot.videoSlidesId,undefined);
 });

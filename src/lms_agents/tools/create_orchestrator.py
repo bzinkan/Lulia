@@ -282,7 +282,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
     if not class_id:
         return None
     cur.execute(
-        "SELECT class_id, name, grade_level, subject FROM classes "
+        "SELECT class_id, name, grade_level, subject, template_prefs->>'print_look' AS print_look FROM classes "
         "WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND archived_at IS NULL",
         (str(class_id), str(teacher_id)),
     )
@@ -873,6 +873,9 @@ async def run_turn(
                 payload["prepared"] = True
             if browser_material is not None:
                 payload["browser_material"] = browser_material
+                print_look = (cls or {}).get("print_look")
+                if print_look in TEACHER_LOOKS:
+                    payload["design_theme"] = print_look
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:
