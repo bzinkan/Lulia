@@ -10,6 +10,34 @@ class PacingConflict(ValueError):
     """A saved map or school calendar changed while the teacher planned."""
 
 
+def _dated_slots(lessons: list[dict], eligible_dates: list[date]) -> list[str]:
+    """The lessons the pacing sheet dates inside this week, then the ones after them.
+
+    A teacher's pacing sheet that says when each lesson is taught decides the week
+    (Phase 74); lessons are given their remaining periods, in date order.
+    """
+    if not eligible_dates:
+        return []
+    start, end = min(eligible_dates), max(eligible_dates)
+    dated = [
+        (date.fromisoformat(lesson["planned_date"]), index, lesson)
+        for index, lesson in enumerate(lessons) if lesson.get("planned_date")
+    ]
+    in_week = sorted((item for item in dated if start <= item[0] <= end), key=lambda item: (item[0], item[1]))
+    if not in_week:
+        return []
+    slots = []
+    for _, _, lesson in in_week:
+        slots.extend([lesson["id"]] * max(1, lesson["periods"] - lesson.get("periods_taught", 0)))
+    after = max(index for _, index, _ in in_week)
+    for lesson in lessons[after + 1:]:
+        if len(slots) >= len(eligible_dates):
+            break
+        if lesson["status"] == "pending":
+            slots.extend([lesson["id"]] * max(1, lesson["periods"] - lesson.get("periods_taught", 0)))
+    return slots[:len(eligible_dates)]
+
+
 def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
     lessons = [
         {**lesson, "unit_name": unit["name"]}
@@ -17,8 +45,8 @@ def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
         for lesson in unit["lessons"]
         if not lesson.get("archived")
     ]
-    pending_slots = []
-    for lesson in lessons:
+    pending_slots = _dated_slots(lessons, eligible_dates)
+    for lesson in lessons if not pending_slots else []:
         if lesson["status"] == "pending":
             remaining = max(1, lesson["periods"] - lesson["periods_taught"])
             pending_slots.extend([lesson["id"]] * min(remaining, len(eligible_dates)))

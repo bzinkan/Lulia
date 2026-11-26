@@ -125,6 +125,22 @@ async def pacing(source_id: UUID, teacher_id: Teacher):
         return await asyncio.to_thread(sync.pacing_preview, teacher_id, str(source_id))
 
 
+@router.get("/sources/{source_id}/calendar")
+async def calendar(source_id: UUID, teacher_id: Teacher):
+    """Days off read from a Drive school calendar, for review before they are saved."""
+    with service_errors():
+        return await asyncio.to_thread(sync.drive_calendar, teacher_id, str(source_id))
+
+
+@router.post("/sources/{source_id}/pacing/use")
+async def use_pacing(source_id: UUID, teacher_id: Teacher):
+    """Make this Drive pacing sheet the class's pacing map, keeping lesson progress."""
+    with service_errors():
+        saved = await asyncio.to_thread(sync.use_drive_pacing, teacher_id, str(source_id))
+    lessons = sum(len(unit["lessons"]) for unit in saved["units"])
+    return {"revision": saved["revision"], "units": len(saved["units"]), "lessons": lessons}
+
+
 @router.get("/recommendations")
 async def recommendations(teacher_id: Teacher, class_id: UUID | None = None):
     with service_errors():

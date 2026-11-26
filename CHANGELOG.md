@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 74 — A Drive pacing guide sets the week, and a Drive calendar its days off (2026-11-25)
+
+The second of Brian's five. A linked pacing sheet only made a "Review pacing updates" card, the pacing import refused any sheet that was not the starter CSV, and a linked school calendar did nothing.
+
+- **Pacing sheets as teachers write them** (`class_pacing.parse_import`): the header may sit below a title row (the first ten rows are searched), columns go by the teacher's own names (Module, Lesson, Days, Standards, Week of, ...; `_HEADER_NAMES`), other columns are ignored, a blank unit cell continues the unit above, a missing objective is the lesson's title, missing days are one, and a lesson titled like a quiz or test is an assessment. Only a unit and a lesson column are needed.
+- **Dates decide the week**: a Week/Date column becomes each lesson's `planned_date` (2026-12-01, 12/1, 12/1/26, Dec 1; the year from the school year), and `pacing_week.pacing_options` fills a week with the lessons dated inside it, then the ones after them. A map with no dates keeps its order of untaught lessons.
+- **One tap on Next Week**: when a class has a linked Drive pacing sheet, Next Week offers "Use my pacing guide" (`drive_pacing_offer` on `/next-week/focus`, `POST /integrations/google/sources/{id}/pacing/use`). The sheet becomes the class's pacing map, keeping the progress of every lesson that keeps its unit and title, leaving off codes the class's catalog does not know, and remembering the file and version (`map_data.drive_source`), so the offer returns as "Update from Drive" when the sheet changes. A map made another way is never replaced from there. A map from Drive is used without the `class_pacing` switch, which still gates the others.
+- **School calendars from Drive**: a linked file that reads like a school calendar (`looks_like_school_calendar`: its name says calendar, or it names days off and dates) is read once a version by the existing school-calendar reader, with class-list names hidden first, and a card "Add your school's days off" links to the Calendar, where the usual review opens with those dates (`GET /integrations/google/sources/{id}/calendar`). Nothing is saved until the teacher confirms there.
+- Alembic 0031 reads every linked Drive file once more with these readers.
+- Tests: `tests/test_drive_pacing_calendar.py`.
+
 ## Phase 73 — Class lists from Google Classroom (2026-11-25)
 
 The first of five changes Brian asked for to make Lulia use his Drive files and Classroom links. A class with no class list cannot sort its scanned papers by student, and his classes had none.

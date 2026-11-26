@@ -8,6 +8,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ChevronLeft, ChevronRight, Upload, Plus } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
+import { googleRequest } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
@@ -254,6 +255,18 @@ export default function CalendarPage() {
   }, [teacherId, activeClassId, startIso, endIso]);
 
   useEffect(() => { load(); }, [load]);
+
+  // From a Drive school calendar's card: review the days off Lulia read from it (Phase 74).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const sourceId = url.searchParams.get('drive_calendar');
+    if (!sourceId) return;
+    url.searchParams.delete('drive_calendar');
+    window.history.replaceState(window.history.state, '', url);
+    googleRequest('/sources/' + encodeURIComponent(sourceId) + '/calendar')
+      .then(setParsedCalendar)
+      .catch(() => setError('Lulia could not open the days off from that Drive calendar. Try Refresh now in Settings.'));
+  }, []);
 
   function shift(dir) {
     if (view === 'week') setMonday(addDays(monday, 7 * dir));

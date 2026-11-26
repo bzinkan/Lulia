@@ -49,6 +49,9 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
               <h3 className="mt-1 font-semibold text-stone-900">{item.title}</h3>
               <p className="mt-1">{item.detail}</p>
               <div className="mt-3 flex flex-wrap gap-4">
+                {item.kind === 'calendar' && item.source_id && (
+                  <a className="font-semibold underline" href={'/calendar?drive_calendar=' + encodeURIComponent(item.source_id)}>Review days off</a>
+                )}
                 {url && <a className="underline" href={url} target="_blank" rel="noreferrer">Open source</a>}
                 {item.planner_note && <button type="button" disabled={disabled} className="font-semibold underline disabled:opacity-50" onClick={() => {
                   const ok = onAddToNextWeek(item.planner_note);
