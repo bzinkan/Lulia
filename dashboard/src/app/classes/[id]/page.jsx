@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  ArrowLeft, CalendarDays, CheckCircle, ChevronDown, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
+  ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import ClassListEditor from '@/components/classes/ClassListEditor';
 import ClassFiles from '@/components/exports/ClassFiles';
+import Gradebook from '@/components/gradebook/Gradebook';
 import {
   addDays, apiError, currentSchoolWeek, DAY_TYPE_BY_ID, fromIso, iso, materialKind,
 } from '@/components/calendar/calendarShared';
@@ -182,62 +183,11 @@ function Scans({ classId }) {
   );
 }
 
-function SheetPapers({ classId, assignmentId }) {
-  const { data, error } = useTabData(`/api/v1/submissions?class_id=${classId}&assignment_id=${assignmentId}&limit=200`);
-  if (error) return <p className="px-4 pb-3 text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
-  if (!data) return <Loading />;
-  const label = { needs_you: 'Needs you', ready: 'Ready', approved: 'Approved' };
-  const tone = { needs_you: 'var(--amber)', ready: 'var(--teal)', approved: 'var(--green-text)' };
-  return (
-    <ul className="px-4 pb-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-0.5">
-      {data.submissions.map((s) => (
-        <li key={s.submission_id}>
-          <Link href={`/grades/${s.submission_id}`} className="flex items-center gap-2 py-1 text-[13px] hover:underline" style={{ color: 'var(--text-dark)' }}>
-            <span className="flex-1 truncate">{s.student_name || 'Unknown student'}</span>
-            <span className="font-bold">{s.percentage != null ? `${s.percentage}%` : '–'}</span>
-            <span className="text-[11px] font-bold w-16 text-right" style={{ color: tone[s.review_state] }}>{label[s.review_state]}</span>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
+/** The class's gradebook (Phase 89): the same grid as Grades, with its exports. */
 function Grades({ classId, className }) {
-  const { data, error } = useTabData(`/api/v1/class-folders/${classId}/grades`);
-  const [open, setOpen] = useState(null);
-
-  if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
-  if (!data) return <Loading />;
-  return (
-    <div>
-      <div className="flex flex-wrap items-start gap-3 mb-3">
-        <p className="flex-1 min-w-[220px] text-[13px]" style={{ color: 'var(--text-mid)' }}>The gradebook has approved grades only. It opens in Excel or Google Sheets, so you can copy grades into your school&apos;s system.</p>
-        <ClassFiles classId={classId} className={className} sheet="gradebook" />
-      </div>
-      {data.items.length === 0 ? <Empty>No papers yet. Scan a stack and the grades land here.</Empty> : (
-        <ul className="rounded-card overflow-hidden" style={panel}>
-          {data.items.map((g, index) => {
-            const isOpen = open === g.assignment_id;
-            return (
-              <li key={g.assignment_id} style={index ? { borderTop: '1px solid var(--border)' } : undefined}>
-                <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : g.assignment_id)} className="w-full flex flex-wrap items-center gap-3 px-4 py-3 text-left">
-                  {isOpen ? <ChevronDown className="w-4 h-4" style={{ color: 'var(--text-light)' }} /> : <ChevronRight className="w-4 h-4" style={{ color: 'var(--text-light)' }} />}
-                  <span className="flex-1 min-w-[180px] text-[14px] font-semibold" style={{ color: 'var(--text-dark)' }}>{g.title}</span>
-                  <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{g.approved} of {g.papers} approved</span>
-                  {g.waiting > 0 && <span className="text-[11px] font-bold rounded-full px-2 py-0.5" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>{g.waiting} to approve</span>}
-                  <span className="w-14 text-right text-[14px] font-bold" style={{ color: 'var(--text-dark)' }}>{g.average != null ? `${Number(g.average)}%` : '–'}</span>
-                </button>
-                {isOpen && <SheetPapers classId={classId} assignmentId={g.assignment_id} />}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
+  const router = useRouter();
+  return <Gradebook classId={classId} className={className} onReview={() => router.push('/grades')} />;
 }
-
 /** One class's folder. The address decides the class, and the tab bar follows it. */
 export default function ClassFolder() {
   const { id } = useParams();
