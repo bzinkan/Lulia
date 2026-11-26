@@ -106,7 +106,7 @@ The class-report browser check is `dashboard/scripts/smoke-class-growth.mjs`. It
 
 ## Before a public release
 
-For the account pilot, the release sets `LULIA_BROWSER_ASSISTANT_ENABLED=pilot` and registers the unpacked pilot ID. The default-off database flag admits an individual teacher through an explicit override. After the Deploy workflow passes, use the deployed commit and the teacher’s exact existing sign-in email:
+For the account pilot, the release sets `LULIA_BROWSER_ASSISTANT_ENABLED=pilot` and registers the unpacked pilot ID and the assigned Chrome Web Store ID in `infra/terraform/report_share.json`. The operator checks the running IDs against the list shipped with the release. The default-off database flag admits an individual teacher through an explicit override. After the Deploy workflow passes, use the deployed commit and the teacher’s exact existing sign-in email:
 
 ```powershell
 python scripts/browser_pilot_account.py enable --email <teacher-email> --ecs --release <full-main-commit>
