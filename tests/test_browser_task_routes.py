@@ -201,8 +201,12 @@ def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(br
     assert receipt["video"]["coverage"] in captured.call_args.args[3]
     assert "FORBIDDEN_VIDEO_TOPIC" not in captured.call_args.args[3]
     with transaction() as cur:
-        cur.execute("SELECT context->'browser_video' AS video FROM create_threads WHERE thread_id=%s", (receipt["thread_id"],))
-        assert cur.fetchone()["video"] == receipt["video"]
+        cur.execute("SELECT context->'browser_video' AS video, messages FROM create_threads WHERE thread_id=%s", (receipt["thread_id"],))
+        thread = cur.fetchone()
+        assert thread["video"] == receipt["video"]
+        creation = next(msg["text"] for msg in thread["messages"] if msg.get("kind") == "make")
+        assert creation.startswith("Requested ") and "Water cycle" in creation and "questions." in creation
+        assert "About a minute" not in creation
         cur.execute("UPDATE create_threads SET context=context-'browser_video'-'browser_assignment_id' WHERE thread_id=%s",
                     (receipt["thread_id"],))
         cur.execute("UPDATE assignments SET stage='brief' WHERE assignment_id=%s", (receipt["assignment_id"],))

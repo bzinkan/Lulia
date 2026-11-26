@@ -54,7 +54,9 @@ export async function apiFetch(path, options = {}) {
         window.location.href = '/login?google=suspended';
       }
     }
-    throw new Error(`API ${res.status}: ${text}`);
+    const error = new Error(`API ${res.status}: ${text}`);
+    error.status = res.status;
+    throw error;
   }
   return res.status === 204 ? null : res.json();
 }

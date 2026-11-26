@@ -11,7 +11,7 @@ import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
-import { generationDelayed, previewToggleText } from '@/lib/generationProgress.mjs';
+import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
@@ -195,13 +195,19 @@ export default function CreatePage() {
         }
       } catch (e) {
         if (cancelled) return;
+        const { unavailable, retryAfterMs } = generationReadFailure(e, artifactId, current?.status === 'generating');
+        if (unavailable) {
+          setAssignment(null);
+          setArtifacts(prev => ({ ...prev, [artifactId]: unavailable }));
+          return;
+        }
         setStatusError(friendlyError(e, 'Could not check the generation status.'));
-        if (current?.status === 'generating') timer = setTimeout(fetchAssignment, 30_000);
+        if (retryAfterMs) timer = setTimeout(fetchAssignment, retryAfterMs);
       } finally {
         if (!cancelled) setCheckingStatus(false);
       }
     }
-    if (current?.status !== 'failed') {
+    if (current?.status !== 'failed' && current?.status !== 'unavailable') {
       setCheckingStatus(true);
       fetchAssignment();
     }

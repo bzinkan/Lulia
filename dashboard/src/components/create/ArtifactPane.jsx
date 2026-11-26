@@ -307,6 +307,17 @@ export default function ArtifactPane({
     );
   }
 
+  if (artifact.status === 'unavailable') {
+    return (
+      <section className={shell} style={shellStyle}>
+        <div className="flex flex-col items-start gap-3 p-6" role="status">
+          <h3 className="font-serif text-[18px]">Material unavailable</h3>
+          <p className="text-[13px]">{artifact.error}</p>
+        </div>
+      </section>
+    );
+  }
+
   if (artifact.status === 'generating' && generationDelayed(artifact)) {
     return (
       <section className={shell} style={shellStyle}>
@@ -330,7 +341,7 @@ export default function ArtifactPane({
             Making your {artifact.template_label?.toLowerCase() || 'sheet'}
           </h3>
           <StageStrip stage={artifact.stage} />
-          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>About a minute. You can keep talking meanwhile.</p>
+          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>You can keep working in this conversation while Lulia prepares your material.</p>
         </div>
       </section>
     );

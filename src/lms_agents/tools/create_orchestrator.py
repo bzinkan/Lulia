@@ -903,9 +903,8 @@ async def run_turn(
             codes_line = _codes_line(codes)
             reply = _message(
                 "lulia",
-                f"Making a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
-                f", {int(count)} questions." + (f" {note}" if note else "") +
-                " About a minute; it will show up on the right.",
+                f"Requested a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
+                f", {int(count)} questions." + (f" {note}" if note else ""),
                 kind="make", artifact_id=new_id,
             )
             thread["messages"].append(reply)

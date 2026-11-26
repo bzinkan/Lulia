@@ -1,12 +1,13 @@
 'use client';
 import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
-import { generationDelayed } from '@/lib/generationProgress.mjs';
+import { generationDelayed, generationMessage } from '@/lib/generationProgress.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 
 const STATUS_ICON = {
   generating: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
   complete: <CheckCircle2 className="w-3.5 h-3.5" />,
   failed: <AlertCircle className="w-3.5 h-3.5" />,
+  unavailable: <AlertCircle className="w-3.5 h-3.5" />,
 };
 
 /**
@@ -46,7 +47,7 @@ export default function TurnMessage({
           style={{ background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}
         >
           {message.kind === 'error' && <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" style={{ color: 'var(--coral)' }} />}
-          {message.text}
+          {generationMessage(message)}
         </div>
 
         {codes.length > 0 && (
@@ -128,11 +129,11 @@ export default function TurnMessage({
             </span>
             <span className="min-w-0">
               <span className="block text-[12.5px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>
-                {delayed ? material + ' is taking longer than usual' : artifact?.status === 'failed' ? material + ' could not be created' : (artifact?.title || 'Your sheet')}
+                {artifact?.status === 'unavailable' ? 'Material unavailable' : delayed ? material + ' is taking longer than usual' : artifact?.status === 'failed' ? material + ' could not be created' : (artifact?.title || 'Your sheet')}
               </span>
               <span className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-light)' }}>
                 {delayed ? <AlertCircle className="w-3.5 h-3.5" /> : STATUS_ICON[artifact?.status] || null}
-                {delayed ? 'View generation status' : artifact?.status === 'generating'
+                {artifact?.status === 'unavailable' ? artifact.error : delayed ? 'View generation status' : artifact?.status === 'generating'
                   ? (artifact?.stage_label || 'Starting…')
                   : artifact?.status === 'failed'
                     ? 'Generation failed'
