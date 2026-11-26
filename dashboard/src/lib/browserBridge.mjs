@@ -12,7 +12,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   let snapshot = {messages:[],status:''};
   let classChoices = [];
   let sequence = 0;
-  let commandPort = null;
+  let receivingCommand = null;
+  let taskOwner = null;
   let siteOwner = null;
   const send = (p, event) => { try { p.postMessage(event); return true; } catch { return false; } };
   function settle(key, ok) {
@@ -31,6 +32,7 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       if (closed || ports.get(id) !== port || retired.has(id)) return;
       // The separate report port can deliver its already-requested fixture during registration.
       if (!ready.has(id) && !['scopeEnded','ready'].includes(msg.type) && !(onReading && msg.type === 'reading')) return;
+      if (taskOwner && taskOwner.port !== port && ['resource','sitePractice','sourceSafetyStop'].includes(msg.type)) return;
       if (msg.type === 'scopeEnded') {
         retired.add(id);
         ready.delete(id);
@@ -50,9 +52,13 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         }
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
       else if (msg.type === 'command' && !onReading && typeof msg.text === 'string') {
-        commandPort = id;
-        onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
-          hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true});
+        // An accepted command publishes its new task ID before awaiting the planner.
+        // A second command rejected while busy must leave the original task's port in place.
+        receivingCommand = {id,port};
+        try {
+          onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
+            hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true});
+        } finally { receivingCommand = null; }
       } else if ((msg.type === 'siteObservation' || msg.type === 'siteResult') && !onReading) {
         if (siteOwner?.port !== port || msg.taskId !== siteOwner.taskId || msg.taskId !== snapshot.taskId || !msg.sessionId) return;
         if (siteOwner.sessionId && siteOwner.sessionId !== msg.sessionId) return;
@@ -97,8 +103,13 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   if (teacherId && classId && runtime?.connect) {
     for (const id of new Set(extensionIds || [])) if (/^[a-p]{32}$/.test(id)) connect(id);
   }
-  async function requestAction(type, fields) {
-    for (const id of ready) {
+  function targetIds(owner) {
+    if (!owner) return ready;
+    return ready.has(owner.id) && ports.get(owner.id) === owner.port ? [owner.id] : [];
+  }
+  async function requestAction(type, fields, taskId) {
+    for (const id of targetIds(taskId && taskOwner)) {
+      if (taskId && snapshot.taskId !== taskId) return false;
       const request = String(++sequence);
       const key = id + ':' + request;
       const ok = await new Promise(resolve => {
@@ -121,6 +132,7 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   }
   return {
     publish(value) {
+      if (value.taskId !== snapshot.taskId) taskOwner = receivingCommand;
       if (siteOwner && value.taskId !== siteOwner.taskId) {
         send(siteOwner.port,{type:'stopSiteWork',taskId:siteOwner.taskId,sessionId:siteOwner.sessionId});
         siteOwner = null;
@@ -132,10 +144,10 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       classChoices = classes;
       for (const id of ready) send(ports.get(id),{type:'classChoices',classes});
     },
-    search(query) { return requestAction('search',{query}); },
-    preparePractice() { return requestAction('preparePractice',{taskId:snapshot.taskId}); },
+    search(query) { return requestAction('search',{query},snapshot.taskId); },
+    preparePractice() { return requestAction('preparePractice',{taskId:snapshot.taskId},snapshot.taskId); },
     beginSiteWork(taskId) {
-      const id = ready.has(commandPort) ? commandPort : ready.values().next().value;
+      const [id] = targetIds(taskOwner);
       if (!id || taskId !== snapshot.taskId) return Promise.resolve(false);
       siteOwner = {id,port:ports.get(id),taskId,sessionId:null};
       return sendToSite('beginSiteWork',{taskId});

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createBrowserTask } from '../src/lib/browserTask.mjs';
 import { connectBrowserBridge } from '../src/lib/browserBridge.mjs';
 
 function connect(options = {}) {
@@ -54,4 +55,96 @@ test('the separate report-only bridge can receive the reviewed fixture and canno
   receive({type:'reading',raw:'reviewed fixture'});
   assert.deepEqual(reads,['pending fixture','reviewed fixture']);
   bridge.close();
+});
+
+function twoCopies(t, onCommand, handlers = {}) {
+  const ids = ['a'.repeat(32), 'b'.repeat(32)];
+  const copies = new Map();
+  const actions = [];
+  const replies = {search:'searched', preparePractice:'practicePrepared', beginSiteWork:'siteWorkStarted',
+    showProviderSteps:'providerStepsShown'};
+  const bridge = connectBrowserBridge({extensionIds:ids, teacherId:'teacher', classId:'class', onCommand, ...handlers}, {
+    connect(id) {
+      const copy = { accepts:true };
+      const port = {
+        onMessage:{addListener(listener) { copy.receive = listener; }},
+        onDisconnect:{addListener(listener) { copy.disconnect = listener; }},
+        disconnect() { copy.disconnect(); },
+        postMessage(message) {
+          if (replies[message.type]) {
+            actions.push([id, message.type]);
+            copy.receive({type:replies[message.type], id:message.id, ok:copy.accepts});
+          }
+        },
+      };
+      copies.set(id, copy);
+      return port;
+    },
+  });
+  t.after(() => bridge.close());
+  for (const copy of copies.values()) copy.receive({type:'ready', schoolSafety:1});
+  return {bridge, ids, copies, actions};
+}
+
+test('two copies keep an accepted panel command on its originating port through planning', async t => {
+  let finishPlanning;
+  const plan = new Promise(resolve => { finishPlanning = resolve; });
+  let completion;
+  const {bridge, ids:[unpacked, store], copies, actions} = twoCopies(t, (...args) => { completion = task.command(...args); });
+  const task = createBrowserTask({classId:'class', api:() => plan,
+    changed:next => bridge.publish(next), search:query => bridge.search(query)});
+  copies.get(store).receive({type:'command', text:'Find fraction strips'});
+  const accepted = completion;
+  copies.get(unpacked).receive({type:'command', text:'Another request while planning'});
+  finishPlanning({steps:['find_resource'], query:'fraction strips'});
+  await accepted;
+  assert.deepEqual(actions, [[store, 'search']]);
+
+  copies.get(store).accepts = false;
+  assert.equal(await bridge.preparePractice(), false);
+  assert.equal(await bridge.beginSiteWork(task.state().taskId), false);
+  assert.deepEqual(actions.slice(1), [[store, 'preparePractice'], [store, 'beginSiteWork']]);
+
+  // Showing a saved plan is an independent dashboard action.
+  assert.equal(await bridge.showProviderSteps({provider:'ixl'}), true);
+  assert.deepEqual(actions.at(-1), [unpacked, 'showProviderSteps']);
+  copies.get(unpacked).accepts = false;
+  copies.get(store).accepts = true;
+  await task.command('Find a resource from the dashboard');
+  assert.deepEqual(actions.slice(-2), [[unpacked, 'search'], [store, 'search']]);
+});
+
+test('losing the originating port blocks pending actions even if the same extension reconnects', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {bridge, ids:[, store], copies, actions} = twoCopies(t, () => bridge.publish({taskId:'owned'}));
+  const origin = copies.get(store);
+  origin.receive({type:'command', text:'Find a resource'});
+  origin.disconnect();
+  t.mock.timers.tick(5000);
+  const replacement = copies.get(store);
+  assert.notEqual(replacement, origin);
+  replacement.receive({type:'ready', schoolSafety:1});
+  assert.equal(await bridge.search('fractions'), false);
+  assert.equal(await bridge.preparePractice(), false);
+  assert.equal(await bridge.beginSiteWork('owned'), false);
+  assert.deepEqual(actions, []);
+});
+
+test('a second paired copy cannot supply page data or a result for the originating task', t => {
+  const sources = [];
+  const {bridge, ids:[other, owner], copies} = twoCopies(t, () => bridge.publish({taskId:'owned'}), {
+    onResource:resource => sources.push(resource.title),
+    onSitePractice:result => sources.push(result.practice),
+    onSourceSafetyStop:() => sources.push('site stopped'),
+  });
+  copies.get(owner).receive({type:'command', text:'Find a resource'});
+  for (const id of [other, owner]) {
+    const copy = copies.get(id);
+    copy.receive({type:'resource', resource:{title:'Fraction strips'}});
+    copy.receive({type:'sitePractice', result:{taskId:'owned', status:'verified', host:'example.org',
+      practice:'Fractions', receiptId:'receipt'}});
+    copy.receive({type:'sourceSafetyStop', taskId:'owned'});
+    if (id === other) assert.deepEqual(sources, []);
+  }
+  assert.deepEqual(sources, ['Fraction strips','Fractions','site stopped']);
 });
