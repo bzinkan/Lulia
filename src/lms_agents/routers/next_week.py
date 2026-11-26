@@ -56,6 +56,7 @@ class PracticeSite(BaseModel):
 
 
 Grouping = Literal["partner", "group", "stations"]
+PrintLook = Literal["retro_earth", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
 
 
 class ClassSettingsRequest(BaseModel):
@@ -63,6 +64,7 @@ class ClassSettingsRequest(BaseModel):
     class_id: str
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
+    print_look: PrintLook | None = None
 
 
 class SlidesRequest(BaseModel):
@@ -93,6 +95,7 @@ class NextWeekPreviewRequest(BaseModel):
     pacing: PacingSelection | None = None
     practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
+    print_look: PrintLook | None = None
 
 
 class NextWeekApproveRequest(BaseModel):
@@ -136,7 +139,7 @@ def _plan_for_teacher(plan_id: str, teacher_id: str) -> dict:
 def _safe_include(include: list[str]) -> list[str]:
     # The week's builder makes sheets and checks; slides are made from a finished sheet
     # after approval (Phase 84), and interactive or forms here only ever made a worksheet.
-    allowed = {"worksheet", "quiz_test", "exit_ticket"}
+    allowed = {"worksheet", "quiz_test", "exit_ticket", "student_slides"}
     mapped = []
     for item in include:
         if item == "video":
@@ -211,7 +214,13 @@ def _class_settings(cls: dict) -> dict:
     return {
         "period_length_minutes": int(cls.get("period_length_minutes") or 50),
         "grouping": [g for g in prefs.get("week_grouping") or [] if g in ("partner", "group", "stations")],
+        "print_look": prefs.get("print_look") if prefs.get("print_look") in _print_looks() else "retro_earth",
     }
+
+
+def _print_looks() -> tuple:
+    from src.lms_agents.tools.sheet_looks import PRINT_LOOKS
+    return PRINT_LOOKS
 
 
 @router.put("/class-settings")
@@ -224,6 +233,13 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
         if req.period_length_minutes is not None:
             cur.execute("UPDATE classes SET period_length_minutes = %s, updated_at = NOW() WHERE class_id = %s::uuid "
                         "AND teacher_id = %s::uuid", (req.period_length_minutes, req.class_id, teacher_id))
+        if req.print_look is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
+                          || jsonb_build_object('print_look', %s::text), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (req.print_look, req.class_id, teacher_id),
+            )
         if req.grouping is not None:
             cur.execute(
                 """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
@@ -382,7 +398,7 @@ def preview_next_week(
         duration_type="week",
         selected_days=selected_days,
         week_start_date=week_start,
-        design_theme="modern_clean",
+        design_theme="retro_earth",
         material_types=_safe_include(req.include),
         content_source=req.content_source,
         custom_prompt=req.custom_prompt,
@@ -392,6 +408,7 @@ def preview_next_week(
         practice=practice,
         grouping=list(dict.fromkeys(req.grouping)),
         materials_by_lesson=True,
+        print_look=req.print_look or _class_settings(cls)["print_look"],
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)

@@ -1,15 +1,22 @@
 """The look of a sheet, by grade band (Phase 39).
 
 One skin for every grade read as machine-made: kindergarten printed in the same
-small type, teal band and standards chips as fifth grade. Two looks replace it
+small type, teal band and standards chips as fifth grade. Four looks replace it
 for the sheet family (worksheet, exit ticket, quiz, task cards, packet, study
-guide) and the slide deck:
+guide) and the slide deck, one for each age:
 
   cut_paper   K-2. Bulletin-board cut-outs: a scalloped trim, chunky rounded
               headings, large literacy letterforms, every question a card with
               a corner tab, the house art in colour.
   workbook    3-5, and grade 6. A page from a printed workbook: black plus one
               ink, a grade tab, thin rules, the house art printed in that ink.
+  field_notes 7-9 (Phase 87). Grown-up but not a test: Space Grotesk titles,
+              Inter text, one orange stripe, outlined numbers, dotted lines.
+  academic    10-12 (Phase 87). An AP or college handout: serif text, a double
+              rule under the title, "1." numbering, small-caps labels.
+
+The two secondary looks carry a "Grade 8 · Science" line over the title and no
+house art, which reads as young for teenagers. Brian chose all four from mockups.
 
 A look is chosen from the sheet's grade, never from a measurement, so a stored
 sheet renders the same every time. It applies when the theme is the default
@@ -31,6 +38,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 from contextvars import ContextVar
 
 from src.lms_agents.tools import sheet_art
@@ -39,9 +47,14 @@ INK = "#3b2a1e"
 SPOT = "#2F7F8C"
 DEFAULT_THEMES = (None, "", "retro_earth")
 INK_SAVER = "ink_saver"
+FULL_COLOUR = "full_colour"
 # What the "Change look" chip offers, in order: {id: label}. The grade look is the default.
-TEACHER_LOOKS = {"retro_earth": "Colour", INK_SAVER: "Ink saver"}
-LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook"}
+# Full colour (Phase 86) is for a teacher with a colour printer: drawings and pictures in colour.
+TEACHER_LOOKS = {"retro_earth": "Standard", FULL_COLOUR: "Full colour", INK_SAVER: "Ink saver"}
+PRINT_LOOKS = tuple(TEACHER_LOOKS)
+LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook", "g79": "field_notes", "g1012": "academic"}
+ART_LOOKS = ("cut_paper", "workbook")                # the house art is for younger children
+EYEBROW_LOOKS = ("field_notes", "academic")         # a "Grade 8 · Science" line over the title
 TWO_COLUMN_STEM = {"cut_paper": 75}      # large type: a stem of up to three lines still sits two across
 PLAIN_KICKERS = {"worksheet", "quiz", "exit ticket", "task cards", "study guide", "homework packet", "answer key"}
 
@@ -61,26 +74,39 @@ def band_of(grade) -> str | None:
     return None
 
 
+def _grade_number(grade) -> int | None:
+    g = str(grade or "").strip().upper().replace("GRADE", "").strip()
+    m = re.fullmatch(r"(\d{1,2})(?:ST|ND|RD|TH)?", g)
+    return int(m.group(1)) if m else None
+
+
 def look_band(grade) -> str | None:
-    """The band whose look a grade wears: its own for K-2 and 3-5, and 3-5 for
-    grade 6. Brian's choice (2026-11-11): 6th graders get the workbook page, not
-    the plain sheet; grades 7 and up keep the classic sheet. Slide sizes still
-    follow the deck's own band (6-8), only the look is borrowed."""
+    """The band whose look a grade wears: its own for K-2 and 3-5, 3-5 for grade
+    6 (Brian, 2026-11-11: 6th graders get the workbook page), 7-9 and 10-12 for
+    the secondary grades (Brian, 2026-11-26: "all should look somewhat different
+    according to age level"). These are look bands only: slide sizes still follow
+    the deck's own band (6-8, 9-12)."""
     band = band_of(grade)
     if band:
         return band
-    g = str(grade or "").strip().upper().replace("GRADE", "").strip()
-    return "g35" if g == "6" else None
+    n = _grade_number(grade)
+    if n == 6:
+        return "g35"
+    if n in (7, 8, 9):
+        return "g79"
+    if n in (10, 11, 12):
+        return "g1012"
+    return None
 
 
 def base_theme(theme):
-    """The theme a render runs in. Ink saver is the default theme (so the grade
-    look applies) with a stylesheet on top; a deck never wears it."""
-    return "retro_earth" if theme == INK_SAVER else theme
+    """The theme a render runs in. Ink saver and full colour are the default theme
+    (so the grade look applies) with a stylesheet on top; a deck never wears them."""
+    return "retro_earth" if theme in (INK_SAVER, FULL_COLOUR) else theme
 
 
 def look_label(theme) -> str:
-    return TEACHER_LOOKS.get(theme or "retro_earth", "Colour")
+    return TEACHER_LOOKS.get(theme or "retro_earth", "Standard")
 
 
 _INK_SAVER_CSS = """
@@ -105,6 +131,37 @@ def apply_ink_saver(html_doc: str) -> str:
     if "</head>" in html_doc:
         return html_doc.replace("</head>", _INK_SAVER_CSS + "</head>", 1)
     return _INK_SAVER_CSS + html_doc
+
+
+_FULL_COLOUR_CSS = """
+<style id="full-colour">
+/* Full colour (Phase 86), for a colour printer: a library diagram prints its colour
+   copy and a picture its flat colour at every grade, as slides show them. The page
+   is the grade's own look; only the drawings change. */
+.library-diagram .diagram-colour { display: inline !important; }
+.library-diagram .diagram-ink { display: none !important; }
+.pic-flat { display: inline !important; }
+.pic-ink { display: none !important; }
+</style>
+"""
+
+
+def apply_full_colour(html_doc: str) -> str:
+    """Add the full colour stylesheet to a rendered sheet. Last in <head>, so it wins."""
+    if 'id="full-colour"' in html_doc:
+        return html_doc
+    if "</head>" in html_doc:
+        return html_doc.replace("</head>", _FULL_COLOUR_CSS + "</head>", 1)
+    return _FULL_COLOUR_CSS + html_doc
+
+
+def apply_print_look(html_doc: str, theme) -> str:
+    """A sheet's print look on top of its render: ink saver, full colour, or nothing."""
+    if theme == INK_SAVER:
+        return apply_ink_saver(html_doc)
+    if theme == FULL_COLOUR:
+        return apply_full_colour(html_doc)
+    return html_doc
 
 
 def meta_from(work_order) -> dict:
@@ -184,6 +241,22 @@ def _grade_label(grade) -> str:
     return "K" if g in ("K", "KG", "KINDERGARTEN", "0") else g
 
 
+# A secondary class's subject is often a course ("Chemistry", "Algebra I"): it prints
+# as the teacher named it, and only the long generic names are shortened.
+_SUBJECT_NAMES = {"math": "Math", "mathematics": "Math", "ela": "English", "english language arts": "English",
+                  "language arts": "English", "english": "English", "reading": "Reading", "science": "Science",
+                  "social studies": "Social Studies", "social": "Social Studies"}
+
+
+def _eyebrow(m: dict) -> str:
+    """The "Grade 8 · Science" line over a secondary sheet's title."""
+    n = _grade_number(m.get("grade"))
+    raw = " ".join(str(m.get("subject") or "").split())
+    subject = _SUBJECT_NAMES.get(raw.lower(), raw[:40])
+    text = " · ".join(p for p in (f"Grade {n}" if n else "", subject) if p)
+    return f'<div class="lk-eyebrow">{html.escape(text)}</div>' if text else ""
+
+
 def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool = False, score: str | None = None) -> str:
     """The look's header in place of the classic band and name bar. `title` is
     trusted HTML-safe text as the renderers pass it."""
@@ -199,16 +272,17 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
     if score:
         name += f'<span class="lk-score">Score<i></i>/ {html.escape(str(score))}</span>'
     art = ""
-    if not slim and cover:
+    if not slim and cover and look in ART_LOOKS:
         ink = SPOT if look == "workbook" else None
         art = sheet_art.img(sheet_art.pick(title, m.get("topic"), m.get("subject")), ink)
     tab = ""
     if look == "workbook" and not slim:
         grade, subject = _grade_label(m.get("grade")), _subject_label(m.get("subject"))
         tab = f'<div class="lk-tab"><b>{html.escape(grade)}</b><span>{html.escape(subject)}</span></div>' if grade else ""
+    eyebrow = _eyebrow(m) if look in EYEBROW_LOOKS and not slim and cover else ""
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
-    title_html = f'<div class="lk-title {size}"><h1>{title}{ak}</h1>{kick}</div>'
+    title_html = f'<div class="lk-title {size}">{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'
     name_html = "" if answer_key else f'<div class="lk-name">{name}</div>'
     if look == "workbook":
         return f'<div class="{cls}">{tab}{title_html}{name_html}{art}</div>'
@@ -371,7 +445,140 @@ body.look-workbook .shape-c2 { --shape-fill: #DCEDEF; }
 body.look-workbook { --pic-tile: #DCEDEF; --pic-tile-radius: 8px; }
 """
 
-_CSS = {"cut_paper": _CUT_PAPER, "workbook": _WORKBOOK}
+_FIELD_NOTES = """
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap');
+body.look-field_notes { --t-primary: #D9622B; --t-primary-light: #EBA27F; --t-primary-lighter: #F6D3C0; --t-primary-lightest: #FCEDE4;
+  --t-primary-bg: #FFF7F2; --t-primary-dark: #9E3F14; --t-primary-darkest: #151515; --t-heading-font: 'Space Grotesk', sans-serif;
+  --t-body-font: 'Inter', sans-serif; --t-bg: #fff; --t-bg-tint: #FFF7F2; --t-text: #151515; --t-text-secondary: #555; --t-text-muted: #777;
+  --t-border: #DADADA; --t-border-light: #F0F0F0; --t-band: #151515; --t-band2: #FCEDE4; --t-accent2: #D9622B; --t-success: #9E3F14; }
+body.look-field_notes .page.sheet { font: 400 10.5pt/1.5 'Inter', sans-serif; color: #151515; background: #fff; }
+body.look-field_notes .sheet-namebar { display: none; }
+body.look-field_notes .lk-head { display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; align-items: end; border-left: 10px solid #D9622B;
+  padding: 2px 0 2px 16px; margin: 0 0 18px; }
+body.look-field_notes .lk-eyebrow { font: 700 9pt 'Space Grotesk', sans-serif; letter-spacing: .14em; text-transform: uppercase; color: #D9622B; }
+body.look-field_notes .lk-title h1 { font: 700 23pt/1.08 'Space Grotesk', sans-serif; letter-spacing: -0.02em; margin: 2px 0 0; color: #151515; }
+body.look-field_notes .lk-title.t-s h1 { font-size: 28pt; }
+body.look-field_notes .lk-title.t-xl h1 { font-size: 18pt; }
+body.look-field_notes .lk-kicker { font: 500 10pt 'Inter', sans-serif; color: #555; margin-top: 2px; }
+body.look-field_notes .lk-name { font: 600 9pt 'Inter', sans-serif; display: grid; gap: 6px; }
+body.look-field_notes .lk-name span { display: flex; gap: 8px; align-items: flex-end; white-space: nowrap; }
+body.look-field_notes .lk-name i { display: block; width: 1.8in; height: 16px; border-bottom: 1.4px solid #151515; }
+body.look-field_notes .lk-name .lk-score i { width: 0.6in; }
+body.look-field_notes .lk-head.slim { border-left-width: 6px; padding-left: 12px; margin-bottom: 10px; }
+body.look-field_notes .lk-head.slim .lk-title h1 { font-size: 15pt; }
+body.look-field_notes .lk-head.slim .lk-name { grid-template-columns: auto auto; gap: 2px 14px; }
+body.look-field_notes .lk-head.slim .lk-name i { width: 1.3in; }
+body.look-field_notes .sheet .instructions { background: #FFF7F2; border: none; border-radius: 6px; padding: 8px 12px; margin: 0 0 12px;
+  font: 500 10.5pt/1.45 'Inter', sans-serif; color: #151515; }
+body.look-field_notes .sheet .question, body.look-field_notes .sheet .question:last-of-type { border: none; border-top: 1px solid #E5E5E5;
+  margin: 0; padding: 12px 0; }
+body.look-field_notes .sheet .q-row { gap: 28px; }
+body.look-field_notes .sheet .q-row > .question { flex: 0 0 calc(50% - 14px); border-bottom: none; }
+body.look-field_notes .sheet .question > div:first-child { display: flex; align-items: flex-start; gap: 10px; }
+body.look-field_notes .sheet .qnum { flex: none; width: 24px; height: 24px; margin: 0; background: #fff; color: #151515; border: 2px solid #151515;
+  border-radius: 5px; font: 700 10.5pt/1 'Space Grotesk', sans-serif; }
+body.look-field_notes .sheet .question-text { flex: 1; font: 500 10.5pt/1.5 'Inter', sans-serif; padding-top: 2px; }
+body.look-field_notes .sheet .pts { font: 600 8.5pt 'Inter', sans-serif; color: #777; margin: 4px 0 0 8px; flex: none; }
+body.look-field_notes .sheet .question-visual, body.look-field_notes .sheet .q-row .question-visual { margin: 8px 0 6px 34px; }
+body.look-field_notes .sheet .answer-line, body.look-field_notes .sheet .q-row .answer-line { margin: 8px 0 0 34px; height: 26px;
+  border-bottom: 1.4px dotted #555; }
+body.look-field_notes .sheet .answer-lines-multi { margin: 6px 0 0 34px; }
+body.look-field_notes .sheet .answer-lines-multi .line { height: 26px; border-bottom: 1.4px dotted #555; }
+body.look-field_notes .sheet .cer .answer-lines-multi { margin: 6px 0 0; }
+body.look-field_notes .sheet .key-answer { margin: 6px 0 0 34px; font: 600 10.5pt 'Inter', sans-serif; }
+body.look-field_notes .sheet .scaffold, body.look-field_notes .sheet .study-box { background: #FFF7F2; border: none; border-left: 5px solid #D9622B;
+  border-radius: 0; padding: 10px 14px; font: 400 10pt/1.5 'Inter', sans-serif; }
+body.look-field_notes .sheet .scaffold-title, body.look-field_notes .sheet .study-box .box-title { font: 700 11pt 'Space Grotesk', sans-serif; color: #151515; }
+body.look-field_notes .sheet .passage.reading { background: #fff; border: 1px solid #DADADA; border-radius: 6px; font: 400 10.5pt/1.65 'Inter', sans-serif; }
+body.look-field_notes .sheet .passage-title, body.look-field_notes .sheet .week-title, body.look-field_notes .sheet .try-label {
+  font: 700 12pt 'Space Grotesk', sans-serif; color: #151515; }
+body.look-field_notes .sheet .pnum { background: #D9622B; color: #fff; }
+body.look-field_notes .sheet .word-bank { border: 1px solid #DADADA; border-radius: 6px; background: #fff; }
+body.look-field_notes .sheet .word-bank-word { border: 1.4px solid #151515; border-radius: 5px; font-weight: 600; }
+body.look-field_notes .sheet .day-head { background: #FFF7F2; border-left: 5px solid #D9622B; border-radius: 0; }
+body.look-field_notes .sheet .day-head .day-name { font: 700 15pt 'Space Grotesk', sans-serif; color: #151515; }
+body.look-field_notes .sheet .ticket .question { padding: 7px 0 8px; }
+body.look-field_notes .sheet .ticket .question-text { font-size: 10pt; }
+body.look-field_notes .sheet .packet-grid .question { border: 1px solid #BDBDBD; border-radius: 6px; padding: 10px 12px 12px; margin: 0; }
+body.look-field_notes .sheet .packet-grid .question-visual, body.look-field_notes .sheet .packet-grid .answer-line { margin-left: 0; }
+body.look-field_notes .sheet .packet-grid .answer-line { margin-top: auto; }
+body.look-field_notes .sheet .packet-grid .closing-cell > div:first-child { display: block; }
+body.look-field_notes .sheet .card.task-card { border: 1.4px solid #151515; border-radius: 6px; }
+body.look-field_notes .sheet .card.task-card .question-text { font-size: 10pt; }
+body.look-field_notes .sheet .card.task-card .answer-line, body.look-field_notes .sheet .card.task-card .key-answer { margin-left: 0; }
+body.look-field_notes .sheet .rec-box .fill { border-bottom: 1.4px dotted #555; }
+body.look-field_notes .sheet .footer { font: 400 8pt 'Inter', sans-serif; color: #777; border-top: 1px solid #E5E5E5; padding-top: 6px; margin-top: 12px; }
+body.look-field_notes .sheet .footer .standard-badge, body.look-field_notes .sheet .footer .code { border: none; background: none; padding: 0 3px; color: inherit; font-weight: 400; font-size: inherit; }
+"""
+
+_ACADEMIC = """
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&family=Source+Sans+3:wght@600&display=swap');
+body.look-academic { --t-primary: #1B2A4A; --t-primary-light: #5B6B8C; --t-primary-lighter: #C9CFDB; --t-primary-lightest: #EEF0F4;
+  --t-primary-bg: #F7F7F5; --t-primary-dark: #111B30; --t-primary-darkest: #111; --t-heading-font: 'Source Serif 4', Georgia, serif;
+  --t-body-font: 'Source Serif 4', Georgia, serif; --t-bg: #fff; --t-bg-tint: #F7F7F5; --t-text: #111; --t-text-secondary: #444; --t-text-muted: #666;
+  --t-border: #BBB; --t-border-light: #DDD; --t-band: #111; --t-band2: #EEF0F4; --t-accent2: #1B2A4A; --t-success: #1B2A4A; }
+body.look-academic .page.sheet { font: 400 11pt/1.55 'Source Serif 4', Georgia, serif; color: #111; background: #fff; }
+body.look-academic .sheet-namebar { display: none; }
+body.look-academic .lk-head { display: grid; grid-template-columns: 1fr auto; gap: 4px 28px; align-items: end; border-bottom: 3px double #111;
+  padding: 0 0 10px; margin: 0 0 16px; }
+body.look-academic .lk-eyebrow { font: 600 8.5pt 'Source Sans 3', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #1B2A4A; }
+body.look-academic .lk-title h1 { font: 700 21pt/1.12 'Source Serif 4', Georgia, serif; margin: 3px 0 0; color: #111; }
+body.look-academic .lk-title.t-s h1 { font-size: 26pt; }
+body.look-academic .lk-title.t-xl h1 { font-size: 17pt; }
+body.look-academic .lk-kicker { font: italic 400 11pt 'Source Serif 4', Georgia, serif; color: #444; margin-top: 2px; }
+body.look-academic .lk-name { font: 400 10pt 'Source Serif 4', Georgia, serif; display: grid; gap: 6px; }
+body.look-academic .lk-name span { display: flex; gap: 8px; align-items: flex-end; white-space: nowrap; }
+body.look-academic .lk-name i { display: block; width: 1.9in; height: 16px; border-bottom: 0.9px solid #111; }
+body.look-academic .lk-name .lk-score i { width: 0.6in; }
+body.look-academic .lk-head.slim { padding-bottom: 6px; margin-bottom: 10px; }
+body.look-academic .lk-head.slim .lk-title h1 { font-size: 15pt; }
+body.look-academic .lk-head.slim .lk-name { grid-template-columns: auto auto; gap: 2px 14px; }
+body.look-academic .lk-head.slim .lk-name i { width: 1.3in; }
+body.look-academic .sheet .instructions { background: none; border: none; border-radius: 0; padding: 0; margin: 0 0 12px;
+  font: italic 400 11pt/1.45 'Source Serif 4', Georgia, serif; color: #222; }
+body.look-academic .sheet .question, body.look-academic .sheet .question:last-of-type { border: none; margin: 0; padding: 9px 0 11px; }
+body.look-academic .sheet .q-row { gap: 28px; }
+body.look-academic .sheet .q-row > .question { flex: 0 0 calc(50% - 14px); border-bottom: none; }
+body.look-academic .sheet .question > div:first-child { display: flex; align-items: baseline; gap: 6px; }
+body.look-academic .sheet .qnum { display: inline-block; flex: none; width: auto; min-width: 26px; height: auto; margin: 0; background: none;
+  color: #111; border-radius: 0; font: 700 11pt/1.55 'Source Serif 4', Georgia, serif; }
+body.look-academic .sheet .qnum::after { content: "."; }
+body.look-academic .sheet .question-text { flex: 1; font: 400 11pt/1.55 'Source Serif 4', Georgia, serif; }
+body.look-academic .sheet .pts { font: italic 400 9.5pt 'Source Serif 4', Georgia, serif; color: #444; margin: 0 0 0 8px; flex: none; }
+body.look-academic .sheet .question-visual, body.look-academic .sheet .q-row .question-visual { margin: 8px 0 6px 32px; }
+body.look-academic .sheet .answer-line, body.look-academic .sheet .q-row .answer-line { margin: 8px 0 0 32px; height: 26px; border-bottom: 0.9px solid #888; }
+body.look-academic .sheet .answer-lines-multi { margin: 6px 0 0 32px; }
+body.look-academic .sheet .answer-lines-multi .line { height: 26px; border-bottom: 0.9px solid #888; }
+body.look-academic .sheet .cer .answer-lines-multi { margin: 6px 0 0; }
+body.look-academic .sheet .key-answer { margin: 6px 0 0 32px; font: 600 11pt 'Source Serif 4', Georgia, serif; }
+body.look-academic .sheet .scaffold, body.look-academic .sheet .study-box { background: none; border: 1px solid #111; border-radius: 0; padding: 10px 14px;
+  font: 400 10.5pt/1.5 'Source Serif 4', Georgia, serif; }
+body.look-academic .sheet .scaffold-title, body.look-academic .sheet .study-box .box-title { font: 600 8.5pt 'Source Sans 3', sans-serif;
+  letter-spacing: .14em; text-transform: uppercase; color: #1B2A4A; }
+body.look-academic .sheet .passage.reading { background: none; border: none; border-left: 2px solid #1B2A4A; border-radius: 0; padding: 4px 0 4px 16px;
+  font: 400 10.5pt/1.6 'Source Serif 4', Georgia, serif; }
+body.look-academic .sheet .passage-title, body.look-academic .sheet .week-title, body.look-academic .sheet .try-label {
+  font: 700 12pt 'Source Serif 4', Georgia, serif; color: #111; }
+body.look-academic .sheet .pnum { background: none; color: #666; font: 600 8pt 'Source Sans 3', sans-serif; }
+body.look-academic .sheet .word-bank { border: 1px solid #111; border-radius: 0; background: #fff; }
+body.look-academic .sheet .word-bank-word { border: 0.9px solid #888; border-radius: 0; font-weight: 600; }
+body.look-academic .sheet .day-head { background: none; border: none; border-bottom: 1px solid #111; border-radius: 0; padding: 4px 0 6px; }
+body.look-academic .sheet .day-head .day-name { font: 700 14pt 'Source Serif 4', Georgia, serif; color: #111; }
+body.look-academic .sheet .ticket .question { padding: 6px 0 7px; }
+body.look-academic .sheet .ticket .question-text { font-size: 10.5pt; }
+body.look-academic .sheet .packet-grid .question { border: 1px solid #111; border-radius: 0; padding: 10px 12px 12px; margin: 0; }
+body.look-academic .sheet .packet-grid .question-visual, body.look-academic .sheet .packet-grid .answer-line { margin-left: 0; }
+body.look-academic .sheet .packet-grid .answer-line { margin-top: auto; }
+body.look-academic .sheet .packet-grid .closing-cell > div:first-child { display: block; }
+body.look-academic .sheet .card.task-card { border: 1px solid #111; border-radius: 0; }
+body.look-academic .sheet .card.task-card .question-text { font-size: 10.5pt; }
+body.look-academic .sheet .card.task-card .answer-line, body.look-academic .sheet .card.task-card .key-answer { margin-left: 0; }
+body.look-academic .sheet .rec-box .fill { border-bottom: 0.9px solid #111; }
+body.look-academic .sheet .footer { font: 400 8pt 'Source Serif 4', Georgia, serif; color: #666; border-top: 0.8px solid #999; padding-top: 6px; margin-top: 12px; }
+body.look-academic .sheet .footer .standard-badge, body.look-academic .sheet .footer .code { border: none; background: none; padding: 0 3px; color: inherit; font-weight: 400; font-size: inherit; }
+"""
+
+_CSS = {"cut_paper": _CUT_PAPER, "workbook": _WORKBOOK, "field_notes": _FIELD_NOTES, "academic": _ACADEMIC}
 
 
 def css() -> str:
@@ -435,10 +642,63 @@ _SLIDE_WORKBOOK = """
 .passage-text{font-weight:300;} .passage-text .pn{color:#2F7F8C;}
 """
 
-_SLIDE_CSS = {"k2": _SLIDE_CUT_PAPER, "g35": _SLIDE_WORKBOOK}
+_SLIDE_FIELD_NOTES = """
+.slide{background:#fff;font-family:'Inter',sans-serif;color:#151515;--t-primary:#D9622B;--t-primary-light:#EBA27F;--t-primary-lighter:#F6D3C0;
+  --t-primary-lightest:#FCEDE4;--t-primary-bg:#FFF7F2;--t-primary-dark:#9E3F14;--t-primary-darkest:#151515;--t-text:#151515;--t-border:#DADADA;--t-bg:#fff;--t-bg-tint:#FFF7F2;}
+.accent{height:16px;background:#D9622B;}
+.chip{font-family:'Space Grotesk',sans-serif;font-weight:700;color:#D9622B;letter-spacing:.14em;}
+.chip .q{color:#151515;}
+.title-main,.teach-title,.passage-title{font-family:'Space Grotesk',sans-serif;font-weight:700;letter-spacing:-.02em;color:#151515;}
+.title-main{border-left:22px solid #D9622B;padding-left:40px;}
+.title-sub{padding-left:62px;color:#555;font-family:'Inter',sans-serif;font-weight:500;}
+.title-brand{color:#D9622B;font-family:'Space Grotesk',sans-serif;}
+.teach-title{border-left:14px solid #D9622B;padding-left:28px;}
+.bullets li{font-weight:500;padding-left:64px;}
+.bullets li::before{border-radius:6px;width:30px;height:30px;top:.32em;background:#fff;border:4px solid #151515;box-sizing:border-box;}
+.vcol{background:#FFF7F2;border-radius:12px;padding:36px;}
+.prompt,.objective,.closing,.problem{font-family:'Space Grotesk',sans-serif;font-weight:700;color:#151515;}
+.objective .lead{color:#D9622B;font-family:'Space Grotesk',sans-serif;}
+.vocab span{background:#fff;border:4px solid #151515;border-radius:10px;color:#151515;font-family:'Space Grotesk',sans-serif;}
+.steps{font-weight:500;} .steps li::marker{color:#D9622B;font-weight:700;}
+.result{background:#D9622B;border-radius:10px;}
+.answerbox{background:#FFF7F2;border:4px dotted #D9622B;border-radius:10px;color:#9E3F14;font-family:'Space Grotesk',sans-serif;}
+.answerbox.teacher{border:4px solid #151515;color:#151515;} .answerbox.teacher .lab{color:#D9622B;}
+.key-row{border-bottom:3px dotted #BDBDBD;} .key-row .n{background:#fff;color:#151515;border:4px solid #151515;border-radius:10px;box-sizing:border-box;}
+.passage-text{font-weight:400;} .passage-text .pn{color:#D9622B;}
+"""
+
+_SLIDE_ACADEMIC = """
+.slide{background:#FBFAF7;font-family:'Source Serif 4',Georgia,serif;color:#111;--t-primary:#1B2A4A;--t-primary-light:#5B6B8C;--t-primary-lighter:#C9CFDB;
+  --t-primary-lightest:#EEF0F4;--t-primary-bg:#F7F7F5;--t-primary-dark:#111B30;--t-primary-darkest:#111;--t-text:#111;--t-border:#BBB;--t-bg:#fff;--t-bg-tint:#F7F7F5;}
+.accent{height:12px;background:none;border-top:2px solid #111;border-bottom:2px solid #111;margin:56px 80px 0;box-sizing:border-box;}
+.chip{font-family:'Source Sans 3',sans-serif;font-weight:600;color:#1B2A4A;letter-spacing:.16em;}
+.chip .q{color:#111;}
+.title-main,.teach-title,.passage-title{font-family:'Source Serif 4',Georgia,serif;font-weight:700;color:#111;}
+.title-sub{font-family:'Source Serif 4',Georgia,serif;font-style:italic;font-weight:400;color:#444;}
+.title-brand{color:#1B2A4A;font-family:'Source Sans 3',sans-serif;}
+.teach-title{border-bottom:2px solid #111;padding-bottom:18px;}
+.bullets li{font-weight:400;padding-left:56px;}
+.bullets li::before{content:"\\2014";background:none;width:auto;height:auto;top:0;border-radius:0;color:#1B2A4A;font-weight:700;}
+.vcol{background:#fff;border:2px solid #111;padding:36px;}
+.prompt,.objective,.closing,.problem{font-family:'Source Serif 4',Georgia,serif;font-weight:600;color:#111;}
+.objective .lead{font-family:'Source Sans 3',sans-serif;color:#1B2A4A;}
+.vocab span{background:#fff;border:2px solid #111;border-radius:0;color:#111;font-weight:600;}
+.steps{font-weight:400;} .steps li::marker{color:#1B2A4A;font-weight:700;}
+.result{background:#1B2A4A;border-radius:0;}
+.answerbox{background:#fff;border:3px dashed #5B6B8C;border-radius:0;color:#1B2A4A;font-family:'Source Sans 3',sans-serif;}
+.answerbox.teacher{border:3px solid #111;color:#111;font-family:'Source Serif 4',Georgia,serif;}
+.answerbox.teacher .lab{color:#1B2A4A;font-family:'Source Sans 3',sans-serif;}
+.key-row{border-bottom:2px solid #DDD;} .key-row .n{background:none;color:#111;border:3px solid #111;}
+.passage-text{font-weight:400;} .passage-text .pn{color:#666;font-family:'Source Sans 3',sans-serif;}
+"""
+
+_SLIDE_CSS = {"k2": _SLIDE_CUT_PAPER, "g35": _SLIDE_WORKBOOK, "g79": _SLIDE_FIELD_NOTES, "g1012": _SLIDE_ACADEMIC}
 _SLIDE_FONTS = {
     "k2": "@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Andika:wght@400;700&display=swap');",
     "g35": "@import url('https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;600;800&display=swap');",
+    "g79": "@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap');",
+    "g1012": ("@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;"
+              "0,8..60,700;1,8..60,400&family=Source+Sans+3:wght@600&display=swap');"),
 }
 
 

@@ -818,6 +818,46 @@ async def check_key(
     }
 
 
+@router.get("/{assignment_id}/student-slides")
+async def assignment_student_slides(
+    assignment_id: UUID,
+    download: bool = False,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A sheet as student slides for Chromebooks (Phase 85): one slide a question with a
+    box to type in, no answers, no model call. Owner only; cached per version."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
+        "answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(teacher_id) != str(row["teacher_id"]):
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
+    download_name = None
+    if download:
+        safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
+        download_name = f"{safe_title} - Student slides.pptx"
+    try:
+        info = await asyncio.to_thread(ensure_student_slides, str(assignment_id), dict(row), download_name=download_name)
+    except StudentSlidesUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - surface build/storage failures as 502
+        log.error(f"[Assignments] student slides failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": "The student slides could not be made. Try again."}, status_code=502)
+    from src.lms_agents.tools.assignment_events import record as record_event
+    record_event("student_slides", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
+                 download=bool(download), cached=info.get("cached"))
+    return {"assignment_id": str(assignment_id), "version": info["version"], "pptx_url": info["url"],
+            "cached": info["cached"]}
+
+
 @router.get("/{assignment_id}/pptx")
 async def assignment_pptx(
     assignment_id: UUID,

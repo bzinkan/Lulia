@@ -57,7 +57,9 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
     if by_lesson:
         lines.append(
             "- MATERIALS: give a worksheet on the first day of a lesson (a lesson over several days shares it), an "
-            "exit ticket to close every lesson day, and a quiz instead of the exit ticket on a test day. Do not plan slides."
+            "exit ticket to close every lesson day, and a quiz instead of the exit ticket on a test day. When "
+            "student_slides is available, the first day of a lesson also gets one: a separate Chromebook activity "
+            "students type answers into, with questions of its own. Do not plan teaching slides."
         )
     return "\n".join(lines) + "\n"
 
@@ -125,8 +127,11 @@ def _template(order: dict) -> str:
 
 
 def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
-    """Each day's work orders, decided by code from the teacher's choices (see module doc)."""
+    """Each day's work orders, decided by code from the teacher's choices (see module doc).
+    Student slides (Phase 85) are a separate Chromebook activity, once per lesson like
+    the worksheet, with questions of their own."""
     want_sheet, want_check = "worksheet" in include, "quiz_test" in include
+    want_slides = "student_slides" in include
     seen_lessons: set[str] = set()
     out = []
     for day in days:
@@ -136,14 +141,16 @@ def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
         paced = day.get("pacing_lesson") or {}
         test_day = paced.get("kind") == "assessment" or (not paced and any(_template(o) == "quiz_test" for o in orders))
         settled = []
-        if want_sheet:
+        lesson = str(paced.get("lesson_id") or "")
+        first_day = not lesson or lesson not in seen_lessons
+        if lesson:
+            seen_lessons.add(lesson)
+        if want_sheet and first_day and not test_day:
             sheets = [o for o in orders if _template(o) in WORKSHEETS]
-            lesson = str(paced.get("lesson_id") or "")
-            first_day = not lesson or lesson not in seen_lessons
-            if first_day and not test_day:
-                settled.append(sheets[0] if sheets else _order("worksheet", codes, 10))
-            if lesson:
-                seen_lessons.add(lesson)
+            settled.append(sheets[0] if sheets else _order("worksheet", codes, 10))
+        if want_slides and first_day and not test_day:
+            slides = [o for o in orders if _template(o) == "student_slides"]
+            settled.append(slides[0] if slides else _order("student_slides", codes, 8))
         if want_check:
             kind = "quiz_test" if test_day else "exit_ticket"
             same = [o for o in orders if _template(o) == kind]

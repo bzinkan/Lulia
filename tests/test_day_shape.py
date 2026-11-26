@@ -15,7 +15,7 @@ def test_the_planner_is_told_the_days_shape():
     assert "no phase is longer than 30 minutes" in text and "A 90-minute class has about 3 activities" in text
     assert '"I can"' in text
     assert "partner work, stations" in text and "3 or 4 named stations" in text
-    assert "Do not plan slides" in text
+    assert "Do not plan teaching slides" in text and "Chromebook activity" in text
     short = day_shape.prompt_section(40)
     assert "lasts 5 minutes" in short and "GROUPING" not in short and "MATERIALS" not in short
 
@@ -90,9 +90,10 @@ def test_class_length_and_grouping_are_kept_on_the_class_and_reach_the_planner(m
     saved = client.put("/api/v1/next-week/class-settings",
                        json={"class_id": class_id, "period_length_minutes": 90, "grouping": ["partner", "stations"]})
     assert saved.status_code == 200, saved.text
-    assert saved.json() == {"period_length_minutes": 90, "grouping": ["partner", "stations"]}
+    assert saved.json() == {"period_length_minutes": 90, "grouping": ["partner", "stations"], "print_look": "retro_earth"}
     focus = client.get("/api/v1/next-week/focus", params={"class_id": class_id}).json()
-    assert focus["class_settings"] == {"period_length_minutes": 90, "grouping": ["partner", "stations"]}
+    assert focus["class_settings"] == {"period_length_minutes": 90, "grouping": ["partner", "stations"],
+                                       "print_look": "retro_earth"}
     assert client.put("/api/v1/next-week/class-settings",
                       json={"class_id": class_id, "period_length_minutes": 5}).status_code == 422
 

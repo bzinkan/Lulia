@@ -159,6 +159,9 @@ def looks_like_slides(text: str) -> bool:
 _INK_SAVER_RE = re.compile(
     r"\b(?:ink[- ]?sav(?:er|ing)|sav(?:e|es|ing) (?:on )?(?:ink|toner)|black[- ](?:and|&|n)[- ]white|b ?& ?w|"
     r"gr[ae]yscale|(?:no|without|less) (?:colou?r|ink))\b", re.IGNORECASE)
+# "full colour", "colour printer", "print it in color" (Phase 86).
+_FULL_COLOUR_RE = re.compile(
+    r"\b(?:full[- ]colou?r|colou?r printer|(?:print|printed|printing) (?:it |this |them )?in colou?r)\b", re.IGNORECASE)
 _COLOUR_BACK_RE = re.compile(
     r"\b(?:(?:back (?:to|in)|in|with|add|put) (?:the )?colou?r|colou?r (?:version|look|again|back)|"
     r"(?:undo|remove|turn off|no|not) (?:the )?ink[- ]?saver)\b", re.IGNORECASE)
@@ -167,6 +170,8 @@ _COLOUR_BACK_RE = re.compile(
 def look_from_text(text: str) -> str | None:
     """The look a message asks for, or None. Only looks the chip offers."""
     t = text or ""
+    if _FULL_COLOUR_RE.search(t):
+        return "full_colour"
     if _COLOUR_BACK_RE.search(t):
         return "retro_earth"
     if _INK_SAVER_RE.search(t):

@@ -291,8 +291,9 @@ def band_for(grade) -> str:
 
 
 def look_band_for(grade) -> str:
-    """The band whose look a deck wears: the grade's own, except grade 6, which
-    wears the 3-5 workbook look (`sheet_looks.look_band`)."""
+    """The band whose look a deck wears (`sheet_looks.look_band`): K-2 and 3-5
+    their own, grade 6 the 3-5 workbook look, 7-9 field notes, 10-12 academic.
+    A deck's sizes still follow `band_for`."""
     return looks.look_band(grade) or band_for(grade)
 
 

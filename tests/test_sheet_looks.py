@@ -1,9 +1,11 @@
-"""The look of a sheet by grade band (Phase 39): cut paper for K-2, workbook for 3-5.
+"""The look of a sheet by grade band (Phase 39): cut paper for K-2, workbook for 3-6,
+field notes for 7-9 and academic for 10-12 (Phase 87).
 
-Brian picked the two looks from mockups (review_set/mockups). These tests pin what
-makes them looks and not themes: the grade decides, a chosen theme or no grade
-keeps the classic sheet, the student's copy sheds what is for the teacher, the
-header carries the house art, and the same work order always renders the same bytes.
+Brian picked the looks from mockups (review_set/mockups, review_set/looks_7_12). These
+tests pin what makes them looks and not themes: the grade decides, a chosen theme or
+no grade keeps the classic sheet, the student's copy sheds what is for the teacher,
+the younger looks' header carries the house art (the secondary ones a grade line
+instead), and the same work order always renders the same bytes.
 
 Unit tests render through the Python templates (no LLM, no DB). The last test
 prints real PDFs; it skips without Chromium.
@@ -24,6 +26,8 @@ K = {"grade": "K", "subject": "Math", "topic": "2D shapes"}
 G4 = {"grade": "4", "subject": "Mathematics", "topic": "comparing fractions"}
 G6 = {"grade": "6", "subject": "Science", "topic": "cells"}
 G7 = {"grade": "7", "subject": "Science", "topic": "cells"}
+G8 = {"grade": "8", "subject": "Science", "topic": "speed, distance and time"}
+G11 = {"grade": "11", "subject": "Chemistry", "topic": "stoichiometry"}
 FAMILY = ["worksheet", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide"]
 
 
@@ -55,10 +59,12 @@ def test_band_and_look_selection(monkeypatch):
     assert [looks.band_of(g) for g in ("K", "kindergarten", "1", "2", "Grade 3", "5", "6", "", None)] == \
         ["k2", "k2", "k2", "k2", "g35", "g35", None, None, None]
     assert looks.look_for(K, "retro_earth") == "cut_paper" and looks.look_for(G4, None) == "workbook"
-    assert looks.look_for(G7, "retro_earth") is None and looks.look_for(None, "retro_earth") is None
+    assert looks.look_for(G7, "retro_earth") == "field_notes" and looks.look_for(G11, "retro_earth") == "academic"
+    assert looks.look_for(None, "retro_earth") is None and looks.look_for({"grade": "13"}, "retro_earth") is None
     # Grade 6 wears the 3-5 workbook look (Brian, 2026-11-11); it is still in the 6-8 band for everything else.
-    assert [looks.look_band(g) for g in ("K", "2", "3", "5", "6", "Grade 6", "7", "8", "", None)] == \
-        ["k2", "k2", "g35", "g35", "g35", "g35", None, None, None, None]
+    # 7-9 and 10-12 have looks of their own (Brian, 2026-11-26).
+    assert [looks.look_band(g) for g in ("K", "2", "3", "5", "6", "Grade 6", "7", "8", "9", "9th", "Grade 10", "11", "12", "", None)] == \
+        ["k2", "k2", "g35", "g35", "g35", "g35", "g79", "g79", "g79", "g79", "g1012", "g1012", "g1012", None, None]
     assert looks.look_for(G6, "retro_earth") == "workbook" and looks.look_for(G6, "playful_primary") is None
     assert looks.look_for(K, "playful_primary") is None              # a theme picked on purpose keeps the classic sheet
     monkeypatch.setenv("SHEET_LOOKS", "0")
@@ -96,10 +102,57 @@ def test_grade_6_sheet_wears_the_workbook_look():
     assert "look-workbook" in key
 
 
+@pytest.mark.parametrize("template", FAMILY)
+def test_secondary_sheets_wear_field_notes_and_academic(template):
+    content = _content(20 if template == "homework_packet" else 6)
+    g8 = tr.render_template(template, content, meta=G8)
+    g11 = tr.render_template(template, content, meta=G11)
+    assert 'class="sheet-body look-field_notes"' in g8 and "'Space Grotesk'" in g8 and "'Inter'" in g8
+    assert 'class="sheet-body look-academic"' in g11 and "'Source Serif 4'" in g11
+    for html in (g8, g11):
+        assert '<div class="lk-head' in html and '<div class="sheet-band' not in html and "Name<i></i>" in html
+        assert "<style>\n@import url('https://fonts.googleapis.com/css2?family=" in html      # its fonts open its own stylesheet
+        assert '<img class="lk-art"' not in html and "lk-tab" not in html                     # no house art for teenagers
+    if template != "exit_ticket":                                                             # a ticket's head is slim
+        assert '<div class="lk-eyebrow">Grade 8 · Science</div><h1>' in g8
+        assert '<div class="lk-eyebrow">Grade 11 · Chemistry</div><h1>' in g11
+
+
+def test_secondary_grade_line_names_the_course():
+    def line(meta):
+        html = tr.render_template("worksheet", _content(), meta=meta)
+        return html.split('<div class="lk-eyebrow">', 1)[1].split("</div>", 1)[0]
+    assert line({"grade": "7", "subject": "Mathematics"}) == "Grade 7 · Math"
+    assert line({"grade": "10th", "subject": "English Language Arts"}) == "Grade 10 · English"
+    assert line({"grade": "9", "subject": "U.S. History"}) == "Grade 9 · U.S. History"
+    assert line({"grade": "12", "subject": "AP <Calculus>"}) == "Grade 12 · AP &lt;Calculus&gt;"     # escaped
+    assert line({"grade": "8"}) == "Grade 8"
+    assert '<div class="lk-eyebrow">' not in tr.render_template("worksheet", _content(), meta=G4)   # only the secondary looks
+
+
+def test_secondary_student_copy_keeps_the_example_and_the_key_keeps_everything():
+    content = _content(8, **HELPS)
+    for meta in (G8, G11):
+        student = tr.render_template("worksheet", content, meta=meta)
+        key = tr.render_template("worksheet", content, meta=meta, answer_key=True)
+        assert "Worked Example" in student and "Vocabulary" not in student and "Find the Shape" not in student
+        assert all(x in key for x in ("Worked Example", "Vocabulary", "Find the Shape", "Answer Key"))
+
+
+def test_print_looks_work_on_the_secondary_looks():
+    content = _content()
+    for meta, look in ((G8, "look-field_notes"), (G11, "look-academic")):
+        colour = tr.render_template("worksheet", content, theme="full_colour", meta=meta)
+        saver = tr.render_template("worksheet", content, theme="ink_saver", meta=meta)
+        assert look in colour and 'id="full-colour"' in colour
+        assert look in saver and 'id="ink-saver"' in saver
+
+
 def test_no_grade_or_another_band_is_the_classic_sheet():
     content = _content()
     classic = tr.render_template("worksheet", content)
-    assert tr.render_template("worksheet", content, meta=G7) == classic
+    assert tr.render_template("worksheet", content, meta={"grade": "", "subject": "Science"}) == classic
+    assert tr.render_template("worksheet", content, theme="playful_primary", meta=G11) == tr.render_template("worksheet", content, theme="playful_primary")
     assert tr.render_template("worksheet", content, theme="playful_primary", meta=K) == tr.render_template("worksheet", content, theme="playful_primary")
     assert "look-" not in classic and '<div class="sheet-band">' in classic and "lk-head" not in classic
     assert tr.render_template("flashcards", content, meta=K) == tr.render_template("flashcards", content)   # not a sheet-family template
@@ -285,7 +338,7 @@ def test_slide_css_follows_the_deck_band():
 
 def test_grade_6_deck_wears_the_workbook_look_at_its_own_sizes():
     assert sb.band_for("6") == "g68" and sb.look_band_for("6") == "g35"       # sized as 6-8, dressed as 3-5
-    assert sb.look_band_for("7") == "g68" and sb.look_band_for("4") == "g35" and sb.look_band_for("K") == "k2"
+    assert sb.look_band_for("7") == "g79" and sb.look_band_for("4") == "g35" and sb.look_band_for("K") == "k2"
     worn = sb.slide_css("retro_earth", "g68", look_band=sb.look_band_for("6"))
     assert worn.startswith("@import") and "Lexend" in worn.split(";")[0] and ".slide::before" in worn
     assert "Lexend" not in sb.slide_css("retro_earth", "g68", look_band=sb.look_band_for("7"))
@@ -299,6 +352,26 @@ def test_grade_6_deck_wears_the_workbook_look_at_its_own_sizes():
     assert g7 and all("'Lexend'" not in d["html"] for d in g7)
     rendered = tr.render_template("slide_deck", content)                       # the deck renderer reads the grade from deck.meta
     assert "'Lexend'" in rendered
+
+
+def test_secondary_decks_wear_their_looks_at_their_own_sizes():
+    assert sb.band_for("8") == "g68" and sb.look_band_for("8") == "g79"
+    assert sb.band_for("11") == "g912" and sb.look_band_for("11") == "g1012"
+    g79 = sb.slide_css("retro_earth", "g68", look_band="g79")
+    g1012 = sb.slide_css("retro_earth", "g912", look_band="g1012")
+    assert g79.startswith("@import") and "Space+Grotesk" in g79.split(";")[0] and "'Space Grotesk'" in g79
+    assert g1012.startswith("@import") and "Source+Serif+4" in g1012.split(";")[0] and "'Source Serif 4'" in g1012
+    assert looks.slide_theme("g79", "retro_earth") == "field_notes" and looks.slide_theme("g1012", None) == "academic"
+    assert "Space Grotesk" not in sb.slide_css("playful_primary", "g68", look_band="g79")       # a chosen theme keeps its slides
+    content = {"title": "Moles", "questions": [_q(1, "How many moles are in 18 g of water?")],
+               "deck": {"meta": {"grade": "11", "subject": "Chemistry"}, "objective": "I can convert grams to moles.",
+                        "teach": [{"title": "The mole", "bullets": ["A mole is a count."], "notes": "Say it."}]}}
+    g11 = sb.deck_documents(content, {"grade_level": "11", "subject": "Chemistry"})
+    assert g11 and all("'Source Serif 4'" in d["html"] for d in g11)
+    g8 = sb.deck_documents(dict(content, deck=dict(content["deck"], meta={"grade": "8", "subject": "Science"})),
+                           {"grade_level": "8", "subject": "Science"})
+    assert g8 and all("'Space Grotesk'" in d["html"] and "'Source Serif 4'" not in d["html"] for d in g8)
+    assert "'Source Serif 4'" in tr.render_template("slide_deck", content)
 
 
 def test_worked_example_chip_is_escaped_once():
@@ -324,6 +397,30 @@ def test_printed_looks_keep_their_margins_and_page_counts():
             pytest.skip(f"Chromium not available: {exc}")
         doc = fitz.open(stream=pdf, filetype="pdf")
         assert doc.page_count <= most
+        for page in doc:
+            blocks = [b for b in page.get_text("blocks") if str(b[4]).strip()]
+            assert blocks and min(b[1] for b in blocks) / 72 >= 0.4 and (page.rect.height - max(b[3] for b in blocks)) / 72 >= 0.4
+        assert "Made with Lulia Lesson Lab" in " ".join(str(b[4]) for b in doc[-1].get_text("blocks"))
+
+
+def test_printed_secondary_looks_keep_their_margins_and_print_the_grade_line():
+    pytest.importorskip("playwright")
+    fitz = pytest.importorskip("fitz")
+    from src.lms_agents.tools.assignment_pdf import html_to_pdf_bytes
+    words = [_q(i, "A car travels 120 miles in 2 hours. What is its average speed, and how would the answer change "
+                   "if the trip took 3 hours instead?") for i in range(1, 11)]
+    content = {"title": "Speed, Distance and Time", "instructions": "Show your work for each problem.", "questions": words,
+               "scaffolds": HELPS}
+    for meta, line in ((G8, "GRADE 8 · SCIENCE"), (G11, "GRADE 11 · CHEMISTRY")):
+        try:
+            pdf = html_to_pdf_bytes(tr.render_template("worksheet", content, meta=meta), timeout_ms=30_000)
+        except Exception as exc:  # noqa: BLE001 - no browser here
+            pytest.skip(f"Chromium not available: {exc}")
+        doc = fitz.open(stream=pdf, filetype="pdf")
+        assert doc.page_count <= 3
+        first = doc[0].get_text()
+        squeeze = lambda s: "".join(s.upper().split())                    # noqa: E731 - letter-spaced text extracts with gaps
+        assert squeeze(line) in squeeze(first) and "Name" in first and "Date" in first
         for page in doc:
             blocks = [b for b in page.get_text("blocks") if str(b[4]).strip()]
             assert blocks and min(b[1] for b in blocks) / 72 >= 0.4 and (page.rect.height - max(b[3] for b in blocks)) / 72 >= 0.4

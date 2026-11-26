@@ -34,7 +34,7 @@ def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools import template_renderer as tr
 
-    ink_saver = theme == looks.INK_SAVER
+    print_look = theme
     base = looks.base_theme(theme or "retro_earth")
     look = looks.look_for(meta, base)
     current = look or base
@@ -45,9 +45,7 @@ def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
         body = "sheet-body" + looks.body_class()
     finally:
         looks.deactivate(token)
-    if ink_saver:
-        css = looks.apply_ink_saver(css)
-    return css, body
+    return looks.apply_print_look(css, print_look), body
 
 
 def _document(htmls: list[str], css: str, body_class: str, width_px: int) -> str:
