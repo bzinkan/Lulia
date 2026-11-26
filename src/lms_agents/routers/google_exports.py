@@ -65,19 +65,27 @@ def _unavailable(message: str) -> HTTPException:
     return HTTPException(409, detail={"code": "unavailable", "message": message})
 
 
-async def _save_student_slides(teacher_id: str, aid: str, row: dict, deck: bool, *, again: bool) -> dict:
+async def _save_student_slides(conn, teacher_id: str, aid: str, row: dict, deck: bool, *, again: bool) -> dict:
     """A sheet as student slides, saved to the teacher's Drive as Google Slides (Phase 85).
-    Kept as a Slides file with the variant "chromebook", apart from a deck's slides."""
+    Student slide variants are separate from the teacher presentation and its notes."""
     from src.lms_agents.tools.assignment_events import record as record_event
-    from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_bytes
+    from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, drive_variant, student_slides_bytes
     if deck:
         raise _unavailable("Student slides are made from a sheet. Open the sheet these slides came from.")
     subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
     if subject is None:
         await connections.get_access_token(teacher_id, "drive")
+    variant = drive_variant(row)
+    # The request's transaction stays open until after Drive confirms its upload and
+    # the receipt is recorded. A second tab can then reopen the existing file.
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (f"student-slides:{aid}:{row.get('version')}:{variant}",))
+        if not cur.fetchone()[0]:
+            raise _unavailable("These student slides are being saved. Open the export again in a moment.")
     if not again:
         found = await asyncio.to_thread(exports.existing, teacher_id, "slides", subject=subject, assignment_id=aid,
-                                        variant="chromebook", version=row.get("version"))
+                                        variant=variant, version=row.get("version"))
         if found:
             return {"kind": "slides", "url": found["url"], "existing": True}
     try:
@@ -85,7 +93,7 @@ async def _save_student_slides(teacher_id: str, aid: str, row: dict, deck: bool,
     except StudentSlidesUnavailable as exc:
         raise _unavailable(str(exc)) from None
     name = f"{row.get('title') or 'Lulia material'} - Student slides"
-    result = await exports.upload_office_file(teacher_id, "slides", name, data, assignment_id=aid, variant="chromebook",
+    result = await exports.upload_office_file(teacher_id, "slides", name, data, assignment_id=aid, variant=variant,
                                               version=row.get("version"))
     record_event("drive_save", assignment_id=aid, teacher_id=teacher_id, made="student_slides", variant="chromebook")
     return {**result, "kind": "slides"}
@@ -121,7 +129,7 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
         row = _assignment(conn, aid, teacher_id)
         deck = row.get("output_template_id") == "slide_deck"
         if req.kind == "student_slides":
-            return await _save_student_slides(teacher_id, aid, row, deck, again=req.again)
+            return await _save_student_slides(conn, teacher_id, aid, row, deck, again=req.again)
         variant = "student" if req.kind == "form" else req.variant
         if req.kind == "slides" and not deck:
             raise _unavailable("Only a slide deck becomes Google Slides. Make slides from this sheet first.")

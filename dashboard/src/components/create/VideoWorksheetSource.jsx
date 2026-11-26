@@ -27,12 +27,12 @@ export function VideoAnswerKey({ rows, children }) {
   </section>;
 }
 
-export default function VideoWorksheetSource({video}) {
+export default function VideoWorksheetSource({video,printable = true}) {
   if (!video?.title || !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(video.url)) return null;
   return <div className="space-y-1 text-sm">
     <p>{[gradeLabel(video.grade_level),'Source video'].filter(Boolean).join(' · ')} · <a className="font-semibold underline"
       href={video.url} target="_blank" rel="noopener noreferrer">{video.title}</a>
       {video.coverage && <span> · {video.coverage}</span>}</p>
-    <p>Print class copies, then <Link className="underline" href="/grading/scan">scan completed worksheets</Link> to grade them in Lulia and review the results.</p>
+    {printable && <p>Print class copies, then <Link className="underline" href="/grading/scan">scan completed worksheets</Link> to grade them in Lulia and review the results.</p>}
   </div>;
 }

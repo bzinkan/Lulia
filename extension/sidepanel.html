@@ -10,13 +10,19 @@
   <header>
     <img src="icons/icon48.png" alt="" width="34" height="34">
     <h1>Ask Lulia</h1>
-    <button type="button" id="open">Open Lulia</button>
+    <button type="button" id="open" hidden>Open dashboard</button>
   </header>
   <main>
     <div id="attention"></div>
     <section aria-label="Connection">
-      <label for="class">Lulia class</label>
-      <select id="class"><option value="">Choose a class</option></select>
+      <div id="classSetup">
+        <button type="button" id="loadClasses" class="primary" aria-describedby="loadClassesHelp">Load my classes</button>
+        <p id="loadClassesHelp">This opens Lulia in this window. Sign in if prompted, then return here to choose your class.</p>
+      </div>
+      <div id="classPicker" hidden>
+        <label for="class">Lulia class</label>
+        <select id="class" aria-describedby="pairHelp"><option value="">Choose a class</option></select>
+      </div>
       <p id="pairHelp"></p>
       <p id="source"></p>
       <p id="capability"></p>
@@ -36,9 +42,29 @@
       <button type="button" class="primary" id="openVideoReview">Review video in Lulia</button>
     </section>
     <section id="conversation" hidden aria-label="Conversation">
-      <ol id="messages"></ol>
-      <p role="status" id="status"></p>
+      <div id="taskProgress" role="status" aria-live="polite" aria-atomic="true">
+        <strong id="working" hidden><span aria-hidden="true"></span>Lulia is working</strong>
+        <p id="status"></p>
+      </div>
+      <div id="videoResult" role="region" hidden aria-labelledby="videoTitle">
+        <p id="videoLocation"></p>
+        <p id="worksheetSource"><strong id="videoTitle"></strong>
+          <a id="worksheetVideo" target="_blank" rel="noopener noreferrer"></a>
+        </p>
+        <div id="videoChoices" role="group" aria-label="Choose what to do with this video" hidden>
+          <button type="button" data-video-choice="another">Find another</button>
+          <button type="button" data-video-choice="worksheet">Make a worksheet</button>
+          <button type="button" data-video-choice="slides">Make slides with questions</button>
+        </div>
+        <p id="resultDetail"></p>
+        <button type="button" class="primary" id="openFullResults">View full results in Lulia</button>
+      </div>
       <button type="button" id="openWorksheet" hidden>Open worksheet in Lulia</button>
+      <button type="button" id="createVideoSlides" hidden>Create slides with questions</button>
+      <button type="button" id="openVideoSlides" hidden>Open slides in Lulia</button>
+      <button type="button" id="openStudentSlides" hidden>Student slides for Chromebooks</button>
+      <button type="button" id="retryWorksheet" hidden>Retry worksheet with this video</button>
+      <ol id="messages"></ol>
       <form id="ask">
         <label for="command">What would you like to do?</label>
         <textarea id="command" rows="2" maxlength="800" required></textarea>

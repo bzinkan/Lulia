@@ -13,11 +13,14 @@ This mirrors run_assignment_crew's flow using its phase helpers
 keep them in sync.
 """
 import logging
+from uuid import UUID
 
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
 from src.lms_agents.inngest.threads import in_thread
+from src.lms_agents.tools.credit_manager import refund_generation_charge
+from src.lms_agents.tools.google_integration_sync import transaction
 from src.lms_agents.tools.llm_usage import usage_context
 
 log = logging.getLogger(__name__)
@@ -42,31 +45,43 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     """After retries are exhausted, flip the pending row to 'failed' so the
     polling client stops waiting instead of spinning forever — and refund the
     reserve charge so a failed generation never costs the teacher credits."""
-    aid = ctx.event.data.get("assignment_id")
-    if not aid:
+    data = ctx.event.data
+    if not isinstance(data, dict):
         return
-    wo = ctx.event.data.get("work_order") or {}
-    teacher_id = wo.get("teacher_id")
+    if "event" in data:
+        # inngest/function.failed embeds the original trigger as data.event.
+        # Older direct invocations already supply the generation payload.
+        trigger = data["event"]
+        if not isinstance(trigger, dict) or trigger.get("name") != "assignment/generation.requested":
+            return
+        data = trigger.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("work_order"), dict):
+        return
+    try:
+        aid = str(UUID(str(data.get("assignment_id"))))
+        teacher_id = str(UUID(str(data["work_order"].get("teacher_id"))))
+    except ValueError:
+        return
 
     @in_thread
-    def _mark():
-        from src.lms_agents.crews.assignment_crew import mark_assignment_failed
-        mark_assignment_failed(aid, "background generation failed after retries")
+    def _record_failure():
+        # The transition and its refund must both commit or both retry. Row
+        # locking also serializes duplicate notifications for the same work.
+        with transaction() as cur:
+            cur.execute("""SELECT status FROM assignments WHERE assignment_id=%s AND teacher_id=%s
+                           AND status IN ('generating', 'failed') FOR UPDATE""", (aid, teacher_id))
+            assignment = cur.fetchone()
+            if not assignment:
+                return False
+            if assignment["status"] == "generating":
+                cur.execute("""UPDATE assignments SET status='failed', stage=NULL,
+                               file_paths='{"error":"background generation failed after retries"}'::jsonb
+                               WHERE assignment_id=%s AND teacher_id=%s""", (aid, teacher_id))
+            refund_generation_charge(cur, teacher_id, aid, "assignment generation failed", reference_type="assignment")
+            return True
 
-    await step.run("mark-failed", _mark)
-
-    # Refund the reserve charge. No-op if credits weren't enforced, nothing was
-    # charged, or it was already refunded — so this is safe even if on_failure
-    # re-runs.
-    if teacher_id:
-        @in_thread
-        def _refund():
-            from src.lms_agents.tools.credit_manager import refund_for_reference
-            return refund_for_reference(teacher_id, aid, "assignment generation failed")
-
-        await step.run("refund-credits", _refund)
-
-    log.error(f"[Inngest] Assignment generation permanently failed: assignment_id={aid}")
+    if await step.run("record-generation-failure", _record_failure):
+        log.error("[Inngest] Assignment generation permanently failed: assignment_id=%s", aid)
 
 
 @inngest_client.create_function(

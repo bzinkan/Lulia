@@ -282,7 +282,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
     if not class_id:
         return None
     cur.execute(
-        "SELECT class_id, name, grade_level, subject FROM classes "
+        "SELECT class_id, name, grade_level, subject, template_prefs->>'print_look' AS print_look FROM classes "
         "WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND archived_at IS NULL",
         (str(class_id), str(teacher_id)),
     )
@@ -299,6 +299,7 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
     "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
+    "work_order->'browser_material'->>'selected_at' AS generation_started_at, "
     "content_json->'deck'->>'slide_count' AS slide_count, "
     "(content_json IS NOT NULL) AS has_content"
 )
@@ -341,6 +342,7 @@ def _artifact_summary(row: dict) -> dict:
         "error": error,
         "activity_url": activity_url,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "generation_started_at": row.get("generation_started_at"),
     }
 
 
@@ -873,6 +875,9 @@ async def run_turn(
                 payload["prepared"] = True
             if browser_material is not None:
                 payload["browser_material"] = browser_material
+                print_look = (cls or {}).get("print_look")
+                if print_look in TEACHER_LOOKS:
+                    payload["design_theme"] = print_look
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:
@@ -900,9 +905,8 @@ async def run_turn(
             codes_line = _codes_line(codes)
             reply = _message(
                 "lulia",
-                f"Making a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
-                f", {int(count)} questions." + (f" {note}" if note else "") +
-                " About a minute; it will show up on the right.",
+                f"Requested a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
+                f", {int(count)} questions." + (f" {note}" if note else ""),
                 kind="make", artifact_id=new_id,
             )
             thread["messages"].append(reply)

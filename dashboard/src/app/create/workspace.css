@@ -54,7 +54,16 @@
 .cw-preview-strip { display: flex; align-items: center; gap: 12px; padding: 15px; }
 .cw-preview-strip > svg { flex: none; color: var(--teal); }
 .cw-preview-strip h2 { font-size: 19px; }
-.cw-artifact { height: clamp(420px, 70vh, 800px); }
+.cw-artifact { min-height: clamp(420px, 70vh, 800px); }
+.cw-print-preview { height: clamp(320px, 55vh, 680px); }
+.cw-artifact-actions { container: artifact-actions / inline-size; position: relative; }
+@container artifact-actions (max-width: 36rem) {
+  /* Wrapped buttons can begin anywhere on a row. Keep the menu inside the pane. */
+  .cw-artifact-actions > div:has(> [aria-haspopup="menu"]) { position: static; }
+  .cw-artifact-actions [role="menu"], .cw-artifact-actions [role="status"] {
+    left: 0; right: auto; min-width: min(230px, 100%); max-width: 100%;
+  }
+}
 .cw-history-dialog {
   position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(450px, 100%); height: 100dvh; max-width: 100%; max-height: 100dvh;
   background: var(--warm-card); color: var(--text-dark); border-left: 1px solid var(--border); box-shadow: -8px 0 35px #45382524;

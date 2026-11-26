@@ -11,7 +11,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
 import ExportMenu from '@/components/exports/ExportMenu';
-import { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
+import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -43,6 +43,10 @@ export default function AssignmentDetail() {
   const classroom = useClassroomDraftAvailability();
   const { teacher } = useAuth();
   const [tab, setTab] = useState('student');
+  const [studentSlidesRequested, setStudentSlidesRequested] = useState(false);
+  useEffect(() => {
+    setStudentSlidesRequested(new URLSearchParams(window.location.search).get('export') === 'student-slides');
+  }, [params.id]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -203,6 +207,7 @@ export default function AssignmentDetail() {
             )}
           </div>
           {topic && <p className="text-sm text-gray-600 mt-1">Topic: {topic}</p>}
+          <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
           <div className="flex rounded-lg overflow-hidden border border-gray-300">
@@ -216,7 +221,9 @@ export default function AssignmentDetail() {
           )}
           {assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
             <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab}
-              label={isDeck ? 'PowerPoint' : 'Word & Google'} className={btn} />
+              initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
+              studentSlidesOnly={studentSlidesRequested && !isDeck && tab === 'student'}
+              label={isDeck ? 'Export teaching slides' : studentSlidesRequested && tab === 'student' ? 'Export student slides' : 'Export worksheet'} className={btn} />
           )}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}

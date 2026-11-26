@@ -467,6 +467,30 @@ async def my_assignments(
     return {"items": items, "count": len(items)}
 
 
+@router.get("/{assignment_id}/generation-status")
+def assignment_generation_status(
+    assignment_id: UUID,
+    class_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Small, owner-scoped progress response for a class worksheet."""
+    from src.lms_agents.tools.create_orchestrator import STAGE_LABELS
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT status, stage, created_at AT TIME ZONE 'UTC',
+                      work_order->'browser_material'->>'selected_at' FROM assignments
+               WHERE assignment_id = %s AND teacher_id = %s AND class_id = %s""",
+            (str(assignment_id), str(teacher_id), str(class_id)),
+        )
+        row = cur.fetchone()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    return {"status": row[0], "stage_label": STAGE_LABELS.get(row[1]), "created_at": row[2].isoformat() if row[2] else None,
+            **({"generation_started_at": row[3]} if row[3] else {})}
+
+
 @router.get("/{assignment_id}")
 async def get_assignment(
     assignment_id: UUID,
@@ -502,6 +526,7 @@ async def get_assignment(
     elif ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
         from src.lms_agents.tools.browser_video import video_answer_sources
         d["video_answer_sources"] = video_answer_sources(d)
+        d["generation_started_at"] = d["work_order"]["browser_material"].get("selected_at")
     d.pop("key_corrections", None)
     # Surface the fields the (polling) client expects at the top level, mirroring
     # the old synchronous response shape: rendered HTML lives in file_paths, and
@@ -839,6 +864,8 @@ async def assignment_student_slides(
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     if str(teacher_id) != str(row["teacher_id"]):
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    if row["status"] not in {"complete", "completed", "ready"}:
+        return JSONResponse({"error": "Wait until the worksheet is ready."}, status_code=409)
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
     download_name = None
     if download:

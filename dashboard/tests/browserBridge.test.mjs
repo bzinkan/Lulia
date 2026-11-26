@@ -46,6 +46,34 @@ test('only the paired, current review opens and a safety stop discards all page 
   bridge.close();
 });
 
+test('worksheet retries require the current failed task and a paired port', () => {
+  let count = 0;
+  const {bridge,receive} = connect({onRetryWorksheet:() => count++});
+  bridge.publish({taskId:'task',worksheetState:'failed'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'retryWorksheet',taskId:'old'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  bridge.publish({taskId:'task',worksheetState:'pending'});
+  receive({type:'retryWorksheet',taskId:'task'});
+  assert.equal(count,1);
+  bridge.close();
+});
+
+test('slides are offered only for a confirmed source on the paired current task', () => {
+  let count = 0;
+  const {bridge,receive} = connect({onCreateVideoSlides:() => count++});
+  bridge.publish({taskId:'lesson',canCreateVideoSlides:true});
+  receive({type:'createVideoSlides',taskId:'lesson'});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'createVideoSlides',taskId:'previous'});
+  receive({type:'createVideoSlides',taskId:'lesson'});
+  bridge.publish({taskId:'deck',videoReviewPending:true});
+  receive({type:'createVideoSlides',taskId:'deck'});
+  assert.equal(count,1);
+  bridge.close();
+});
+
 test('the separate report-only bridge can receive the reviewed fixture and cannot start a browser task',() => {
   const reads = [];
   const {bridge,receive} = connect({onReading:r => reads.push(r),onCommand:() => assert.fail()});
@@ -147,4 +175,36 @@ test('a second paired copy cannot supply page data or a result for the originati
     if (id === other) assert.deepEqual(sources, []);
   }
   assert.deepEqual(sources, ['Fraction strips','Fractions','site stopped']);
+});
+
+test('only the originating YouTube command can authorize opening its video',()=>{
+  const request='12345678-1234-4234-9234-123456789abc';
+  const {bridge,sent,receive}=connect({onCommand:()=>bridge.publish({taskId:'new',working:true})});
+  receive({type:'ready',schoolSafety:1});
+  receive({type:'command',attachedProvider:'youtube',text:'Find food webs',videoRequestId:request});
+  assert.equal(sent.at(-1).videoRequestId,request);
+  bridge.publish({taskId:'new',videoFound:true});
+  assert.equal(sent.at(-1).videoRequestId,request);
+  bridge.publish({taskId:'another',videoFound:true});
+  assert.equal(sent.at(-1).videoRequestId,undefined);
+  bridge.close();
+});
+
+test('same-task video choices require the rendered source and preserve navigation ownership for the next result',()=>{
+  const changes=[];
+  const {bridge,receive,sent}=connect({onChooseVideo:(choice,task,url)=>{
+    changes.push([choice,task,url]); bridge.publish({taskId:task,working:true});
+  }});
+  const taskId='search', videoUrl='https://www.youtube.com/watch?v=WaterCycleA', newGrant='1e67b410-ff84-42b0-aa79-16096991d983';
+  receive({type:'ready',schoolSafety:1});
+  bridge.publish({taskId,videoChoicePending:true,worksheetVideo:{title:'Water cycle',url:videoUrl}});
+  receive({type:'chooseVideo',taskId,choice:'worksheet',videoUrl:videoUrl.slice(0,-1)+'B'});
+  receive({type:'chooseVideo',taskId:'old',choice:'slides',videoUrl});
+  receive({type:'chooseVideo',taskId,choice:'invalid',videoUrl});
+  assert.deepEqual(changes,[]);
+  receive({type:'chooseVideo',taskId,choice:'another',videoUrl,videoRequestId:newGrant});
+  receive({type:'chooseVideo',taskId,choice:'slides',videoUrl});
+  assert.deepEqual(changes,[['another',taskId,videoUrl]]);
+  assert.equal(sent.at(-1).videoRequestId,newGrant);
+  bridge.close();
 });

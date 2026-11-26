@@ -46,12 +46,13 @@ def tasks(month, *, teacher_id=None):
                 GROUP BY u.browser_task_id
             )
             SELECT t.task_id::text,t.teacher_id::text,t.started_at,t.kind,
+                round(extract(epoch FROM (t.material_ready_at-t.material_selected_at)))::int AS generation_seconds,
                 CASE WHEN t.outcome IN ('blocked','uncertain','stopped') THEN t.outcome
                      WHEN t.outcome='active' AND t.last_step='clarification' THEN 'needs_input'
                      WHEN m.failed THEN 'failed'
                      WHEN m.n>0 AND NOT m.ready THEN 'generating'
-                     WHEN t.last_step IN ('make_material','make_video_worksheet') AND m.ready THEN 'completed'
-                     WHEN t.outcome='completed' AND t.kind IN ('make_material','make_video_worksheet')
+                     WHEN t.last_step IN ('make_material','make_video_worksheet','make_video_slides') AND m.ready THEN 'completed'
+                     WHEN t.outcome='completed' AND t.kind IN ('make_material','make_video_worksheet','make_video_slides')
                           AND m.n IS NULL THEN 'unverified'
                      ELSE t.outcome END AS outcome,
                 COALESCE(m.n,0) AS artifacts, m.completed_templates, COALESCE(c.net,0) AS credits_used,
@@ -68,7 +69,8 @@ def tasks(month, *, teacher_id=None):
         rows = [dict(row) for row in cur.fetchall()]
         for row in rows:
             templates = row.pop("completed_templates") or []
-            row["projected_credits"] = sum(estimate_cost(template or "worksheet", versions) for template, versions in templates)
+            row["projected_credits"] = sum(estimate_cost(template or "worksheet", versions) for template, versions in templates
+                                           if template != "slide_deck")
         return rows
 
 

@@ -92,6 +92,15 @@ def test_material_retries_the_same_task_and_passes_reviewed_reference_to_writer(
     assert made.status_code == 200, made.text
     assert post(browser.headers, packet).json()["assignment_id"] == made.json()["assignment_id"]
     assert len(events) == 2
+    status_url = "/assignments/" + made.json()["assignment_id"] + "/generation-status"
+    params = {"class_id": browser.classroom}
+    assert browser.client.get(status_url, params=params).status_code == 401
+    assert browser.client.get(status_url, headers=browser.other, params=params).status_code == 404
+    assert browser.client.get(status_url, headers=browser.headers, params={"class_id": str(uuid4())}).status_code == 404
+    status = browser.client.get(status_url, headers=browser.headers, params=params)
+    assert status.is_success and status.json()["status"] == "generating"
+    assert status.json()["stage_label"] is None
+    assert status.json()["created_at"].endswith("+00:00")
     assert events[0].id == events[1].id == "browser-material-" + made.json()["assignment_id"]
     assert events[0].data == events[1].data
     captured = Mock(return_value='{"title":"Cake fractions","questions":[]}')
@@ -139,6 +148,8 @@ def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(br
     from src.lms_agents.tools import youtube_worksheet
     from src.lms_agents.tools.browser_video import YouTubeLesson
 
+    with transaction() as cur:
+        cur.execute("UPDATE classes SET template_prefs=%s WHERE class_id=%s", ('{"print_look":"ink_saver"}', browser.classroom))
     lesson = YouTubeLesson(youtube_id="tEsT12345Ab", title="A water cycle experiment",
                            evidence="The narrator seals a warm jar. Drops form on the cold metal lid.",
                            evidence_kind="video_observations")
@@ -155,6 +166,7 @@ def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(br
     def post(data=packet, headers=browser.headers):
         return browser.client.post(browser.base + "/material", headers=headers, json=data)
     assert post(headers=browser.other).status_code == 404
+    assert post({**packet, "youtube_video": False, "video_id": "Teach123abc"}).status_code == 422
     assert post({**packet, "resource": {"title": "Other", "host": "youtube.com", "excerpt": "Invented", "reviewed": True}}).status_code == 422
     resolve.assert_not_called()
     made = post()
@@ -168,6 +180,7 @@ def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(br
     work = events[0].data["work_order"]
     assert work["output_template_id"] == "worksheet" and work["grade_level"] == "5"
     assert work["class_id"] == browser.classroom
+    assert work["design_theme"] == "ink_saver"
     assert work["browser_material"]["video"] == receipt["video"]
     captured = Mock(return_value='{"title":"Water cycle","questions":[]}')
     monkeypatch.setattr(assignment_crew, "_call_claude", captured)
@@ -188,8 +201,12 @@ def test_video_worksheet_is_scoped_saved_once_and_grounds_writer_and_reviewer(br
     assert receipt["video"]["coverage"] in captured.call_args.args[3]
     assert "FORBIDDEN_VIDEO_TOPIC" not in captured.call_args.args[3]
     with transaction() as cur:
-        cur.execute("SELECT context->'browser_video' AS video FROM create_threads WHERE thread_id=%s", (receipt["thread_id"],))
-        assert cur.fetchone()["video"] == receipt["video"]
+        cur.execute("SELECT context->'browser_video' AS video, messages FROM create_threads WHERE thread_id=%s", (receipt["thread_id"],))
+        thread = cur.fetchone()
+        assert thread["video"] == receipt["video"]
+        creation = next(msg["text"] for msg in thread["messages"] if msg.get("kind") == "make")
+        assert creation.startswith("Requested ") and "Water cycle" in creation and "questions." in creation
+        assert "About a minute" not in creation
         cur.execute("UPDATE create_threads SET context=context-'browser_video'-'browser_assignment_id' WHERE thread_id=%s",
                     (receipt["thread_id"],))
         cur.execute("UPDATE assignments SET stage='brief' WHERE assignment_id=%s", (receipt["assignment_id"],))
@@ -332,3 +349,18 @@ def test_denied_hosts_never_become_planner_evidence_or_practice_history(host):
         Observation(host=host, revision=uuid4(), controls=[])
     with pytest.raises(ValidationError):
         Activity(provider="site", host=host, event_id=uuid4(), kind="practice_verified")
+
+
+def test_video_plan_response_includes_teacher_link_without_leaking_share_parameters(browser, monkeypatch):
+    raw = dict(steps=["make_material"], topic="Water cycle", format="worksheet", directions="", query="", reply="Preparing a worksheet.")
+    generate = Mock(return_value=SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="propose_task", input=raw)]))
+    monkeypatch.setattr(planner, "llm_api_key", lambda *_: True)
+    monkeypatch.setattr(planner, "get_client", lambda **_: SimpleNamespace(messages=SimpleNamespace(create=generate)))
+    monkeypatch.setattr(planner.lulia_ask, "_take_call", lambda *_: True)
+    response = browser.client.post(browser.base + "/plan", headers=browser.headers, json={
+        "message": "Make a water cycle worksheet using https://www.youtube.com/watch?v=Teach123abc&si=private-share"
+    })
+    assert response.is_success, response.text
+    assert response.json()["steps"] == ["make_video_worksheet"]
+    assert response.json()["video_id"] == "Teach123abc"
+    assert "private-share" not in generate.call_args.kwargs["messages"][0]["content"]

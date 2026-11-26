@@ -4,7 +4,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useRef, us
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { connectBrowserBridge } from '@/lib/browserBridge.mjs';
-import { createBrowserTask } from '@/lib/browserTask.mjs';
+import { awaitingWorksheet, createBrowserTask, panelSnapshot } from '@/lib/browserTask.mjs';
 import { pilotOutcomes } from '@/lib/browserPilot.mjs';
 import { gradeLabel } from '@/lib/worksheetLibrary';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
@@ -121,14 +121,14 @@ export function BrowserTaskProvider({children}) {
       },
       changed(next) {
         setState(next);
-        bridge.current?.publish({taskId:next.taskId,messages:next.messages,status:next.status,
-          videoReviewPending:next.phase === 'review_video',
-          worksheetThreadId:next.material?.video && next.material.assignment_id ? next.material.thread_id : undefined});
+        bridge.current?.publish(panelSnapshot(next));
         try {
-          if (next.material) sessionStorage.setItem(key, JSON.stringify({
-            taskId:next.taskId,material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id,video:next.material.video},
+          const standalone = next.foundVideo?.taskId === next.taskId && next.materialTaskId !== next.taskId && next.foundVideo.video;
+          if (next.material || standalone || next.videoSelection) sessionStorage.setItem(key, JSON.stringify({
+            taskId:next.taskId,materialTaskId:next.materialTaskId,videoSelection:next.videoSelection,...(standalone && {standaloneVideo:standalone,videoSlidesId:next.videoSlidesId,pendingVideoMaterial:next.pendingVideoMaterial}),
+            ...(next.material && {material:{thread_id:next.material.thread_id,assignment_id:next.material.assignment_id,video:next.material.video}}),
             dueDate:next.dueDate, dueTime:next.dueTime, classroom:next.phase === 'prepare_classroom',
-            requireCourseChoice:next.requireCourseChoice,
+            requireCourseChoice:next.requireCourseChoice,studentSlides:next.studentSlides,
           }));
           else sessionStorage.removeItem(key);
         } catch {}
@@ -139,10 +139,10 @@ export function BrowserTaskProvider({children}) {
     if (restore?.classroom && restore.material?.thread_id) open();
     const connection = connectBrowserBridge({
       extensionIds:ids.split(','), teacherId,classId:activeClassId,className,gradeLevel,
-      onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,
+      onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,onOpenTaskResult:open,
       onExtensionUpdateRequired:() => setExtensionUpdateRequired(true),
       onReady(connected) { setReady(connected); if (connected) setExtensionUpdateRequired(false); },
-      onCommand:task.command,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
+      onCommand:task.command,onChooseVideo:task.chooseVideo,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onRetryVideoMaterial:task.retry,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
       onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
       onImport:provider => {
         if (provider === 'ixl' && classGrowthEnabled && task.state().phase === 'review_class_growth') {
@@ -153,12 +153,45 @@ export function BrowserTaskProvider({children}) {
       },
     });
     bridge.current = connection;
-    const initial = task.state();
-    connection.publish({taskId:initial.taskId,messages:[],status:initial.status,
-      worksheetThreadId:initial.material?.video && initial.material.assignment_id ? initial.material.thread_id : undefined});
+    connection.publish(panelSnapshot(task.state()));
     void task.restoreSiteResult();
     return () => { window.removeEventListener('online',outcomes.flush); task.dispose(); connection.close(); bridge.current=null; };
   },[enabled,scope,ids,teacherId,activeClassId,className,gradeLevel,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
+
+  const taskId = state?.taskId;
+  const generationStart = state?.phase === 'making' ? state.pendingVideoMaterial?.startedAt : null;
+  const operationId = state?.pendingVideoMaterial?.operationId;
+  useEffect(() => {
+    if (!enabled || active?.scope !== scope || !generationStart || !operationId) return;
+    const remainingMs = Math.max(0,generationStart + 5 * 60_000 - Date.now());
+    const timer = setTimeout(() => active.task.materialDelayed(taskId,operationId),remainingMs);
+    return () => clearTimeout(timer);
+  },[enabled,active,scope,generationStart,operationId,taskId]);
+  const assignmentId = awaitingWorksheet(state?.worksheetState) && state.materialTaskId === taskId
+    ? state.material?.assignment_id : null;
+  useEffect(() => {
+    if (!enabled || active?.scope !== scope || !assignmentId) return;
+    const controller = new AbortController();
+    let timer;
+    const poll = async () => {
+      let result;
+      try {
+        result = await apiFetch('/api/v1/assignments/' + encodeURIComponent(assignmentId) +
+          '/generation-status?class_id=' + encodeURIComponent(activeClassId),{signal:controller.signal,cache:'no-store'});
+      } catch (error) {
+        if (/^API (403|404):/.test(error.message)) result = {status:'unavailable'};
+      }
+      if (controller.signal.aborted || currentScope.current !== scope) return;
+      active.task.worksheetProgress(taskId,assignmentId,result);
+      const latest = active.task.state();
+      if (latest.taskId === taskId && awaitingWorksheet(latest.worksheetState)) {
+        const interval = latest.worksheetState === 'delayed' ? 60000 : document.hidden || !result ? 12000 : 4000;
+        timer = setTimeout(poll, interval);
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  },[enabled,active,scope,activeClassId,taskId,assignmentId]);
 
   useEffect(() => {
     if (active?.scope === scope) bridge.current?.setClasses(classes.filter(c => !c.teacher_id || c.teacher_id === teacherId).map(c => ({

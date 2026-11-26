@@ -184,3 +184,71 @@ def test_class_questions_can_read_reviewed_practice_after_returning(practice_des
     assert foreign == {"plans": [], "insights": []}
     monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "0")
     assert "error" in json.loads(lulia_ask.run_tool(desk.teacher, Roster([]), "practice_context", {"class_id": desk.classroom}))
+
+
+@pytest.mark.parametrize("message,attached,pinned,language", [
+    ("Find a water cycle video on YouTube. Use it for a short, gradable worksheet.", None, None, None),
+    ("Use this water cycle video in Spanish and English for a worksheet: https://youtu.be/Teach123abc?t=40",
+     None, "Teach123abc", "Spanish and English"),
+    ("Make a worksheet about this water cycle video.", "youtube", None, None),
+])
+def test_generic_video_worksheet_plans_keep_the_source(monkeypatch, message, attached, pinned, language):
+    raw = dict(steps=["make_material", "stage_next_week"], topic="Water cycle", format="worksheet",
+               directions="", query="", reply="Creating a sheet.", video_language="Spanish and English")
+    generate = Mock(return_value=SimpleNamespace(content=[
+        SimpleNamespace(type="tool_use", name="propose_task", input=raw)]))
+    monkeypatch.setattr(planner.lulia_ask, "_take_call", lambda *_: True)
+    request = BrowserRequest(message=message, attached_provider=attached)
+    result = plan("teacher", request, Roster([]), "2026-11-25",
+                  client=SimpleNamespace(messages=SimpleNamespace(create=generate)))
+    assert result.steps == ["make_video_worksheet", "stage_next_week"]
+    assert result.video_id == pinned
+    assert result.video_language == language
+    if pinned:
+        assert pinned not in generate.call_args.kwargs["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("message,attached,model_steps,expected", [
+    ("Find a water cycle video.", "youtube", ["find_resource"], ["find_video"]),
+    ("Find a water cycle video.", "youtube", ["make_video_worksheet"], ["find_video"]),
+    ("Find a video presentation on food webs.", "youtube", ["find_video"], ["find_video"]),
+    ("Find a water cycle video on YouTube.", None, [], ["find_video"]),
+    ("Can you find a water cycle video?", None, ["work_on_site"], ["find_video"]),
+    ("Find a video on Vimeo about geometry.", "youtube", ["find_resource"], ["find_resource"]),
+    ("Make a worksheet on plants.", "youtube", ["make_material"], ["make_material"]),
+    ("Find the video link in this news article.", None, ["work_on_site"], ["work_on_site"]),
+])
+def test_discovery_only_returns_a_watchable_source_without_creating_a_sheet(monkeypatch, message, attached, model_steps, expected):
+    raw = dict(steps=model_steps, topic="Water cycle", format="worksheet", directions="", query="", reply="I can help.")
+    generate = Mock(return_value=SimpleNamespace(content=[
+        SimpleNamespace(type="tool_use", name="propose_task", input=raw)]))
+    monkeypatch.setattr(planner.lulia_ask, "_take_call", lambda *_: True)
+    result = plan("teacher", BrowserRequest(message=message, attached_provider=attached), Roster([]), "2026-11-25",
+                  client=SimpleNamespace(messages=SimpleNamespace(create=generate)))
+    assert result.steps == expected
+
+
+@pytest.mark.parametrize("message,attached,initial,expected,pin", [
+    ("Find a food webs video and make slides with questions about it.", None, ["find_resource", "make_material"], ["make_video_slides"], None),
+    ("Make student slides for Chromebooks from a food webs video.", None, ["make_video_slides"], ["make_video_worksheet"], None),
+    ("Use this video for student-fillable Google Slides: https://youtu.be/FoodWeb5abc", None, ["make_material"], ["make_video_worksheet"], "FoodWeb5abc"),
+    ("Use this video for a presentation with questions: https://youtu.be/FoodWeb5abc", None, ["make_video_worksheet"], ["make_video_slides"], "FoodWeb5abc"),
+    ("Make a presentation with questions about this video.", "youtube", ["make_material"], [], None),
+    ("Now find me a video on foodweb.", "youtube", ["make_video_slides"], ["find_video"], None),
+])
+def test_video_slide_requests_preserve_the_requested_output_and_source(monkeypatch, message, attached, initial, expected, pin):
+    raw = dict(steps=initial, topic="Food webs", format="worksheet", directions="Include questions.", query="", reply="Finding a lesson.")
+    generate = Mock(return_value=SimpleNamespace(content=[
+        SimpleNamespace(type="tool_use", name="propose_task", input=raw)]))
+    monkeypatch.setattr(planner.lulia_ask, "_take_call", lambda *_: True)
+    monkeypatch.setattr(planner.lulia_ask, "_give_call", lambda *_: None)
+    result = plan("teacher", BrowserRequest(message=message, attached_provider=attached), Roster([]), "2026-11-26",
+                  client=SimpleNamespace(messages=SimpleNamespace(create=generate)))
+    assert result.steps == expected
+    assert result.video_id == pin
+    assert result.student_slides is (expected == ["make_video_worksheet"])
+    if expected == ["make_video_slides"]:
+        assert result.format == "slides"
+        assert "questions" in result.directions
+    if not expected:
+        assert result.reply_kind == "clarification" and "link" in result.reply

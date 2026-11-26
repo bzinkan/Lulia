@@ -1,5 +1,16 @@
 # Changelog
 
+## Chrome extension 0.7.2 release candidate
+
+- Preview each YouTube result in the attached tab. Choose **Find another**, **Make a worksheet**, or **Make slides with questions**. Rejected videos stay excluded for the current search.
+- The generation target for a video worksheet or presentation is 3–5 minutes from the teacher’s choice. Pilot timing separates time spent previewing from time spent preparing the selected material.
+
+## Chrome extension 0.7.1 release candidate
+
+- A teacher can find a grade-appropriate YouTube video, open it in the attached tab, and see the exact watch link in the extension. The same result can become a class worksheet or a presentation with discussion questions. **View full results in Lulia** returns to the paired class conversation.
+- Video worksheets use the class print look. Completed worksheets can be exported as student-fillable slides using the existing Google Slides and PowerPoint options. The Create preview fits the available space, including when Chrome’s side panel is open.
+- Create and the extension reflect the worksheet worker’s progress. Older pending jobs offer a read-only status check. A confirmed failure ends the wait, and a reserve charge for that failed generation is eligible for an idempotent refund.
+
 ## Phase 89 — The Lulia Gradebook (2026-11-26)
 
 Brian asked for a gradebook that a scan's grades go straight into, and approved a mockup (`review_set/gradebook_mockup`). The Grades page now has two tabs, **Review** (checking and approving drafts, as before) and **Gradebook**, with Scan & Grade on both; the class folder's Grades tab shows the same gradebook.
