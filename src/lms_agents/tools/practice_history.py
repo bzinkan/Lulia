@@ -12,7 +12,7 @@ def enabled_providers(mode):
 
 def class_growth_context(cur, teacher_id, class_id, report_id):
     """A bounded class summary for follow-up material; named learners and their scores stay out."""
-    if (not feature_flags.browser_assistant_enabled() or "ixl" not in enabled_providers("growth")
+    if (not feature_flags.browser_assistant_enabled(teacher_id, cur=cur) or "ixl" not in enabled_providers("growth")
             or "ixl" not in feature_flags.browser_report_providers()):
         return None
     cur.execute("""SELECT r.subject,r.grade,r.date_from,r.date_to,r.target,r.skills
@@ -82,7 +82,7 @@ def usage_insights(cur, scope, *, for_planner=False):
 
 def site_work_context(cur, scope, run_id=None):
     """Only confirmed and read-only results supply instructional evidence for later model calls."""
-    if not feature_flags.browser_assistant_enabled():
+    if not feature_flags.browser_assistant_enabled(scope[0], cur=cur):
         return []
     query = """SELECT status,summary,recommendation FROM site_work_results WHERE teacher_id=%s AND class_id=%s
                AND status IN ('complete','verified')"""
@@ -97,7 +97,7 @@ def site_work_context(cur, scope, run_id=None):
 def planner_context(cur, teacher_id, class_id, roster, student_ids=()):
     """Bounded instructional evidence for the teacher's active class, with roster tokens only."""
     scope = (str(teacher_id), str(class_id))
-    if not feature_flags.browser_assistant_enabled():
+    if not feature_flags.browser_assistant_enabled(teacher_id, cur=cur):
         return {"plans": [], "insights": []}
     cur.execute("SELECT 1 FROM classes WHERE teacher_id=%s AND class_id=%s AND archived_at IS NULL FOR SHARE", scope)
     if not cur.fetchone():

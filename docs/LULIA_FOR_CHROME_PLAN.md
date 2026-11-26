@@ -52,7 +52,7 @@ While Lulia works, the page shows **Lulia is working here** with a Stop control.
 
 ## Run locally
 
-1. Apply the API migrations through `0035_browser_task_usage` and configure the existing OpenAI integration. Set `LULIA_BROWSER_ASSISTANT_ENABLED=1` and `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` on the local API. For class reports and individual practice, set `LULIA_REPORT_SHARE_PROVIDERS=ixl,quill` and `LULIA_REPORT_SHARE_MODES=ixl:lessons,ixl:growth,quill:lessons,quill:growth`. Restart the API.
+1. Apply the API migrations through `0036_browser_pilot_accounts` and configure the existing OpenAI integration. Set `LULIA_BROWSER_ASSISTANT_ENABLED=1` and `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` on the local API. For class reports and individual practice, set `LULIA_REPORT_SHARE_PROVIDERS=ixl,quill` and `LULIA_REPORT_SHARE_MODES=ixl:lessons,ixl:growth,quill:lessons,quill:growth`. Restart the API.
 2. Load `extension/` unpacked in Chrome and pin Lulia. Open a signed-in localhost dashboard and select a class. On an authorized teaching site, click the toolbar icon, select the matching class in the panel and give Lulia a command.
 3. To exercise Classroom, enable the existing Google Classroom integration and link a teacher-owned course containing only test recipients. The teacher can inspect or edit the private Google draft and refresh its preview. A stale or uncertain publication is reconciled against Google before another attempt.
 
@@ -67,6 +67,8 @@ For an individual IXL or Quill goal, save the scored baseline and target. With a
 If a video needs review, skipping it opens **Find another video** for the same topic and selected class. Open the resulting native worksheet’s teacher answer key to see the evidence for each question. A timed observation links to that moment. An untimed transcript shows the supporting passage. The teacher can review the worksheet and use the existing scan-and-grade workflow.
 
 ## Measure the credit allowance
+
+The signed-in pilot teacher can open **Work with a site → My browser task costs and credits**, or visit **Billing & Credits**. Choose the command's start month and refresh after a worksheet finishes. Each task shows its metered provider cost, any matched billed amount, net credits used and the credits its completed materials would use at current rates. The monthly summary shows average material credits per active testing day.
 
 Open **Admin → Costs → Browser task pilot** and select the month when the commands started (UTC). One teacher command has one task ID across planning, page actions, video changes, retries and background worksheet generation. A queued worksheet counts as generating until the saved artifact is ready. An unanswered clarification appears as needing input. Failed, stopped and uncertain attempts keep their recorded spend.
 
@@ -104,7 +106,16 @@ The class-report browser check is `dashboard/scripts/smoke-class-growth.mjs`. It
 
 ## Before a public release
 
-Use real teacher exports from the supported IXL and Quill report views with identifying data removed. Check headings, sparse cells, denominators and review wording. Use a teacher-controlled test Classroom to verify the OAuth return, private draft, destination, preview, explicit publication, remote receipt and retry. Keep the production gate disabled and the production extension ID empty until the pilot and store submission are approved.
+For the account pilot, the release sets `LULIA_BROWSER_ASSISTANT_ENABLED=pilot` and registers the unpacked pilot ID. The default-off database flag admits an individual teacher through an explicit override. After the Deploy workflow passes, use the deployed commit and the teacher’s exact existing sign-in email:
+
+```powershell
+python scripts/browser_pilot_account.py enable --email <teacher-email> --ecs --release <full-main-commit>
+python scripts/browser_pilot_account.py status --email <teacher-email> --ecs --release <full-main-commit>
+```
+
+The operator needs the `lulia` AWS profile and boto3. The receipt confirms effective access for the account, a matching extension ID, closed public discovery and the number of other enrolled accounts. The same command with `disable` revokes the grant. If a task started but returned no receipt, use `status` to verify the outcome.
+
+Use real teacher exports from the supported IXL and Quill report views with identifying data removed. Check headings, sparse cells, denominators and review wording. Use a teacher-controlled test Classroom to verify the OAuth return, private draft, destination, preview, explicit publication, remote receipt and retry.
 
 Have five teachers try both workflows independently. Record which task finished, where help was needed, whether the teaching material matched the source, whether the Classroom recipient preview was clear and which recommendations teachers used or dismissed. Collect timings and outcomes with fictional or de-identified evidence. A store listing and managed Chrome installations also need the assigned extension ID and any district allowlisting.
 

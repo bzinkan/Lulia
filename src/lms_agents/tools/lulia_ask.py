@@ -249,7 +249,7 @@ def _student_record(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
 
 
 def _practice_context(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
-    if not feature_flags.browser_assistant_enabled():
+    if not feature_flags.browser_assistant_enabled(teacher_id, cur=cur):
         return {"error": "unknown tool"}
     token = args.get("student")
     student = roster.students.get(str(token)) if token else None
@@ -399,7 +399,7 @@ def ask(teacher_id: str, question: str, page: Optional[str] = None, client=None)
             break
         last = round_number == MAX_ROUNDS
         try:
-            available_tools = [*TOOLS, PRACTICE_TOOL] if feature_flags.browser_assistant_enabled() else TOOLS
+            available_tools = [*TOOLS, PRACTICE_TOOL] if feature_flags.browser_assistant_enabled(teacher_id) else TOOLS
             kwargs = {"tools": available_tools} if not last else {}
             with usage_context(agent="lulia_ask", teacher_id=teacher_id):
                 response = model.messages.create(model=model_id, max_tokens=500, system=system,

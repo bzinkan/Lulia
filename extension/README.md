@@ -26,6 +26,8 @@ Chrome session storage holds the paired Lulia destination (dashboard origin and 
 
 ## Local development
 
+For a production account pilot, set `LULIA_EXTENSION_DIST` to a new absolute directory and run `node extension/scripts/build-store.mjs --pilot`. Load that directory with **Load unpacked** on Chrome’s Extensions page. The pilot keeps its registered extension ID and connects only to the production dashboard. Sign in to Lulia with the enrolled teaching account, select a class, and click the pinned Lulia icon on the teaching tab. **Work with a site → My browser task costs and credits** opens the teacher’s usage report.
+
 The side panel shows the actions available on the attached tab before the teacher types. On an ordinary site, **Work on this tab** checks the page for usable controls. During a task the active step, pending preview and Stop control take priority. After a change, the teacher can see which action Lulia took and whether the site confirmed it.
 
 To check a growth plan, select the class and review a later export for the learner and the same scored item. For an IXL class report, Lulia can also compare the previous class goals with the newly matched scores. For a proposed video, **Find another video** keeps the same class and topic. Open the saved worksheet’s teacher key to see the evidence for each question.

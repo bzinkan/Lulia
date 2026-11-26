@@ -161,3 +161,28 @@ def test_late_completion_cannot_overwrite_stop(browser, monkeypatch):
         assert browser.client.post(browser.base + "/outcome", headers=headers, json={"outcome": state}).is_success
     row = next(r for r in tasks(datetime.now(timezone.utc).strftime("%Y-%m")) if r["task_id"] == tid)
     assert row["outcome"] == "stopped"
+
+
+def test_teacher_cost_report_is_scoped_to_session_and_includes_credit_mode(browser, monkeypatch):
+    from src.lms_agents.routers import billing
+
+    browser.client.app.include_router(billing.router)
+    monkeypatch.setattr(browser_task, "plan", lambda *a, **kw: proposal(["work_on_site"]))
+    monkeypatch.setenv("CREDITS_ENFORCED", "0")
+    tid = str(uuid4())
+    headers = {**browser.headers, "X-Lulia-Browser-Task": tid}
+    assert browser.client.post(browser.base + "/plan", headers=headers, json={"message": "Review this lesson."}).is_success
+    path = "/billing/browser-tasks"
+    assert browser.client.get(path).status_code == 401
+    response = browser.client.get(path, headers=browser.headers)
+    assert response.is_success and response.headers["cache-control"] == "private, no-store"
+    own = response.json()
+    assert own["credits_enforced"] is False
+    row, = own["tasks"]
+    assert row["task_id"] == tid and row["projected_credits"] == row["credits_used"] == 0
+    assert "teacher_id" not in row and "billing_reference" not in row
+    other = browser.client.get(path, headers=browser.other, params={"teacher_id": browser.teacher})
+    assert other.is_success and other.json()["tasks"] == []
+    assert browser.client.get(path, headers=browser.headers, params={"month": "0000-01"}).status_code == 422
+    monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "0")
+    assert browser.client.get(path, headers=browser.headers).status_code == 404

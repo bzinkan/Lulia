@@ -29,5 +29,11 @@ export function useReportShareConfig() {
     return () => controller.abort();
   }, []);
 
-  return { ...config, allowSynthetic: config.allowSynthetic || teacher?.report_share_synthetic === true };
+  const entitled = teacher?.browser_assistant_enabled === true;
+  return {
+    ...config,
+    browserAssistantEnabled: entitled || config.browserAssistantEnabled,
+    extensionIds: entitled ? extensionIds(teacher.browser_assistant_extension_ids) : config.extensionIds,
+    allowSynthetic: config.allowSynthetic || teacher?.report_share_synthetic === true,
+  };
 }

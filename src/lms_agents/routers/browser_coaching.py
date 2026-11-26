@@ -10,8 +10,8 @@ from src.lms_agents.tools import browser_coaching as coaching
 from src.lms_agents.tools.auth import require_teacher
 
 
-def require_browser_assistant():
-    if not feature_flags.browser_assistant_enabled():
+def require_browser_assistant(teacher_id: str = Depends(require_teacher)):
+    if not feature_flags.browser_assistant_enabled(teacher_id):
         raise HTTPException(404, "Browser tasks are unavailable.")
 
 

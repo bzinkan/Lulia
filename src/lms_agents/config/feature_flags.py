@@ -114,8 +114,21 @@ def report_share_surfaces() -> list[str]:
     return sorted({value.strip() for value in configured} & valid)
 
 
-def browser_assistant_enabled() -> bool:
-    return os.environ.get("LULIA_BROWSER_ASSISTANT_ENABLED", "").strip().lower() in {"true", "1", "yes"}
+def _browser_mode() -> str:
+    from src.lms_agents.tools.auth import is_prod_like_env
+
+    value = os.environ.get("LULIA_BROWSER_ASSISTANT_ENABLED", "").strip().lower()
+    if value in {"true", "1", "yes"}:
+        return "pilot" if is_prod_like_env() else "local"
+    return "pilot" if value == "pilot" else "off"
+
+
+def browser_assistant_enabled(teacher_id=None, *, cur=None) -> bool:
+    mode = _browser_mode()
+    if mode != "pilot" or not teacher_id:
+        return mode == "local"
+    from src.lms_agents.tools.feature_flags import teacher_override_enabled
+    return teacher_override_enabled(str(teacher_id), "browser_assistant", cur=cur)
 
 
 def browser_report_providers() -> list[str]:
@@ -123,9 +136,11 @@ def browser_report_providers() -> list[str]:
     return [p for p, modes in report_share_modes().items() if p in ("ixl", "quill") and "lessons" in modes]
 
 
-def report_share_extension_ids() -> list[str]:
+def report_share_extension_ids(*, pilot_teacher=False) -> list[str]:
     """Chrome extension IDs of Lulia for Chrome that Share a Report may ask for a
     reading. Empty (the default) leaves screen sharing as the only way in."""
+    if _browser_mode() == "pilot" and not pilot_teacher:
+        return []
     configured = os.environ.get("LULIA_REPORT_SHARE_EXTENSION_IDS", "").lower().split(",")
     ids = [value.strip() for value in configured]
     return list(dict.fromkeys(value for value in ids if re.fullmatch(r"[a-p]{32}", value)))

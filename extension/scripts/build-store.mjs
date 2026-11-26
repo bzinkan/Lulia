@@ -14,11 +14,11 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const defaultDist = fileURLToPath(new URL('../dist/', import.meta.url));
 const FILES = ['background.js', 'bridge.mjs', 'bridgeRuntime.mjs', 'handoff.mjs', 'practice.mjs', 'schoolSafety.mjs', 'schoolBlockedHosts.mjs', 'sitePage.mjs', 'sitePolicy.mjs', 'siteWork.mjs', 'sidepanel.css', 'sidepanel.html', 'sidepanel.js', 'reportPage.mjs', 'resources.mjs', 'icons'];
 
-export function storeManifest(manifest) {
+export function storeManifest(manifest, {pilot = false} = {}) {
   const { key, ...rest } = manifest;
-  void key;
   const matches = rest.externally_connectable.matches.filter((pattern) => !/^https?:\/\/localhost[:/]/.test(pattern));
-  return { ...rest, externally_connectable: { ...rest.externally_connectable, matches } };
+  if (pilot && !key) throw new Error('A pilot package needs the pinned public manifest key.');
+  return { ...rest, ...(pilot && {key}), externally_connectable: { ...rest.externally_connectable, matches } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -33,7 +33,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   mkdirSync(dist, { recursive: true });
   for (const name of FILES) cpSync(join(root,name), join(dist,name), { recursive: true });
-  const manifest = storeManifest(JSON.parse(readFileSync(root + 'manifest.json', 'utf8')));
+  const manifest = storeManifest(JSON.parse(readFileSync(root + 'manifest.json', 'utf8')), {pilot:process.argv.includes('--pilot')});
   writeFileSync(join(dist,'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log('Wrote ' + dist + ' (version ' + manifest.version + ')');
 }

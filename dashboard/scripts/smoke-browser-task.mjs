@@ -96,10 +96,11 @@ function plan(body) {
 
 function mock(path, method, body) {
   if (path === task + '/outcome' && method === 'POST') return {recorded:true};
-  if (path === '/auth/me') return {teacher_id:teacher, name:'Pilot Teacher',email:'pilot@example.test',state_code:'MO',onboarding_complete:true};
+  if (path === '/auth/me') return {teacher_id:teacher, name:'Pilot Teacher',email:'pilot@example.test',state_code:'MO',
+    onboarding_complete:true,browser_assistant_enabled:true,browser_assistant_extension_ids:[extension]};
   if (path === '/config') return {product_mode:'launch', report_share_providers:['ixl','quill'],
     report_share_modes:{ixl:scenario === 'class_growth' ? ['lessons','growth'] : ['lessons'],quill:['lessons']},
-    browser_assistant_enabled:true, report_share_extension_ids:[extension]};
+    browser_assistant_enabled:false, report_share_extension_ids:[]};
   if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:scenario === 'video_worksheet' ? '3' : '5'},
     ...(scenario === 'video_worksheet' ? [videoClass] : [])]};
   if (scenario === 'video_worksheet') {

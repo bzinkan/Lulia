@@ -12,7 +12,8 @@ try {
   const completed = {task_id:'task',teacher_id:'teacher',kind:'make_video_worksheet',outcome:'completed',
     started_at:'2026-11-25T10:00:00Z',calls:5,credits_used:0,projected_credits:2,metered_usd:0.125,actual_usd:null};
   await context.addInitScript(() => {
-    localStorage.setItem('admin_token','fictional-admin-session');
+    if (location.pathname.startsWith('/admin')) localStorage.setItem('admin_token','fictional-admin-session');
+    else localStorage.removeItem('admin_token');
     localStorage.setItem('lulia.auth.token','fictional-teacher-session');
   });
   const matched = {usage_id:'00000000-0000-4000-a000-000000000001',billed_usd:'0.10',billing_reference:'fixture'};
@@ -25,11 +26,20 @@ try {
       'access-control-allow-methods':'GET,POST,OPTIONS'};
     if (request.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     let result = {};
-    if (url.pathname.endsWith('/auth/me')) result = {teacher_id:'teacher',name:'Pilot owner',onboarding_complete:true};
+    if (url.pathname.endsWith('/auth/me')) result = {teacher_id:'teacher',name:'Pilot owner',onboarding_complete:true,browser_assistant_enabled:true};
     if (url.pathname.endsWith('/classes/')) result = {classes:[]};
     if (url.pathname.endsWith('/admin/costs')) result = {ai_cost_month:1,ai_calls_month:5,ai_cost_per_sheet:0.1,
       sheets_month:1,aws_monthly_estimate:0,top_teachers:[],by_model:[]};
     if (url.pathname.endsWith('/browser-pilot')) result = {rows:url.searchParams.has('calls') ? [matched] : [completed]};
+    if (url.pathname.endsWith('/billing/me')) result = {tier:'free',credit_balance:25,credits_purchased:0,credits_per_month:25};
+    if (url.pathname.endsWith('/billing/usage')) result = {usage:[]};
+    if (url.pathname.endsWith('/billing/credit-packs')) result = {packs:[]};
+    if (url.pathname.endsWith('/billing/browser-tasks')) {
+      assert.equal(request.headers().authorization,'Bearer fictional-teacher-session');
+      assert.equal(request.headers()['x-admin-token'],undefined);
+      const month = url.searchParams.get('month');
+      result = {month,credits_enforced:false,tasks:month === '2001-01' ? [] : [completed]};
+    }
     if (url.pathname.endsWith('/reconcile')) {
       assert.deepEqual(request.postDataJSON(),{calls:[matched]});
       completed.actual_usd = 0.1;
@@ -38,6 +48,7 @@ try {
     return route.fulfill({headers,json:result});
   });
   const page = await context.newPage();
+  page.setDefaultNavigationTimeout(120000);
   await page.goto(new URL('/admin/costs',origin).href);
   await page.getByLabel('Test a monthly credit allowance').fill('1');
   await page.getByText(/1 of 1 teachers would exceed/).waitFor();
@@ -53,7 +64,16 @@ try {
   const recent = page.locator('details').filter({has:page.getByText('Recent commands',{exact:true})});
   if (!(await recent.evaluate(node => node.open))) await page.getByText('Recent commands',{exact:true}).click();
   await page.getByRole('cell',{name:'$0.1000',exact:true}).waitFor();
-  console.log('Admin cost report, allowance simulation, task export and provider reconciliation passed.');
+  await page.goto(new URL('/billing#browser-tasks',origin).href);
+  const ownTasks = page.getByRole('table',{name:'Your browser tasks'});
+  await ownTasks.getByRole('cell',{name:'Video worksheet'}).waitFor();
+  await ownTasks.getByRole('cell',{name:'$0.125',exact:true}).waitFor();
+  await ownTasks.getByRole('cell',{name:'$0.10',exact:true}).waitFor();
+  await page.getByText('0 credits used',{exact:true}).waitFor();
+  await page.getByText(/averaging 2 per active testing day/).waitFor();
+  await page.getByLabel('Task start month (UTC)').fill('2001-01');
+  await page.getByText('You have no recorded browser tasks for this month.').waitFor();
+  console.log('Admin reconciliation and teacher-scoped task costs, credit pace and empty month passed.');
 } finally {
   await browser.close();
 }

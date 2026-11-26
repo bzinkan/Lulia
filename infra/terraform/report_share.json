@@ -1,6 +1,6 @@
 {
-  "LULIA_BROWSER_ASSISTANT_ENABLED": "0",
-  "LULIA_REPORT_SHARE_EXTENSION_IDS": "",
+  "LULIA_BROWSER_ASSISTANT_ENABLED": "pilot",
+  "LULIA_REPORT_SHARE_EXTENSION_IDS": "amkphjjhladbnifgbibnckafibhohaln",
   "LULIA_REPORT_SHARE_PROVIDERS": "ixl,quill,brainpop",
   "LULIA_REPORT_SHARE_MODES": "ixl:lessons,ixl:growth,ixl:grades,quill:lessons,quill:growth,quill:grades,brainpop:lessons,brainpop:growth,brainpop:grades",
   "LULIA_REPORT_SHARE_SURFACES": "chrome:windows:browser,edge:windows:browser"

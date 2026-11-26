@@ -1614,7 +1614,7 @@ def draft_attachments(teacher_id, assignment_id):
         attachments.append({"type": "link", "label": label, "url": link})
     if provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"] and html_for(assignment, "student").strip():
         attachments.append({"type": "pdf", "label": "Private student PDF"})
-    if browser_assistant_enabled() and student_question_text(assignment):
+    if browser_assistant_enabled(teacher_id) and student_question_text(assignment):
         attachments.append({"type": "student_text", "label": "Student questions in Classroom instructions"})
     return {
         "attachments": attachments, "version": assignment["version"],
@@ -1780,7 +1780,7 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
         payload = None
     elif attachment == "student_text":
-        description = student_question_text(assignment) if browser_assistant_enabled() else None
+        description = student_question_text(assignment) if browser_assistant_enabled(teacher_id) else None
         if not description:
             raise SyncError("text_unavailable", "Choose an attachment that preserves the student activity.", 409)
         payload = {"title": title, "description": description, "workType": "ASSIGNMENT", "state": "DRAFT"}

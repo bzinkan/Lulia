@@ -86,6 +86,7 @@ export default function BrowserTaskView() {
       </div>
     </form>
     {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
+    <Link href="/billing#browser-tasks" className="inline-block font-semibold underline">My browser task costs and credits</Link>
     {state.phase === 'review_video' && state.videoReview && <section aria-label="Review video"
       className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-3">
       <h3 className="font-bold">Review this video for {className} · {gradeLabel(state.videoReview.grade_level)}</h3>

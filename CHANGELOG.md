@@ -1,6 +1,8 @@
 # Changelog
 
-## Browser assistant 0.7.0 (2026-11-26, local pilot)
+## Browser assistant 0.7.0 (2026-11-26, teacher account pilot)
+
+- Production pilot access is granted to an enrolled teaching account. **My browser task costs and credits** opens that teacher’s monthly usage and per-command cost history. The unpacked pilot pairs with the production dashboard using its registered Chrome extension ID.
 
 - The side panel describes what Lulia can do on the attached site, raises the current action or review above the conversation and shows what happened after a site action.
 - A later IXL or Quill export can check the same learner and scored item against a saved practice target. IXL class growth reports can compare the previous goals across the roster and show where scores are missing.

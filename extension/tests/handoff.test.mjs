@@ -63,3 +63,14 @@ test('the store copy has no key and no localhost', async () => {
   assert.deepEqual(manifest.externally_connectable.matches, ['https://lulialessonlab.com/*']);
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'sidePanel']);
 });
+
+test('the unpacked production pilot pairs with the registered ID and the production dashboard only', async () => {
+  const { createHash } = await import('node:crypto');
+  const { storeManifest } = await import('../scripts/build-store.mjs');
+  const source = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const pilot = storeManifest(source,{pilot:true});
+  const hash = createHash('sha256').update(Buffer.from(pilot.key,'base64')).digest('hex').slice(0,32);
+  const id = [...hash].map(c => String.fromCharCode(97 + parseInt(c,16))).join('');
+  assert.equal(id,'amkphjjhladbnifgbibnckafibhohaln');
+  assert.deepEqual(pilot.externally_connectable.matches,['https://lulialessonlab.com/*']);
+});

@@ -578,7 +578,7 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
                     (SELECT 1 FROM classes c WHERE c.class_id=i.class_id AND c.teacher_id=i.teacher_id
                        AND c.archived_at IS NULL)))
                ORDER BY i.rank, i.created_at""",
-            (teacher_id, browser_assistant_enabled(), browser_report_providers()),
+            (teacher_id, browser_assistant_enabled(teacher_id, cur=cur), browser_report_providers()),
         )
         rows = [dict(r) for r in cur.fetchall()]
         items = [item_view(r) for r in rows if r["status"] == "open"]
