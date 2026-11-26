@@ -14,31 +14,40 @@ from src.lms_agents.routers.create import get_db
 from src.lms_agents.tools import browser_task, create_orchestrator as create
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.lulia_drafts import local_today
-from src.lms_agents.tools.roster_privacy import load_roster
+from src.lms_agents.tools.practice_history import planner_context
+from src.lms_agents.tools.roster_privacy import TOKEN_RE, load_roster
 
 
 router = APIRouter(prefix="/lulia/browser-tasks", tags=["Browser assistant"], dependencies=[Depends(require_browser_assistant)])
 Teacher = Annotated[str, Depends(require_teacher)]
 
 
-def classroom_context(conn, teacher_id, class_id):
+def classroom_context(conn, teacher_id, class_id, *, message=None):
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("SELECT 1 FROM classes WHERE teacher_id=%s AND class_id=%s AND archived_at IS NULL",
                     (teacher_id, str(class_id)))
         if not cur.fetchone():
             raise HTTPException(404, "Class unavailable.")
         roster, today = load_roster(cur, str(teacher_id)), local_today(cur, str(teacher_id))
+        practice = None
+        if message is not None:
+            mentioned = {m.group() for m in TOKEN_RE.finditer(roster.hide(message))}
+            students = [entry["student_id"] for token, entry in roster.students.items()
+                        if token in mentioned and entry["class_id"] == str(class_id) and entry["student_id"]]
+            practice = planner_context(cur, teacher_id, class_id, roster, students[:3])
     conn.rollback()
-    return roster, today
+    return roster, today, practice
 
 
 @router.post("/{class_id}/plan", response_model=browser_task.Proposal)
 def plan_task(class_id: UUID, request: browser_task.BrowserRequest, teacher_id: Teacher, conn=Depends(get_db)):
-    roster, today = classroom_context(conn, teacher_id, class_id)
+    roster, today, practice = classroom_context(conn, teacher_id, class_id, message=request.message)
     if request.fact:
         require_fact_provider(request.fact.source)
     try:
-        return browser_task.plan(str(teacher_id), request, roster, today)
+        result = browser_task.plan(str(teacher_id), request, roster, today, practice_context=practice)
+        result.reply = roster.restore(result.reply)
+        return result
     except browser_task.PlanningUnavailable as exc:
         raise HTTPException(exc.status, str(exc)) from exc
 
@@ -55,7 +64,7 @@ class Material(browser_task.StrictInput):
 @router.post("/{class_id}/material")
 async def make_material(class_id: UUID, request: Material, teacher_id: Teacher, conn=Depends(get_db)):
     """Reserve the Create thread before generation, including when a response is lost."""
-    roster, _ = classroom_context(conn, teacher_id, class_id)
+    roster, _, _ = classroom_context(conn, teacher_id, class_id)
     fingerprint = sha256(request.model_dump_json().encode()).hexdigest()
     thread_id = str(request.operation_id)
     topic = roster.hide(request.topic)

@@ -9,6 +9,8 @@ import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/component
 import ReportFileReview from '@/components/report-share/ReportFileReview';
 import { Primary, Quiet } from './ItemCard';
 import { useBrowserTask } from './BrowserTaskContext';
+import PracticeReviewStep from './PracticeReviewStep';
+import PracticeHistory from './PracticeHistory';
 
 const help = {
   ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
@@ -43,31 +45,48 @@ function ClassroomStep({material, dueDate, dueTime, requestedCourse, requireCour
 }
 
 export default function BrowserTaskView() {
-  const {task,state,open,ready,className,providers,linkError,importProvider,closeImport} = useBrowserTask();
+  const {task,state,open,ready,className,classId,providers,growthProviders,linkError,importProvider,closeImport,
+    practiceData,practiceError,refreshPractice,showProviderSteps,clearProviderSteps} = useBrowserTask();
   const [message,setMessage] = useState('');
   const [importing,setImporting] = useState(false);
+  const [practicePanel,setPracticePanel] = useState('');
   const busy = ['planning','making'].includes(state.phase);
   const showImport = state.phase === 'review_export' || importing || !!importProvider;
   const requestedProvider = (state.phase === 'review_export' && state.proposal?.requested_provider) || importProvider;
   const availableProviders = requestedProvider ? providers.filter(id => id === requestedProvider) : providers;
   const sourceHelp = help[state.fact?.source];
   const reviewUrl = allowedGoogleUrl(state.publishedUrl);
+  const reviewingStudent = state.phase === 'review_student_practice' || practicePanel === 'student';
+  const showingHistory = state.phase === 'practice_history' || practicePanel === 'history';
   return <section className="space-y-3 text-sm" aria-label="Browser task">
     <p className="font-bold">{className}</p>
     {state.messages.length === 0 && <p>Ask Lulia to find a teaching resource, use class results, or prepare an assignment.</p>}
     <div aria-live="polite" className="space-y-2 max-h-72 overflow-auto">
       {state.messages.map((m,i) => <p key={i} className="rounded-lg bg-[var(--warm-card)] p-2"><strong>{m.role === 'user' ? 'You' : 'Lulia'}</strong> · {m.text}</p>)}
     </div>
-    <form onSubmit={e => { e.preventDefault(); if (message.trim() && !busy) { task.command(message); setMessage(''); } }} className="space-y-2">
+    <form onSubmit={e => { e.preventDefault(); if (message.trim() && !busy) { setPracticePanel(''); task.command(message); setMessage(''); } }} className="space-y-2">
       <label htmlFor="browser-command" className="font-semibold">What would you like Lulia to do?</label>
       <textarea id="browser-command" rows={2} maxLength={800} value={message} onChange={e => setMessage(e.target.value)}
         placeholder="Make a Friday reteach from my IXL results" className="w-full rounded-lg border border-[var(--border)] p-2" />
       <div className="flex gap-2 flex-wrap"><Primary type="submit" disabled={busy || !message.trim()}>Ask Lulia</Primary>
         {!showImport && providers.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setImporting(true)}>Use class results</Quiet>}
-        {state.phase !== 'idle' && state.phase !== 'done' && state.phase !== 'stopped' && <Quiet type="button" onClick={task.stop}>Stop task</Quiet>}
+        {!reviewingStudent && growthProviders.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('student')}>Review student practice</Quiet>}
+        {!showingHistory && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('history')}>Practice history</Quiet>}
+        {state.phase !== 'idle' && state.phase !== 'done' && state.phase !== 'stopped' && <Quiet type="button" onClick={() => {setPracticePanel(''); task.stop();}}>Stop task</Quiet>}
       </div>
     </form>
     {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
+    {reviewingStudent && <PracticeReviewStep key={classId + state.taskId} classId={classId} providers={growthProviders}
+      requested={state.phase === 'review_student_practice' ? state.proposal?.requested_provider || state.attachedProvider : null}
+      task={task} onSaved={async show => {setPracticePanel(show ? 'history' : ''); await refreshPractice();}} />}
+    {showingHistory && (practiceData
+      ? <PracticeHistory key={classId} classId={classId} enabledProviders={growthProviders} insightProviders={[...growthProviders,...providers]} data={practiceData}
+          showProviderSteps={showProviderSteps} clearProviderSteps={clearProviderSteps}
+          refresh={refreshPractice} onUse={plan => { setPracticePanel(''); return task.usePlan(plan); }} />
+      : <p role="status">{practiceError || 'Loading practice history…'} {practiceError && <Quiet onClick={refreshPractice}>Retry history</Quiet>}</p>)}
+    {practicePanel && !['review_student_practice','practice_history'].includes(state.phase) &&
+      <Quiet onClick={() => setPracticePanel('')}>{practicePanel === 'history' ? 'Close practice history' : 'Close student review'}</Quiet>}
+    {state.practice?.status === 'verified' && <Quiet disabled={busy} onClick={() => task.command('Make a follow-up activity for the practice assignment you just verified.')}>Make follow-up practice in Create</Quiet>}
     {state.phase === 'find_resource' && !ready && <p>The Chrome extension must be installed and connected to this class.</p>}
     {showImport && (availableProviders.length ? <ReportFileReview key={state.taskId} className={className} allowedProviders={availableProviders}
       onUseBrowserEvidence={async fact => {
@@ -96,6 +115,6 @@ export default function BrowserTaskView() {
       requireCourseChoice={state.requireCourseChoice} onPublished={task.published} />}
     {reviewUrl && <a className="block font-bold underline" href={reviewUrl} target="_blank" rel="noreferrer">Open published assignment</a>}
     {state.phase === 'error' && <Quiet onClick={task.retry}>Retry</Quiet>}
-    {state.messages.length > 0 && <button type="button" disabled={busy} className="underline" onClick={() => { task.reset(); setImporting(false); setMessage(''); open(); }}>Start a new task</button>}
+    {state.messages.length > 0 && <button type="button" disabled={busy} className="underline" onClick={() => { task.reset(); setPracticePanel(''); setImporting(false); setMessage(''); open(); }}>Start a new task</button>}
   </section>;
 }

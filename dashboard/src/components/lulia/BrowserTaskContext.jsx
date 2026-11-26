@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { connectBrowserBridge } from '@/lib/browserBridge.mjs';
@@ -39,10 +39,35 @@ export function BrowserTaskProvider({children}) {
   const [importProvider,setImportProvider] = useState(null);
   const [ready,setReady] = useState(false);
   const [linkError,setLinkError] = useState('');
+  const [practice,setPractice] = useState(null);
+  const currentScope = useRef(null);
+  currentScope.current = enabled ? scope : null;
+  const practiceRequest = useRef(0);
+  const memory = useRef(null);
   const bridge = useRef(null);
   const [query,setQuery] = useState('');
   const className = activeClass?.name || '';
+  const clearProviderSteps = useCallback(() => bridge.current?.clearProviderSteps(),[]);
   function open() { setOpenRequest(n => n + 1); }
+  const refreshPractice = useCallback(async () => {
+    if (!enabled || currentScope.current !== scope) return;
+    const request = ++practiceRequest.current;
+    try {
+      const data = await apiFetch('/api/v1/lulia/practice/' + encodeURIComponent(activeClassId));
+      if (request !== practiceRequest.current || currentScope.current !== scope) return;
+      memory.current = {scope,remember:data.remember};
+      setPractice({scope,data});
+    } catch {
+      if (request === practiceRequest.current && currentScope.current === scope) setPractice({scope,error:'Lulia could not load practice history.'});
+    }
+  },[enabled,activeClassId,scope]);
+
+  useEffect(() => {
+    memory.current = null;
+    setPractice(null);
+    void refreshPractice();
+    return () => { practiceRequest.current++; memory.current = null; };
+  },[refreshPractice]);
 
   useEffect(() => {
     if (!enabled) { setActive(null); setReady(false); return; }
@@ -52,6 +77,15 @@ export function BrowserTaskProvider({children}) {
     const task = createBrowserTask({
       classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh,
       search:q => bridge.current?.search(q),
+      preparePractice:() => bridge.current?.preparePractice(),
+      async recordUse(provider, kind, event_id, host) {
+        if (!event_id || memory.current?.scope !== scope || !memory.current.remember) return;
+        try {
+          await post('/api/v1/lulia/practice/' + encodeURIComponent(activeClassId) + '/events',
+            {provider,kind,event_id,...(host && {host})});
+          if (memory.current?.scope === scope) await refreshPractice();
+        } catch { /* Optional history should not block the teacher's task. */ }
+      },
       stage:note => {
         if (!queuePlanningNote(teacherId,activeClassId,note)) return false;
         window.dispatchEvent(new Event('lulia:planning-note'));
@@ -75,7 +109,7 @@ export function BrowserTaskProvider({children}) {
     if (restore?.classroom && restore.material?.thread_id) open();
     const connection = connectBrowserBridge({
       extensionIds:ids.split(','), teacherId,classId:activeClassId,className,
-      onCommand:task.command,onResource:task.resource,onStop:task.stop,onReady:setReady,
+      onCommand:task.command,onResource:task.resource,onStop:task.stop,onReady:setReady,onSitePractice:task.siteResult,
       onImport:provider => {
         if (provider === 'ixl' || provider === 'quill') { setImportProvider(provider); open(); }
       },
@@ -83,7 +117,7 @@ export function BrowserTaskProvider({children}) {
     bridge.current = connection;
     connection.publish({taskId:task.state().taskId,messages:[],status:task.state().status});
     return () => { task.dispose(); connection.close(); bridge.current=null; };
-  },[enabled,scope,ids,teacherId,activeClassId,className,refresh]);
+  },[enabled,scope,ids,teacherId,activeClassId,className,refresh,refreshPractice]);
 
   useEffect(() => {
     const q = new URLSearchParams(query);
@@ -105,6 +139,10 @@ export function BrowserTaskProvider({children}) {
   const value = enabled && active?.scope === scope ? {
     task:active.task,state,ready,open,openRequest,linkError,className,importProvider,closeImport:() => setImportProvider(null),
     providers:config.approvedProviders.filter(id => config.approvedReportModes[id]?.includes('lessons')),
+    growthProviders:config.approvedProviders.filter(id => ['ixl','quill'].includes(id) && config.approvedReportModes[id]?.includes('growth')),
+    showProviderSteps:plan => bridge.current?.showProviderSteps({provider:plan.provider,practiceRef:plan.practice_ref,evidenceKind:plan.evidence_kind}),
+    clearProviderSteps,scope,classId:activeClassId, practiceData:practice?.scope === scope ? practice.data : null,
+    practiceError:practice?.scope === scope ? practice.error : null, refreshPractice,
   } : null;
   return <TaskContext.Provider value={value}><Suspense fallback={null}><BrowserLink onQuery={setQuery} /></Suspense>{children}</TaskContext.Provider>;
 }

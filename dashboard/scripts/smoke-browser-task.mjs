@@ -1,12 +1,15 @@
 // Run against a local production Next dashboard and an isolated, fictional Moodle course.
 // Set SMOKE_OUTPUT_DIR, MOODLE_COURSE_URL and MOODLE_TEST_PASSWORD. Set CHROME_BINARY
 // if using system Chrome. Playwright and Chrome supporting Extensions.triggerAction are required.
-// SMOKE_SCENARIO=report or resource selects one path. All API responses are deterministic.
+// SMOKE_SCENARIO=report, resource or practice selects one path. The practice scenario
+// starts a real, loopback-only practice site. Lulia's API responses are deterministic.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createPracticeFixture } from '../../extension/scripts/practice-fixture.mjs';
 
 const {chromium} = createRequire(import.meta.url)('playwright');
 const app = new URL(process.env.SMOKE_DASHBOARD_URL || 'http://localhost:3178');
@@ -14,7 +17,7 @@ const output = process.env.SMOKE_OUTPUT_DIR;
 const scenario = process.env.SMOKE_SCENARIO || 'both';
 const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 assert.ok(output && local(app.hostname), 'Set SMOKE_OUTPUT_DIR and use a loopback dashboard');
-assert.ok(['both', 'report', 'resource'].includes(scenario));
+assert.ok(['both', 'report', 'resource', 'practice'].includes(scenario));
 const extension = 'amkphjjhladbnifgbibnckafibhohaln';
 const teacher = '10000000-0000-4000-a000-100000000001';
 const classId = '10000000-0000-4000-a000-100000000002';
@@ -22,7 +25,7 @@ const className = 'Pilot Math';
 const skill = 'Comparing fractions';
 const due = '2026-11-27';
 const fact = {source:'ixl', method:'csv', skill, numerator:4, denominator:5, target:80, dateFrom:'2026-11-01', dateTo:'2026-11-25'};
-const materials = ['Friday fractions reteach', 'Fraction exit ticket'].map((title, index) => ({
+const materials = ['Friday fractions reteach', 'Fraction exit ticket', 'Fraction models follow-up'].map((title, index) => ({
   title, thread_id:'20000000-0000-4000-a000-10000000000' + index,
   assignment_id:'30000000-0000-4000-a000-10000000000' + index,
 }));
@@ -30,6 +33,8 @@ const googleUrl = 'https://classroom.google.com/c/111/a/222/details';
 const draft = '/integrations/google/classroom/drafts/' + materials[0].assignment_id;
 const task = '/lulia/browser-tasks/' + classId;
 const coaching = '/lulia/browser-coaching/' + classId;
+const practice = '/lulia/practice/' + classId;
+const practiceCommand = 'Assign practice on my attached teaching site and make a follow-up worksheet about the selected skill.';
 const itemId = '40000000-0000-4000-a000-100000000001';
 let savedItem;
 const calls = [];
@@ -38,6 +43,12 @@ let sentReportDetail = false;
 let lastDraft;
 
 function plan(body) {
+  if (body.message === practiceCommand) {
+    const verified = body.practice_outcome === 'verified';
+    return {steps:verified ? ['make_material'] : ['assign_site_practice','make_material'],
+      source:verified ? 'practice' : 'none', topic:body.reviewed_practice || '', format:'worksheet',
+      directions:'Use a number line to model the fractions.',reply:verified ? 'I can use the confirmed practice.' : 'Choose the learner and practice in Chrome.'};
+  }
   let steps;
   if (/next week/i.test(body.message)) steps = ['stage_next_week'];
   else if (/Quill/i.test(body.message)) steps = body.fact ? [] : ['review_export'];
@@ -59,8 +70,13 @@ function mock(path, method, body) {
   if (path === '/dashboard/home') return {stats:{},mastery:{},today:{schedule:[]},weekly_activity:[],upcoming:[]};
   if (path === '/lulia/ask/history') return {messages:[]};
   if (path === '/next-week/focus') return {source:'none', units:[], current_unit_id:null};
+  if (path === practice && method === 'GET') return {plans:[], remember:scenario === 'practice', insights:[]};
+  if (path === practice + '/events' && method === 'POST') return {recorded:true};
   if (path === task + '/plan' && method === 'POST') return plan(body);
-  if (path === task + '/material' && method === 'POST') return {...materials[body.resource ? 1 : 0],message:'The class material is ready.'};
+  if (path === task + '/material' && method === 'POST') {
+    const item = scenario === 'practice' ? materials[2] : materials[body.resource ? 1 : 0];
+    return {...item,message:'The class material is ready.'};
+  }
   if (path === coaching && method === 'POST') {
     savedItem = {item_id:itemId,class_id:classId,kind:'browser_coaching',title:className + ' · ' + skill,
       status:'open',body:'4 of 5 scored learners were below 80.',action:{type:'link',label:'Open in Lulia',
@@ -78,7 +94,7 @@ function mock(path, method, body) {
   if (path === draft + '/publish' && lastDraft) return {status:'published',url:googleUrl};
   if (path === '/create/threads') return {threads:[]};
   for (const item of materials) {
-    const format = item === materials[0] ? 'worksheet' : 'exit_ticket';
+    const format = item === materials[1] ? 'exit_ticket' : 'worksheet';
     const artifact = {assignment_id:item.assignment_id,title:item.title,class_id:classId,
       status:'complete',version:1,output_template_id:format,question_count:3,template_label:format.replace('_',' ')};
     if (path === '/assignments/' + item.assignment_id) return artifact;
@@ -172,6 +188,73 @@ async function report(page) {
   console.log('Quill: reviewed dated Premium export, confirmed class-level 3/5 need and provider coaching link.');
 }
 
+async function attachSite(cdp, site) {
+  const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
+  const selected = targetInfos.find(target => target.url === site.url());
+  assert.ok(selected);
+  await cdp.send('Extensions.triggerAction',{id:extension,targetId:selected.targetId});
+  // The packaged side panel is opened in a tab for stable headless DevTools targeting.
+  const panel = await context.newPage();
+  await panel.goto('chrome-extension://' + extension + '/sidepanel.html');
+  const option = panel.locator('#class option').filter({hasText:className});
+  await option.waitFor({state:'attached'});
+  await panel.selectOption('#class',await option.getAttribute('value'));
+  return panel;
+}
+
+async function nativePractice(page, cdp) {
+  const fixture = createPracticeFixture();
+  const server = createServer((req,res) => { if (!fixture.handle(req,res)) { res.writeHead(404); res.end(); } });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const site = await context.newPage();
+  try {
+    await site.goto('http://127.0.0.1:' + server.address().port + '/practice');
+    const panel = await attachSite(cdp,site);
+    await panel.locator('#command').fill(practiceCommand);
+    await panel.locator('#ask button.primary').click();
+    await page.getByRole('region',{name:'Browser task'}).getByText(practiceCommand,{exact:false}).waitFor();
+    await panel.locator('#practiceStudent').selectOption({label:'Drew Rowan'});
+    await panel.locator('#practiceActivity').selectOption({label:'Fraction models'});
+    await panel.locator('#practiceChoices button').click();
+    await panel.locator('#practiceReview').waitFor();
+    const preview = await panel.locator('#practiceSummary').textContent();
+    for (const detail of ['Drew Rowan','Fraction models',className,'127.0.0.1']) assert.ok(preview.includes(detail));
+    assert.equal(fixture.records.length,0);
+    assert.equal(count(task + '/material').length,0);
+    assert.equal(count(task + '/plan').length,1);
+    assert.ok(!last(task + '/plan').reviewed_practice);
+    await panel.locator('#practiceAllowed').check();
+    await panel.locator('#confirmPractice').click();
+    await site.waitForURL(url => url.pathname === '/practice/result');
+    await site.getByRole('row').filter({hasText:'Drew Rowan'}).getByRole('cell',{name:'Assigned'}).waitFor();
+    assert.deepEqual(fixture.records,[{student:'Drew Rowan',skill:'Fraction models'}]);
+    assert.equal(fixture.readbacks,1);
+    await page.bringToFront();
+    await page.getByRole('link',{name:'Open material in Create'}).waitFor();
+    await page.getByText(/The site confirmed the assignment of Fraction models/).waitFor();
+    assert.equal(count(task + '/plan').length,2);
+    const reviewed = last(task + '/plan');
+    assert.equal(reviewed.message,practiceCommand);
+    assert.equal(reviewed.reviewed_for_request,'assign_site_practice');
+    assert.equal(reviewed.practice_outcome,'verified');
+    assert.equal(reviewed.reviewed_practice,'Fraction models');
+    assert.equal(count(task + '/material').length,1);
+    assert.equal(last(task + '/material').topic,'Fraction models');
+    const event = last(practice + '/events');
+    assert.deepEqual(event,{provider:'site',kind:'practice_verified',event_id:event?.event_id,host:'127.0.0.1'});
+    assert.match(event.event_id,/^[\da-f-]{36}$/i);
+    assert.doesNotMatch(JSON.stringify(calls),/Drew|Rowan|\bu12\b|fixture-only|csrf_token/);
+    await verifyThread(page, materials[2]);
+    console.log('Native practice: extension command, selected student and activity, reviewed assignment, real teaching-site POST and list readback, verified scoped event, automatic follow-up worksheet and saved sheet in Create.');
+  } finally {
+    await site.close();
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+}
+
 async function resource(page, cdp) {
   const courseUrl = new URL(process.env.MOODLE_COURSE_URL);
   assert.ok(local(courseUrl.hostname) && process.env.MOODLE_TEST_PASSWORD,'Use a local Moodle instance with a fictional pilot account');
@@ -182,16 +265,7 @@ async function resource(page, cdp) {
   await course.locator('#loginbtn').click();
   await course.waitForURL(url => !url.pathname.includes('/login/'));
   await course.goto(courseUrl.href);
-  const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
-  const selected = targetInfos.find(target => target.url === course.url());
-  assert.ok(selected);
-  await cdp.send('Extensions.triggerAction',{id:extension,targetId:selected.targetId});
-  // The packaged side panel is opened in a tab for stable headless DevTools targeting.
-  const panel = await context.newPage();
-  await panel.goto('chrome-extension://' + extension + '/sidepanel.html');
-  const option = panel.locator('#class option').filter({hasText:className});
-  await option.waitFor({state:'attached'});
-  await panel.selectOption('#class',await option.getAttribute('value'));
+  const panel = await attachSite(cdp,course);
   const before = count(task + '/material').length;
   await panel.locator('#command').fill('Find my Moodle resource on comparing fractions and make an exit ticket.');
   await panel.locator('#ask button.primary').click();
@@ -253,9 +327,10 @@ try {
   page = await context.newPage();
   await page.goto(new URL('/dashboard',app).href);
   await page.getByRole('button',{name:'Work with a site'}).click();
-  if (scenario !== 'resource') await report(page);
+  if (scenario === 'both' || scenario === 'report') await report(page);
   if (scenario === 'both') await page.getByRole('button',{name:'Start a new task'}).click();
-  if (scenario !== 'report') await resource(page,cdp);
+  if (scenario === 'both' || scenario === 'resource') await resource(page,cdp);
+  if (scenario === 'practice') await nativePractice(page,cdp);
   assert.equal(sentReportDetail,false,'CSV names or filenames appeared in an outgoing request');
   assert.doesNotMatch(JSON.stringify(calls),/canary|fictional-pilot-token/i);
   assert.deepEqual(errors,[]);

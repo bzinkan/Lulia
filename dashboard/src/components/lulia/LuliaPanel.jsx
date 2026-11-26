@@ -230,11 +230,16 @@ export default function LuliaPanel() {
           <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>You are caught up. Lulia will speak up when something changes.</p>
         )}
         {!besideList && <LaterList items={lulia.today?.later} />}
+        {!usingSite && browser?.practiceData?.remember && browser.practiceData.insights?.length > 0 &&
+          <section aria-label="Practice suggestion" className="space-y-1 rounded-xl bg-[var(--warm-card)] p-3 text-sm">
+            <h3 className="font-bold">Practice in {browser.className}</h3>
+            <p>{browser.practiceData.insights[0].text}</p>
+          </section>}
         {browser && <div className="flex gap-2 flex-wrap" aria-label="Ask Lulia">
           <Quiet aria-pressed={!usingSite} onClick={() => setUsingSite(false)}>Class questions</Quiet>
           <Quiet aria-pressed={usingSite} onClick={() => setUsingSite(true)}>Work with a site</Quiet>
         </div>}
-        {browser && usingSite ? <BrowserTaskView /> : <AskBox />}
+        {browser && usingSite ? <BrowserTaskView key={browser.scope} /> : <AskBox />}
         <PrepareSwitch settings={lulia.today?.settings} />
         <p className="text-[12.5px] pb-2" style={{ color: 'var(--text-mid)' }}>
           Lulia reads your classes and suggests. Printing, filing and changing a grade always take your tap.

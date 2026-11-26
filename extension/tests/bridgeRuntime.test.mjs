@@ -25,6 +25,7 @@ function fixture() {
       onConnectExternal:event(),onMessage:event()},
     storage:{local:store(),session:store()}, action:{onClicked:event()},
     tabs:{onRemoved:event(),onUpdated:event()}, windows:{onRemoved:event()},
+    sidePanel:{open:async () => {}},
   };
   installBrowserBridge(api);
   function connect(teacherId,classId,tabId,windowId) {
@@ -38,7 +39,7 @@ function fixture() {
   function panel(windowId,type,params = {}) {
     return new Promise(resolve => api.runtime.onMessage.emit({windowId,type,...params},{id:'dev',url:panelUrl},resolve));
   }
-  return {connect,panel};
+  return {connect,panel,api};
 }
 
 test('only the explicitly paired window and class can send to a teacher conversation', async () => {
@@ -65,4 +66,45 @@ test('only the explicitly paired window and class can send to a teacher conversa
   await panel(1,'pair',{key:replacement.key});
   replacement.port.disconnect();
   assert.equal((await panel(1,'state')).pair,'');
+});
+
+test('official provider steps stay in the selected class and exact vendor tab without site access', async () => {
+  const {connect,panel,api} = fixture();
+  const client = connect('teacher-a','room-1',11,1);
+  const other = connect('teacher-a','room-2',12,1);
+  const tab = {id:31,windowId:1,url:'https://www.ixl.com/math'};
+  api.tabs.get = async () => tab;
+  api.tabs.update = async (id,{active}) => (id === tab.id && active ? tab : null);
+  api.action.onClicked.emit(tab);
+  await panel(1,'pair',{key:client.key});
+  const show = (port,provider,practiceRef,evidenceKind='export') => port.onMessage.emit({type:'showProviderSteps',id:'1',provider,practiceRef,evidenceKind});
+  show(other.port,'ixl','Fraction models');
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  assert.equal(other.sent.at(-1).ok,false);
+  show(client.port,'ixl','ABC');
+  assert.deepEqual((await panel(1,'state')).providerSteps,{provider:'ixl',practiceRef:'ABC',evidenceKind:'export'});
+  show(client.port,'ixl','Order fractions');
+  assert.equal((await panel(1,'state')).providerSteps.practiceRef,'Order fractions');
+  const state = await panel(1,'state');
+  await panel(1,'command',{pair:client.key,taskId:'',attachmentId:state.attachment.id,text:'What about this student here?'});
+  assert.equal(client.sent.at(-1).attachedProvider,'ixl');
+  show(client.port,'quill','Comma placement','diagnostic');
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  assert.equal(client.sent.at(-1).ok,false);
+  tab.url = 'https://www.quill.org/teachers/classrooms/dashboard';
+  api.action.onClicked.emit(tab);
+  show(client.port,'quill','Comma placement','diagnostic');
+  assert.equal((await panel(1,'state')).providerSteps.practiceRef,'Comma placement');
+  client.port.onMessage.emit({type:'clearProviderSteps'});
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  show(client.port,'quill','Student ID: 98345');
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  show(client.port,'quill','Comma placement');
+  tab.url = 'https://elsewhere.test';
+  api.tabs.onUpdated.emit(tab.id,{status:'complete'},tab);
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  show(client.port,'quill','Comma placement');
+  assert.equal((await panel(1,'state')).providerSteps,undefined);
+  assert.equal(client.sent.at(-1).ok,false);
+  assert.ok(!client.sent.some(m => m.type === 'sitePractice'));
 });

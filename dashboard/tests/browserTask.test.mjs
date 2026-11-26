@@ -97,3 +97,62 @@ test('a share yields curriculum content solely after review and the requested ta
   assert.match(note,/Comparing fractions/);
   assert.equal(task.state().phase,'done');
 });
+
+test('an assignment can continue into Create only once, after the site verifies it', async () => {
+  const events = [], plans = [];
+  let release, made = 0;
+  const task = createBrowserTask({classId:'c',preparePractice:async () => true,
+    recordUse:(...event) => events.push(event),api:async (path, body) => {
+      if (path.endsWith('/material')) { made++; return {assignment_id:'a',thread_id:'th'}; }
+      plans.push(body);
+      if (body.reviewed_for_request) await new Promise(resolve => { release = resolve; });
+      return {...proposal,source:'practice',steps:['assign_site_practice','make_material']};
+    }});
+  await task.command('Assign this activity and make a follow-up.');
+  const receipt = {host:'course.example',receiptId:crypto.randomUUID(),taskId:task.state().taskId,practice:'Ratios'};
+  await task.siteResult({...receipt,status:'uncertain'});
+  assert.equal(task.state().phase,'practice_unconfirmed');
+  assert.equal(plans.length,1);
+  assert.equal(events.length,0);
+  const done = task.siteResult({...receipt,status:'verified'});
+  await task.siteResult({...receipt,status:'verified'});
+  release(); await done;
+  await task.siteResult({...receipt,status:'uncertain'});
+  assert.deepEqual(events,[['site','practice_verified',receipt.receiptId,receipt.host]]);
+  assert.equal(plans[1].reviewed_practice,'Ratios');
+  assert.equal(plans[1].practice_outcome,'verified');
+  assert.equal(made,1);
+  assert.equal(task.state().phase,'done');
+  task.stop();
+  await task.siteResult({...receipt,status:'verified'});
+  assert.equal(task.state().phase,'stopped');
+});
+
+test('reusing a saved plan sends the instructional goal and its status, and attributes only related materials', async () => {
+  const plans = [], events = [];
+  const task = createBrowserTask({classId:'c',recordUse:(...event) => events.push(event),api:async (path,body) => {
+    if (path.endsWith('/material')) return {assignment_id:'a',thread_id:'th'};
+    plans.push(body);
+    return {...proposal,source:plans.length === 1 ? 'practice' : 'none',steps:['make_material']};
+  }});
+  await task.usePlan({student_name:'Synthetic Learner',student_id:'private-roster-id',practice_ref:'exact provider title',
+    provider:'quill',status:'teacher_reported',skill:'Sentence combining'});
+  await task.command('Make an unrelated worksheet on the water cycle.');
+  assert.equal(plans[0].reviewed_practice,'Sentence combining');
+  assert.equal(plans[0].practice_outcome,'teacher_reported');
+  assert.doesNotMatch(JSON.stringify(plans),/Synthetic Learner|private-roster-id|exact provider title/);
+  assert.deepEqual(events.map(e => e.slice(0,2)),[['quill','material_created']]);
+});
+
+test('hosted provider commands carry the attached tool into individual review', async () => {
+  const requests = [];
+  const task = createBrowserTask({classId:'c',api:async (path,body) => {
+    requests.push(body); return {...proposal,steps:['review_student_practice']};
+  }});
+  await task.command('What practice should I suggest?',{provider:'ixl'});
+  assert.equal(requests[0].attached_provider,'ixl');
+  await task.studentPlan({skill:'Ratios',provider:'ixl',status:'prepared'});
+  assert.equal(requests.length,1);
+  assert.equal(task.state().phase,'practice_history');
+  assert.equal(task.state().practice.status,'prepared');
+});

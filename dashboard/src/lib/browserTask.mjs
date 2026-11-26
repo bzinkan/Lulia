@@ -2,7 +2,7 @@
 const blank = () => ({
   taskId: crypto.randomUUID(), messages: [], phase: 'idle', status: '', request: '', proposal: null,
   fact: null, resource: null, material: null, dueDate: '', dueTime:'', requestedCourse:'', requireCourseChoice:false,
-  saved: false, dismissed: false, staged: false, publishedUrl: '',
+  saved: false, dismissed: false, staged: false, publishedUrl: '', practice:null, attachedProvider:null,
 });
 
 export function factSummary(fact) {
@@ -11,7 +11,8 @@ export function factSummary(fact) {
     ': ' + fact.numerator + ' of ' + fact.denominator + ' learners with a recorded score were below ' + fact.target + ' on ' + fact.skill + '.';
 }
 
-export function createBrowserTask({classId, api, search, stage, changed = () => {}, onOpen = () => {}, onSave, restore}) {
+export function createBrowserTask({classId, api, search, stage, preparePractice, recordUse,
+  changed = () => {}, onOpen = () => {}, onSave, restore}) {
   const base = '/api/v1/lulia/browser-tasks/' + encodeURIComponent(classId);
   let current = blank();
   if (restore?.material?.thread_id) {
@@ -26,6 +27,7 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
   let remaining = [];
   let retryWork = null;
   const completed = new Set();
+  const verifiedReceipts = new Set();
   let lastSource = null;
   let conversation = [];
 
@@ -62,6 +64,25 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
         update({phase:step, status:'Review the export or enter class totals in Lulia.'});
         return;
       }
+      if (step === 'review_student_practice') {
+        update({phase:step,status:'Review the evidence for one learner and choose a practice target.'});
+        return;
+      }
+      if (step === 'practice_history') {
+        update({phase:step,status:'Review saved practice and suggestions for this class.'});
+        remaining.shift();
+        completed.add(step);
+        if (!remaining.length) return;
+        continue;
+      }
+      if (step === 'assign_site_practice') {
+        update({phase:step,status:'Review the student and practice on the attached teaching site before confirming.'});
+        const available = await preparePractice?.();
+        if (!available && token === version && current.phase === step) {
+          update({status:'Attach a permitted teaching site with a single-student practice form, then open the practice review in the side panel.'});
+        }
+        return;
+      }
       if (step === 'find_resource') {
         update({phase:step,status:'Choose the resource in the Chrome side panel and review the instructional text.'});
         const found = await search?.(proposal.query || proposal.topic);
@@ -82,9 +103,12 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
           update({phase:'error',status:'Open the existing Create thread to check this material.'});
           return;
         }
+        const provider = useReport ? current.fact?.source : source === 'practice' ? current.practice?.provider : null;
+        if (provider) recordUse?.(provider,'material_created',operation);
         operation = null;
       } else if (step === 'stage_next_week') {
-        const context = [useReport && current.fact && factSummary(current.fact),
+        const context = [source === 'practice' && current.practice && 'Reviewed practice: ' + current.practice.skill + '.',
+          useReport && current.fact && factSummary(current.fact),
           useResource && current.resource && 'Source: ' + current.resource.host + '.'].filter(Boolean).join(' ');
         // The topic and class evidence take precedence within Next Week's note limit.
         const summary = [proposal.topic, context].filter(Boolean).join(' ');
@@ -108,7 +132,9 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
   async function interpret(token, supplied) {
     retryWork = nextToken => interpret(nextToken, supplied);
     const proposal = await api(base + '/plan', {message:current.request, conversation, fact:current.fact,
-      resource:current.resource, has_material:Boolean(current.material?.assignment_id), reviewed_for_request:supplied || null});
+      resource:current.resource, has_material:Boolean(current.material?.assignment_id), reviewed_for_request:supplied || null,
+      attached_provider:current.attachedProvider, reviewed_practice:current.practice?.skill || null,
+      practice_outcome:current.practice?.status || null});
     if (version !== token) return;
     remaining = proposal.steps.filter(step => !completed.has(step));
     update({proposal, ...(proposal.requested_course ? {requestedCourse:proposal.requested_course, requireCourseChoice:true} : {})});
@@ -126,16 +152,18 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
     try { await work(token); } catch (error) { if (token === version) fail(error); }
     finally { if (token === version) busy = false; }
   }
-  async function command(text) {
+  async function command(text, context = {}) {
     const message = String(text || '').trim().slice(0,800);
     if (!message || busy || disposed) return;
     onOpen();
     operation = null;
     remaining = [];
     completed.clear();
+    verifiedReceipts.clear();
     conversation = current.messages.slice(-8).map(m => ({role:m.role, text:m.text.slice(0,800)}));
+    const provider = ['ixl','quill'].includes(context?.provider) ? context.provider : null;
     update({taskId:crypto.randomUUID(), phase:'planning',status:'Planning the next step…',request:message,
-      requestedCourse:'',requireCourseChoice:false});
+      requestedCourse:'',requireCourseChoice:false,attachedProvider:provider});
     say('user',message);
     await run(token => interpret(token));
   }
@@ -149,15 +177,41 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
     const resume = current.phase === step;
     onOpen();
     lastSource = kind === 'fact' ? 'report' : 'resource';
-    update({[kind]:input, ...(kind === 'fact' && (current.fact == null || factSummary(input) !== factSummary(current.fact))
+    update({[kind]:input, practice:null, ...(kind === 'fact' && (current.fact == null || factSummary(input) !== factSummary(current.fact))
       ? {saved:false, dismissed:false} : {})});
     say('assistant',kind === 'fact' ? factSummary(input) : 'Selected resource: ' + input.title + ' (' + input.host + ').');
+    if (kind === 'fact') recordUse?.(input.source,'report_reviewed',crypto.randomUUID());
     if (resume) {
       completed.add(step);
       update({phase:'planning',status:'Planning with the reviewed source…'});
       await run(token => interpret(token, step));
     } else {
       update({phase:'idle',status:'What would you like to do with this source?'});
+    }
+  }
+
+  async function reviewedPractice(skill, status, provider, step) {
+    if (disposed || !skill || (busy && current.phase !== step)) return;
+    const resume = current.phase === step;
+    onOpen();
+    update({practice:{skill,status,provider},fact:null,resource:null});
+    lastSource = 'practice';
+    say('assistant',status === 'verified' ? 'The site confirmed the assignment of ' + skill + '.'
+      : status === 'teacher_reported' ? 'You confirmed applying practice for ' + skill + '.' : 'Practice plan saved in Lulia for ' + skill + '.');
+    if (resume) {
+      completed.add(step);
+      // The teacher can see the saved result without a second model call.
+      remaining = remaining.filter(s => s !== step);
+      if (remaining.length) {
+        update({phase:'planning',status:'Continuing with the reviewed practice…'});
+        await run(token => interpret(token,step));
+      } else {
+        update({phase:status === 'verified' ? 'done' : 'practice_history',
+          status:status === 'verified' ? 'Practice assignment verified on the teaching site.'
+            : 'The plan is ready in Lulia. Open it below to apply it in the teaching tool.'});
+      }
+    } else if (status === 'verified') {
+      update({phase:'done',status:'Practice assignment verified on the teaching site.'});
     }
   }
 
@@ -168,6 +222,29 @@ export function createBrowserTask({classId, api, search, stage, changed = () => 
     dispose() { disposed = true; version++; },
     evidence:fact => accept('fact',fact),
     resource:({title, excerpt, host}) => accept('resource',{title, excerpt, host, reviewed:true}),
+    studentPlan:plan => reviewedPractice(plan.skill,plan.status,plan.provider,'review_student_practice'),
+    async usePlan(plan) {
+      if (busy || disposed || !['ixl','quill'].includes(plan?.provider) ||
+          !['prepared','teacher_reported'].includes(plan.status) || !plan.skill) return;
+      lastSource = 'practice';
+      update({practice:{skill:plan.skill,provider:plan.provider,status:plan.status},fact:null,resource:null});
+      await command('Make a follow-up practice activity on ' + plan.skill + ' using the reviewed ' +
+        (plan.provider === 'ixl' ? 'IXL' : 'Quill') + ' plan.');
+    },
+    async siteResult(result) {
+      if (disposed || result?.taskId !== current.taskId || !result.receiptId || !result.host ||
+          verifiedReceipts.has(result.receiptId) ||
+          !['assign_site_practice','practice_unconfirmed','idle','done'].includes(current.phase)) return;
+      if (result.status === 'uncertain') {
+        update({phase:'practice_unconfirmed',status:'The teaching site has not confirmed the assignment. Check the site before trying again.'});
+        return;
+      }
+      if (result.status !== 'verified' || !result.practice) return;
+      verifiedReceipts.add(result.receiptId);
+      if (current.phase === 'practice_unconfirmed') update({phase:'assign_site_practice'});
+      recordUse?.('site','practice_verified',result.receiptId,result.host);
+      await reviewedPractice(result.practice,'verified',null,'assign_site_practice');
+    },
     async retry() {
       if (busy || current.phase !== 'error') return;
       if (retryWork) await run(retryWork);

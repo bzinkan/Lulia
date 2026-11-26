@@ -2,6 +2,7 @@ import { attachmentFor, destinationKey, PORT_NAME, safeResource, snapshotForPane
 import { LULIA_ORIGIN, READING_KIND, READING_VERSION, luliaOrigin, fixtureExpired } from './handoff.mjs';
 import { searchResourcePage, reviewResourcePage } from './resources.mjs';
 import { readReportPage } from './reportPage.mjs';
+import { practicePage } from './practice.mjs';
 
 const windowKey = id => 'browser.window.' + id;
 const reportKey = id => 'browser.report.' + id;
@@ -48,13 +49,85 @@ export function installBrowserBridge(api) {
     if (msg.taskId !== client.snapshot.taskId) throw new Error('This task changed. Review the current conversation first.');
     if ((state.attached?.id || '') !== msg.attachmentId) throw new Error('The attached tab changed. Try again.');
   }
+  async function preparePractice(windowId, state, client) {
+    if (!client?.snapshot.taskId || state.attached?.mode !== 'resource') throw new Error('Start a Lulia task and attach a permitted assignment form.');
+    const scope = JSON.parse(client.key);
+    const guardSource = JSON.stringify([scope[0],scope[2],scope[3],client.snapshot.taskId]);
+    const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(guardSource));
+    const guard = 'browser.practice.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+    const attempted = await get(guard);
+    if (attempted) {
+      // A worker restart can outlive the attached document. Recover only an uncertainty notice.
+      if (attempted.receiptId && attempted.host && !local(windowId).practice) {
+        post(client.port,{type:'sitePractice',result:{status:'uncertain',host:attempted.host,practice:'',
+          receiptId:attempted.receiptId,taskId:client.snapshot.taskId}});
+      }
+      throw new Error('This task already attempted an assignment. Check the teaching tool before starting another task.');
+    }
+    const nonce = crypto.randomUUID();
+    const options = await inject(state.attached,practicePage,[state.attached.origin,'inspect',{nonce}]);
+    if (!options.documentId) throw new Error('Reattach this assignment form.');
+    const scratch = local(windowId);
+    scratch.practice = {pair:client.key,taskId:client.snapshot.taskId,attachmentId:state.attached.id,host:state.attached.host,guard,nonce,
+      documentId:options.documentId,at:Date.now(),stage:'choose',students:options.students,activities:options.activities,verb:options.verb};
+    scratch.info = 'Choose one student and one activity to review.';
+  }
+  function activePractice(state, client, step) {
+    return step && state.attached?.mode === 'resource' && state.attached.id === step.attachmentId &&
+      client?.key === step.pair && client.snapshot.taskId === step.taskId && Date.now() - step.at < 300000;
+  }
+  function reportPractice(step, status) {
+    const client = dashboards.get(step.pair);
+    if (client?.snapshot.taskId !== step.taskId || step.reported === status || step.reported === 'verified') return;
+    if (post(client.port,{type:'sitePractice',result:{status,host:step.host,practice:status === 'verified' ? step.selection.practice : '',
+      receiptId:step.receiptId,taskId:step.taskId}})) {
+      step.reported = status;
+      if (status === 'verified') void put(step.guard,true).catch(() => {});
+    }
+  }
+  function discardPractice(scratch) {
+    if (scratch?.practice?.stage === 'sent') reportPractice(scratch.practice,'uncertain');
+    if (scratch) delete scratch.practice;
+  }
+  function resetWindow(windowId) {
+    discardPractice(transient.get(windowId));
+    transient.delete(windowId);
+  }
+  async function readPractice(state, client, scratch) {
+    const step = scratch.practice;
+    if (!activePractice(state,client,step) || step.stage !== 'sent') return;
+    let verified = false;
+    try {
+      const result = await inject(state.attached,practicePage,[state.attached.origin,'readback',step.selection]);
+      if (result.documentId && result.documentId !== step.documentId) {
+        step.responseDocument ||= result.documentId;
+        verified = result.documentId === step.responseDocument && result.verified === true;
+      }
+    } catch { /* The original tab may have left its permitted origin. */ }
+    if (verified) {
+      reportPractice(step,'verified');
+      scratch.info = 'The teaching site shows the selected student and practice as ' + (step.verb === 'Suggest' ? 'suggested.' : 'assigned.');
+      delete scratch.practice;
+    } else {
+      reportPractice(step,'uncertain');
+      scratch.info = 'Lulia could not verify the assignment. Check the teaching site before assigning again.';
+    }
+  }
   async function panelState(windowId) {
     const state = await view(windowId);
     const client = dashboards.get(state.pair);
     const choices = connected(windowId).map(c => ({key:c.key, name:c.name, tabId:c.tabId}));
     const attached = state.attached;
     const scratch = local(windowId);
-    return {ok:true, choices, pair:client?.key || '', snapshot:client?.snapshot || EMPTY,
+    const step = scratch.practice;
+    const active = activePractice(state,client,step);
+    if (step && !active) discardPractice(scratch);
+    if (active && step.stage === 'sent' && !step.reported && Date.now() - step.sentAt > 10000) await readPractice(state,client,scratch);
+    const pending = scratch.practice;
+    const practice = pending && {nonce:pending.nonce,stage:pending.stage,verb:pending.verb,
+      students:pending.students,activities:pending.activities,student:pending.selection?.student,activity:pending.selection?.practice};
+    return {ok:true, choices, pair:client?.key || '', snapshot:client?.snapshot || EMPTY,practice,
+      providerSteps:client && attached?.mode === 'export' ? scratch.providerSteps : null,
       attachment: attached ? {id:attached.id, mode:attached.mode, host:attached.host, provider:attached.provider} : null,
       matches:client ? scratch.matches.map(({title}) => title) : [], filters:client ? scratch.filters || [] : [],
       query:client ? scratch.query || '' : '', info:scratch.info,
@@ -114,7 +187,7 @@ export function installBrowserBridge(api) {
     if (msg.type === 'state') return panelState(windowId);
     if (msg.type === 'pair') {
       if (!connected(windowId).some(c => c.key === msg.key)) throw new Error('That Lulia class is no longer open.');
-      if (state.pair !== msg.key) transient.delete(windowId);
+      if (state.pair !== msg.key) resetWindow(windowId);
       await put(windowKey(windowId), {...state,pair:msg.key});
     } else if (msg.type === 'open') {
       if (client) await api.tabs.update(client.tabId, {active:true});
@@ -127,12 +200,52 @@ export function installBrowserBridge(api) {
       validateSelection(state, client, msg);
       if (msg.type === 'command') {
         const command = text(msg.text, 800);
-        if (!command || !post(client.port, {type:'command', text:command})) throw new Error('Reconnect Lulia to send this command.');
+        let attachedProvider = null;
+        if (['ixl','quill'].includes(state.attached?.provider)) {
+          const tab = await api.tabs.get(state.attached.tabId).catch(() => null);
+          const live = attachmentFor(tab?.url,dev());
+          if (live?.origin === state.attached.origin && live.provider === state.attached.provider) attachedProvider = live.provider;
+        }
+        if (!command || !post(client.port, {type:'command', text:command,attachedProvider})) throw new Error('Reconnect Lulia to send this command.');
       } else if (msg.type === 'stop') {
-        transient.delete(windowId);
+        resetWindow(windowId);
         post(client.port, {type:'stop'});
       } else if (msg.type === 'search') {
         await search(windowId, state, client, msg.query, false, msg.filters || {});
+      } else if (msg.type === 'preparePractice') {
+        await preparePractice(windowId,state,client);
+      } else if (['reviewPractice','confirmPractice','checkPractice','cancelPractice'].includes(msg.type)) {
+        const step = scratch.practice;
+        if (!activePractice(state,client,step) || step.nonce !== msg.nonce) throw new Error('The assignment preview expired. Review it again.');
+        if (msg.type === 'cancelPractice' && step.stage !== 'sent') {
+          delete scratch.practice;
+          scratch.info = 'Practice preview closed.';
+        } else if (msg.type === 'reviewPractice' && step.stage === 'choose' && Number.isInteger(msg.studentIndex) && Number.isInteger(msg.activityIndex)) {
+          const indices = {studentIndex:msg.studentIndex,activityIndex:msg.activityIndex,nonce:step.nonce};
+          const result = await inject(state.attached,practicePage,[state.attached.origin,'review',indices],step.documentId);
+          step.indices = indices;
+          step.selection = {student:result.student,practice:result.practice,verb:result.verb};
+          step.stage = 'review';
+          delete step.students; delete step.activities;
+          scratch.info = '';
+        } else if (msg.type === 'confirmPractice' && msg.confirmed === true && step.stage === 'review') {
+          if (await get(step.guard)) throw new Error('An assignment was already attempted for this task.');
+          // Reserve before the write. A disconnect, lost response or service worker restart cannot replay it.
+          step.receiptId = crypto.randomUUID();
+          await put(step.guard,{host:step.host,receiptId:step.receiptId});
+          step.stage = 'sent'; step.sentAt = Date.now();
+          try {
+            const result = await inject(state.attached,practicePage,[state.attached.origin,'submit',step.indices],step.documentId);
+            step.selection.baseline = result.baseline === true;
+            step.selection.referrer = result.referrer;
+            scratch.info = 'Checking the teaching site for the assignment…';
+          } catch {
+            scratch.info = 'Lulia could not confirm submission. Check the site before trying again.';
+            reportPractice(step,'uncertain');
+          }
+        } else if (msg.type === 'checkPractice' && step.stage === 'sent') {
+          await readPractice(state,client,scratch);
+        } else throw new Error('This assignment step was already used. Check the current preview.');
       } else if (msg.type === 'choose') {
         const candidate = scratch.matches[msg.index];
         if (!candidate || candidate.title !== msg.title || new URL(candidate.url).origin !== state.attached?.origin) throw new Error('Find the resource again before opening it.');
@@ -175,10 +288,10 @@ export function installBrowserBridge(api) {
       const isDashboard = connected(tab.windowId).some(c => c.tabId === tab.id);
       if (isDashboard) {
         const selected = connected(tab.windowId).find(c => c.tabId === tab.id);
-        if (state.pair !== selected.key) transient.delete(tab.windowId);
+        if (state.pair !== selected.key) resetWindow(tab.windowId);
         await put(windowKey(tab.windowId), {...state,pair:selected.key});
       } else {
-        transient.delete(tab.windowId);
+        resetWindow(tab.windowId);
         const attached = context ? {...context, tabId:tab.id, id:crypto.randomUUID()} : null;
         await put(windowKey(tab.windowId), {...state,attached});
       }
@@ -223,7 +336,7 @@ export function installBrowserBridge(api) {
             if (state.pair && state.pair !== key && JSON.parse(state.pair)[1] === tabId) {
               await api.storage.session.remove(reportKey(tabId));
               await put(windowKey(windowId), {...state,pair:null});
-              transient.delete(windowId);
+              resetWindow(windowId);
             }
           }
           post(port, {type:'ready'}); return;
@@ -231,8 +344,37 @@ export function installBrowserBridge(api) {
         if (report || dashboards.get(client.key) !== client) return;
         if (msg.type === 'snapshot') {
           const next = snapshotForPanel(msg.snapshot);
-          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key) transient.delete(windowId);
+          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key) resetWindow(windowId);
           client.snapshot = next;
+        } else if (msg.type === 'showProviderSteps' || msg.type === 'clearProviderSteps') {
+          const state = await view(windowId);
+          let ok = false;
+          if (state.pair === client.key) {
+            const scratch = local(windowId);
+            delete scratch.providerSteps;
+            if (msg.type === 'showProviderSteps' && state.attached?.mode === 'export' &&
+                state.attached.provider === msg.provider && ['ixl','quill'].includes(msg.provider) &&
+                ['export','diagnostic'].includes(msg.evidenceKind) && typeof msg.practiceRef === 'string' &&
+                msg.practiceRef.trim() && msg.practiceRef.length <= 160 &&
+                !/[\r\n@]|\b(?:student|learner)\s*(?:name|id|number|#|:)|\b\d{3}-\d{2}-\d{4}\b/i.test(msg.practiceRef)) {
+              const tab = await api.tabs.get(state.attached.tabId).catch(() => null);
+              const context = attachmentFor(tab?.url,dev());
+              if (context?.mode === 'export' && context.provider === msg.provider && context.origin === state.attached.origin) {
+                const focused = await api.tabs.update(tab.id,{active:true}).catch(() => null);
+                const current = attachmentFor(focused?.url,dev());
+                if (current?.mode === 'export' && current.provider === msg.provider && current.origin === context.origin) {
+                  scratch.providerSteps = {provider:msg.provider,practiceRef:msg.practiceRef.trim(),evidenceKind:msg.evidenceKind};
+                  ok = true;
+                }
+              }
+            }
+          }
+          if (msg.type === 'showProviderSteps') post(port,{type:'providerStepsShown',id:msg.id,ok});
+        } else if (msg.type === 'preparePractice') {
+          const state = await view(windowId);
+          if (state.pair !== client.key || msg.taskId !== client.snapshot.taskId) return post(port,{type:'practicePrepared',id:msg.id,ok:false});
+          try { await preparePractice(windowId,state,client); post(port,{type:'practicePrepared',id:msg.id,ok:true}); }
+          catch (e) { local(windowId).info = e.message; post(port,{type:'practicePrepared',id:msg.id,ok:false}); }
         } else if (msg.type === 'search') {
           const state = await view(windowId);
           if (state.pair !== client.key) return post(port,{type:'searched',id:msg.id,ok:false});
@@ -248,7 +390,7 @@ export function installBrowserBridge(api) {
         if (report && receivers.get(client.key) === port) receivers.delete(client.key);
         if (dashboards.get(client.key) === client) {
           dashboards.delete(client.key);
-          if ((await view(windowId)).pair === client.key) transient.delete(windowId);
+          if ((await view(windowId)).pair === client.key) resetWindow(windowId);
         }
       }).catch(() => {});
     });
@@ -265,19 +407,34 @@ export function installBrowserBridge(api) {
       if (state.attached?.tabId === tabId || (state.pair && JSON.parse(state.pair)[1] === tabId)) {
         if (state.attached?.tabId === tabId) delete state.attached;
         if (state.pair && JSON.parse(state.pair)[1] === tabId) delete state.pair;
-        transient.delete(windowId);
+        resetWindow(windowId);
         await put(windowKey(windowId),state);
       }
     }).catch(() => {});
   });
   api.tabs.onUpdated.addListener((tabId, change, tab) => {
-    if (change.status !== 'complete') return;
+    if (!change.status && !change.url) return;
     void run(async () => {
       const scratch = transient.get(tab.windowId);
       const step = scratch?.nextPage;
-      if (!step) return;
+      if (!step && !scratch?.providerSteps && !scratch?.practice) return;
       const state = await view(tab.windowId);
       if (state.attached?.tabId !== tabId) return;
+      const context = attachmentFor(change.url || tab.url,dev());
+      if (scratch.providerSteps && (context?.mode !== 'export' || context.origin !== state.attached.origin)) delete scratch.providerSteps;
+      if (scratch.practice) {
+        const navigation = change.status === 'loading' || !!change.url;
+        const leftSite = context?.mode !== 'resource' || context.origin !== state.attached.origin;
+        if (leftSite || (navigation && (scratch.practice.stage !== 'sent' || scratch.practice.responseDocument))) {
+          const sent = scratch.practice.stage === 'sent';
+          discardPractice(scratch);
+          scratch.info = sent ? 'The tab changed before Lulia could verify the assignment. Check the site.' : 'The form changed. Prepare the practice again.';
+        } else if (change.status === 'complete' && scratch.practice.stage === 'sent') {
+          await readPractice(state,dashboards.get(state.pair),scratch);
+        }
+      }
+      if (change.status !== 'complete') return;
+      if (!step) return;
       delete scratch.nextPage;
       const client = dashboards.get(state.pair);
       if (step.url !== tab.url || state.attached.id !== step.attachmentId || client?.key !== step.pair ||
@@ -291,7 +448,7 @@ export function installBrowserBridge(api) {
     }).catch(() => { local(tab.windowId).info = 'The resource changed or could not be read. Attach it again to continue.'; });
   });
   api.windows.onRemoved.addListener(id => {
-    transient.delete(id);
+    resetWindow(id);
     void run(() => api.storage.session.remove(windowKey(id))).catch(() => {});
   });
 }

@@ -9,6 +9,7 @@ let messagesKey = '';
 let optionsKey = '';
 let matchesKey = '';
 let filtersKey = '';
+let practiceKey = '';
 
 function resetForm() {
   previewNonce = '';
@@ -34,10 +35,48 @@ function render(next) {
   el('source').textContent = next.attachment ? 'Attached tab · ' + next.attachment.host : 'Click the Lulia toolbar icon on a teaching site to attach its tab.';
   el('conversation').hidden = !paired;
   el('resources').hidden = !paired || next.attachment?.mode !== 'resource';
+  el('practice').hidden = !paired || !next.snapshot.taskId || next.attachment?.mode !== 'resource';
+  const step = next.practice;
+  const stage = step?.stage;
+  el('preparePractice').hidden = !!step;
+  el('practiceChoices').hidden = stage !== 'choose';
+  el('practiceReview').hidden = stage !== 'review';
+  el('cancelPractice').hidden = !['choose','review'].includes(stage);
+  el('checkPractice').hidden = stage !== 'sent';
+  const pk = JSON.stringify([scope,step?.nonce,stage]);
+  if (practiceKey !== pk) {
+    practiceKey = pk;
+    el('practiceAllowed').checked = false;
+    for (const [id,items] of [['practiceStudent',step?.students],['practiceActivity',step?.activities]]) {
+      el(id).replaceChildren(new Option('Choose…',''),...(items || []).map((name,i) => new Option(name,String(i))));
+    }
+    const className = next.choices.find(c => c.key === next.pair)?.name;
+    el('practiceSummary').textContent = stage === 'review' ? step.verb + ' “' + step.activity + '” to ' + step.student +
+      ' on ' + next.attachment.host + '. Lulia follow-up will use ' + className + '.' : '';
+    el('confirmPractice').textContent = step?.verb === 'Suggest' ? 'Confirm suggestion' : 'Confirm assignment';
+  }
   el('provider').hidden = !next.attachment || next.attachment.mode === 'resource';
   const provider = next.attachment?.provider === 'ixl' ? 'IXL' : next.attachment?.provider === 'quill' ? 'Quill' : 'Report';
   const fixture = next.attachment?.mode === 'fixture';
   el('providerTitle').textContent = fixture ? 'Fictional report fixture' : provider + ' report';
+  const guide = next.providerSteps;
+  el('providerSteps').hidden = !guide;
+  el('providerPractice').textContent = guide?.practiceRef || '';
+  el('providerTitle').textContent = guide ? provider + ' practice' : el('providerTitle').textContent;
+  el('providerHelp').hidden = !!guide;
+  if (guide) {
+    const diagnostic = guide.evidenceKind === 'diagnostic';
+    el('providerDirections').textContent = guide.provider === 'ixl'
+      ? 'In Learning, find this skill by name or permanent ID. Open the star menu, choose your class and select the star beside your intended student. Check the selected name in IXL.'
+      : diagnostic
+        ? 'In My Diagnostics, open your class diagnostic and Practice Recommendations. Check the intended student and pack, review the other selections, then choose Assign activity packs and the release method.'
+        : 'In Assign Activities, find this practice. On Review and assign, select the class and intended student. Check the activities and recipients before assigning the pack.';
+    el('providerInstructions').href = guide.provider === 'ixl'
+      ? 'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'
+      : diagnostic
+        ? 'https://support.quill.org/en/articles/1589522-how-do-i-assign-practice-recommendation-activities'
+        : 'https://support.quill.org/en/articles/3463368-how-do-i-navigate-the-assign-activities-page';
+  }
   el('providerHelp').textContent = fixture ? 'Open this developer fixture in the selected class for local review.' :
     'Download your official ' + provider + (provider === 'Quill' ? ' Premium' : '') + ' CSV, then use Share a Report in Lulia to review it. You can also give Lulia your class totals.';
   el('report').hidden = !fixture || !paired;
@@ -117,6 +156,17 @@ el('stop').onclick = () => act('stop');
 el('report').onclick = () => act('report');
 el('import').onclick = () => act('import');
 el('preview').onclick = () => act('preview');
+el('preparePractice').onclick = () => act('preparePractice');
+el('practiceChoices').onsubmit = e => {
+  e.preventDefault();
+  void act('reviewPractice',{nonce:state.practice.nonce,studentIndex:Number(el('practiceStudent').value),activityIndex:Number(el('practiceActivity').value)});
+};
+el('practiceReview').onsubmit = e => {
+  e.preventDefault();
+  void act('confirmPractice',{nonce:state.practice.nonce,confirmed:el('practiceAllowed').checked});
+};
+el('checkPractice').onclick = () => act('checkPractice',{nonce:state.practice.nonce});
+el('cancelPractice').onclick = () => act('cancelPractice',{nonce:state.practice.nonce});
 el('ask').onsubmit = async e => {
   e.preventDefault();
   if (await act('command',{text:el('command').value})) el('command').value = '';

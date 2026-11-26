@@ -5,6 +5,8 @@
 - A teacher can give Lulia a command in the dashboard or Chrome side panel. The authenticated API uses OpenAI to plan supported steps. The extension searches the attached teaching site, opens instructional resources and returns a passage after teacher review.
 - IXL and Quill CSVs are processed in the browser. Teachers can also enter class totals. A reviewed count, skill, target and reporting period can drive a worksheet or exit ticket in Create, a Next Week note and a recommendation saved to Today. Sparse score columns, repeated exports and changed report filters have regression coverage.
 - Classroom supports a preview of a private draft, its course, recipients, due date and student material. Publication needs a separate teacher confirmation and a Google receipt. Alembic revision `0030_classroom_publication` stores publication state.
+- A teacher can review an individual IXL or Quill result, save a roster-linked practice target, see provider instructions in Chrome and use that target in Create. Lulia distinguishes a prepared plan from a teacher-confirmed provider action. Optional class history suggests follow-ups from repeated work. Revision `0031_student_practice` stores the plans and history.
+- On supported teaching-site forms, Chrome can submit one confirmed practice assignment and check the next page for the student and activity before Lulia uses the result.
 - The pilot is off by default. Local setup, supported site actions and rollout checks are in [the browser assistant guide](docs/LULIA_FOR_CHROME_PLAN.md).
 
 ## Phase 71 — original report handoff (2026-11-25, superseded by the browser task pilot)

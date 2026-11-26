@@ -56,9 +56,35 @@
       </form>
     </section>
 
+    <section id="practice" hidden aria-label="Practice assignment">
+      <h2>Assign practice</h2>
+      <button type="button" id="preparePractice">Choose practice on this site</button>
+      <form id="practiceChoices" hidden>
+        <label for="practiceStudent">Student on the teaching site</label>
+        <select required id="practiceStudent"></select>
+        <label for="practiceActivity">Skill or activity</label>
+        <select required id="practiceActivity"></select>
+        <button>Review assignment</button>
+      </form>
+      <form id="practiceReview" hidden>
+        <p id="practiceSummary"></p>
+        <p>Only the site, assignment outcome and instructional title go back to Lulia for follow-up. The student selection stays in Chrome.</p>
+        <label class="check"><input type="checkbox" id="practiceAllowed" required> I can assign this practice using Lulia on this site and share its title without student details.</label>
+        <button class="primary" id="confirmPractice">Confirm assignment</button>
+      </form>
+      <button type="button" hidden id="checkPractice">Check the assignment again</button>
+      <button type="button" hidden id="cancelPractice">Cancel preview</button>
+    </section>
+
     <section id="provider" hidden>
       <h2 id="providerTitle"></h2>
       <p id="providerHelp"></p>
+      <div id="providerSteps" hidden>
+        <h3>Apply the plan</h3>
+        <strong id="providerPractice"></strong>
+        <p id="providerDirections"></p>
+        <a id="providerInstructions" target="_blank" rel="noopener noreferrer">Teacher instructions</a>
+      </div>
       <div class="buttons">
         <button type="button" id="import" hidden>Review an export in Lulia</button>
         <a id="guide" hidden target="_blank" rel="noopener noreferrer">Export instructions</a>

@@ -1,7 +1,7 @@
 // A first-party dashboard tab is the authority for a Chrome side panel. Each port is scoped
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, onCommand, onResource, onStop,
-  onReady, onImport, onReport, onReading}, runtime = globalThis.chrome?.runtime) {
+  onReady, onImport, onReport, onReading, onSitePractice}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
   const retries = new Map();
@@ -34,14 +34,23 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         ready.add(id); onReady?.(true);
         if (!onReading) send(port, {type:'snapshot',snapshot});
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
-      else if (msg.type === 'command' && !onReading && typeof msg.text === 'string') onCommand?.(msg.text);
+      else if (msg.type === 'command' && !onReading && typeof msg.text === 'string') {
+        onCommand?.(msg.text,{provider:['ixl','quill'].includes(msg.attachedProvider) ? msg.attachedProvider : null});
+      } else if (msg.type === 'sitePractice' && !onReading) {
+        const result = msg.result;
+        if (result?.taskId === snapshot.taskId && ['verified','uncertain'].includes(result.status) &&
+            typeof result.host === 'string' && typeof result.practice === 'string' && typeof result.receiptId === 'string') {
+          const {status,host,practice,receiptId,taskId} = result;
+          onSitePractice?.({status,host,practice,receiptId,taskId});
+        }
+      }
       else if (msg.type === 'resource' && !onReading) onResource?.(msg.resource);
       else if (msg.type === 'stop' && !onReading) onStop?.();
       else if (msg.type === 'openImport' && !onReading && onImport) onImport(msg.provider);
       else if ((msg.type === 'openReport' || msg.type === 'openImport') && !onReading) {
         if (onReport) onReport();
         else globalThis.location.assign('/dashboard?report=extension');
-      } else if (msg.type === 'searched') settle(id + ':' + msg.id, msg.ok === true);
+      } else if (['searched','practicePrepared','providerStepsShown'].includes(msg.type)) settle(id + ':' + msg.id, msg.ok === true);
     });
     port.onDisconnect.addListener(() => {
       void runtime.lastError;
@@ -57,22 +66,30 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   if (teacherId && classId && runtime?.connect) {
     for (const id of new Set(extensionIds || [])) if (/^[a-p]{32}$/.test(id)) connect(id);
   }
+  async function requestAction(type, fields) {
+    for (const id of ready) {
+      const request = String(++sequence);
+      const key = id + ':' + request;
+      const ok = await new Promise(resolve => {
+        searches.set(key, {resolve,timer:setTimeout(() => settle(key,false), 4000)});
+        if (!send(ports.get(id), {type,id:request,...fields})) settle(key,false);
+      });
+      if (ok) return true;
+    }
+    return false;
+  }
   return {
     publish(value) {
       snapshot = value;
       for (const id of ready) send(ports.get(id), {type:'snapshot',snapshot});
     },
-    async search(query) {
-      for (const id of ready) {
-        const request = String(++sequence);
-        const key = id + ':' + request;
-        const ok = await new Promise(resolve => {
-          searches.set(key, {resolve,timer:setTimeout(() => settle(key,false), 4000)});
-          if (!send(ports.get(id), {type:'search',id:request,query})) settle(key,false);
-        });
-        if (ok) return true;
-      }
-      return false;
+    search(query) { return requestAction('search',{query}); },
+    preparePractice() { return requestAction('preparePractice',{taskId:snapshot.taskId}); },
+    showProviderSteps({provider,practiceRef,evidenceKind}) {
+      return requestAction('showProviderSteps',{provider,practiceRef,evidenceKind});
+    },
+    clearProviderSteps() {
+      for (const id of ready) send(ports.get(id), {type:'clearProviderSteps'});
     },
     close() {
       closed = true;

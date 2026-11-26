@@ -94,7 +94,7 @@ export function parseReportExport(provider, text) {
   if (!['ixl', 'quill'].includes(provider)) throw new Error('Choose an IXL or Quill export.');
   const rows = csvRows(text);
   const headerIndex = rows.slice(0, 20).findIndex((row, i) => identify(provider, row, rows.slice(i + 1, i + 25)));
-  if (headerIndex < 0) throw new Error('The headings do not identify a supported Score Grid or Quill Data Export. You can enter checked class totals instead.');
+  if (headerIndex < 0) throw new Error('The headings do not identify a supported IXL Score Grid or Quill Data Export.');
   const headers = rows[headerIndex];
   const { layout, at } = identify(provider, headers, rows.slice(headerIndex + 1, headerIndex + 25));
   const records = [];
@@ -110,7 +110,7 @@ export function parseReportExport(provider, text) {
     ? headers.filter((h, i) => !Object.values(at).includes(i) && !skillCode.test(h) && !summaryColumn.test(h) && !extraGridColumn.test(h)).length
     : layout === 'grid' ? headers.filter(h => !h).length - Number(!headers[at.skill]) : 0;
 
-  for (const row of body) {
+  for (const [rowIndex, row] of body.entries()) {
     if (row.length > headers.length) throw new Error('The CSV has rows wider than its headings. Check the export layout.');
     const classLabel = val(row, at.classLabel);
     const date = reportDate(val(row, at.date));
@@ -118,18 +118,19 @@ export function parseReportExport(provider, text) {
     const name = val(row, at.student) || [val(row, at.first), val(row, at.last)].filter(Boolean).join(' ');
     const grade = val(row, at.grade);
     const suffix = [grade && 'Grade ' + grade, val(row, at.subject)].filter(Boolean);
-    function record(student, stableId, skill, raw) {
+    function record(student, stableId, skill, raw, sourceSlot = rowIndex) {
       if (!student || !skill || summaryColumn.test(student) || (at.classLabel >= 0 && !classLabel)) { omitted++; return; }
       if (records.length >= 300000) throw new Error('Choose a smaller report or a single class.');
       records.push({ student: stableId ? student : student.toLowerCase(), displayName: (name || student).toLowerCase(),
-        stableId, skill: [skill, ...suffix].join(' · '), classLabel, date, score: scoreNumber(provider, raw) });
+        sourceName: name || student, sourceSlot, stableId, skill: [skill, ...suffix].join(' · '), classLabel,
+        date, score: scoreNumber(provider, raw) });
     }
     if (layout === 'grid') {
       const skill = val(row, at.skill);
       if (summaryColumn.test(skill)) continue;
       // Section titles and separators span the table and have no scores.
       if (!skillCode.test(skill) && !gridColumns.some(({ i }) => val(row, i))) continue;
-      for (const { h, i } of gridColumns) record(h, false, skill, val(row, i));
+      for (const { h, i } of gridColumns) record(h, false, skill, val(row, i), i);
     } else if (layout === 'gradebook') {
       for (const { h, i } of bookColumns) record(id || name, Boolean(id), h, val(row, i));
     } else {
@@ -194,6 +195,11 @@ export function summarizeReportExport(parsed, selection) {
     parsed.dated, selection);
 }
 
+export function instructionalSkillForItem(item) {
+  const title = item.split(' · ')[0].replace(/^[a-z]{1,3}\.\d{1,3}\s+/i, '');
+  return Object.values(catalog).find(([, pattern]) => pattern.test(title))?.[0] || '';
+}
+
 export function rankReportNeeds(parsed, selection) {
   validateSelection(parsed, selection);
   const bySkill = new Map();
@@ -206,9 +212,7 @@ export function rankReportNeeds(parsed, selection) {
   for (const [skill, records] of bySkill) {
     const summary = summarizeRecords(records, parsed.dated, selection);
     if (summary.denominator < 5 || summary.numerator === 0) continue;
-    const bare = skill.split(' · ')[0].replace(/^[a-z]{1,3}\.\d{1,3}\s+/i, '');
-    const match = Object.values(catalog).find(([, pattern]) => pattern.test(bare));
-    ranked.push({ skill, ...summary, instructionalSkill: match?.[0] || '' });
+    ranked.push({ skill, ...summary, instructionalSkill: instructionalSkillForItem(skill) });
   }
   // Favor the item with the most pupils below target. Break a tie by the
   // proportion of the scored learners, then the source label.
