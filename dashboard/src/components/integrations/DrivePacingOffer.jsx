@@ -5,10 +5,15 @@ import Link from 'next/link';
 import { googleRequest } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 
+function dayLabel(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
 /**
  * Next Week's offer to plan from the class's linked Drive pacing sheet (Phase 74).
  * Using it makes the sheet the class's pacing map; Next Week then fills each day
- * from the sheet (its dates first, when it has them).
+ * from the sheet (its dates first, when it has them). A dated sheet shows the
+ * lessons it recommends for the chosen week before the teacher taps (Phase 81).
  */
 export default function DrivePacingOffer({ offer, disabled = false, onUsed }) {
   const [busy, setBusy] = useState(false);
@@ -28,6 +33,8 @@ export default function DrivePacingOffer({ offer, disabled = false, onUsed }) {
   }
 
   const what = `${offer.lessons} ${offer.lessons === 1 ? 'lesson' : 'lessons'}${offer.dated ? ', with dates' : ''}`;
+  const week = offer.week?.days?.length ? offer.week : null;
+  const weekUnits = week ? [...new Set(week.days.map(day => day.unit).filter(Boolean))].join(', then ') : '';
   return (
     <div className="rounded-xl px-4 py-3 mt-3 text-[13px]" style={{ background: 'var(--cream, #FFF7ED)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
       {offer.status === 'map_exists' ? (
@@ -36,14 +43,32 @@ export default function DrivePacingOffer({ offer, disabled = false, onUsed }) {
           <Link href="/curriculum" className="font-bold underline">Curriculum</Link>.
         </p>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p>
-            {offer.status === 'changed'
-              ? <>Your pacing guide “{offer.name}” changed in Drive ({what}).</>
-              : <>Plan from your pacing guide “{offer.name}” ({what}). {offer.dated ? 'Each week opens on the lessons it dates for that week.' : 'Each week opens on the next lessons you have not taught.'}</>}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            {week && (
+              <>
+                <p className="font-bold">
+                  {week.when === 'this_week' ? 'Lulia recommends from your calendar' : 'Your calendar has nothing this week. Next in it'}
+                  {weekUnits ? `: ${weekUnits}` : ''}
+                </p>
+                <ul className="mt-1 mb-2 space-y-0.5" aria-label="Recommended lessons">
+                  {week.days.map(day => (
+                    <li key={day.date}>
+                      <span className="font-semibold">{dayLabel(day.date)}</span>
+                      {' · '}{day.title}{day.kind === 'assessment' ? ' (assessment)' : ''}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <p style={week ? { color: 'var(--text-mid)' } : undefined}>
+              {offer.status === 'changed'
+                ? <>Your pacing guide “{offer.name}” changed in Drive ({what}).</>
+                : <>Plan from your pacing guide “{offer.name}” ({what}). {offer.dated ? 'Each week opens on the lessons it dates for that week, and you can change any day.' : 'Each week opens on the next lessons you have not taught.'}</>}
+            </p>
+          </div>
           <button type="button" className="action-primary rounded-xl px-3 py-2 font-bold disabled:opacity-50" disabled={busy || disabled} onClick={use}>
-            {busy ? 'Saving…' : offer.status === 'changed' ? 'Update from Drive' : 'Use my pacing guide'}
+            {busy ? 'Saving…' : offer.status === 'changed' ? 'Update from Drive' : week ? 'Use these lessons' : 'Use my pacing guide'}
           </button>
         </div>
       )}

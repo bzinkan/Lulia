@@ -160,7 +160,7 @@ def next_week_focus(
     if pacing is not None:
         options["pacing"] = pacing
     from src.lms_agents.tools.google_integration_sync import drive_pacing_offer
-    if offer := drive_pacing_offer(teacher_id, str(class_id)):
+    if offer := drive_pacing_offer(teacher_id, str(class_id), week_start):
         options["drive_pacing"] = offer
     return options
 

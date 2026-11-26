@@ -46,7 +46,14 @@ def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
         if not lesson.get("archived")
     ]
     pending_slots = _dated_slots(lessons, eligible_dates)
-    for lesson in lessons if not pending_slots else []:
+    start = 0
+    if not pending_slots and eligible_dates:
+        # A week the sheet dates nothing in continues after the lessons it dates earlier,
+        # never back at the year's first lessons nobody marked taught (Phase 81).
+        earlier = [index for index, lesson in enumerate(lessons)
+                   if lesson.get("planned_date") and date.fromisoformat(lesson["planned_date"]) < min(eligible_dates)]
+        start = max(earlier) + 1 if earlier else 0
+    for lesson in lessons[start:] if not pending_slots else []:
         if lesson["status"] == "pending":
             remaining = max(1, lesson["periods"] - lesson["periods_taught"])
             pending_slots.extend([lesson["id"]] * min(remaining, len(eligible_dates)))
@@ -110,6 +117,7 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
     return {
         day: {
             "date": ref["date"],
+            "unit": words(ref, "unit_name", ""),
             "title": words(ref, "title", "Scheduled standards practice"),
             "objective": words(
                 ref, "objective", "Use the verified standards and the teacher's planning note for the instructional objective."),
