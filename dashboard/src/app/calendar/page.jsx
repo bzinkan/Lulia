@@ -174,6 +174,20 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
         </div>
       )}
 
+      {(day.classroom || []).length > 0 && (
+        <div>
+          <div className={LABEL} style={{ color: 'var(--text-light)' }}>Due in Classroom</div>
+          {day.classroom.map((work, i) => (
+            <a key={`${work.title}-${i}`} href={work.url || undefined} target="_blank" rel="noreferrer"
+              className="cal-row block rounded-[10px] px-2 py-1.5 mb-1.5 text-[12px] leading-snug"
+              style={{ background: 'white', border: '1px solid var(--border)', borderLeft: '4px solid #25A667', color: 'var(--text-dark)' }}>
+              <span className="block text-[10px] font-extrabold" style={{ color: '#1E7F4F' }}>{work.course}</span>
+              <span className="break-words font-semibold">{work.title}</span>
+            </a>
+          ))}
+        </div>
+      )}
+
       <button onClick={onAdd}
         className="cal-add mt-auto flex items-center justify-center gap-1 rounded-[10px] py-1.5 text-[12px] font-bold"
         style={{ background: 'none', border: '1px dashed var(--border)', color: 'var(--text-light)', cursor: 'pointer' }}>
@@ -190,6 +204,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
   const counts = [
     day.materials.length ? `${day.materials.length} made` : null,
     day.items.length ? `${day.items.length} mine` : null,
+    (day.classroom || []).length ? `${day.classroom.length} due in Classroom` : null,
   ].filter(Boolean).join(' · ');
   return (
     <button onClick={onOpen} title="Open this week"
@@ -210,6 +225,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
       <div className="flex flex-wrap gap-[3px] mt-1">
         {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id)[1] }} />)}
         {day.items.map(it => <i key={it.item_id} className="w-[7px] h-[7px] rounded-full" style={{ background: (ITEM_KIND_BY_ID[it.kind] || ITEM_KIND_BY_ID.event).color }} />)}
+        {(day.classroom || []).map((work, i) => <i key={`c${i}`} className="w-[7px] h-[7px] rounded-full" style={{ background: '#25A667' }} />)}
       </div>
       {counts && <div className="text-[9px] mt-auto pt-0.5" style={{ color: 'var(--text-light)' }}>{counts}</div>}
     </button>

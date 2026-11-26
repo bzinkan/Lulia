@@ -909,7 +909,79 @@ async def _read_classroom(api: GoogleAPI, source: dict, today: date) -> tuple[di
                     "detail": detail, "url": source_link, "counts": counts,
                 })
         rows.append(row)
-    return {**item, "version": None}, {"assignments": rows}, recs
+    return {**item, "version": None}, {"assignments": rows, "calendar": classroom_due(work, item["url"], today)}, recs
+
+
+_SMALL_WORDS = frozenset("""about after again also and any are because been before being both but can could did
+does each from had has have her here his how into its just like make more most much must not only other our out over
+own same she should some such than that the their them then there these they this those through too under very was
+were what when where which while who why will with would your practice review worksheet sheet quiz test homework
+lesson day week unit module chapter part assignment activity""".split())
+
+
+def _topic_words(text: str) -> set[str]:
+    words = set()
+    for word in re.findall(r"[a-z]+", str(text).lower()):
+        if len(word) < 4 or word in _SMALL_WORDS:
+            continue
+        words.add(word[:-1] if len(word) > 4 and word.endswith("s") else word)
+    return words
+
+
+def topic_matches(topic: str, title: str) -> bool:
+    """A Classroom title on the same topic: two shared words, or one long one ("fractions")."""
+    shared = _topic_words(topic) & _topic_words(title)
+    return len(shared) >= 2 or any(len(word) >= 6 for word in shared)
+
+
+def classroom_work_like(teacher_id: str, class_id: str, topic: str, limit: int = 2) -> list[dict]:
+    """Coursework the class's linked Classroom courses already have on this topic, newest
+    first, from what Lulia last read (no Google call). Never raises: it is only a note."""
+    from src.lms_agents.tools.google_connections import provider_enabled
+    try:
+        if not topic or not provider_enabled("classroom"):
+            return []
+        with transaction() as cur:
+            cur.execute(
+                """SELECT data FROM google_integration_sources
+                   WHERE teacher_id = %s AND class_id = %s AND provider = 'classroom'""",
+                (teacher_id, class_id),
+            )
+            rows = cur.fetchall()
+    except Exception as exc:
+        log.warning("classroom_work_like_failed", extra={"category": type(exc).__name__})
+        return []
+    found = {}
+    for row in rows:
+        data = row["data"] or {}
+        for work in (data.get("calendar") or []) + (data.get("assignments") or []):
+            title = str(work.get("title") or "")
+            if work.get("id") in found or not topic_matches(topic, title):
+                continue
+            due = _date(work.get("due"))
+            found[work.get("id") or title] = {
+                "title": title, "due": due.isoformat() if due else "",
+                "when": f"due {due.strftime('%b')} {due.day}" if due else "assigned",
+            }
+    return sorted(found.values(), key=lambda work: work["due"], reverse=True)[:limit]
+
+
+def classroom_due(work: list[dict], course_url: str, today: date) -> list[dict]:
+    """Published coursework with a due date from six weeks back to six months ahead,
+    for the Calendar and for Create's "already in Classroom" note (Phase 75).
+    Titles, links and dates only."""
+    due = []
+    for entry in work:
+        day = _date(entry.get("dueDate"))
+        if day is None or not today - timedelta(days=45) <= day <= today + timedelta(days=183):
+            continue
+        link = entry.get("alternateLink") or course_url
+        due.append({
+            "id": str(entry["id"]), "title": str(entry.get("title") or "Classroom assignment")[:300],
+            "url": link if str(link).startswith("https://classroom.google.com/") else course_url,
+            "due": day.isoformat(),
+        })
+    return sorted(due, key=lambda entry: entry["due"])[:300]
 
 
 def _claim_refresh(teacher_id: str, provider: str, daily_day: date | None, source_id: str | None = None):

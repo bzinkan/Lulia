@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 75 — Classroom on the Calendar, and no sheet made twice (2026-11-25)
+
+The third of Brian's five. Classroom coursework only showed as "due this week" cards.
+
+- Each Classroom check stores the course's published coursework due from six weeks back to six months ahead: titles, Classroom links and dates only (`google_integration_sync.classroom_due`, `data.calendar`). A link that is not on classroom.google.com is replaced by the course's.
+- The Calendar shows it under **Due in Classroom** on its day, with the course's name, and counts it in the month view (`/teacher-calendar/days` adds `classroom` per day, read from what Lulia stored; no Google call).
+- On Create, a topic reply names what the class's Classroom courses already have on that topic ("Already in Google Classroom: “Fractions quiz” (due Dec 3)"), so a sheet is not made twice (`classroom_work_like`: two shared words, or one of six letters or more, small words left out).
+- Tests: `tests/test_classroom_on_calendar.py`.
+
 ## Phase 74 — A Drive pacing guide sets the week, and a Drive calendar its days off (2026-11-25)
 
 The second of Brian's five. A linked pacing sheet only made a "Review pacing updates" card, the pacing import refused any sheet that was not the starter CSV, and a linked school calendar did nothing.

@@ -324,6 +324,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | 72 | **Drive files, not folders** (2026-11-25; Brian linked a folder and Lulia could read none of it). With `drive.file` Google gives an app only the files a teacher selects, so the chooser picks files only and folders are for opening; folders linked earlier open for their files. Tests: `dashboard/tests/drivePicker.test.mjs`. |
 | 73 | **Class lists from Google Classroom** (2026-11-25; Brian asked for five ways to use his Classroom and Drive links, starting here). Copy class lists adds each linked course's students to its Lulia class without moving any number, under a `classroom.rosters.readonly` permission asked for only at the button (alembic 0030). Tests: `tests/test_google_class_lists.py`. |
 | 74 | **A Drive pacing guide sets the week, and a Drive calendar its days off** (2026-11-25; the second of Brian's five). Pacing sheets read with the teacher's own columns, a title row and dates; their dates fill each week; Next Week offers "Use my pacing guide", which makes the sheet the class's pacing map and keeps progress; a Drive school calendar's days off open for review on the Calendar (alembic 0031). Tests: `tests/test_drive_pacing_calendar.py`. |
+| 75 | **Classroom on the Calendar, and no sheet made twice** (2026-11-25; the third of Brian's five). Coursework due in a linked course shows on its day under Due in Classroom, and Create names Classroom work already on the topic. Tests: `tests/test_classroom_on_calendar.py`. |
 
 ## Local Development
 
