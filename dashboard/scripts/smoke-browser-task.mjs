@@ -1,7 +1,7 @@
 // Run against a local production Next dashboard and an isolated, fictional Moodle course.
 // Set SMOKE_OUTPUT_DIR, MOODLE_COURSE_URL and MOODLE_TEST_PASSWORD. Set CHROME_BINARY
 // if using system Chrome. Playwright and Chrome supporting Extensions.triggerAction are required.
-// SMOKE_SCENARIO=report, resource or practice selects one path. The practice scenario
+// SMOKE_SCENARIO=report, resource, practice, class_growth or site_work selects one path. The practice scenario
 // starts a real, loopback-only practice site. Lulia's API responses are deterministic.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -17,11 +17,24 @@ const output = process.env.SMOKE_OUTPUT_DIR;
 const scenario = process.env.SMOKE_SCENARIO || 'both';
 const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 assert.ok(output && local(app.hostname), 'Set SMOKE_OUTPUT_DIR and use a loopback dashboard');
-assert.ok(['both', 'report', 'resource', 'practice'].includes(scenario));
+assert.ok(['both', 'report', 'resource', 'practice', 'class_growth', 'site_work'].includes(scenario));
 const extension = 'amkphjjhladbnifgbibnckafibhohaln';
-const teacher = '10000000-0000-4000-a000-100000000001';
-const classId = '10000000-0000-4000-a000-100000000002';
-const className = 'Pilot Math';
+// Optionally exercise the real results routes with the same disposable teacher and class as smoke-class-growth.
+const resultApi = scenario === 'site_work' && process.env.SMOKE_API_URL ? new URL(process.env.SMOKE_API_URL) : null;
+const liveSitePlan = process.env.SMOKE_SITE_LIVE_PLANNING === '1';
+assert.ok(!liveSitePlan || resultApi,'Live planning requires the disposable site_work API fixture');
+const plannerApi = liveSitePlan && process.env.SMOKE_SITE_PLANNER_URL ? new URL(process.env.SMOKE_SITE_PLANNER_URL) : resultApi;
+assert.ok(!plannerApi || plannerApi.protocol === 'http:' && local(plannerApi.hostname));
+if (resultApi) {
+  assert.ok(resultApi.protocol === 'http:' && local(resultApi.hostname) && process.env.SMOKE_TOKEN);
+  const res = await fetch(new URL('/api/v1/auth/me',resultApi),{
+    headers:{authorization:'Bearer ' + process.env.SMOKE_TOKEN},redirect:'error'});
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).email,'growth-pilot@test.example');
+}
+const teacher = resultApi ? '25000000-0000-4000-a000-000000000001' : '10000000-0000-4000-a000-100000000001';
+const classId = resultApi ? '25000000-0000-4000-a000-000000000002' : '10000000-0000-4000-a000-100000000002';
+const className = resultApi ? 'Math Pilot' : 'Pilot Math';
 const skill = 'Comparing fractions';
 const due = '2026-11-27';
 const fact = {source:'ixl', method:'csv', skill, numerator:4, denominator:5, target:80, dateFrom:'2026-11-01', dateTo:'2026-11-25'};
@@ -35,6 +48,14 @@ const task = '/lulia/browser-tasks/' + classId;
 const coaching = '/lulia/browser-coaching/' + classId;
 const practice = '/lulia/practice/' + classId;
 const practiceCommand = 'Assign practice on my attached teaching site and make a follow-up worksheet about the selected skill.';
+const classGrowthCommand = 'Use my IXL Score Grid and MAP scores to recommend a growth plan for each fifth grader.';
+const siteCommand = 'Open the teaching activities library and save a new activity titled Fraction strips.';
+const stopCommand = 'Find a fraction activity for tomorrow.';
+const followup = 'Use fraction strips to explain two equivalent fractions.';
+const siteStep = task + '/site-work/step';
+const siteResults = task + '/site-work/results';
+const storedRuns = new Map();
+let resumeStoppedStep;
 const itemId = '40000000-0000-4000-a000-100000000001';
 let savedItem;
 const calls = [];
@@ -43,6 +64,9 @@ let sentReportDetail = false;
 let lastDraft;
 
 function plan(body) {
+  if (scenario === 'site_work') return {steps:['work_on_site'],reply:'I can work through the attached teaching tab.'};
+  if (body.message === classGrowthCommand) return {steps:['review_class_growth'],requested_provider:'ixl',
+    reply:'Choose the IXL Score Grid and optional MAP file for your class.'};
   if (body.message === practiceCommand) {
     const verified = body.practice_outcome === 'verified';
     return {steps:verified ? ['make_material'] : ['assign_site_practice','make_material'],
@@ -63,9 +87,12 @@ function plan(body) {
 
 function mock(path, method, body) {
   if (path === '/auth/me') return {teacher_id:teacher, name:'Pilot Teacher',email:'pilot@example.test',state_code:'MO',onboarding_complete:true};
-  if (path === '/config') return {product_mode:'launch', report_share_providers:['ixl','quill'], report_share_modes:{ixl:['lessons'],quill:['lessons']},
+  if (path === '/config') return {product_mode:'launch', report_share_providers:['ixl','quill'],
+    report_share_modes:{ixl:scenario === 'class_growth' ? ['lessons','growth'] : ['lessons'],quill:['lessons']},
     browser_assistant_enabled:true, report_share_extension_ids:[extension]};
   if (path === '/classes/') return {classes:[{class_id:classId,name:className,subject:'Math',grade_level:'5'}]};
+  if (path === '/classes/' + classId + '/students') return {class_id:classId,students:[]};
+  if (path === practice + '/growth-reports' && method === 'GET') return {reports:[]};
   if (path === '/lulia/today') return {note:{headline:'Your class',lines:[]},items:savedItem ? [savedItem] : [],later:[]};
   if (path === '/dashboard/home') return {stats:{},mastery:{},today:{schedule:[]},weekly_activity:[],upcoming:[]};
   if (path === '/lulia/ask/history') return {messages:[]};
@@ -73,6 +100,24 @@ function mock(path, method, body) {
   if (path === practice && method === 'GET') return {plans:[], remember:scenario === 'practice', insights:[]};
   if (path === practice + '/events' && method === 'POST') return {recorded:true};
   if (path === task + '/plan' && method === 'POST') return plan(body);
+  if (path === siteStep && method === 'POST') {
+    const controls = body.observation.controls;
+    const ref = label => controls.find(c => c.label === label)?.ref;
+    if (body.message === siteCommand) {
+      if (ref('Activities library')) return {action:{kind:'open',ref:ref('Activities library')}};
+      if (ref('Activity title') && !body.history.some(h => h.kind === 'fill')) {
+        return {action:{kind:'fill',ref:ref('Activity title'),value:'Fraction strips'}};
+      }
+      if (ref('Save activity')) return {action:{kind:'click',ref:ref('Save activity')}};
+    }
+    return {action:{kind:'finish'},summary:'Reviewed the instructional activities.',recommendation:followup};
+  }
+  if (path === siteResults && method === 'GET') return {results:[...storedRuns.values()].reverse()};
+  if (path === siteResults && method === 'POST') {
+    const {receipt,summary_token,...result} = body;
+    if (!storedRuns.has(result.run_id)) storedRuns.set(result.run_id,{...result,created_at:new Date().toISOString()});
+    return storedRuns.get(result.run_id);
+  }
   if (path === task + '/material' && method === 'POST') {
     const item = scenario === 'practice' ? materials[2] : materials[body.resource ? 1 : 0];
     return {...item,message:'The class material is ready.'};
@@ -189,6 +234,7 @@ async function report(page) {
 }
 
 async function attachSite(cdp, site) {
+  await site.bringToFront();
   const {targetInfos} = await cdp.send('Target.getTargets',{filter:[{type:'tab'}]});
   const selected = targetInfos.find(target => target.url === site.url());
   assert.ok(selected);
@@ -199,7 +245,159 @@ async function attachSite(cdp, site) {
   const option = panel.locator('#class option').filter({hasText:className});
   await option.waitFor({state:'attached'});
   await panel.selectOption('#class',await option.getAttribute('value'));
+  await panel.locator('#source').filter({hasText:'Attached tab · ' + new URL(site.url()).hostname}).waitFor();
   return panel;
+}
+
+async function classGrowth(page, cdp) {
+  const site = await context.newPage();
+  try {
+    // Intercept the provider origin in Chrome so the real toolbar sees an IXL tab.
+    await site.route('https://www.ixl.com/**',route => route.fulfill({contentType:'text/html',
+      body:'<main>Fictional IXL dashboard · Canary private roster</main>'}));
+    await site.goto('https://www.ixl.com/dashboard');
+    const panel = await attachSite(cdp,site);
+    await panel.getByRole('button',{name:'Review an export in Lulia'}).waitFor();
+    const paired = await panel.locator('#class option:checked').textContent();
+    const tabId = Number(/ · tab (\d+)$/.exec(paired)?.[1]);
+    assert.ok(tabId);
+    await panel.getByLabel('What would you like to do?').fill(classGrowthCommand);
+    await panel.getByRole('button',{name:'Ask Lulia',exact:true}).click();
+    await page.waitForURL(url => url.pathname === '/dashboard/growth-reports' && !!url.searchParams.get('task'));
+    await page.getByRole('region',{name:'Import class results'}).getByLabel('IXL Score Grid CSV').waitFor();
+    await page.getByLabel('MAP Growth RIT CSV (optional)').waitFor();
+    assert.equal(count(task + '/plan').length,1);
+    assert.equal(last(task + '/plan').message,classGrowthCommand);
+    assert.equal(last(task + '/plan').attached_provider,'ixl');
+    assert.equal(count(practice + '/growth-reports').length,0);
+    assert.equal(count(task + '/material').length,0);
+    await panel.getByRole('button',{name:'Open Lulia',exact:true}).click();
+    await panel.waitForFunction(async id => (await chrome.tabs.query({active:true,currentWindow:true}))[0]?.id === id,tabId);
+    console.log('IXL class growth: paired toolbar command opened the class import workspace and Open Lulia foregrounded its dashboard tab.');
+  } finally { await site.close(); }
+}
+
+// This site deliberately has its own native form, success notice and published policy.
+async function ordinarySite(page, cdp) {
+  const writes = [];
+  let policyReads = 0;
+  const server = createServer(async (req,res) => {
+    const path = new URL(req.url,'http://localhost').pathname;
+    res.setHeader('Content-Type','text/html; charset=utf-8');
+    if (path === '/portal') res.end('<main><h1>Teaching portal</h1><a href="/activities">Activities library</a></main>');
+    else if (path === '/activities') res.end('<main><h1>Activity builder</h1><form method="post" action="/save">' +
+      '<label>Activity title<input name="title" required></label><button>Save activity</button></form>' +
+      '<table><tr><td>Canary private roster</td></tr></table></main>');
+    else if (path === '/save' && req.method === 'POST') {
+      let data = '';
+      for await (const part of req) data += part;
+      writes.push(new URLSearchParams(data).get('title'));
+      res.writeHead(303,{location:'/receipt'}); res.end();
+    } else if (path === '/receipt') res.end('<main><h1>Activities</h1><p role="status">Activity saved</p></main>');
+    else if (path === '/restricted') res.end('<main><h1>Another teaching site</h1><a href="/activities">Activities library</a>' +
+      '<footer><a href="/terms">Acceptable use</a></footer></main>');
+    else if (path === '/terms') { policyReads++; res.end('<main><p>Automated access is prohibited.</p></main>'); }
+    else { res.writeHead(404); res.end(); }
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const site = await context.newPage();
+  let restrictedSite;
+  const panels = [];
+  async function attach(target = site) {
+    const panel = await attachSite(cdp,target);
+    panels.push(panel);
+    return panel;
+  }
+  async function start(panel,message) {
+    await panel.locator('#workTab').click();
+    await panel.locator('#siteStop').waitFor();
+    await panel.locator('#command').fill(message);
+    await panel.locator('#ask button.primary').click();
+  }
+  const receipt = status => page.waitForResponse(response => response.url().endsWith(siteResults) &&
+    response.request().method() === 'POST' && response.request().postDataJSON()?.status === status);
+  try {
+    await site.goto(origin + '/portal');
+    const panel = await attach();
+    await start(panel,siteCommand);
+    await site.waitForURL(origin + '/activities',{timeout:30000});
+    await panel.locator('#siteReview').waitFor();
+    await site.locator('#lulia-site-work-indicator').getByText(/^Lulia is working here/).waitFor();
+    assert.match(await panel.locator('#siteReview').textContent(),/Fraction strips/);
+    assert.deepEqual(writes,[]);
+    const [verified] = await Promise.all([receipt('verified'),panel.locator('#siteConfirm').click()]);
+    await site.waitForURL(origin + '/receipt',{timeout:30000});
+    await site.getByRole('status').filter({hasText:'Activity saved'}).waitFor();
+    assert.equal(verified.status(),200);
+    const {summary:savedSummary,recommendation:savedRecommendation} = await verified.json();
+    assert.match(savedSummary,/Fraction strips/);
+    if (resultApi) assert.ok(savedRecommendation);
+    assert.deepEqual(writes,['Fraction strips']);
+    assert.equal(last(siteResults).receipt.status,'verified');
+    if (liveSitePlan) {
+      assert.equal(count(task + '/plan').length,1);
+      assert.ok(count(siteStep).length >= 3);
+      console.log('Live planning: one fictional teacher command, real OpenAI page decisions, one confirmed native write and a verified API result.');
+      return;
+    }
+    assert.deepEqual(count(siteStep).slice(0,3).map(({body})=>body.history.map(h=>h.kind)),[[],['open'],['open','fill']]);
+    const [reading] = await Promise.all([receipt('complete'),start(panel,'Review these teaching activities and recommend a next lesson.')]);
+    assert.equal(reading.status(),200);
+    assert.equal(last(siteResults).recommendation,followup);
+    await page.reload();
+    await page.getByRole('button',{name:'Work with a site'}).click();
+    await page.getByRole('button',{name:'Practice history'}).click();
+    const history = page.getByRole('region',{name:'Teaching-site history'});
+    await history.getByText(savedSummary,{exact:true}).first().waitFor();
+    await history.getByText(savedRecommendation || followup,{exact:true}).first().waitFor();
+
+    await site.goto(origin + '/activities');
+    const interruptPanel = await attach();
+    await Promise.all([page.waitForRequest(req => req.url().endsWith(siteStep) && req.postDataJSON()?.message === stopCommand),
+      start(interruptPanel,stopCommand)]);
+    const [stopped] = await Promise.all([receipt('stopped'),
+      site.locator('#lulia-site-work-indicator').getByRole('button',{name:'Stop',exact:true}).click()]);
+    assert.equal(stopped.status(),200);
+    resumeStoppedStep?.();
+    assert.deepEqual(writes,['Fraction strips']);
+
+    // Distinct origin, explicit policy. No model step even begins for this site.
+    restrictedSite = await context.newPage();
+    await restrictedSite.goto(origin.replace('127.0.0.1','localhost') + '/restricted');
+    const restrictions = await attach(restrictedSite);
+    const before = count(siteStep).length;
+    const [blocked] = await Promise.all([receipt('blocked'),start(restrictions,siteCommand)]);
+    assert.equal(blocked.status(),200);
+    assert.match(last(siteResults).receipt.detail,/restricts automated access/i);
+    await restrictions.locator('#sitePolicyLink').waitFor();
+    assert.match(await restrictions.locator('#sitePolicyLink').getAttribute('href'),/\/terms$/);
+    assert.ok(policyReads > 0);
+    assert.equal(count(siteStep).length,before);
+    assert.deepEqual(writes,['Fraction strips']);
+    // Reuse the original tab too: crossing origins ends activeTab access until a fresh toolbar click.
+    await site.goto(origin.replace('127.0.0.1','localhost') + '/restricted?reopened=1');
+    await attach(site);
+    console.log('Ordinary teaching site: multi-page navigation, staged submission, confirmed native write, checked receipt, saved recommendation, stop and published-site restriction.');
+  } catch (error) {
+    const panel = panels.at(-1);
+    console.error('Teaching site path',new URL(site.url()).pathname,'Step actions',
+      count(siteStep).map(c => c.body.history.map(s => s.kind).join('/')),
+      'Saved outcomes',count(siteResults).map(c => c.body.status),'Plan commands',count(task + '/plan').map(c=>c.body.message),'Policy reads',policyReads);
+    if (panel) console.error('Extension state',await panel.evaluate(async () => {
+      const {id:windowId} = await chrome.windows.getCurrent();
+      const s = await chrome.runtime.sendMessage({type:'state',windowId});
+      return {attachment:s.attachment,pair:s.choices.some(c=>c.key===s.pair),armed:s.siteArmed,stage:s.siteWork?.stage,
+        status:s.snapshot?.status,policy:s.sitePolicy?.reason,info:s.info,problem:document.querySelector('#problem')?.textContent};
+    }));
+    throw error;
+  } finally {
+    resumeStoppedStep?.();
+    for (const panel of panels) await panel.close();
+    await restrictedSite?.close();
+    await site.close();
+    await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+  }
 }
 
 async function nativePractice(page, cdp) {
@@ -315,6 +513,17 @@ try {
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     const method = req.method(), body = req.postData() ? JSON.parse(req.postData()) : null;
     calls.push({method,path,body});
+    if (path === siteStep && body?.message === stopCommand) await new Promise(resolve => {resumeStoppedStep = resolve;});
+    if (resultApi && (path === siteResults || (liveSitePlan && [task + '/plan',siteStep].includes(path)))) {
+      try {
+        const response = await fetch(new URL(url.pathname,path === siteResults ? resultApi : plannerApi),{
+          method,headers:{authorization:'Bearer ' + process.env.SMOKE_TOKEN,'content-type':'application/json'},
+          body:method === 'POST' ? req.postData() : undefined,redirect:'error'});
+        return route.fulfill({status:response.status,headers,contentType:'application/json',body:await response.text()});
+      } catch {
+        return route.fulfill({status:503,headers,json:{detail:'The local test API is unavailable.'}});
+      }
+    }
     const result = mock(path,method,body);
     await route.fulfill({status:result ? 200 : 404,headers,contentType:'application/json',body:JSON.stringify(result || {})});
   });
@@ -331,6 +540,8 @@ try {
   if (scenario === 'both') await page.getByRole('button',{name:'Start a new task'}).click();
   if (scenario === 'both' || scenario === 'resource') await resource(page,cdp);
   if (scenario === 'practice') await nativePractice(page,cdp);
+  if (scenario === 'class_growth') await classGrowth(page,cdp);
+  if (scenario === 'site_work') await ordinarySite(page,cdp);
   assert.equal(sentReportDetail,false,'CSV names or filenames appeared in an outgoing request');
   assert.doesNotMatch(JSON.stringify(calls),/canary|fictional-pilot-token/i);
   assert.deepEqual(errors,[]);

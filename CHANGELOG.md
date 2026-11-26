@@ -7,6 +7,8 @@
 - Classroom supports a preview of a private draft, its course, recipients, due date and student material. Publication needs a separate teacher confirmation and a Google receipt. Alembic revision `0030_classroom_publication` stores publication state.
 - A teacher can review an individual IXL or Quill result, save a roster-linked practice target, see provider instructions in Chrome and use that target in Create. Lulia distinguishes a prepared plan from a teacher-confirmed provider action. Optional class history suggests follow-ups from repeated work. Revision `0031_student_practice` stores the plans and history.
 - On supported teaching-site forms, Chrome can submit one confirmed practice assignment and check the next page for the student and activity before Lulia uses the result.
+- **Work on this tab** lets a teacher direct a multi-page task on an ordinary teaching site. Chrome checks known site restrictions and visible policy notices, offers the applicable page controls and previews a submission. Revision `0033_site_work_results` keeps the reported outcome and instructional recommendation with the class.
+- Teachers can import a whole IXL Score Grid with an optional MAP Growth CSV in one review, edit individual goals, and save a printable class report with practice groups and missing coverage. A saved report can supply class skill counts to Create. Revision `0032_class_growth_reports` stores the reviewed results.
 - The pilot is off by default. Local setup, supported site actions and rollout checks are in [the browser assistant guide](docs/LULIA_FOR_CHROME_PLAN.md).
 
 ## Phase 71 — original report handoff (2026-11-25, superseded by the browser task pilot)

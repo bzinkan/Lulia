@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
+import Link from 'next/link';
 import { MonitorUp, Square, X } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import { makeReview, mergeFrame, readReportFrame, requiresReportConfirmation, supportedReports } from './reportEvidence.mjs';
@@ -285,6 +286,11 @@ export function ShareReportPanel({
         <button type="button" className={BUTTON} aria-label="Close report review" onClick={() => { if (mayDiscard()) dialog.current?.close(); }}><X size={17} /></button>
       </header>
       <div className="space-y-4 p-5">
+        {onUseBrowserEvidence && allowed.includes('ixl') && approvedReportModes.ixl.includes('growth') &&
+          !live && !pending && !evidence && phase !== 'requesting' &&
+          <Link className="block text-sm font-semibold underline" href="/dashboard/growth-reports">
+            Build a class growth plan from an IXL Score Grid and optional MAP scores
+          </Link>}
         {onUseBrowserEvidence && (
           <ReportFileReview className={className}
             allowedProviders={allowed.filter(id => approvedReportModes[id].includes('lessons'))}

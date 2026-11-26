@@ -11,6 +11,7 @@ import { Primary, Quiet } from './ItemCard';
 import { useBrowserTask } from './BrowserTaskContext';
 import PracticeReviewStep from './PracticeReviewStep';
 import PracticeHistory from './PracticeHistory';
+import SiteWorkHistory from './SiteWorkHistory';
 
 const help = {
   ixl:{label:'How to suggest an IXL skill to a class',href:'https://www.ixl.com/help-center/article/2946680/is_there_a_way_to_suggest_skills_to_students'},
@@ -50,7 +51,7 @@ export default function BrowserTaskView() {
   const [message,setMessage] = useState('');
   const [importing,setImporting] = useState(false);
   const [practicePanel,setPracticePanel] = useState('');
-  const busy = ['planning','making'].includes(state.phase);
+  const busy = ['planning','making','work_on_site','site_saving','site_save_error'].includes(state.phase);
   const showImport = state.phase === 'review_export' || importing || !!importProvider;
   const requestedProvider = (state.phase === 'review_export' && state.proposal?.requested_provider) || importProvider;
   const availableProviders = requestedProvider ? providers.filter(id => id === requestedProvider) : providers;
@@ -72,10 +73,18 @@ export default function BrowserTaskView() {
         {!showImport && providers.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setImporting(true)}>Use class results</Quiet>}
         {!reviewingStudent && growthProviders.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('student')}>Review student practice</Quiet>}
         {!showingHistory && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('history')}>Practice history</Quiet>}
-        {state.phase !== 'idle' && state.phase !== 'done' && state.phase !== 'stopped' && <Quiet type="button" onClick={() => {setPracticePanel(''); task.stop();}}>Stop task</Quiet>}
+        {!['idle','done','stopped','site_saving','site_save_error','site_paused'].includes(state.phase) && <Quiet type="button" onClick={() => {setPracticePanel(''); task.stop();}}>Stop task</Quiet>}
       </div>
     </form>
     {(state.status || linkError) && <p role="status">{linkError || state.status}</p>}
+    {state.phase === 'site_attach' && <Quiet onClick={task.attachSite}>Continue on the attached tab</Quiet>}
+    {state.phase === 'site_save_error' && <Quiet onClick={task.retrySiteSave}>Retry saving the result</Quiet>}
+    {(showingHistory || state.phase === 'review_class_growth' || state.growthReportId || importProvider === 'ixl') &&
+      (growthProviders.includes('ixl') ? <Link className="block font-bold underline" href={'/dashboard/growth-reports' +
+        (state.phase === 'review_class_growth' ? '?task=' + encodeURIComponent(state.taskId) :
+          state.growthReportId ? '?report=' + encodeURIComponent(state.growthReportId) : '')}>
+        {state.growthReportId && state.phase !== 'review_class_growth' ? 'Open saved class growth report' : 'IXL class growth reports'}
+      </Link> : state.phase === 'review_class_growth' && <p>IXL class growth reports are unavailable for this class.</p>)}
     {reviewingStudent && <PracticeReviewStep key={classId + state.taskId} classId={classId} providers={growthProviders}
       requested={state.phase === 'review_student_practice' ? state.proposal?.requested_provider || state.attachedProvider : null}
       task={task} onSaved={async show => {setPracticePanel(show ? 'history' : ''); await refreshPractice();}} />}
@@ -84,6 +93,8 @@ export default function BrowserTaskView() {
           showProviderSteps={showProviderSteps} clearProviderSteps={clearProviderSteps}
           refresh={refreshPractice} onUse={plan => { setPracticePanel(''); return task.usePlan(plan); }} />
       : <p role="status">{practiceError || 'Loading practice history…'} {practiceError && <Quiet onClick={refreshPractice}>Retry history</Quiet>}</p>)}
+    {showingHistory && <SiteWorkHistory key={classId} classId={classId} latestId={state.siteResult?.run_id}
+      onUse={siteResult => task.command('Make a follow-up worksheet using this saved teaching-site result.',{siteResult})}/>}
     {practicePanel && !['review_student_practice','practice_history'].includes(state.phase) &&
       <Quiet onClick={() => setPracticePanel('')}>{practicePanel === 'history' ? 'Close practice history' : 'Close student review'}</Quiet>}
     {state.practice?.status === 'verified' && <Quiet disabled={busy} onClick={() => task.command('Make a follow-up activity for the practice assignment you just verified.')}>Make follow-up practice in Create</Quiet>}

@@ -4,6 +4,8 @@ The teacher starts a task in **Lulia → Work with a site** or in the Chrome sid
 
 ## What a teacher can do
 
+For an ordinary teaching website, click the extension on the tab, pair the Lulia class and choose **Work on this tab**. The teacher can ask, for example, “Open the fraction unit and create a practice activity called Fraction Models.” Lulia plans against the visible controls, navigates on the same site, stages supported form fields and shows the proposed submission. It records the site’s confirmation or an uncertain outcome. The teacher can revisit the result in **Practice history**. Explicit site restrictions limit the applicable controls and hosted providers can use a different workflow. A site’s published rules and its support for browser controls can change.
+
 | Teacher request | What happens |
 | --- | --- |
 | “Use my IXL results to make a ten-minute fraction warm-up for Friday and prepare it for Classroom.” | The teacher imports an official CSV or enters totals. Lulia previews the skill, covered learners, target and dates. On confirmation, Lulia creates the worksheet and prepares a private Classroom draft. The teacher checks the recipients, student copy and due date before publishing. |
@@ -14,6 +16,13 @@ The teacher starts a task in **Lulia → Work with a site** or in the Chrome sid
 | “How could I use my teaching tools more effectively?” | Turn on practice history for the class. After Lulia-assisted work on two separate days in the past month, Lulia can suggest a concrete next step, such as reviewing Quill diagnostic recommendations after repeated class-report reviews. |
 
 An attached site must permit the requested operation. The extension supports visible instructional links, same-origin GET search forms and their recognized teaching filters. For assignments it recognizes a native same-origin POST form with one labeled student selector, one activity selector and one Assign or Suggest button. Verification requires a matching assignment table before submission and on the resulting page. The teacher can review the provider directly if Lulia cannot verify the result. Classroom publication uses the authenticated Google connector.
+
+## Build a class growth report from exports
+
+1. In Lulia, select the class and open **Dashboard → IXL class growth reports**. Teachers can also ask “Use my IXL Score Grid and MAP scores to make a growth plan for each student” in **Work with a site** or the paired Chrome panel. The dashboard link works without the extension or a model call.
+2. In IXL Analytics, open **Scores → Score Grid**, choose the class, subject, skill grade and reporting period, then export the CSV beside the report title. Select it once in Lulia. If the file lacks a grade or date column, the teacher identifies the scope used to export it. [IXL export guide](https://www.ixl.com/userguides/us/IXLUserGuide.pdf)
+3. Optionally select a MAP Growth CSV with an overall RIT score. For an NWEA ZIP, extract `ComboStudentAssessment.csv` or `AssessmentResults.csv` first. Choose the relevant subject, test and term. A file with only student IDs can require manual matching. [NWEA data exports](https://teach.mapnwea.org/assist/help_map/Content/Data/AboutExportingTestResultData.htm)
+4. Review the roster matches, adjust individual goals and save once. Lulia shows which learners have scores, class skill counts, suggested practice groups and who needs more evidence. Each matched RIT is displayed as a separate benchmark. Individual targets start from recorded IXL skill performance. The teacher can reopen or print the saved report and request a follow-up worksheet from class counts for skills with at least five scored learners.
 
 ## Data and site access
 
@@ -27,15 +36,24 @@ Individual plans are saved to the authenticated class with the roster recipient 
 
 The dashboard owns the session and uses the shared server-side OpenAI client. The extension requires a toolbar gesture to attach the tab. It keeps tab and class bindings in Chrome session storage. The conversation, page candidates and unshared preview are transient. The local report fixture uses an expiring, single-use document reference. Sign-in returns to a recognized Lulia destination. Switching accounts or classes closes the previous bridge. A material receipt allows the teacher to return to Create or resume a Classroom handoff after Google authorization.
 
+On ordinary sites Lulia inspects visible notices and up to two discoverable public same-origin policy links. It recognizes explicit automated-access and submission restrictions. Unlinked policies, contract-specific terms and complex wording can escape this check. Navigation stays on the attached origin. Chrome revokes its temporary access on a change of origin. [Chrome activeTab permission](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
+
+While Lulia works, the page shows **Lulia is working here** with a Stop control. Navigation and searches can proceed between pages. A submission shows a local preview with its selected fields. A new matching success notice can verify the change. A missing receipt leaves the outcome uncertain. If saving the receipt fails, the paired dashboard can retry after a reload without submitting the form again.
+
 ## Run locally
 
-1. Apply the API migrations through `0031_student_practice` and configure the existing OpenAI integration. Set `LULIA_BROWSER_ASSISTANT_ENABLED=1` and `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` on the local API. For class reports and individual practice, set `LULIA_REPORT_SHARE_PROVIDERS=ixl,quill` and `LULIA_REPORT_SHARE_MODES=ixl:lessons,ixl:growth,quill:lessons,quill:growth`. Restart the API.
+1. Apply the API migrations through `0033_site_work_results` and configure the existing OpenAI integration. Set `LULIA_BROWSER_ASSISTANT_ENABLED=1` and `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` on the local API. For class reports and individual practice, set `LULIA_REPORT_SHARE_PROVIDERS=ixl,quill` and `LULIA_REPORT_SHARE_MODES=ixl:lessons,ixl:growth,quill:lessons,quill:growth`. Restart the API.
 2. Load `extension/` unpacked in Chrome and pin Lulia. Open a signed-in localhost dashboard and select a class. On an authorized teaching site, click the toolbar icon, select the matching class in the panel and give Lulia a command.
 3. To exercise Classroom, enable the existing Google Classroom integration and link a teacher-owned course containing only test recipients. The teacher can inspect or edit the private Google draft and refresh its preview. A stale or uncertain publication is reconciled against Google before another attempt.
 
 Run `node --test dashboard/tests/*.test.mjs extension/tests/*.test.mjs` and the API suite against a migrated test database. The [extension README](../extension/README.md) covers the Chrome toolbar smoke and store packaging. The dashboard pilot smoke is `dashboard/scripts/smoke-browser-task.mjs`. It drives a running Next dashboard, intercepts Lulia API requests with fictional responses and supports an isolated Moodle course for the resource workflow. Set `SMOKE_SCENARIO=practice` to submit to a local assignment form and continue to Create from its verified result. Run `dashboard/scripts/smoke-student-practice.mjs` for the individual IXL and Quill workflows.
 
 ## Verified locally on November 25, 2026
+
+The class-report browser check is `dashboard/scripts/smoke-class-growth.mjs`. It uses a disposable loopback API with the IXL growth and lessons pilot modes, a synthetic Math Pilot class and seven fictional roster entries. The script verifies the fixture identity before any writes. Set `SMOKE_DASHBOARD_URL`, `SMOKE_API_URL` and a local fixture teacher token in `SMOKE_TOKEN`. Report persistence uses the running API. The command and material endpoints use deterministic responses in this browser check.
+
+- Chrome imported an IXL Score Grid and a MAP assessment for seven fictional students. Six had IXL scores and two had matched RITs. A changed starting skill kept its actual SmartScore. One save persisted the reviewed report, including the edited goal. Chrome reopened and printed the report, started a follow-up worksheet and opened an empty import for a second command. The unpacked extension also opened the importer from a simulated IXL tab.
+- With live OpenAI planning, one command in the unpacked Chrome side panel opened a fictional teaching site’s activity library, staged an activity titled *Fraction strips*, submitted the native form once after teacher confirmation, and read the site’s success notice after the redirect. The local API persisted the outcome in PostgreSQL. Separate Chrome runs checked Stop during a pending decision, reattachment, and a published automation restriction that blocked access before any model page step.
 
 - Chrome ran the individual IXL and Quill review workflows with fictional exports and diagnostics on the production dashboard build. The teacher could save a roster-linked plan, reopen it, confirm applying it and make follow-up material. The hosted provider side-panel steps were tested against local content. These checks did not access a live teacher account.
 - Chrome submitted one assignment to a local HTTP teaching site, followed its redirect, read the newly assigned student and activity, and passed the verified instructional target to the paired dashboard. Create opened the matching follow-up worksheet using deterministic generation responses. A missing receipt left the assignment uncertain. Attempts to confirm an outdated preview or repeat the same submission produced no second write.
@@ -44,7 +62,7 @@ Run `node --test dashboard/tests/*.test.mjs extension/tests/*.test.mjs` and the 
 - Chrome 157 ran the dashboard report workflows with fictional IXL and Quill CSVs. It confirmed 4 of 5 scored learners below target for IXL and 3 of 5 for Quill. The IXL review excluded two ambiguous entries. The browser requests contained neither the fictional learners’ names nor the local filenames.
 - The production dashboard and extension ran against a genuine Moodle 4.5.16+ course with a fictional teacher. The teacher attached the course, issued the command, reviewed the Page passage, opened the exit ticket in Create and checked the source note in Next Week. The dashboard smoke supplied deterministic planner, generation and Google responses. The Classroom flow created one private draft and published through the simulated service only after confirmation.
 - Two separate live OpenAI calls used fictional inputs. One planned a worksheet and Classroom handoff from class totals. The other used a reviewed passage and preserved the requested exit ticket, Next Week note, Classroom course, due date and time. Backend tests checked the assignment writer’s actual input and the handling of repeated and interrupted requests.
-- The migrated API suite passed 1,015 tests with 32 skipped. All 143 dashboard and extension tests passed. The Linux standalone dashboard served its compiled page and client JavaScript. The Classroom and student practice migrations each passed a downgrade and upgrade on a disposable database.
+- The migrated API suite passed 1,023 tests with 29 skipped, and all 167 dashboard and extension tests passed. The compiled Linux standalone dashboard served the browser workflows. The class growth report and teaching-site result migrations passed a downgrade and upgrade on disposable databases.
 
 ## Before a public release
 

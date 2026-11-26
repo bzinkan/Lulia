@@ -10,6 +10,7 @@ let optionsKey = '';
 let matchesKey = '';
 let filtersKey = '';
 let practiceKey = '';
+let siteKey='';
 
 function resetForm() {
   previewNonce = '';
@@ -34,6 +35,23 @@ function render(next) {
     ? 'Choose which class and Lulia conversation to use.' : 'Open Lulia, sign in, and select a class in this Chrome window.';
   el('source').textContent = next.attachment ? 'Attached tab · ' + next.attachment.host : 'Click the Lulia toolbar icon on a teaching site to attach its tab.';
   el('conversation').hidden = !paired;
+  const site=next.siteWork;
+  el('siteWork').hidden=!paired || next.attachment?.mode!=='resource';
+  el('workTab').hidden=next.siteArmed;
+  el('siteStop').hidden=!next.siteArmed && !site;
+  el('siteChoices').hidden=site?.stage!=='private';
+  el('siteReview').hidden=site?.stage!=='review';
+  el('sitePolicyLine').textContent=next.sitePolicy?.reason || '';
+  el('sitePolicyLink').hidden=!next.sitePolicy?.source;
+  if (next.sitePolicy?.source) el('sitePolicyLink').href=next.sitePolicy.source;
+  const siteScope=JSON.stringify([scope,site?.stage,site?.nonce]);
+  if (siteKey!==siteScope) {
+    siteKey=siteScope;
+    el('sitePrivate').replaceChildren(new Option('Choose…',''),...(site?.options || []).map((o,i)=>new Option(o,String(i))));
+    el('siteChoiceLabel').textContent=site?.label || 'Choose on this site';
+    el('siteSummary').textContent=site?.stage==='review' ? site.label+' on '+next.attachment.host : '';
+    el('siteFields').replaceChildren(...(site?.fields || []).map(f=>{ const li=document.createElement('li'); li.textContent=f; return li; }));
+  }
   el('resources').hidden = !paired || next.attachment?.mode !== 'resource';
   el('practice').hidden = !paired || !next.snapshot.taskId || next.attachment?.mode !== 'resource';
   const step = next.practice;
@@ -153,6 +171,13 @@ async function deliver(type, packet) {
 el('open').onclick = () => act('open');
 el('class').onchange = event => act('pair',{key:event.target.value});
 el('stop').onclick = () => act('stop');
+el('workTab').onclick=()=>act('workTab');
+el('siteStop').onclick=()=>act('siteStop');
+el('siteConfirm').onclick=()=>act('siteConfirm',{nonce:state.siteWork?.nonce,confirmed:true});
+el('siteChoices').onsubmit=e=>{
+  e.preventDefault();
+  if (el('sitePrivate').value!=='') void act('siteChoose',{nonce:state.siteWork?.nonce,index:Number(el('sitePrivate').value)});
+};
 el('report').onclick = () => act('report');
 el('import').onclick = () => act('import');
 el('preview').onclick = () => act('preview');

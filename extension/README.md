@@ -10,6 +10,10 @@ On IXL or Quill, bring an official export or a diagnostic you reviewed into Luli
 
 ## Browser access and data
 
+On ordinary teaching sites, choose **Work on this tab** and give Lulia a command. It can move between pages on the attached origin, use available instructional controls and prepare a change. Confirm the preview to submit. You can stop the task while it runs. The side panel reports whether the site confirmed the change. Open **Practice history** in the paired Lulia class to revisit results and recommendations.
+
+The extension checks visible site notices and discoverable public same-origin policy links. An explicit restriction can limit the task to reading or stop automated access. Hosted IXL and Quill open their export and practice-review workflows. Sites using unsupported controls can require a manual step.
+
 The Manifest V3 extension uses `activeTab`, `scripting`, `storage` and `sidePanel`. The toolbar click grants temporary access to the selected page. A sign-in, permission change or cross-origin navigation may require a fresh toolbar click. The extension talks to a registered first-party Lulia dashboard via a Chrome port. The dashboard owns authentication, OpenAI calls and the active task. Browser operations ship with the extension.
 
 Tab attachments and the exact destination (origin, dashboard tab, teacher, class) live in Chrome session storage. An anonymous per-task submission marker prevents duplicate practice writes during the browser session. The local development report fixture is read directly into its destination when the correct review panel opens. A source-document reference expires after ten minutes and can be claimed once. Student rows, resource passages, and the conversation are never written to extension storage. The only persistent preference is the last trusted Lulia origin.

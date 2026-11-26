@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const defaultDist = fileURLToPath(new URL('../dist/', import.meta.url));
-const FILES = ['background.js', 'bridge.mjs', 'bridgeRuntime.mjs', 'handoff.mjs', 'practice.mjs', 'sidepanel.css', 'sidepanel.html', 'sidepanel.js', 'reportPage.mjs', 'resources.mjs', 'icons'];
+const FILES = ['background.js', 'bridge.mjs', 'bridgeRuntime.mjs', 'handoff.mjs', 'practice.mjs', 'sitePage.mjs', 'sitePolicy.mjs', 'siteWork.mjs', 'sidepanel.css', 'sidepanel.html', 'sidepanel.js', 'reportPage.mjs', 'resources.mjs', 'icons'];
 
 export function storeManifest(manifest) {
   const { key, ...rest } = manifest;

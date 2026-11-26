@@ -64,8 +64,8 @@ TOOLS = [
 
 PRACTICE_TOOL = {
     "name": "practice_context",
-    "description": "A named student's saved IXL or Quill practice targets and class recommendations from observed "
-                   "tool use. Supply the student's token, or a class_id for class-level suggestions. "
+    "description": "A named student's saved IXL or Quill practice targets, results of teaching-site tasks, and recommendations from "
+                   "observed tool use. Supply the student's token, or a class_id for class-level suggestions. "
                    "A prepared target is a plan. teacher_reported means the teacher said they applied it. "
                    "Neither establishes attainment or provider verification.",
     "input_schema": {"type": "object", "properties": {"class_id": {"type": "string"}, "student": {"type": "string"}},

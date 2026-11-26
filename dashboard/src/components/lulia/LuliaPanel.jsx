@@ -150,9 +150,12 @@ export default function LuliaPanel() {
   useEffect(() => {
     if (browser?.openRequest) { setOpen(true); setUsingSite(true); }
   },[browser?.openRequest]);
+  useEffect(() => {
+    if (pathname === '/dashboard/growth-reports' && browser?.state?.phase === 'review_class_growth') setOpen(false);
+  },[pathname,browser?.state?.phase,browser?.state?.taskId]);
   const [wide, setWide] = useState(false);
-  // Create has its own side pane, so the panel waits to be asked for there.
-  const roomy = !pathname.startsWith('/create');
+  // Give a newly opened report the full screen, including on phones.
+  const roomy = !pathname.startsWith('/create') && pathname !== '/dashboard/growth-reports';
   const onDashboard = pathname === '/dashboard';
 
   useEffect(() => {

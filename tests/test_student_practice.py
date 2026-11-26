@@ -1,4 +1,5 @@
 """Exercise authenticated student practice and opt-in memory on a real database."""
+import json
 from datetime import date, timedelta
 from uuid import uuid4
 
@@ -6,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.lms_agents.routers import student_practice as practice
-from src.lms_agents.tools import auth, practice_history
+from src.lms_agents.routers import class_growth_reports, student_practice as practice
+from src.lms_agents.tools import auth, lulia_ask, practice_history
 from src.lms_agents.tools.google_integration_sync import transaction
 from src.lms_agents.tools.roster_privacy import load_roster
 
@@ -21,6 +22,7 @@ def classroom(monkeypatch):
     teacher, other, class_id, second, student, elsewhere = (str(uuid4()) for _ in range(6))
     app = FastAPI()
     app.include_router(practice.router, prefix="/api/v1")
+    app.include_router(class_growth_reports.router, prefix="/api/v1")
     with transaction() as cur:
         for identity in (teacher, other):
             cur.execute("INSERT INTO teachers(teacher_id,email,name) VALUES (%s,%s,'Fictional teacher')",
@@ -175,3 +177,98 @@ def test_verified_site_history_normalizes_and_separates_hosts(classroom, monkeyp
         context = practice_history.planner_context(cur, teacher, class_id, load_roster(cur, teacher))
     assert "class.example" not in str(context)
     assert "one teaching site on 2 days" in context["insights"][0]["text"]
+
+
+def test_reviewed_class_growth_report_ownership_privacy_and_retries(classroom, monkeypatch):
+    request, teacher, other, cid, second, student, elsewhere, _ = classroom
+    row = {"student_id": student, "status": "reviewed", "skill": "Fraction division", "score": 42,
+           "goal": "Practice dividing with fraction strips after a MAP RIT of 218", "rit": 218, "map_date": "2026-09-11"}
+    report = {"operation_id": str(uuid4()), "subject": "Mathematics", "grade": "5",
+              "date_from": "2026-08-20", "date_to": "2026-11-20", "target": 80,
+              "map_term": "Fall 2026", "map_subject": "Mathematics", "students": [row],
+              "skills": [{"skill": "Fraction division", "scored": 1, "below": 1}]}
+    path = "/growth-reports"
+    assert request("GET", path, as_teacher=None).status_code == 401
+    assert request("POST", path, report, as_teacher=other).status_code == 404
+    assert request("GET", path).json() == {"reports": []}
+    assert request("POST", path, {**report, "students": [{**row, "student_id": elsewhere}]}).status_code == 404
+    for fields in ({"raw_rows": []}, {"map_subject": None}, {"map_term": None}, {"date_to": "2026-01-01"},
+                   {"skills": [{"skill": "Mystery", "scored": 2, "below": 1}]}):
+        assert request("POST", path, {**report, **fields}).status_code == 422
+    for fields in ({"goal": "Email pupil@test.example"}, {"skill": "For Fictional Learner"},
+                   {"score": True}, {"rit": 0}, {"rit": None}):
+        assert request("POST", path, {**report, "students": [{**row, **fields}]}).status_code == 422
+    response = request("POST", path, report)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["reviewed_count"] == saved["student_count"] == 1
+    assert saved["students"] == [{**row, "student_name": "Fictional Learner"}]
+    assert request("POST", path, report).json() == saved
+    assert request("POST", path, {**report, "grade": "6"}).status_code == 409
+    assert request("GET", path).json()["reports"][0]["id"] == saved["id"]
+    detail = path + "/" + saved["id"]
+    assert request("GET", detail).json() == saved
+    assert request("GET", detail, which=second).status_code == 404
+    with transaction() as cur:
+        cur.execute("SELECT count(*) FROM practice_memory_events WHERE teacher_id=%s", (teacher,))
+        assert cur.fetchone()["count"] == 0
+    with transaction() as cur:
+        roster = load_roster(cur, teacher)
+        goals = practice_history.planner_context(cur, teacher, cid, roster, [student])["plans"]
+        assert goals == [{"student": roster.by_student_id[student], "provider": "ixl", "skill": row["skill"],
+                          "status": "prepared", "evidence_kind": "class_growth_report", "period_end": report["date_to"]}]
+        assert all(private not in str(goals) for private in (student, "Fictional Learner", "218", row["goal"]))
+        assert practice_history.class_growth_context(cur, teacher, cid, saved["id"])["skills"] == []
+        assert practice_history.class_growth_context(cur, other, cid, saved["id"]) is None
+        assert practice_history.class_growth_context(cur, teacher, second, saved["id"]) is None
+    monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:lessons")
+    assert request("GET", path).status_code == request("GET", detail).status_code == 404
+    monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth")
+    assert request("GET", detail).json() == saved
+    with transaction() as cur:
+        assert practice_history.class_growth_context(cur, teacher, cid, saved["id"]) is None
+        assert practice_history.planner_context(cur, teacher, cid, roster, [student])["plans"] == goals
+    recalled = lulia_ask.run_tool(teacher, roster, "practice_context", {"student": roster.by_student_id[student]})
+    assert json.loads(recalled) == {"plans": goals, "insights": []}
+    monkeypatch.setenv("LULIA_BROWSER_ASSISTANT_ENABLED", "false")
+    assert request("GET", path).status_code == 404
+
+
+def test_class_growth_coverage_and_model_aggregates(classroom, monkeypatch):
+    request, teacher, _, cid, _, student, _, _ = classroom
+    today = date(2026, 11, 20)
+    monkeypatch.setattr(practice, "local_today", lambda *_: today)
+    monkeypatch.setattr(practice_history, "local_today", lambda *_: today)
+    monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth")
+    ids = [student] + [str(uuid4()) for _ in range(5)]
+    with transaction() as cur:
+        for n, sid in enumerate(ids[1:], 2):
+            cur.execute("INSERT INTO students(student_id,class_id,class_number) VALUES (%s,%s,%s)", (sid, cid, n))
+    rows = [{"student_id": sid, "status": "reviewed", "skill": "Multiplying decimals", "score": 70} for sid in ids[:-1]]
+    report = {"operation_id": str(uuid4()), "grade": "5", "subject": "Math", "date_from": "2026-10-01",
+              "date_to": "2026-11-01", "target": 80, "students": rows,
+              "skills": [{"skill": "Multiplying decimals", "scored": 5, "below": 5},
+                         {"skill": "Fact families", "scored": 3, "below": 1}]}
+    path = "/growth-reports"
+    assert request("POST", path, report).status_code == 409
+    report["students"] = [*rows, {"student_id": ids[-1], "status": "unmatched"}]
+    assert request("POST", path, {**report, "students": [*report["students"], rows[0]]}).status_code == 422
+    assert request("PUT", "/preferences", {"remember": True}).status_code == 200
+    saved = request("POST", path, report).json()
+    assert request("POST", path, report).json() == saved
+    assert saved["student_count"] == 6 and saved["reviewed_count"] == 5
+    assert saved["map_term"] is None
+    with transaction() as cur:
+        assert practice_history.class_growth_context(cur, teacher, cid, saved["id"]) is None
+        monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth,ixl:lessons")
+        aggregate = practice_history.class_growth_context(cur, teacher, cid, saved["id"])
+        assert aggregate["skills"] == report["skills"][:1]
+        assert "students" not in aggregate and "rit" not in aggregate and "Fictional" not in str(aggregate)
+        cur.execute("SELECT kind,provider,event_id::text FROM practice_memory_events WHERE teacher_id=%s", (teacher,))
+        assert cur.fetchall() == [{"kind": "report_reviewed", "provider": "ixl", "event_id": report["operation_id"]}]
+    monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth")
+    assert request("GET").json()["insights"] == []
+    today += timedelta(days=1)
+    assert request("POST", path, {**report, "operation_id": str(uuid4())}).status_code == 200
+    insight, = request("GET").json()["insights"]
+    assert "reviewed IXL class reports with Lulia on 2 days" in insight["text"]

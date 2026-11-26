@@ -33,6 +33,26 @@
       </form>
     </section>
 
+    <section id="siteWork" hidden aria-label="Work on this teaching tab">
+      <h2>Work on this tab</h2>
+      <p id="sitePolicyLine"></p>
+      <a id="sitePolicyLink" hidden target="_blank" rel="noopener noreferrer">Site policy</a>
+      <div class="buttons">
+        <button type="button" class="primary" id="workTab">Work on this tab</button>
+        <button type="button" id="siteStop" hidden>Stop site work</button>
+      </div>
+      <form id="siteChoices" hidden>
+        <label for="sitePrivate" id="siteChoiceLabel">Choose on this site</label>
+        <select id="sitePrivate" required></select>
+        <button id="siteChoose">Use selection</button>
+        <p>The selection stays in Chrome.</p>
+      </form>
+      <div id="siteReview" hidden>
+        <p id="siteSummary"></p>
+        <ul id="siteFields"></ul>
+        <button type="button" class="primary" id="siteConfirm">Confirm this change</button>
+      </div>
+    </section>
     <section id="resources" hidden aria-label="Attached teaching resource">
       <h2>Teaching resource</h2>
       <form id="search">

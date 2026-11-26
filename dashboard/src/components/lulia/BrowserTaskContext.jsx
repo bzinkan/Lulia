@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, Suspense, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { connectBrowserBridge } from '@/lib/browserBridge.mjs';
 import { createBrowserTask } from '@/lib/browserTask.mjs';
@@ -27,8 +27,11 @@ async function post(path, body) {
 }
 
 export function BrowserTaskProvider({children}) {
+  const router = useRouter();
   const {teacherId, activeClassId, activeClass, classes, setActiveClassId} = useClassContext();
   const config = useReportShareConfig();
+  const classGrowthEnabled = config.approvedProviders.includes('ixl') && config.approvedReportModes.ixl?.includes('growth');
+  const shareClassGrowth = Boolean(classGrowthEnabled && config.approvedReportModes.ixl?.includes('lessons'));
   const {refresh} = useLulia();
   const enabled = config.browserAssistantEnabled && !!teacherId && !!activeClass;
   const scope = JSON.stringify([teacherId, activeClassId]);
@@ -72,11 +75,25 @@ export function BrowserTaskProvider({children}) {
   useEffect(() => {
     if (!enabled) { setActive(null); setReady(false); return; }
     const key = 'lulia.browser.material.' + scope;
+    const resultKey = 'lulia.browser.pending-site-result.' + scope;
     let restore;
     try { restore = JSON.parse(sessionStorage.getItem(key)); } catch {}
     const task = createBrowserTask({
-      classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh,
+      classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh, shareClassGrowth,
+      siteBridge:() => bridge.current,
+      pendingSiteResult:{
+        read() { try { return JSON.parse(sessionStorage.getItem(resultKey)); } catch { return null; } },
+        write(receipt) {
+          try {
+            if (receipt) sessionStorage.setItem(resultKey,JSON.stringify(receipt));
+            else sessionStorage.removeItem(resultKey);
+          } catch { /* An open tab can still retry if browser storage is unavailable. */ }
+        },
+      },
       search:q => bridge.current?.search(q),
+      openClassGrowth:taskId => {
+        if (classGrowthEnabled) router.push('/dashboard/growth-reports?task=' + encodeURIComponent(taskId));
+      },
       preparePractice:() => bridge.current?.preparePractice(),
       async recordUse(provider, kind, event_id, host) {
         if (!event_id || memory.current?.scope !== scope || !memory.current.remember) return;
@@ -110,14 +127,20 @@ export function BrowserTaskProvider({children}) {
     const connection = connectBrowserBridge({
       extensionIds:ids.split(','), teacherId,classId:activeClassId,className,
       onCommand:task.command,onResource:task.resource,onStop:task.stop,onReady:setReady,onSitePractice:task.siteResult,
+      onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
       onImport:provider => {
+        if (provider === 'ixl' && classGrowthEnabled && task.state().phase === 'review_class_growth') {
+          router.push('/dashboard/growth-reports?task=' + encodeURIComponent(task.state().taskId));
+          return;
+        }
         if (provider === 'ixl' || provider === 'quill') { setImportProvider(provider); open(); }
       },
     });
     bridge.current = connection;
     connection.publish({taskId:task.state().taskId,messages:[],status:task.state().status});
+    void task.restoreSiteResult();
     return () => { task.dispose(); connection.close(); bridge.current=null; };
-  },[enabled,scope,ids,teacherId,activeClassId,className,refresh,refreshPractice]);
+  },[enabled,scope,ids,teacherId,activeClassId,className,refresh,refreshPractice,classGrowthEnabled,shareClassGrowth,router]);
 
   useEffect(() => {
     const q = new URLSearchParams(query);

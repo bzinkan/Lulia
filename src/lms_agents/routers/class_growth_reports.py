@@ -1,0 +1,168 @@
+"""Teacher-reviewed class reports. Source exports and external student identities stay in the browser."""
+import hashlib
+import json
+import re
+from datetime import date
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from psycopg2.extras import Json, execute_values
+from pydantic import BeforeValidator, Field, model_validator
+
+from src.lms_agents.routers.browser_coaching import require_browser_assistant
+from src.lms_agents.routers.student_practice import Input, Teacher, _class_cursor, _event, _require_mode
+from src.lms_agents.tools.roster_privacy import load_roster
+
+
+def require_growth_reports():
+    _require_mode("ixl", "growth")
+
+
+router = APIRouter(prefix="/lulia/practice/{class_id}/growth-reports",
+                   dependencies=[Depends(require_browser_assistant), Depends(require_growth_reports)])
+
+
+def _instructional_text(value):
+    if (not isinstance(value, str) or not value.isprintable()
+            or re.search(r"@|://|\bwww\.|\b[\w-]+\.[a-z]{2,}\b|[<>]|\d{6,}|"
+                         r"\b\d{3}-\d{2}-\d{4}\b|(?<!\d)\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b|"
+                         r"\b(?:student|learner|roster)[\s_-]*(?:name|number|id|#|:)", value, re.I)):
+        raise ValueError("Enter instructional text without personal identifiers, links or line breaks.")
+    return value.strip()
+
+
+Text = Annotated[str, Field(min_length=1), BeforeValidator(_instructional_text)]
+Item = Annotated[Text, Field(max_length=180)]
+Score = Annotated[int, Field(strict=True, ge=0, le=100)]
+
+
+class ReviewedStudent(Input):
+    student_id: UUID
+    status: Literal["reviewed", "unmatched", "unscored"]
+    skill: Item | None = None
+    score: Score | None = None
+    goal: Annotated[Text, Field(max_length=350)] | None = None
+    rit: Annotated[int, Field(strict=True, ge=1, le=400)] | None = None
+    map_date: date | None = None
+
+    @model_validator(mode="after")
+    def check_evidence(self):
+        if self.status == "reviewed":
+            if self.skill is None or self.score is None:
+                raise ValueError("Reviewed practice requires one selected IXL skill and its SmartScore.")
+        elif self.skill is not None or self.score is not None or self.goal is not None:
+            raise ValueError("A learner without reviewed IXL evidence cannot have an IXL target.")
+        if self.map_date and self.rit is None:
+            raise ValueError("A MAP test date requires a reviewed RIT score.")
+        return self
+
+
+class SkillCount(Input):
+    skill: Item
+    scored: int = Field(strict=True, ge=1, le=500)
+    below: int = Field(strict=True, ge=0, le=500)
+
+
+class SaveReport(Input):
+    operation_id: UUID
+    grade: Annotated[Text, Field(max_length=32)]
+    subject: Annotated[Text, Field(max_length=80)]
+    date_from: date
+    date_to: date
+    target: Score
+    map_term: Annotated[Text, Field(max_length=80)] | None = None
+    map_subject: Annotated[Text, Field(max_length=80)] | None = None
+    map_test: Item | None = None
+    skills: list[SkillCount] = Field(max_length=2000)
+    students: list[ReviewedStudent] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def check_coverage(self):
+        if self.date_from > self.date_to:
+            raise ValueError("The report start must be on or before its end.")
+        if len({s.student_id for s in self.students}) != len(self.students):
+            raise ValueError("Review each roster student once.")
+        if len({s.skill.casefold() for s in self.skills}) != len(self.skills):
+            raise ValueError("Review each skill summary once.")
+        reviewed = sum(s.status == "reviewed" for s in self.students)
+        if not reviewed or any(item.scored > reviewed or item.below > item.scored for item in self.skills):
+            raise ValueError("Check the skill counts against the learners with reviewed scores.")
+        has_map = self.map_term or self.map_subject or self.map_test or any(s.rit is not None for s in self.students)
+        if has_map and not (self.map_term and self.map_subject):
+            raise ValueError("Select a MAP subject and testing term for the RIT results.")
+        return self
+
+
+_FIELDS = """id::text, grade, subject, date_from, date_to, target, map_subject, map_term, map_test,
+             student_count, reviewed_count, created_at"""
+
+
+def _detail(cur, scope, report_id):
+    cur.execute("SELECT " + _FIELDS + """,skills FROM class_growth_reports
+                 WHERE teacher_id=%s AND class_id=%s AND id=%s""", (*scope, report_id))
+    report = cur.fetchone()
+    if not report:
+        raise HTTPException(404, "Growth report unavailable in this class.")
+    cur.execute("""SELECT m.student_id::text, m.status, m.skill, m.score, m.goal, m.rit, m.map_date,
+                          COALESCE(NULLIF(s.display_name,''), 'Student ' || s.class_number) AS student_name
+                   FROM class_growth_members m JOIN students s ON s.student_id=m.student_id AND s.class_id=%s
+                   WHERE m.report_id=%s ORDER BY s.class_number NULLS LAST,m.student_id""", (scope[1], report_id))
+    return dict(report, students=cur.fetchall())
+
+
+@router.get("")
+def reports(class_id: UUID, teacher_id: Teacher):
+    scope = (teacher_id, str(class_id))
+    with _class_cursor(*scope) as cur:
+        cur.execute("SELECT " + _FIELDS + """ FROM class_growth_reports
+                    WHERE teacher_id=%s AND class_id=%s ORDER BY created_at DESC,id""", scope)
+        return {"reports": cur.fetchall()}
+
+
+@router.get("/{report_id}")
+def get_report(class_id: UUID, report_id: UUID, teacher_id: Teacher):
+    scope = (teacher_id, str(class_id))
+    with _class_cursor(*scope) as cur:
+        return _detail(cur, scope, str(report_id))
+
+
+@router.post("")
+def save_report(class_id: UUID, request: SaveReport, teacher_id: Teacher):
+    scope = (teacher_id, str(class_id))
+    contents = request.model_dump(mode="json", exclude={"operation_id"})
+    digest = hashlib.sha256(json.dumps(contents, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    with _class_cursor(*scope, write=True) as cur:
+        cur.execute("""SELECT id::text,request_hash FROM class_growth_reports
+                       WHERE teacher_id=%s AND class_id=%s AND operation_id=%s""", (*scope, str(request.operation_id)))
+        prior = cur.fetchone()
+        if prior:
+            if prior["request_hash"] != digest:
+                raise HTTPException(409, "This save request belongs to a different review.")
+            return _detail(cur, scope, prior["id"])
+        cur.execute("SELECT student_id::text FROM students WHERE class_id=%s AND active FOR SHARE", (scope[1],))
+        active = {row["student_id"] for row in cur.fetchall()}
+        selected = {str(s.student_id) for s in request.students}
+        if selected - active:
+            raise HTTPException(404, "A reviewed learner is unavailable in this class.")
+        if active != selected:
+            raise HTTPException(409, "The active class roster changed. Reload the roster and review its coverage.")
+        roster = load_roster(cur, teacher_id)
+        labels = {request.grade, request.subject, request.map_subject, request.map_term, request.map_test}
+        labels.update(item.skill for item in request.skills)
+        labels.update(t for s in request.students for t in (s.skill, s.goal))
+        if any(text and roster.hide(text) != text for text in labels):
+            raise HTTPException(422, "Remove student names from skills, goals and report headings.")
+        reviewed = sum(s.status == "reviewed" for s in request.students)
+        cur.execute("""INSERT INTO class_growth_reports(teacher_id,class_id,operation_id,request_hash,grade,
+                           subject,date_from,date_to,target,map_subject,map_term,map_test,skills,student_count,reviewed_count)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id::text""",
+                    (*scope, str(request.operation_id), digest, request.grade, request.subject, request.date_from,
+                     request.date_to, request.target, request.map_subject, request.map_term, request.map_test,
+                     Json(contents["skills"]), len(active), reviewed))
+        report_id = cur.fetchone()["id"]
+        execute_values(cur, """INSERT INTO class_growth_members(report_id,student_id,status,skill,score,goal,rit,map_date)
+                               VALUES %s""", [(report_id, str(s.student_id), s.status, s.skill, s.score, s.goal,
+                                                s.rit, s.map_date) for s in request.students])
+        _event(cur, scope, request.operation_id, "ixl", "report_reviewed")
+        return _detail(cur, scope, report_id)

@@ -14,7 +14,7 @@ from src.lms_agents.routers.create import get_db
 from src.lms_agents.tools import browser_task, create_orchestrator as create
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.lulia_drafts import local_today
-from src.lms_agents.tools.practice_history import planner_context
+from src.lms_agents.tools.practice_history import class_growth_context, planner_context, site_work_context
 from src.lms_agents.tools.roster_privacy import TOKEN_RE, load_roster
 
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/lulia/browser-tasks", tags=["Browser assistant"], de
 Teacher = Annotated[str, Depends(require_teacher)]
 
 
-def classroom_context(conn, teacher_id, class_id, *, message=None):
+def classroom_context(conn, teacher_id, class_id, *, message=None, growth_report_id=None, site_work_run_id=None):
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("SELECT 1 FROM classes WHERE teacher_id=%s AND class_id=%s AND archived_at IS NULL",
                     (teacher_id, str(class_id)))
@@ -35,13 +35,25 @@ def classroom_context(conn, teacher_id, class_id, *, message=None):
             students = [entry["student_id"] for token, entry in roster.students.items()
                         if token in mentioned and entry["class_id"] == str(class_id) and entry["student_id"]]
             practice = planner_context(cur, teacher_id, class_id, roster, students[:3])
+            if growth_report_id:
+                report = class_growth_context(cur, teacher_id, class_id, growth_report_id)
+                if report is None:
+                    raise HTTPException(404, "This growth report is unavailable in the selected class.")
+                practice["reviewed_class_growth"] = report
+            if site_work_run_id:
+                results = site_work_context(cur, (str(teacher_id), str(class_id)), site_work_run_id)
+                if not results:
+                    raise HTTPException(404, "This teaching-site result is unavailable in the selected class.")
+                practice["selected_site_work"] = results[0]
     conn.rollback()
     return roster, today, practice
 
 
 @router.post("/{class_id}/plan", response_model=browser_task.Proposal)
 def plan_task(class_id: UUID, request: browser_task.BrowserRequest, teacher_id: Teacher, conn=Depends(get_db)):
-    roster, today, practice = classroom_context(conn, teacher_id, class_id, message=request.message)
+    roster, today, practice = classroom_context(conn, teacher_id, class_id, message=request.message,
+                                               growth_report_id=request.growth_report_id,
+                                               site_work_run_id=request.site_work_run_id)
     if request.fact:
         require_fact_provider(request.fact.source)
     try:

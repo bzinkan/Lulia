@@ -3,6 +3,8 @@ import { LULIA_ORIGIN, READING_KIND, READING_VERSION, luliaOrigin, fixtureExpire
 import { searchResourcePage, reviewResourcePage } from './resources.mjs';
 import { readReportPage } from './reportPage.mjs';
 import { practicePage } from './practice.mjs';
+import { siteExecutor } from './siteWork.mjs';
+import { siteIndicator } from './sitePage.mjs';
 
 const windowKey = id => 'browser.window.' + id;
 const reportKey = id => 'browser.report.' + id;
@@ -33,6 +35,12 @@ export function installBrowserBridge(api) {
   function post(port, packet) { try { port.postMessage(packet); return true; } catch { return false; } }
   async function inject(attached, func, args, documentId) {
     if (!attached) throw new Error('Click the Lulia toolbar icon on a teaching resource first.');
+    if (func===siteIndicator && args[2]===false) {
+      // A single-page site can leave its allowed path without replacing the document.
+      // Cleanup only removes this session's own badge and isolated-world refs.
+      const target={tabId:attached.tabId,...(documentId && {documentIds:[documentId]})};
+      await api.scripting.executeScript({target,func,args}); return {ok:true};
+    }
     const current = await api.tabs.get(attached.tabId);
     const context = attachmentFor(current.url, dev());
     if (!context || context.mode !== attached.mode || context.origin !== attached.origin) {
@@ -49,8 +57,10 @@ export function installBrowserBridge(api) {
     if (msg.taskId !== client.snapshot.taskId) throw new Error('This task changed. Review the current conversation first.');
     if ((state.attached?.id || '') !== msg.attachmentId) throw new Error('The attached tab changed. Try again.');
   }
+  const site = siteExecutor({api,inject,post,get,put});
   async function preparePractice(windowId, state, client) {
     if (!client?.snapshot.taskId || state.attached?.mode !== 'resource') throw new Error('Start a Lulia task and attach a permitted assignment form.');
+    await site.allow(state.attached,local(windowId),'write');
     const scope = JSON.parse(client.key);
     const guardSource = JSON.stringify([scope[0],scope[2],scope[3],client.snapshot.taskId]);
     const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(guardSource));
@@ -90,7 +100,10 @@ export function installBrowserBridge(api) {
     if (scratch) delete scratch.practice;
   }
   function resetWindow(windowId) {
-    discardPractice(transient.get(windowId));
+    const scratch=transient.get(windowId);
+    if (scratch?.site) site.end(scratch,dashboards.get(scratch.site.pair),scratch.site.stage==='sent' ? 'uncertain' : 'stopped',
+      'The attached teaching task changed. Check the site for any change already submitted.');
+    discardPractice(scratch);
     transient.delete(windowId);
   }
   async function readPractice(state, client, scratch) {
@@ -119,6 +132,11 @@ export function installBrowserBridge(api) {
     const choices = connected(windowId).map(c => ({key:c.key, name:c.name, tabId:c.tabId}));
     const attached = state.attached;
     const scratch = local(windowId);
+    if (scratch.site && !site.valid(state,client,scratch.site)) site.end(scratch,client,'stopped','The site task expired or changed. Start a new task.');
+    if (scratch.site?.stage==='sent') await site.readback(state,client,scratch);
+    if (['navigating','paginating'].includes(scratch.site?.stage) && Date.now()-scratch.site.at>30000) {
+      site.end(scratch,client,'blocked','The selected page did not finish loading. Open the teaching site to continue.');
+    }
     const step = scratch.practice;
     const active = activePractice(state,client,step);
     if (step && !active) discardPractice(scratch);
@@ -126,7 +144,10 @@ export function installBrowserBridge(api) {
     const pending = scratch.practice;
     const practice = pending && {nonce:pending.nonce,stage:pending.stage,verb:pending.verb,
       students:pending.students,activities:pending.activities,student:pending.selection?.student,activity:pending.selection?.practice};
-    return {ok:true, choices, pair:client?.key || '', snapshot:client?.snapshot || EMPTY,practice,
+    const work = client && scratch.site;
+    const siteWork = work ? {stage:work.stage,nonce:work.nonce,label:work.preview?.label,fields:work.preview?.fields,options:work.preview?.options} : null;
+    return {ok:true, choices, pair:client?.key || '', snapshot:client?.snapshot || EMPTY,practice,siteWork,
+      siteArmed:!!scratch.siteArmed,sitePolicy:scratch.sitePolicy,
       providerSteps:client && attached?.mode === 'export' ? scratch.providerSteps : null,
       attachment: attached ? {id:attached.id, mode:attached.mode, host:attached.host, provider:attached.provider} : null,
       matches:client ? scratch.matches.map(({title}) => title) : [], filters:client ? scratch.filters || [] : [],
@@ -137,6 +158,7 @@ export function installBrowserBridge(api) {
     const scratch = local(windowId);
     scratch.matches = []; scratch.filters = []; delete scratch.preview;
     if (!client || state.attached?.mode !== 'resource') throw new Error('Attach a permitted teaching resource and choose its Lulia class first.');
+    await site.allow(state.attached,scratch,'read');
     const result = await inject(state.attached, searchResourcePage, [state.attached.origin, query, filters]);
     scratch.matches = result.matches;
     scratch.searchDocument = result.documentId;
@@ -156,6 +178,7 @@ export function installBrowserBridge(api) {
   async function navigate(windowId, state, client, match, query) {
     const scratch = local(windowId);
     if (new URL(match.url).origin !== state.attached.origin) throw new Error('Reattach the teaching tab.');
+    await site.allow(state.attached,scratch,'read');
     await inject(state.attached, (origin) => ({error:location.origin === origin ? '' : 'Reattach the teaching tab.'}), [state.attached.origin], scratch.searchDocument);
     scratch.nextPage = {attachmentId:state.attached.id, pair:client.key, taskId:client.snapshot.taskId,
       url:match.url, search:match.search, query, at:Date.now()};
@@ -206,7 +229,11 @@ export function installBrowserBridge(api) {
           const live = attachmentFor(tab?.url,dev());
           if (live?.origin === state.attached.origin && live.provider === state.attached.provider) attachedProvider = live.provider;
         }
-        if (!command || !post(client.port, {type:'command', text:command,attachedProvider})) throw new Error('Reconnect Lulia to send this command.');
+        const ordinary=state.attached?.mode==='resource';
+        if (!command || !post(client.port, {type:'command', text:command,attachedProvider,
+          ...(ordinary ? {hasSiteAttachment:true,siteArmed:!!scratch.siteArmed} : {})})) throw new Error('Reconnect Lulia to send this command.');
+      } else if (['workTab','siteStop','siteChoose','siteConfirm'].includes(msg.type)) {
+        await site.panel(state,client,scratch,msg);
       } else if (msg.type === 'stop') {
         resetWindow(windowId);
         post(client.port, {type:'stop'});
@@ -229,6 +256,7 @@ export function installBrowserBridge(api) {
           delete step.students; delete step.activities;
           scratch.info = '';
         } else if (msg.type === 'confirmPractice' && msg.confirmed === true && step.stage === 'review') {
+          await site.allow(state.attached,scratch,'write');
           if (await get(step.guard)) throw new Error('An assignment was already attempted for this task.');
           // Reserve before the write. A disconnect, lost response or service worker restart cannot replay it.
           step.receiptId = crypto.randomUUID();
@@ -251,6 +279,7 @@ export function installBrowserBridge(api) {
         if (!candidate || candidate.title !== msg.title || new URL(candidate.url).origin !== state.attached?.origin) throw new Error('Find the resource again before opening it.');
         await navigate(windowId, state, client, candidate, scratch.query);
       } else if (msg.type === 'preview' && state.attached?.mode === 'resource') {
+        await site.allow(state.attached,scratch,'read');
         const result = await inject(state.attached, reviewResourcePage, [state.attached.origin]);
         scratch.preview = {...result, nonce:crypto.randomUUID()};
         scratch.info = 'Review or edit this instructional text. Remove student names and private details before sharing.';
@@ -258,7 +287,9 @@ export function installBrowserBridge(api) {
         const resource = safeResource({...msg.resource, host:state.attached.host}, state.attached.origin);
         if (!resource) throw new Error('Enter a resource title and instructional passage. Remove student names, email addresses and IDs.');
         await inject(state.attached, (origin) => ({error:location.origin === origin ? '' : 'Reattach the teaching tab.'}), [state.attached.origin], scratch.preview.documentId);
-        if (!post(client.port, {type:'resource',resource})) throw new Error('Reconnect Lulia to share this resource.');
+        scratch.evidence={doc:scratch.preview.documentId,text:resource.excerpt.slice(0,800)};
+        if (scratch.site?.stage==='planning') await site.observe(state,client,scratch);
+        else if (!post(client.port, {type:'resource',resource})) throw new Error('Reconnect Lulia to share this resource.');
         delete scratch.preview;
         scratch.info = 'Resource shared with your Lulia conversation.';
       } else if (msg.type === 'import' && state.attached?.mode === 'export') {
@@ -344,8 +375,24 @@ export function installBrowserBridge(api) {
         if (report || dashboards.get(client.key) !== client) return;
         if (msg.type === 'snapshot') {
           const next = snapshotForPanel(msg.snapshot);
-          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key) resetWindow(windowId);
+          if (next.taskId !== client.snapshot.taskId && (await view(windowId)).pair === client.key) {
+            const armed=local(windowId).siteArmed && !local(windowId).site;
+            resetWindow(windowId);
+            if (armed) local(windowId).siteArmed=true;
+          }
           client.snapshot = next;
+        } else if (['beginSiteWork','siteAction','stopSiteWork'].includes(msg.type)) {
+          const state=await view(windowId), scratch=local(windowId);
+          const current=state.pair===client.key && msg.taskId===client.snapshot.taskId;
+          let ok=false;
+          if (current) {
+            if (msg.type==='beginSiteWork') ok=await site.begin(state,client,scratch);
+            else if (msg.type==='siteAction') ok=await site.action(state,client,scratch,msg);
+            else if (!msg.sessionId || msg.sessionId===scratch.site?.id) {
+              site.end(scratch,client,scratch.site?.stage==='sent' ? 'uncertain' : 'stopped','Stopped work on this site.'); ok=true;
+            }
+          }
+          if (msg.type!=='stopSiteWork') post(port,{type:msg.type==='beginSiteWork' ? 'siteWorkStarted' : 'siteActionAccepted',id:msg.id,ok});
         } else if (msg.type === 'showProviderSteps' || msg.type === 'clearProviderSteps') {
           const state = await view(windowId);
           let ok = false;
@@ -396,6 +443,15 @@ export function installBrowserBridge(api) {
     });
   });
   api.runtime.onMessage.addListener((msg, sender, reply) => {
+    if (['sitePageStop','siteIndicatorActive'].includes(msg.type) && sender.id===api.runtime.id && sender.frameId===0 && sender.tab) {
+      run(async()=>{
+        const state=await view(sender.tab.windowId), scratch=local(sender.tab.windowId), client=dashboards.get(state.pair);
+        if (!site.valid(state,client,scratch.site) || scratch.site.id!==msg.sessionId || state.attached?.tabId!==sender.tab.id ||
+            sender.origin!==state.attached.origin) return false;
+        if (msg.type==='sitePageStop') await site.panel(state,client,scratch,{type:'siteStop'});
+        return true;
+      }).then(reply,()=>reply(false)); return true;
+    }
     if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('sidepanel.html')) return false;
     run(() => fromPanel(msg)).then(reply, e => reply({ok:false, error:e.message || 'Open Lulia and try again.'}));
     return true;
@@ -417,10 +473,25 @@ export function installBrowserBridge(api) {
     void run(async () => {
       const scratch = transient.get(tab.windowId);
       const step = scratch?.nextPage;
-      if (!step && !scratch?.providerSteps && !scratch?.practice) return;
+      if (!step && !scratch?.providerSteps && !scratch?.practice && !scratch?.site) return;
       const state = await view(tab.windowId);
       if (state.attached?.tabId !== tabId) return;
       const context = attachmentFor(change.url || tab.url,dev());
+      if (scratch.site) {
+        const work=scratch.site, client=dashboards.get(state.pair);
+        if (!site.valid(state,client,work) || context?.origin!==work.origin || context?.mode!=='resource') {
+          site.end(scratch,client,work.stage==='sent' ? 'uncertain' : 'stopped','The tab left the attached teaching site.');
+        } else if (change.status==='complete' && ['navigating','paginating'].includes(work.stage)) {
+          try { await site.observe(state,client,scratch); }
+          catch { site.end(scratch,client,'blocked','The destination could not be inspected. Reattach the teaching tab.'); }
+        } else if (change.status==='complete' && work.stage==='sent') {
+          await site.readback(state,client,scratch);
+        } else if (change.url && change.url===work.turnURL) {
+          delete work.turnURL;
+        } else if ((change.status==='loading' || change.url) && !['navigating','paginating','sent'].includes(work.stage)) {
+          site.end(scratch,client,'stopped','The page changed outside this task. Start again on the current page.');
+        }
+      }
       if (scratch.providerSteps && (context?.mode !== 'export' || context.origin !== state.attached.origin)) delete scratch.providerSteps;
       if (scratch.practice) {
         const navigation = change.status === 'loading' || !!change.url;
@@ -441,6 +512,7 @@ export function installBrowserBridge(api) {
           client.snapshot.taskId !== step.taskId || Date.now() - step.at > 60000) return;
       if (step.search) await search(tab.windowId, state, client, step.query, true);
       else {
+        await site.allow(state.attached,scratch,'read');
         const result = await inject(state.attached, reviewResourcePage, [state.attached.origin]);
         scratch.preview = {...result,nonce:crypto.randomUUID()};
         scratch.info = 'Review the passage and remove any student details before using it in Lulia.';

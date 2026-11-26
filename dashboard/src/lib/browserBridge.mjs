@@ -1,7 +1,7 @@
 // A first-party dashboard tab is the authority for a Chrome side panel. Each port is scoped
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, onCommand, onResource, onStop,
-  onReady, onImport, onReport, onReading, onSitePractice}, runtime = globalThis.chrome?.runtime) {
+  onReady, onImport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
   const retries = new Map();
@@ -10,6 +10,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
   let closed = false;
   let snapshot = {messages:[],status:''};
   let sequence = 0;
+  let commandPort = null;
+  let siteOwner = null;
   const send = (p, event) => { try { p.postMessage(event); return true; } catch { return false; } };
   function settle(key, ok) {
     const pending = searches.get(key);
@@ -35,7 +37,15 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         if (!onReading) send(port, {type:'snapshot',snapshot});
       } else if (msg.type === 'reading' && onReading) onReading(msg.raw);
       else if (msg.type === 'command' && !onReading && typeof msg.text === 'string') {
-        onCommand?.(msg.text,{provider:['ixl','quill'].includes(msg.attachedProvider) ? msg.attachedProvider : null});
+        commandPort = id;
+        onCommand?.(msg.text,{provider:['ixl','quill'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
+          hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true});
+      } else if ((msg.type === 'siteObservation' || msg.type === 'siteResult') && !onReading) {
+        if (siteOwner?.port !== port || msg.taskId !== siteOwner.taskId || msg.taskId !== snapshot.taskId || !msg.sessionId) return;
+        if (siteOwner.sessionId && siteOwner.sessionId !== msg.sessionId) return;
+        siteOwner.sessionId = msg.sessionId;
+        if (msg.type === 'siteObservation') onSiteObservation?.(msg);
+        else onSiteOutcome?.(msg);
       } else if (msg.type === 'sitePractice' && !onReading) {
         const result = msg.result;
         if (result?.taskId === snapshot.taskId && ['verified','uncertain'].includes(result.status) &&
@@ -50,12 +60,13 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       else if ((msg.type === 'openReport' || msg.type === 'openImport') && !onReading) {
         if (onReport) onReport();
         else globalThis.location.assign('/dashboard?report=extension');
-      } else if (['searched','practicePrepared','providerStepsShown'].includes(msg.type)) settle(id + ':' + msg.id, msg.ok === true);
+      } else if (['searched','practicePrepared','providerStepsShown','siteWorkStarted','siteActionAccepted'].includes(msg.type)) settle(id + ':' + msg.id, msg.ok === true);
     });
     port.onDisconnect.addListener(() => {
       void runtime.lastError;
       if (closed || ports.get(id) !== port) return;
       ports.delete(id);
+      if (siteOwner?.port === port) { siteOwner = null; onSiteDisconnect?.(); }
       if (ready.delete(id)) onReady?.(ready.size > 0);
       for (const key of searches.keys()) if (key.startsWith(id + ':')) settle(key,false);
       if (retired.has(id)) return;
@@ -78,13 +89,40 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
     }
     return false;
   }
+  function sendToSite(type, fields) {
+    const owner = siteOwner;
+    if (!owner || owner.taskId !== fields.taskId) return Promise.resolve(false);
+    const request = String(++sequence);
+    const key = owner.id + ':' + request;
+    return new Promise(resolve => {
+      searches.set(key,{resolve,timer:setTimeout(() => settle(key,false),12000)});
+      if (!send(owner.port,{type,id:request,...fields})) settle(key,false);
+    });
+  }
   return {
     publish(value) {
+      if (siteOwner && value.taskId !== siteOwner.taskId) {
+        send(siteOwner.port,{type:'stopSiteWork',taskId:siteOwner.taskId,sessionId:siteOwner.sessionId});
+        siteOwner = null;
+      }
       snapshot = value;
       for (const id of ready) send(ports.get(id), {type:'snapshot',snapshot});
     },
     search(query) { return requestAction('search',{query}); },
     preparePractice() { return requestAction('preparePractice',{taskId:snapshot.taskId}); },
+    beginSiteWork(taskId) {
+      const id = ready.has(commandPort) ? commandPort : ready.values().next().value;
+      if (!id || taskId !== snapshot.taskId) return Promise.resolve(false);
+      siteOwner = {id,port:ports.get(id),taskId,sessionId:null};
+      return sendToSite('beginSiteWork',{taskId});
+    },
+    siteAction(packet) {
+      if (siteOwner?.sessionId !== packet.sessionId) return Promise.resolve(false);
+      return sendToSite('siteAction',packet);
+    },
+    stopSiteWork(taskId,sessionId) {
+      return siteOwner?.taskId === taskId && send(siteOwner.port,{type:'stopSiteWork',taskId,sessionId});
+    },
     showProviderSteps({provider,practiceRef,evidenceKind}) {
       return requestAction('showProviderSteps',{provider,practiceRef,evidenceKind});
     },

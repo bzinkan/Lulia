@@ -209,7 +209,7 @@ from src.lms_agents.routers import (
     grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync, google_exports, browser_coaching,
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
-    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice,
+    prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -238,6 +238,8 @@ app.include_router(settings.router, prefix="/api/v1")
 app.include_router(lulia.router, prefix="/api/v1")  # Phase 57: the note, the list, the ask box
 app.include_router(browser_task.router, prefix="/api/v1")
 app.include_router(student_practice.router, prefix="/api/v1")
+app.include_router(class_growth_reports.router, prefix="/api/v1")
+app.include_router(site_work.router, prefix="/api/v1")
 app.include_router(standards.router, prefix="/api/v1")
 app.include_router(knowledge.router, prefix="/api/v1")
 app.include_router(history.router, prefix="/api/v1")

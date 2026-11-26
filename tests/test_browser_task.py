@@ -100,6 +100,31 @@ def practice_desk(monkeypatch):
             cur.execute("DELETE FROM teachers WHERE teacher_id IN (%s,%s)", (teacher, other))
 
 
+def test_saved_growth_report_is_scoped_before_planning(practice_desk, monkeypatch):
+    desk = practice_desk
+    report_id = str(uuid4())
+    request = {"message": "Make a worksheet using this class report", "growth_report_id": report_id}
+    url = "/api/v1/lulia/browser-tasks/" + desk.classroom + "/plan"
+    generate = Mock(return_value=SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="propose_task",
+        input={"steps": ["make_material"], "source": "growth_report", "topic": "Comparing fractions",
+               "format": "worksheet", "directions": "Use a number line.", "query": "", "reply": "Use a number line."})]))
+    monkeypatch.setattr(planner, "llm_api_key", lambda *_: "fictional")
+    monkeypatch.setattr(planner, "get_client", lambda **_: SimpleNamespace(messages=SimpleNamespace(create=generate)))
+    assert desk.client.post(url, json=request).status_code == 404
+    generate.assert_not_called()
+    aggregate = {"provider": "ixl", "subject": "Math", "grade": "5", "target": 80,
+                 "skills": [{"skill": "Comparing fractions", "scored": 6, "below": 4}]}
+    lookup = Mock(return_value=aggregate)
+    monkeypatch.setattr(browser_task, "class_growth_context", lookup)
+    planned = desk.client.post(url, json=request)
+    assert planned.status_code == 200, planned.text
+    assert tuple(map(str, lookup.call_args.args[1:])) == (desk.teacher, desk.classroom, report_id)
+    assert planned.json()["source"] == "growth_report"
+    content = json.loads(generate.call_args.kwargs["messages"][0]["content"])
+    assert content["saved_class_practice"]["reviewed_class_growth"] == aggregate
+    assert all(value not in str(content) for value in [report_id, desk.first, desk.teacher, "Jules Norton"])
+
+
 def test_authenticated_planner_reads_only_named_target_and_redirects_hosted_action(practice_desk, monkeypatch):
     desk = practice_desk
     raw = {"steps": ["assign_site_practice"], "topic": "Verb tense", "directions": "", "query": "",

@@ -7,7 +7,7 @@ const unique = values => [...new Set(values)].sort((a, b) => a.localeCompare(b))
 
 // CSV is decoded only in the teacher's browser. Quoted names, embedded commas,
 // newlines and escaped quotes are common in both exports.
-function csvRows(text) {
+export function csvRows(text) {
   if (typeof text !== 'string' || text.length > MAX_EXPORT_BYTES) throw new Error('Choose a CSV smaller than 5 MB.');
   const rows = [];
   let row = [], field = '', quoted = false, closed = false, count = 0;
@@ -60,7 +60,7 @@ const day = (year, month, date) => {
   const parsed = new Date(value + 'T00:00:00Z');
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(value + 'T') ? value : '';
 };
-function reportDate(value) {
+export function reportDate(value) {
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/i.exec(value);
   if (iso) return day(iso[1], iso[2], iso[3]);
   const us = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?:$|[ ,])/.exec(value);
@@ -88,6 +88,22 @@ function identify(provider, headers, body) {
   if (provider === 'ixl' && person && headers.some(h => skillCode.test(h))) layout = 'gradebook';
   if (provider === 'ixl' && at.skill >= 0 && !person && at.smartScore < 0) layout = 'grid';
   return layout ? { layout, at } : null;
+}
+
+function reportFilters(rows) {
+  const filters = {};
+  const filterHeading = /^(subject|grade(?: level)?|class(?: name)?)\s*(?::\s*(.*))?$/i;
+  for (const [index,row] of rows.entries()) {
+    const separateValues = row.every(cell => filterHeading.test(cell) && !cell.includes(':'));
+    for (const [i,cell] of row.entries()) {
+      const match = filterHeading.exec(cell);
+      if (!match) continue;
+      const key = /^grade/i.test(match[1]) ? 'grade' : /^class/i.test(match[1]) ? 'classLabel' : 'subject';
+      const value = match[2] || (separateValues ? rows[index + 1]?.[i] : row[i + 1]);
+      if (value && !filterHeading.test(value) && !filters[key]) filters[key] = value;
+    }
+  }
+  return filters;
 }
 
 export function parseReportExport(provider, text) {
@@ -122,7 +138,8 @@ export function parseReportExport(provider, text) {
       if (!student || !skill || summaryColumn.test(student) || (at.classLabel >= 0 && !classLabel)) { omitted++; return; }
       if (records.length >= 300000) throw new Error('Choose a smaller report or a single class.');
       records.push({ student: stableId ? student : student.toLowerCase(), displayName: (name || student).toLowerCase(),
-        sourceName: name || student, sourceSlot, stableId, skill: [skill, ...suffix].join(' · '), classLabel,
+        sourceName: name || student, sourceSlot, stableId, skill: [skill, ...suffix].join(' · '), itemTitle:skill,
+        grade, subject:val(row, at.subject), classLabel,
         date, score: scoreNumber(provider, raw) });
     }
     if (layout === 'grid') {
@@ -139,7 +156,7 @@ export function parseReportExport(provider, text) {
     }
   }
   if (!records.length) throw new Error('This export contains no recognizable report entries.');
-  return { provider, records, omitted, omittedColumns, dated: at.date >= 0,
+  return { provider, records, omitted, omittedColumns, filters:reportFilters(rows.slice(0,headerIndex)), dated: at.date >= 0,
     classes: unique(records.map(r => r.classLabel).filter(Boolean)), skills: unique(records.map(r => r.skill)) };
 }
 
