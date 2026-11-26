@@ -1,5 +1,13 @@
 # Lulia for Chrome pilot
 
+## Working in an attached tab in 0.9.0
+
+Choose a class, attach the teaching tab and give Lulia a command. The panel keeps the class, site and current step in view. On a permitted teaching site the agent can follow visible links, use a site search, choose a filter or scroll for a matching resource. Review the selected passage to use it in a native Lulia worksheet. On YouTube the chosen video opens in the attached tab. **Find another** rules out that video for this search. **Make a worksheet** and **Make slides with questions** use the selected source.
+
+Use **Pause** to do a step yourself and **Resume** to have Lulia inspect the page again. An unfamiliar control can also prompt a handoff. The proposed changes to a teaching site appear before the first write. After an interruption Lulia checks what saved before proceeding. A class assignment needs a matching entry for the intended material and recipients. Open the exact result from the panel to review saved work or unresolved rows.
+
+**My browser task costs and credits** separates time spent working from time waiting for the teacher. For video materials, generation time starts when the teacher picks the material type. The pilot target is three to five minutes. The report distinguishes metered usage, charges reconciled against provider billing, and credits.
+
 ## Administrative tasks in 0.8.0
 
 Choose a class and attach its teaching site. **Alt+Shift+L** invokes the toolbar action when the shortcut is available. The panel shows the attached site and class even when the teacher looks at a different tab. Select **Return** to continue there or **Work on this tab** to change the target.

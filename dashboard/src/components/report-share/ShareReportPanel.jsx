@@ -292,7 +292,7 @@ export function ShareReportPanel({
             Build a class growth plan from an IXL Score Grid and optional MAP scores
           </Link>}
         {onUseBrowserEvidence && (
-          <ReportFileReview className={className}
+          <ReportFileReview classId={classId} className={className}
             allowedProviders={allowed.filter(id => approvedReportModes[id].includes('lessons'))}
             onUseBrowserEvidence={onUseBrowserEvidence} />
         )}

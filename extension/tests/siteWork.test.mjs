@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {namedRecipientIndex,siteExecutor} from '../siteWork.mjs';
+import {classRecipientIndex,namedRecipientIndex,siteExecutor} from '../siteWork.mjs';
 import {siteIndicator,sitePage} from '../sitePage.mjs';
 import {sitePolicy} from '../sitePolicy.mjs';
 
@@ -21,6 +21,11 @@ function world() {
       if (beforeExecute) await beforeExecute();
       if (func===sitePolicy) { calls.push({policy:args[1]}); return {...result.policy,documentId:result.doc}; }
       if (func===siteIndicator) { calls.push({indicator:args[2]}); return {ok:true}; }
+      if (func.name==='agentPage') {
+        calls.push({agent:args[1]});
+        if (args[1]==='observe') return {controls:result.agentControls || [],documentId:result.doc,pageKey:result.doc};
+        return {changed:true};
+      }
       assert.equal(func,sitePage);
       const mode=args[1];
       calls.push({mode});
@@ -85,6 +90,41 @@ test('arming before a command checks capabilities without sending a page observa
     assert.deepEqual(calls.filter(c=>c.mode).map(c=>c.mode),read ? ['capabilities'] : []);
     assert.deepEqual(sent,[]);
   }
+});
+
+test('pausing rejects late actions and resuming the same run observes the current tab afresh',async()=>{
+  const {site,state,client,scratch,sent,act,calls,result}=world();
+  scratch.siteArmed=true;
+  result.agentControls=[{ref:'g123456789abcdef0',kind:'scroll',role:'scroll',label:'Scroll down',enabled:true}];
+  await site.begin(state,client,scratch);
+  const initial=sent.at(-1);
+  assert.ok(initial.observation.controls.some(c=>c.kind==='scroll'));
+  const bound={sessionId:initial.sessionId,revision:initial.observation.revision};
+  await site.panel(state,client,scratch,{type:'sitePause',...bound});
+  assert.equal(scratch.site.stage,'paused');
+  const late={...bound,action:{kind:'scroll',ref:'g123456789abcdef0'}};
+  assert.equal(await site.action(state,client,scratch,late),false);
+  assert.equal(calls.filter(c=>c.agent==='act').length,0);
+  await site.panel(state,client,scratch,{type:'siteResume',sessionId:initial.sessionId});
+  assert.equal(sent.at(-1).sessionId,initial.sessionId);
+  assert.notEqual(sent.at(-1).observation.revision,bound.revision);
+  assert.equal(await act(late.action),true);
+  assert.equal(calls.filter(c=>c.agent==='act').length,1);
+});
+
+test('resuming after submit reads the outcome without sending the same change twice',async()=>{
+  const {site,state,client,scratch,result,sent,calls,act}=world();
+  result.controls=[{ref:'c1',kind:'button',label:'Save activity'}];
+  scratch.siteArmed=true;
+  await site.begin(state,client,scratch);
+  await act({kind:'click',ref:'c1'});
+  await site.panel(state,client,scratch,{type:'siteConfirm',nonce:scratch.site.nonce,confirmed:true});
+  const sessionId=scratch.site.id;
+  await site.panel(state,client,scratch,{type:'sitePause',sessionId,revision:scratch.site.revision});
+  result.verified=true;
+  await site.panel(state,client,scratch,{type:'siteResume',sessionId});
+  assert.equal(sent.at(-1).status,'verified');
+  assert.equal(calls.filter(c=>c.mode==='commit').length,1);
 });
 
 test('a known unsent click never starts readback or recovers as a write attempt',async()=>{
@@ -178,7 +218,7 @@ test('form confirmation includes all recipients and aborts when field handlers a
       },0);
       const result=await sitePage(origin,'commit',data);
       if(update==='unchanged') assert.equal(result.sent,true);
-      else assert.equal(result.unsent,true,update);
+      else assert.equal(result.possiblySent,true,update);
       assert.equal(clicks,1,update);
     }
     for (const titleText of ['Practice for Drew Rowan','Visit lessons.example','https://lessons.example/material']) {
@@ -282,11 +322,12 @@ test('stop after sending a write records uncertainty and stale class or expired 
   await act({kind:'click',ref:'c1'});
   const confirm={type:'siteConfirm',nonce:scratch.site.nonce,confirmed:true};
   await assert.rejects(site.panel(state,{...client,key:'other class'},scratch,confirm));
-  const created=scratch.site.startedAt;
-  scratch.site.startedAt=created-700000;
+  scratch.site.reviewAt-=700000;
   await assert.rejects(site.panel(state,client,scratch,confirm));
-  scratch.site.startedAt=created;
-  await site.panel(state,client,scratch,confirm);
+  assert.equal(scratch.site.stage,'paused');
+  await site.panel(state,client,scratch,{type:'siteResume',sessionId:scratch.site.id});
+  await act({kind:'click',ref:'c1'});
+  await site.panel(state,client,scratch,{...confirm,nonce:scratch.site.nonce});
   await site.panel(state,client,scratch,{type:'siteStop'});
   assert.equal(sent.at(-1).status,'uncertain');
   assert.match(sent.at(-1).detail,/sent.*unconfirmed/);
@@ -300,6 +341,38 @@ test('a private chooser may preselect only one full explicit local recipient',()
     'Assign to Drew Rowan and Taylor Jones','Assign to Drew Rowanson',"Use Drew Rowan's report to assign practice",
     'Assign to Drew Rowan and another student',"Assign to Drew Rowan's class"]) assert.equal(namedRecipientIndex(request,options),-1);
   assert.equal(namedRecipientIndex('Assign to Drew Rowan',['Drew Rowan','Drew Rowan']),-1);
+});
+
+test('whole class requires one native section matching the selected Lulia class',()=>{
+  const command='Assign this lesson to the whole class';
+  assert.equal(classRecipientIndex(command,'Grade 6 Science',['All students','Grade 6 Science']),1);
+  for (const choices of [['All students'],['Grade 6 Science','Grade 6  Science']])
+    assert.equal(classRecipientIndex(command,'Grade 6 Science',choices),-1);
+  assert.equal(classRecipientIndex(command+' except absentees','Grade 6 Science',['Grade 6 Science']),-1);
+});
+
+test('legacy read-only captions cannot expose a name on a general navigation target',async()=>{
+  const {site,state,client,scratch,result,sent}=world();
+  result.controls=[{ref:'c1',kind:'link',label:'Water Cycle Lab with Fictional Learner'}];
+  result.agentControls=[{ref:'g123456789abcdef0',kind:'link',label:'Matching resource',enabled:true}];
+  scratch.siteArmed=true;await site.begin(state,client,scratch);
+  assert.deepEqual(sent.at(-1).observation.controls.map(c=>c.label),['Matching resource']);
+  assert.doesNotMatch(JSON.stringify(sent),/Fictional Learner/);
+});
+
+test('a restarted worker adopts only the original teacher, attachment and run',async()=>{
+  const {site,state,client,scratch,sent,calls}=world();
+  scratch.siteArmed=true;await site.begin(state,client,scratch);
+  const original=scratch.site.id;
+  const restored={};
+  assert.equal(await site.begin(state,client,restored,crypto.randomUUID()),false);
+  assert.equal(await site.begin({...state,attached:{...state.attached,id:'new tab'}},client,restored,original),false);
+  assert.equal(await site.begin(state,client,restored,original),true);
+  assert.equal(restored.site.id,original);assert.equal(restored.site.stage,'paused');
+  assert.equal(calls.filter(c=>c.agent==='observe').length,1);
+  assert.ok(sent.at(-1).type==='siteWaiting');
+  await site.panel(state,client,restored,{type:'siteStop',sessionId:original});
+  assert.equal(await site.begin(state,client,{},original),false);
 });
 
 test('a visible non-submitting Next page control changes the observed contents; same caption on a submit still needs review',async()=>{

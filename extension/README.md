@@ -26,7 +26,7 @@ Health, anatomy, prevention and history are eligible classroom topics. The prese
 
 On ordinary teaching sites, choose **Work on this tab** and give Lulia a command. It can move between pages on the attached origin, use available instructional controls and prepare a change. Confirm the preview to submit. You can stop the task while it runs. The side panel reports whether the site confirmed the change. Open **Practice history** in the paired Lulia class to revisit results and recommendations.
 
-The extension checks visible site notices and discoverable public same-origin policy links. An explicit restriction can limit the task to reading or stop automated access. Hosted IXL and Quill open their export and practice-review workflows. Sites using unsupported controls can require a manual step.
+The extension checks visible site notices and discoverable public same-origin policy links. An explicit restriction can limit the task to reading or stop automated access. Hosted IXL and Quill open their export and practice-review workflows. The agent can recognize menu, search, grid and arrow icons from common vector shapes. It sends only the matching standard icon to the model. Custom drawings, unlabeled canvases and other controls it cannot identify can require a teacher to take over a step and resume.
 
 The Manifest V3 extension uses `activeTab`, `scripting`, `storage` and `sidePanel`. The toolbar click grants temporary access to the selected page. A sign-in, permission change or cross-origin navigation may require a fresh toolbar click. The extension talks to a registered first-party Lulia dashboard via a Chrome port. The dashboard owns authentication, OpenAI calls and the active task. Browser operations ship with the extension.
 
@@ -36,7 +36,9 @@ Chrome session storage holds the paired Lulia destination (dashboard origin and 
 
 For a production account pilot, set `LULIA_EXTENSION_DIST` to a new absolute directory and run `node extension/scripts/build-store.mjs --pilot`. Load that directory with **Load unpacked** on Chrome’s Extensions page. The pilot keeps its registered extension ID and connects only to the production dashboard. Sign in to Lulia with the enrolled teaching account, select a class, and click the pinned Lulia icon on the teaching tab. **Work with a site → My browser task costs and credits** opens the teacher’s usage report.
 
-The side panel shows the actions available on the attached tab before the teacher types. On an ordinary site, **Work on this tab** checks the page for usable controls. During a task the active step, pending preview and Stop control take priority. After a change, the teacher can see which action Lulia took and whether the site confirmed it.
+Choose **Work on this tab**, select a class and type a command. The panel shows the attached site, the current step and any decision Lulia needs. **Show activity** reveals completed steps. **Pause** lets you inspect or use the site yourself. **Resume** checks the current page before continuing. Switching tabs pauses the attached-site agent.
+
+On a supported assignment form, review the class and material before Lulia enters them. Lulia checks the site's saved assignment list. If it cannot confirm the change, open the assignment list and choose **Check saved assignment**. For OptionC, review the old and proposed grades together. Resuming a batch reloads the gradebook and calls out scores changed since Lulia's last verification. **View full results in Lulia** opens the receipt for the class.
 
 To check a growth plan, select the class and review a later export for the learner and the same scored item. For an IXL class report, Lulia can also compare the previous class goals with the newly matched scores. For a proposed video, **Find another video** keeps the same class and topic. Open the saved worksheet’s teacher key to see the evidence for each question.
 

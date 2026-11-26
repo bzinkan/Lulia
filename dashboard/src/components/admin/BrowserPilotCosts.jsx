@@ -70,10 +70,10 @@ export default function BrowserPilotCosts() {
       </div>
       <details className="my-3"><summary>Recent commands</summary>
         <div className="overflow-x-auto"><table className="w-full text-left text-sm">
-          <thead><tr>{['Workflow','Outcome','Video choice to ready','Calls','Credits used','Metered USD','Billed USD'].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
+          <thead><tr>{['Workflow','Outcome','Active time','Waiting for teacher','Site steps','Video choice to ready','Calls','Credits used','Metered USD','Billed USD'].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
           <tbody>{rows.slice(-25).reverse().map(row => <tr key={row.task_id}>
             <td className="p-2">{row.kind.replaceAll('_',' ')}<small className="block">{new Date(row.started_at).toLocaleString()}</small></td>
-            {[row.outcome,formatGenerationTime(row.generation_seconds),row.calls,row.credits_used,usd(row.metered_usd),usd(row.actual_usd)].map((value,index) => <td key={index} className="p-2">{value}</td>)}
+            {[row.outcome,formatGenerationTime(row.active_seconds),formatGenerationTime(row.waiting_seconds),row.site_steps ?? '—',formatGenerationTime(row.generation_seconds),row.calls,row.credits_used,usd(row.metered_usd),usd(row.actual_usd)].map((value,index) => <td key={index} className="p-2">{value}</td>)}
           </tr>)}</tbody>
         </table></div>
       </details>

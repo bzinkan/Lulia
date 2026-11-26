@@ -16,6 +16,7 @@ const app = new URL(process.env.SMOKE_DASHBOARD_URL || 'http://localhost:3178');
 const output = process.env.SMOKE_OUTPUT_DIR;
 const scenario = process.env.SMOKE_SCENARIO || 'both';
 const reviewVideo = process.env.SMOKE_VIDEO_REVIEW === '1';
+const videoSlides = process.env.SMOKE_VIDEO_MATERIAL === 'slides';
 const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 assert.ok(output && local(app.hostname), 'Set SMOKE_OUTPUT_DIR and use a loopback dashboard');
 assert.ok(['both', 'report', 'resource', 'practice', 'class_growth', 'site_work','video_worksheet','school_pages'].includes(scenario));
@@ -41,6 +42,7 @@ const videoClass = {class_id:seventhGrade,name:'Earth Science',subject:'Science'
 const videoTask = '/lulia/browser-tasks/' + seventhGrade;
 const videoCommand = 'Find a YouTube video on the water cycle and make a worksheet for it.';
 const skippedId = 'skipped0001';
+const deckId='30000000-0000-4000-a000-100000000008';
 const videoMaterial = {title:'Tracing water through a watershed',thread_id:'20000000-0000-4000-a000-100000000007',
   assignment_id:'30000000-0000-4000-a000-100000000007',video:{title:'Water storage in a watershed',
     url:'https://www.youtube.com/watch?v=abcdefghijk',grade_level:'7'}};
@@ -59,6 +61,8 @@ const practice = '/lulia/practice/' + classId;
 const practiceCommand = 'Assign practice on my attached teaching site and make a follow-up worksheet about the selected skill.';
 const classGrowthCommand = 'Use my IXL Score Grid and MAP scores to recommend a growth plan for each fifth grader.';
 const siteCommand = 'Open the teaching activities library and save a new activity titled Fraction strips.';
+const foodCommand = 'Find a food-web activity on this site and make a worksheet.';
+const classCommand='Assign Food web investigation to my whole class.';
 const stopCommand = 'Find a fraction activity for tomorrow.';
 const followup = 'Use fraction strips to explain two equivalent fractions.';
 const siteStep = task + '/site-work/step';
@@ -74,6 +78,8 @@ let lastDraft;
 let ixlReport;
 
 function plan(body) {
+  if (body.message===foodCommand) return {steps:body.reviewed_for_request?['make_material']:['work_on_site','make_material'],
+    source:'resource',topic:'Food webs',format:'worksheet',directions:'Use the observed classroom activity.'};
   if (scenario === 'site_work') return {steps:['work_on_site'],reply:'I can work through the attached teaching tab.'};
   if (body.message === classGrowthCommand) return {steps:['review_class_growth'],requested_provider:'ixl',
     reply:'Choose the IXL Score Grid and optional MAP file for your class.'};
@@ -108,17 +114,26 @@ function mock(path, method, body) {
     if (path === '/lulia/practice/' + seventhGrade) return {plans:[],remember:false,insights:[]};
     if (path === videoTask + '/plan') return {steps:['make_video_worksheet'],topic:'Water cycle',source:'none',
       format:'worksheet',directions:'Use the chosen video.',reply:'I’ll find a video for Earth Science.'};
-    if (path === videoTask + '/material') {
+    if (path === videoTask + '/video') {
+      if (videoSlides && !reviewVideo && !body.excluded_video_ids?.includes(skippedId)) return {
+        video:{title:'Rain and clouds',url:'https://www.youtube.com/watch?v='+skippedId,grade_level:'7'},video_source_token:'first-source'};
       if (reviewVideo && !body.excluded_video_ids?.includes(skippedId)) return {video_review:{
-        title:'Floodwater in the city',url:'https://www.youtube.com/watch?v=' + skippedId,grade_level:'7',
-        reason:'Preview the flood footage for your class.',token:'first-review'}};
-      if (reviewVideo && body.video_review_token !== 'fixture-review') return {video_review:{
+        title:'Floodwater in the city',url:'https://www.youtube.com/watch?v='+skippedId,grade_level:'7',reason:'Preview the flood footage for your class.',token:'first-review'}};
+      if (reviewVideo && body.video_review_token!=='fixture-review') return {video_review:{
         ...videoMaterial.video,reason:'The video includes images of flood damage. Preview the footage for your class.',token:'fixture-review'}};
+      return {video:{...videoMaterial.video,creator:'Fictional Earth Science',grade_level:'7'},video_source_token:'fixture-source'};
+    }
+    if (path === videoTask + '/material') {
       return {...videoMaterial,message:'Your water cycle worksheet is in Create.'};
     }
+    if (path === videoTask+'/video-slides') return {assignment_id:deckId,title:'Water cycle discussion',video:videoMaterial.video};
+    if (path === '/assignments/'+deckId) return {assignment_id:deckId,class_id:seventhGrade,title:'Water cycle discussion',status:'complete',
+      output_template_id:'slide_deck',content_json:{deck:{slide_count:2}},questions:[{question_number:1,question_text:'How did rain enter the soil?'}],
+      student_html:'<h1>Water cycle discussion</h1><p>How did rain enter the soil?</p>'};
     const {title,thread_id,assignment_id,video} = videoMaterial;
     const artifact = {assignment_id,title,class_id:seventhGrade,status:'complete',version:1,
       output_template_id:'worksheet',question_count:3,template_label:'Worksheet'};
+    if (path === '/assignments/'+assignment_id+'/generation-status') return {assignment_id,class_id:seventhGrade,status:'complete'};
     if (path === '/assignments/' + assignment_id) return {...artifact,work_order:{browser_material:{video}},
       video_answer_sources:[{number:1,question:'What happened to the rain?',answer:'It seeped into the ground.',
         source_text:'The rain seeps into the soil beneath the surface.',kind:'video_observations',seconds:52,url:video.url + '&t=52s'}],
@@ -145,6 +160,19 @@ function mock(path, method, body) {
   if (path === siteStep && method === 'POST') {
     const controls = body.observation.controls;
     const ref = label => controls.find(c => c.label === label)?.ref;
+    if (body.message===foodCommand) {
+      const link=ref('Science activities') || ref('Food webs');
+      return link?{action:{kind:'open',ref:link}}:{action:{kind:'finish',outcome:'complete'},summary:'Reviewed the meadow food web.'};
+    }
+    if (body.message===classCommand) {
+      const has=(kind,label)=>body.history.some(step=>step.kind===kind && (!label || step.label===label));
+      if (!has('click','Menu') && ref('Menu')) return {action:{kind:'click',ref:ref('Menu')}};
+      if (!has('scroll') && ref('Scroll down')) return {action:{kind:'scroll',ref:ref('Scroll down')}};
+      if (ref('Library')) return {action:{kind:'open',ref:ref('Library')}};
+      if (!has('select') && ref('Choose recipient or class privately')) return {action:{kind:'select',ref:ref('Choose recipient or class privately')}};
+      if (ref('Save')) return {action:{kind:'click',ref:ref('Save')}};
+      throw new Error('Unexpected assignment controls: '+controls.map(c=>c.label).join(', '));
+    }
     if (body.message === siteCommand) {
       if (ref('Activities library')) return {action:{kind:'open',ref:ref('Activities library')}};
       if (ref('Activity title') && !body.history.some(h => h.kind === 'fill')) {
@@ -155,6 +183,7 @@ function mock(path, method, body) {
     return {action:{kind:'finish'},summary:'Reviewed the instructional activities.',recommendation:followup};
   }
   if (path === siteResults && method === 'GET') return {results:[...storedRuns.values()].reverse()};
+  if (path.endsWith('/site-work/progress') || path.endsWith('/timing')) return {state:'working'};
   if (path === siteResults && method === 'POST') {
     const {receipt,summary_token,...result} = body;
     if (!storedRuns.has(result.run_id)) storedRuns.set(result.run_id,{...result,created_at:new Date().toISOString()});
@@ -285,7 +314,9 @@ async function attachSite(cdp, site, waitForSource = true) {
   const panel = await context.newPage();
   await panel.goto('chrome-extension://' + extension + '/sidepanel.html');
   const option = panel.locator('#class option').filter({hasText:className});
-  await option.waitFor({state:'attached'});
+  try {await option.waitFor({state:'attached',timeout:12000});} catch(error) {
+    throw new Error('Class picker unavailable: '+await panel.locator('body').innerText()+'; '+errors.join(', '),{cause:error});
+  }
   await panel.selectOption('#class',await option.getAttribute('value'));
   if (waitForSource) await panel.waitForFunction(host=>document.querySelector('#workingTarget').dataset.host===host,new URL(site.url()).hostname);
   return panel;
@@ -313,8 +344,7 @@ async function classGrowth(page, cdp) {
     await page.waitForURL(url => url.searchParams.get('class') === classId && url.searchParams.get('report') === ixlReport?.id);
     await page.getByRole('article',{name:'Class growth report'}).waitFor();
     assert.doesNotMatch(JSON.stringify(last(practice + '/growth-reports')),/Ava Example|fictional-grid/);
-    const paired = await panel.locator('#class option:checked').textContent();
-    const tabId = Number(/ · tab (\d+)$/.exec(paired)?.[1]);
+    const tabId = Number(await panel.locator('#class option:checked').getAttribute('data-tab-id'));
     assert.ok(tabId);
     await panel.getByLabel('What would you like to do?').fill(classGrowthCommand);
     await panel.getByRole('button',{name:'Ask Lulia',exact:true}).click();
@@ -344,10 +374,15 @@ async function videoWorksheet(page, cdp) {
   await pick.selectOption(await choice.getAttribute('value'));
   const selected = await newDashboard;
   await selected.getByRole('combobox',{name:'Class for this task'}).waitFor();
-  await panel.waitForFunction(() => document.querySelector('#class').selectedOptions[0].text.includes('Earth Science · Grade 7 · tab'));
+  await panel.waitForFunction(() => document.querySelector('#class').selectedOptions[0].text.includes('Earth Science · Grade 7') &&
+    document.querySelector('#class').selectedOptions[0].dataset.tabId);
   assert.equal(await page.getByLabel('Class for this task').inputValue(),classId);
-  await panel.getByLabel('What would you like to do?').fill(videoCommand);
-  await panel.getByRole('button',{name:'Ask Lulia',exact:true}).click();
+  await site.bringToFront();
+  await panel.evaluate(command=>{
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});
+    document.querySelector('#command').value=command;
+    document.querySelector('#ask').requestSubmit();
+  },videoCommand);
   const worksheet = panel.getByRole('button',{name:'Open worksheet in Lulia'});
   if (reviewVideo) {
     await panel.getByRole('button',{name:'Review video in Lulia'}).click();
@@ -355,24 +390,59 @@ async function videoWorksheet(page, cdp) {
     await review.waitFor();
     assert.equal(await worksheet.isVisible(),false);
     await review.getByRole('link',{name:'Floodwater in the city'}).waitFor();
-    assert.equal(count(videoTask + '/material').length,1);
+    assert.equal(count(videoTask + '/material').length,0);
     await review.getByRole('button',{name:'Skip this video'}).click();
     await selected.getByRole('button',{name:'Find another video for Earth Science'}).click();
     await review.getByRole('link',{name:videoMaterial.video.title}).waitFor();
     assert.equal(await review.getByRole('link',{name:videoMaterial.video.title}).getAttribute('href'),videoMaterial.video.url);
-    assert.deepEqual(last(videoTask + '/material').excluded_video_ids,[skippedId]);
+    assert.deepEqual(last(videoTask + '/video').excluded_video_ids,[skippedId]);
     assert.equal(await selected.evaluate(() => JSON.stringify(sessionStorage).includes('fixture-review')),false);
     await review.getByRole('button',{name:'Use this video for Earth Science · Grade 7'}).click();
-    const requests = count(videoTask + '/material');
-    await worksheet.waitFor();
-    assert.equal(last(videoTask + '/material').operation_id,requests[0].body.operation_id);
-    assert.equal(last(videoTask + '/material').video_review_token,'fixture-review');
   }
+  const make=panel.getByRole('button',{name:'Make a worksheet',exact:true});
+  await make.waitFor();
+  if (videoSlides && !reviewVideo) {
+    await site.waitForURL('https://www.youtube.com/watch?v='+skippedId);
+    await panel.getByRole('button',{name:'Find another',exact:true}).evaluate(button=>button.click());
+    await panel.waitForFunction(url=>document.querySelector('#worksheetVideo').href===url,videoMaterial.video.url);
+    assert.deepEqual(last(videoTask+'/video').excluded_video_ids,[skippedId]);
+  }
+  await site.waitForURL(videoMaterial.video.url);
+  assert.equal(await panel.locator('#worksheetVideo').getAttribute('href'),videoMaterial.video.url);
+  await panel.getByRole('button',{name:'Find another',exact:true}).waitFor();
+  await panel.getByRole('button',{name:'Make slides with questions',exact:true}).waitFor();
+  for(const width of [320,400]) {
+    await panel.setViewportSize({width,height:700});
+    await panel.evaluate(()=>{document.documentElement.style.fontSize='125%';});
+    assert.ok(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+      document.querySelector('#ask').getBoundingClientRect().bottom<=innerHeight));
+    await panel.locator('#activity summary').focus();
+    await panel.keyboard.press('Enter');
+    assert.equal(await panel.locator('#activity').getAttribute('open'),'');
+    await panel.keyboard.press('Enter');
+    assert.equal(await panel.locator('#activity').getAttribute('open'),null);
+    await panel.evaluate(()=>{document.activeElement.blur();document.querySelector('main').scrollTop=0;});
+    await panel.screenshot({path:join(output,'video-choice-'+width+'.png')});
+  }
+  await panel.evaluate(()=>{document.documentElement.style.fontSize='';});
+  assert.equal(count(videoTask + '/material').length,0);
+  if (videoSlides) {
+    await panel.getByRole('button',{name:'Make slides with questions',exact:true}).click();
+    await panel.getByRole('button',{name:'Open slides in Lulia'}).click();
+    await selected.waitForURL('**/assignments/'+deckId);
+    await selected.getByRole('heading',{name:'Water cycle discussion',exact:true}).waitFor();
+    assert.equal(count(videoTask + '/video-slides').length,1);
+    assert.equal(last(videoTask+'/video-slides').video_id,'abcdefghijk');
+    assert.equal(count(videoTask + '/material').length,0);
+    console.log('YouTube slides: rejected video excluded, alternate opened in the original tab, teaching deck saved and opened for the selected class.');
+    return;
+  }
+  await make.click();
   await worksheet.waitFor();
   assert.equal(count(videoTask + '/plan').length,1);
   assert.equal(last(videoTask + '/plan').attached_provider,'youtube');
   assert.equal(last(videoTask + '/plan').has_site_attachment,false);
-  assert.equal(count(videoTask + '/material').length,reviewVideo ? 3 : 1);
+  assert.equal(count(videoTask + '/material').length,1);
   assert.equal(last(videoTask + '/material').youtube_video,true);
   assert.equal(count(task + '/material').length,0);
   assert.equal(await panel.getByRole('button',{name:'Work on this tab'}).count(),0);
@@ -398,21 +468,26 @@ async function schoolPages(cdp) {
       ? '<main><h1>Today’s offers</h1><p>Claim your sportsbook bonus and place your bets now. Canary withheld text.</p></main>'
       : '<main><h1>Middle school history lesson</h1><p>Use primary sources to examine how rationing affected families during World War II.</p></main>'}));
   await site.goto(origin + '/history');
+  async function arm(panel) {
+    await panel.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>false}));
+    await site.bringToFront();
+    await panel.locator('#workTab').evaluate(button=>button.click());
+  }
   const first = await attachSite(cdp,site);
-  await first.getByRole('button',{name:'Work on this tab',exact:true}).click();
+  await arm(first);
   const approval = 'Use this page for Pilot Math · Grade 5';
   await first.getByRole('button',{name:approval}).waitFor();
   assert.equal(await first.getByRole('button',{name:'Ask Lulia',exact:true}).isVisible(),false);
-  await first.getByRole('button',{name:'Skip this page'}).click();
+  await first.getByRole('button',{name:'Skip this page'}).evaluate(button=>button.click());
   await first.getByRole('button',{name:approval}).waitFor({state:'hidden'});
   await first.close();
   const second = await attachSite(cdp,site);
-  await second.getByRole('button',{name:'Work on this tab',exact:true}).click();
-  await second.getByRole('button',{name:approval}).click();
+  await arm(second);
+  await second.getByRole('button',{name:approval}).evaluate(button=>button.click());
   await second.getByRole('button',{name:'Release tab'}).waitFor();
   await site.goto(origin + '/community');
   const changed = await attachSite(cdp,site);
-  await changed.getByRole('button',{name:'Work on this tab',exact:true}).click();
+  await arm(changed);
   await changed.getByRole('heading',{name:'Lulia blocked this page'}).waitFor();
   assert.equal(await changed.getByRole('button',{name:approval}).isVisible(),false);
   assert.doesNotMatch(await changed.locator('body').innerText(),/curriculum\.example|sportsbook|Canary/i);
@@ -430,12 +505,31 @@ async function schoolPages(cdp) {
 // This site deliberately has its own native form, success notice and published policy.
 async function ordinarySite(page, cdp) {
   const writes = [];
+  const assignments=[];
+  let showAssigned=false;
   let policyReads = 0;
   const server = createServer(async (req,res) => {
     const path = new URL(req.url,'http://localhost').pathname;
     res.setHeader('Content-Type','text/html; charset=utf-8');
     const lesson = '<p>This math lesson uses fraction strips to compare equivalent fractions.</p>';
     if (path === '/portal') res.end('<main><h1>Teaching portal</h1>'+lesson+'<a href="/activities">Activities library</a></main>');
+    else if (path==='/lesson-tools') res.end('<main><h1>Teaching tools</h1>'+lesson+'<details><summary>Menu</summary><div style="height:90vh"></div>'+
+      '<a href="/lessons/library">Library</a></details></main>');
+    else if (path==='/lessons/library') res.end('<main><h1>My assignments</h1>'+lesson+'<form method="post" action="/assign">'+
+      '<label>Activity title<input name="title" value="Food web investigation"></label>'+
+      '<label>Class<select name="recipient"><option value="other">Other Class</option><option value="pilot">'+className+'</option></select></label>'+
+      '<button>Save</button></form><div role="status">'+(assignments.length?'Assigned!':'')+'</div>'+
+      '<table><caption>Assigned activities</caption><tr><th>Activity</th><th>Class</th></tr>'+
+      '<tr><td>Food web investigation</td><td>Other Class</td></tr>'+
+      (showAssigned?'<tr><td>Food web investigation</td><td>'+className+'</td></tr>':'')+'</table></main>');
+    else if (path==='/assign' && req.method==='POST') {
+      let data='';for await (const part of req) data+=part;
+      assignments.push(Object.fromEntries(new URLSearchParams(data)));
+      res.writeHead(303,{location:'/lessons/library'});res.end();
+    }
+    else if (path === '/science') res.end('<main><h1>Science lessons</h1><p>This science lesson offers classroom activities to explore ecosystems.</p><a href="/science/library">Science activities</a></main>');
+    else if (path === '/science/library') res.end('<main><h1>Science lesson library</h1><p>This science lesson explores habitats and ecosystems.</p><a href="/science/food-webs">Food webs</a></main>');
+    else if (path === '/science/food-webs') res.end('<main><h1>Meadow food webs lesson</h1><article><p>In the meadow food web, mice eat seeds and owls eat mice. In this science lesson we trace energy from plants into those animals.</p></article></main>');
     else if (path === '/activities') res.end('<main><h1>Activity builder</h1>'+lesson+'<form method="post" action="/save">' +
       '<label>Activity title<input name="title" required></label><button>Save activity</button></form>' +
       '<table><tr><td>Canary private roster</td></tr></table></main>');
@@ -460,11 +554,14 @@ async function ordinarySite(page, cdp) {
     panels.push(panel);
     return panel;
   }
-  async function start(panel,message) {
-    await panel.locator('#workTab').click();
+  async function start(panel,message,target=site) {
+    // The headless panel lives in a regular tab. Drive its events while the teaching tab stays active.
+    await panel.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,get:()=>false}));
+    await target.bringToFront();
+    await panel.locator('#workTab').waitFor();
+    await panel.locator('#workTab').evaluate(button=>button.click());
     await panel.locator('#siteStop').waitFor();
-    await panel.locator('#command').fill(message);
-    await panel.locator('#ask button.primary').click();
+    await panel.evaluate(message=>{document.querySelector('#command').value=message;document.querySelector('#ask').requestSubmit();},message);
   }
   const receipt = status => page.waitForResponse(response => response.url().endsWith(siteResults) &&
     response.request().method() === 'POST' && response.request().postDataJSON()?.status === status);
@@ -525,12 +622,49 @@ async function ordinarySite(page, cdp) {
     resumeStoppedStep?.();
     assert.deepEqual(writes,['Fraction strips']);
 
+    await site.goto(origin+'/science');
+    const food=await attach();
+    await start(food,foodCommand);
+    await food.locator('#share').waitFor();
+    assert.match(await food.locator('#excerpt').inputValue(),/owls eat mice/);
+    const previousMaterials=count(task+'/material').length;
+    await site.bringToFront();
+    await food.evaluate(()=>{document.querySelector('#checked').checked=true;document.querySelector('#share').requestSubmit();});
+    await food.locator('#openWorksheet').waitFor();
+    assert.equal(count(task+'/material').length,previousMaterials+1);
+    assert.equal(last(task+'/material').resource.host,'127.0.0.1');
+    assert.match(last(task+'/material').resource.excerpt,/owls eat mice/);
+    console.log('Food-web source: two links, a reviewed meadow passage and a saved worksheet for the selected class.');
+
+    await site.goto(origin+'/lesson-tools');
+    const classPanel=await attach();
+    await start(classPanel,classCommand);
+    await classPanel.locator('#siteReview').waitFor();
+    assert.equal(await classPanel.locator('#siteChoices').isVisible(),false);
+    assert.match(await classPanel.locator('#siteReview').textContent(),/Food web investigation/);
+    assert.ok((await classPanel.locator('#siteReview').textContent()).includes(className));
+    assert.deepEqual(assignments,[]);
+    const steps=count(siteStep).filter(call=>call.body.message===classCommand);
+    assert.ok(steps.at(-1).body.history.some(h=>h.kind==='scroll'));
+    assert.ok(!steps.some(call=>JSON.stringify(call.body.observation).includes(className)));
+    await site.bringToFront();
+    await classPanel.locator('#siteConfirm').evaluate(b=>b.click());
+    await classPanel.getByRole('button',{name:'Check saved assignment'}).waitFor();
+    assert.equal(count(siteResults).filter(call=>call.body?.summary?.includes('Food web investigation')).length,0);
+    assert.deepEqual(assignments,[{title:'Food web investigation',recipient:'pilot'}]);
+    showAssigned=true;
+    await site.reload();
+    await site.bringToFront();
+    await Promise.all([receipt('verified'),classPanel.locator('#siteResume').evaluate(b=>b.click())]);
+    assert.equal(assignments.length,1);
+    console.log('Whole-class assignment: menu, scroll and local recipient match, one approval and one POST. A notice alone paused verification; rechecking the exact saved row verified without resubmitting.');
+
     // Distinct origin, explicit policy. No model step even begins for this site.
     restrictedSite = await context.newPage();
     await restrictedSite.goto(origin.replace('127.0.0.1','localhost') + '/restricted');
     const restrictions = await attach(restrictedSite);
     const before = count(siteStep).length;
-    const [blocked] = await Promise.all([receipt('blocked'),start(restrictions,siteCommand)]);
+    const [blocked] = await Promise.all([receipt('blocked'),start(restrictions,siteCommand,restrictedSite)]);
     assert.equal(blocked.status(),200);
     assert.match(last(siteResults).receipt.detail,/restricts automated access/i);
     await restrictions.locator('#sitePolicyLink').waitFor();
@@ -662,7 +796,7 @@ try {
   context.setDefaultTimeout(30000);
   context.setDefaultNavigationTimeout(240000);
   context.on('page',opened => opened.on('pageerror',error => {
-    if (opened.url().startsWith(app.origin + '/')) errors.push(error.message);
+    if (opened.url().startsWith(app.origin + '/') || opened.url().startsWith('chrome-extension://')) errors.push(error.message);
   }));
   context.on('request',req => { if (/canary/i.test(req.url() + (req.postData() || ''))) sentReportDetail = true; });
   await context.route('**/*',route => {

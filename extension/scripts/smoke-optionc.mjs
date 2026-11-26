@@ -14,6 +14,7 @@ try {
   const select=(name,values,index=0)=>'<label>'+name+'<select>'+values.map((v,i)=>'<option '+(i===index?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
   const context=select('Class',['Grade 6 Math'])+select('Term',['Q1']);
   const interrupt=process.argv.includes('--interrupt-after-create');
+  const pauseAfterScore=process.argv.includes('--pause-after-score');
   const destination=interrupt ? 'GRADE 6   math' : 'Mathematics 6 B';
   const canonical=destination.replace(/\s+/g,' ');
   let paired=false,created=false,creates=0,score='',saves=0;
@@ -78,11 +79,12 @@ try {
   const source={assignmentId:'11111111-1111-4111-8111-111111111111',className:'Grade 6 Math',section:'Grade 6 Math',period:'1',
     title:'Decimals',revision:'fixture',points:20,rows:[{studentId:'s1',name:'Ada North',earned:0,possible:20},
       {studentId:'s2',name:'Bea Lane',earned:null,possible:null}]};
-  await dashboard.evaluate(({id,source,interrupt})=>{
+  await dashboard.evaluate(({id,source,interrupt,pauseAfterScore})=>{
     window.receipts=[];window.nav=[];window.approved=null;window.interrupt=interrupt;
     window.port=chrome.runtime.connect(id,{name:'lulia.browser.v1'});
     port.onMessage.addListener(m=>{
       if(m.type==='ready') window.ready=true;
+      if(m.type==='openTeachingResults') window.openedReceipt=m.operationId;
       if(m.type!=='teacherSiteRequest') return;
       let data;
       if(m.action==='optioncAuthorize' && window.approved && window.interrupt) {
@@ -101,11 +103,15 @@ try {
         if (!window.approved || approved.destinationKey!==m.inputs.destinationKey || approved.assignmentId!==m.inputs.assignmentId ||
           approved.operationId!==m.operationId) return port.postMessage({type:'teacherSiteReply',id:m.id,error:'Unapproved fixture receipt'});
         receipts.push(m.inputs);data={saved:true};
+        if (pauseAfterScore && m.inputs.outcome==='partial' && !window.releaseReceipt) {
+          window.releaseReceipt=()=>port.postMessage({type:'teacherSiteReply',id:m.id,data});
+          return;
+        }
       }
       port.postMessage({type:'teacherSiteReply',id:m.id,data});
     });
     port.postMessage({type:'register',teacherId:'fictional',classId:'room-6',className:'Grade 6 Math',gradeLevel:'6',schoolSafety:1});
-  },{id,source,interrupt});
+  },{id,source,interrupt,pauseAfterScore});
   await dashboard.waitForFunction(()=>window.ready);
   const other=await ctx.newPage();await other.goto('http://localhost/dashboard');
   await other.evaluate(id=>{
@@ -174,18 +180,37 @@ try {
     await waitForAction('Approve and enter');assert.equal(creates,1);
     await panel.evaluate(()=>document.querySelector('#optioncActions button').click());
   }
-  try {await panel.waitForFunction(()=>document.querySelector('#optioncStatus').textContent.includes('Saved in Lulia'),null,{timeout:20000});}
-  catch(error) {throw new Error('Missing receipt · '+await panel.locator('#optioncGradeTask').innerText()+
-    ' · creates '+creates+' saves '+saves+' · '+JSON.stringify(await dashboard.evaluate(()=>({approved,receipts}))),{cause:error});}
-  assert.equal(creates,1);assert.equal(saves,1);assert.equal(score,'0');
-  const result=await dashboard.evaluate(()=>({receipts,nav}));
-  assert.deepEqual(result.receipts.at(-1).rows,[{studentId:'s1',status:'verified'},{studentId:'s2',status:'skipped'}]);
-  assert.equal(result.receipts.at(-1).outcome,'verified');
-  assert.deepEqual(await other.evaluate(()=>operationIds),[await dashboard.evaluate(()=>approved.operationId)]);
-  const menus=result.nav.filter(step=>step.label);
-  assert.deepEqual(menus.map(step=>step.label),['teacher tools','academic workspace']);
-  for(const step of menus) {assert.match(step.kind,/^link_[a-f0-9]{16}$/);assert.ok(step.controls.includes(step.kind));}
-  console.log('Found the gradebook through Teacher Tools and Academic Workspace and used '+canonical+' in Quarter 2.');
-  console.log(interrupt ? 'Interrupted after creation, resumed and verified without a duplicate assignment.' :
-    'Real extension panel, paired dashboard, single approval and saved row receipt verified.');
+  if(pauseAfterScore) {
+    try {await dashboard.waitForFunction(()=>!!window.releaseReceipt);}
+    catch(error) {throw new Error('Missing verified row before pause · '+await panel.locator('#optioncGradeTask').innerText()+
+      ' · creates '+creates+' saves '+saves,{cause:error});}
+    await panel.evaluate(()=>document.querySelector('#optioncPause').click());
+    assert.equal(await panel.locator('#optioncPause').textContent(),'Resume');
+    await dashboard.evaluate(()=>releaseReceipt());
+    assert.equal(creates,1);assert.equal(saves,1);
+    score='12'; // Teacher correction while paused in the fictional gradebook.
+    await page.reload();
+    await panel.evaluate(()=>document.querySelector('#optioncPause').click());
+    await waitForAction('Approve and enter');
+    assert.equal(score,'12');assert.equal(saves,1);
+    assert.match(await panel.locator('#optioncActions').textContent(),/different score from the previously verified/);
+    console.log('Paused after saving; a teacher correction survived Resume and requires a new preview.');
+  } else {
+    try {await panel.waitForFunction(()=>document.querySelector('#optioncStatus').textContent.includes('Saved in Lulia'),null,{timeout:20000});}
+    catch(error) {throw new Error('Missing receipt · '+await panel.locator('#optioncGradeTask').innerText()+
+      ' · creates '+creates+' saves '+saves+' · '+JSON.stringify(await dashboard.evaluate(()=>({approved,receipts}))),{cause:error});}
+    assert.equal(creates,1);assert.equal(saves,1);assert.equal(score,'0');
+    const result=await dashboard.evaluate(()=>({receipts,nav}));
+    assert.deepEqual(result.receipts.at(-1).rows,[{studentId:'s1',status:'verified'},{studentId:'s2',status:'skipped'}]);
+    assert.equal(result.receipts.at(-1).outcome,'verified');
+    await panel.evaluate(()=>document.querySelector('#optioncActions button').click());
+    await dashboard.waitForFunction(()=>window.openedReceipt===window.approved.operationId);
+    assert.deepEqual(await other.evaluate(()=>operationIds),[await dashboard.evaluate(()=>approved.operationId)]);
+    const menus=result.nav.filter(step=>step.label);
+    assert.deepEqual(menus.map(step=>step.label),['teacher tools','academic workspace']);
+    for(const step of menus) {assert.match(step.kind,/^link_[a-f0-9]{16}$/);assert.ok(step.controls.includes(step.kind));}
+    console.log('Found the gradebook through Teacher Tools and Academic Workspace and used '+canonical+' in Quarter 2.');
+    console.log(interrupt ? 'Interrupted after creation, resumed and verified without a duplicate assignment.' :
+      'Real extension panel, paired dashboard, single approval and saved row receipt verified.');
+  }
 } finally {await ctx.close();}

@@ -1,9 +1,27 @@
 import {sitePage,siteIndicator} from './sitePage.mjs';
+import {agentPage} from './agentPage.mjs';
 import {sitePolicy} from './sitePolicy.mjs';
 import {blockedSchoolURL} from './schoolSafety.mjs';
 
-const kinds = ['open','click','fill','select','finish'];
-const rolesByAction={open:['link'],click:['button'],fill:['text','search'],select:['choice','select']};
+const kinds = ['open','click','fill','select','scroll','finish'];
+const rolesByAction={open:['link'],click:['button'],fill:['text','search'],select:['choice','select'],scroll:['scroll']};
+// General navigation supplies opaque references. Older form controls may also
+// expose captions; send only classroom vocabulary or a fixed action label.
+const publicWords=new Set(('a an the by for at on to from in of with using and or as is are to its this your my all selected whole '+
+  'open go find search filter choose select change apply browse view show hide more next previous page back home next menu library catalog catalogue activities activity lesson lessons teaching '+
+  'resource resources learning objectives objective practice skill skills course courses class classes recipient recipients privately student students assignment assignments '+
+  'save submit send assign assigned suggest create new update add bookmark publish complete share confirm title name topic subject description due date time start end sort level levels difficulty '+
+  'category type format grade grades math science language arts reading writing history geography reading comprehension questions compare comparing model models explain identify describe '+
+  'demonstrate understand use equivalent fraction fractions common number line lines addition subtraction multiply division multiplication decimals decimal strips food web webs '+
+  'water cycle evaporation condensation precipitation collection ecosystems energy producers consumers decomposers habitat habitats').split(/\s+/));
+function publicText(text) {
+  return typeof text==='string' && /^[a-z\d .,?!:’'()–-]+$/i.test(text) &&
+    text.toLowerCase().split(/[^a-z0-9]+/).every(word=>!word || publicWords.has(word) || /^\d{1,2}$/.test(word));
+}
+function publicControl(control) {
+  if (!publicText(control.label) || control.options?.some(option=>!publicText(option.label))) return null;
+  return control;
+}
 
 // Compare only the current paired teacher command with complete names offered by this exact local control.
 export function namedRecipientIndex(message,options) {
@@ -22,7 +40,16 @@ export function namedRecipientIndex(message,options) {
   return matches.length===1 ? matches[0] : -1;
 }
 
-export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}) {
+export function classRecipientIndex(command,className,options) {
+  const normalize=v=>String(v || '').normalize('NFKC').replace(/\s+/g,' ').trim().toLocaleLowerCase();
+  const name=normalize(className),text=normalize(command);
+  if (!name || /\b(?:except|exclude|excluding|without|only|instead|not)\b/.test(text) ||
+      !/\b(?:whole|entire|my|this|the|selected) class\b|\ball (?:the |my )?(?:students|learners)\b/.test(text)) return -1;
+  const matches=options.map((option,index)=>normalize(option)===name ? index : -1).filter(index=>index>=0);
+  return matches.length===1 ? matches[0] : -1;
+}
+
+export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,requireTarget,prepareSource}) {
   function rememberStep(work,caption) {
     if (caption && work.trail.at(-1)!==caption) work.trail=[...work.trail,caption].slice(-5);
   }
@@ -44,14 +71,17 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
   function valid(state,client,work) {
     return work && client?.key===work.pair && client.snapshot.taskId===work.taskId && state.attached?.mode==='resource' &&
       state.attached.id===work.attachment && state.attached.origin===work.origin &&
-      Date.now()>=work.startedAt && Date.now()-work.startedAt<600000;
+      Date.now()>=work.startedAt;
   }
   function end(scratch,client,status,detail) {
     const work=scratch.site;
-    if (work?.stage==='sent' && ['uncertain','stopped'].includes(status)) {
+    if (work?.sentAt && ['uncertain','stopped'].includes(status)) {
       status='uncertain'; detail='The change was sent and its outcome is unconfirmed. Check the teaching site before trying again.';
     }
-    if (work) void inject(work.tab,siteIndicator,[work.origin,work.id,false],work.doc).catch(()=>{});
+    if (work) {
+      void Promise.resolve(put(work.pointer,null)).catch(()=>{});
+      void inject(work.tab,siteIndicator,[work.origin,work.id,false],work.doc).catch(()=>{});
+    }
     if (work && client?.key===work.pair && client.snapshot.taskId===work.taskId) {
       scratch.siteReceipt={status,detail,evidence:work.receiptEvidence || '',trail:work.trail};
       emit(client,work,status,detail);
@@ -80,9 +110,31 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
     const policy=await rules(attached,scratch);
     if (!policy[operation]) throw new Error(policy.reason);
   }
+  function progress(client,work,type,revision=work.revision) {
+    post(client.port,{type,taskId:work.taskId,sessionId:work.id,revision,reason:work.reason || '',
+      ...(work.reconnecting && work.teacherRequest && {teacherRequest:work.teacherRequest})});
+  }
+  async function pause(state,client,scratch,reason='teacher') {
+    const work=scratch.site;
+    if (!valid(state,client,work) || work.stage==='paused') return false;
+    work.stage='paused'; work.reason=reason; work.updatedAt=Date.now();
+    const revision=work.revision;
+    work.heldRevision=revision;
+    work.revision=crypto.randomUUID();
+    delete work.nonce; delete work.controls;
+    if (!work.sentAt) delete work.preview;
+    work.detail=reason==='tab' ? 'Return to the attached tab to resume.' : reason==='takeover' ? 'Complete this step on the site, then resume.' :
+      reason==='teacher' ? 'Paused by you.' : 'Review the current page, then resume.';
+    await put(work.pointer,{id:work.id,tabId:work.tab.tabId,attachment:work.attachment,pair:work.pair,startedAt:work.startedAt,
+      heldRevision:revision,heldReason:reason});
+    progress(client,work,['teacher','tab','step_limit','checkpoint'].includes(reason) ? 'sitePaused':'siteWaiting',revision);
+    await inject(work.tab,siteIndicator,[work.origin,work.id,false],work.doc).catch(()=>{});
+    return true;
+  }
   async function observe(state,client,scratch,first=false) {
     const work=scratch.site;
-    if (!valid(state,client,work)) return;
+    if (!valid(state,client,work) || ['paused','sent'].includes(work.stage)) return;
+    await requireTarget?.(state,client);
     const policy=await rules(state.attached,scratch,first);
     work.policy=policy;
     rememberCapabilities(scratch,policy);
@@ -90,42 +142,78 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
     const revision=crypto.randomUUID();
     await inject(state.attached,siteIndicator,[work.origin,work.id,true],policy.documentId);
     const observed=await inject(state.attached,sitePage,[work.origin,'observe',{sessionId:work.id,revision}],policy.documentId);
+    const generic=await inject(state.attached,agentPage,[work.origin,'observe',{sessionId:work.id,revision,command:work.teacherRequest}],
+      observed.documentId,undefined,observed.pageKey);
     work.revision=revision; work.doc=observed.documentId; work.pageKey=observed.pageKey; work.stage='planning';
     if (!work.doc) throw new Error('Reattach the teaching tab to continue.');
-    const controls=observed.controls.filter(c=>work.policy.write || observed.readOnlyRefs?.includes(c.ref));
+    const conventional=observed.controls.filter(c=>work.policy.write || observed.readOnlyRefs?.includes(c.ref)).map(publicControl).filter(Boolean);
+    const navigation=generic.controls || [];
+    work.needsTakeover=generic.needsTakeover===true;
+    const actionable=conventional.filter(c=>!observed.readOnlyRefs?.includes(c.ref));
+    const controls=[...actionable.slice(0,24),...navigation,...conventional.filter(c=>!actionable.includes(c))].slice(0,32);
     work.controls=controls;
-    const observation={host:work.host,revision,controls,capabilities:kinds.filter(k=>
+    const observation={host:work.host,revision,controls,...((generic.hasSearchTopic || generic.topicMatched) && {topicMatched:!!generic.topicMatched}),capabilities:kinds.filter(k=>
       k==='finish' || controls.some(c=>rolesByAction[k].includes(c.kind)))};
-    const evidence=scratch.evidence?.doc===work.doc && scratch.evidence.pageKey===work.pageKey ? scratch.evidence.text : observed.evidence;
+    const evidence=scratch.evidence?.doc===work.doc && scratch.evidence.pageKey===work.pageKey ? scratch.evidence.text :
+      publicText(observed.evidence) ? observed.evidence : '';
     if (evidence) observation.evidence=evidence.slice(0,800);
     await checkPage(state.attached,work.doc,work.pageKey);
+    work.updatedAt=Date.now(); work.detail='Checking the teaching controls on this page.';
     rememberCapabilities(scratch,policy,observed.available);
     if (work.opening) { rememberStep(work,'Opened “'+work.opening+'”'); delete work.opening; }
     // Keep the evidence from this observation in the local receipt only.
     const excerpt=observation.evidence?.replace(/\s+/g,' ').trim() || '';
     const source=scratch.evidence?.doc===work.doc && scratch.evidence.pageKey===work.pageKey ? 'Your reviewed passage' : 'The page’s learning objective';
     work.readEvidence=excerpt ? source+' read “'+(excerpt.length>160 ? excerpt.slice(0,159).trimEnd()+'…' : excerpt)+'”.' : '';
+    if ((generic.needsTakeover || observed.controls.length || observed.evidence) && !controls.length && !evidence) return pause(state,client,scratch,'takeover');
     post(client.port,{type:'siteObservation',taskId:work.taskId,sessionId:work.id,observation});
     scratch.info=work.policy.reason || 'Lulia is working with the visible teaching controls.';
   }
-  async function begin(state,client,scratch) {
+  async function begin(state,client,scratch,resumeSessionId) {
     if (!client?.snapshot.taskId || state.attached?.mode!=='resource') return false;
-    if (scratch.site && valid(state,client,scratch.site)) return true;
-    scratch.sitePending=client.snapshot.taskId;
-    if (!scratch.siteArmed) {
+    if (scratch.site && valid(state,client,scratch.site)) {
+      if (!resumeSessionId) return true;
+      const work=scratch.site;
+      if (work.id!==resumeSessionId) return false;
+      work.reconnecting=true;
+      if (work.stage!=='paused') await pause(state,client,scratch,'reconnect');
+      else {
+        if (work.reason!=='step_limit') work.reason='reconnect';
+        progress(client,work,work.reason==='step_limit'?'sitePaused':'siteWaiting',work.heldRevision || null);
+      }
+      return true;
+    }
+    if (!scratch.siteArmed && !resumeSessionId) {
+      scratch.sitePending=client.snapshot.taskId;
       scratch.info='Choose Work on this tab to let Lulia use its visible controls.';
       return true;
     }
     const scope=JSON.parse(client.key);
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope[0],scope[2],scope[3],client.snapshot.taskId])));
     const guard='browser.site.'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-    const work={id:crypto.randomUUID(),pair:client.key,taskId:client.snapshot.taskId,attachment:state.attached.id,origin:state.attached.origin,
+    const pointer=guard+'.active', saved=await get(pointer);
+    const restore=saved?.attachment===state.attached.id && saved?.pair===client.key && saved?.tabId===state.attached.tabId;
+    if (resumeSessionId && (!restore || saved.id!==resumeSessionId)) return false;
+    const work={id:restore ? saved.id : crypto.randomUUID(),pair:client.key,taskId:client.snapshot.taskId,attachment:state.attached.id,origin:state.attached.origin,
       teacherRequest:client.snapshot.messages?.findLast(m=>m.role==='user')?.text || '',
-      host:state.attached.host,tab:state.attached,steps:0,trail:[],stage:'starting',policy:{read:true,write:true},guard,at:Date.now(),startedAt:Date.now()};
+      host:state.attached.host,tab:state.attached,steps:0,trail:[],stage:'starting',policy:{read:true,write:true},guard,pointer,
+      at:Date.now(),startedAt:restore ? saved.startedAt : Date.now(),updatedAt:Date.now()};
     scratch.site=work; delete scratch.sitePending; delete scratch.siteReceipt;
     try {
+      const attempted=await get(guard);
+      if (attempted) {
+        if (restore && attempted.sessionId===work.id && attempted.assignment) {
+          work.preview={assignment:attempted.assignment,expected:['assigned']}; work.sentAt=attempted.at;
+        } else { end(scratch,client,'uncertain','A write was already attempted for this task. Check the site before starting another.'); return true; }
+      }
+      if (restore) {
+        work.reconnecting=true;
+        work.revision=saved.heldRevision;
+        await pause(state,client,scratch,saved.heldReason==='step_limit'?'step_limit':'reconnect');
+        return true;
+      }
+      await put(pointer,{id:work.id,tabId:work.tab.tabId,attachment:work.attachment,pair:work.pair,startedAt:work.startedAt});
       await checkPage(state.attached);
-      if (await get(guard)) { end(scratch,client,'uncertain','A write was already attempted for this task. Check the site before starting another.'); return true; }
       await observe(state,client,scratch,true);
     }
     catch (err) { if (!safetyPause(scratch,err)) end(scratch,client,'blocked','The teaching tab could not be inspected. Reattach it to continue.'); }
@@ -135,22 +223,31 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
     const work=scratch.site;
     if (!valid(state,client,work) || work.stage!=='sent') return;
     let result;
+    try {await requireTarget?.(state,client);}
+    catch (err) {
+      if (err.code==='TARGET_LOADING' && Date.now()-work.sentAt<30000) return;
+      return pause(state,client,scratch,'tab');
+    }
     try { result=await inject(state.attached,sitePage,[work.origin,'readback',{...work.preview,sessionId:work.id}]); }
     catch (err) { if (safetyPause(scratch,err)) return; }
     if (result?.verified) {
       const {material,expected}=work.preview;
       const detail=material && expected.length===1 ? 'The teaching site confirmed it '+expected[0]+' “'+material+'”.' :
         'The teaching site confirmed the reviewed change.';
-      work.receiptEvidence=result.signal && expected.includes(result.signal)
+      work.receiptEvidence=result.assignment ? 'The assignment list matched the reviewed recipient and material.' : result.signal && expected.includes(result.signal)
         ? 'A new site notice included “'+result.signal+'” after submission.'
         : 'A new site confirmation matched the change you approved.';
       return end(scratch,client,'verified',detail);
     }
-    if (Date.now()-work.sentAt>8000) end(scratch,client,'uncertain','The site has not confirmed this change. Check the teaching site before trying again.');
+    if (Date.now()-work.sentAt>8000) {
+      if (work.preview.assignment) return pause(state,client,scratch,'verification');
+      end(scratch,client,'uncertain','The site has not confirmed this change. Check the teaching site before trying again.');
+    }
   }
   async function handle(state,client,scratch,action,result) {
     const work=scratch.site;
     const control=work.controls.find(c=>c.ref===action.ref);
+    if (result.error) throw new Error(result.error);
     const label=control?.label || 'the page';
     if (result.pageTurn) {
       work.opening=label;
@@ -167,6 +264,7 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
       const url=new URL(result.navigate);
       if (blockedSchoolURL(url.href)) return blockNavigation(state.attached);
       if (url.origin!==work.origin) throw new Error('This link leaves the attached site.');
+      await requireTarget?.(state,client);
       work.opening=action.kind==='fill' || action.kind==='select' ? 'Search results' : label;
       work.stage='navigating'; work.target=url.href; work.at=Date.now();
       await api.tabs.update(state.attached.tabId,{url:url.href,active:true});
@@ -174,8 +272,9 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
     }
     if (result.choose || result.preview) {
       if (!work.policy.write) return end(scratch,client,'blocked',work.policy.reason);
-      if (result.choose && result.namedRecipient) {
-        const index=namedRecipientIndex(work.teacherRequest,result.options);
+      if (result.choose && (result.namedRecipient || result.classChoice)) {
+        const index=result.classChoice ? classRecipientIndex(work.teacherRequest,client.name,result.options) :
+          namedRecipientIndex(work.teacherRequest,result.options);
         if (index>=0) {
           const selected=await inject(state.attached,sitePage,[work.origin,'choose',{sessionId:work.id,revision:work.revision,
             action,index,expectedLabel:result.options[index]}],work.doc,undefined,work.pageKey);
@@ -186,42 +285,60 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
       work.stage=result.choose ? 'private' : 'review';
       work.nonce=crypto.randomUUID(); work.action=action;
       work.preview={label:result.label,fields:result.fields || [],options:result.options || [],material:result.material || '',
-        baseline:result.baseline || [],expected:result.expected || [],fromURL:result.fromURL};
+        baseline:result.baseline || [],expected:result.expected || [],fromURL:result.fromURL,assignment:result.assignment};
+      work.reviewAt=Date.now();
+      progress(client,work,'siteWaiting');
       scratch.info=result.choose ? 'Choose the intended recipient or class here. Its name stays in Chrome.' : 'Review the exact change before sending it to this site.';
       return;
     }
     if (result.staged) rememberStep(work,label==='Choose recipient or class privately' ? 'Chose the recipient in Chrome' : 'Prepared “'+label+'”');
-    else if (result.changed) rememberStep(work,'Opened “'+label+'”');
+    else if (result.changed) rememberStep(work,action.kind==='scroll' ? label : 'Opened “'+label+'”');
     await observe(state,client,scratch);
   }
   async function action(state,client,scratch,msg) {
     const work=scratch.site;
     if (!valid(state,client,work) || work.id!==msg.sessionId || work.revision!==msg.revision || work.stage!=='planning') return false;
-    try { await checkPage(state.attached,work.doc,work.pageKey); }
+    try { await requireTarget?.(state,client); await checkPage(state.attached,work.doc,work.pageKey); }
     catch (err) {
-      if (!safetyPause(scratch,err)) end(scratch,client,'stopped','The page changed. Start again on the current page.');
+      if (!safetyPause(scratch,err)) await pause(state,client,scratch,'takeover');
       return true;
     }
     const a=msg.action;
-    if (!a || !kinds.includes(a.kind) || ++work.steps>24 || Date.now()-work.at>600000) {
-      end(scratch,client,'blocked','The site task reached its limit. Review the site and start another task.'); return false;
-    }
+    if (!a || !kinds.includes(a.kind)) return false;
+    work.steps++; work.updatedAt=Date.now();
     if (a.kind==='finish') {
       const blocked=a.outcome==='blocked';
+      if (blocked && work.needsTakeover) return pause(state,client,scratch,'takeover');
+      if (!blocked && prepareSource && !work.sourceReviewed &&
+          /\b(?:make|create|build|prepare|generate)\b[^.!?]{0,80}\b(?:work\s?sheet|slides|presentation)\b/i.test(work.teacherRequest)) {
+        try {
+          await prepareSource(state.attached,scratch,work.doc,work.pageKey);
+          work.stage='passage';work.detail='Review the teaching passage for your class material.';
+          progress(client,work,'siteWaiting');return true;
+        } catch(err) {
+          if (!safetyPause(scratch,err)) await pause(state,client,scratch,'takeover');
+          return true;
+        }
+      }
       if (!blocked) work.receiptEvidence=work.readEvidence;
       end(scratch,client,blocked?'blocked':'complete',blocked ? work.policy.reason || 'The visible site controls cannot complete this request.' :
         'Finished reviewing the teaching site.');
       return true;
     }
-    if (!work.controls.some(c=>c.ref===a.ref)) return false;
+    const control=work.controls.find(c=>c.ref===a.ref);
+    if (!control || control.enabled===false || !rolesByAction[a.kind].includes(control.kind)) return false;
     work.stage='acting';
+    work.detail=control.label;
     try {
       // Policy controls are enforced again at the interaction boundary in the document.
-      const result=await inject(state.attached,sitePage,[work.origin,'act',{sessionId:work.id,revision:work.revision,action:a,readOnly:!work.policy.write}],work.doc,undefined,work.pageKey);
+      const actor=a.ref.startsWith('g') ? agentPage : sitePage;
+      // The page adapter searches with the teacher's locally checked topic.
+      const action=actor===agentPage && control.kind==='search' ? {kind:a.kind,ref:a.ref} : a;
+      const result=await inject(state.attached,actor,[work.origin,'act',{sessionId:work.id,revision:work.revision,action,readOnly:!work.policy.write}],work.doc,undefined,work.pageKey);
       await handle(state,client,scratch,a,result);
     } catch (err) {
       if (safetyPause(scratch,err)) return true;
-      end(scratch,client,'blocked',work.policy.reason || 'The visible control changed or could not complete this action. Review the site.');
+      await pause(state,client,scratch,'takeover');
       scratch.info=err.message || scratch.info;
     }
     return true;
@@ -239,23 +356,45 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
       scratch.info=policy.reason || '';
       return;
     }
-    if (msg.type==='siteStop') { end(scratch,client,scratch.site?.stage==='sent'?'uncertain':'stopped','Stopped work on the attached teaching tab.'); return; }
+    if (msg.type==='siteStop') {
+      if (msg.sessionId && msg.sessionId!==scratch.site?.id) throw new Error('This site task changed.');
+      end(scratch,client,scratch.site?.sentAt?'uncertain':'stopped','Stopped work on the attached teaching tab.'); return;
+    }
     const work=scratch.site;
-    if (!valid(state,client,work) || work.nonce!==msg.nonce) throw new Error('This site review changed.');
+    if (!valid(state,client,work) || (msg.sessionId && msg.sessionId!==work.id) ||
+        (msg.revision && msg.revision!==work.revision)) throw new Error('This site task changed.');
+    if (['sitePause','siteTakeover'].includes(msg.type)) return pause(state,client,scratch,msg.type==='siteTakeover'?'takeover':'teacher');
+    if (msg.type==='siteResume') {
+      if (work.stage!=='paused') throw new Error('This task is already running.');
+      if (work.reconnecting && !work.teacherRequest && !work.sentAt) throw new Error('Enter the original instruction in Lulia to resume this task.');
+      await requireTarget?.(state,client);
+      progress(client,work,['teacher','tab','checkpoint','step_limit'].includes(work.reason)?'siteResumed':'siteContinued',work.heldRevision || null);
+      work.reconnecting=false;work.reason=''; work.detail='Checking the current page.'; work.updatedAt=Date.now();
+      if (work.sentAt) {work.stage='sent'; return readback(state,client,scratch);}
+      work.stage='starting'; return observe(state,client,scratch,true);
+    }
+    if (work.nonce!==msg.nonce) throw new Error('This site review changed.');
+    if (Date.now()-work.reviewAt>300000) {
+      await pause(state,client,scratch,'takeover');
+      throw new Error('This site review expired. Resume with a fresh preview.');
+    }
+    await requireTarget?.(state,client);
     try { await checkPage(state.attached,work.doc,work.pageKey); }
     catch (err) { safetyPause(scratch,err); throw err; }
     const data={sessionId:work.id,revision:work.revision,action:work.action};
     if (msg.type==='siteChoose' && work.stage==='private') {
       if (!Number.isInteger(msg.index) || !work.preview.options[msg.index]) throw new Error('Choose an option from the teaching site.');
       const result=await inject(state.attached,sitePage,[work.origin,'choose',{...data,index:msg.index}],work.doc,undefined,work.pageKey);
+      progress(client,work,'siteContinued');
       await handle(state,client,scratch,work.action,result);
     } else if (msg.type==='siteConfirm' && work.stage==='review' && msg.confirmed===true) {
       await allow(state.attached,scratch,'write');
       if (!work.policy.write || await get(work.guard)) throw new Error('This change is no longer available.');
+      progress(client,work,'siteContinued');
       let committed;
       try {
         committed=await inject(state.attached,sitePage,[work.origin,'commit',data],work.doc,async ()=>{
-          await put(work.guard,{at:Date.now()});
+          await put(work.guard,{at:Date.now(),sessionId:work.id,assignment:work.preview.assignment || null});
           work.stage='sent'; work.sentAt=Date.now();
         },work.pageKey);
       }
@@ -276,5 +415,5 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation}
       await readback(state,client,scratch);
     } else throw new Error('This site action was already used.');
   }
-  return {begin,action,panel,end,readback,observe,valid,allow};
+  return {begin,action,panel,end,readback,observe,valid,allow,pause};
 }

@@ -50,12 +50,14 @@ export default function BrowserTaskUsage() {
       <p className={styles.hint}>Metered cost uses reported provider usage. Billed cost appears when all recorded charges for a task have been matched.</p>
       <div className="mt-3 overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--warm-card)]">
         <table className="w-full text-left text-sm" aria-label="Your browser tasks">
-          <thead><tr>{['Started','Task','Outcome','Video choice to ready','Metered cost','Billed cost','Credits used','Credits at current rates'].map(
+          <thead><tr>{['Started','Task','Outcome','Active time','Waiting for teacher','Site steps','Model calls','Video choice to ready','Metered cost','Billed cost','Credits used','Credits at current rates'].map(
             title => <th key={title} scope="col" className="p-2">{title}</th>)}</tr></thead>
           <tbody>{tasks.map(row => <tr key={row.task_id} className="border-t">
             <td className="p-2"><time dateTime={row.started_at}>{new Date(row.started_at).toLocaleString()}</time></td>
             <td className="p-2">{labels[row.kind] ?? row.kind.replaceAll('_',' ')}</td>
             <td className="p-2 capitalize">{row.outcome.replaceAll('_',' ')}</td>
+            <td className="p-2">{formatGenerationTime(row.active_seconds)}</td><td className="p-2">{formatGenerationTime(row.waiting_seconds)}</td>
+            <td className="p-2">{row.site_steps ?? '—'}</td><td className="p-2">{row.calls ?? '—'}</td>
             <td className="p-2">{formatGenerationTime(row.generation_seconds)}</td>
             <td className="p-2">{row.metered_usd == null ? 'Unavailable' : usd.format(row.metered_usd)}</td>
             <td className="p-2">{row.actual_usd == null ? 'Unmatched' : usd.format(row.actual_usd)}</td>

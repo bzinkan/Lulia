@@ -4,8 +4,17 @@ import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import {apiFetch} from '@/lib/api';
 import {growthReportHref, growthReportName} from '@/lib/growthReportLinks.mjs';
+import QuillReports from './QuillReports';
 
-export default function ImportedReports({classId}) {
+export default function ImportedReports({classId, className, folders, provider, reportId}) {
+  return <div className="space-y-4">
+    {folders.includes('ixl') && provider !== 'quill' && <IXLReports classId={classId}/>}
+    {folders.includes('quill') && <QuillReports classId={classId} className={className} open={provider === 'quill'} reportId={reportId}/>}
+    {provider === 'quill' && !folders.includes('quill') && <p>Quill reports are unavailable for this class.</p>}
+  </div>;
+}
+
+function IXLReports({classId}) {
   const [reports,setReports] = useState(null);
   const [error,setError] = useState(false);
   const [attempt,setAttempt] = useState(0);

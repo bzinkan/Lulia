@@ -74,6 +74,7 @@ export function snapshotForPanel(value = {}) {
   const threadId = value.worksheetThreadId;
   const snapshot = {taskId:clipped(value.taskId, 80), messages, status:clipped(value.status, 300),
     ...(value.videoReviewPending === true && {videoReviewPending:true})};
+  if (typeof value.phase==='string' && /^[a-z_]{1,40}$/.test(value.phase)) snapshot.phase=value.phase;
   if (validId(threadId)) {
     snapshot.worksheetThreadId = threadId;
     if (['pending','delayed','ready','failed'].includes(value.worksheetState)) snapshot.worksheetState = value.worksheetState;
@@ -81,6 +82,10 @@ export function snapshotForPanel(value = {}) {
       snapshot.worksheetAssignmentId = value.worksheetAssignmentId;
   }
   if (validId(value.growthReportId)) snapshot.growthReportId = value.growthReportId;
+  if (validId(value.quillReportId)) snapshot.quillReportId = value.quillReportId;
+  if (snapshot.taskId && validId(value.siteResultId)) snapshot.siteResultId=value.siteResultId;
+  if (snapshot.taskId && Array.isArray(value.siteActivity))
+    snapshot.siteActivity=value.siteActivity.slice(-12).map(item=>clipped(item,140)).filter(Boolean);
   if (typeof value.classGrowthAvailable === 'boolean') snapshot.classGrowthAvailable = value.classGrowthAvailable;
   if (value.working === true && snapshot.taskId && !snapshot.videoReviewPending) snapshot.working = true;
   if (!snapshot.videoReviewPending && (snapshot.worksheetThreadId || (!threadId && snapshot.taskId))) {
@@ -89,6 +94,10 @@ export function snapshotForPanel(value = {}) {
     const id = typeof url === 'string' && /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(url)?.[1];
     if (title && id) {
       snapshot.worksheetVideo = {title, url:'https://www.youtube.com/watch?v=' + id};
+      for (const key of ['creator','gradeFit']) {
+        const detail=clipped(value.worksheetVideo[key],160);
+        if (detail) snapshot.worksheetVideo[key]=detail;
+      }
       if (snapshot.taskId && value.videoFound === true) snapshot.videoFound = true;
       if (snapshot.taskId && validId(value.videoSlidesId)) snapshot.videoSlidesId = value.videoSlidesId;
       if (snapshot.taskId && value.retryVideoMaterial === true && !snapshot.working &&

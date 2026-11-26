@@ -98,14 +98,17 @@ def _search(topic, grade, excluded_ids=(), language="English", requested_id=None
         raise VideoLessonUnavailable(503, "Video search is unavailable. Try again shortly.") from exc
 
 
-def _title(video_id):
+def _metadata(video_id):
     response = httpx.get("https://www.youtube.com/oembed", timeout=6,
                          params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"})
     if response.status_code in {400, 401, 403, 404, 410, 451}:
-        return None
+        return None, None
     response.raise_for_status()
-    title = response.json().get("title")
-    return title.strip()[:200] if isinstance(title, str) and title.strip() else None
+    data = response.json()
+    def text(field):
+        value = data.get(field)
+        return value.strip()[:200] if isinstance(value,str) and value.strip() and value.isprintable() else None
+    return text("title"),text("author_name")
 
 
 def _observe(video_id, topic, grade, language="English"):
@@ -191,9 +194,9 @@ def resolve_youtube_lesson(teacher_id, class_id, topic, excluded_ids=(), *, vide
     service_error = False
     if lesson and not _clearly_restricted(lesson.title) and not _clearly_restricted(lesson.evidence):
         try:
-            public_title = _title(lesson.youtube_id)
+            public_title, creator = _metadata(lesson.youtube_id)
             if public_title and not _clearly_restricted(public_title):
-                lesson = replace(lesson, title=public_title)
+                lesson = replace(lesson, title=public_title, creator=creator)
                 # oEmbed also resolves unlisted links. Keep a class- or teacher-private
                 # catalog video out of the external media model and ask its teacher.
                 if lesson.private_catalog or not os.getenv("GOOGLE_GEMINI_API_KEY"):
@@ -220,7 +223,7 @@ def resolve_youtube_lesson(teacher_id, class_id, topic, excluded_ids=(), *, vide
         if candidate_id in seen or (video_id and candidate_id != video_id):
             continue
         try:
-            title = _title(candidate_id)
+            title, creator = _metadata(candidate_id)
             if not title or _clearly_restricted(title):
                 continue
             assessment = _observe(candidate_id, topic, grade, language)
@@ -230,7 +233,7 @@ def resolve_youtube_lesson(teacher_id, class_id, topic, excluded_ids=(), *, vide
             continue
         if assessment.decision == "block" or not assessment.relevant or not assessment.evidence:
             continue
-        candidate = YouTubeLesson(candidate_id, title, assessment.evidence, "video_observations")
+        candidate = YouTubeLesson(candidate_id, title, assessment.evidence, "video_observations", creator=creator)
         if assessment.decision == "allow":
             return grade, candidate
         if review is None:

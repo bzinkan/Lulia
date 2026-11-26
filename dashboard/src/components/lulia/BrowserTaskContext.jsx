@@ -8,7 +8,7 @@ import { teacherSiteRequest } from '@/lib/teacherSiteRequests.mjs';
 import { awaitingWorksheet, createBrowserTask, panelSnapshot } from '@/lib/browserTask.mjs';
 import { pilotOutcomes } from '@/lib/browserPilot.mjs';
 import { gradeLabel } from '@/lib/worksheetLibrary';
-import { growthReportHref } from '@/lib/growthReportLinks.mjs';
+import { growthReportHref,quillReportHref } from '@/lib/growthReportLinks.mjs';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import { useClassContext } from '@/components/ClassContext';
@@ -56,6 +56,7 @@ export function BrowserTaskProvider({children}) {
   const memory = useRef(null);
   const bridge = useRef(null);
   const reportReceipt = useRef(null);
+  const quillReceipt = useRef(null);
   const [query,setQuery] = useState('');
   const openedLink = useRef(null);
   const className = activeClass?.name || '';
@@ -86,10 +87,15 @@ export function BrowserTaskProvider({children}) {
     if (!enabled) { setActive(null); setReady(false); return; }
     const key = 'lulia.browser.material.' + scope;
     const resultKey = 'lulia.browser.pending-site-result.' + scope;
+    const liveKey = 'lulia.browser.live-site.' + scope;
     const receiptKey = 'lulia.browser.last-ixl-report.' + scope;
+    const quillKey='lulia.browser.last-quill-report.'+scope;
     reportReceipt.current = null;
+    quillReceipt.current=null;
     try { reportReceipt.current = sessionStorage.getItem(receiptKey); } catch {}
+    try { quillReceipt.current=sessionStorage.getItem(quillKey); } catch {}
     const withReceipt = next => ({...panelSnapshot(next),classGrowthAvailable:classGrowthEnabled,
+      ...(quillReceipt.current && {quillReportId:quillReceipt.current}),
       ...(classGrowthEnabled && reportReceipt.current && {growthReportId:reportReceipt.current})});
     function openIxlImport(request) {
       reportReceipt.current = null;
@@ -105,7 +111,16 @@ export function BrowserTaskProvider({children}) {
     window.addEventListener('online',outcomes.flush);
     const task = createBrowserTask({
       classId:activeClassId, api:post, restore, onOpen:open, onSave:refresh, shareClassGrowth, onOutcome:outcomes.add,
+      onTiming:(id,event)=>{void post('/api/v1/lulia/browser-tasks/'+encodeURIComponent(activeClassId)+'/timing',event,id).catch(()=>{});},
       siteBridge:() => bridge.current,
+      liveSiteResult:{
+        read() {try {return JSON.parse(sessionStorage.getItem(liveKey));} catch {return null;}},
+        write(pointer) {try {if(pointer) sessionStorage.setItem(liveKey,JSON.stringify(pointer));else sessionStorage.removeItem(liveKey);} catch {}},
+        status:taskId=>apiFetch('/api/v1/lulia/browser-tasks/'+encodeURIComponent(activeClassId)+'/site-work/progress',
+          {headers:{'X-Lulia-Browser-Task':taskId}}),
+        result:async(taskId,id)=>(await apiFetch('/api/v1/lulia/browser-tasks/'+encodeURIComponent(activeClassId)+'/site-work/results?run_id='+encodeURIComponent(id),
+          {headers:{'X-Lulia-Browser-Task':taskId}})).results?.find(item=>item.run_id===id),
+      },
       pendingSiteResult:{
         read() { try { return JSON.parse(sessionStorage.getItem(resultKey)); } catch { return null; } },
         write(receipt) {
@@ -155,18 +170,27 @@ export function BrowserTaskProvider({children}) {
       extensionIds:ids.split(','), teacherId,classId:activeClassId,className,gradeLevel,
       onSourceSafetyStop:task.sourceSafetyStop,onOpenVideoReview:open,onOpenTaskResult:open,
       onExtensionUpdateRequired:() => setExtensionUpdateRequired(true),
-      onReady(connected) { setReady(connected); if (connected) setExtensionUpdateRequired(false); },
+      onReady(connected) { setReady(connected); if (connected) {setExtensionUpdateRequired(false);void task.reconnectSite();} },
       onTeacherSiteRequest:msg => teacherSiteRequest(post,activeClassId,msg),
       onCommand:task.command,onChooseVideo:task.chooseVideo,onRetryWorksheet:task.retryWorksheet,onCreateVideoSlides:task.createVideoSlides,onRetryVideoMaterial:task.retry,onResource:task.resource,onStop:task.stop,onSitePractice:task.siteResult,
       onSiteObservation:task.siteObservation,onSiteOutcome:task.siteOutcome,onSiteDisconnect:task.siteDisconnect,
+      onSiteProgress:task.siteProgress,onSiteReviewedPassage:task.siteReviewedPassage,
+      onOpenSiteResult:id=>{router.push('/dashboard?browser=1&class='+encodeURIComponent(activeClassId)+'&siteResult='+encodeURIComponent(id));open();},
+      onOpenTeachingResults:id=>router.push('/classes/'+encodeURIComponent(activeClassId)+'?tab=grades&receipt='+encodeURIComponent(id)),
       onGrowthReport:reportId => { if (classGrowthEnabled) router.push(growthReportHref(activeClassId,{reportId})); },
+      onQuillReport:reportId=>router.push(quillReportHref(activeClassId,reportId)),
       onImport:provider => {
         if (provider === 'ixl' && classGrowthEnabled) {
           const next = task.state();
           openIxlImport(next.phase === 'review_class_growth' ? {taskId:next.taskId} : {importId:crypto.randomUUID()});
           return;
         }
-        if (provider === 'ixl' || provider === 'quill') { setImportProvider(provider); open(); }
+        if (provider==='quill') {
+          quillReceipt.current=null;
+          try {sessionStorage.removeItem(quillKey);} catch {}
+          connection.publish(withReceipt(task.state()));
+          router.push(quillReportHref(activeClassId));
+        } else if (provider==='ixl') {setImportProvider(provider);open();}
       },
     });
     bridge.current = connection;
@@ -248,7 +272,18 @@ export function BrowserTaskProvider({children}) {
       bridge.current?.publish({...panelSnapshot(active.task.state()),classGrowthAvailable:classGrowthEnabled,growthReportId:reportId});
       await active.task.classGrowthSaved(reportId,taskId);
     },
-    clearProviderSteps,scope,classId:activeClassId, practiceData:practice?.scope === scope ? practice.data : null,
+    async quillReportSaved(reportId,fact,sourceClass) {
+      if (currentScope.current!==scope || sourceClass!==activeClassId || !reportId || fact?.source!=='quill') return;
+      quillReceipt.current=reportId;
+      try {sessionStorage.setItem('lulia.browser.last-quill-report.'+scope,reportId);} catch {}
+      const next=active.task.state();
+      bridge.current?.publish({...panelSnapshot(next),classGrowthAvailable:classGrowthEnabled,
+        ...(reportReceipt.current && {growthReportId:reportReceipt.current}),quillReportId:reportId});
+      if (next.phase==='review_export' && (!next.proposal?.requested_provider || next.proposal.requested_provider==='quill')) await active.task.evidence(fact);
+    },
+    clearProviderSteps,scope,classId:activeClassId,
+    requestedSiteResult:new URLSearchParams(query).get('class')===activeClassId ? new URLSearchParams(query).get('siteResult') : null,
+    practiceData:practice?.scope === scope ? practice.data : null,
     practiceError:practice?.scope === scope ? practice.error : null, refreshPractice,
   } : null;
   return <TaskContext.Provider value={value}><Suspense fallback={null}><BrowserLink onQuery={setQuery} /></Suspense>{children}</TaskContext.Provider>;

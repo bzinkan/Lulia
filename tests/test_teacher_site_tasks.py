@@ -35,6 +35,29 @@ def desk(browser):
         cur.execute("DELETE FROM teacher_feature_overrides WHERE teacher_id=%s",(browser.teacher,))
 
 
+def test_optionc_source_respects_renamed_hidden_and_excused_sheet_work(desk):
+    task = str(uuid4())
+    classroom, teacher = desk.b.classroom, desk.b.teacher
+    with transaction() as cur:
+        cur.execute("UPDATE submissions SET approved_at=now() WHERE assignment_id=%s", (desk.aid,))
+        cur.execute("""INSERT INTO gradebook_columns(teacher_id,class_id,assignment_id,title)
+                       VALUES (%s,%s,%s,'Decimal lab') RETURNING column_id""", (teacher,classroom,desk.aid))
+        column = cur.fetchone()["column_id"]
+        cur.execute("""INSERT INTO gradebook_marks(teacher_id,column_id,student_id,status) VALUES(%s,%s,%s,'excused')""",
+                    (teacher,column,desk.zero))
+        choice = tasks.matching_classes(cur, str(uuid4()), teacher, "find fifth grade decimal lab grades")
+        assert [c["id"] for c in choice] == [classroom]
+    found = desk.post("optionc","source",{"command":"put in decimal lab grades"},task)
+    assert found.is_success, found.text
+    source = found.json()["source"]
+    assert source["title"] == "Decimal lab"
+    assert {r["studentId"]:r["earned"] for r in source["rows"]} == {desk.zero:None,desk.draft:0}
+    with transaction() as cur:
+        cur.execute("UPDATE gradebook_columns SET hidden=true WHERE column_id=%s", (column,))
+        assert tasks.matching_classes(cur,str(uuid4()),teacher,"put in fifth grade decimal lab grades") == []
+    assert desk.post("optionc","source",{"assignmentId":desk.aid},task).status_code == 409
+
+
 def test_points_approved_zero_retry_and_new_student(desk):
     tid=str(uuid4())
     args={'command':'give my fifth graders a dojo point for completed work'}

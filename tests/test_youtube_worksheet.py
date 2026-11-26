@@ -128,13 +128,13 @@ def test_catalog_shortcut_and_live_miss_never_make_a_title_only_worksheet(monkey
     lesson = YouTubeLesson("12345678abc","Water in motion","Transcript from the selected video.")
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY","configured")
     monkeypatch.setattr(video,"_observe",lambda *args: video.Assessment("allow",True,None))
-    monkeypatch.setattr(video,"_title",lambda vid: lesson.title)
+    monkeypatch.setattr(video,"_metadata",lambda vid: (lesson.title,None))
     monkeypatch.setattr(video,"find_youtube_lesson",lambda *args: ("3",lesson))
     assert video.resolve_youtube_lesson("teacher","class","water cycle") == ("3",lesson)
     monkeypatch.setattr(video,"find_youtube_lesson",lambda *args: ("7",None))
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY","configured")
     monkeypatch.setattr(video,"_search",lambda *args: ["12345678abc"])
-    monkeypatch.setattr(video,"_title",lambda vid: "Water in motion")
+    monkeypatch.setattr(video,"_metadata",lambda vid: ("Water in motion",None))
     monkeypatch.setattr(video,"_observe",lambda *args: video.Assessment("block",True,None))
     with pytest.raises(video.VideoLessonUnavailable) as failure:
         video.resolve_youtube_lesson("teacher","class","water cycle")
@@ -146,13 +146,13 @@ def test_catalog_shortcut_and_live_miss_never_make_a_title_only_worksheet(monkey
 
 def test_specific_catalog_video_without_full_media_check_needs_preview(monkeypatch):
     lesson = YouTubeLesson("12345678abc","Puberty and health","Educational source transcript.")
-    monkeypatch.setattr(video,"_title",lambda vid: lesson.title)
+    monkeypatch.setattr(video,"_metadata",lambda vid: (lesson.title,None))
     monkeypatch.setattr(video,"find_youtube_lesson",lambda *args: ("7",lesson))
     monkeypatch.delenv("GOOGLE_GEMINI_API_KEY",raising=False)
     with pytest.raises(video.VideoReviewNeeded) as warning:
         video.resolve_youtube_lesson("teacher","class","health")
     assert warning.value.lesson == lesson and warning.value.grade == "7"
-    monkeypatch.setattr(video,"_title",lambda vid: None)
+    monkeypatch.setattr(video,"_metadata",lambda vid: (None,None))
     with pytest.raises(video.VideoLessonUnavailable):
         video.resolve_youtube_lesson("teacher","class","health")
 
@@ -174,7 +174,7 @@ def test_private_catalog_media_stays_out_of_the_external_video_model(monkeypatch
     lesson = YouTubeLesson("12345678abc", "Our health lesson", "Reviewed class transcript.", private_catalog=True)
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "configured")
     monkeypatch.setattr(video, "find_youtube_lesson", lambda *args: ("7", lesson))
-    monkeypatch.setattr(video, "_title", lambda vid: lesson.title)
+    monkeypatch.setattr(video, "_metadata", lambda vid: (lesson.title,None))
     observe = Mock(side_effect=AssertionError("A class-private video must not leave Lulia for media analysis"))
     monkeypatch.setattr(video, "_observe", observe)
     with pytest.raises(video.VideoReviewNeeded) as warning:
@@ -194,7 +194,7 @@ def test_live_search_skips_blocked_then_prefers_clear_over_warning(monkeypatch):
     monkeypatch.setattr(video,"find_youtube_lesson",lambda *args: ("4",None))
     candidates = ["bad00000000","mid00000000","yes00000000"]
     monkeypatch.setattr(video,"_search",lambda *args: candidates)
-    monkeypatch.setattr(video,"_title",lambda vid: "Classroom source")
+    monkeypatch.setattr(video,"_metadata",lambda vid: ("Classroom source",None))
     decisions = dict(zip(candidates,["block","review","allow"]))
     monkeypatch.setattr(video,"_observe",lambda vid,*args: video.Assessment(decisions[vid],True,"Observed facts"))
     assert video.resolve_youtube_lesson("teacher","class","history")[1].youtube_id == candidates[2]
@@ -207,7 +207,7 @@ def test_live_search_skips_blocked_then_prefers_clear_over_warning(monkeypatch):
 def test_linked_video_is_verified_in_the_requested_language_or_fails_without_substitution(monkeypatch):
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "configured")
     monkeypatch.setattr(video, "find_youtube_lesson", lambda *args: ("5", None))
-    monkeypatch.setattr(video, "_title", lambda vid: "The Water Cycle")
+    monkeypatch.setattr(video, "_metadata", lambda vid: ("The Water Cycle",None))
     requested = "Teach123abc"
     other = "Other123abc"
     search = Mock(return_value=[other, requested])
@@ -231,12 +231,12 @@ def test_alternative_skips_repeated_catalog_and_live_results_before_inspection(m
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-only")
     monkeypatch.setattr(video, "find_youtube_lesson", Mock(return_value=("5", rejected)))
     monkeypatch.setattr(video, "_search", Mock(return_value=[rejected.youtube_id, alternative]))
-    title = Mock(return_value="A different water cycle lesson")
+    title = Mock(return_value=("A different water cycle lesson","Science Studio"))
     observe = Mock(return_value=video.Assessment("allow", True, "Observed teaching."))
-    monkeypatch.setattr(video, "_title", title)
+    monkeypatch.setattr(video, "_metadata", title)
     monkeypatch.setattr(video, "_observe", observe)
     _, chosen = video.resolve_youtube_lesson("teacher", "class", "water cycle", (rejected.youtube_id,))
-    assert chosen.youtube_id == alternative
+    assert chosen.youtube_id == alternative and chosen.creator == "Science Studio"
     title.assert_called_once_with(alternative)
     observe.assert_called_once_with(alternative, "water cycle", "5", "English")
 

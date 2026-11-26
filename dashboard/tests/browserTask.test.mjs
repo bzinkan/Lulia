@@ -36,7 +36,7 @@ test('a YouTube command uses the chosen class to make one native worksheet witho
   task.worksheetProgress(taskId, 'a', {status:'complete'});
   assert.match(task.state().status, /ready/);
   const snapshot = panelSnapshot(task.state());
-  assert.deepEqual(snapshot.worksheetVideo, {title:video.title,url:video.url});
+  assert.deepEqual(snapshot.worksheetVideo, {title:video.title,url:video.url,gradeFit:'Selected for grade 3'});
   assert.equal(snapshot.worksheetThreadId, 't');
   assert.equal(task.state().phase,'done');
 });
@@ -73,7 +73,7 @@ test('a video-only command returns a reviewed watch link without creating a work
   assert.equal(calls.length,3);
   assert.deepEqual(calls[1].body,{topic:proposal.topic,operation_id:calls[2].body.operation_id,video_language:'en'});
   assert.equal(panelSnapshot(task.state()).videoFound,true);
-  assert.deepEqual(panelSnapshot(task.state()).worksheetVideo,{url:video.url,title:video.title});
+  assert.deepEqual(panelSnapshot(task.state()).worksheetVideo,{url:video.url,title:video.title,gradeFit:'Selected for grade 5'});
   assert.equal(panelSnapshot(task.state()).worksheetThreadId,undefined);
   assert.equal(task.state().material,null);
   assert.equal(task.state().phase,'choose_video');

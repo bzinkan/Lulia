@@ -81,3 +81,24 @@ def get_fact(teacher_id, class_id, item_id):
         if not row:
             raise LookupError("Saved recommendation unavailable.")
         return dict(row)
+
+
+def list_quill_reports(teacher_id, class_id=None):
+    """Index previously confirmed class totals without exposing a raw source export."""
+    with transaction() as cur:
+        if class_id:
+            cur.execute("SELECT 1 FROM classes WHERE teacher_id=%s AND class_id=%s AND archived_at IS NULL",
+                        (teacher_id, class_id))
+            if not cur.fetchone():
+                raise LookupError("Class unavailable.")
+        sql = """SELECT i.item_id::text AS id, i.class_id::text, c.name AS class_name, i.facts AS fact
+                 FROM lulia_items i
+                 JOIN classes c ON c.class_id=i.class_id AND c.teacher_id=i.teacher_id
+                 WHERE i.teacher_id=%s AND c.archived_at IS NULL AND i.kind='browser_coaching'
+                   AND i.facts->>'source'='quill'"""
+        params = [teacher_id]
+        if class_id:
+            sql += " AND i.class_id=%s"
+            params.append(class_id)
+        cur.execute(sql + " ORDER BY i.created_at DESC, i.item_id", params)
+        return cur.fetchall()

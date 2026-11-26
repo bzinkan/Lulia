@@ -30,7 +30,9 @@ def _check_scope(scope, create):
         if create:
             cur.execute("""INSERT INTO browser_pilot_tasks(task_id,teacher_id,class_id)
                            SELECT %s,teacher_id,class_id FROM classes WHERE teacher_id=%s AND class_id=%s
-                               AND archived_at IS NULL ON CONFLICT (task_id) DO UPDATE SET refused_before_call=FALSE
+                               AND archived_at IS NULL ON CONFLICT (task_id) DO UPDATE SET refused_before_call=FALSE,
+                                outcome=CASE WHEN browser_pilot_tasks.refused_before_call AND browser_pilot_tasks.outcome='failed'
+                                             THEN 'active' ELSE browser_pilot_tasks.outcome END
                                WHERE browser_pilot_tasks.teacher_id=EXCLUDED.teacher_id
                                  AND browser_pilot_tasks.class_id=EXCLUDED.class_id""", scope)
         cur.execute("""SELECT 1 FROM browser_pilot_tasks p JOIN classes c USING(class_id,teacher_id)
@@ -53,9 +55,9 @@ def planned(steps, reply_kind):
     kind = next((s for s in kinds if s in steps), steps[0] if steps else reply)
     with transaction() as cur:
         cur.execute("""UPDATE browser_pilot_tasks SET kind=CASE WHEN kind='planning' THEN %s ELSE kind END,
-                       last_step=CASE WHEN %s THEN 'clarification' ELSE %s END,
+                       last_step=CASE WHEN %s THEN 'clarification' ELSE %s END,site_planned=site_planned OR %s,
                        updated_at=now() WHERE task_id=%s""",
-                    (kind, not steps and reply == "clarification", steps[-1] if steps else reply, task_id()))
+                    (kind, not steps and reply == "clarification", steps[-1] if steps else reply, "work_on_site" in steps, task_id()))
     if not steps and reply == "answer":
         finish("completed")
 
@@ -118,3 +120,11 @@ def _finish(cur, outcome, last_step):
                    WHERE task_id=%s AND outcome NOT IN ('completed','stopped','blocked')
                      AND (%s <> 'completed' OR last_step IS DISTINCT FROM 'clarification')
                      AND (%s::text IS NULL OR last_step=%s)""", (outcome, task_id(), outcome, last_step, last_step))
+    if cur.rowcount and outcome in ("failed", "blocked", "uncertain", "stopped"):
+        # The global Stop endpoint is also available while a model call is in flight.
+        # Persist the stop and clear its lease in the same transaction as the pilot outcome.
+        from src.lms_agents.tools import browser_site_runs
+        browser_site_runs.stop_clock(cur, task_id())
+        run = browser_site_runs.read(cur, task_id())
+        if run and run["state"] not in browser_site_runs.TERMINAL:
+            browser_site_runs.change(cur, run, "stopped", outcome)

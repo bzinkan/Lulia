@@ -10,6 +10,7 @@ import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import ClassListEditor from '@/components/classes/ClassListEditor';
 import ImportedReports from '@/components/report-share/ImportedReports';
+import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
 import ClassFiles from '@/components/exports/ClassFiles';
 import Gradebook from '@/components/gradebook/Gradebook';
@@ -215,7 +216,8 @@ function Folder({id}) {
   const params=useSearchParams(), receipt=params.get('receipt'), wanted=params.get('tab');
   const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
   const config = useReportShareConfig();
-  const reportsEnabled = config.browserAssistantEnabled && config.approvedProviders.includes('ixl') && config.approvedReportModes.ixl?.includes('growth');
+  const reportFolders = enabledReportFolders(config);
+  const reportsEnabled = reportFolders.length > 0;
   const [tab, setTab] = useState('week');
   const [folder, setFolder] = useState(null);
   const [error, setError] = useState(null);
@@ -290,7 +292,8 @@ function Folder({id}) {
       {tab === 'grades' && <>{config.browserAssistantEnabled && receipt && <SiteResults key={receipt} classId={id} receipt={receipt}/>}
         <Grades classId={id} className={folder.name} />
         {config.browserAssistantEnabled && !receipt && <SiteResults key={id} classId={id}/>}</>}
-      {tab === 'reports' && (reportsEnabled ? <ImportedReports key={id} classId={id}/> : <p>{config.loading ? 'Loading reports…' : 'Imported reports are unavailable.'}</p>)}
+      {tab === 'reports' && (reportsEnabled ? <ImportedReports key={id} classId={id} className={folder.name}
+        folders={reportFolders} provider={params.get('provider')} reportId={params.get('report')}/> : <p>{config.loading ? 'Loading reports…' : 'Imported reports are unavailable.'}</p>)}
       {tab === 'students' && (
         <div>
           <div className="flex justify-end mb-3">

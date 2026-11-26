@@ -1,6 +1,10 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { apiFetch } from '@/lib/api';
+import { quillReportHref } from '@/lib/growthReportLinks.mjs';
+import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import { catalog, supportedReports } from './reportEvidence.mjs';
 import { MAX_EXPORT_BYTES, approvedBrowserFact, parseReportExport, rankReportNeeds, summarizeReportExport, validReportPeriod } from './reportImport.mjs';
 
@@ -8,11 +12,11 @@ const INPUT = 'mt-1 block w-full rounded-lg border border-[var(--border)] bg-whi
 const SKILLS = Object.values(catalog).map(([label]) => label).sort();
 const numeric = value => value === '' ? NaN : Number(value);
 
-export default function ReportFileReview({ className, allowedProviders = [], onUseBrowserEvidence }) {
+export default function ReportFileReview({ classId, className, allowedProviders = [], onUseBrowserEvidence, onReportSaved }) {
   const providers = allowedProviders.filter(id => id === 'ixl' || id === 'quill');
   const [choice, setChoice] = useState('');
   const provider = providers.includes(choice) ? choice : providers[0];
-  if (!provider || !onUseBrowserEvidence) return null;
+  if (!provider || (!onUseBrowserEvidence && !(provider === 'quill' && classId))) return null;
   return (
     <section aria-label="Class report evidence" className="space-y-3 rounded-xl border border-[var(--border)] p-3">
       <h3 className="font-semibold">Use class results with Lulia</h3>
@@ -21,12 +25,20 @@ export default function ReportFileReview({ className, allowedProviders = [], onU
           {providers.map(id => <option key={id} value={id}>{supportedReports[id].name}</option>)}
         </select>
       </label>
-      <EvidenceForm key={provider} provider={provider} className={className} onUse={onUseBrowserEvidence} />
+      <EvidenceForm key={provider + ':' + classId} provider={provider} classId={classId} className={className}
+        onUse={onUseBrowserEvidence} onReportSaved={onReportSaved} />
     </section>
   );
 }
 
-function EvidenceForm({ provider, className, onUse }) {
+function EvidenceForm({ provider, classId, className, onUse, onReportSaved }) {
+  const browser = useBrowserTask();
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const [receipt, setReceipt] = useState(null);
   const [method, setMethod] = useState('csv');
   const [data, setData] = useState(null);
   const [sourceClass, setSourceClass] = useState('');
@@ -58,6 +70,30 @@ function EvidenceForm({ provider, className, onUse }) {
   const numerator = method === 'csv' ? summary?.numerator : numeric(below);
   const denominator = method === 'csv' ? summary?.denominator : numeric(scored);
   const fact = approvedBrowserFact({ source: provider, method, skill, numerator, denominator, dateFrom: from, dateTo: to, target: numeric(target) });
+  const factKey = JSON.stringify(fact);
+  const saved = receipt?.factKey === factKey ? receipt : null;
+  async function saveReport() {
+    if (!fact || provider !== 'quill' || !classId || busy || saved) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await apiFetch('/api/v1/lulia/browser-coaching/' + encodeURIComponent(classId), {
+        method:'POST', body:JSON.stringify({fact, reviewed:true}),
+      });
+      if (!active.current) return;
+      setReceipt({factKey, id:result.item_id});
+      onReportSaved?.();
+      try {
+        await browser?.quillReportSaved?.(result.item_id, fact, classId);
+      } catch {
+        if (active.current) setNotice('Open the saved report to continue your task in Lulia.');
+      }
+    } catch {
+      if (active.current) setNotice('Couldn’t save this class report. Your reviewed totals are ready to retry.');
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
   async function chooseFile(e) {
     const file = e.target.files?.[0];
     const serial = ++request.current;
@@ -88,6 +124,7 @@ function EvidenceForm({ provider, className, onUse }) {
 
   return (
     <fieldset disabled={busy} className="space-y-3 text-sm">
+      {provider === 'quill' && classId && <p>Review the class totals here. The CSV and student rows stay in this browser.</p>}
       <label className="block">Evidence
         <select className={INPUT} value={method} onChange={e => { setMethod(e.target.value); setNotice(''); }}>
           <option value="csv">{provider === 'ixl' ? 'Score Grid CSV' : 'Quill Premium Data Export CSV'}</option>
@@ -149,8 +186,15 @@ function EvidenceForm({ provider, className, onUse }) {
         </div>}
         <p>{fact ? source + ' · ' + skill + ' · ' + numerator + ' of ' + denominator + ' below ' + target + ' · ' + from + ' through ' + to + ' · ' + destination
           : 'Choose a skill and report dates. A class summary needs at least five scored learners.'}</p>
-        <button type="button" disabled={!fact || busy} onClick={useEvidence}
-          className="rounded-lg bg-[#a84934] px-3 py-2 font-semibold text-white disabled:opacity-50">Confirm and use class summary</button>
+        {provider === 'quill' && classId && <div className="space-y-2">
+          <button type="button" disabled={!fact || busy || Boolean(saved)} onClick={saveReport}
+            className="rounded-lg bg-[#a84934] px-3 py-2 font-semibold text-white disabled:opacity-50">
+            {saved ? 'Quill report saved' : 'Save reviewed Quill report'}
+          </button>
+          {saved && <p role="status">Saved under {destination} → Reports → Quill and in Library. <Link className="underline" href={quillReportHref(classId, saved.id)}>Open saved report</Link></p>}
+        </div>}
+        {onUse && <button type="button" disabled={!fact || busy} onClick={useEvidence}
+          className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold disabled:opacity-50">Confirm and use class summary</button>}
       </>}
       {notice && <p role="status">{notice}</p>}
     </fieldset>

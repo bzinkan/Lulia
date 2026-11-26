@@ -25,6 +25,24 @@ let siteKey='';
 let trailKey='';
 let submitting = null;
 let displayedVideo = '';
+let clockKey='',clockStart=0,lastAnnouncement='',specialCommand=null;
+const setText=(id,value)=>{if(el(id).textContent!==value)el(id).textContent=value;};
+function showState(next,label,heading,detail,timing='') {
+  const card=el('taskCard');
+  card.dataset.state=label;
+  setText('taskState',label);setText('taskHeading',heading);setText('status',detail && detail!==heading?detail:'');
+  const key=timing && JSON.stringify([next.pair,next.attachment?.id,next.snapshot.taskId,next.siteWork?.sessionId,timing]);
+  if(key!==clockKey) {
+    clockKey=key;
+    const since=timing==='Working'?next.siteWork?.startedAt:next.siteWork?.updatedAt;
+    clockStart=key ? Number.isFinite(since) && since<=Date.now()?since:Date.now() : 0;
+  }
+  const seconds=clockStart ? Math.floor((Date.now()-clockStart)/1000) : 0;
+  el('elapsed').hidden=seconds<10;
+  if(seconds>=10) setText('elapsed',Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s');
+  const announce=[label,heading,detail].filter((value,i,all)=>value && all.indexOf(value)===i).join('. ');
+  if(lastAnnouncement!==announce) {lastAnnouncement=announce;setText('announce',announce);}
+}
 
 function resetForm() {
   previewNonce = '';
@@ -59,9 +77,8 @@ function render(next) {
   const needsTeacher = held || next.optioncReview || ['review','private'].includes(next.siteWork?.stage) ||
     ['review','choose'].includes(next.practice?.stage) || next.snapshot.videoChoicePending ||
     (!!paired && (target?.mode==='export' || target?.provider==='classdojo'));
-  const targetStatus = away ? 'You switched tabs. Still attached to ' : needsTeacher ? 'Waiting for you · ' :
-    working || next.siteWork || next.optioncWorking ? 'Working in ' : 'Attached to ';
-  const targetText = targetStatus + hostname + (room ? ' · '+room : '');
+  const targetStatus = away ? (next.focus?.activeSite ? 'You’re viewing '+next.focus.activeSite+'. Still attached to ' : 'You switched tabs. Still attached to ') : 'Attached to ';
+  const targetText = targetStatus + hostname;
   el('workingTarget').hidden = !target;
   el('workingTarget').dataset.host = target?.host || '';
   if (el('targetLabel').textContent !== targetText) el('targetLabel').textContent = targetText;
@@ -84,7 +101,12 @@ function render(next) {
     el('classPicker').hidden = !hasClasses;
     el('open').hidden = !hasClasses;
     el('class').replaceChildren(new Option('Choose a class', ''));
-    next.choices.forEach(c => el('class').add(new Option(c.name + (c.tabId ? ' · tab ' + c.tabId : ''), c.key)));
+    next.choices.forEach(c => {
+      const duplicate=c.tabId && next.choices.some(other=>other!==c && other.name===c.name);
+      const option=new Option(c.name+(duplicate?' · tab '+c.tabId:''),c.key);
+      if (c.tabId) option.dataset.tabId=c.tabId;
+      el('class').add(option);
+    });
   }
   el('class').value = next.pair;
   el('pageSafety').hidden = !held;
@@ -108,7 +130,7 @@ function render(next) {
   if (video && next.snapshot.videoFound && resultKey !== displayedVideo) {
     requestAnimationFrame(() => {
       const typing = document.activeElement === el('command') && el('command').value.trim();
-      if (!typing && displayedVideo === resultKey) el('videoResult').scrollIntoView({block:'nearest'});
+      if (!typing && displayedVideo === resultKey) document.querySelector('main').scrollTop=0;
     });
   }
   displayedVideo = resultKey;
@@ -124,6 +146,11 @@ function render(next) {
   if (held) {
     if (el('pageSafety').parentElement!==el('attention')) el('attention').prepend(el('pageSafety'));
     const warn = safety.verdict === 'warn';
+    if (!warn) {
+      el('workingTarget').hidden=true;
+      el('workingTarget').dataset.host='';
+      el('targetLabel').textContent='';
+    }
     const selectedClass = next.choices.find(c => c.key === next.pair)?.name || 'this class';
     const grade = safety.grade == null || safety.grade === '' ? 'grade unspecified'
       : safety.grade === 'K' ? 'Kindergarten' : 'Grade ' + safety.grade;
@@ -132,8 +159,11 @@ function render(next) {
     el('pageSafetyReason').textContent = safety.reason || 'Lulia stopped work on this page.';
     el('pageSafetyChoices').hidden = !warn || !paired || !safety.nonce;
     el('confirmPageSafety').textContent = 'Use this page for ' + label;
-    for (const id of ['conversation','siteWork','resources','practice','provider']) el(id).hidden = true;
+    for (const id of ['conversation','siteWork','resources','practice','provider','activity','moreTools','viewSiteResult','openWorksheet','createVideoSlides','openVideoSlides','openStudentSlides','retryWorksheet']) el(id).hidden = true;
     for (const id of ['source','capability','info','problem']) el(id).textContent = '';
+    showState(next,warn?'Waiting for you':'Stopped',el('pageSafetyTitle').textContent,'');
+    el('pageSafetyTitle').classList.add('panelTitle');
+    el('pageSafetyTitle').setAttribute('aria-hidden','true');
     return;
   }
   el('source').textContent = target ? '' : 'Click the Lulia toolbar icon on a teaching site to attach its tab.';
@@ -151,18 +181,30 @@ function render(next) {
   const receipt=next.siteReceipt;
   const step = next.practice;
   const stage = step?.stage;
-  const focus=site ? 'siteWork' : step ? 'practice' : next.snapshot.videoReviewPending ? 'videoReview'
-    : next.preview ? 'resources' : next.providerSteps ? 'provider' : receipt ? 'siteWork' : null;
+  const focus=next.preview || next.snapshot.phase==='find_resource' || next.matches.length ? 'resources' :
+    site ? 'siteWork' : step ? 'practice' : next.snapshot.videoReviewPending ? 'videoReview'
+    : ['fixture','export'].includes(target?.mode) ? 'provider' : target?.mode==='resource' ? 'siteWork' : null;
   // Keep the reading and keyboard order aligned. A regular poll must preserve focus in the active card.
-  for (const id of ['siteWork','practice','videoReview','resources','provider']) {
-    const target=el(id===focus ? 'attention' : 'tools');
-    if (el(id).parentElement!==target) target.append(el(id));
+  for (const id of ['siteWork','practice','videoReview','resources','provider','dojoChecklist','optioncGradeTask']) {
+    const specialist=id==='dojoChecklist' && target?.provider==='classdojo' || id==='optioncGradeTask' && target?.provider==='optionc';
+    const container=el(id===focus || specialist ? 'attention' : 'tools');
+    if (el(id).parentElement!==container) container.append(el(id));
   }
+  const actionsParent=el(site && focus==='resources'?'attention':'siteWork');
+  if (el('siteActions').parentElement!==actionsParent) actionsParent.append(el('siteActions'));
   el('siteWork').hidden=!paired || next.attachment?.mode!=='resource';
   el('workTab').hidden=next.siteArmed || away;
   el('siteStop').hidden=!next.siteArmed && !site;
   el('siteStop').textContent=site ? 'Stop task' : 'Release tab';
-  el('stop').hidden=!!site || !next.snapshot.taskId || next.snapshot.worksheetState === 'delayed';
+  const suspended=['paused','takeover'].includes(site?.stage);
+  el('sitePause').hidden=!site?.sessionId || suspended;
+  el('siteResume').hidden=!suspended || away;
+  el('siteResume').disabled=next.snapshot.phase==='site_recover_command';
+  el('siteResume').textContent=site?.reason==='step_limit'?'Continue with another step allowance':site?.reason==='verification'?'Check saved assignment':'Resume';
+  el('siteTakeover').hidden=!site?.sessionId || site.stage!=='planning' || away;
+  el('siteConfirm').disabled=!!away;
+  el('siteChoose').disabled=!!away;
+  el('stop').hidden=!!site || !next.snapshot.working && !waiting;
   el('siteChoices').hidden=site?.stage!=='private';
   el('siteReview').hidden=site?.stage!=='review';
   el('sitePolicyLine').textContent=next.sitePolicy?.reason || '';
@@ -176,14 +218,16 @@ function render(next) {
   } else if (site?.stage==='private') siteTitle='Choose the recipient or class';
   else if (site?.stage==='sent') siteTitle='Checking for confirmation on the site';
   else if (site?.opening) siteTitle='Opening “'+site.opening+'”';
-  else if (site) siteTitle='Checking the next teaching control';
+  else if (suspended) siteTitle=site.reason==='takeover'?'Complete this step on the teaching tab':'Tab work paused';
+  else if (site) siteTitle=site.detail || 'Checking the next teaching control';
   else if (receipt) siteTitle=({verified:'The site confirmed the change',uncertain:'The change is unconfirmed',
     blocked:'The site task could not continue',complete:'Site review complete',stopped:'Site work stopped'})[receipt.status];
   else if (next.siteCapabilities?.read===false) siteTitle='Use this teaching site directly';
   el('siteTitle').textContent=siteTitle;
   const evidence=receipt ? [receipt.detail,receipt.evidence].filter(Boolean).join(' ') : '';
   el('siteEvidence').textContent=evidence;
-  const trail=site?.trail || receipt?.trail || [];
+  const recentTrail=site?.trail || receipt?.trail;
+  const trail=recentTrail?.length ? recentTrail : next.snapshot.siteActivity || [];
   const tk=JSON.stringify(trail);
   if (tk!==trailKey) {
     trailKey=tk;
@@ -245,26 +289,31 @@ function render(next) {
   }
   el('report').hidden = !fixture || !paired;
   el('import').hidden = next.attachment?.mode !== 'export' || !paired;
-  el('import').textContent = provider === 'IXL' && next.snapshot.classGrowthAvailable ? 'Import IXL Score Grid' : 'Review an export in Lulia';
-  el('growthSaved').hidden = !paired || provider !== 'IXL' || !next.snapshot.growthReportId;
-  el('openGrowthReport').onclick = () => act('openGrowthReport',{reportId:next.snapshot.growthReportId});
+  el('import').textContent = provider === 'IXL' && next.snapshot.classGrowthAvailable ? 'Import IXL Score Grid' : 'Import '+provider+' report in Lulia';
+  const reportId=provider==='IXL'?next.snapshot.growthReportId:quillTab?next.snapshot.quillReportId:null;
+  el('growthSaved').hidden = !paired || !reportId;
+  el('openGrowthReport').onclick = () => act(quillTab?'openQuillReport':'openGrowthReport',{reportId});
   el('guide').hidden = next.attachment?.mode !== 'export';
-  el('guide').textContent = quillTab ? 'Export instructions (Quill Premium)' : 'How to download from IXL';
+  el('guide').textContent = quillTab ? 'How to download from Quill Premium' : 'How to download the CSV from IXL';
+  setText('growthDestination',reportId ? 'Saved to '+room+' → Reports → '+provider : '');
   el('guide').href = next.attachment?.provider === 'ixl'
     ? 'https://www.ixl.com/help-center/article/2441328/how_do_i_export_my_students__scores'
     : 'https://support.quill.org/en/articles/1049942-how-do-i-use-the-data-export-feature-quill-premium';
-  const mk = JSON.stringify(next.snapshot.messages);
+  const localScope=JSON.stringify([next.pair,next.attachment?.id]);
+  if (specialCommand && specialCommand.scope!==localScope) specialCommand=null;
+  const history=specialCommand ? [...next.snapshot.messages,{role:'user',text:specialCommand.text}] : next.snapshot.messages;
+  const mk = JSON.stringify(history);
   if (messagesKey !== mk) {
     messagesKey = mk;
     const list = el('messages');
-    list.replaceChildren(...next.snapshot.messages.map(m => {
+    list.replaceChildren(...history.map(m => {
       const row = document.createElement('li'), who = document.createElement('strong');
       who.textContent = m.role === 'user' ? 'You' : 'Lulia';
       row.append(who, document.createTextNode(m.text)); return row;
     }));
     list.scrollTop = list.scrollHeight;
   }
-  progress.hidden = !!site || (!working && !status);
+  progress.hidden=false;
   const matchKey = JSON.stringify(next.matches);
   if (next.filters.length && !el('query').value) el('query').value = next.query;
   const fk = JSON.stringify(next.filters);
@@ -296,6 +345,49 @@ function render(next) {
     el('checked').checked = false;
   }
   el('info').textContent = site || next.info===receipt?.detail || next.info===next.sitePolicy?.reason ? '' : next.info || '';
+  el('viewSiteResult').hidden=!paired || !next.snapshot.siteResultId;
+  const phase=next.snapshot.phase || '';
+  const uncertain=receipt && ['uncertain','blocked'].includes(receipt.status) || /error|failed|delayed|unconfirmed/.test(phase);
+  const verifying=site?.stage==='sent' || stage==='sent' || phase==='site_saving';
+  const waitForChoice=needsTeacher || phase==='site_waiting' || next.preview || choosing;
+  const saved=!!next.snapshot.siteResultId || !!reportId || phase==='done' && (!!next.snapshot.worksheetThreadId || !!next.snapshot.videoSlidesId);
+  let label=uncertain?'Needs checking':suspended?'Paused':verifying?'Verifying':saved?'Saved':waitForChoice?'Waiting for you':
+    working || site || next.optioncWorking?'Working':receipt?.status==='stopped' || phase==='stopped'?'Stopped':'Ready';
+  if (away && site) label='Waiting for you';
+  const gradeStatus=target?.provider==='optionc' ? el('optioncStatus').textContent : '';
+  const gradeButtons=el('optioncActions');
+  if (gradeStatus) {
+    if (/saved in lulia|already verified|receipt is saved/i.test(gradeStatus)) label='Saved';
+    else if (/stopped/i.test(gradeStatus)) label='Stopped';
+    else if (/paused/i.test(gradeStatus) || /resume/i.test(el('optioncPause').textContent) && !el('optioncPause').hidden) label='Paused';
+    else if (/verifying|checking.*scores/i.test(gradeStatus)) label='Verifying';
+    else if (gradeButtons.querySelector('button,select,input')) label=gradeButtons.textContent.includes('Review again')?'Needs checking':'Waiting for you';
+    else if (!el('optioncStop').hidden || next.optioncWorking) label='Working';
+  }
+  if (suspended && site.reason==='takeover') label='Waiting for you';
+  if (suspended && site.reason==='verification') label='Needs checking';
+  if (target?.provider==='classdojo') {
+    const message=el('dojoStatus').textContent;
+    label=message.startsWith('Teacher confirmed')?'Saved':message.startsWith('Finding')?'Working':message?'Waiting for you':'Ready';
+  }
+  let heading=!paired?'Choose your class':away && target?'Return to '+hostname+' to continue':
+    site || receipt ? siteTitle : next.snapshot.videoReviewPending?'Review the video for your class':
+    choosing?'Use this video?':video?'Your source video':target?.provider==='optionc'?'OptionC grade entry':
+    target?.provider==='classdojo'?'ClassDojo points':focus==='provider'?el('providerTitle').textContent:
+    next.preview?'Review the selected passage':step?el('practiceTitle').textContent:
+    focus==='siteWork'?siteTitle:next.snapshot.worksheetThreadId?'Your worksheet':!target?'Attach a teaching tab':
+    working?'Working on your request':'Ready for your command';
+  const visibleTitle={siteWork:'siteTitle',practice:'practiceTitle',provider:'providerTitle',optioncGradeTask:'optioncTitle',videoReview:'videoReviewTitle'};
+  for(const id of Object.values(visibleTitle)) el(id).classList.toggle('panelTitle',el(id).textContent===heading);
+  const statusDetail=gradeStatus || target?.provider==='classdojo' ? '' : site ? (suspended?site.detail:site.opening?'':next.snapshot.status) : next.snapshot.videoChoicePending?'':status;
+  showState(next,label,heading,statusDetail,['Working','Verifying','Waiting for you'].includes(label) && (site || working || next.optioncWorking) ? label : '');
+  el('working').hidden=!['Working','Verifying'].includes(label);
+  el('ask').querySelector('button.primary').disabled=phase!=='site_recover_command' && (working || !!site || !!next.optioncWorking);
+  el('command').placeholder=phase==='site_recover_command' ? 'Enter the original instruction to resume' : '';
+  el('capability').hidden=!!site || !!video || !!receipt || !!next.preview || !!step || !paired;
+  el('activity').hidden=!(next.snapshot.messages.length || trail.length || specialCommand?.scope===JSON.stringify([next.pair,next.attachment?.id]));
+  el('moreTools').hidden=!paired || !(target?.mode==='resource' || !el('markLabel').hidden);
+  setText('videoCredit',video?[video.creator || video.channel,video.gradeFit || (video.grade_level?'Selected for grade '+video.grade_level:room?'Selected for '+room:'')].filter(Boolean).join(' · '):'');
 }
 function act(type, data = {}) {
   if (pending && type === 'state') return Promise.resolve(false);
@@ -354,8 +446,10 @@ el('videoChoices').onclick = event => {
 el('createVideoSlides').onclick = () => submitTask('createVideoSlides');
 el('openVideoSlides').onclick = () => act('openVideoSlides');
 el('openStudentSlides').onclick = () => act('openStudentSlides');
-el('workTab').onclick=()=>act('workTab');
+el('workTab').onclick=async()=>{if(await act('workTab') && state?.siteArmed && !state.siteWork) el('command').focus();};
 el('siteStop').onclick=()=>act('siteStop');
+for(const id of ['sitePause','siteResume','siteTakeover']) el(id).onclick=()=>act(id,{sessionId:state.siteWork?.sessionId,revision:state.siteWork?.revision});
+el('viewSiteResult').onclick=()=>act('openSiteResult',{siteResultId:state.snapshot.siteResultId});
 el('siteConfirm').onclick=()=>act('siteConfirm',{nonce:state.siteWork?.nonce,confirmed:true});
 el('siteChoices').onsubmit=e=>{
   e.preventDefault();
@@ -392,10 +486,15 @@ el('ask').onsubmit = async e => {
   e.preventDefault();
   if (dojo.handles(el('command').value)) {
     const command=el('command').value;
+    specialCommand={scope:JSON.stringify([state.pair,state.attachment?.id]),text:command};
     el('command').value='';
     await dojo.start(command); return;
   }
-  if (optionC.start(el('command').value)) {el('command').value='';return;}
+  if (optionC.start(el('command').value)) {
+    specialCommand={scope:JSON.stringify([state.pair,state.attachment?.id]),text:el('command').value};
+    el('command').value='';return;
+  }
+  specialCommand=null;
   if (await submitTask('command',{text:el('command').value})) el('command').value = '';
 };
 el('search').onsubmit = e => {

@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.lms_agents.routers import class_growth_reports, student_practice as practice
+from src.lms_agents.routers import browser_coaching, class_growth_reports, student_practice as practice
 from src.lms_agents.tools import auth, lulia_ask, practice_history
 from src.lms_agents.tools.google_integration_sync import transaction
 from src.lms_agents.tools.roster_privacy import load_roster
@@ -80,6 +80,7 @@ def classroom(monkeypatch):
     app = FastAPI()
     app.include_router(practice.router, prefix="/api/v1")
     app.include_router(class_growth_reports.router, prefix="/api/v1")
+    app.include_router(browser_coaching.router, prefix="/api/v1")
     with transaction() as cur:
         for identity in (teacher, other):
             cur.execute("INSERT INTO teachers(teacher_id,email,name) VALUES (%s,%s,'Fictional teacher')",
@@ -92,7 +93,7 @@ def classroom(monkeypatch):
     with TestClient(app) as client:
         def request(method, path="", data=None, *, as_teacher=teacher, which=class_id):
             headers = {"Authorization": "Bearer " + auth.make_token(as_teacher, as_teacher + "@test.example")} if as_teacher else {}
-            base = "/api/v1/lulia" if path == "/imported-reports" else f"/api/v1/lulia/practice/{which}"
+            base = "/api/v1/lulia" if path == "/imported-reports" or path.startswith("/browser-coaching/") else f"/api/v1/lulia/practice/{which}"
             return client.request(method, base + path, json=data, headers=headers)
 
         plan = {"operation_id": str(uuid4()), "student_id": student, "provider": "ixl", "skill": "Unit rates",
@@ -338,3 +339,29 @@ def test_class_growth_coverage_and_model_aggregates(classroom, monkeypatch):
     assert request("POST", path, {**report, "operation_id": str(uuid4())}).status_code == 200
     insight, = request("GET").json()["insights"]
     assert "reviewed IXL class reports with Lulia on 2 days" in insight["text"]
+
+
+def test_quill_reviewed_report_index_uses_existing_class_scoped_facts(classroom, monkeypatch):
+    request, teacher, other, cid, second, *_ = classroom
+    base = "/browser-coaching"
+    fact = {"source": "quill", "method": "csv", "skill": "Sentence combining", "dateFrom": "2026-10-01",
+            "dateTo": "2026-10-31", "target": 75, "numerator": 3, "denominator": 9}
+    payload = {"reviewed": True, "fact": fact}
+    path = base + "/" + cid
+    index = base + "/quill-reports"
+    first = request("POST", path, payload).json()["item_id"]
+    assert request("POST", path, payload).json()["item_id"] == first
+    assert request("POST", path, {**payload, "fact": {**fact, "student_rows": []}}).status_code == 422
+    assert request("POST", path, {**payload, "reviewed": False}).status_code == 422
+    another = request("POST", base + "/" + second, {**payload, "fact": {**fact, "dateTo": "2026-11-01"}}).json()["item_id"]
+    assert request("POST", path, {**payload, "fact": {**fact, "source": "ixl"}}).status_code == 200
+    result = request("GET", index + "?class_id=" + cid).json()["reports"]
+    assert result == [{"id": first, "class_id": cid, "class_name": "Fictional section", "fact": fact}]
+    assert {r["id"] for r in request("GET", index).json()["reports"]} == {first, another}
+    assert request("GET", path + "/" + first).json()["fact"] == fact
+    assert request("GET", base + "/" + second + "/" + first).status_code == 404
+    assert request("GET", index, as_teacher=other).json() == {"reports": []}
+    assert request("GET", index + "?class_id=" + cid, as_teacher=other).status_code == 404
+    assert request("GET", index, as_teacher=None).status_code == 401
+    monkeypatch.setenv("LULIA_REPORT_SHARE_MODES", "ixl:growth")
+    assert request("GET", index).status_code == 404

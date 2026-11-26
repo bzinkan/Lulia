@@ -10,8 +10,9 @@ export async function assertWorkingTarget(api, {windowId, tabId, origin, attachm
       state.attached.tabId !== tabId) throw new Error('The tab or class changed. Review the task again.');
   if (tab.windowId !== windowId || !tab.active || !win.focused)
     throw new Error('Return to the attached tab to continue.');
-  if (tab.status === 'loading' || !tab.url || new URL(tab.url).origin !== origin ||
-      (tab.pendingUrl && tab.pendingUrl !== tab.url)) throw new Error('The destination changed. Review the current page again.');
+  if (tab.status==='loading' || (tab.pendingUrl && tab.pendingUrl!==tab.url))
+    throw Object.assign(new Error('The destination changed. Wait for it to finish loading.'),{code:'TARGET_LOADING'});
+  if (!tab.url || new URL(tab.url).origin!==origin) throw new Error('The destination changed. Review the current page again.');
 }
 
 // Grouping is optional. Only undo the single-tab group we created if the teacher

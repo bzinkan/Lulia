@@ -74,6 +74,10 @@ export function classPointsPanel(el, request) {
       if (ticket!==version) return;
       renderRoster(source,reply.awarded);
       status.textContent='Teacher confirmed · '+source.title+'. '+status.textContent.slice(source.title.length+3);
+      const open=document.createElement('button'),savedId=operationId;
+      open.type='button';open.textContent='View full results in Lulia';
+      open.onclick=()=>request('openTeachingResults',{provider:'classdojo',operationId:savedId}).catch(e=>{status.textContent=e.message;});
+      rows.append(open);
     } catch (e) { if (ticket===version) { confirm.disabled=false; status.textContent=e.message; } }
   };
   return {sync,start,handles:text=>!!scope && /\b(?:points?|award|reward)\b/i.test(text)};

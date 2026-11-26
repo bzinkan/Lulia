@@ -1,8 +1,9 @@
 // A first-party dashboard tab is the authority for a Chrome side panel. Each port is scoped
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, gradeLevel, onCommand, onResource, onStop,
-  onReady, onImport, onGrowthReport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect, onTeacherSiteRequest,
-  onOpenTaskResult,onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onChooseVideo,onRetryVideoMaterial,onSourceSafetyStop,onExtensionUpdateRequired}, runtime = globalThis.chrome?.runtime) {
+  onReady, onImport, onGrowthReport, onQuillReport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect, onTeacherSiteRequest,
+  onOpenTaskResult,onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onChooseVideo,onRetryVideoMaterial,onSourceSafetyStop,onExtensionUpdateRequired,
+  onSiteProgress,onSiteReviewedPassage,onOpenSiteResult,onOpenTeachingResults}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
   const ready = new Set();
   const retries = new Map();
@@ -84,14 +85,23 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
           else onCommand?.(msg.text,{provider:['ixl','quill','youtube'].includes(msg.attachedProvider) ? msg.attachedProvider : null,
             ...(msg.attachedProvider === 'youtube' && typeof msg.attachedVideoId === 'string' &&
               /^[\w-]{11}$/.test(msg.attachedVideoId) && {attachedVideoId:msg.attachedVideoId}),
-            hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true});
+            hasSiteAttachment:msg.hasSiteAttachment === true || msg.siteArmed === true,
+            ...(msg.siteArmed === true && !msg.attachedProvider && {siteArmed:true})});
         } finally { receivingCommand = null; }
-      } else if ((msg.type === 'siteObservation' || msg.type === 'siteResult') && !onReading) {
+      } else if (['siteObservation','siteResult','siteReviewedPassage','sitePaused','siteResumed','siteWaiting','siteContinued'].includes(msg.type) && !onReading) {
         if (siteOwner?.port !== port || msg.taskId !== siteOwner.taskId || msg.taskId !== snapshot.taskId || !msg.sessionId) return;
         if (siteOwner.sessionId && siteOwner.sessionId !== msg.sessionId) return;
         siteOwner.sessionId = msg.sessionId;
         if (msg.type === 'siteObservation') onSiteObservation?.(msg);
-        else onSiteOutcome?.(msg);
+        else if (msg.type === 'siteResult') onSiteOutcome?.(msg);
+        else if (msg.type === 'siteReviewedPassage') onSiteReviewedPassage?.(msg);
+        else onSiteProgress?.(msg);
+      } else if (msg.type === 'openSiteResult' && !onReading && msg.taskId===snapshot.taskId &&
+                 msg.siteResultId && msg.siteResultId===snapshot.siteResultId) {
+        onOpenSiteResult?.(msg.siteResultId);
+      } else if (msg.type === 'openTeachingResults' && !onReading && ['optionc','classdojo'].includes(msg.provider)
+                 && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(msg.operationId)) {
+        onOpenTeachingResults?.(msg.operationId);
       } else if (msg.type === 'sourceSafetyStop' && !onReading && msg.taskId === snapshot.taskId &&
                  (!siteOwner || siteOwner.port === port)) {
         siteOwner = null;
@@ -113,6 +123,8 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
       else if (msg.type === 'openImport' && !onReading && onImport) onImport(msg.provider);
       else if (msg.type === 'openGrowthReport' && !onReading && msg.reportId && msg.reportId === snapshot.growthReportId)
         onGrowthReport?.(msg.reportId);
+      else if (msg.type==='openQuillReport' && !onReading && msg.reportId && msg.reportId===snapshot.quillReportId)
+        onQuillReport?.(msg.reportId);
       else if ((msg.type === 'openReport' || msg.type === 'openImport') && !onReading) {
         if (onReport) onReport();
         else globalThis.location.assign('/dashboard?report=extension');
@@ -187,6 +199,19 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
     siteAction(packet) {
       if (siteOwner?.sessionId !== packet.sessionId) return Promise.resolve(false);
       return sendToSite('siteAction',packet);
+    },
+    holdSite(type,packet) {
+      return ['pauseSiteWork','resumeSiteWork','observeSiteAgain'].includes(type) && siteOwner?.sessionId===packet.sessionId &&
+        siteOwner?.taskId===packet.taskId && send(siteOwner.port,{type,...packet});
+    },
+    async recoverSiteWork(taskId,sessionId) {
+      for (const id of ready) {
+        if (taskId!==snapshot.taskId) return false;
+        siteOwner={id,port:ports.get(id),taskId,sessionId};
+        if (await sendToSite('beginSiteWork',{taskId,resumeSessionId:sessionId})) return true;
+      }
+      if (siteOwner?.taskId===taskId && siteOwner.sessionId===sessionId) siteOwner=null;
+      return false;
     },
     stopSiteWork(taskId,sessionId) {
       return siteOwner?.taskId === taskId && send(siteOwner.port,{type:'stopSiteWork',taskId,sessionId});

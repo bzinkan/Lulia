@@ -20,6 +20,7 @@ const emptyClass = '25000000-0000-4000-a000-000000000003';
 const tasks = '/lulia/browser-tasks/' + classId;
 const headers = {authorization:'Bearer ' + token};
 const fixtureReports = [];
+const quillReports = [];
 let emptyRoster = [];
 const fixtureStudents = ['Ava','Ben','Cleo','Drew','Em','Finn','Gia'].map((name,i) => ({
   student_id:crypto.randomUUID(),display_name:name + ' Example',class_number:i+1,
@@ -38,8 +39,8 @@ function fixtureResponse(path,body) {
   if (path === library) return {reports:fixtureReports.map(({id,subject,grade,date_from,date_to,reviewed_count,student_count}) =>
     ({id,subject,grade,date_from,date_to,reviewed_count,student_count,class_name:'Math Pilot',class_id:classId}))};
   if (path === '/classes/' + classId + '/students') return {class_id:classId,students:fixtureStudents};
-  if (path === '/config') return {product_mode:'launch',browser_assistant_enabled:true,report_share_providers:['ixl'],
-    report_share_modes:{ixl:['growth','lessons']},report_share_extension_ids:[]};
+  if (path === '/config') return {product_mode:'launch',browser_assistant_enabled:true,report_share_providers:['ixl','quill'],
+    report_share_modes:{ixl:['growth','lessons'],quill:['lessons']},report_share_extension_ids:[]};
   if (path === practice) return {remember:false,plans:[],insights:[]};
   if (path === reports && !body) return {reports:[...fixtureReports]};
   if (path === reports) {
@@ -79,6 +80,16 @@ try {
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers:cors});
     const body = req.postDataJSON();
     const json = data => route.fulfill({headers:cors,json:data});
+    if (fixtureOnly && path === '/lulia/browser-coaching/quill-reports') return json({reports:quillReports});
+    if (fixtureOnly && path === '/lulia/browser-coaching/' + classId && req.method() === 'POST') {
+      assert.equal(body.reviewed,true);
+      assert.deepEqual(body.fact, {source:'quill',method:'csv',skill:'Sentence fragments',dateFrom:'2026-11-01',
+        dateTo:'2026-11-21',numerator:3,denominator:5,target:80});
+      assert.doesNotMatch(JSON.stringify(body), /Canary|private-export/);
+      const report = {id:crypto.randomUUID(),class_id:classId,class_name:'Math Pilot',fact:body.fact};
+      quillReports.push(report);
+      return json({item_id:report.id,status:'open'});
+    }
     if (path === tasks + '/outcome') return json({recorded:true});
     if (path === tasks + '/plan') {
       plans.push(body);
@@ -236,6 +247,27 @@ try {
     await page.getByRole('combobox',{name:/^Change class/}).selectOption(classId);
     await page.waitForURL(url=>url.searchParams.get('class')===classId);
     assert.equal(await upload.getByLabel('Choose IXL CSV').inputValue(),'');
+    await page.goto(new URL('/classes/' + classId + '?tab=reports&provider=quill&import=1', app).href);
+    const quill = page.getByRole('region',{name:'Quill reports'});
+    const rows = [80,30,40,65,100].map((score,i) => 'Canary ' + i + ',11/18/2026,Sentence fragments,' + score + '%,Language,Grammar');
+    await quill.getByLabel('Choose a local CSV').setInputFiles(file('private-export.csv',
+      ['Student,Date,Activity,Score,Standard,Tool', ...rows].join('\n')));
+    await quill.getByLabel('From',{exact:true}).fill('2026-11-01');
+    await quill.getByLabel('Through',{exact:true}).fill('2026-11-21');
+    await quill.getByRole('button',{name:'Review this item'}).click();
+    await quill.getByRole('button',{name:'Save reviewed Quill report'}).click();
+    const receipt = quill.getByRole('link',{name:'Open saved report'});
+    await receipt.waitFor();
+    const exact = '/classes/' + classId + '?tab=reports&provider=quill&report=' + quillReports[0].id;
+    assert.equal(await receipt.getAttribute('href'), exact);
+    await receipt.click();
+    await quill.getByText('Math Pilot · 3 of 5 learners scored below 80%.').waitFor();
+    await page.goto(new URL('/library',app).href);
+    await page.getByText('Imported reports',{exact:true}).click();
+    const indexed = quill.getByRole('link',{name:/Quill export · Sentence fragments · Nov/});
+    assert.equal(await indexed.getAttribute('href'), exact);
+    await indexed.click();
+    await quill.getByText('Math Pilot · 3 of 5 learners scored below 80%.').waitFor();
   }
   assert.deepEqual(errorMessages,[]);
   console.log('Passed class command, IXL and MAP matching, edited goals, follow-up coverage, save and reload, and worksheet handoff.',

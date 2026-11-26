@@ -2,7 +2,8 @@
 // A model ref binds to a DOM object here. Selectors, field values and personal options never leave for the planner.
 export async function sitePage(origin, mode, data, fingerprint) {
   if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {safetyChanged:true};
-  const fail = error => mode==='commit' ? {unsent:true} : {error};
+  let dispatched=mode==='commit' && globalThis.__luliaSiteWork?.id===data.sessionId && globalThis.__luliaSiteWork?.dispatched===true;
+  const fail = error => mode==='commit' ? dispatched ? {possiblySent:true} : {unsent:true} : {error};
   if (location.origin !== origin || window !== window.top) return fail('The teaching tab changed.');
   const clean = str => String(str || '').replace(/\s+/g,' ').trim();
   const visible = el => el.isConnected && !el.closest('[hidden],[inert],[aria-hidden="true"]') &&
@@ -93,7 +94,9 @@ export async function sitePage(origin, mode, data, fingerprint) {
     if (kind==='text' && /\b(name|phone|user|identity|login|student|learner)\b/i.test(context)) return null;
     const recipient=priv && /\b(?:students?|learners?|recipients?|assignees?|pupils?)\b/i.test(context) &&
       !/\b(?:groups?|classes|classroom)\b/i.test(context);
-    return {kind,label:priv ? 'Choose recipient or class privately' : name,localLabel:name,priv,recipient};
+    const classChoice=priv && kind==='select' && /\b(?:class(?:es|rooms?)?|course sections?|sections?)\b/i.test(context) &&
+      !/\b(?:students?|learners?|pupils?|individuals?|people|participants?)\b/i.test(context);
+    return {kind,label:priv ? 'Choose recipient or class privately' : name,localLabel:name,priv,recipient,classChoice};
   }
   const success = /\b(assigned|saved|published|created|updated|submitted|added|bookmarked|sent|completed|suggested|shared)\b/i;
   const negative = /\b(?:not|never|unsuccessful|error|failed|failure|unable|invalid|couldn.t|could not|cannot|pending|please|will be)\b/i;
@@ -101,7 +104,76 @@ export async function sitePage(origin, mode, data, fingerprint) {
     return [...document.querySelectorAll('[role=status],[role=alert],[aria-live],.alert-success,.notice-success,.success,.notification-success,main h1,main h2')]
       .filter(visible).map(el => clean(el.innerText).slice(0,400)).filter(s => success.test(s) && !negative.test(s)).slice(0,12);
   }
+  // A generic success banner proves no recipient or material. Compare the
+  // reviewed cohort to the provider's own assignment list, also after reload.
+  const canon=s=>clean(s).normalize('NFKC').toLowerCase();
+  async function hash(parts) {
+    const bytes=new TextEncoder().encode(JSON.stringify([data.sessionId,origin,...parts]));
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  const materialColumn=/^(?:activity|assignment|lesson|practice|resource|skill|worksheet|material)(?: (?:name|title))?$|^title$/i;
+  const recipientColumn=/^(?:assigned to|recipients?|classes|class|sections?|students?|learners?|groups?|audience|assignees?|course sections?)$/i;
+  function listRows(){
+    const found=[];
+    for(const table of document.querySelectorAll('table,[role=table],[role=grid]')){
+      if(!visible(table) || table.closest('form,dialog,[role=dialog],[aria-busy=true]'))continue;
+      const group=table.closest('section,[role=region],main');
+      const heading=table.caption?.innerText || table.getAttribute('aria-label') ||
+        document.getElementById(table.getAttribute('aria-labelledby'))?.innerText || group?.getAttribute('aria-label') ||
+        group?.querySelector('h1,h2,h3')?.innerText;
+      if(!/^(?:(?:my|class|current|saved|posted|published|active) )?(?:assignments|assigned (?:work|assignments|activities|resources|lessons))$/i.test(clean(heading)))continue;
+      const rows=[...(table.rows || table.querySelectorAll('[role=row]'))].filter(r=>r.closest('table,[role=table],[role=grid]')===table && visible(r));
+      const header=rows.find(r=>r.querySelector('th,[role=columnheader]'));
+      if(!header)continue;
+      const columns=[...(header.cells || header.querySelectorAll('[role=columnheader]'))].map(cell=>clean(cell.innerText));
+      const a=columns.findIndex(name=>materialColumn.test(name)), b=columns.findIndex(name=>recipientColumn.test(name));
+      if(a<0 || b<0 || columns.filter(name=>materialColumn.test(name)).length!==1 || columns.filter(name=>recipientColumn.test(name)).length!==1)continue;
+      if(table.getAttribute('aria-rowcount') && Number(table.getAttribute('aria-rowcount'))>rows.length)return null;
+      const records=[];
+      for(const tr of rows.filter(row=>row!==header)){
+        const cells=[...(tr.cells || tr.querySelectorAll('[role=cell],[role=gridcell]'))];
+        if(cells.length===1 && /^no (?:assigned work|assignments|results)(?: yet| found)?[.!]?$/i.test(clean(cells[0].innerText)))continue;
+        if(cells.length!==columns.length || cells.some(cell=>cell.rowSpan>1 || cell.colSpan>1) || tr.querySelector('input,select,textarea'))return null;
+        const parts=[...cells[b].querySelectorAll('li')].filter(visible);
+        const targets=(parts.length ? parts.map(p=>canon(p.innerText)):[canon(cells[b].innerText)]).filter(Boolean);
+        const title=canon(cells[a].innerText);
+        if(!title || !targets.length || targets.length>128)return null;
+        records.push({title,targets});
+        if(records.length>512)return null;
+      }
+      found.push(records);
+    }
+    return found.length===1 ? found[0] : null;
+  }
+  async function seenTargets(material) {
+    const records=listRows();
+    if(!records)return null;
+    const matches=[];
+    for(const row of records){
+      if(await hash(['material',row.title])===material){
+        for(const person of row.targets)matches.push(await hash(['recipient',material,person]));
+      }
+    }
+    return matches.sort();
+  }
+  function difference(after,before){
+    const remaining=[...after];
+    for(const old of before){
+      const index=remaining.indexOf(old);
+      if(index<0)return null;
+      remaining.splice(index,1);
+    }
+    return remaining.sort();
+  }
   if (mode === 'readback') {
+    if (data.assignment || data.expected?.includes('assigned')){
+      const proof=data.assignment;
+      if(!proof || proof.version!==1 || !Array.isArray(proof.before) || !Array.isArray(proof.targets) || !proof.targets.length ||
+         proof.targets.length>128 || proof.before.length>512 || ![proof.material,...proof.before,...proof.targets].every(s=>typeof s==='string' && /^[0-9a-f]{64}$/.test(s)))return {verified:false};
+      const after=await seenTargets(proof.material), added=after && difference(after,proof.before);
+      return added && JSON.stringify(added)===JSON.stringify([...proof.targets].sort()) ?
+        {verified:true,assignment:true,signal:'assigned'}:{verified:false};
+    }
     if (globalThis.__luliaSiteWork?.id!==data.sessionId && document.referrer!==data.fromURL) return {verified:false};
     const baseline = globalThis.__luliaSiteWork?.submissionBaseline || data.baseline || [];
     const fresh = notices().filter(s => !baseline.includes(s));
@@ -139,7 +211,7 @@ export async function sitePage(origin, mode, data, fingerprint) {
       const entry = {...info,el,href:info.kind==='link' ? el.href : null,options:[]};
       const control = {ref,kind:info.kind,label:info.label.slice(0,100)};
       if (info.kind === 'select') {
-        const enabled=[...el.options].filter(o => !o.disabled && o.value && o.label);
+        const enabled=[...el.options].filter(o => !o.disabled && !o.hidden && !o.parentElement?.disabled && o.value && o.label);
         entry.options = enabled.slice(0,128); entry.completeOptions=entry.options.length===enabled.length;
         if (!info.priv) control.options = entry.options.slice(0,32).map((o,i) => ({ref:'o'+(i+1),label:clean(o.label).slice(0,100)}))
           .filter(o => !identifier.test(o.label) && !secret.test(o.label));
@@ -256,6 +328,33 @@ export async function sitePage(origin, mode, data, fingerprint) {
     }
     return '';
   }
+  async function assignmentProof(){
+    if(!el.form)return null;
+    const titles=[],recipients=[];
+    for(const field of el.form.elements){
+      if(!visible(field) || field.disabled || field.matches(':disabled'))continue;
+      const staged=state.staged.get(field),name=clean(label(field)).replace(/[:*]\s*$/,'');
+      const group=field.closest('fieldset')?.querySelector('legend')?.innerText || '';
+      if(materialColumn.test(name) || /^(?:name|title) of (?:the )?(?:activity|assignment|lesson|resource)$/i.test(name)){
+        if(field.tagName==='SELECT')titles.push(canon(staged?.option?.label || field.selectedOptions?.[0]?.label));
+        else if(['text','textarea','search'].includes(field.type))titles.push(canon(staged?.value ?? field.value));
+      }
+      if(!recipientColumn.test(name) && !recipientColumn.test(clean(group)))continue;
+      if(field.tagName==='SELECT'){
+        const chosen=staged?.option ? [staged.option] : [...field.selectedOptions];
+        for(const option of chosen) {
+          const recipient=canon(option.label);
+          if(!recipient || !option.value || [...(field.options || chosen)].filter(o=>canon(o.label)===recipient).length!==1)return null;
+          recipients.push(recipient);
+        }
+      } else if(['checkbox','radio'].includes(field.type) && (staged ? staged.value===true:field.checked))recipients.push(canon(name));
+    }
+    if(titles.length!==1 || !titles[0] || !recipients.length || recipients.length>128 ||
+       recipients.some(r=>!r) || recipients.length!==new Set(recipients).size)return null;
+    const material=await hash(['material',titles[0]]);
+    const targets=(await Promise.all(recipients.map(r=>hash(['recipient',material,r])))).sort();
+    return {version:1,material,targets,before:await seenTargets(material)};
+  }
   const materialLabel=/^(?:(?:activity|skill|lesson|practice|resource)(?: (?:name|title))?|(?:name|title) of (?:the )?(?:activity|skill|lesson|practice|resource))$/i;
   if (mode === 'choose' || mode === 'act') {
     if (action.kind==='open' && kind==='link') {
@@ -276,6 +375,7 @@ export async function sitePage(origin, mode, data, fingerprint) {
       if (data.readOnly && entry.priv) return fail('This selection belongs to a restricted submission.');
       if (entry.priv && mode!=='choose') return {choose:true,label:entry.localLabel,
         namedRecipient:kind==='select' && entry.recipient && entry.completeOptions,
+        classChoice:kind==='select' && entry.classChoice===true && entry.completeOptions,
         options:kind==='choice' ? [entry.localLabel] : entry.options.map(o=>clean(o.label))};
       const index = entry.priv ? data.index : /^o[1-9]\d*$/.test(action.option || '') ? Number(action.option.slice(1))-1 : -1;
       const option = entry.options[index];
@@ -298,25 +398,36 @@ export async function sitePage(origin, mode, data, fingerprint) {
     if ((el.target && el.target!=='_self') || (el.formTarget && el.formTarget!=='_self') ||
         (el.form?.target && el.form.target!=='_self')) return fail('This control sends work to another tab.');
     const {fields,fingerprint}=reviewedForm(true);
-    const expected = ['assign','suggest','save','publish','create','update','submit','add','bookmark','send','complete','share']
+    let expected = ['assign','suggest','save','publish','create','update','submit','add','bookmark','send','complete','share']
       .filter(verb => entry.localLabel.toLowerCase().includes(verb))
       .map(verb=>({assign:'assigned',suggest:'suggested',save:'saved',publish:'published',create:'created',update:'updated',submit:'submitted',add:'added',bookmark:'bookmarked',send:'sent',complete:'completed',share:'shared'})[verb]);
-    state.pending = {el,form:el.form,ref:action.ref,fingerprint,baseline:notices(),expected,destination:destination()};
-    return {preview:true,label:entry.localLabel,fields,material:instructionalMaterial(),baseline:state.pending.baseline,expected,fromURL:location.href.split('#')[0]};
+    const formRoute=el.form ? new URL(el.form.action,location.href).pathname : '';
+    const assignmentTarget=/\bassign(?:ment)?s?\b/i.test(formRoute.replace(/[^a-z0-9]/gi,' '));
+    const assignment=(expected.includes('assigned') || assignmentTarget || expected.some(word=>['saved','published','submitted'].includes(word))) ?
+      await assignmentProof() : null;
+    const isAssignment=!!assignment || assignmentTarget || expected.includes('assigned');
+    if(isAssignment)expected=['assigned'];
+    if(assignment?.before?.some(target=>assignment.targets.includes(target)))return fail('The assignment list already includes this material for a selected recipient. Review it in the teaching site.');
+    state.pending = {el,form:el.form,ref:action.ref,fingerprint,baseline:isAssignment ? []:notices(),expected,destination:destination(),assignment};
+    return {preview:true,label:entry.localLabel,fields,material:instructionalMaterial(),baseline:state.pending.baseline,expected,
+      ...(assignment && {assignment}),fromURL:location.href.split('#')[0]};
   }
   if (mode === 'commit') {
-    if (document.hidden) return {unsent:true};
+    if (dispatched || document.hidden) return fail('This change was already attempted or the document is hidden.');
     const pending=state.pending;
     delete state.pending;
     const sameDestination=()=>pending && pending.el===el && pending.ref===action.ref && el.form===pending.form &&
       destination()===pending.destination && safeForm(el) && inspect(el)?.localLabel===entry.localLabel;
+    if (pending?.assignment?.before && JSON.stringify(await seenTargets(pending.assignment.material))!==JSON.stringify(pending.assignment.before)) return fail('The assignment list changed. Review it before continuing.');
     if (!sameDestination() || reviewedForm(true).fingerprint!==pending.fingerprint) return fail('This form changed. Review it again.');
     const staged=[...state.staged.entries()];
     const changed=()=>staged.some(([field,s])=>!visible(field)||field.disabled||field.matches(':disabled')||field.form!==el.form||label(field)!==s.label||
       (s.option && (s.option.parentElement?.closest('select')!==field || s.option.disabled || s.option.value!==s.value || clean(s.option.label)!==s.display)));
     if (changed()) return fail('A selected field changed.');
     for (const [field,s] of staged) {
-      if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
+      if(!sameDestination() || changed() || reviewedForm(true).fingerprint!==pending.fingerprint)return fail('The reviewed form changed during entry.');
+      if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return fail('Page changed during approval.');
+      state.dispatched=dispatched=true;
       const property=['checkbox','radio'].includes(field.type) ? 'checked' : 'value';
       const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),property)?.set;
       if (setter) setter.call(field,s.value); else field[property]=s.value;
@@ -324,12 +435,13 @@ export async function sitePage(origin, mode, data, fingerprint) {
       field.dispatchEvent(new Event('change',{bubbles:true}));
     }
     if (staged.length) await new Promise(resolve=>setTimeout(resolve,100));
-    if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return {unsent:true};
+    if (fingerprint && !globalThis.__luliaSchoolSafety?.isCurrent(fingerprint)) return fail('Page changed before submission.');
     if (document.hidden || globalThis.__luliaSiteWork!==state || changed() || (el.form && !el.form.reportValidity()) ||
         !sameDestination() || reviewedForm(false).fingerprint!==pending.fingerprint) return fail('The reviewed form changed before submission.');
     state.staged.clear();
-    const baseline=notices();
+    const baseline=pending.expected.includes('assigned') ? []:notices();
     state.submissionBaseline=baseline;
+    state.dispatched=dispatched=true;
     el.click();
     return {sent:true,baseline};
   }
@@ -343,6 +455,7 @@ export function siteIndicator(origin,sessionId,show,fingerprint) {
   if (!show) {
     if (prior?.sessionId===sessionId) { clearInterval(prior.timer); prior.host.remove(); delete globalThis.__luliaSiteIndicator; }
     if (globalThis.__luliaSiteWork?.id===sessionId) delete globalThis.__luliaSiteWork;
+    if (globalThis.__luliaGeneralAgent?.sessionId===sessionId) delete globalThis.__luliaGeneralAgent;
     return {ok:true};
   }
   if (prior?.sessionId===sessionId && prior.host.isConnected) return {ok:true};
@@ -363,6 +476,7 @@ export function siteIndicator(origin,sessionId,show,fingerprint) {
     if (globalThis.__luliaSiteIndicator?.sessionId===sessionId) {
       clearInterval(timer); host.remove(); delete globalThis.__luliaSiteIndicator;
       if (globalThis.__luliaSiteWork?.id===sessionId) delete globalThis.__luliaSiteWork;
+      if (globalThis.__luliaGeneralAgent?.sessionId===sessionId) delete globalThis.__luliaGeneralAgent;
     }
   },12000);
   globalThis.__luliaSiteIndicator={sessionId,host,timer};
