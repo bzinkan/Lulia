@@ -9,6 +9,7 @@ import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
+import GoogleButtons from '@/components/exports/GoogleButtons';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
@@ -196,6 +197,7 @@ function StageStrip({ stage }) {
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
   onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
+  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null,
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -419,6 +421,12 @@ export default function ArtifactPane({
           </Link>
           </>)}
         </div>
+        {/* A fixed shelf copy has no stored questions to send to Google. */}
+        {!isActivity && artifact.editable !== false && (
+          <GoogleButtons assignmentId={artifact.assignment_id} templateId={artifact.output_template_id}
+            highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2"
+            onMakeSlides={!isDeck && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
+        )}
       </div>
 
       {notice && (

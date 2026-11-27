@@ -1,5 +1,6 @@
 """Save to Google Drive: a sheet as a Google Doc, a deck as Google Slides, a class's
-gradebook or class list as a Google Sheet, and a quiz as a Google Form.
+gradebook or class list as a Google Sheet, a quiz as a Google Form, and a week of
+Next Week as a Google Sheet or as its lesson plans in a Google Doc.
 
 All of it needs only the Drive connection (``drive.file``). When Drive is not
 connected the answer is 409 ``disconnected`` and the page asks Google for
@@ -30,6 +31,7 @@ class ExportRequest(BaseModel):
     kind: Literal["doc", "slides", "sheet", "form", "student_slides"]
     assignment_id: UUID | None = None
     class_id: UUID | None = None
+    plan_id: UUID | None = None     # a week of Next Week: "sheet" is the week, "doc" its lesson plans
     variant: Literal["student", "teacher"] = "student"
     sheet: Literal["gradebook", "class_list"] = "gradebook"
     again: bool = False
@@ -99,12 +101,48 @@ async def _save_student_slides(conn, teacher_id: str, aid: str, row: dict, deck:
     return {**result, "kind": "slides"}
 
 
+async def _save_week(teacher_id: str, plan_id: str, kind: str, *, again: bool) -> dict:
+    """A week of Next Week as a Google Sheet (the week, each lesson's steps, the standards) or
+    a Google Doc (the lesson plans), from the same files the downloads give (Phase 90)."""
+    from src.lms_agents.tools import week_exports
+    from src.lms_agents.tools.assignment_events import record as record_event
+    if kind not in ("sheet", "doc"):
+        raise _unavailable("A week saves to Google Sheets or Google Docs.")
+    try:
+        view = await asyncio.to_thread(week_exports.load_week, plan_id, teacher_id)
+    except week_exports.WeekNotFound:
+        raise HTTPException(404, detail={"code": "not_found", "message": "That week was not found."}) from None
+    if not view["days"]:
+        raise _unavailable("This week has no lessons yet. Make a preview first.")
+    subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
+    if subject is None:
+        await connections.get_access_token(teacher_id, "drive")
+    mark = week_exports.fingerprint(view)
+    if not again:
+        found = await asyncio.to_thread(exports.existing, teacher_id, kind, subject=subject, class_id=view["class_id"],
+                                        variant="week", plan_id=plan_id, fingerprint=mark)
+        if found:
+            return {"kind": kind, "url": found["url"], "existing": True}
+    if kind == "sheet":
+        data = await asyncio.to_thread(week_exports.week_xlsx, view)
+        name = week_exports.file_name(view, "week")
+    else:
+        data = await asyncio.to_thread(week_exports.week_docx, view)
+        name = week_exports.file_name(view, "lesson plans")
+    result = await exports.upload_office_file(teacher_id, kind, name, data, class_id=view["class_id"], variant="week",
+                                              plan_id=plan_id, fingerprint=mark)
+    record_event("drive_save", teacher_id=teacher_id, made=kind, week=True)
+    return {**result, "kind": kind}
+
+
 @router.post("")
 async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     from src.lms_agents.tools.assignment_events import record as record_event
 
     with service_errors():
         connections.require_provider("drive")
+        if req.plan_id:
+            return await _save_week(teacher_id, str(req.plan_id), req.kind, again=req.again)
         if req.kind == "sheet":
             if not req.class_id:
                 raise HTTPException(422, detail={"code": "class_required", "message": "Choose a class first."})

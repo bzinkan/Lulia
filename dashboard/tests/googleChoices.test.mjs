@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CREATE_GOOGLE_CHOICES, googleChoicesFor, googleErrorCode, googleResult, needsGooglePermission,
+} from '../src/lib/googleChoices.mjs';
+
+test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer Slides', () => {
+  assert.deepEqual(googleChoicesFor('quiz_test').map((c) => c.kind), ['form', 'doc', 'slides']);
+  assert.equal(googleChoicesFor('worksheet').find((c) => c.kind === 'slides').needsDeck, true);
+  assert.deepEqual(googleChoicesFor('slide_deck'), [{ kind: 'slides', label: 'Google Slides' }]);
+  assert.deepEqual(googleChoicesFor('student_slides').map((c) => c.kind), ['student_slides']);
+  assert.deepEqual(googleChoicesFor('label_diagram'), []);
+  assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'slides']);
+});
+
+test('the Create page offers a Form quiz, Slides and a Doc', () => {
+  assert.deepEqual(CREATE_GOOGLE_CHOICES.map((c) => c.id), ['form', 'slides', 'doc']);
+});
+
+test('a saved Form says how many questions mark themselves', () => {
+  assert.equal(googleResult('form', { graded: 1, manual: 0, url: 'u' }).message, 'Google Form made. 1 question marks itself.');
+  assert.equal(googleResult('form', { graded: 4, manual: 2, pictures_missing: 1 }).message,
+    'Google Form made. 4 questions mark themselves, 2 for you to mark in Forms. 1 drawing could not go in; check the Form.');
+  assert.equal(googleResult('form', { existing: true, url: 'u' }).message, 'This sheet already has a Google Form.');
+});
+
+test('other files name the Google place they went to', () => {
+  assert.deepEqual(googleResult('sheet', { url: 'u' }), { message: 'Saved to Google Sheets.', url: 'u', link: 'Open in Google Sheets' });
+  assert.equal(googleResult('doc', { existing: true }).message, 'Already in your Google Drive.');
+  assert.equal(googleResult('student_slides', {}).link, 'Open in Google Slides');
+});
+
+test('a disconnected Drive asks for permission; other errors do not', () => {
+  const error = (code) => new Error(`API 409: ${JSON.stringify({ detail: { code, message: 'x' } })}`);
+  assert.equal(googleErrorCode(error('disconnected')), 'disconnected');
+  assert.equal(needsGooglePermission(error('reconnect')), true);
+  assert.equal(needsGooglePermission(error('unavailable')), false);
+  assert.equal(needsGooglePermission(new Error('network')), false);
+});

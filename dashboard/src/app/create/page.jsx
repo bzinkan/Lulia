@@ -13,6 +13,8 @@ import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
 import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
+import { loadGoogleProviders } from '@/lib/googleIntegrations';
+import { CREATE_GOOGLE_CHOICES } from '@/lib/googleChoices.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -63,6 +65,11 @@ export default function CreatePage() {
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
   const [printingCard, setPrintingCard] = useState(null); // a shelf card in the Print dialog
+  // Phase 90: what the first sheet is for in Google (a Form quiz, Slides or a Doc), and a
+  // Google button pressed from the thread, which the sheet pane carries out.
+  const [googleFor, setGoogleFor] = useState(null);
+  const [driveOn, setDriveOn] = useState(false);
+  const [googleRun, setGoogleRun] = useState(null);
   const listRef = useRef(null);
   const initialized = useRef(false);
   const selection = useRef(0);
@@ -83,7 +90,7 @@ export default function CreatePage() {
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
-    setError(null);
+    setError(null); setGoogleFor(null); setGoogleRun(null);
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -151,6 +158,12 @@ export default function CreatePage() {
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
     if (last) openThread(last, { restoring: true });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    let live = true;
+    loadGoogleProviders().then((providers) => { if (live) setDriveOn(!!providers.drive?.enabled); });
+    return () => { live = false; };
+  }, []);
 
   // Keep the newest turn in view.
   useEffect(() => {
@@ -246,6 +259,7 @@ export default function CreatePage() {
       }
       try { window.localStorage.setItem(LAST_THREAD_KEY, r.thread_id); } catch { /* ignore */ }
       setRevision(n => n + 1);
+      return r;
     } catch (e) {
       if (token === selection.current) {
         setError(friendlyError(e, 'That turn did not go through.'));
@@ -264,7 +278,17 @@ export default function CreatePage() {
     const text = input.trim();
     if (!text || operationBusy.current || opening) return;
     setInput('');
-    sendTurn({ message: text });
+    const google = fresh ? googleFor : null;
+    setGoogleFor(null);
+    sendTurn(google ? { message: text, google } : { message: text });
+  }
+
+  // Google Slides pressed on a sheet: Lulia makes the slides, then the save runs on them.
+  async function makeSlidesForGoogle() {
+    const r = await sendTurn({ message: 'Make slides for this', action: 'slides', google: 'slides' });
+    const deck = r?.message?.kind === 'slides' ? r.message.artifact_id : null;
+    if (deck) setGoogleRun({ kind: 'slides', assignmentId: deck, nonce: Date.now() });
+    return null;
   }
 
   async function onAction(action) {
@@ -272,6 +296,13 @@ export default function CreatePage() {
       return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined });
     }
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
+    // A Google button in the thread: open that material and press its Google button.
+    if (action.type === 'google' && action.assignment_id) {
+      setArtifactId(action.assignment_id);
+      setSheetOpen(true);
+      setGoogleRun({ kind: action.kind, assignmentId: action.assignment_id, nonce: Date.now() });
+      return undefined;
+    }
     // Label the Diagram (Phase 49): the online activity for a library drawing.
     if (action.type === 'diagram_activity') {
       return sendTurn({ action: 'diagram_activity', diagram_id: action.diagram_id, parts: action.parts || undefined });
@@ -405,15 +436,26 @@ export default function CreatePage() {
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh ? `e.g. ${starters[0].toLowerCase()}` : 'Ask a follow-up or say what to change'} />
+              placeholder={fresh
+                ? (googleFor ? `Topic for your ${CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor)?.label}, e.g. ${starters[0].toLowerCase()}`
+                  : `e.g. ${starters[0].toLowerCase()}`)
+                : 'Ask a follow-up or say what to change'} />
             <div className="cw-composer-foot">
-              {fresh && <span>Ready-made sheets first</span>}
+              {fresh && <span>{googleFor ? `${CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor)?.hint}. Ready-made sheets first` : 'Ready-made sheets first'}</span>}
               <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim()}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                 {fresh ? 'Find a sheet' : 'Send'}
               </button>
             </div>
           </form>
+          {fresh && driveOn && <div className="cw-starters cw-google" role="group" aria-label="Make it for Google">
+            <strong>Make it for Google</strong>
+            <div>{CREATE_GOOGLE_CHOICES.map(c => (
+              <button type="button" key={c.id} disabled={busy} aria-pressed={googleFor === c.id} title={c.hint}
+                className={googleFor === c.id ? 'cw-on' : ''}
+                onClick={() => { setGoogleFor(v => (v === c.id ? null : c.id)); composer.current?.focus(); }}>{c.label}</button>
+            ))}</div>
+          </div>}
           {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
             <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
           </div>}
@@ -439,6 +481,9 @@ export default function CreatePage() {
               sending={busy}
               onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
               onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
+              googleTarget={context.google || null}
+              googleRun={googleRun}
+              onMakeSlidesForGoogle={makeSlidesForGoogle}
               onSend={onSend}
               onCheckStatus={() => setStatusRefresh(n => n + 1)}
               checkingStatus={checkingStatus}

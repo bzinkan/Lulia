@@ -57,29 +57,34 @@ def drive_subject(teacher_id: str) -> str | None:
 
 
 def existing(teacher_id: str, kind: str, *, subject: str | None, assignment_id: str | None = None,
-             class_id: str | None = None, variant: str = "student", version: int | None = None) -> dict | None:
-    """The file already saved for this sheet (or class), version and Google account."""
+             class_id: str | None = None, variant: str = "student", version: int | None = None,
+             plan_id: str | None = None, fingerprint: str | None = None) -> dict | None:
+    """The file already saved for this sheet (or class, or week), version and Google account.
+    A week's file also matches its fingerprint, so a changed week gets a new file."""
     with transaction() as cur:
         cur.execute(
             """SELECT google_file_id, url, responder_url, created_at FROM google_exports
                WHERE teacher_id=%s AND kind=%s AND variant=%s
                  AND assignment_id IS NOT DISTINCT FROM %s::uuid AND class_id IS NOT DISTINCT FROM %s::uuid
                  AND version IS NOT DISTINCT FROM %s AND google_subject IS NOT DISTINCT FROM %s
+                 AND plan_id IS NOT DISTINCT FROM %s::uuid AND fingerprint IS NOT DISTINCT FROM %s
                ORDER BY created_at DESC LIMIT 1""",
-            (str(teacher_id), kind, variant, assignment_id, class_id, version, subject),
+            (str(teacher_id), kind, variant, assignment_id, class_id, version, subject, plan_id, fingerprint),
         )
         row = cur.fetchone()
     return dict(row) if row else None
 
 
 def _record(teacher_id: str, kind: str, file_id: str, url: str, *, subject: str | None, assignment_id=None,
-            class_id=None, variant="student", version=None, responder_url=None) -> None:
+            class_id=None, variant="student", version=None, responder_url=None, plan_id=None,
+            fingerprint=None) -> None:
     with transaction() as cur:
         cur.execute(
             """INSERT INTO google_exports (teacher_id, assignment_id, class_id, kind, variant, version,
-                                           google_subject, google_file_id, url, responder_url)
-               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s)""",
-            (str(teacher_id), assignment_id, class_id, kind, variant, version, subject, file_id, url, responder_url),
+                                           google_subject, google_file_id, url, responder_url, plan_id, fingerprint)
+               VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s::uuid, %s)""",
+            (str(teacher_id), assignment_id, class_id, kind, variant, version, subject, file_id, url, responder_url,
+             plan_id, fingerprint),
         )
 
 
@@ -88,7 +93,8 @@ def _safe_name(name: str) -> str:
 
 
 async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes, *, assignment_id=None,
-                             class_id=None, variant: str = "student", version=None) -> dict:
+                             class_id=None, variant: str = "student", version=None, plan_id=None,
+                             fingerprint=None) -> dict:
     """Upload a Word, Excel or PowerPoint file and let Google convert it. Returns {url, name, existing}."""
     if kind not in GOOGLE_TYPES:
         raise SyncError("unsupported", "Lulia can save a Google Doc, Sheet or Slides here.")
@@ -109,7 +115,8 @@ async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes,
         raise SyncError("upload_unconfirmed", "Google did not confirm the upload. Check your Drive before trying again.", 502)
     url = result.get("webViewLink") or OPEN_URLS[kind].format(id=file_id)
     await asyncio.to_thread(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
-                            class_id=class_id, variant=variant, version=version)
+                            class_id=class_id, variant=variant, version=version, plan_id=plan_id,
+                            fingerprint=fingerprint)
     return {"url": url, "name": _safe_name(name), "existing": False}
 
 

@@ -11,7 +11,7 @@ query parameter.)
 """
 import logging
 from datetime import datetime
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -54,6 +54,7 @@ class TurnRequest(BaseModel):
     parts: Optional[List[str]] = None       # diagram_activity: which of its parts (default: all)
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
+    google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
 
 
 class SendRequest(BaseModel):
@@ -127,6 +128,7 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
+            google=req.google,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
