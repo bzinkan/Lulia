@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
@@ -283,6 +283,37 @@ def make_slides(plan_id: UUID, req: SlidesRequest, teacher_id: str = Depends(req
         return JSONResponse({"error": result.get("note") or "Lulia could not make slides for that sheet."}, status_code=409)
     return {"deck_id": result["assignment_id"], "source_id": str(req.assignment_id),
             "summary": result.get("summary"), "slide_count": result.get("slide_count")}
+
+
+def _week_file(plan_id: str, teacher_id: str, what: str) -> Response:
+    """The week as an Excel or Word file (Phase 90): the same files Save to Google converts."""
+    from urllib.parse import quote
+
+    from src.lms_agents.tools import week_exports
+    try:
+        view = week_exports.load_week(plan_id, teacher_id)
+    except week_exports.WeekNotFound:
+        raise HTTPException(status_code=404, detail="Plan not found") from None
+    if what == "xlsx":
+        data, mime, name = week_exports.week_xlsx(view), week_exports.XLSX_MIME, week_exports.file_name(view, "week")
+    else:
+        data, mime, name = week_exports.week_docx(view), week_exports.DOCX_MIME, week_exports.file_name(view, "lesson plans")
+    name = f"{name}.{what}"
+    plain = name.encode("ascii", "ignore").decode() or f"week.{what}"
+    return Response(data, media_type=mime, headers={
+        "Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"})
+
+
+@router.get("/{plan_id}/week.xlsx")
+def week_excel(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """One row a day, then each lesson's steps and the standards the week covers."""
+    return _week_file(str(plan_id), teacher_id, "xlsx")
+
+
+@router.get("/{plan_id}/week.docx")
+def week_word(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """The week's lesson plans, one day after another."""
+    return _week_file(str(plan_id), teacher_id, "docx")
 
 
 @router.get("/practice-sites")

@@ -21,6 +21,8 @@ import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
+import GoogleButtons from '@/components/exports/GoogleButtons';
+import WeekFiles from '@/components/exports/WeekFiles';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
@@ -459,7 +461,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   // Slides from a finished sheet of the approved week (Phase 84): the same deck Create makes.
   async function makeSlides(assignmentId) {
     const planId = pack?.plan_id || plan?.plan_id;
-    if (!planId || slides[assignmentId]?.busy) return;
+    if (!planId || slides[assignmentId]?.busy) return null;
+    if (slides[assignmentId]?.deckId) return slides[assignmentId].deckId;
     setSlides(prev => ({ ...prev, [assignmentId]: { busy: true } }));
     try {
       const made = await apiFetch(`/api/v1/next-week/${planId}/slides`, {
@@ -467,8 +470,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         body: JSON.stringify({ assignment_id: assignmentId }),
       });
       setSlides(prev => ({ ...prev, [assignmentId]: { deckId: made.deck_id, summary: made.summary } }));
+      return made.deck_id;
     } catch (e) {
       setSlides(prev => ({ ...prev, [assignmentId]: { error: plainError(e) } }));
+      return null;
     }
   }
 
@@ -946,11 +951,17 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Review the week, then approve to build materials.
               </p>
             </div>
-            <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
-              className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
-              {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-              Approve & build
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <WeekFiles planId={pack?.plan_id || plan?.plan_id} disabled={planningBusy}
+                fileBase={`${activeClass?.name || 'Class'} - week of ${weekDate}`}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
+                style={{ background: 'white', color: 'var(--text-dark)', border: '1px solid var(--border)' }} />
+              <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
+                className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
+                {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                Approve & build
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
             {dailyPlans.map(day => {
@@ -1230,6 +1241,12 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   </div>
                   {slides[item.assignment_id]?.error && (
                     <p role="alert" className="mt-2 text-[12px]" style={{ color: 'var(--red, #B91C1C)' }}>{slides[item.assignment_id].error}</p>
+                  )}
+                  {item.assignment_id && isComplete && (
+                    <GoogleButtons assignmentId={item.assignment_id} templateId={item.template} className="mt-3"
+                      deckId={slides[item.assignment_id]?.deckId || null}
+                      onMakeSlides={SLIDE_SOURCES.has(item.template) ? () => makeSlides(item.assignment_id) : null}
+                      disabled={anyBusy} />
                   )}
                   {item.assignment_id && isComplete && (
                     <div className="flex flex-wrap gap-2 mt-3">
