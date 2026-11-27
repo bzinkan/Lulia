@@ -65,7 +65,13 @@ def surface(observation):
         return (control.kind, control.label, control.enabled, control.relevance,
                 sorted((option.label, option.relevance if option.relevance is not None else -1) for option in control.options))
     controls = sorted((signature(c) for c in observation.controls), key=lambda c: json.dumps(c))
-    return digest((controls, observation.topicMatched, observation.evidence))
+    seen = observation.open
+    if seen is None:
+        return digest((controls, observation.topicMatched, observation.evidence))
+    # On the real page, progress is a different address, different text or a different set of things to use.
+    page = (seen.page.path, seen.page.title, len(seen.page.text) // 200,
+            sorted((c.kind, c.label, c.state or "", c.value or "") for c in seen.controls))
+    return digest((controls, observation.topicMatched, observation.evidence, page))
 
 
 def recent_activity(prior, history):

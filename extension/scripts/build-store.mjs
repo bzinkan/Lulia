@@ -32,7 +32,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     rmSync(defaultDist, {recursive:true, force:true});
   }
   mkdirSync(dist, { recursive: true });
-  const workflowFiles=['agentPage.mjs','tabTarget.mjs','classPoints.mjs','optioncGrades.mjs','optioncPanel.mjs','optioncPage.mjs','optioncRuntime.mjs'];
+  const workflowFiles=['agentPage.mjs','openPage.mjs','openView.mjs','tabTarget.mjs','classPoints.mjs','optioncGrades.mjs','optioncPanel.mjs','optioncPage.mjs','optioncRuntime.mjs'];
   for (const name of [...FILES,...workflowFiles]) cpSync(join(root,name), join(dist,name), { recursive: true });
   const manifest = storeManifest(JSON.parse(readFileSync(root + 'manifest.json', 'utf8')), {pilot:process.argv.includes('--pilot')});
   writeFileSync(join(dist,'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');

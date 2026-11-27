@@ -186,7 +186,8 @@ test('an outdated dashboard or a class without a grade cannot authorize page ass
 
 test('grade approval cannot be reused after a class changes grade or a warning is declined',async()=>{
   const {api,panel,connect}=fixture();
-  const tab={id:31,windowId:1,url:'https://course.test/history'};
+  // A site of student records keeps the page-by-page review that a public teaching site no longer needs to look around.
+  const tab={id:31,windowId:1,url:'https://app.schoology.com/history'};
   api.tabs.get=async()=>tab;
   api.scripting={executeScript:async ({func,args})=>{
     assert.equal(func.name,'inspectSchoolPage');
@@ -651,4 +652,52 @@ test('each teacher choice belongs to the displayed candidate and alternatives re
   assert.equal(response.commandSent,true);
   assert.equal(client.sent.at(-1).videoUrl,urlC);
   assert.deepEqual(visits,[[tab.id,urlA],[tab.id,urlB],[tab.id,urlC]]);
+});
+
+test('on a public teaching site Lulia looks around without a review of each page, and still stops for a blocked one',async()=>{
+  const {api,panel,connect}=fixture(), client=connect('teacher','class',11,1);
+  const tab={id:33,windowId:1,url:'https://lessons.test/catalog',status:'complete',active:true};
+  let verdict='warn';
+  const ran=[];
+  api.tabs.get=async()=>tab;
+  api.scripting={executeScript:async ({func,args})=>{
+    if (func.name==='inspectSchoolPage') return [{documentId:'doc',result:{verdict,reason:'Review this lesson.',fingerprint:'page'}}];
+    ran.push(func.name+(typeof args[1]==='string' ? ':'+args[1] : ''));
+    // While browsing, only the policy reader is handed the moment-to-moment guard.
+    if (func.name==='openPage') assert.equal(args.length,3);
+    let result={ok:true};
+    if (func.name==='sitePolicy') result={read:false,write:false,reason:'Automated access prohibited'};
+    else if (func.name==='sitePage' && args[1]==='observe') result={controls:[]};
+    else if (func.name==='openPage') result={open:true,stamp:'s1',elsewhere:[],
+      page:{title:'Science lessons',path:'/catalog',headings:['Science'],text:'Lessons that compare food webs in two ecosystems.'},
+      controls:[{ref:'p00000000000000a1',kind:'link',role:'link',label:'Food webs lesson',enabled:true,zone:'main',onscreen:true,to:'/lessons/food-webs'}]};
+    else if (func.name==='reviewResourcePage') result={title:'Food webs',excerpt:'This lesson compares food webs in two ecosystems.'};
+    return [{documentId:'doc',result}];
+  }};
+  api.action.onClicked.emit(tab);
+  const paired=await panel(1,'pair',{key:client.key});
+  client.port.onMessage.emit({type:'snapshot',snapshot:{taskId:'task'}});
+  const scope={pair:client.key,attachmentId:paired.attachment.id,taskId:'task'};
+  const armed=await panel(1,'workTab',scope);
+  assert.equal(armed.pageSafety,null);
+  assert.equal(armed.siteArmed,true);
+  // The teacher's command for that tab goes to Lulia without a review of the page either.
+  const asked=await panel(1,'command',{...scope,text:'Find a food web lesson'});
+  assert.equal(asked.pageSafety,null);
+  assert.ok(client.sent.some(m=>m.type==='command' && m.siteArmed===true));
+  client.port.onMessage.emit({type:'beginSiteWork',id:'one',taskId:'task'});
+  await panel(1,'state');
+  const seen=client.sent.find(m=>m.type==='siteObservation');
+  assert.equal(seen.observation.open.controls[0].label,'Food webs lesson');
+  assert.deepEqual(seen.observation.capabilities,['open','finish']);
+  assert.ok(ran.includes('openPage:observe'));
+  // Taking a passage for class material is use, not looking: the teacher reviews the page first.
+  await panel(1,'siteStop',scope);
+  await panel(1,'preview',scope);
+  assert.equal((await panel(1,'state')).pageSafety?.verdict,'warn');
+  assert.ok(!ran.includes('reviewResourcePage'));
+  // A blocked page stops everything, looking included.
+  verdict='block';
+  const blocked=await panel(1,'workTab',scope);
+  assert.equal(blocked.pageSafety?.verdict,'block');
 });

@@ -4,12 +4,18 @@ import {classRecipientIndex,namedRecipientIndex,siteExecutor} from '../siteWork.
 import {siteIndicator,sitePage} from '../sitePage.mjs';
 import {sitePolicy} from '../sitePolicy.mjs';
 
-function world() {
-  const sent=[], calls=[], receipts=new Map();
-  const scratch={}, attached={id:'attachment',tabId:10,origin:'https://lessons.example',mode:'resource',host:'lessons.example'};
+// lessons.example stands for a public teaching site. RECORDS is a site of student records, where the
+// stricter rules (the policy check deciding whether Lulia may read at all) still apply.
+const RECORDS='app.schoology.com';
+function world(host='lessons.example') {
+  const sent=[], calls=[], receipts=new Map(), later=[];
+  const scratch={}, attached={id:'attachment',tabId:10,origin:'https://'+host,mode:'resource',host};
   const client={key:'["lulia",1,"teacher","class"]',snapshot:{taskId:'task'},port:{}};
   const result={policy:{read:true,write:true},verified:false,doc:'doc-1',controls:[{ref:'c1',kind:'link',label:'Activities'}]};
-  const site=siteExecutor({api:{tabs:{update:async (id,update)=>calls.push({navigate:update.url})}},
+  const tab={status:'complete',url:attached.origin+'/catalog'};
+  const site=siteExecutor({api:{tabs:{update:async (id,update)=>calls.push({navigate:update.url}),get:async()=>tab,
+      goBack:async()=>calls.push({back:true})}},
+    schedule:(ms,run)=>later.push(run),
     checkPage:async (_tab,doc,key)=>{
       if (result.pause) throw Object.assign(new Error('Review this lesson'),{name:'SchoolPause'});
       if (doc) assert.equal(doc,result.doc); if (key) assert.equal(key,result.doc);
@@ -21,8 +27,15 @@ function world() {
       if (beforeExecute) await beforeExecute();
       if (func===sitePolicy) { calls.push({policy:args[1]}); return {...result.policy,documentId:result.doc}; }
       if (func===siteIndicator) { calls.push({indicator:args[2]}); return {ok:true}; }
+      if (func.name==='openPage') {
+        calls.push({open:args[1],data:args[2]});
+        if (args[1]==='observe') return result.open ? {...result.open,documentId:result.doc,pageKey:result.doc} : {open:false,reason:'records'};
+        if (result.openAct instanceof Error) throw result.openAct;
+        return result.openAct || {changed:true};
+      }
       if (func.name==='agentPage') {
         calls.push({agent:args[1]});
+        if (result.agentError) throw new Error(result.agentError);
         if (args[1]==='observe') return {controls:result.agentControls || [],documentId:result.doc,pageKey:result.doc};
         return {changed:true};
       }
@@ -43,7 +56,7 @@ function world() {
     const work=scratch.site;
     return site.action(state,client,scratch,{revision:work.revision,sessionId:work.id,action});
   }
-  return {site,state,client,scratch,result,sent,calls,act};
+  return {site,state,client,scratch,result,sent,calls,act,later,tab};
 }
 
 test('teacher opt-in precedes inspection; navigation, staged field, exact preview, one confirmed write and positive readback',async()=>{
@@ -82,7 +95,7 @@ test('teacher opt-in precedes inspection; navigation, staged field, exact previe
 
 test('arming before a command checks capabilities without sending a page observation or any evidence',async()=>{
   for (const [read,write] of [[true,true],[true,false],[false,false]]) {
-    const {site,state,client,scratch,result,calls,sent}=world();
+    const {site,state,client,scratch,result,calls,sent}=world(RECORDS);
     result.policy={read,write,reason:write ? '' : 'Site restriction'};
     result.available={browse:true,search:true,change:true};
     await site.panel(state,client,scratch,{type:'workTab'});
@@ -232,7 +245,7 @@ test('form confirmation includes all recipients and aborts when field handlers a
 });
 
 test('site restrictions and stop invalidate the pending step; finish alone cannot prove a change',async()=>{
-  const {site,state,client,scratch,result,sent,act}=world();
+  const {site,state,client,scratch,result,sent,act}=world(RECORDS);
   scratch.siteArmed=true; result.policy={read:false,write:false,reason:'Automated access prohibited',source:'https://lessons.example/terms'};
   await site.begin(state,client,scratch);
   assert.equal(sent.at(-1).status,'blocked');
@@ -261,14 +274,24 @@ test('a changed page cannot complete the previous observation or confirm its cha
 });
 
 test('a misleading Terms label cannot make the reader fetch a prohibited policy destination',async()=>{
-  const {site,state,client,scratch,result,sent,calls}=world();
-  result.policy.policyLinks=[state.attached.origin+'/live-casino/terms'];
-  scratch.siteArmed=true;
-  await site.begin(state,client,scratch);
-  assert.equal(sent.at(-1).status,'blocked');
-  assert.ok(!calls.some(c=>Array.isArray(c.policy)));
-  assert.ok(!calls.some(c=>c.mode==='observe'));
-  assert.doesNotMatch(JSON.stringify(sent),/live-casino/);
+  for (const host of [RECORDS,'lessons.example']) {
+    const {site,state,client,scratch,result,sent,calls}=world(host);
+    result.policy.policyLinks=[state.attached.origin+'/live-casino/terms'];
+    if (host!==RECORDS) result.open=realPage();
+    scratch.siteArmed=true;
+    await site.begin(state,client,scratch);
+    // Neither kind of site makes the reader fetch that address or repeat it.
+    assert.ok(!calls.some(c=>Array.isArray(c.policy)));
+    assert.doesNotMatch(JSON.stringify(sent),/live-casino/);
+    if (host===RECORDS) {
+      assert.equal(sent.at(-1).status,'blocked');
+      assert.ok(!calls.some(c=>c.mode==='observe'));
+    } else {
+      // A public teaching site can still be looked at; nothing may be submitted there.
+      assert.equal(sent.at(-1).type,'siteObservation');
+      assert.deepEqual([scratch.site.policy.read,scratch.site.policy.write],[true,false]);
+    }
+  }
 });
 
 test('a linked policy response is classified locally before its restrictions can be used',async()=>{
@@ -405,4 +428,143 @@ test('a visible non-submitting Next page control changes the observed contents; 
   } finally {
     for (const key of ['window','location','getComputedStyle','document','__luliaSiteWork']) delete globalThis[key];
   }
+});
+
+const realPage=(stamp='s1',extra=[])=>({open:true,stamp,elsewhere:[{label:'Moon phases with cookies',host:'spaceplace.example'}],
+  page:{title:'Science lessons',path:'/catalog',headings:['Science'],text:'Lessons that compare food webs in two ecosystems.'},
+  controls:[{ref:'p00000000000000a1',kind:'link',role:'link',label:'Food webs lesson',enabled:true,zone:'main',onscreen:true,to:'/lessons/food-webs'},
+    {ref:'p00000000000000a2',kind:'button',role:'disclosure',label:'Subjects',enabled:true,zone:'nav',onscreen:true,state:'collapsed'},
+    {ref:'p00000000000000a3',kind:'search',role:'searchbox',label:'Search lessons',enabled:true,zone:'header',onscreen:true},...extra]});
+
+test('on a public teaching site the real page goes to the planner, and its steps run in the page',async()=>{
+  const {site,state,client,scratch,result,sent,calls,act}=world();
+  scratch.siteArmed=true; result.open=realPage();
+  await site.begin(state,client,scratch);
+  const first=sent.at(-1).observation;
+  assert.deepEqual(first.open.controls.map(c=>c.label),['Food webs lesson','Subjects','Search lessons']);
+  assert.equal(first.open.page.title,'Science lessons');
+  assert.deepEqual(first.open.elsewhere,[{label:'Moon phases with cookies',host:'spaceplace.example'}]);
+  // The caption list is still sent, for the server to fall back on.
+  assert.deepEqual(first.controls.map(c=>c.ref),['c1']);
+  assert.deepEqual(first.capabilities,['open','click','fill','finish']);
+  assert.equal(first.unchanged,undefined);
+  assert.match(scratch.info,/reading this page/);
+  // The reader is told the teacher's request and the sites it must never read.
+  const asked=calls.find(c=>c.open==='observe').data;
+  assert.ok(asked.closedHosts.includes('instructure.com'));
+  assert.equal(asked.canGoBack,false);
+
+  // A press that changes the page in place: look again, and remember the new address so its event is not a surprise.
+  result.openAct={changed:true,url:'https://lessons.example/catalog?subject=science'}; result.open=realPage('s2');
+  await act({kind:'click',ref:'p00000000000000a2'});
+  assert.equal(scratch.site.turnURL,'https://lessons.example/catalog?subject=science');
+  assert.equal(sent.at(-1).type,'siteObservation');
+  assert.equal(sent.at(-1).observation.unchanged,undefined);
+  assert.deepEqual(scratch.site.trail,['Pressed “Subjects”']);
+  assert.equal(calls.filter(c=>c.open==='observe').at(-1).data.canGoBack,true);
+
+  // The same page after a step means the step did nothing, and the planner is told.
+  result.openAct={changed:false};
+  await act({kind:'fill',ref:'p00000000000000a3',value:'food webs'});
+  assert.equal(sent.at(-1).observation.unchanged,true);
+  assert.equal(scratch.site.trail.at(-1),'Searched for “food webs”');
+
+  // A link is followed by its address, on this site only.
+  result.openAct={navigate:'https://lessons.example/lessons/food-webs'};
+  await act({kind:'open',ref:'p00000000000000a1'});
+  assert.equal(calls.at(-1).navigate,'https://lessons.example/lessons/food-webs');
+  assert.equal(scratch.site.stage,'navigating');
+});
+
+test('a step that replaces the page waits for the tab, and looks again if no load comes',async()=>{
+  const {site,state,client,scratch,result,sent,act,later,tab}=world();
+  scratch.siteArmed=true; result.open=realPage();
+  await site.begin(state,client,scratch);
+  const before=sent.length;
+  result.openAct=new Error('The page went away under the script');
+  await act({kind:'fill',ref:'p00000000000000a3',value:'food webs'});
+  assert.equal(scratch.site.stage,'paginating');
+  assert.equal(sent.length,before);
+  assert.equal(later.length,1);
+  // A load is under way: its own event will look again, so the timer does nothing.
+  tab.status='loading';
+  await later[0]();
+  assert.equal(sent.length,before);
+  // No load came after all.
+  tab.status='complete'; result.open=realPage('s2');
+  await later[0]();
+  assert.equal(sent.at(-1).type,'siteObservation');
+  assert.equal(scratch.site.stage,'planning');
+  // The timer is spent once the page has been read again.
+  await later[0]();
+  assert.equal(sent.filter(p=>p.type==='siteObservation').length,2);
+});
+
+test('going back uses the tab history, and the tab moving right after Lulia\'s own step is followed, not paused',async()=>{
+  const {site,state,client,scratch,result,sent,calls,act}=world();
+  scratch.siteArmed=true;
+  result.open=realPage('s1',[{ref:'p00000000000000a9',kind:'link',role:'back',label:'Back to the previous page',enabled:true,zone:'page',onscreen:true}]);
+  await site.begin(state,client,scratch);
+  // Before Lulia has done anything, a moving tab is the teacher's doing.
+  assert.equal(await site.ownStep(state,client,scratch,{status:'loading'}),false);
+  result.openAct={back:true};
+  await act({kind:'open',ref:'p00000000000000a9'});
+  assert.deepEqual(calls.at(-1),{back:true});
+  assert.equal(scratch.site.stage,'navigating');
+  await site.observe(state,client,scratch);
+  const count=sent.filter(p=>p.type==='siteObservation').length;
+  // The site finishing what the step began: a late load is waited for, a new address is read, the same one is not.
+  assert.equal(await site.ownStep(state,client,scratch,{url:'https://lessons.example/catalog#top'}),true);
+  assert.equal(sent.filter(p=>p.type==='siteObservation').length,count);
+  assert.equal(await site.ownStep(state,client,scratch,{url:'https://lessons.example/results?q=food'}),true);
+  assert.equal(sent.filter(p=>p.type==='siteObservation').length,count+1);
+  assert.equal(await site.ownStep(state,client,scratch,{status:'loading'}),true);
+  assert.equal(scratch.site.stage,'navigating');
+  // Long after the step, a moving tab is the teacher again.
+  await site.observe(state,client,scratch);
+  scratch.site.actedAt=Date.now()-9000;
+  assert.equal(await site.ownStep(state,client,scratch,{status:'loading'}),false);
+});
+
+test('a records site never gets the real-page reader, and a records page falls back to captions',async()=>{
+  const closed=world(RECORDS);
+  closed.scratch.siteArmed=true; closed.result.open=realPage();
+  await closed.site.begin(closed.state,closed.client,closed.scratch);
+  assert.ok(!closed.calls.some(c=>c.open));
+  assert.equal(closed.sent.at(-1).observation.open,undefined);
+
+  const {site,state,client,scratch,result,sent,calls}=world();
+  scratch.siteArmed=true; result.agentControls=[{ref:'g123456789abcdef0',kind:'link',role:'link',label:'Lessons',enabled:true}];
+  await site.begin(state,client,scratch);                       // the reader declines this page
+  assert.ok(calls.some(c=>c.open==='observe'));
+  assert.equal(sent.at(-1).observation.open,undefined);
+  assert.deepEqual(sent.at(-1).observation.controls.map(c=>c.ref),['c1','g123456789abcdef0']);
+  assert.match(scratch.info,/visible teaching controls/);
+});
+
+test('the real page still works where the caption reader refuses the address',async()=>{
+  const {site,state,client,scratch,result,sent}=world();
+  scratch.siteArmed=true; result.open=realPage(); result.agentError='The available teaching controls changed.';
+  await site.begin(state,client,scratch);
+  assert.equal(sent.at(-1).type,'siteObservation');
+  assert.equal(sent.at(-1).observation.open.controls.length,3);
+  // Without the real page, that refusal still stops the task as before.
+  const plain=world();
+  plain.scratch.siteArmed=true; plain.result.agentError='The available teaching controls changed.';
+  await plain.site.begin(plain.state,plain.client,plain.scratch);
+  assert.equal(plain.sent.at(-1).status,'blocked');
+});
+
+test('a site that restricts automated tools can still be looked at on a public teaching site, never submitted to',async()=>{
+  const {site,state,client,scratch,result,sent}=world();
+  result.policy={read:false,write:false,reason:'Automated access prohibited',source:'https://lessons.example/terms'};
+  result.available={browse:true,search:true,change:true};
+  await site.panel(state,client,scratch,{type:'workTab'});
+  assert.deepEqual(scratch.siteCapabilities,{read:true,write:false,browse:true,search:true,change:false});
+  assert.match(scratch.info,/will not submit anything/);
+  assert.equal(scratch.siteLooking,undefined);
+  result.open=realPage();
+  await site.begin(state,client,scratch);
+  assert.equal(sent.at(-1).type,'siteObservation');
+  assert.equal(scratch.site.policy.write,false);
 });

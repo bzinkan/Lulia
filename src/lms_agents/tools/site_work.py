@@ -1,5 +1,6 @@
 """One bounded OpenAI decision from an ordinary teaching site's visible instructional controls."""
 import json
+import os
 import re
 import base64
 from io import BytesIO
@@ -10,16 +11,18 @@ from uuid import UUID
 from PIL import Image
 from pydantic import AfterValidator, Field, StrictBool, ValidationError, field_validator, model_validator
 
-from src.lms_agents.tools import lulia_ask
+from src.lms_agents.tools import lulia_ask, site_open_view
 from src.lms_agents.tools.browser_task import PlanningUnavailable, StrictInput
-from src.lms_agents.tools.claude_client import get_client, llm_api_key
+from src.lms_agents.tools.claude_client import get_client, llm_api_key, split_provider
+from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.lulia_drafts import give_back, take
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.roster_privacy import TOKEN_RE
 from src.lms_agents.tools.school_sites import blocked_host
 
 Verb = Literal["open", "click", "fill", "select", "scroll", "finish"]
 Status = Literal["verified", "uncertain", "stopped", "blocked", "complete"]
-ControlRef = Annotated[str, Field(pattern=r"^(c[0-9]{1,3}|g[0-9a-f]{16})$")]
+ControlRef = Annotated[str, Field(pattern=r"^(c[0-9]{1,3}|[gp][0-9a-f]{16})$")]
 OptionRef = Annotated[str, Field(pattern=r"^o([0-9]{1,3}|[0-9a-f]{16})$")]
 Relevance = Annotated[int, Field(strict=True, ge=0, le=3)]
 Coordinate = Annotated[int, Field(strict=True, ge=0, le=10)]
@@ -134,6 +137,9 @@ class Observation(StrictInput):
     evidence: str | None = Field(default=None, max_length=800)
     capabilities: list[Verb] | None = Field(default=None, max_length=6)
     topicMatched: StrictBool | None = None
+    # The real page, sent by the extension on a public teaching site (site_open_view decides whether it is used).
+    open: site_open_view.OpenView | None = None
+    unchanged: StrictBool | None = None
 
     @field_validator("controls")
     @classmethod
@@ -155,6 +161,8 @@ class StepRequest(StrictInput):
     message: str = Field(min_length=1, max_length=800)
     observation: Observation
     history: list[History] = Field(default_factory=list, max_length=12)
+    # Steps with the page's own names, kept only in the teacher's browser for the real-page view.
+    trail: list[site_open_view.TrailStep] = Field(default_factory=list, max_length=24)
 
 
 class Action(StrictInput):
@@ -171,10 +179,105 @@ class Decision(StrictInput):
     recommendation: str | None = Field(default=None, max_length=350)
 
 
+SITE_STEP_DAILY_CAP = 120
+
+
+def site_step_cap() -> int:
+    try:
+        return max(0, int((os.environ.get("LULIA_SITE_STEP_DAILY_CAP") or "").strip() or SITE_STEP_DAILY_CAP))
+    except ValueError:
+        return SITE_STEP_DAILY_CAP
+
+
+def _site_step(teacher_id, day, *, back=False) -> bool:
+    """Take one real-page step from the teacher's day (or give it back). Its own count, not the ask box's."""
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        got = True
+        if back:
+            give_back(cur, teacher_id, "site_step", day)
+        else:
+            got = take(cur, teacher_id, "site_step", day, site_step_cap())
+        conn.commit()
+        return got
+    finally:
+        cur.close()
+        conn.close()
+
+
+def shareable(text, roster):
+    """A finishing line from the real-page view: no contact details, no link, none of the teacher's students."""
+    text = " ".join(str(text or "").split())[:350]
+    if (not text or not text.isprintable() or "://" in text or site_open_view._CONTACT.search(text)
+            or site_open_view.shows_students(text, roster)):
+        return None
+    return text
+
+
+def read_the_page(observed, roster):
+    """The real-page view this observation may be planned from, or None for the caption-only view."""
+    return site_open_view.usable(observed.open, observed.host, roster)
+
+
+def _decide_open(teacher_id, request, roster, day, grade_level, view, forms, client):
+    """One step chosen from the page as a person sees it. The model picks a numbered thing; code maps it back."""
+    observed = request.observation
+    command = roster.hide(request.message)
+    if _PRIVATE.search(command) or not command.isprintable():
+        raise PlanningUnavailable(422, "Remove links and private identifiers from the teaching command.")
+    provider, model_name = split_provider(site_open_view.model_id())
+    provider = provider or "openai"
+    if not client and not llm_api_key(provider):
+        raise PlanningUnavailable(503, "Lulia's model is unavailable for teaching-site work on this copy of Lulia.")
+    if not _site_step(teacher_id, day):
+        raise PlanningUnavailable(429, "That is all the site steps Lulia can take today. The count resets tomorrow.")
+    grade = grade_level if grade_level and re.fullmatch(r"K|[1-9]|1[012]", str(grade_level)) else None
+    text, numbered = site_open_view.page_prompt(command, grade, view, forms, request.trail)
+    try:
+        model = client or get_client(provider=provider)
+        picked = None
+        for attempt in range(2):
+            # A pick that names nothing on the page gets one correction, not a stalled task.
+            ask = text if attempt == 0 else text + ("\n\nYour last answer did not name a numbered thing on this page, or left out "
+                                                   "its search words or option letter. Choose again from the list above, or finish.")
+            with usage_context(agent="browser_assistant", teacher_id=teacher_id):
+                reply = model.messages.create(model=model_name, system=site_open_view.INSTRUCTION, max_tokens=700,
+                    messages=[{"role": "user", "content": ask}], tools=[site_open_view.TOOL],
+                    tool_choice={"type": "tool", "name": "choose_site_step"})
+            block = next(b for b in reply.content if b.type == "tool_use" and b.name == "choose_site_step")
+            try:
+                picked = site_open_view.read_choice(block.input, numbered)
+                break
+            except (ValueError, KeyError, TypeError):
+                if attempt:
+                    raise
+        kind, control, value, option, outcome, summary, recommendation = picked
+        if kind == "finish":
+            return Decision(action=Action(kind="finish", outcome=outcome),
+                            summary=shareable(summary, roster) or "Site work has ended.",
+                            recommendation=shareable(recommendation, roster))
+        local_select = control.kind == "select" and not control.options and control.label == _LOCAL_CHOICE
+        if (observed.capabilities is not None and kind not in observed.capabilities
+                or (value and (not instructional(value, roster) or len(value) > site_open_view.MAX_TYPED))
+                or (control.kind in ("select", "choice") and not local_select and control.options and not option)):
+            raise ValueError("Action does not match something on this page.")
+        return Decision(action=Action(kind=kind, ref=control.ref, value=value, option=option))
+    except (ValueError, ValidationError, StopIteration, KeyError, TypeError):
+        _site_step(teacher_id, day, back=True)
+        raise PlanningUnavailable(502, "The suggested action did not match this page. Observe it again.") from None
+    except Exception:
+        _site_step(teacher_id, day, back=True)
+        raise PlanningUnavailable(503, "Lulia could not plan the next teaching-site step.") from None
+
+
 def decide(teacher_id, request, roster, day, grade_level=None, *, client=None):
     observed = request.observation
+    view = read_the_page(observed, roster)
     controls = {}
     for control in observed.controls:
+        if view is not None and not control.ref.startswith("c"):
+            continue        # the real page replaces the caption list
         if control.enabled is False or not instructional(control.label, roster) or _RESTRICTED_CONTROL.search(control.label):
             continue
         if control.kind in ("select", "choice", "text") and _PEOPLE.search(control.label):
@@ -183,6 +286,9 @@ def decide(teacher_id, request, roster, day, grade_level=None, *, client=None):
         if control.kind == "select" and any(not instructional(o.label, roster) for o in control.options):
             continue
         controls[control.ref] = control
+    if view is not None:
+        forms = [c for c in controls.values() if c.kind in ("text", "select", "choice", "button")]
+        return _decide_open(teacher_id, request, roster, day, grade_level, view, forms, client)
     if not controls and not instructional(observed.evidence, roster):
         return Decision(action=Action(kind="finish", outcome="blocked"),
                         summary="This page has no supported instructional controls or reviewed teaching evidence.")

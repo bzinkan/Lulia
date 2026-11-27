@@ -1,5 +1,17 @@
 # Lulia for Chrome pilot
 
+## The real page on public teaching sites in 0.10.0
+
+On a public teaching site (Khan Academy, PBS LearningMedia, PhET and the like) Lulia now reads the page as a person sees it and uses it as a person would. Choose **Work on this tab**, give a command such as *Find a food web activity for my class*, and Lulia searches the site, opens the best match and tells you what it found. It follows links, presses any visible control, types topic words into a search box, chooses from a list, scrolls and goes back. It does not stop for a review of each page while it is looking.
+
+What it will not do there: sign in, buy, save, submit, assign, download or message anyone. Those controls are never offered to it. A change to a site still goes through the reviewed form and your confirmation, and a passage is still reviewed before it goes into class material.
+
+Where it does not apply: sites that hold student records (Google, Canvas, Schoology, PowerSchool, Clever and others listed in `extension/openView.mjs`), the sites with their own Lulia workflow (IXL, Quill, ClassDojo, OptionC, YouTube), and any page that looks like student records or names one of your students. Those keep the earlier, caption-only behaviour.
+
+A result that opens on another address of the same site (CK-12's lessons live on `flexbooks.ck12.org`) is left open for you with a note to click the Lulia icon there: Chrome gives the extension one site at a time.
+
+For a site's terms Lulia does what the Claude and Codex extensions do (Brian, 2026-11-27): it looks and navigates for you in the one tab you chose, at a person's pace. A site that objects is added to the stay-off list. See CLAUDE.md decision 53 and CHANGELOG Phase 90 for the measurements.
+
 ## Working in an attached tab in 0.9.0
 
 Choose a class, attach the teaching tab and give Lulia a command. The panel keeps the class, site and current step in view. On a permitted teaching site the agent can follow visible links, use a site search, choose a filter or scroll for a matching resource. Review the selected passage to use it in a native Lulia worksheet. On YouTube the chosen video opens in the attached tab. **Find another** rules out that video for this search. **Make a worksheet** and **Make slides with questions** use the selected source.

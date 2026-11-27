@@ -31,6 +31,7 @@ def next_step(class_id: UUID, request: site_work.StepRequest, teacher_id: Teache
     scope = (teacher_id, str(class_id))
     task = browser_pilot.task_id()
     if not task and (request.run_id or request.observation.topicMatched is not None or
+                     request.observation.open is not None or
                      any(c.ref.startswith("g") for c in request.observation.controls)):
         raise HTTPException(422, "Start this browser task from the paired extension.")
     with _class_cursor(*scope, write=bool(task)) as cur:
@@ -57,8 +58,10 @@ def next_step(class_id: UUID, request: site_work.StepRequest, teacher_id: Teache
             if not valid:
                 return {"action": None, "progress": progress}
             result["progress"] = progress
+    # A finishing line is kept only when it rests on something read: a reviewed passage, or the real page.
     if (decision.action.kind == "finish" and decision.action.outcome != "blocked" and decision.summary
-            and site_work.instructional(request.observation.evidence, roster)):
+            and (site_work.instructional(request.observation.evidence, roster)
+                 or site_work.read_the_page(request.observation, roster) is not None)):
         result["summary_token"] = _summary_token(scope, request.observation.host, decision.summary, decision.recommendation)
     return result
 
@@ -141,11 +144,12 @@ def save_result(class_id: UUID, request: Result, teacher_id: Teacher):
             summary = request.receipt.detail
         elif request.status == "blocked" and request.receipt.detail in _BLOCKED_REASONS:
             summary = request.receipt.detail
-        elif (request.status == "complete" and site_work.instructional(request.summary, roster)
+        elif (request.status == "complete" and site_work.shareable(request.summary, roster)
               and request.summary_token and hmac.compare_digest(request.summary_token,
                   _summary_token(scope, request.host, request.summary, request.recommendation))):
+            # The token shows this is the line the server itself wrote and checked for this run.
             summary = request.summary
-            recommendation = request.recommendation if site_work.instructional(request.recommendation, roster) else None
+            recommendation = request.recommendation if site_work.shareable(request.recommendation, roster) else None
         if request.status == "verified" and recommendation is None:
             recommendation = ("Review activity completion after the next practice session." if "assign" in summary.lower()
                               else "Review the updated teaching material before its next use.")

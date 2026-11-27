@@ -186,3 +186,52 @@ test('reopening a live site run restores observed activity, checks the original 
   assert.equal(reload.calls.at(-1).body.resource.excerpt,'Owls eat mice.');
   assert.equal(pointer,null);
 });
+
+test('the real page of a public teaching site reaches the planner by named fields, and its steps are remembered here',async () => {
+  const steps=[];
+  const link={ref:'p00000000000000a1',kind:'link',role:'link',label:'Food webs lesson',enabled:true,zone:'main',onscreen:true,
+    to:'/lessons/food-webs',element:'a DOM node',href:'https://school.example/lessons/food-webs?session=secret'};
+  const search={ref:'p00000000000000a2',kind:'search',role:'searchbox',label:'Search lessons',enabled:true,zone:'header',onscreen:true};
+  const {task,packet,calls,sent}=setup({step:body=>{
+    steps.push(body);
+    return steps.length===1 ? {action:{kind:'fill',ref:search.ref,value:'food webs'}} : {action:{kind:'open',ref:link.ref}};
+  }});
+  await task.command('Find a food web lesson in my teaching tab',{siteArmed:true,hasSiteAttachment:true});
+  const view=(title,unchanged)=>{
+    const observed=packet();
+    observed.observation.open={stamp:'local only',page:{title,path:'/catalog',headings:['Science'],text:'Lessons about food webs.',html:'<main>'},
+      controls:[link,search],elsewhere:[{label:'Moon phases with cookies',host:'spaceplace.example',href:'https://spaceplace.example/x'}]};
+    if (unchanged) observed.observation.unchanged=true;
+    return observed;
+  };
+  await task.siteObservation(view('Science lessons'));
+  const first=steps[0].observation;
+  assert.deepEqual(first.open.page,{title:'Science lessons',path:'/catalog',text:'Lessons about food webs.',headings:['Science']});
+  assert.deepEqual(first.open.controls[0],{ref:link.ref,kind:'link',role:'link',label:'Food webs lesson',enabled:true,zone:'main',
+    onscreen:true,to:'/lessons/food-webs'});
+  assert.deepEqual(first.open.elsewhere,[{label:'Moon phases with cookies',host:'spaceplace.example'}]);
+  assert.doesNotMatch(JSON.stringify(calls),/DOM node|session=secret|local only|<main>|spaceplace\.example\/x/);
+  assert.equal(steps[0].trail,undefined);
+  assert.deepEqual(sent.at(-1).action,{kind:'fill',ref:search.ref,value:'food webs'});
+
+  await task.siteObservation(view('Results for food webs'));
+  assert.deepEqual(steps[1].trail,[{kind:'fill',label:'Search lessons',value:'food webs',outcome:'observed',page:'Results for food webs'}]);
+  assert.deepEqual(sent.at(-1).action,{kind:'open',ref:link.ref});
+
+  // A step that did nothing is passed on as such.
+  await task.siteObservation(view('Results for food webs',true));
+  assert.equal(steps[2].observation.unchanged,true);
+  assert.equal(steps[2].trail.at(-1).outcome,'unchanged');
+  assert.deepEqual(task.state().siteActivity.slice(-1),['Opened “Food webs lesson” · No page change observed']);
+});
+
+test('a step the planner names must be on the page that was sent',async () => {
+  const {task,packet,sent}=setup({step:()=>({action:{kind:'open',ref:'p00000000000000ff'}})});
+  await task.command('Find a food web lesson in my teaching tab',{siteArmed:true,hasSiteAttachment:true});
+  const observed=packet();
+  observed.observation.open={page:{title:'Science',path:'/'},controls:[{ref:'p00000000000000a1',kind:'link',role:'link',label:'Lessons',
+    enabled:true,zone:'main',onscreen:true}]};
+  await task.siteObservation(observed);
+  assert.equal(sent.length,0);
+  assert.equal(task.state().phase,'site_paused');
+});

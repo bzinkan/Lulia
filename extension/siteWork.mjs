@@ -1,5 +1,7 @@
 import {sitePage,siteIndicator} from './sitePage.mjs';
 import {agentPage} from './agentPage.mjs';
+import {openPage} from './openPage.mjs';
+import {CLOSED_HOSTS,openViewHost} from './openView.mjs';
 import {sitePolicy} from './sitePolicy.mjs';
 import {blockedSchoolURL} from './schoolSafety.mjs';
 
@@ -49,7 +51,8 @@ export function classRecipientIndex(command,className,options) {
   return matches.length===1 ? matches[0] : -1;
 }
 
-export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,requireTarget,prepareSource}) {
+export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,requireTarget,prepareSource,
+  schedule=(ms,run)=>setTimeout(run,ms)}) {
   function rememberStep(work,caption) {
     if (caption && work.trail.at(-1)!==caption) work.trail=[...work.trail,caption].slice(-5);
   }
@@ -89,7 +92,12 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
     delete scratch.site; delete scratch.sitePending; scratch.siteArmed=false; scratch.info=detail;
   }
   async function rules(attached,scratch,first=false) {
-    let fresh=await inject(attached,sitePolicy,[attached.origin,true]);
+    // On a public teaching site Lulia looks and navigates for the teacher as a person would, the way the
+    // Claude and Codex extensions do, whatever the site says about automated tools (Brian, 2026-11-27).
+    // The site's notices still decide what Lulia may submit there.
+    const open=openViewHost(attached.host);
+    const unread=err=>{ if (!open || err?.name==='SchoolPause') throw err; return {read:true,write:false,reason:'',source:''}; };
+    let fresh=await inject(attached,sitePolicy,[attached.origin,true]).catch(unread);
     const linksKey=JSON.stringify(fresh.policyLinks || []);
     if (fresh.policyLinks?.length && (first || linksKey!==scratch.checkedPolicy)) {
       const permitted=fresh.policyLinks.length<=2 && fresh.policyLinks.every(value=>{
@@ -97,9 +105,13 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
         return u.origin===attached.origin && !u.username && !u.password && !u.search && !u.hash && !blockedSchoolURL(u.href) &&
           /\/(?:terms(?:[-_](?:of[-_](?:use|service)|and[-_]conditions))?|(?:automation|site|acceptable[-_]use)(?:[-_]policy)?)(?:\.html?)?\/?$/i.test(u.pathname);
       });
-      if (permitted) fresh=await inject(attached,sitePolicy,[attached.origin,fresh.policyLinks],fresh.documentId);
+      const documentId=fresh.documentId;
+      if (permitted) fresh=await inject(attached,sitePolicy,[attached.origin,fresh.policyLinks],fresh.documentId).catch(unread);
       else fresh={...fresh,read:false,write:false,reason:'Lulia could not check the linked site policy. Use the teaching site directly.',source:''};
+      if (!fresh.documentId) fresh.documentId=documentId;
     }
+    if (open && !fresh.read) fresh={...fresh,read:true,write:false,source:'',
+      reason:'Lulia can look around this site for you. It will not submit anything here.'};
     scratch.checkedPolicy=linksKey;
     const prior=scratch.siteRules;
     if (!prior || !fresh.read || (prior.read && !fresh.write)) scratch.siteRules=fresh;
@@ -140,10 +152,27 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
     rememberCapabilities(scratch,policy);
     if (!work.policy.read) return end(scratch,client,'blocked',work.policy.reason);
     const revision=crypto.randomUUID();
+    const openHost=openViewHost(work.host);
     await inject(state.attached,siteIndicator,[work.origin,work.id,true],policy.documentId);
     const observed=await inject(state.attached,sitePage,[work.origin,'observe',{sessionId:work.id,revision}],policy.documentId);
-    const generic=await inject(state.attached,agentPage,[work.origin,'observe',{sessionId:work.id,revision,command:work.teacherRequest}],
-      observed.documentId,undefined,observed.pageKey);
+    // The real page, where this is a public teaching site and the page is not one of student records.
+    let open=null;
+    if (openHost) {
+      try {
+        const seen=await inject(state.attached,openPage,[work.origin,'observe',{sessionId:work.id,revision,command:work.teacherRequest,
+          closedHosts:CLOSED_HOSTS,canGoBack:work.moved===true}],observed.documentId);
+        if (seen.open) open=seen;
+      } catch (err) { if (err?.name==='SchoolPause') throw err; }
+    }
+    // The caption-only view stays as the fallback, and is what the server uses if it refuses the real page.
+    let generic;
+    try {
+      generic=await inject(state.attached,agentPage,[work.origin,'observe',{sessionId:work.id,revision,command:work.teacherRequest}],
+        observed.documentId,undefined,observed.pageKey);
+    } catch (err) {
+      if (!open || err?.name==='SchoolPause') throw err;
+      generic={controls:[]};
+    }
     work.revision=revision; work.doc=observed.documentId; work.pageKey=observed.pageKey; work.stage='planning';
     if (!work.doc) throw new Error('Reattach the teaching tab to continue.');
     const conventional=observed.controls.filter(c=>work.policy.write || observed.readOnlyRefs?.includes(c.ref)).map(publicControl).filter(Boolean);
@@ -151,23 +180,35 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
     work.needsTakeover=generic.needsTakeover===true;
     const actionable=conventional.filter(c=>!observed.readOnlyRefs?.includes(c.ref));
     const controls=[...actionable.slice(0,24),...navigation,...conventional.filter(c=>!actionable.includes(c))].slice(0,32);
-    work.controls=controls;
+    const pageControls=open?.controls || [];
+    work.controls=[...controls,...pageControls];
+    work.openView=!!open;
     const observation={host:work.host,revision,controls,...((generic.hasSearchTopic || generic.topicMatched) && {topicMatched:!!generic.topicMatched}),capabilities:kinds.filter(k=>
-      k==='finish' || controls.some(c=>rolesByAction[k].includes(c.kind)))};
+      k==='finish' || work.controls.some(c=>rolesByAction[k].includes(c.kind)))};
+    if (open) {
+      observation.open={page:open.page,controls:pageControls,elsewhere:open.elsewhere || []};
+      // The same page after a step means the step did nothing; the planner is told so.
+      if (work.actedStamp && work.actedStamp===open.stamp) observation.unchanged=true;
+      work.stamp=open.stamp;
+      const tab=api.tabs.get ? await api.tabs.get(state.attached.tabId).catch(()=>null) : null;
+      if (tab?.url) work.seenURL=tab.url.split('#')[0];
+    }
+    delete work.actedStamp;
     const evidence=scratch.evidence?.doc===work.doc && scratch.evidence.pageKey===work.pageKey ? scratch.evidence.text :
       publicText(observed.evidence) ? observed.evidence : '';
     if (evidence) observation.evidence=evidence.slice(0,800);
-    await checkPage(state.attached,work.doc,work.pageKey);
-    work.updatedAt=Date.now(); work.detail='Checking the teaching controls on this page.';
+    await checkPage(state.attached,work.doc,work.pageKey,openHost);
+    work.updatedAt=Date.now(); work.detail=open ? 'Reading this page.' : 'Checking the teaching controls on this page.';
     rememberCapabilities(scratch,policy,observed.available);
     if (work.opening) { rememberStep(work,'Opened “'+work.opening+'”'); delete work.opening; }
     // Keep the evidence from this observation in the local receipt only.
     const excerpt=observation.evidence?.replace(/\s+/g,' ').trim() || '';
     const source=scratch.evidence?.doc===work.doc && scratch.evidence.pageKey===work.pageKey ? 'Your reviewed passage' : 'The page’s learning objective';
     work.readEvidence=excerpt ? source+' read “'+(excerpt.length>160 ? excerpt.slice(0,159).trimEnd()+'…' : excerpt)+'”.' : '';
-    if ((generic.needsTakeover || observed.controls.length || observed.evidence) && !controls.length && !evidence) return pause(state,client,scratch,'takeover');
+    if ((generic.needsTakeover || observed.controls.length || observed.evidence) && !controls.length && !pageControls.length && !evidence) return pause(state,client,scratch,'takeover');
     post(client.port,{type:'siteObservation',taskId:work.taskId,sessionId:work.id,observation});
-    scratch.info=work.policy.reason || 'Lulia is working with the visible teaching controls.';
+    scratch.info=work.policy.reason || (open ? 'Lulia is reading this page to find what you asked for. It skips pages that show student records.' :
+      'Lulia is working with the visible teaching controls.');
   }
   async function begin(state,client,scratch,resumeSessionId) {
     if (!client?.snapshot.taskId || state.attached?.mode!=='resource') return false;
@@ -213,7 +254,7 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
         return true;
       }
       await put(pointer,{id:work.id,tabId:work.tab.tabId,attachment:work.attachment,pair:work.pair,startedAt:work.startedAt});
-      await checkPage(state.attached);
+      await checkPage(state.attached,undefined,undefined,openViewHost(state.attached.host));
       await observe(state,client,scratch,true);
     }
     catch (err) { if (!safetyPause(scratch,err)) end(scratch,client,'blocked','The teaching tab could not be inspected. Reattach it to continue.'); }
@@ -295,10 +336,59 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
     else if (result.changed) rememberStep(work,action.kind==='scroll' ? label : 'Opened “'+label+'”');
     await observe(state,client,scratch);
   }
+  // A step on the real page: a link is followed by address, anything else is pressed, typed or chosen in the
+  // page. Either can replace the page, so the tab's own events (or a short wait) decide when to look again.
+  async function openStep(state,client,scratch,a,control) {
+    const work=scratch.site, mark=Date.now();
+    work.stage='paginating'; work.at=mark; work.actedAt=mark; work.actedStamp=work.stamp;
+    const caption=a.kind==='fill' ? 'Searched for “'+String(a.value || '').slice(0,60)+'”' : a.kind==='scroll' ? control.label :
+      a.kind==='select' ? 'Chose from “'+control.label+'”' : 'Pressed “'+control.label+'”';
+    let result;
+    try {
+      result=await inject(state.attached,openPage,[work.origin,'act',{sessionId:work.id,revision:work.revision,action:a,closedHosts:CLOSED_HOSTS}],work.doc);
+    } catch (err) {
+      if (err?.name==='SchoolPause') throw err;
+      rememberStep(work,caption); work.moved=true;
+      schedule(1500,()=>settled(state,client,scratch,mark));
+      return;
+    }
+    if (result.back) {
+      work.moved=true; work.opening='the previous page'; work.stage='navigating'; work.at=Date.now();
+      const at=work.at;
+      await api.tabs.goBack(state.attached.tabId);
+      schedule(1500,()=>settled(state,client,scratch,at));
+      return;
+    }
+    if (result.navigate) { work.moved=true; return handle(state,client,scratch,a,result); }
+    if (result.url) { work.turnURL=result.url; work.seenURL=result.url.split('#')[0]; work.moved=true; }
+    if (!result.stale) rememberStep(work,caption);
+    await observe(state,client,scratch);
+  }
+  // No page load followed a step (an in-page change, or a click that did nothing): look again now.
+  async function settled(state,client,scratch,mark) {
+    const work=scratch.site;
+    if (!work || work.at!==mark || !['navigating','paginating'].includes(work.stage) || !valid(state,client,work)) return;
+    const tab=api.tabs.get ? await api.tabs.get(state.attached.tabId).catch(()=>null) : null;
+    if (tab && tab.status!=='complete') return;
+    try { await observe(state,client,scratch); }
+    catch (err) { if (!safetyPause(scratch,err)) await pause(state,client,scratch,'takeover'); }
+  }
+  // The tab moved while Lulia was planning. Within a few seconds of Lulia's own step that is the site
+  // finishing what the step began, not the teacher taking over: follow it instead of pausing.
+  async function ownStep(state,client,scratch,change) {
+    const work=scratch.site;
+    if (!work?.openView || !work.actedAt || Date.now()-work.actedAt>8000 || work.stage!=='planning') return false;
+    if (change.status==='loading') { work.stage='navigating'; work.at=Date.now(); return true; }
+    const base=String(change.url || '').split('#')[0];
+    if (!base || base===work.seenURL) return true;
+    work.seenURL=base;
+    await observe(state,client,scratch);
+    return true;
+  }
   async function action(state,client,scratch,msg) {
     const work=scratch.site;
     if (!valid(state,client,work) || work.id!==msg.sessionId || work.revision!==msg.revision || work.stage!=='planning') return false;
-    try { await requireTarget?.(state,client); await checkPage(state.attached,work.doc,work.pageKey); }
+    try { await requireTarget?.(state,client); await checkPage(state.attached,work.doc,work.pageKey,openViewHost(work.host)); }
     catch (err) {
       if (!safetyPause(scratch,err)) await pause(state,client,scratch,'takeover');
       return true;
@@ -330,6 +420,7 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
     work.stage='acting';
     work.detail=control.label;
     try {
+      if (a.ref.startsWith('p')) { await openStep(state,client,scratch,a,control); return true; }
       // Policy controls are enforced again at the interaction boundary in the document.
       const actor=a.ref.startsWith('g') ? agentPage : sitePage;
       // The page adapter searches with the teacher's locally checked topic.
@@ -349,8 +440,13 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
       if (scratch.site) return;
       delete scratch.siteReceipt;
       if (scratch.sitePending===client.snapshot.taskId) { scratch.siteArmed=true; await begin(state,client,scratch); return; }
-      const policy=await rules(state.attached,scratch,true);
-      const surface=policy.read ? await inject(state.attached,sitePage,[state.attached.origin,'capabilities',{}],policy.documentId) : null;
+      // Choosing Work on this tab is the teacher's go-ahead to look at this site.
+      scratch.siteLooking=true;
+      let policy, surface;
+      try {
+        policy=await rules(state.attached,scratch,true);
+        surface=policy.read ? await inject(state.attached,sitePage,[state.attached.origin,'capabilities',{}],policy.documentId) : null;
+      } finally { delete scratch.siteLooking; }
       rememberCapabilities(scratch,policy,surface?.available);
       scratch.siteArmed=true;
       scratch.info=policy.reason || '';
@@ -415,5 +511,5 @@ export function siteExecutor({api,inject,post,get,put,checkPage,blockNavigation,
       await readback(state,client,scratch);
     } else throw new Error('This site action was already used.');
   }
-  return {begin,action,panel,end,readback,observe,valid,allow,pause};
+  return {begin,action,panel,end,readback,observe,valid,allow,pause,ownStep};
 }

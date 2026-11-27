@@ -5,6 +5,9 @@ import { readReportPage } from './reportPage.mjs';
 import { practicePage } from './practice.mjs';
 import { siteExecutor } from './siteWork.mjs';
 import { agentPage } from './agentPage.mjs';
+import { openPage } from './openPage.mjs';
+import { openViewHost } from './openView.mjs';
+import { sitePolicy } from './sitePolicy.mjs';
 import { assertWorkingTarget, updateTabMarker } from './tabTarget.mjs';
 import { sitePage,siteIndicator } from './sitePage.mjs';
 import {optioncRuntime} from './optioncRuntime.mjs';
@@ -265,20 +268,29 @@ export function installBrowserBridge(api) {
     if (!context || context.mode !== attached.mode || context.origin !== attached.origin) {
       throw new Error('Open a permitted teaching resource and click the Lulia toolbar icon again.');
     }
+    // Looking around a public teaching site needs no page-by-page review. A blocked page is still refused by
+    // the inspection below, and what goes into class material is reviewed when it is used (Brian, 2026-11-27).
+    // It applies only while the teacher has Lulia working on this tab, never to taking a passage or sending a form.
+    const working=local(current.windowId);
+    const browsing=attached.mode==='resource' && openViewHost(attached.host) && !!(working.site || working.siteLooking) &&
+      (func===openPage || func===agentPage || func===sitePolicy || func===siteIndicator ||
+       (func===sitePage && ['observe','capabilities'].includes(args[1])));
     const checked=await inspect(attached,documentId,args[1]==='readback');
-    requireReview(checked);
-    if (expectedPageKey && checked.key!==expectedPageKey) throw new Error('This page changed. Review the current page again.');
+    if (!browsing) requireReview(checked);
+    if (!browsing && expectedPageKey && checked.key!==expectedPageKey) throw new Error('This page changed. Review the current page again.');
     const target = {tabId:attached.tabId,documentIds:[checked.doc]};
     if (beforeExecute) {
       await assertWorkingTarget(api,{windowId:current.windowId,tabId:attached.tabId,origin:attached.origin,
         attachmentId:attached.id,pair:checked.state.pair});
       await beforeExecute();
     }
-    const [result] = await api.scripting.executeScript({target,func,args:[...args,checked.decision.fingerprint]});
+    // The moment-to-moment guard would trip on Lulia's own click. While browsing, only the policy reader keeps it.
+    const guard=browsing && func!==sitePolicy ? [] : [checked.decision.fingerprint];
+    const [result] = await api.scripting.executeScript({target,func,args:[...args,...guard]});
     if (beforeExecute && result?.result?.safetyChanged) return {unsent:true};
     if (result?.result?.safetyChanged || func===currentPage && !result?.result?.ok) {
       const changed=await inspect(attached);
-      requireReview(changed);
+      if (!browsing) requireReview(changed);
       throw new Error('The page changed during its safety check. Review it again.');
     }
     if (!result?.result || result.result.error) throw new Error(result?.result?.error || 'The resource could not be read. Reattach its tab.');
@@ -286,6 +298,9 @@ export function installBrowserBridge(api) {
     if ((func===sitePage || func===agentPage) && args[1]==='observe') {
       title=result.result.controls?.flatMap(c=>[c.label,...(c.options || []).map(o=>o.label)]).join(' ') || '';
       body=result.result.evidence || '';
+    } else if (func===openPage && args[1]==='observe' && result.result.open) {
+      title=[result.result.page.title,...result.result.page.headings].join('\n');
+      body=result.result.page.text+' '+result.result.controls.map(c=>c.label).join(' ');
     } else if (func===sitePage && result.result.material) {
       title=result.result.material;
     } else if (func===reviewResourcePage) {
@@ -299,7 +314,7 @@ export function installBrowserBridge(api) {
       if (exact.verdict==='block') { await deny(current.windowId,checked.state); throw new SchoolPause(SCHOOL_BLOCK); }
       // Terse controls have no independent lesson context. Always enforce an actual
       // content or age concern, and let the page decision cover a lack of context.
-      if (exact.verdict==='warn' && (func===reviewResourcePage || exact.concern!=='context') &&
+      if (!browsing && exact.verdict==='warn' && (func===reviewResourcePage || exact.concern!=='context') &&
           !(checked.decision.verdict==='warn' && checked.decision.reason===exact.reason))
         requireReview(checked,exact,true);
     }
@@ -333,8 +348,10 @@ export function installBrowserBridge(api) {
   blockNavigation:async attached=>{
     const tab=await api.tabs.get(attached.tabId);
     await deny(tab.windowId,await get(windowKey(tab.windowId)) || {}); throw new SchoolPause(SCHOOL_BLOCK);
-  },checkPage:async (attached,documentId,expectedKey) => {
+  },schedule:(ms,later)=>setTimeout(()=>void run(later).catch(()=>{}),ms),
+  checkPage:async (attached,documentId,expectedKey,browsing=false) => {
     const checked=await inspect(attached,documentId);
+    if (browsing) return;
     requireReview(checked);
     if (expectedKey && checked.key!==expectedKey) throw new Error('The page changed. Review the teaching site again.');
   }});
@@ -704,7 +721,12 @@ export function installBrowserBridge(api) {
         await api.tabs.update(client.tabId,{active:true,url:client.origin + path});
       } else if (msg.type === 'command') {
         if (state.schoolBlocked || scratch.pageSafety?.verdict==='block') throw new SchoolPause(SCHOOL_BLOCK);
-        if (state.attached?.mode==='resource') requireReview(await inspect(state.attached));
+        if (state.attached?.mode==='resource') {
+          // A command for a tab the teacher set Lulia to work on, on a public teaching site, is a request to
+          // look around. Using a page as a source is still reviewed when the passage is taken.
+          const first=await inspect(state.attached);
+          if (!(scratch.siteArmed && openViewHost(state.attached.host))) requireReview(first);
+        }
         const command = text(msg.text, 800);
         let attachedProvider = null;
         let videoRequest;
@@ -730,7 +752,11 @@ export function installBrowserBridge(api) {
         if (ordinary) scratch.sourceCommand=true;
         return {...await panelState(windowId),commandSent:true};
       } else if (['workTab','sitePause','siteResume','siteTakeover','siteStop','siteChoose','siteConfirm'].includes(msg.type)) {
-        if (msg.type==='workTab' && state.attached?.mode==='resource') requireReview(await inspect(state.attached));
+        if (msg.type==='workTab' && state.attached?.mode==='resource') {
+          // A blocked page stops here. On a public teaching site, looking around needs no review of each page.
+          const first=await inspect(state.attached);
+          if (!openViewHost(state.attached.host)) requireReview(first);
+        }
         await site.panel(state,client,scratch,msg);
       } else if (msg.type === 'stop') {
         resetWindow(windowId);
@@ -1119,7 +1145,9 @@ export function installBrowserBridge(api) {
       if (scratch.site) {
         const work=scratch.site, client=dashboards.get(state.pair);
         if (!site.valid(state,client,work) || context?.origin!==work.origin || context?.mode!=='resource') {
-          site.end(scratch,client,work.stage==='sent' ? 'uncertain' : 'stopped','The tab left the attached teaching site.');
+          site.end(scratch,client,work.stage==='sent' ? 'uncertain' : 'stopped',work.stage==='navigating' && work.openView && work.opening
+            ? 'Lulia opened “'+work.opening+'”. It is on another address of this site, so click the Lulia icon there to keep working.'
+            : 'The tab left the attached teaching site.');
         } else if (change.status==='complete' && ['navigating','paginating'].includes(work.stage)) {
           try { await site.observe(state,client,scratch); }
           catch (err) {
@@ -1131,7 +1159,10 @@ export function installBrowserBridge(api) {
         } else if (change.url && change.url===work.turnURL) {
           delete work.turnURL;
         } else if ((change.status==='loading' || change.url) && !['navigating','paginating','paused','sent'].includes(work.stage)) {
-          await site.pause(state,client,scratch,'takeover'); return;
+          let followed=false;
+          try { followed=await site.ownStep(state,client,scratch,change); }
+          catch (err) { if (err instanceof SchoolPause && scratch.site) { scratch.site.stage='schoolReview'; followed=true; } }
+          if (!followed) { await site.pause(state,client,scratch,'takeover'); return; }
         }
       }
       if (scratch.providerSteps && (context?.mode !== 'export' || context.origin !== state.attached.origin)) delete scratch.providerSteps;

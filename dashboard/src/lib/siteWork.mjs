@@ -18,6 +18,22 @@ function plannerControl(c) {
   return result;
 }
 
+// The real page of a public teaching site, as the extension read it. Every field is copied by name and
+// cut to the size the planner accepts, so nothing else the extension holds can ride along.
+function pageView(open) {
+  if (!open?.page || !Array.isArray(open.controls)) return null;
+  const text=(value,max)=>typeof value==='string' ? value.slice(0,max) : '';
+  return {
+    page:{title:text(open.page.title,160),path:text(open.page.path,200) || '/',text:text(open.page.text,6000),
+      headings:(Array.isArray(open.page.headings) ? open.page.headings : []).filter(h=>typeof h==='string').slice(0,10).map(h=>h.slice(0,120))},
+    controls:open.controls.slice(0,156).map(c=>({ref:c.ref,kind:c.kind,role:c.role,label:text(c.label,120),enabled:c.enabled===true,
+      zone:c.zone,onscreen:c.onscreen===true,...(c.state && {state:c.state}),...(c.to && {to:text(c.to,110)}),
+      ...(c.value && {value:text(c.value,80)}),
+      ...(Array.isArray(c.options) && c.options.length && {options:c.options.slice(0,30).map(o=>({ref:o.ref,label:text(o.label,80)}))})})),
+    elsewhere:(Array.isArray(open.elsewhere) ? open.elsewhere : []).slice(0,30).map(l=>({label:text(l.label,100),host:text(l.host,120)})),
+  };
+}
+
 // One teacher command owns one extension session. Retrying a lost save never replays a page action.
 async function requestHash(text) {
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
@@ -116,9 +132,17 @@ export function createSiteWork({base,api,bridge,update,finished,pending,livePoin
       if (run.paused || run.latest!==o.revision) return;
     }
     if (run.last && run.last.kind !== 'finish') {
+      const outcome=o.unchanged===true?'unchanged':'observed';
       run.history.push({kind:run.last.kind,label:run.last.label,
-        ...(stableTarget.test(run.last.ref) && {ref:run.last.ref}),outcome:o.unchanged===true?'unchanged':'observed'});
+        ...(stableTarget.test(run.last.ref) && {ref:run.last.ref}),outcome});
       run.history = run.history.slice(-12);
+      // Steps on the real page are remembered here, with the page's own names, for the planner's next choice.
+      // They stay in this tab: the server keeps only its caption-free activity.
+      if (run.last.onPage) {
+        const landed=typeof o.open?.page?.title==='string' ? o.open.page.title.slice(0,160) : '';
+        run.trail=[...(run.trail || []),{kind:run.last.kind,...(run.last.label && {label:run.last.label.slice(0,120)}),
+          ...(run.last.value && {value:run.last.value.slice(0,80)}),outcome,...(landed && {page:landed})}].slice(-24);
+      }
       run.last = null;
     }
     update({phase:'work_on_site',status:'Working on ' + o.host + ' · step ' + ((run.priorSteps || 0) + run.seen.size),
@@ -126,12 +150,16 @@ export function createSiteWork({base,api,bridge,update,finished,pending,livePoin
     const current = () => active === run && !run.paused && !run.receipt && run.latest === o.revision;
     try {
       // Copy the transport fields explicitly. Local element bindings and private selections stay in Chrome.
+      const page=pageView(o.open);
       const observation = {host:o.host,revision:o.revision,controls:o.controls.map(plannerControl),
         ...(typeof o.topicMatched==='boolean' && {topicMatched:o.topicMatched}),
-        ...(o.evidence && {evidence:o.evidence}),...(o.capabilities && {capabilities:o.capabilities})};
+        ...(o.evidence && {evidence:o.evidence}),...(o.capabilities && {capabilities:o.capabilities}),
+        ...(page && {open:page}),...(page && o.unchanged===true && {unchanged:true})};
+      const targets=[...observation.controls,...(page?.controls || [])];
       if (run.progressSave) await run.progressSave;
       if (!current()) return;
-      const decision = await api(base + '/site-work/step',{run_id:run.sessionId,message:run.message,observation,history:run.history},run.taskId);
+      const decision = await api(base + '/site-work/step',{run_id:run.sessionId,message:run.message,observation,history:run.history,
+        ...(page && run.trail?.length && {trail:run.trail})},run.taskId);
       if (!current()) return;
       if (decision.progress) run.serverRevision=decision.progress.last_revision;
       const {action} = decision;
@@ -148,8 +176,11 @@ export function createSiteWork({base,api,bridge,update,finished,pending,livePoin
         return;
       }
       if (!action || !['open','click','fill','select','scroll','finish'].includes(action.kind)) throw new Error('The next site action is unavailable.');
-      if (action.kind !== 'finish' && !observation.controls.some(c => c.ref === action.ref)) throw new Error('The page control changed.');
-      run.last = {kind:action.kind,ref:action.ref,label:observation.controls.find(c => c.ref === action.ref)?.label,
+      const target=targets.find(c => c.ref === action.ref);
+      if (action.kind !== 'finish' && !target) throw new Error('The page control changed.');
+      const onPage=!!page && page.controls.includes(target);
+      run.last = {kind:action.kind,ref:action.ref,label:target?.label,onPage,
+        ...(onPage && {value:action.kind==='select' ? target.options?.find(o=>o.ref===action.option)?.label : action.value}),
         summary:decision.summary,recommendation:decision.recommendation,token:decision.summary_token};
       const sent = await bridge()?.siteAction({taskId:run.taskId,sessionId:run.sessionId,revision:o.revision,action});
       if (current() && !sent) pause(run,'Chrome could not confirm the next step. Check the teaching tab before starting again.');
