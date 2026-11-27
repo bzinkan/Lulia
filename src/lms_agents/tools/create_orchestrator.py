@@ -49,6 +49,17 @@ TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
     "study_guide": ("study guide", "review guide"),
     "worksheet": ("worksheet", "work sheet", "practice sheet"),
 }
+# What a material can become in the teacher's Google Drive (Phase 90). The save itself
+# happens in the browser, on the teacher's tap: it may have to ask Google for permission.
+GOOGLE_TARGETS = {"form": "Google Form quiz", "slides": "Google Slides", "doc": "Google Doc"}
+GOOGLE_BUTTONS = {"form": "Make the Google Form", "slides": "Save to Google Slides", "doc": "Save to Google Docs"}
+_GOOGLE_RE = re.compile(r"\bgoogle\s*(forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
+_GOOGLE_STRIP_RE = re.compile(
+    r"\b(?:(?:as|in|into|to|for|on)\s+)?(?:an?\s+)?google\s*(?:forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
+_GOOGLE_ONLY_WORDS = re.compile(
+    r"\b(?:this|it|that|these|them|one|turn|put|save|send|copy|version|now|please|into|as|to|in|my|drive)\b",
+    re.IGNORECASE)
+
 SUBJECT_LABELS = {
     "math": "Mathematics", "mathematics": "Mathematics", "maths": "Mathematics",
     "ela": "English Language Arts", "english": "English Language Arts", "reading": "English Language Arts",
@@ -136,6 +147,26 @@ def template_from_text(text: str) -> str | None:
         if re.search(r"\b" + re.escape(phrase) + r"s?\b", low):
             return tid
     return None
+
+
+def google_target_from_text(text: str) -> str | None:
+    """"a Google Form quiz on fractions" -> "form"; "put it in Google Slides" -> "slides"."""
+    m = _GOOGLE_RE.search(text or "")
+    if not m:
+        return None
+    word = m.group(1).lower()
+    return "form" if word.startswith("form") else "slides" if word.startswith("slide") else "doc"
+
+
+def strip_google_words(text: str) -> str:
+    """The message without its Google words, so the topic and the format read as usual."""
+    return re.sub(r"\s+", " ", _GOOGLE_STRIP_RE.sub(" ", text or "")).strip(" ,.;:-")
+
+
+def only_google_request(text: str) -> bool:
+    """"make this a Google Form", "save it to Google Docs": nothing asked but the Google copy."""
+    rest = _GOOGLE_ONLY_WORDS.sub(" ", strip_request_words(strip_google_words(text)))
+    return not re.sub(r"[\s,.;:!?'-]+", "", rest)
 
 
 def count_from_text(text: str) -> int | None:
@@ -633,6 +664,7 @@ async def run_turn(
     prepared: bool = False,
     browser_material: dict | None = None,
     standard_code: str | None = None,
+    google: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -670,10 +702,41 @@ async def run_turn(
         if template_id and template_id not in MAKE_TEMPLATES:
             raise CreateError(f"Unknown template '{template_id}'")
 
+        # A Google Form quiz, Google Slides or a Google Doc (Phase 90): chosen on the page or
+        # said in the message. The Google words come off the message so the topic and the
+        # format read as usual; the target waits in the thread for the finished material.
+        google_said = google_target_from_text(message)
+        wanted_google = google if google in GOOGLE_TARGETS else google_said
+        google_note = None
+        if wanted_google:
+            from src.lms_agents.tools.google_connections import provider_enabled
+            if provider_enabled("drive"):
+                ctx["google"] = wanted_google
+            else:
+                ctx.pop("google", None)
+                google_note = ("Google is not switched on here yet, so I cannot save to Google. "
+                               "The finished sheet has Word and PowerPoint files under Export.")
+                wanted_google = None
+        if google_said:
+            message = strip_google_words(message)
+        google_only = bool(google_said) and only_google_request(message)
+
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
+        answered_pending = False
         if action in ("make", "use_shelf", "save_class", "refine", "slides", "diagram_activity", "look", "from_standard"):
             decided = action
+        elif google_only and current and wanted_google == "slides" \
+                and current.get("output_template_id") != "slide_deck":
+            decided = "slides"   # Google Slides of a sheet: slides first, then the save
+        elif google_only and current:
+            decided = "google"
+        elif google_only or (google_said and not message):
+            noun = GOOGLE_TARGETS.get(ctx.get("google") or "", "Google file")
+            reply = _message("lulia", google_note or f"What should the {noun} be on? Say the topic, "
+                                                     "for example \"multiplying decimals\".", kind="clarify")
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
         elif looks_like_label_online(message):
@@ -773,6 +836,7 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             ctx.pop("pending", None)
+            answered_pending = True
             message = ctx.pop("pending_topic", None) or message
             template_id = template_id or ctx.pop("pending_template", None)
             decided = "find"
@@ -780,9 +844,14 @@ async def run_turn(
 
         # 4. Do it.
         if decided == "find":
+            if message and not wanted_google and not answered_pending:
+                ctx.pop("google", None)
             topic = (intent.get("topic") if intent else None) or strip_request_words(message) or message
             ctx["topic"] = topic
-            ctx["template_id"] = template_id or intent.get("template_id") or template_from_text(message) or ctx.get("template_id") or "worksheet"
+            named = template_id or intent.get("template_id") or template_from_text(message)
+            if not named and ctx.get("google") == "form":
+                named = "quiz_test"
+            ctx["template_id"] = named or ctx.get("template_id") or "worksheet"
             if question_count or intent.get("question_count") or count_from_text(message):
                 ctx["question_count"] = question_count or intent.get("question_count") or count_from_text(message)
             codes = pinned_codes if pinned_codes is not None else match_codes(cur, topic, ctx, teacher_id)
@@ -828,6 +897,7 @@ async def run_turn(
                             f"“{work['title']}” ({work['when']})" for work in seen) + "."
                 if not thread.get("class_id") and ctx.get("grade") and ctx.get("subject"):
                     extra.append({"type": "save_class", "label": f"Save grade {ctx['grade']} {ctx['subject']} as a class"})
+                body += _google_line(ctx, google_note)
                 reply = _message(
                     "lulia", head + body, kind="find", codes=codes, cards=cards,
                     actions=make_actions(ctx["template_id"]) + extra,
@@ -906,7 +976,7 @@ async def run_turn(
             reply = _message(
                 "lulia",
                 f"Requested a {_label(tid)} on {topic}" + (f" ({codes_line})" if codes_line else "") +
-                f", {int(count)} questions." + (f" {note}" if note else ""),
+                f", {int(count)} questions." + (f" {note}" if note else "") + _google_line(ctx, google_note),
                 kind="make", artifact_id=new_id,
             )
             thread["messages"].append(reply)
@@ -1029,11 +1099,43 @@ async def run_turn(
                 ctx["artifact_id"] = new_id
                 ctx["template_id"] = "slide_deck"
                 reply = _message("lulia", f"Made slides from \"{target.get('title')}\": {result.get('summary')} "
-                                          f"This is v{result.get('version')}; the sheet is kept.",
+                                          f"This is v{result.get('version')}; the sheet is kept."
+                                          + (" Google Slides above them puts them in your Drive."
+                                             if ctx.get("google") == "slides" else ""),
                                  kind="slides", artifact_id=new_id)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
                 reply = _message("lulia", result.get("note") or "I could not make slides for that sheet.", kind="info")
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
+        if decided == "google":
+            kind = ctx.get("google")
+            target = current
+            deck = target.get("output_template_id") == "slide_deck"
+            if not kind:
+                text = google_note or "Google is not switched on here yet."
+                reply = _message("lulia", text, kind="info")
+            elif target.get("status") != "complete":
+                reply = _message("lulia", f"Still making that one. The {GOOGLE_TARGETS[kind]} button shows above it "
+                                          "once it is ready.", kind="info")
+            elif target.get("output_template_id") == "label_diagram":
+                reply = _message("lulia", "This is an online activity, so it has no Google copy. Copy its student "
+                                          "link instead.", kind="info")
+            elif deck and kind != "slides":
+                reply = _message("lulia", "A slide deck goes to Google Slides. For a Form or a Doc, open the sheet "
+                                          "these slides came from.", kind="info",
+                                 actions=[{"type": "google", "kind": "slides", "assignment_id": target["assignment_id"],
+                                           "label": GOOGLE_BUTTONS["slides"], "primary": True}])
+            else:
+                reply = _message(
+                    "lulia",
+                    f"Ready. Tap {GOOGLE_BUTTONS[kind]} and it goes into your Google Drive. "
+                    "The first time, Google asks you to allow Lulia, then brings you back here.",
+                    kind="google",
+                    actions=[{"type": "google", "kind": kind, "assignment_id": target["assignment_id"],
+                              "label": GOOGLE_BUTTONS[kind], "primary": True}],
+                )
             thread["messages"].append(reply)
             return _finish(conn, thread, ctx, reply, artifacts)
 
@@ -1081,6 +1183,20 @@ async def run_turn(
         return _finish(conn, thread, ctx, reply, artifacts)
     finally:
         cur.close()
+
+
+def _google_line(ctx: dict, note: str | None = None) -> str:
+    """What happens next for a Google request, said once on the find and make replies."""
+    if note:
+        return f" {note}"
+    kind = ctx.get("google")
+    if kind == "form":
+        return " When it is ready, tap Google Form above the sheet."
+    if kind == "slides":
+        return " When the sheet is ready, tap Google Slides above it: Lulia makes the slides and saves them."
+    if kind == "doc":
+        return " When it is ready, tap Google Doc above the sheet."
+    return ""
 
 
 def _finish(conn, thread: dict, ctx: dict, reply: dict, artifacts: dict) -> dict:

@@ -1,6 +1,6 @@
 # Changelog
 
-## Phase 90 — Lulia for Chrome reads the real page on public teaching sites (extension 0.10.0, 2026-11-27)
+## Phase 91 — Lulia for Chrome reads the real page on public teaching sites (extension 0.10.0, 2026-11-27)
 
 Brian said the extension "has a hard time navigating sites" and asked for it to browse the way the Claude and Codex extensions do. Three things were stopping it, each measured on real teaching sites before anything changed:
 
@@ -47,6 +47,17 @@ Tests: `tests/test_site_open_view.py` (8), `extension/tests/openPage.test.mjs` (
 - A teacher can find a grade-appropriate YouTube video, open it in the attached tab, and see the exact watch link in the extension. The same result can become a class worksheet or a presentation with discussion questions. **View full results in Lulia** returns to the paired class conversation.
 - Video worksheets use the class print look. Completed worksheets can be exported as student-fillable slides using the existing Google Slides and PowerPoint options. The Create preview fits the available space, including when Chrome’s side panel is open.
 - Create and the extension reflect the worksheet worker’s progress. Older pending jobs offer a read-only status check. A confirmed failure ends the wait, and a reserve charge for that failed generation is eligible for an idempotent refund.
+
+## Phase 90 — Google Forms, Docs, Slides and Sheets where teachers make things (2026-11-27)
+
+Brian asked why Create could not make Google Slides or Forms ("good for quizzes"), then for Google Sheets, Forms and Docs on Next Week too. Saving to Google already worked (Phase 66), but only from a finished sheet's Export menu, Next Week offered only student slides, and a week's plan could not leave Lulia at all.
+
+- **Create, first screen:** under the box, **Make it for Google** offers Google Form quiz, Google Slides and Google Doc (shown when Google Drive is switched on). The choice goes with the topic; the shelf still comes first, and a Form quiz makes a quiz unless another format is named.
+- **Create, typed:** "a Google Form quiz on fractions" or "multiply decimals as a Google Doc" reads the same way. With a sheet on screen, "make this a Google Form" or "put it in Google Docs" answers with one button, never an edit; "Google Slides" makes the teaching slides first. Without a topic Lulia asks for one, and when Google is switched off it says so.
+- **Above every finished material on Create and Next Week:** Google Form, Google Doc and Google Slides buttons in plain sight (`GoogleButtons`); a deck has Google Slides, student slides go to Google Slides, an online activity and a fixed shelf copy have none. Google Slides of a sheet makes its slides and saves them in one tap. The button the teacher asked for is highlighted, and the first save asks Google for permission and comes back.
+- **Save the week** on Next Week's preview: Google Sheets (the week at a glance: one row a day, then each lesson's steps and the week's standards with their wording) and Google Docs (the lesson plans, day by day), plus the Excel and Word files they are converted from (`GET /next-week/{id}/week.xlsx`, `week.docx`). The same week reopens its Google file; a changed week gets a new one.
+- `tools/week_exports.py` builds both files from the stored plan, its materials and the standards table with no model call; `google_exports` keeps `plan_id` and a `fingerprint` (alembic 0042). The save is always the teacher's tap in the browser.
+- Tests: `tests/test_google_everywhere.py`, `dashboard/tests/googleChoices.test.mjs`.
 
 ## Phase 89 — The Lulia Gradebook (2026-11-26)
 

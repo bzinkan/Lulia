@@ -39,6 +39,7 @@
 .cw-starters > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .cw-starters button { border: 1px solid var(--border); color: var(--text-mid); background: var(--cream); border-radius: 99px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
 .cw-starters button:hover, .cw-button:not(:disabled):hover, .cw-thread-row:hover { background: #f1e8da; }
+.cw-google button.cw-on, .cw-google button.cw-on:hover { background: var(--coral); border-color: var(--coral); color: white; }
 .cw-link { color: var(--text-mid); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; font-size: 12.5px; }
 .cw-recent-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px 12px; padding: 12px 14px; }
 .cw-recent-head h2, .cw-history-results h3 { color: var(--text-mid); text-transform: uppercase; font-size: 11px; letter-spacing: .08em; font-weight: 800; }

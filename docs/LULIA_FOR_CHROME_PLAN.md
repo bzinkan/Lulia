@@ -10,7 +10,7 @@ Where it does not apply: sites that hold student records (Google, Canvas, School
 
 A result that opens on another address of the same site (CK-12's lessons live on `flexbooks.ck12.org`) is left open for you with a note to click the Lulia icon there: Chrome gives the extension one site at a time.
 
-For a site's terms Lulia does what the Claude and Codex extensions do (Brian, 2026-11-27): it looks and navigates for you in the one tab you chose, at a person's pace. A site that objects is added to the stay-off list. See CLAUDE.md decision 53 and CHANGELOG Phase 90 for the measurements.
+For a site's terms Lulia does what the Claude and Codex extensions do (Brian, 2026-11-27): it looks and navigates for you in the one tab you chose, at a person's pace. A site that objects is added to the stay-off list. See CLAUDE.md decision 53 and CHANGELOG Phase 91 for the measurements.
 
 ## Working in an attached tab in 0.9.0
 

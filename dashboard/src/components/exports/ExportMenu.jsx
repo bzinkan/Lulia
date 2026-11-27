@@ -4,9 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
-
-const PLACES = { doc: 'Google Docs', slides: 'Google Slides', sheet: 'Google Sheets', form: 'Google Forms',
-  student_slides: 'Google Slides' };
+import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
 
 /** A readable sentence from an apiFetch error ("API 409: {...}"). */
 export function errorText(error, fallback = 'That did not work. Try again.') {
@@ -20,11 +18,6 @@ export function errorText(error, fallback = 'That did not work. Try again.') {
   } catch {
     return fallback;
   }
-}
-
-function errorCode(error) {
-  const match = String(error?.message ?? '').match(/^API \d+: ([\s\S]*)$/);
-  try { return JSON.parse(match?.[1] ?? '{}')?.detail?.code || ''; } catch { return ''; }
 }
 
 /**
@@ -98,19 +91,9 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
         method: 'POST',
         body: JSON.stringify({ kind, assignment_id: assignmentId, variant: chosen }),
       });
-      if (kind === 'form') {
-        const parts = [r.existing ? 'This sheet already has a Google Form.' : 'Google Form made.'];
-        if (!r.existing) {
-          parts.push(`${r.graded} question${r.graded === 1 ? '' : 's'} mark themselves${r.manual ? `, ${r.manual} for you to mark in Forms` : ''}.`);
-          if (r.pictures_missing) parts.push(`${r.pictures_missing} drawing${r.pictures_missing === 1 ? '' : 's'} could not go in; check the Form.`);
-        }
-        setResult({ message: parts.join(' '), url: r.url, link: 'Open the Form' });
-      } else {
-        setResult({ message: r.existing ? `Already in your Google Drive.` : `Saved to ${PLACES[kind]}.`, url: r.url, link: `Open in ${PLACES[kind]}` });
-      }
+      setResult(googleResult(kind, r));
     } catch (e) {
-      const code = errorCode(e);
-      if (code === 'disconnected' || code === 'reconnect') {
+      if (needsGooglePermission(e)) {
         try {
           await connectAndReturn('drive', { resume: { type: 'export', kind, assignment_id: assignmentId, variant: chosen } });
           return;
