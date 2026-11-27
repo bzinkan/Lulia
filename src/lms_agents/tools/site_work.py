@@ -221,7 +221,11 @@ def read_the_page(observed, roster):
 
 
 def _decide_open(teacher_id, request, roster, day, grade_level, view, forms, client):
-    """One step chosen from the page as a person sees it. The model picks a numbered thing; code maps it back."""
+    """One step chosen from the page as a person sees it. The model picks a numbered thing; code maps it back.
+
+    Returns None, before anything is spent or sent, when the whole prompt cannot be shown to be free of students:
+    the caller then plans from captions alone.
+    """
     observed = request.observation
     command = roster.hide(request.message)
     if _PRIVATE.search(command) or not command.isprintable():
@@ -230,10 +234,15 @@ def _decide_open(teacher_id, request, roster, day, grade_level, view, forms, cli
     provider = provider or "openai"
     if not client and not llm_api_key(provider):
         raise PlanningUnavailable(503, "Lulia's model is unavailable for teaching-site work on this copy of Lulia.")
+    grade = grade_level if grade_level and re.fullmatch(r"K|[1-9]|1[012]", str(grade_level)) else None
+    # The page passed its check; the steps so far come from earlier pages and are checked here. Then everything a
+    # website said is checked once more as it will be sent, history and addresses included (decision 10).
+    trail = site_open_view.safe_trail(view, request.trail, roster)
+    text, numbered = site_open_view.page_prompt(command, grade, view, forms, trail)
+    if not site_open_view.names_no_student(site_open_view.site_part(text), roster):
+        return None
     if not _site_step(teacher_id, day):
         raise PlanningUnavailable(429, "That is all the site steps Lulia can take today. The count resets tomorrow.")
-    grade = grade_level if grade_level and re.fullmatch(r"K|[1-9]|1[012]", str(grade_level)) else None
-    text, numbered = site_open_view.page_prompt(command, grade, view, forms, request.trail)
     try:
         model = client or get_client(provider=provider)
         picked = None
@@ -276,8 +285,6 @@ def decide(teacher_id, request, roster, day, grade_level=None, *, client=None):
     view = read_the_page(observed, roster)
     controls = {}
     for control in observed.controls:
-        if view is not None and not control.ref.startswith("c"):
-            continue        # the real page replaces the caption list
         if control.enabled is False or not instructional(control.label, roster) or _RESTRICTED_CONTROL.search(control.label):
             continue
         if control.kind in ("select", "choice", "text") and _PEOPLE.search(control.label):
@@ -287,8 +294,11 @@ def decide(teacher_id, request, roster, day, grade_level=None, *, client=None):
             continue
         controls[control.ref] = control
     if view is not None:
-        forms = [c for c in controls.values() if c.kind in ("text", "select", "choice", "button")]
-        return _decide_open(teacher_id, request, roster, day, grade_level, view, forms, client)
+        # The real page replaces the caption list; a form's own fields stay beside it as reviewed writes.
+        forms = [c for c in controls.values() if c.ref.startswith("c") and c.kind in ("text", "select", "choice", "button")]
+        decision = _decide_open(teacher_id, request, roster, day, grade_level, view, forms, client)
+        if decision is not None:
+            return decision
     if not controls and not instructional(observed.evidence, roster):
         return Decision(action=Action(kind="finish", outcome="blocked"),
                         summary="This page has no supported instructional controls or reviewed teaching evidence.")

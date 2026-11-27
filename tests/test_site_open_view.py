@@ -147,6 +147,46 @@ def planned_from_open(text):
     return sent[0]["messages"][0]["content"]
 
 
+def test_an_earlier_page_cannot_carry_a_student_into_the_next_prompt(counters):
+    """The two-page case: a step lands on a page titled with a student's name. That page is refused, but the
+    teacher's browser has already noted its title as where the step led. The next, clean page must not carry it."""
+    def prompt_for(trail, text="Lessons that compare food webs in two ecosystems."):
+        sent = []
+        req = site_work.StepRequest(message="Find a food web lesson", observation=page(text), trail=trail)
+        site_work.decide("t", req, ROOM, date.today(), client=model({"why": "x", "step": "use", "target": 1}, seen=sent))
+        return sent[0]["messages"][0]["content"]
+
+    clean = {"kind": "fill", "label": "Search lessons", "value": "food webs", "outcome": "observed", "page": "Results for food webs"}
+    told = prompt_for([clean, {"kind": "open", "label": "Class progress", "outcome": "observed", "page": "Avery Brooks - progress report"},
+                       {"kind": "click", "label": "Brooks, Avery", "outcome": "unchanged"},
+                       {"kind": "open", "label": "Help", "outcome": "observed", "page": "Write to help@lessons.example"}])
+    assert "Avery" not in told and "Brooks" not in told and "help@lessons.example" not in told
+    # What was done is still told, without what it was called; a clean step keeps its words.
+    assert '1. Searched "Search lessons" for "food webs" -> now on: Results for food webs' in told
+    assert "2. Opened -> the page changed" in told and "3. Pressed -> nothing changed" in told
+    assert '4. Opened "Help" -> now on: Write to [contact removed]' in told
+    # First names spread over the history and the page read as a class list: every step loses its words.
+    spread = prompt_for([{"kind": "open", "label": "Avery's group", "outcome": "observed", "page": "Jordan's table"},
+                         {"kind": "open", "label": "Maya's group", "outcome": "observed"}, clean], text="Noah finished the food web lesson.")
+    for name in ("Avery", "Jordan", "Maya", 'Searched "Search lessons"'):
+        assert name not in spread
+    assert "1. Opened -> the page changed" in spread and "3. Searched -> the page changed" in spread
+    # The same names on a page that was never a class list do not cost the history its words.
+    assert 'Searched "Search lessons"' in prompt_for([clean], text="Maya civilization built pyramids.")
+    assert counters.count(1) == 3 and "ask" not in counters
+
+
+def test_a_prompt_that_still_names_a_student_is_never_sent(monkeypatch, counters):
+    # If the checks above ever miss, the whole prompt is checked as it will be sent, and captions are used instead.
+    monkeypatch.setattr(site_open_view, "safe_trail", lambda view, trail, roster: list(trail))
+    sent = []
+    req = site_work.StepRequest(message="Find a food web lesson", observation=page(),
+                                trail=[{"kind": "open", "label": "Class progress", "outcome": "observed", "page": "Avery Brooks - progress"}])
+    site_work.decide("t", req, ROOM, date.today(), client=model({"action": {"kind": "open", "ref": "g1234567890abcdef"}}, seen=sent))
+    assert len(sent) == 1 and "Avery" not in str(sent[0]["messages"]) and "ON THE PAGE" not in str(sent[0]["messages"])
+    assert counters == ["ask"]                       # no real-page step was spent
+
+
 def test_record_sites_the_off_switch_and_contact_details(monkeypatch):
     for host in ("school.instructure.com", "classroom.google.com", "app.schoology.com"):
         assert site_work.read_the_page(site_work.Observation(**page(host=host)), ROOM) is None

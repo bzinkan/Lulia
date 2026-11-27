@@ -132,15 +132,51 @@ def shows_students(text: str, roster) -> bool:
     return seen >= _EVERYDAY_FIRST
 
 
-def usable(view: OpenView | None, host: str, roster) -> OpenView | None:
-    """The view with contact details removed, or None when this page must stay caption-only."""
-    if view is None or not enabled() or student_data_host(host):
-        return None
+def _said(view: OpenView) -> str:
+    """Every word of a page that the planner would be shown."""
     words = [view.page.title, view.page.path, view.page.text, *view.page.headings]
     for control in view.controls:
         words += [control.label, control.value or "", control.to or "", *(o.label for o in control.options)]
     words += [link.label for link in view.elsewhere]
-    if shows_students("\n".join(words), roster):
+    return "\n".join(words)
+
+
+def _step_words(step: TrailStep) -> str:
+    return "\n".join(part for part in (step.label, step.value, step.page) if part)
+
+
+def safe_trail(view: OpenView, trail: list[TrailStep], roster) -> list[TrailStep]:
+    """The steps so far, fit to send beside this page.
+
+    The steps carry words from pages that came before: the name of what was pressed and the title of the page it
+    led to. The server never saw those pages pass the check this page passed, and a page that was itself refused
+    can still leave its title here. So the history is checked like the page: a step that names a student keeps
+    what was done and loses what it was called, and if the page and the history together read as a class list,
+    every step loses its words.
+    """
+    scrub = lambda value: _CONTACT.sub("[contact removed]", value) if value else value   # noqa: E731
+    steps = []
+    for step in trail:
+        step = step.model_copy(update={"label": scrub(step.label), "value": scrub(step.value), "page": scrub(step.page)})
+        if shows_students(_step_words(step), roster):
+            step = TrailStep(kind=step.kind, outcome=step.outcome)
+        steps.append(step)
+    together = _said(view) + "\n" + "\n".join(_step_words(step) for step in steps)
+    if shows_students(together, roster):
+        return [TrailStep(kind=step.kind, outcome=step.outcome) for step in steps]
+    return steps
+
+
+def names_no_student(text: str, roster) -> bool:
+    """The last check on a whole prompt before it leaves: nothing a website said names a student or a contact."""
+    return not shows_students(text, roster) and not _CONTACT.search(text)
+
+
+def usable(view: OpenView | None, host: str, roster) -> OpenView | None:
+    """The view with contact details removed, or None when this page must stay caption-only."""
+    if view is None or not enabled() or student_data_host(host):
+        return None
+    if shows_students(_said(view), roster):
         return None
     scrub = lambda value: _CONTACT.sub("[contact removed]", value)   # noqa: E731
     page = view.page.model_copy(update={"title": scrub(view.page.title), "text": scrub(view.page.text),
@@ -249,8 +285,10 @@ def page_prompt(command, grade, view: OpenView, forms, trail):
         result = "nothing changed" if step.outcome == "unchanged" else ("now on: " + step.page if step.page else "the page changed")
         steps.append(f"{number}. {what}{name}{typed} -> {result}")
     page = view.page
+    # The teacher's own request and the class grade come first, on lines of their own: SITE_PART_FROM is where
+    # what websites said begins, and that part is what is checked for students before it is sent.
     text = "\n".join([
-        "REQUEST: " + command,
+        "REQUEST: " + command.replace("\n", " "),
         "CLASS GRADE: " + (str(grade) if grade else "not given"),
         "REQUEST HISTORY (your steps so far):\n" + ("\n".join(steps) if steps else "none yet"),
         "PAGE\ntitle: " + (page.title or "(none)") + "\naddress: " + page.path +
@@ -260,6 +298,11 @@ def page_prompt(command, grade, view: OpenView, forms, trail):
            "\n".join(f'- "{link.label}" ({link.host})' for link in view.elsewhere)] if view.elsewhere else []),
     ])
     return text, numbered
+
+
+def site_part(prompt: str) -> str:
+    """A page_prompt without its first two lines: everything in it that came from a website or an earlier page."""
+    return prompt.split("\n", 2)[2]
 
 
 def read_choice(choice: dict, numbered: dict):
