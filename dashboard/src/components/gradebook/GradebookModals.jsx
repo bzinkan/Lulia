@@ -191,7 +191,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
 }
 
 /** A column's menu: open it, copy its scores, change its kind, hide or delete it. */
-export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, onToast }) {
+export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, onToast, onSchool }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -235,7 +235,8 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
       </p>
       <div className="flex flex-wrap gap-1.5 mb-3">
         {column.kind === 'sheet' && <Link href={`/assignments/${column.assignment_id}`} className={pill} style={quiet}>Open the sheet</Link>}
-        <button type="button" onClick={copy} className={pill} style={quiet}>Copy scores</button>
+        {onSchool ? <button type="button" onClick={() => onSchool(column)} className={pill} style={quiet}>Send to school gradebook</button>
+          : <button type="button" onClick={copy} className={pill} style={quiet}>Copy scores</button>}
       </div>
       <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-light)' }}>Kind of work</label>
       <select value={column.category} disabled={saving} onChange={(e) => change({ category: e.target.value })}

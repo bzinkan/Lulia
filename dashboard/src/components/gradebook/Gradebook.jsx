@@ -12,6 +12,7 @@ import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
 } from '@/lib/gradebook.mjs';
 import { AddGradeModal, CellPopover, ColumnMenu, SettingsModal, TermsModal } from './GradebookModals';
+import SchoolSendModal from './SchoolSend';
 import Overall from './Overall';
 import StudentPanel from './StudentPanel';
 
@@ -393,7 +394,8 @@ export default function Gradebook({ classId, className, onReview }) {
       {colMenu && (() => {
         const column = data.columns.find((c) => c.key === colMenu.key);
         return column ? <ColumnMenu classId={classId} column={column} students={data.students} rect={colMenu.rect}
-          onClose={() => setColMenu(null)} onSaved={load} onToast={setToast} /> : null;
+          onClose={() => setColMenu(null)} onSaved={load} onToast={setToast}
+          onSchool={(c) => { setColMenu(null); setModal({ type: 'school', key: c.key }); }} /> : null;
       })()}
       {student && (
         <StudentPanel classId={classId} className={className || data.class.name} student={student} data={data}
@@ -402,6 +404,11 @@ export default function Gradebook({ classId, className, onReview }) {
       {modal?.type === 'settings' && <SettingsModal classId={classId} settings={settings} onClose={() => setModal(null)} onSaved={load} />}
       {modal?.type === 'terms' && <TermsModal terms={data.terms} onClose={() => setModal(null)}
         onSaved={() => { setModal(null); if (termId === null) load(); else setTermId(null); }} />}
+      {modal?.type === 'school' && (() => {
+        const column = data.columns.find((c) => c.key === modal.key);
+        return column ? <SchoolSendModal classId={classId} column={column} students={data.students}
+          onClose={() => setModal(null)} onToast={setToast} /> : null;
+      })()}
       {modal?.type === 'add' && <AddGradeModal classId={classId} onClose={() => setModal(null)}
         onSaved={() => { setModal(null); load(); setToast('Added. Click a cell in the new column to type a score.'); }} />}
     </div>
