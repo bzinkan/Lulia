@@ -43,13 +43,14 @@ def level(percent: Optional[float]) -> Optional[str]:
 
 
 def default_settings() -> dict:
-    return {"weighted": False, "weights": dict(DEFAULT_WEIGHTS), "exit_tickets_count": False, "missing_counts_zero": False}
+    return {"weighted": False, "weights": dict(DEFAULT_WEIGHTS), "exit_tickets_count": False, "missing_counts_zero": False,
+            "suggest_comments": True}
 
 
 def clean_settings(raw: Optional[dict]) -> dict:
     out = default_settings()
     raw = raw or {}
-    for flag in ("weighted", "exit_tickets_count", "missing_counts_zero"):
+    for flag in ("weighted", "exit_tickets_count", "missing_counts_zero", "suggest_comments"):
         if flag in raw and raw[flag] is not None:
             out[flag] = bool(raw[flag])
     weights = raw.get("weights") or {}
@@ -241,7 +242,7 @@ def _rows(cur) -> list[dict]:
 
 
 def settings_for(cur, class_id: str) -> dict:
-    cur.execute("SELECT weighted, weights, exit_tickets_count, missing_counts_zero FROM gradebook_settings "
+    cur.execute("SELECT weighted, weights, exit_tickets_count, missing_counts_zero, suggest_comments FROM gradebook_settings "
                 "WHERE class_id = %s::uuid", (class_id,))
     rows = _rows(cur)
     return clean_settings(rows[0]) if rows else default_settings()
@@ -426,10 +427,10 @@ def _standards(conn, teacher_id: str, class_id: str, assignment_ids: list[str], 
             words = {}
     finally:
         cur.close()
-    return {**grid, "words": {code: _short_words(text) for code, text in words.items()}}
+    return {**grid, "words": {code: short_words(text) for code, text in words.items()}}
 
 
-def _short_words(text: str) -> str:
+def short_words(text: str) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= 70 else text[:67].rsplit(" ", 1)[0] + "…"
 

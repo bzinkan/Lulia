@@ -59,7 +59,7 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="AI and student names">
-        <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers its Name line and code strip. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent.</p>
+        <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers its Name line and code strip. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent. When you ask Lulia to suggest a report comment, it sends that student’s grades for the term, the standards and what they had trouble with, and calls the student STUDENT; Lulia puts the first name in when the comment comes back.</p>
         <p>These protections cannot catch everything. A student might write a name somewhere else on a page, and anything you type into a chat box or topic is sent to an AI service. Please do not type student names or other private student details into those boxes.</p>
       </LegalSection>
 
@@ -67,7 +67,7 @@ export default function PrivacyPage() {
         <p>We share information with these providers only as needed to run the service:</p>
         <LegalList items={[
           'Amazon Web Services: hosting, databases, file storage, search and speech features.',
-          'OpenAI and Anthropic: writing and checking materials, reading scanned answers and answering questions.',
+          'OpenAI and Anthropic: writing and checking materials, reading scanned answers, answering questions and suggesting report comments.',
           'Google: sign-in, web fonts and some AI features.',
           'Stripe: payments, if paid plans begin.',
         ]} />

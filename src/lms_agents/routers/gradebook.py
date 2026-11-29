@@ -15,6 +15,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools import gradebook as gb
+from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -79,6 +80,7 @@ class SettingsIn(BaseModel):
     weights: dict[Category, float] = Field(default_factory=dict)
     exit_tickets_count: bool = False
     missing_counts_zero: bool = False
+    suggest_comments: bool = True
 
 
 @router.put("/classes/{class_id}/settings")
@@ -93,13 +95,14 @@ def save_settings(class_id: UUID, body: SettingsIn, teacher_id: str = Depends(re
     try:
         _class(cur, cid, teacher_id)
         cur.execute(
-            """INSERT INTO gradebook_settings (class_id, teacher_id, weighted, weights, exit_tickets_count, missing_counts_zero)
-               VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s)
+            """INSERT INTO gradebook_settings (class_id, teacher_id, weighted, weights, exit_tickets_count, missing_counts_zero,
+                                                 suggest_comments)
+               VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s)
                ON CONFLICT (class_id) DO UPDATE SET weighted = EXCLUDED.weighted, weights = EXCLUDED.weights,
                  exit_tickets_count = EXCLUDED.exit_tickets_count, missing_counts_zero = EXCLUDED.missing_counts_zero,
-                 updated_at = NOW()""",
+                 suggest_comments = EXCLUDED.suggest_comments, updated_at = NOW()""",
             (cid, teacher_id, settings["weighted"], Json(settings["weights"]), settings["exit_tickets_count"],
-             settings["missing_counts_zero"]),
+             settings["missing_counts_zero"], settings["suggest_comments"]),
         )
         conn.commit()
     finally:
@@ -314,3 +317,196 @@ def save_mark(class_id: UUID, body: MarkIn, teacher_id: str = Depends(require_te
     finally:
         cur.close()
     return {"column": body.column, "student_id": sid, "status": body.status, "points": points}
+
+
+class ClassMark(BaseModel):
+    student_id: UUID
+    status: Literal["score", "excused", "missing", "clear"]
+    points: Optional[float] = Field(None, ge=0, le=MAX_POINTS)
+
+
+class ClassMarksIn(BaseModel):
+    column: str
+    marks: list[ClassMark] = Field(..., min_length=1, max_length=120)
+
+
+@router.put("/classes/{class_id}/marks/class")
+def save_class_marks(class_id: UUID, body: ClassMarksIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """A whole column at once, as the teacher typed it down the class: the same rules as one cell, checked for every
+    row before any is saved, then saved together. A scanned paper's marks still change only in Review."""
+    cid = str(class_id)
+    marks = {str(m.student_id): m for m in body.marks}            # the last word on each student wins
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class(cur, cid, teacher_id)
+        cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid AND student_id = ANY(%s::uuid[])",
+                    (cid, list(marks)))
+        if len(cur.fetchall()) != len(marks):
+            raise HTTPException(status_code=404, detail="A student in that list is not in this class.")
+        scanned: set[str] = set()
+        if body.column.startswith("s:"):
+            cur.execute(
+                """SELECT DISTINCT s.student_id::text FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                   WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.student_id IS NOT NULL""",
+                (body.column[2:], cid))
+            scanned = {r["student_id"] for r in cur.fetchall()}
+        refused = [sid for sid, m in marks.items() if m.status == "score" and sid in scanned]
+        if refused:
+            raise HTTPException(status_code=409, detail=f"{len(refused)} of these papers are scanned. Change their marks in Review.")
+        if any(m.status == "score" and m.points is None for m in marks.values()):
+            raise HTTPException(status_code=422, detail="Type the points, or leave the box empty.")
+        writing = any(m.status != "clear" for m in marks.values())
+        row = _column_row(cur, cid, teacher_id, body.column, create=writing)
+        possible = row.get("points_possible") if row else None
+        if possible and any(m.status == "score" and m.points > float(possible) * 2 for m in marks.values()):
+            raise HTTPException(status_code=422, detail="A score is more than twice the points the column is worth.")
+        saved = 0
+        for sid, m in marks.items():
+            if m.status == "clear":
+                if row:
+                    cur.execute("DELETE FROM gradebook_marks WHERE column_id = %s::uuid AND student_id = %s::uuid",
+                                (row["column_id"], sid))
+                    saved += cur.rowcount
+                continue
+            cur.execute(
+                """INSERT INTO gradebook_marks (teacher_id, column_id, student_id, status, points)
+                   VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s)
+                   ON CONFLICT (column_id, student_id) DO UPDATE SET status = EXCLUDED.status, points = EXCLUDED.points,
+                     updated_at = NOW()""",
+                (teacher_id, row["column_id"], sid, m.status, m.points if m.status == "score" else None),
+            )
+            saved += 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+    return {"column": body.column, "saved": saved}
+
+
+# ---------------------------------------------------------------------------
+# One student's report: what they had trouble with, and a comment (Phase 102)
+# ---------------------------------------------------------------------------
+def _student(cur, class_id: str, student_id: str) -> dict:
+    cur.execute("SELECT student_id::text, class_number, display_name FROM students "
+                "WHERE student_id = %s::uuid AND class_id = %s::uuid", (student_id, class_id))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That student is not in this class.")
+    return dict(row)
+
+
+def _comment_term(cur, teacher_id: str, term_id: Optional[str]) -> Optional[str]:
+    """The term a comment belongs to: a term of this teacher's, or None for the whole year."""
+    if not term_id or term_id == "all":
+        return None
+    if term_id not in {t["term_id"] for t in gb.terms_for(cur, teacher_id)}:
+        raise HTTPException(status_code=404, detail="Term not found")
+    return term_id
+
+
+def _saved_comment(cur, class_id: str, student_id: str, term_id: Optional[str]) -> Optional[dict]:
+    cur.execute(
+        """SELECT body, suggested, updated_at FROM gradebook_comments
+           WHERE class_id = %s::uuid AND student_id = %s::uuid AND term_id IS NOT DISTINCT FROM %s::uuid""",
+        (class_id, student_id, term_id),
+    )
+    row = cur.fetchone()
+    return {"body": row["body"], "suggested": row["suggested"], "updated_at": row["updated_at"].isoformat()} if row else None
+
+
+@router.get("/classes/{class_id}/students/{student_id}/report")
+def student_report(class_id: UUID, student_id: UUID, term_id: Optional[str] = None,
+                   teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """For the student panel: a teacher-only note on each scanned paper, the comment saved for
+    the term and whether Lulia may suggest one. Written by code; no model."""
+    cid, sid = str(class_id), str(student_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class(cur, cid, teacher_id)
+        _student(cur, cid, sid)
+        term = _comment_term(cur, teacher_id, term_id)
+        notes = trouble_notes.student_notes(cur, teacher_id, cid, sid)
+        comment = _saved_comment(cur, cid, sid, term)
+        suggest = gb.settings_for(cur, cid)["suggest_comments"]
+    finally:
+        cur.close()
+    return {"notes": notes, "comment": comment, "suggest_comments": suggest}
+
+
+class CommentIn(BaseModel):
+    term_id: Optional[str] = None
+    body: str = Field("", max_length=2000)
+    suggested: bool = False
+
+
+@router.put("/classes/{class_id}/students/{student_id}/comment")
+def save_comment(class_id: UUID, student_id: UUID, body: CommentIn, teacher_id: str = Depends(require_teacher),
+                 conn=Depends(get_db)):
+    """The teacher's comment for a student and term, as they left it. An empty box removes it."""
+    cid, sid = str(class_id), str(student_id)
+    text = body.body.strip()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class(cur, cid, teacher_id)
+        _student(cur, cid, sid)
+        term = _comment_term(cur, teacher_id, body.term_id)
+        cur.execute("DELETE FROM gradebook_comments WHERE class_id = %s::uuid AND student_id = %s::uuid "
+                    "AND term_id IS NOT DISTINCT FROM %s::uuid", (cid, sid, term))
+        if text:
+            cur.execute(
+                """INSERT INTO gradebook_comments (teacher_id, class_id, student_id, term_id, body, suggested)
+                   VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s)""",
+                (teacher_id, cid, sid, term, text, body.suggested),
+            )
+        comment = _saved_comment(cur, cid, sid, term)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+    return {"comment": comment}
+
+
+class SuggestIn(BaseModel):
+    term_id: Optional[str] = None
+
+
+@router.post("/classes/{class_id}/students/{student_id}/comment/suggest")
+def suggest_comment(class_id: UUID, student_id: UUID, body: SuggestIn, teacher_id: str = Depends(require_teacher),
+                    conn=Depends(get_db)):
+    """A comment Lulia drafts from the term's gradebook for this student. Nothing is saved: the
+    teacher edits it and saves, or leaves it. The student's name never goes to the model."""
+    from src.lms_agents.tools.roster_privacy import load_roster
+    from src.lms_agents.tools.standards_match import lookup_standard_descriptions
+
+    cid, sid = str(class_id), str(student_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class(cur, cid, teacher_id)
+        _student(cur, cid, sid)
+        if not gb.settings_for(cur, cid)["suggest_comments"]:
+            raise HTTPException(status_code=409, detail="Comment suggestions are turned off for this class.")
+        _, term = _term(cur, teacher_id, body.term_id or "all")
+        notes = trouble_notes.student_notes(cur, teacher_id, cid, sid)
+        roster = load_roster(cur, teacher_id)
+    finally:
+        cur.close()
+    data = gb.load(conn, teacher_id, cid, term)
+    data["term"] = term
+    student = next((s for s in data["students"] if s["student_id"] == sid), None)
+    if student is None:
+        raise HTTPException(status_code=404, detail="That student is not in this class.")
+    grid = ((data.get("standards") or {}).get("cells") or {}).get(sid) or {}
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        codes = sorted(set(grid) | {n["focus"]["code"] for n in notes.values() if n.get("focus")})
+        descriptions = lookup_standard_descriptions(cur, codes) if codes else {}
+    except Exception:  # noqa: BLE001 - wording is a help, never a failure
+        descriptions = {}
+    finally:
+        cur.close()
+    facts = trouble_notes.comment_facts(data, student, notes, descriptions, cls["name"])
+    return trouble_notes.suggest_comment(facts, student, roster, teacher_id)

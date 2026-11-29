@@ -1,11 +1,17 @@
 'use client';
 // One student's page in the gradebook: overall, each kind of work, missing work, the
-// standards they were marked down on most, and every paper. It prints as a report for
-// a conference. Read from the gradebook the page already has: no request, no model.
+// standards they were marked down on most, every paper with what the student had trouble
+// with on it, and the report comment. It prints as a report for a conference; the trouble
+// notes are for the teacher and never print. The notes are written by code; Lulia drafts a
+// comment only when the teacher asks, without the student's name.
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Printer, X } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
 import { CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, shortDate, weakestStandards } from '@/lib/gradebook.mjs';
+import { TroubleNote } from './GradebookModals';
 import Overall from './Overall';
+import StudentComment from './StudentComment';
 
 const label = 'text-[10.5px] font-extrabold uppercase tracking-wider mt-4 mb-1.5';
 const row = 'flex items-center justify-between gap-3 text-[12.5px] py-1.5';
@@ -16,6 +22,16 @@ export default function StudentPanel({ classId, className, student, data, onClos
   const weakest = weakestStandards(data.standards?.cells?.[student.student_id]);
   const papers = columns.filter((c) => ['approved', 'ready', 'needs_you', 'typed', 'excused'].includes(student.cells[c.key]?.state));
   const categories = CATEGORY_ORDER.filter((c) => columns.some((col) => col.category === c && col.counts));
+  const termId = data.term?.term_id || 'all';
+  const [report, setReport] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    setReport(null);
+    apiFetch(`/api/v1/gradebook/classes/${classId}/students/${student.student_id}/report?term_id=${termId}`)
+      .then((r) => { if (live) setReport(r); }).catch(() => { if (live) setReport({ notes: {}, comment: null, suggest_comments: false }); });
+    return () => { live = false; };
+  }, [classId, student.student_id, termId]);
 
   return (
     <>
@@ -26,8 +42,9 @@ export default function StudentPanel({ classId, className, student, data, onClos
         .gb-noprint { display: none !important; }
       }`}</style>
       <div className="fixed inset-0 z-40 gb-noprint" style={{ background: 'rgba(60,40,20,0.12)' }} onClick={onClose} />
-      <aside className="gb-report fixed top-0 right-0 bottom-0 z-50 w-full max-w-[420px] overflow-y-auto px-6 py-5"
-        style={{ background: 'white', borderLeft: '1px solid var(--border)', boxShadow: '-12px 0 36px rgba(60,40,20,.12)' }}
+      {/* With Lulia's sidebar docked on the right, the panel opens beside it instead of underneath it. */}
+      <aside className="gb-report fixed top-0 bottom-0 z-50 w-full max-w-[420px] overflow-y-auto px-6 py-5"
+        style={{ right: 'var(--lulia-dock, 0px)', background: 'white', borderLeft: '1px solid var(--border)', boxShadow: '-12px 0 36px rgba(60,40,20,.12)' }}
         role="dialog" aria-label={student.name}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -107,10 +124,21 @@ export default function StudentPanel({ classId, className, student, data, onClos
                 <b style={{ color: cell.state === 'needs_you' ? '#B7791F' : 'var(--text-dark)' }}>{cellText(cell, c)}</b>
               </>
             );
-            return cell.submission_id ? (
-              <Link key={c.key} href={`/grades/${cell.submission_id}`} className={`${row} hover:underline`} style={{ borderTop: '1px solid #F1E8DC' }}>{text}</Link>
-            ) : <div key={c.key} className={row} style={{ borderTop: '1px solid #F1E8DC' }}>{text}</div>;
+            const trouble = cell.submission_id ? report?.notes?.[cell.submission_id] : null;
+            return (
+              <div key={c.key} style={{ borderTop: '1px solid #F1E8DC' }}>
+                {cell.submission_id
+                  ? <Link href={`/grades/${cell.submission_id}`} className={`${row} hover:underline`}>{text}</Link>
+                  : <div className={row}>{text}</div>}
+                {trouble?.lost > 0 && <div className="gb-noprint pb-1.5 -mt-1"><TroubleNote compact trouble={trouble} /></div>}
+              </div>
+            );
           })}
+
+        {report ? (
+          <StudentComment heading={label} classId={classId} studentId={student.student_id} termId={termId} saved={report.comment}
+            suggest={report.suggest_comments} onSaved={(comment) => setReport((r) => ({ ...r, comment }))} />
+        ) : <p className="gb-noprint text-[12px] mt-4" style={{ color: 'var(--text-light)' }}>Loading the comment…</p>}
 
         <div className="flex flex-wrap gap-2 mt-4 gb-noprint">
           {weakest[0] && (
@@ -123,7 +151,7 @@ export default function StudentPanel({ classId, className, student, data, onClos
           </button>
         </div>
         <p className="gb-noprint text-[11.5px] mt-3 rounded-[10px] px-3 py-2" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
-          Student report prints this page for a conference. Only approved papers and your own scores count; names never go to the AI.
+          Student report prints this page for a conference, with your comment. What each student had trouble with stays on your screen and never prints. Only approved papers and your own scores count; names never go to the AI.
         </p>
       </aside>
     </>

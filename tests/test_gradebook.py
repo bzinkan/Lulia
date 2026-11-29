@@ -259,3 +259,35 @@ def test_another_teacher_cannot_read_or_change_the_gradebook(book):
                   json={"column": f"s:{book['quiz']}", "student_id": zed, "status": "excused"})
     assert r.status_code == 403                                                   # A's sheet
     assert httpx.get(f"{BASE}/terms", headers=h, timeout=15).json()["terms"] == []
+
+
+def test_a_whole_column_is_saved_at_once_with_the_same_rules():
+    a, b = _register("classmarks"), _register("classmarksb")
+    cid = _new_class(a)
+    kids = _roster(a, cid, [(1, "Ava"), (2, "Ben"), (3, "Cy")])
+    sheet = _sheet(a["teacher_id"], cid, "worksheet", "Unit Rates", date(2026, 11, 17))
+    _paper(sheet, cid, kids[1], [(3, 4)], approved=True)                          # Ava's paper is scanned
+    added = httpx.post(f"{BASE}/classes/{cid}/columns", headers=_auth(a), timeout=15,
+                       json={"title": "Lab", "category": "classwork", "points_possible": 10}).json()["key"]
+    put = lambda t, body: httpx.put(f"{BASE}/classes/{cid}/marks/class", headers=_auth(t), json=body, timeout=15)  # noqa: E731
+    r = put(a, {"column": added, "marks": [{"student_id": kids[1], "status": "score", "points": 9},
+                                           {"student_id": kids[2], "status": "score", "points": 7.5},
+                                           {"student_id": kids[3], "status": "excused"}]})
+    assert r.status_code == 200 and r.json()["saved"] == 3, r.text
+    cells = {s["class_number"]: s["cells"][added] for s in _book(a, cid, term_id="all")["students"]}
+    assert cells[1]["earned"] == 9 and cells[2]["earned"] == 7.5 and cells[3] == {"state": "excused"}
+    # Emptying a box clears it; a missing mark is kept.
+    assert put(a, {"column": added, "marks": [{"student_id": kids[1], "status": "clear"},
+                                              {"student_id": kids[2], "status": "missing"}]}).status_code == 200
+    cells = {s["class_number"]: s["cells"][added] for s in _book(a, cid, term_id="all")["students"]}
+    assert cells[1]["state"] == "empty" and cells[2]["state"] == "missing"
+    # Nothing is saved when one row breaks a rule: a scanned paper, too many points, a student from elsewhere.
+    sheet_key = f"s:{sheet}"
+    r = put(a, {"column": sheet_key, "marks": [{"student_id": kids[2], "status": "score", "points": 4},
+                                               {"student_id": kids[1], "status": "score", "points": 4}]})
+    assert r.status_code == 409 and "Review" in r.json()["detail"]
+    assert _student(_book(a, cid, term_id="all"), 2)["cells"][sheet_key]["state"] != "typed"
+    assert put(a, {"column": added, "marks": [{"student_id": kids[3], "status": "score", "points": 25}]}).status_code == 422
+    other = _roster(b, _new_class(b), [(1, "Dee")])[1]
+    assert put(a, {"column": added, "marks": [{"student_id": other, "status": "score", "points": 5}]}).status_code == 404
+    assert put(b, {"column": added, "marks": [{"student_id": kids[3], "status": "score", "points": 5}]}).status_code in (403, 404)

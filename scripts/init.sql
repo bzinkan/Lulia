@@ -1340,6 +1340,7 @@ CREATE TABLE gradebook_settings (
     weights JSONB NOT NULL DEFAULT '{}'::jsonb,
     exit_tickets_count BOOLEAN NOT NULL DEFAULT false,
     missing_counts_zero BOOLEAN NOT NULL DEFAULT false,
+    suggest_comments BOOLEAN NOT NULL DEFAULT true,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1409,3 +1410,17 @@ CREATE TABLE school_gradebook_sends (
     sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_school_gradebook_sends_column ON school_gradebook_sends (class_id, column_key, sent_at DESC);
+
+-- Report comments (Phase 102): one a student and term; a NULL term is the whole year.
+CREATE TABLE gradebook_comments (
+    comment_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    student_id UUID NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+    term_id UUID REFERENCES gradebook_terms(term_id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    suggested BOOLEAN NOT NULL DEFAULT false,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX idx_gradebook_comments_student_term
+    ON gradebook_comments (class_id, student_id, COALESCE(term_id, '00000000-0000-0000-0000-000000000000'::uuid));
