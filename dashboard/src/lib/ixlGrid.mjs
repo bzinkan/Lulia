@@ -12,6 +12,9 @@ export const IXL_ICON = 'https://www.ixl.com/favicon.ico';
 export const READY = 'lulia-ixl-ready';
 export const GRID = 'lulia-ixl-grid';
 export const IXL_ORIGIN = /^https:\/\/(?:[a-z0-9-]+\.)*ixl\.com$/;
+// A bookmark is a frozen copy of the reader. Raise this when the reader learns something new, and the page asks
+// a teacher with an older bookmark on their bar to replace it (2: IXL's stars, the skills it is suggested for).
+export const READER_VERSION = 2;
 
 // Runs on IXL's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line comments,
 // because the bookmark's address is this code on one line. It finds the page's own report through the React tree of
@@ -66,7 +69,7 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
       });
     });
   });
-  var grid = { kind: 'lulia-ixl-grid', version: 1, start: day(range.localStartDateIncl), end: day(range.localEndDateIncl),
+  var grid = { kind: 'lulia-ixl-grid', version: 1, reader: 2, start: day(range.localStartDateIncl), end: day(range.localEndDateIncl),
     students: students, skills: skills };
   var w = window.open(LULIA + '/grades/ixl', 'lulia-ixl');
   if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); return; }
@@ -126,7 +129,7 @@ export function cleanGrid(raw) {
   }
   if (!students.length) return null;
   return { from: 'page', start: DAY.test(raw.start || '') ? raw.start : null, end: DAY.test(raw.end || '') ? raw.end : null,
-    students, skills };
+    students, skills, outdated: raw.reader !== READER_VERSION };
 }
 
 /** The Score Grid's exported file (Report view: one row a skill, one column a student) as the same reading, with

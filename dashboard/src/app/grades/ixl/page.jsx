@@ -53,6 +53,7 @@ function Setup({ onFile }) {
               className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
               style={{ background: 'var(--coral)', color: 'white' }}>{IXL_BOOKMARK_NAME}</a>
             <span className="block text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+              Already have an older one? Right-click it on your bar and choose Delete first.
               No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
               <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
               {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {IXL_BOOKMARK_NAME} and paste it as the URL.</> : '.'}
@@ -266,6 +267,17 @@ function AddFromIxl() {
       {error && <p role="alert" className="rounded-xl px-3 py-2 text-[13px] font-bold" style={{ background: '#FDECEA', color: '#B42318' }}>{error}</p>}
 
       {!grid && <Setup onFile={readFile} />}
+
+      {grid?.outdated && (
+        <div role="status" className="rounded-2xl p-4 text-[13.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
+          <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it cannot tell which skills you starred in IXL.
+          Replace it once: right-click <b>{IXL_BOOKMARK_NAME}</b> on your bookmarks bar and choose <b>Delete</b>, then{' '}
+          <button type="button" className="font-extrabold underline" onClick={() => {
+            try { window.localStorage.setItem(BOOKMARK_READY, '0'); } catch { /* private mode */ }
+            setGrid(null); setResult(null);
+          }}>drag the new one up</button>{' '}and click it on your Score Grid again.
+        </div>
+      )}
 
       {grid && matched && (
         <>

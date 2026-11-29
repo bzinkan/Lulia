@@ -80,6 +80,7 @@ test('the bookmark reads the Score Grid, opens Lulia and hands the reading only 
   hear({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
   assert.equal(page.posted.length, 1, 'handed over once');
   const clean = cleanGrid(grid);
+  assert.equal(clean.outdated, false);
   assert.equal(clean.students[1].name, 'Maya Flint');
   assert.deepEqual(clean.skills[0].cells[0], { id: '101', score: 79, questions: 104, seconds: 2700 });
 });
@@ -220,4 +221,11 @@ test('a Next Week line names a skill by its code, its shortcut or its name, neve
   for (const line of [{ what: 'A.21 practice' }, { what: 'AX2' }, { what: 'IXL AA.2' }, { what: 'value' }, { ref: 'A.21', what: 'x' }]) {
     assert.equal(plannedFor(k, [line]), null, JSON.stringify(line));
   }
+});
+
+test('a reading from an older bookmark says so, so the teacher replaces it', () => {
+  const old = cleanGrid({ kind: 'lulia-ixl-grid', version: 1, start: '2026-11-23', end: '2026-11-29',
+    students: [{ id: '1', first: 'Jordan', last: 'Reed' }], skills: [{ skill: '83P', code: '5-A.2', name: 'Place value', cells: [['1', 70, 9, 60]] }] });
+  assert.equal(old.outdated, true);
+  assert.equal(gridFromCsv('Category,Fifth-grade skill code,Skill name,Permanent Skill ID,"Jordan Reed"\r\nX,A.2,Place value,83P,70\r\n').outdated, undefined);
 });
