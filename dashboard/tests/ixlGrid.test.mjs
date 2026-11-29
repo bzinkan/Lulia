@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
-  cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, practicedSkills,
+  cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
+  skillChoices, studentsFor,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -23,6 +24,8 @@ function fakeIxlPage({ path = '/analytics/score-grid', loaded = true } = {}) {
           studentMap: { 101: { userId: 101, score: 79, questionsAnswered: 104, secondsSpent: 2700 },
             102: { userId: 102, score: 100, questionsAnswered: 31, secondsSpent: 600 } } },
         { permacode: 'ZEC', enhancedSkillCode: '5-A.5', taglessSkillName: 'Spell word names', studentMap: {} },
+        { permacode: 'GZR', enhancedSkillCode: '5-E.9', taglessSkillName: 'Divide by 2-digit numbers', studentMap: {},
+          suggestedStudents: [102], coteacherSuggestedStudents: [] },
       ] }] }],
     } } },
   };
@@ -69,8 +72,9 @@ test('the bookmark reads the Score Grid, opens Lulia and hands the reading only 
   assert.equal(grid.start, '2026-11-23');
   assert.equal(grid.end, '2026-11-29');
   assert.deepEqual(grid.students[0], { id: '101', first: 'Jordan', last: 'Reed' }, 'IXL’s student ID number is left on the page');
-  assert.equal(grid.skills.length, 1, 'a skill nobody practised is left out');
+  assert.deepEqual(grid.skills.map((k) => k.skill), ['83P', 'GZR'], 'a skill nobody practised is left out unless it is starred');
   assert.deepEqual(grid.skills[0].cells, [['101', 79, 104, 2700], ['102', 100, 31, 600]]);
+  assert.deepEqual(grid.skills[1].suggested, ['102']);
   assert.equal(grid.skills[0].name, 'Place value');
   assert.equal(grid.skills[0].screenshot, undefined);
   hear({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
@@ -159,7 +163,7 @@ test('the skills shown are the ones this class practised, and the server gets ID
   const matches = { 1: 'a', 2: 'b' };
   assert.deepEqual(practicedSkills(grid, matches).map((k) => [k.skill, k.count, k.average]), [['83P', 2, 90], ['HU7', 1, 50]]);
   const body = ixlPayload(grid, ['83P'], matches, { goal: 80, questions: 100, points: 10, category: 'homework' });
-  assert.deepEqual(body.skills, [{ skill: '83P', code: '5-A.2', name: 'Place value', grade: null }]);
+  assert.deepEqual(body.skills, [{ skill: '83P', code: '5-A.2', name: 'Place value', grade: null, students: ['a', 'b'] }]);
   assert.deepEqual(body.cells.map((c) => [c.student_id, c.score, c.questions]), [['a', 79, 104], ['b', 100, 31]]);
   assert.deepEqual(body.students, ['a', 'b']);
   assert.ok(!JSON.stringify(body).includes('Reed'));
@@ -170,4 +174,50 @@ test('a cell filled from IXL says what it came from', () => {
   assert.equal(ixlNote({ source: 'ixl', smart_score: 79, questions: 104, seconds: 2700, why: 'Answered 104 questions' }),
     'SmartScore 79 · 104 questions · 45 min (Answered 104 questions)');
   assert.equal(ixlNote({ source: 'ixl', questions: 0 }), 'No practice on this skill in the dates read from IXL');
+});
+
+const STARRED = () => cleanGrid({ kind: 'lulia-ixl-grid', version: 1, start: '2026-11-23', end: '2026-11-29',
+  students: [{ id: '1', first: 'Jordan', last: 'Reed' }, { id: '2', first: 'Maya', last: 'Flint' }, { id: '3', first: 'Avery', last: 'Stone' },
+    { id: '4', first: 'Noah', last: 'Vale' }, { id: '9', first: 'Other', last: 'Section' }],
+  skills: [
+    { skill: '83P', code: '5-A.2', name: 'Place value', suggested: ['1', '2', '9'], cells: [['1', 79, 104, 2700]] },
+    { skill: 'HU7', code: '5-A.1', name: 'Expanded form', cells: [['1', 50, 10, 60], ['2', 70, 20, 60], ['3', 90, 5, 60]] },
+    { skill: 'ESA', code: '5-A.3', name: 'Relationship between place values', cells: [['4', 40, 9, 60]] },
+    { skill: 'DZS', code: '5-A.4', name: 'Write numbers in words', suggested: ['9'], cells: [['9', 80, 9, 60]] },
+    { skill: 'D9N', code: '5-L.3', name: 'Add fractions with unlike denominators', cells: [] , suggested: ['3'] },
+  ] });
+
+test('what was assigned comes first: starred in IXL, or planned in Next Week for these dates', () => {
+  const matches = { 1: 'a', 2: 'b', 3: 'c', 4: 'd' };
+  const planned = [{ what: 'IXL A.3 by Friday', ref: null, date: '2026-11-25' }];
+  const choices = skillChoices(STARRED(), matches, planned);
+  const by = Object.fromEntries(choices.map((k) => [k.skill, k]));
+  assert.deepEqual(choices.map((k) => k.skill), ['83P', 'ESA', 'D9N', 'HU7'], 'assigned first, then most practised');
+  assert.equal(by['83P'].suggestedTo, 2, 'starred for two of this class’s students (one star was for another section)');
+  assert.equal(by.ESA.planned.date, '2026-11-25');
+  assert.equal(by.D9N.count, 0, 'a starred skill nobody has done yet is still there');
+  assert.equal(by.HU7.assigned, false);
+  assert.equal(by.HU7.most, true, '3 of 4 practised it');
+  assert.equal(by.ESA.most, false);
+  assert.equal(by.DZS, undefined, 'starred only for another section and practised by none of this class');
+});
+
+test('a starred skill can be missing only for the students it was starred for', () => {
+  const matches = { 1: 'a', 2: 'b', 3: 'c', 4: 'd' };
+  const grid = STARRED();
+  assert.deepEqual(studentsFor(grid.skills[0], matches).sort(), ['a', 'b']);
+  assert.deepEqual(studentsFor(grid.skills[1], matches).sort(), ['a', 'b', 'c', 'd']);
+  const body = ixlPayload(grid, ['83P', 'HU7'], matches, { goal: 80, questions: null, points: 10 });
+  assert.deepEqual(body.skills.map((k) => [k.skill, k.students.sort()]), [['83P', ['a', 'b']], ['HU7', ['a', 'b', 'c', 'd']]]);
+});
+
+test('a Next Week line names a skill by its code, its shortcut or its name, never by a shared word', () => {
+  const k = { skill: '83P', code: '5-A.2', name: 'Place value' };
+  for (const line of [{ what: 'IXL A.2 by Friday' }, { what: 'Do 5-A.2' }, { ref: 'A.2', what: 'x' }, { ref: '83P', what: 'x' },
+    { ref: '5-A.2', what: 'x' }, { what: 'Practice place value with IXL' }]) {
+    assert.ok(plannedFor(k, [line]), JSON.stringify(line));
+  }
+  for (const line of [{ what: 'A.21 practice' }, { what: 'AX2' }, { what: 'IXL AA.2' }, { what: 'value' }, { ref: 'A.21', what: 'x' }]) {
+    assert.equal(plannedFor(k, [line]), null, JSON.stringify(line));
+  }
 });

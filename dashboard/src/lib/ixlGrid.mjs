@@ -57,10 +57,11 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
           var v = k.studentMap[id];
           if (v && typeof v.score === 'number') { cells.push([String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]); }
         });
-        if (cells.length) {
+        var sugg = (k.suggestedStudents || []).concat(k.coteacherSuggestedStudents || []).map(String);
+        if (cells.length || sugg.length) {
           skills.push({ skill: String(k.permacode || ''), code: String(k.enhancedSkillCode || k.skillCode || ''),
             name: String(k.taglessSkillName || k.skillName || ''), category: String(c.categoryName || ''),
-            grade: String(g.gradeShortOrdinal || ''), cells: cells });
+            grade: String(g.gradeShortOrdinal || ''), suggested: sugg, cells: cells });
         }
       });
     });
@@ -119,8 +120,9 @@ export function cleanGrid(raw) {
       if (score === null) continue;
       cells.push({ id: String(c[0]), score, questions: count(c[2]), seconds: count(c[3]) });
     }
-    if (cells.length) skills.push({ skill, code: text(k.code, 16), name: text(k.name) || skill, category: text(k.category),
-      grade: text(k.grade, 16), cells });
+    const suggested = [...new Set((Array.isArray(k.suggested) ? k.suggested : []).map(String))].filter((id) => ids.has(id));
+    if (cells.length || suggested.length) skills.push({ skill, code: text(k.code, 16), name: text(k.name) || skill,
+      category: text(k.category), grade: text(k.grade, 16), suggested, cells });
   }
   if (!students.length) return null;
   return { from: 'page', start: DAY.test(raw.start || '') ? raw.start : null, end: DAY.test(raw.end || '') ? raw.end : null,
@@ -152,7 +154,7 @@ export function gridFromCsv(textIn) {
       if (/^(?:100|\d{1,2})$/.test(v)) cells.push({ id: s.id, score: Number(v), questions: null, seconds: null });
     }
     if (cells.length) skills.push({ skill, code: text(row[codeCol] || '', 16), name: text(row[nameCol] || '') || skill,
-      category: text(row[catCol] || ''), grade: '', cells });
+      category: text(row[catCol] || ''), grade: '', suggested: [], cells });
   }
   return { from: 'file', start: null, end: null, students: students.map(({ column, ...s }) => s), skills };
 }
@@ -209,17 +211,58 @@ export function matchStudents(students, roster, saved = {}) {
   };
 }
 
-/** The skills the class's own students practised in these dates, most practised first. */
-export function practicedSkills(grid, matches) {
+const codeTail = (code) => String(code || '').toUpperCase().replace(/\s+/g, '').replace(/^\d{1,2}-|^[A-Z]{1,3}-(?=[A-Z]{1,2}\.)/, '');
+const words = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** The Next Week IXL line (``planned``: {what, ref, date}) that names this skill, by its code ("A.2", "5-A.2"), IXL's
+ * search shortcut ("83P") or its name, or null. A line that only shares a word with a skill names nothing. */
+export function plannedFor(skill, planned = []) {
+  const tail = codeTail(skill.code);
+  const name = words(skill.name);
+  return planned.find((line) => {
+    const ref = String(line.ref || '').toUpperCase().replace(/\s+/g, '');
+    if (ref && (codeTail(ref) === tail || ref === skill.skill.toUpperCase())) return true;
+    const what = words(line.what);
+    if (!what || !name) return false;
+    if (what === name || (name.length >= 8 && what.includes(name))) return true;
+    const raw = String(line.what || '').toUpperCase();
+    const pattern = '(?:^|[^A-Z0-9.])(?:\\d{1,2}-)?' + tail.replace(/\./g, '\\.') + '(?![0-9])';
+    return tail.length >= 3 && new RegExp(pattern).test(raw);
+  }) || null;
+}
+
+/** The skills to choose from, with what Lulia knows about each: how many of the class's students practised it and
+ * their average SmartScore, how many of them IXL says it is suggested to (the teacher's star), and the Next Week line
+ * that names it. ``assigned``: starred in IXL or planned; ``most``: practised by at least half of the class's students
+ * found in IXL. A skill nobody in the class practised is kept only when it is assigned. Most practised first. */
+export function skillChoices(grid, matches, planned = []) {
   const mine = new Set(Object.keys(matches));
+  const found = mine.size || 1;
+  const enough = Math.max(2, Math.ceil(found / 2));
   return grid.skills
     .map((k, order) => {
       const cells = k.cells.filter((c) => mine.has(c.id));
       const total = cells.reduce((sum, c) => sum + c.score, 0);
-      return { ...k, order, count: cells.length, average: cells.length ? Math.round(total / cells.length) : null };
+      const suggestedTo = (k.suggested || []).filter((id) => mine.has(id)).length;
+      const plan = plannedFor(k, planned);
+      return { ...k, order, count: cells.length, average: cells.length ? Math.round(total / cells.length) : null,
+        suggestedTo, planned: plan, assigned: suggestedTo > 0 || Boolean(plan), most: cells.length >= enough };
     })
-    .filter((k) => k.count > 0)
+    .filter((k) => k.count > 0 || k.assigned)
+    .sort((a, b) => Number(b.assigned) - Number(a.assigned) || b.count - a.count || a.order - b.order);
+}
+
+/** Kept for callers that want only what the class practised. */
+export function practicedSkills(grid, matches) {
+  return skillChoices(grid, matches).filter((k) => k.count > 0)
     .sort((a, b) => b.count - a.count || a.order - b.order);
+}
+
+/** The class's students a skill is for: the ones IXL says it is suggested to, when it is suggested to any of them;
+ * otherwise everyone found in IXL. Only they can be marked missing on it. */
+export function studentsFor(skill, matches) {
+  const suggested = (skill.suggested || []).filter((id) => matches[id]).map((id) => matches[id]);
+  return suggested.length ? [...new Set(suggested)] : [...new Set(Object.values(matches))];
 }
 
 /** What goes to the server: Lulia's student IDs, never a name. */
@@ -235,7 +278,7 @@ export function ixlPayload(grid, chosen, matches, rule) {
   return {
     rule: { goal: rule.goal, questions: rule.questions || null, points: Number(rule.points), category: rule.category || 'classwork' },
     start: grid.start, end: grid.end,
-    skills: skills.map((k) => ({ skill: k.skill, code: k.code, name: k.name, grade: k.grade || null })),
+    skills: skills.map((k) => ({ skill: k.skill, code: k.code, name: k.name, grade: k.grade || null, students: studentsFor(k, matches) })),
     cells,
     students: [...new Set(Object.values(matches))],
   };

@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from src.lms_agents.tools import ixl_grades
-from tests.test_print_for_class import _roster
+from tests.test_print_for_class import _roster, _sql
 from tests.test_scan_batches import API, _auth, _new_class, _register
 
 BASE = f"{API}/api/v1/gradebook"
@@ -132,3 +132,43 @@ def test_only_the_teacher_and_only_their_class_students(book):
     body = _body(ids)
     body["skills"][0]["skill"] = "83P'; DROP"
     assert httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=body, timeout=15).status_code == 422
+
+
+def test_a_starred_skill_is_missing_only_for_the_students_it_was_starred_for(book):
+    a, _, cid, ids = book
+    body = {"rule": BRIAN, "start": "2026-11-23", "end": "2026-11-29",
+            "skills": [{"skill": "GZR", "code": "5-E.9", "name": "Divide by 2-digit numbers", "students": [ids[1], ids[2]]}],
+            "cells": [{"student_id": ids[3], "skill": "GZR", "score": 90, "questions": 20, "seconds": 600}],
+            "students": [ids[1], ids[2], ids[3], ids[4]]}
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=body, timeout=20)
+    assert r.status_code == 200, r.text
+    col = r.json()["columns"][0]
+    assert (col["filled"], col["missing"]) == (1, 2)          # starred for 1 and 2 (missing); 3 did it anyway (scored)
+    grid = httpx.get(f"{BASE}/classes/{cid}?term_id=all", headers=_auth(a), timeout=20).json()
+    cells = {s["student_id"]: s["cells"][col["key"]] for s in grid["students"]}
+    assert cells[ids[1]]["state"] == "missing" and cells[ids[3]]["earned"] == 10 and cells[ids[4]]["state"] == "empty"
+
+    # Read again with the star moved to student 4: the missing marks Lulia made for 1 and 2 go, 4 is now missing.
+    body["skills"][0]["students"] = [ids[4]]
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=body, timeout=20)
+    grid = httpx.get(f"{BASE}/classes/{cid}?term_id=all", headers=_auth(a), timeout=20).json()
+    cells = {s["student_id"]: s["cells"][col["key"]] for s in grid["students"]}
+    assert [cells[ids[n]]["state"] for n in (1, 2, 3, 4)] == ["empty", "empty", "typed", "missing"]
+
+
+def test_next_week_ixl_lines_for_the_dates_read(book):
+    a, b, cid, ids = book
+    teacher = a["teacher_id"]
+    plan = {"practice": [{"day": "tue", "site": "ixl", "site_name": "IXL", "what": "IXL A.2 Place value"},
+                         {"day": "thu", "site": "quill", "site_name": "Quill", "what": "Commas"},
+                         {"day": "fri", "site": "ixl", "site_name": "IXL", "what": "Expanded form", "ref": "5-A.1"}]}
+    import json
+    _sql("INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data) "
+         "VALUES (%s, %s, 'week', '2026-11-23', 'approved', %s::jsonb)", cid, teacher, json.dumps(plan))
+    _sql("INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data) "
+         "VALUES (%s, %s, 'week', '2026-11-30', 'draft', %s::jsonb)", cid, teacher, json.dumps(plan))
+    d = httpx.get(f"{BASE}/classes/{cid}/ixl?start=2026-11-23&end=2026-11-26", headers=_auth(a), timeout=15).json()
+    assert d["planned"] == [{"what": "IXL A.2 Place value", "ref": None, "date": "2026-11-24"}]   # Friday is after the dates
+    d = httpx.get(f"{BASE}/classes/{cid}/ixl?start=2026-11-23&end=2026-12-04", headers=_auth(a), timeout=15).json()
+    assert [p["date"] for p in d["planned"]] == ["2026-11-24", "2026-11-27"]                     # a draft week does not count
+    assert httpx.get(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), timeout=15).json()["planned"] == []

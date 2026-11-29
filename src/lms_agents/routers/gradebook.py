@@ -401,6 +401,7 @@ class IxlSkillIn(BaseModel):
     code: str = Field("", max_length=16)
     name: str = Field(..., min_length=1, max_length=160)
     grade: Optional[str] = Field(None, max_length=16)
+    students: list[UUID] = Field(default_factory=list, max_length=200)   # who it is for: IXL's suggestion, or empty for all
 
 
 class IxlCellIn(BaseModel):
@@ -421,14 +422,17 @@ class IxlIn(BaseModel):
 
 
 @router.get("/classes/{class_id}/ixl")
-def ixl_setup(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """The class's way of grading IXL and the skills it already has columns for."""
+def ixl_setup(class_id: UUID, start: Optional[date] = None, end: Optional[date] = None,
+              teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The class's way of grading IXL, the skills it already has columns for, and (given the dates read from IXL) the
+    IXL practice the teacher planned in Next Week for those days."""
     cid = str(class_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cls = _class(cur, cid, teacher_id)
+        planned = ixl_grades.planned_lines(cur, cid, teacher_id, start, end) if start and end and start <= end else []
         return {"class": {"class_id": cid, "name": cls["name"]}, "rule": ixl_grades.rule_for(cur, cid),
-                "columns": ixl_grades.columns_for(cur, cid, teacher_id)}
+                "columns": ixl_grades.columns_for(cur, cid, teacher_id), "planned": planned}
     finally:
         cur.close()
 
@@ -449,7 +453,8 @@ def add_ixl(class_id: UUID, body: IxlIn, teacher_id: str = Depends(require_teach
     finally:
         cur.close()
     try:
-        return ixl_grades.apply(conn, teacher_id, cid, body.rule.model_dump(), [s.model_dump() for s in skills.values()],
+        return ixl_grades.apply(conn, teacher_id, cid, body.rule.model_dump(),
+                                [{**s.model_dump(), "students": [str(x) for x in s.students]} for s in skills.values()],
                                 [c.model_dump() for c in body.cells], [str(s) for s in body.students], body.start, body.end)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

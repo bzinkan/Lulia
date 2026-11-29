@@ -92,6 +92,34 @@ def columns_for(cur, class_id: str, teacher_id: str) -> list[dict]:
             for r in cur.fetchall()]
 
 
+PLAN_STATUSES = ("approved", "generating", "complete")
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
+
+
+def planned_lines(cur, class_id: str, teacher_id: str, start: date, end: date) -> list[dict]:
+    """The class's IXL practice lines from Next Week (Phase 82) on days between ``start`` and ``end``: the teacher's
+    own words and skill code, with the day. Plans the Calendar shows count (the same statuses)."""
+    from datetime import timedelta
+
+    cur.execute(
+        """SELECT week_start_date, plan_data FROM lesson_plans
+           WHERE class_id = %s AND teacher_id = %s::uuid AND status = ANY(%s)
+             AND week_start_date IS NOT NULL AND week_start_date BETWEEN %s AND %s""",
+        (class_id, teacher_id, list(PLAN_STATUSES), start - timedelta(days=6), end),
+    )
+    out = []
+    for row in cur.fetchall():
+        week, plan = row["week_start_date"], row["plan_data"] or {}
+        for line in plan.get("practice") or []:
+            if not isinstance(line, dict) or line.get("site") != "ixl" or line.get("day") not in WEEKDAYS:
+                continue
+            day = week + timedelta(days=WEEKDAYS.index(line["day"]))
+            if start <= day <= end:
+                out.append({"what": str(line.get("what") or "")[:120], "ref": (str(line.get("ref") or "")[:40] or None),
+                            "date": day.isoformat()})
+    return out
+
+
 def column_title(skill: dict) -> str:
     title = " ".join(f"IXL {skill.get('code') or ''} {skill.get('name') or ''}".split())
     return title[:120]
@@ -104,11 +132,13 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
     Returns what happened to each column."""
     rule = clean_rule(rule)
     by_cell = {(str(c["student_id"]), c["skill"]): c for c in cells}
+    for_skill = {s["skill"]: {str(x) for x in s.get("students") or []} for s in skills}
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid", (class_id,))
         in_class = {r["student_id"] for r in cur.fetchall()}
-        strangers = ({str(c["student_id"]) for c in cells} | {str(s) for s in students}) - in_class
+        strangers = ({str(c["student_id"]) for c in cells} | {str(s) for s in students}
+                     | {sid for chosen in for_skill.values() for sid in chosen}) - in_class
         if strangers:
             raise ValueError("A student in this reading is not in this class.")
         known = {str(s) for s in students} | {str(c["student_id"]) for c in cells}
@@ -147,7 +177,10 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
             cur.execute("SELECT student_id::text, detail FROM gradebook_marks WHERE column_id = %s::uuid", (column_id,))
             existing = {r["student_id"]: r["detail"] for r in cur.fetchall()}
             filled = missing = kept = 0
-            for sid in sorted(known):
+            # A skill suggested in IXL is for the students it was suggested to: only they can be missing on it.
+            # Anyone who practised it is scored either way.
+            pool = (for_skill.get(skill["skill"]) or known) | {sid for (sid, k) in by_cell if k == skill["skill"]}
+            for sid in sorted(pool):
                 if sid in existing and existing[sid] is None:
                     kept += 1                      # the teacher typed this one: theirs to change
                     continue
@@ -169,6 +202,12 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
                          detail = EXCLUDED.detail, updated_at = NOW()""",
                     (teacher_id, column_id, sid, status, points, Json(detail)),
                 )
+            # A mark this skill's earlier reading made for a student found in IXL that it is not for now (a star that
+            # moved to the other section) goes; a score the teacher typed stays.
+            stale = sorted(sid for sid in known - pool if sid in existing and existing[sid] is not None)
+            if stale:
+                cur.execute("DELETE FROM gradebook_marks WHERE column_id = %s::uuid AND student_id = ANY(%s::uuid[])",
+                            (column_id, stale))
             out.append({"key": f"c:{column_id}", "skill": skill["skill"], "title": column_title(skill), "new": made,
                         "filled": filled, "missing": missing, "kept": kept})
         conn.commit()

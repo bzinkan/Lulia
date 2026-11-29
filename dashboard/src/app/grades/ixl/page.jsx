@@ -12,7 +12,7 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, cleanGrid, gradeCell, gridFromCsv,
-  ixlBookmarkHref, ixlPayload, matchStudents, minutes, practicedSkills,
+  ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -157,6 +157,8 @@ function AddFromIxl() {
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState(null);
+  const [planned, setPlanned] = useState([]);
+  const [view, setView] = useState(null);
 
   useEffect(() => {
     const asked = params.get('class');
@@ -185,16 +187,29 @@ function AddFromIxl() {
     try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
   }, [classId]);
 
-  const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
-  const skills = useMemo(() => (grid && matched ? practicedSkills(grid, matched.matches) : []), [grid, matched]);
-  const columnSkills = useMemo(() => new Set((setup?.columns || []).map((c) => c.skill)), [setup]);
+  // The IXL practice planned in Next Week for the days IXL's grid covers, to say which skills were assigned.
+  useEffect(() => {
+    setPlanned([]);
+    if (!classId || !grid?.start || !grid?.end) return;
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl?start=${grid.start}&end=${grid.end}`)
+      .then((d) => setPlanned(d.planned || [])).catch(() => setPlanned([]));
+  }, [classId, grid]);
 
-  // Ticked to begin with: the skills most of the class practised in these dates, and any skill already a column.
+  const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
+  const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned) : []), [grid, matched, planned]);
+  const columnSkills = useMemo(() => new Set((setup?.columns || []).map((c) => c.skill)), [setup]);
+  const counts = useMemo(() => ({ assigned: skills.filter((k) => k.assigned).length, most: skills.filter((k) => k.most).length,
+    all: skills.filter((k) => k.count > 0).length }), [skills]);
+
+  // What is listed and ticked to begin with: what the teacher assigned (starred in IXL, or planned in Next Week for
+  // these dates); without that, what most of the class practised; without that, everything practised.
   useEffect(() => {
     if (!skills.length) { setChosen([]); return; }
-    const found = Object.keys(matched?.matches || {}).length || 1;
-    setChosen(skills.filter((k) => k.count >= Math.max(2, Math.ceil(found / 2)) || columnSkills.has(k.skill)).map((k) => k.skill).slice(0, 8));
-  }, [skills, matched, columnSkills]);
+    const start = counts.assigned ? 'assigned' : counts.most ? 'most' : 'all';
+    setView(start);
+    const tick = start === 'assigned' ? skills.filter((k) => k.assigned) : skills.filter((k) => k.most || columnSkills.has(k.skill));
+    setChosen(tick.map((k) => k.skill).slice(0, 8));
+  }, [skills, counts, columnSkills]);
 
   async function readFile(file) {
     setError('');
@@ -225,7 +240,9 @@ function AddFromIxl() {
   }
 
   const cls = (classes || []).find((c) => c.class_id === classId);
+  const listed = skills.filter((k) => (view === 'assigned' ? k.assigned : view === 'most' ? k.most : k.count > 0));
   const shown = skills.filter((k) => chosen.includes(k.skill));
+  const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
   const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
   const byStudent = matched ? Object.fromEntries(Object.entries(matched.matches).map(([ixl, sid]) => [sid, ixl])) : {};
   const noQuestions = grid?.from === 'file';
@@ -266,32 +283,51 @@ function AddFromIxl() {
                 <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
                 {skills.length > 0 && (
                   <span className="text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>
-                    {chosen.length} of {skills.length} ticked ·{' '}
-                    <button type="button" onClick={() => setChosen(skills.map((k) => k.skill))} className="underline" style={{ color: 'var(--coral)' }}>Tick all</button>
+                    {chosen.length} ticked ·{' '}
+                    <button type="button" onClick={() => setChosen([...new Set([...chosen, ...listed.map((k) => k.skill)])])} className="underline"
+                      style={{ color: 'var(--coral)' }}>Tick all shown</button>
                     {' · '}
                     <button type="button" onClick={() => setChosen([])} className="underline" style={{ color: 'var(--coral)' }}>Clear</button>
                   </span>
                 )}
               </div>
               {skills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
+                  {[['assigned', `Assigned (${counts.assigned})`], ['most', `Most of the class (${counts.most})`],
+                    ['all', `Everything practised (${counts.all})`]].map(([id, label]) => (
+                    <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id}
+                      className="px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
+                      style={view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {skills.length > 0 && (
                 <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-                  Every skill at least one of your students practised in these dates, most practised first. Each one you tick
-                  becomes its own column; a student who did not practise it is marked missing.
+                  {view === 'assigned' ? <>Skills you starred in IXL (IXL keeps only what is starred now) and IXL practice in your Next Week plan for these dates.</>
+                    : view === 'most' ? <>Skills at least half of your students practised in these dates.</>
+                      : <>Every skill at least one of your students practised in these dates, most practised first.</>}
+                  {' '}Each one you tick becomes its own column; a student it was for who did not practise it is marked missing.
                   {longRange && <> These dates are long (IXL&apos;s Date range was {day(grid.start)} – {day(grid.end)}), so this lists
                     everything since then. To grade one assignment, set IXL&apos;s <b>Date range</b> to its dates and click{' '}
                     <b>{IXL_BOOKMARK_NAME}</b> again: the list gets short, and the questions count only those days.</>}
                 </p>
               )}
-              {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p> : (
+              {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p>
+                : listed.length === 0 ? <p className="text-[13px]">{view === 'assigned'
+                  ? 'Nothing is starred in IXL or planned in Next Week for these dates. Look at Most of the class.' : 'No skill here.'}</p> : (
                 <div className="grid sm:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
-                  {skills.map((k) => (
+                  {listed.map((k) => (
                     <label key={k.skill} className="flex items-start gap-2 text-[13px] cursor-pointer rounded-lg px-2 py-1 hover:bg-[var(--cream)]">
                       <input type="checkbox" className="mt-1" checked={chosen.includes(k.skill)}
                         onChange={(e) => setChosen(e.target.checked ? [...chosen, k.skill] : chosen.filter((x) => x !== k.skill))} />
                       <span>
                         <b style={{ color: 'var(--text-dark)' }}>{k.code} {k.name}</b>
                         <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
-                          {k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}
+                          {k.suggestedTo > 0 && <b style={{ color: 'var(--teal)' }}>★ Starred in IXL for {k.suggestedTo} · </b>}
+                          {k.planned && <b style={{ color: 'var(--teal)' }}>In Next Week, {day(k.planned.date)} · </b>}
+                          {k.count ? <>{k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}</> : 'Nobody has practised it yet'}
                           {columnSkills.has(k.skill) ? ' · already in your gradebook' : ''}
                         </span>
                       </span>
@@ -347,6 +383,9 @@ function AddFromIxl() {
                       <td className="px-3 py-1.5 font-bold whitespace-nowrap" style={{ color: 'var(--text-dark)' }}>{r.display_name}</td>
                       {shown.map((k) => {
                         const c = k.cells.find((x) => x.id === byStudent[r.student_id]);
+                        if (!c && !forSkill[k.skill]?.has(r.student_id)) {
+                          return <td key={k.skill} className="px-3 py-1.5 text-[12px]" style={{ color: 'var(--text-light)' }}>Not starred for them</td>;
+                        }
                         if (!c) return <td key={k.skill} className="px-3 py-1.5 font-extrabold" style={{ color: '#C2412D' }}>Missing</td>;
                         const g = gradeCell(c.score, c.questions, rule);
                         return (
