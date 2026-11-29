@@ -255,19 +255,19 @@ export function schoolYear(today = new Date()) {
   return today.getMonth() >= 6 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
 }
 
-/** Which of the subjects IXL offers this teacher get a button, from what Lulia has learned. ``memory`` holds the
- * subjects the teacher has read from IXL (``mine``) and the ones they hid with × (``hidden``). A subject with a class at
- * this grade, or the one being read, is shown elsewhere. Until the teacher has read two subjects, every subject IXL
- * offers is shown; after that, the ones they read, and the rest wait behind More. Hidden ones are never shown. */
-export function subjectButtons(ixlSubjects, memory, { classKinds = [], readingKind = null } = {}) {
-  const mine = new Set(memory?.mine || []);
+/** Which of the subjects IXL offers this teacher get a button. IXL's list is the school's IXL, not what the teacher
+ * teaches (Brian has ELA and Spanish in his and teaches neither), so a button is only for a subject the teacher teaches:
+ * one they have read from IXL (``memory.mine``) or have a Lulia class for (``teaches``). The rest wait behind More
+ * subjects; one hidden with × (``memory.hidden``) is never offered. A subject with a class at this grade, or the one
+ * being read, is shown elsewhere in the row. */
+export function subjectButtons(ixlSubjects, memory, { classKinds = [], readingKind = null, teaches = [] } = {}) {
+  const mine = new Set([...(memory?.mine || []), ...teaches]);
   const hidden = new Set(memory?.hidden || []);
-  const learned = mine.size >= 2;
   const out = { shown: [], more: [] };
   for (const x of ixlSubjects || []) {
     const kind = subjectKind(x.name);
     if (!kind || kind === readingKind || classKinds.includes(kind) || hidden.has(kind)) continue;
-    (learned && !mine.has(kind) ? out.more : out.shown).push({ ...x, kind });
+    (mine.has(kind) ? out.shown : out.more).push({ ...x, kind });
   }
   return out;
 }

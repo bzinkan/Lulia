@@ -315,7 +315,8 @@ function AddFromIxl() {
     .filter((x) => x.same || x.ixl !== undefined);
   const otherSubjectClasses = gradeClasses.filter((x) => !x.same);
   const ixlSubjects = grid?.from === 'page' ? pickSubjects(grid.subjects, memory,
-    { classKinds: gradeClasses.map((x) => x.kind), readingKind }) : { shown: [], more: [] };
+    { classKinds: gradeClasses.map((x) => x.kind), readingKind,
+      teaches: (classes || []).map((c) => subjectKind(c.subject)).filter(Boolean) }) : { shown: [], more: [] };
   // The subject being read has no class at this grade: one tap makes it, named and graded from IXL.
   const noClassForReading = Boolean(readingKind && ixlGrade && !gradeClasses.some((x) => x.same));
   async function makeClass() {
@@ -375,7 +376,7 @@ function AddFromIxl() {
       ))}
       {!onlyNext && !showMore && ixlSubjects.more.length > 0 && (
         <button type="button" onClick={() => setShowMore(true)} className="text-[12.5px] font-bold underline" style={{ color: 'var(--text-mid)' }}>
-          More subjects ({ixlSubjects.more.length})</button>
+          More subjects in your IXL ({ixlSubjects.more.length})</button>
       )}
     </>
   );

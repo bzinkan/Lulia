@@ -317,15 +317,15 @@ test('IXL’s Score Grid opens on a subject and grade from its address', () => {
   assert.equal(scoreGridUrl(null, ['x']), 'https://www.ixl.com/analytics/score-grid');
 });
 
-test('the subject buttons start from what IXL offers and learn what the teacher teaches', () => {
+test('a subject gets a button only when the teacher teaches it; the rest of IXL waits behind More', () => {
   const ixl = [{ id: 0, name: 'Math' }, { id: 1, name: 'English language arts' }, { id: 2, name: 'Science' }, { id: 5, name: 'Spanish language arts' }];
   const names = (r) => [r.shown.map((x) => x.name), r.more.map((x) => x.name)];
-  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science'], hidden: [] }, { readingKind: 'science' })),
-    [['Math', 'English language arts', 'Spanish language arts'], []], 'at first, everything IXL offers but what is being read');
-  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science', 'math'], hidden: [] }, { readingKind: 'science' })),
-    [['Math'], ['English language arts', 'Spanish language arts']], 'after two subjects, the rest wait behind More');
-  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science'], hidden: ['sla'] }, { readingKind: 'science', classKinds: ['math'] })),
-    [['English language arts'], []], 'a hidden subject and one with a class are not offered here');
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['math', 'science'], hidden: [] }, { readingKind: 'math' })),
+    [['Science'], ['English language arts', 'Spanish language arts']], 'read Math and Science: ELA and Spanish are not his');
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['math'], hidden: [] }, { readingKind: 'math', teaches: ['science'] })),
+    [['Science'], ['English language arts', 'Spanish language arts']], 'a Lulia class in Science counts as teaching it');
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science', 'sla'], hidden: ['sla'] }, { readingKind: 'science', classKinds: ['math'] })),
+    [[], ['English language arts']], 'a hidden subject and one with a class at this grade are not offered here');
 });
 
 test('a class made from an IXL reading is named and dated for it', () => {
