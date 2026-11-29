@@ -8,6 +8,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
+import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import ClassListEditor from '@/components/classes/ClassListEditor';
 import ImportedReports from '@/components/report-share/ImportedReports';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
@@ -103,6 +104,7 @@ function Materials({ classId }) {
   const { data, error, load } = useTabData(`/api/v1/class-folders/${classId}/materials`);
   const [kind, setKind] = useState('all');
   const [printing, setPrinting] = useState(null);
+  const [bringing, setBringing] = useState(false);
   if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
   if (!data) return <Loading />;
   const items = data.items.filter((i) => kind === 'all' || i.kind === kind);
@@ -115,7 +117,11 @@ function Materials({ classId }) {
             {label}
           </button>
         ))}
-        <Link href="/create" className="ml-auto text-[13px] font-bold" style={{ color: 'var(--coral)' }}>Make something new &rsaquo;</Link>
+        <button type="button" onClick={() => setBringing(true)} className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+          <FileText className="w-3.5 h-3.5" /> Bring your own sheet
+        </button>
+        <Link href="/create" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }}>Make something new &rsaquo;</Link>
       </div>
       {items.length === 0 ? <Empty>Nothing here yet. Print a sheet for this class, or make one on Create.</Empty> : (
         <ul className="rounded-card overflow-hidden" style={panel}>
@@ -151,6 +157,7 @@ function Materials({ classId }) {
         <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={classId}
           onClose={() => { setPrinting(null); load(); }} />
       )}
+      {bringing && <OwnSheetUpload classId={classId} onClose={() => { setBringing(false); load(); }} onDone={load} />}
     </div>
   );
 }

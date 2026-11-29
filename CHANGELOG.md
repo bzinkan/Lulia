@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 103 — A worksheet Lulia did not make, scanned and graded (2026-11-29)
+
+Brian: "Can you implement the uploading of a non-Lulia worksheet and putting the QR codes or bubbles on them?" He wanted it to keep its own look ("all Lulia is doing is adding QR code or bubbles to it"), and the AI to write the answer key from the questions.
+
+- **Bring your own sheet** in a class folder's Materials: upload a blank copy (a PDF, or a photo of each page, up to 10 pages) and its answer key if there is one (`POST /own-sheets`).
+- **Lulia reads it.** One reading call looks at the blank pages and lists every question by its printed number, with the answer, the points, other right answers and whether it needs a picture. The teacher's key wins; otherwise Lulia works the answers out, and a second check by text marks any it doubts. On a made-up two-page fractions sheet the reader listed all 8 questions with right answers in about 12 seconds.
+- **The teacher checks two things** (`PUT /own-sheets/{id}`): the key, with Lulia's doubts, questions it was unsure of and questions with no answer marked; and the box where students write their name. On a PDF with text the Name line is found in the text; on a photo Lulia's guess is shown and must be confirmed or redrawn before the sheet prints with codes, because that box is whited out before a scanned copy reaches the AI. A sheet can say it has no place for a name.
+- **It prints like any Lulia sheet**, through the same Print dialog: a class set with names or a master with bubbles. Each page keeps its own look at 93% under Lulia's code strip; a page of another size (A4, a photo) is fitted and centred, and the name box is placed to match (`sheet_codes.placement`). A scanned stack groups, grades and lands in the gradebook with trouble notes like a Lulia sheet.
+- **It stays the teacher's.** The pages are kept in the private uploads bucket, which the file host does not serve; an own sheet cannot be shared, refined or exported as Word or Google files, and a moved name box makes a new version so a new print blanks the new box.
+
+`tools/own_sheets.py`, `routers/own_sheets.py`, `components/ownSheets/`. No migration: an own sheet is an `assignments` row with `output_template_id = 'own_sheet'` and its pages and name box in `file_paths.own_sheet`. Checked with made-up students on a clean stack, with the real reader on a made-up PDF and a photo of it; every page of the printed class set read back its code. Not checked: a real worksheet from a teacher, real handwriting on one, a sheet whose questions are not numbered. Tests: `tests/test_own_sheets.py`, `dashboard/tests/ownSheets.test.mjs`.
+
 ## Phase 102 — Grades for the whole class, what each student had trouble with, and a report comment (2026-11-28)
 
 Brian, after trying the gradebook live: "have maybe an edit grades button for the whole class. Keep the click on individual score for just one student", the student panel was hidden under Lulia's sidebar, the student report could use "a Lulia recommended comment ... teacher could always opt out or edit it", and when Lulia grades a paper it could say what the student had trouble with: "these comments are teacher only".

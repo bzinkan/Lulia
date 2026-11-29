@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PrintDialog from '@/components/PrintDialog';
+import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 
@@ -54,6 +55,17 @@ export default function AssignmentDetail() {
   const [refining, setRefining] = useState(false);
   const [refineNote, setRefineNote] = useState(null);
   const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
+  // A teacher's own worksheet (Phase 103): its page is the uploaded PDF, so this page shows the
+  // key and the name box to check instead of a rendered copy.
+  const [own, setOwn] = useState(null);
+  const ownSheet = assignment?.output_template_id === 'own_sheet';
+  useEffect(() => {
+    if (!ownSheet) return undefined;
+    let live = true;
+    apiFetch(`/api/v1/own-sheets/${params.id}`).then((r) => { if (live) setOwn(r); })
+      .catch(() => { if (live) setOwn({ failed: true }); });
+    return () => { live = false; };
+  }, [ownSheet, params.id]);
 
   useEffect(() => {
     async function load() {
@@ -165,7 +177,8 @@ export default function AssignmentDetail() {
   const isDeck = assignment.output_template_id === 'slide_deck';
   const slideCount = assignment.content_json?.deck?.slide_count;
   // A shelf copy keeps its student page as a stored file instead of inline HTML.
-  const hasStudentCopy = !!(studentHtml || assignment.file_paths?.pdf_url || assignment.file_paths?.asset_url);
+  const hasStudentCopy = !!(studentHtml || assignment.file_paths?.pdf_url || assignment.file_paths?.asset_url
+    || (ownSheet && own?.ready));
   // Every student copy prints for a class; a deck is not handed in and prints as it is.
   const printStudent = (options = {}) => (isDeck ? openPdf('student', options) : setPrinting({ download: !!options.download }));
 
@@ -210,16 +223,16 @@ export default function AssignmentDetail() {
           <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
-          <div className="flex rounded-lg overflow-hidden border border-gray-300">
+          {!ownSheet && <div className="flex rounded-lg overflow-hidden border border-gray-300">
             <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')}>Student view</button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')}>
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
-          </div>
-          {assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
+          </div>}
+          {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
             <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
           )}
-          {assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
+          {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
             <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
               studentSlidesOnly={studentSlidesRequested && !isDeck && tab === 'student'}
@@ -229,15 +242,15 @@ export default function AssignmentDetail() {
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Print
           </button>
-          <button type="button" disabled={!keyHtml || !!busy} onClick={() => openPdf('teacher', { download: true })} className={btn}>
+          {!ownSheet && <button type="button" disabled={!keyHtml || !!busy} onClick={() => openPdf('teacher', { download: true })} className={btn}>
             {busy === 'teacher-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             PDF with key
-          </button>
+          </button>}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent({ download: true })} className={btn}>
             {busy === 'student-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             Student PDF
           </button>
-          <button
+          {!ownSheet && <button
             type="button"
             disabled={!html}
             onClick={() => downloadHtml(html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : 'Student'}.html`)}
@@ -245,7 +258,7 @@ export default function AssignmentDetail() {
           >
             <Download className="w-4 h-4" />
             HTML
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -315,7 +328,17 @@ export default function AssignmentDetail() {
         {failed && (
           <div className="p-10 text-center text-red-600 text-sm">Generation failed{assignment.error ? `: ${assignment.error}` : '.'}</div>
         )}
-        {!generating && !failed && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
+        {ownSheet && (
+          <div className="p-5">
+            {!own ? <div className="py-8 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-gray-400" /></div>
+              : own.failed ? <p className="text-sm text-red-600">This sheet could not be opened. Reload the page to try again.</p>
+                : <>
+                  {!own.ready && <p className="mb-3 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{own.reason}</p>}
+                  <OwnSheetEditor sheet={own} onSaved={setOwn} />
+                </>}
+          </div>
+        )}
+        {!ownSheet && !generating && !failed && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
         {html ? (
           <iframe
             title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
