@@ -297,6 +297,9 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
             )
         conn.commit()
     reason = sheet_codes.print_block(row)
+    if reason and row.get("output_template_id") == "own_sheet":     # a teacher's own sheet prints only with codes
+        cur.close()
+        raise HTTPException(status_code=409, detail=reason)
     if reason is None and body.kind == "class_set" and not sheet_codes.roster(conn, class_id):
         cur.close()
         raise HTTPException(status_code=409, detail="This class has no students yet. Say how many, or print one master.")

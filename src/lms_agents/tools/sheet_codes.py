@@ -158,12 +158,36 @@ def _latin(text: str) -> str:
     return (text or "").encode("latin-1", "replace").decode("latin-1")
 
 
+def placement(src_page) -> tuple[float, float, float]:
+    """``(x, y, scale)`` of a source page on the stamped page: fitted inside the space under
+    the strip and centred, as ``show_pdf_page`` places it. A Letter page sits at ``SCALE``
+    from ``(CONTENT_X0, STRIP)``; a page of another size (A4, a photo) is fitted the same way."""
+    width, height = src_page.rect.width, src_page.rect.height
+    box_w, box_h = PAGE_W * SCALE, PAGE_H - STRIP
+    scale = min(box_w / width, box_h / height)
+    return CONTENT_X0 + (box_w - width * scale) / 2, STRIP + (box_h - height * scale) / 2, scale
+
+
+def to_stamped(src_page, rect) -> list[float]:
+    """A box on a source page, in stamped-page points."""
+    x, y, scale = placement(src_page)
+    ox, oy = src_page.rect.x0, src_page.rect.y0
+    return [round(x + (rect.x0 - ox) * scale, 1), round(y + (rect.y0 - oy) * scale, 1),
+            round(x + (rect.x1 - ox) * scale, 1), round(y + (rect.y1 - oy) * scale, 1)]
+
+
 def find_name_rect(src_page) -> list[float] | None:
     """Where the handwritten Name line sits on a source page, in STAMPED-page points.
 
     Measured from the rendered PDF, so it follows whatever look the sheet wears.
     ``scan_ingest`` blanks this box before a scan goes to a model.
     """
+    box = name_line_on(src_page)
+    return to_stamped(src_page, box) if box is not None else None
+
+
+def name_line_on(src_page):
+    """The Name line's box on a source page, in that page's own points, from its text; or None."""
     import fitz
     top = src_page.rect.height * 0.4
     names = [r for r in src_page.search_for("Name") if r.y1 < top]
@@ -181,9 +205,7 @@ def find_name_rect(src_page) -> list[float] | None:
         r = drawing["rect"]
         if r.height < 3 and r.width > 40 and hit.y1 - 2 < r.y0 < hit.y1 + 32 and r.x1 > hit.x0 and r.x0 < right:
             bottom = max(bottom, r.y1 + 8)
-    box = fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, bottom)
-    return [round(CONTENT_X0 + box.x0 * SCALE, 1), round(STRIP + box.y0 * SCALE, 1),
-            round(CONTENT_X0 + box.x1 * SCALE, 1), round(STRIP + box.y1 * SCALE, 1)]
+    return fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, bottom)
 
 
 def _stamp_page(page, *, code: str, page_no: int, pages: int, title: str,
@@ -212,12 +234,16 @@ def _stamp_page(page, *, code: str, page_no: int, pages: int, title: str,
                                  color=(0.62, 0.62, 0.62))
 
 
-def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = False) -> tuple[bytes, dict]:
+def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = False,
+              name_box=None) -> tuple[bytes, dict]:
     """Stamp one copy of ``src_pdf`` per entry of ``copies`` and join them.
 
     A copy is ``{"code": str, "label": str | None}``; no label means a master copy
     with the bubble grid on its first page (``"spare": True`` says so in the strip). ``duplex`` pads a copy with an odd
     number of pages so the next student never starts on the back of this one.
+    ``name_box`` is the teacher's own word on where page 1's Name line is (an own sheet,
+    Phase 103): ``[left, top, right, bottom]`` as fractions of the page, or ``"none"`` for a
+    sheet with no place for a name. Without it the Name line is found in the page's text.
     Returns ``(pdf_bytes, {"pages": n, "name_rect": [...] | None})``.
     """
     import fitz
@@ -227,8 +253,15 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
         raise CodesUnavailable("This assignment has no pages to print.")
     if n > 99:
         raise CodesUnavailable("This assignment is too long for scan codes.")
-    name_rect = find_name_rect(src[0])
-    if name_rect is None and not src[0].get_text().strip():
+    if name_box == "none":
+        name_rect = None
+    elif name_box:
+        first = src[0].rect
+        name_rect = to_stamped(src[0], fitz.Rect(first.x0 + name_box[0] * first.width, first.y0 + name_box[1] * first.height,
+                                                 first.x0 + name_box[2] * first.width, first.y0 + name_box[3] * first.height))
+    else:
+        name_rect = find_name_rect(src[0])
+    if name_rect is None and name_box != "none" and not src[0].get_text().strip():
         # A page that is only a picture may have a Name line nobody can locate, and
         # a scan of it would reach the reader with the child's name on it.
         src.close()
@@ -298,16 +331,28 @@ def print_block(row: dict) -> str | None:
 
     if (row.get("output_template_id") or "") in UNCODED_TEMPLATES:
         return "Slides are not handed in, so they print without a scan code."
+    if (row.get("output_template_id") or "") == "own_sheet":
+        from src.lms_agents.tools import own_sheets
+        reason = own_sheets.print_block(row)
+        if reason:
+            return reason
     if not key_is_usable(grading_key(row)):
         return "This sheet has no answer key Lulia can grade from, so it prints without a scan code."
     return None
 
 
 def _source_pdf(row: dict, template: str) -> bytes:
-    """The student page as a PDF. A shelf copy keeps its page as a stored file."""
-    from src.lms_agents.tools import storage
+    """The student page as a PDF. A shelf copy keeps its page as a stored file, and a
+    teacher's own sheet its uploaded pages in the private uploads bucket."""
+    from src.lms_agents.tools import own_sheets, storage
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable, html_for, html_to_pdf_bytes
 
+    own = own_sheets.own_meta(row)
+    if own.get("pdf_key"):
+        data = own_sheets.read_pdf(own["pdf_key"])
+        if data:
+            return data
+        raise PdfUnavailable("This sheet's pages could not be read. Upload it again.")
     html = html_for(row, "student")
     if html.strip():
         return html_to_pdf_bytes(one_ticket(html) if template == "exit_ticket" else html)
@@ -326,8 +371,11 @@ def _source_pdf(row: dict, template: str) -> bytes:
 def _has_student_page(row: dict) -> bool:
     from src.lms_agents.tools.assignment_pdf import html_for
 
+    from src.lms_agents.tools.own_sheets import own_meta
+
     paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
-    return bool(html_for(row, "student").strip() or paths.get("pdf_url") or paths.get("asset_url"))
+    return bool(html_for(row, "student").strip() or paths.get("pdf_url") or paths.get("asset_url")
+                or own_meta(row).get("pdf_key"))
 
 
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
@@ -350,6 +398,10 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     template = row.get("output_template_id") or ""
     if template in UNCODED_TEMPLATES:
         raise CodesUnavailable("Scan codes are not available for this kind of sheet yet.")
+    if template == "own_sheet":                # its name box must be the teacher's word before names print
+        from src.lms_agents.tools.own_sheets import print_block as own_block
+        if own_block(row):
+            raise CodesUnavailable(own_block(row))
     if not _has_student_page(row):
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = int(row.get("version") or 1)
@@ -383,7 +435,9 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     cached = (not force) and storage.exists(bucket, key)
     pages = None
     if not cached:
-        pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex)
+        from src.lms_agents.tools.own_sheets import name_box_for_print
+        pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex,
+                              name_box=name_box_for_print(row) if template == "own_sheet" else None)
         storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json

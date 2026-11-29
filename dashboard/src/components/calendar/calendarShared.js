@@ -30,6 +30,7 @@ const MATERIALS = {
   task_cards:      ['T', '#8C5A82', 'Task cards'],
   homework_packet: ['P', '#78503C', 'Packet'],
   study_guide:     ['G', '#4E8C96', 'Study guide'],
+  own_sheet:       ['Y', '#9A6B4E', 'Your own sheet'],
 };
 export function materialKind(templateId) {
   if (MATERIALS[templateId]) return MATERIALS[templateId];
