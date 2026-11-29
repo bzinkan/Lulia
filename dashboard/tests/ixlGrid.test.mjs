@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
-  skillChoices, studentsFor, codeKey,
+  skillChoices, studentsFor, codeKey, gridGrade,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -257,4 +257,11 @@ test('a reading from an older bookmark says so, so the teacher replaces it', () 
     students: [{ id: '1', first: 'Jordan', last: 'Reed' }], skills: [{ skill: '83P', code: '5-A.2', name: 'Place value', cells: [['1', 70, 9, 60]] }] });
   assert.equal(old.outdated, true);
   assert.equal(gridFromCsv('Category,Fifth-grade skill code,Skill name,Permanent Skill ID,"Jordan Reed"\r\nX,A.2,Place value,83P,70\r\n').outdated, undefined);
+});
+
+test('the grade of an IXL reading is the grade most of its skills carry', () => {
+  assert.equal(gridGrade({ skills: [{ code: '5-A.2' }, { code: '5-E.10' }, { code: '6-R.1' }] }), '5');
+  assert.equal(gridGrade({ skills: [{ code: 'K-B.1' }] }), 'K');
+  assert.equal(gridGrade({ skills: [{ code: 'A.2' }] }), null);
+  assert.equal(gridGrade(null), null);
 });

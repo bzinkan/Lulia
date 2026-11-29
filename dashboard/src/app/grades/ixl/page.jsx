@@ -12,7 +12,7 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, cleanGrid, gradeCell, gridFromCsv,
-  ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  gridGrade, ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -163,6 +163,7 @@ function AddFromIxl() {
   const [result, setResult] = useState(null);
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
+  const [gradeSet, setGradeSet] = useState(null);
   const [view, setView] = useState(null);
 
   useEffect(() => {
@@ -250,6 +251,19 @@ function AddFromIxl() {
 
   const cls = (classes || []).find((c) => c.class_id === classId);
   const listed = view === 'unit' ? skills.filter((k) => k.inUnit || k.starred || k.planned) : skills;
+  // Why This unit cannot be shown yet, in one line, rather than leaving it out without a word.
+  const unitBlocked = canUnit ? null : !unit?.codes?.length ? 'units' : grid?.from === 'file' ? 'file' : 'standards';
+  const ixlGrade = gridGrade(grid);
+  const classGrade = gradeSet || String(cls?.grade_level ?? '').trim().toUpperCase();
+  const gradeMismatch = Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
+
+  async function setClassGrade() {
+    setError('');
+    try {
+      await apiFetch(`/api/v1/classes/${classId}`, { method: 'PUT', body: JSON.stringify({ grade_level: ixlGrade }) });
+      setGradeSet(ixlGrade);
+    } catch (e) { setError(e.message); }
+  }
   const shown = skills.filter((k) => chosen.includes(k.skill));
   const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
   const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
@@ -311,16 +325,36 @@ function AddFromIxl() {
                   </span>
                 )}
               </div>
-              {skills.length > 0 && canUnit && (
+              {skills.length > 0 && (
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
-                  {[['unit', `This unit (${counts.unit})`], ['all', `Everything practised (${counts.all})`]].map(([id, label]) => (
-                    <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id}
-                      className="px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
-                      style={view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
-                      {label}
-                    </button>
-                  ))}
+                  {[['unit', canUnit ? `This unit (${counts.unit})` : 'This unit'], ['all', `Everything practised (${counts.all})`]].map(([id, label]) => {
+                    const off = id === 'unit' && !canUnit;
+                    return (
+                      <button key={id} type="button" onClick={() => !off && setView(id)} aria-pressed={!off && view === id} aria-disabled={off}
+                        className={`px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold ${off ? 'cursor-not-allowed opacity-55' : ''}`}
+                        style={!off && view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
+              )}
+              {skills.length > 0 && gradeMismatch && (
+                <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+                  This class is set to grade {classGrade}, but your IXL Score Grid is grade {ixlGrade}, so its units would not line up.{' '}
+                  <button type="button" onClick={setClassGrade} className="font-extrabold underline">Set {cls?.name || 'this class'} to grade {ixlGrade}</button>
+                </p>
+              )}
+              {skills.length > 0 && unitBlocked && (
+                <p className="text-[12.5px]" style={{ color: '#5C4300' }}>
+                  {unitBlocked === 'units' && <>This unit needs your class&apos;s units:{' '}
+                    <Link href="/curriculum" className="font-extrabold underline">add them in Curriculum</Link>, then click{' '}
+                    <b>{IXL_BOOKMARK_NAME}</b> again.{gradeSet ? ` The class is grade ${gradeSet} now.` : ''}</>}
+                  {unitBlocked === 'standards' && <>This unit needs IXL&apos;s Standards view, once: on the Score Grid, choose{' '}
+                    <b>Standards/skill plans › Standards</b> (Ohio Learning Standards). IXL remembers it. Then click{' '}
+                    <b>{IXL_BOOKMARK_NAME}</b> again.</>}
+                  {unitBlocked === 'file' && <>This unit needs the <b>{IXL_BOOKMARK_NAME}</b> bookmark: an exported file has no standards.</>}
+                </p>
               )}
               {skills.length > 0 && (
                 <div className="text-[12.5px] space-y-1" style={{ color: 'var(--text-mid)' }}>
@@ -331,11 +365,6 @@ function AddFromIxl() {
                       ({unit.codes.slice(0, 6).join(', ')}{unit.codes.length > 6 ? '…' : ''}).</p>
                   )}
                   {(!canUnit || view === 'all') && <p>Every skill at least one of your students practised in these dates, most practised first.</p>}
-                  {unit?.codes?.length > 0 && !grid.byStandard && grid.from === 'page' && (
-                    <p style={{ color: '#5C4300' }}>To list only this unit&apos;s skills, turn on IXL&apos;s Standards view once: on the Score
-                      Grid, <b>Standards/skill plans › Standards</b> (Ohio Learning Standards). IXL remembers it. Then click{' '}
-                      <b>{IXL_BOOKMARK_NAME}</b> again.</p>
-                  )}
                   <p>★ shows a skill starred in IXL now; IXL keeps a star only while it is on, so a skill you have unstarred is still
                     listed, just without ★. Each skill you tick becomes its own column; a student it was for who did not
                     practise it is marked missing.</p>

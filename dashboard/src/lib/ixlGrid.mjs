@@ -328,3 +328,16 @@ export function ixlNote(ixl) {
   if (ixl.seconds !== null && ixl.seconds !== undefined) parts.push(minutes(ixl.seconds));
   return parts.join(' · ') + (ixl.why ? ` (${ixl.why})` : '');
 }
+
+/** The grade an IXL reading is for, from its skills' codes ("5-A.2" is fifth grade, "K-B.1" kindergarten): the grade
+ * most of its skills carry, or null. */
+export function gridGrade(grid) {
+  const tally = new Map();
+  for (const k of grid?.skills || []) {
+    const m = String(k.code || '').match(/^(\d{1,2}|K)-/i);
+    if (m) tally.set(m[1].toUpperCase(), (tally.get(m[1].toUpperCase()) || 0) + 1);
+  }
+  let best = null;
+  for (const [grade, n] of tally) if (!best || n > best[1]) best = [grade, n];
+  return best ? best[0] : null;
+}
