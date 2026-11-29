@@ -229,6 +229,7 @@ function AddFromIxl() {
   const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
   const byStudent = matched ? Object.fromEntries(Object.entries(matched.matches).map(([ixl, sid]) => [sid, ixl])) : {};
   const noQuestions = grid?.from === 'file';
+  const longRange = Boolean(grid?.start && grid?.end && (new Date(grid.end) - new Date(grid.start)) / 86400000 > 14);
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 space-y-4">
@@ -261,7 +262,26 @@ function AddFromIxl() {
 
           {roster.length > 0 && (
             <div className="rounded-2xl p-4 space-y-3" style={card}>
-              <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
+                {skills.length > 0 && (
+                  <span className="text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>
+                    {chosen.length} of {skills.length} ticked ·{' '}
+                    <button type="button" onClick={() => setChosen(skills.map((k) => k.skill))} className="underline" style={{ color: 'var(--coral)' }}>Tick all</button>
+                    {' · '}
+                    <button type="button" onClick={() => setChosen([])} className="underline" style={{ color: 'var(--coral)' }}>Clear</button>
+                  </span>
+                )}
+              </div>
+              {skills.length > 0 && (
+                <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                  Every skill at least one of your students practised in these dates, most practised first. Each one you tick
+                  becomes its own column; a student who did not practise it is marked missing.
+                  {longRange && <> These dates are long (IXL&apos;s Date range was {day(grid.start)} – {day(grid.end)}), so this lists
+                    everything since then. To grade one assignment, set IXL&apos;s <b>Date range</b> to its dates and click{' '}
+                    <b>{IXL_BOOKMARK_NAME}</b> again: the list gets short, and the questions count only those days.</>}
+                </p>
+              )}
               {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p> : (
                 <div className="grid sm:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                   {skills.map((k) => (
