@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 102 — Grades for the whole class, what each student had trouble with, and a report comment (2026-11-28)
+
+Brian, after trying the gradebook live: "have maybe an edit grades button for the whole class. Keep the click on individual score for just one student", the student panel was hidden under Lulia's sidebar, the student report could use "a Lulia recommended comment ... teacher could always opt out or edit it", and when Lulia grades a paper it could say what the student had trouble with: "these comments are teacher only".
+
+- **Edit grades for the class.** A column's menu has Edit grades for the class: a points box for every student, Enter to go down the list, Excused and Missing boxes, "Fill the empty boxes with", and one Save that sends only what changed (`PUT /gradebook/classes/{id}/marks/class`). A scanned paper's row is shown, not edited, with a link to Review; the same rules as one cell are checked for every row before any is saved. Clicking one score still edits one student.
+- **The student panel opens beside Lulia's sidebar** instead of underneath it (`--lulia-dock`).
+- **What the student had trouble with, for the teacher only.** Each scanned paper gets one sentence written by code from its marks and key, no model: "Missed 2 of 5 (questions 3 and 5), all on 6.RP.A.3b. Partly right on question 4. Left question 5 blank." It names a standard only when one stands out on a paper with more than one. It shows in the cell's popover (with the standard's wording) and under each paper in the student panel, and never prints (`tools/trouble_notes.py`, `GET /gradebook/classes/{id}/students/{sid}/report`, `trouble` on `GET /submissions/{id}/review`). A grade's `reason` is never quoted.
+- **A report comment, with Lulia's suggestion.** The student panel has a comment box kept for each student and term (`gradebook_comments`), printed on the student report. Suggest a comment drafts two or three sentences from the term's facts: the overall, the kinds of work, strengths and next steps by standard, the trend, missing work and the papers' trouble notes. The student is STUDENT in the one fast call and every other name a class-number token; a reply with he or she in it, with no STUDENT, or far too long is set aside, and without a model the same facts are written as plain sentences. Nothing is saved until the teacher saves, and a class can turn the suggestions off in What counts (`gradebook_settings.suggest_comments`).
+
+Alembic 0048. Checked with made-up students on a clean stack in a browser: the class editor, the popover's note, the panel's notes, a suggested comment saved and printed without the notes. The model's comment was tested with a stand-in model only; the clean stack has no model key, so it wrote the plain comment. Tests: `tests/test_trouble_notes.py`, `tests/test_gradebook.py`, `dashboard/tests/classGrades.test.mjs`.
+
 ## Phase 101 — Grades into the school's own gradebook, with no extension (2026-11-28)
 
 Brian, after pausing Lulia for Chrome: "Im going to try and do this with out an extension", and grades should reach a teacher's school gradebook without a district switching anything on. A column of Lulia's gradebook now has **Send to school gradebook** (in the column's menu, in place of Copy scores):

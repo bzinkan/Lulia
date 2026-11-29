@@ -144,6 +144,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       </p>
       {paperId ? (
         <>
+          {review?.trouble?.lost > 0 && <TroubleNote trouble={review.trouble} />}
           {!review ? <Loader2 className="w-4 h-4 animate-spin my-2" style={{ color: 'var(--text-light)' }} /> : marked.length === 0 ? (
             <p className="text-[12px] mb-1" style={{ color: 'var(--text-mid)' }}>Every question got full marks.</p>
           ) : marked.slice(0, 6).map((g) => (
@@ -190,8 +191,22 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   );
 }
 
+/** What a student had trouble with on one paper, written by code from its marks. For the teacher only. */
+export function TroubleNote({ trouble, compact = false }) {
+  if (!trouble?.sentence) return null;
+  const focus = trouble.focus;
+  return (
+    <div className={compact ? 'text-[11.5px] mt-0.5' : 'text-[12px] mb-2 rounded-[10px] px-2.5 py-2'}
+      style={compact ? { color: 'var(--text-mid)' } : { background: '#FFF6DD', color: 'var(--text-dark)' }}>
+      {!compact && <b className="block text-[10.5px] font-extrabold uppercase tracking-wider mb-0.5" style={{ color: '#8A6515' }}>Had trouble with · teacher only</b>}
+      {trouble.sentence}
+      {focus?.words && !compact && <span className="block mt-0.5" style={{ color: 'var(--text-mid)' }}>{focus.code}: {focus.words}</span>}
+    </div>
+  );
+}
+
 /** A column's menu: open it, copy its scores, change its kind, hide or delete it. */
-export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, onToast, onSchool }) {
+export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, onToast, onSchool, onClassEdit }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -234,6 +249,7 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
         {[label, shortDate(column.date), column.possible ? `${column.possible} pts` : null].filter(Boolean).join(' · ')}
       </p>
       <div className="flex flex-wrap gap-1.5 mb-3">
+        {onClassEdit && <button type="button" onClick={() => onClassEdit(column)} className={`${pill} action-primary`}>Edit grades for the class</button>}
         {column.kind === 'sheet' && <Link href={`/assignments/${column.assignment_id}`} className={pill} style={quiet}>Open the sheet</Link>}
         {onSchool ? <button type="button" onClick={() => onSchool(column)} className={pill} style={quiet}>Send to school gradebook</button>
           : <button type="button" onClick={copy} className={pill} style={quiet}>Copy scores</button>}
@@ -276,6 +292,7 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
   const [weights, setWeights] = useState(() => Object.fromEntries(CATEGORY_ORDER.map((c) => [c, String(Math.round(settings.weights[c] ?? 0))])));
   const [exitTickets, setExitTickets] = useState(settings.exit_tickets_count);
   const [missingZero, setMissingZero] = useState(settings.missing_counts_zero);
+  const [suggest, setSuggest] = useState(settings.suggest_comments !== false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const total = CATEGORY_ORDER.reduce((n, c) => n + (Number(weights[c]) || 0), 0);
@@ -286,7 +303,7 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
       await apiFetch(`/api/v1/gradebook/classes/${classId}/settings`, {
         method: 'PUT',
         body: JSON.stringify({
-          weighted, exit_tickets_count: exitTickets, missing_counts_zero: missingZero,
+          weighted, exit_tickets_count: exitTickets, missing_counts_zero: missingZero, suggest_comments: suggest,
           weights: Object.fromEntries(CATEGORY_ORDER.map((c) => [c, Number(weights[c]) || 0])),
         }),
       });
@@ -333,6 +350,12 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
       <label className="flex items-center gap-2 mt-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
         <input type="checkbox" checked={missingZero} onChange={(e) => setMissingZero(e.target.checked)} />
         Missing work counts as 0
+      </label>
+      <label className="flex items-start gap-2 mt-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+        <input type="checkbox" className="mt-[3px]" checked={suggest} onChange={(e) => setSuggest(e.target.checked)} />
+        <span>Lulia suggests a report comment for each student
+          <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>You edit it before it is saved. The student&rsquo;s name never goes to the AI.</span>
+        </span>
       </label>
       <Problem text={error} />
     </Modal>

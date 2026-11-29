@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.grading_crew import grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools import grade_review, lulia_watchers, storage
+from src.lms_agents.tools import trouble_notes
+from src.lms_agents.tools.gradebook import short_words
+from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 router = APIRouter(prefix="", tags=["Grading"])
@@ -296,8 +299,8 @@ async def review_submission(
         (str(submission_id),),
     )
     sub = dict(cur.fetchone())
-    text_of = {item["question_number"]: item["question"].get("question_text") or ""
-               for item in grade_review.grading_key(sub)}
+    items = grade_review.grading_key(sub)
+    text_of = {item["question_number"]: item["question"].get("question_text") or "" for item in items}
     cur.execute(
         """SELECT grade_id::text, question_number, student_response, correct_answer, points_earned, points_possible,
                   ai_points, reason, decided_by, needs_review, teacher_override, read_confidence
@@ -313,13 +316,20 @@ async def review_submission(
     here = queue.index(sub["submission_id"]) if sub["submission_id"] in queue else -1
     after = [q for q in queue[here + 1:] + queue[:max(here, 0)] if q != sub["submission_id"]]
     paper_blockers = [] if sub.get("approved_at") else grade_review.blockers(cur, sub)
+    trouble = trouble_notes.paper_note(questions, items)      # for the teacher only (Phase 102)
+    if trouble and trouble.get("focus"):
+        try:
+            words = lookup_standard_descriptions(cur, [trouble["focus"]["code"]])
+            trouble["focus"]["words"] = short_words(words.get(trouble["focus"]["code"]) or "") or None
+        except Exception:  # noqa: BLE001 - wording is a help, never a failure
+            pass
     cur.close()
     earned = sum(float(q["points_earned"] or 0) for q in questions)
     possible = sum(float(q["points_possible"] or 0) for q in questions)
     for field in ("questions", "answer_key", "content_json", "key_corrections"):
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
-            "pages": pages, "grades": questions, "blockers": paper_blockers, "earned": round(earned, 2),
+            "pages": pages, "grades": questions, "blockers": paper_blockers, "trouble": trouble, "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue)}
 
