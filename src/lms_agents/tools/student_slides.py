@@ -213,6 +213,132 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
     return buffer.getvalue(), len(prs.slides)
 
 
+def _pct(value: float, whole: float) -> str:
+    return f"{value / whole * 100:.3f}%"
+
+
+def _cqw(points: float) -> str:
+    """A PowerPoint point size as a share of the slide's width, so the preview scales like the slide."""
+    return f"{points / (SLIDE_W * 72) * 100:.3f}cqw"
+
+
+def _html_box(x, y, w, h, inner: str, cls: str = "", style: str = "") -> str:
+    return (f'<div class="ss-box {cls}" style="left:{_pct(x, SLIDE_W)};top:{_pct(y, SLIDE_H)};'
+            f'width:{_pct(w, SLIDE_W)};height:{_pct(h, SLIDE_H)};{style}">{inner}</div>')
+
+
+def _html_text(paragraphs) -> str:
+    from html import escape
+    return "".join(
+        f'<p style="font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{colour}">{escape(str(text))}</p>'
+        for text, size, bold, colour in paragraphs
+    )
+
+
+def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
+    from html import escape
+    return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
+
+
+def student_slides_html(row: dict) -> tuple[str, int]:
+    """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
+    preview on the material's page (Phase 105): the same parts in the same places, drawings
+    in colour, never an answer. No model; a diagram may be drawn once by the Mermaid browser."""
+    from html import escape
+
+    from src.lms_agents.tools import sheet_looks as looks
+    from src.lms_agents.tools import template_renderer as tr
+    from src.lms_agents.tools.assignment_docx import _work_order
+    from src.lms_agents.tools.visual_images import sheet_css
+    from src.lms_agents.tools.visual_renderer import render_visual
+
+    try:
+        check_exportable(row)
+        parts = sheet_parts(row, "student")
+    except DocxUnavailable as exc:
+        raise StudentSlidesUnavailable(str(exc)) from None
+    questions = [q for group in parts["groups"] for q in group["questions"]]
+    if not questions:
+        raise StudentSlidesUnavailable("This sheet has no questions to put on slides.")
+    css, body = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
+    asked = [q for q in questions if q.get("visual")]
+    if asked:
+        try:
+            from src.lms_agents.tools.mermaid_renderer import warm
+            warm({"questions": [{"visual": q["visual"]} for q in asked]}, tr._current_theme)
+        except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+            log.warning(f"[student_slides] diagrams not warmed for the preview: {exc}")
+
+    width = SLIDE_W - 1.2
+    slides: list[str] = []
+
+    def slide(inner: str, label: str = "") -> None:
+        band = '<div class="ss-band"></div>'
+        if label:
+            band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, CORAL)]))
+        slides.append(band + inner)
+
+    cover = _html_box(0.6, 1.0, width, 1.4, _html_text([(parts["title"], 40, True, INK)]))
+    cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, INK)]), style="justify-content:center")
+    cover += _html_answer(2.0, 2.5, 6.0, 0.7, "Type your name.")
+    directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
+    cover += _html_box(0.6, 3.6, width, 2.6, _html_text([("Directions", 18, True, TEAL), (directions, 22, False, INK)]))
+    if parts.get("word_bank"):
+        cover += _html_box(0.6, 5.9, width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
+    slide(cover)
+
+    passage = parts.get("passage")
+    if passage and passage.get("paragraphs"):
+        for chunk in _passage_chunks(passage["paragraphs"]):
+            paragraphs = [(passage.get("title") or "Reading", 24, True, INK)] if chunk[0][0] == 1 else []
+            paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
+            slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(paragraphs)), "Read")
+
+    for q in questions:
+        drawing = ""
+        if q.get("visual"):
+            try:
+                drawing = render_visual(q["visual"]) or ""
+            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
+                log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
+        text = q.get("text") or ""
+        text_w = width * (0.55 if drawing else 1.0)
+        size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
+        inner = _html_box(0.6, 0.9, text_w, 3.4, _html_text([(text, size, False, INK)]))
+        if drawing:
+            inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, 3.4, drawing, "ss-pic")
+        inner += _html_answer(0.6, 4.5, width, 2.4)
+        slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
+
+    slide(_html_box(0.6, 2.2, width, 2.5, _html_text([
+        ("You're done!", 44, True, INK), ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY),
+    ]), style="text-align:center"))
+
+    total = len(slides)
+    deck = "".join(
+        f'<section class="ss-slide" aria-label="Slide {n} of {total}">{inner}<span class="ss-num">{n} / {total}</span></section>'
+        for n, inner in enumerate(slides, start=1)
+    )
+    page = (
+        '<!DOCTYPE html><html><head><meta charset="utf-8">' + css + SCREEN_CSS
+        + "<style>html,body{margin:0!important;padding:0!important;background:#EFE9E1!important;}"
+        ".ss-deck{display:flex;flex-direction:column;gap:18px;padding:18px;max-width:960px;margin:0 auto;}"
+        ".ss-slide{position:relative;aspect-ratio:16/9;background:#fff;border-radius:10px;overflow:hidden;"
+        "box-shadow:0 2px 10px rgba(60,40,20,.15);container-type:inline-size;font-family:Arial,Helvetica,sans-serif;}"
+        f".ss-band{{position:absolute;left:0;top:0;right:0;height:{_pct(0.14, SLIDE_H)};background:#{TEAL};}}"
+        ".ss-box{position:absolute;display:flex;flex-direction:column;overflow:hidden;}"
+        ".ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
+        f".ss-answer{{border:0.2cqw solid #{TEAL};border-radius:1cqw;background:#fff;padding:0 1.1cqw;"
+        "justify-content:center;color:#9C948C;font-family:Arial,Helvetica,sans-serif;}"
+        ".ss-pic{align-items:center;justify-content:center;}"
+        ".ss-pic > *{max-width:100%;max-height:100%;margin:0!important;}"
+        ".ss-pic svg{max-width:100%;max-height:100%;height:auto;}"
+        ".ss-num{position:absolute;right:1.4cqw;bottom:1cqw;font-size:1.2cqw;color:#9C948C;}</style></head>"
+        f'<body class="{escape(body)}"><div class="ss-deck">{deck}</div></body></html>'
+    )
+    return page, total
+
+
 def slides_key(assignment_id: str, row: dict) -> str:
     try:
         version = max(1, int(row.get("version") or 1))

@@ -37,6 +37,24 @@ export function practicePayload(lines, plannedKeys) {
   return out;
 }
 
+/** A stored week's entries as the editor's lines again: one line per practice, with all its days. */
+export function linesFromEntries(entries) {
+  const lines = [];
+  const byKey = new Map();
+  for (const entry of entries || []) {
+    if (!entry || !WEEK.includes(entry.day)) continue;
+    const key = JSON.stringify([entry.site, entry.what, entry.ref || null]);
+    let line = byKey.get(key);
+    if (!line) {
+      line = { days: [], site: entry.site, what: entry.what, ref: entry.ref || null };
+      byKey.set(key, line);
+      lines.push(line);
+    }
+    if (!line.days.includes(entry.day)) line.days = WEEK.filter(day => day === entry.day || line.days.includes(day));
+  }
+  return lines;
+}
+
 /** The same practice in any order compares equal: the server keeps entries in day order. */
 export function practiceKey(list) {
   return JSON.stringify(list.map(line => [line.day, line.site, line.what, line.ref || null]).map(JSON.stringify).sort());

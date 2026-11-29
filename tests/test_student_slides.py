@@ -44,6 +44,18 @@ def test_a_sheet_becomes_slides_students_type_into_with_no_answers():
     assert "Quadrant II" not in everything and "8 units" not in everything
 
 
+def test_the_slides_preview_shows_the_same_slides_with_no_answers():
+    """Phase 105: Open on a slides card shows the slides, not the sheet."""
+    from src.lms_agents.tools.student_slides import student_slides_html
+    html, count = student_slides_html(_row())
+    assert count == 5 and html.count('class="ss-slide"') == 5          # cover, the reading, two questions, done
+    assert "Type your name." in html and "Answer each question." in html
+    assert "Mapping the park" in html and "1. The park map uses a grid." in html
+    assert "In which quadrant is the point (-4, 2)?" in html and html.count("Type your answer here.") == 2
+    assert "Question 2" in html and "turn it in" in html and "5 / 5" in html
+    assert "Quadrant II" not in html and "8 units" not in html
+
+
 def test_a_deck_or_a_fixed_copy_has_no_student_slides():
     import pytest
     with pytest.raises(StudentSlidesUnavailable):

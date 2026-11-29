@@ -19,7 +19,7 @@ import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
-import { practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
+import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
@@ -256,6 +256,45 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (el) el.scrollTop = el.scrollHeight;
   }, [plan?.chat?.length, revising]);
 
+  // Leaving Next Week and coming back reopens the class's newest week: its preview, or its pack
+  // once approved (Phase 105). It never replaces a preview the teacher built after the page opened.
+  const planRef = useRef(null);
+  planRef.current = plan;
+  const reopenAsked = useRef(false);
+
+  async function reopenWeek(params) {
+    try {
+      const data = await apiFetch(`/api/v1/next-week/latest?${new URLSearchParams({ class_id: activeClassId, ...params })}`);
+      if (!data?.plan || !classIsOpen.current || planRef.current) return;
+      const restored = data.plan;
+      planRef.current = restored;
+      const dayCount = (restored.daily_plans || []).length;
+      if (restored.week_start_date && restored.week_start_date !== weekDate) {
+        setWeekStart(monday(fromInput(restored.week_start_date)));
+      }
+      if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
+      const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
+      if (materials.length) setInclude(materials);
+      setPracticeLines(linesFromEntries(restored.practice));
+      setPlan(restored);
+      if (data.pack) {
+        setPack(data.pack);
+        if (!['complete', 'partial', 'failed'].includes(data.pack.status)) {
+          setApproving(true);
+          poll(restored.plan_id);
+        }
+      }
+    } catch {
+      // The page works without the stored week; the teacher can build the preview again.
+    }
+  }
+
+  useEffect(() => {
+    if (!activeClassId || reopenAsked.current) return;
+    reopenAsked.current = true;
+    reopenWeek({ from_week: weekDate });
+  }, [activeClassId]);
+
   const dnaSummary = dna?.summary_json;
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
   const pacedPreview = dailyPlans.some(day => day.pacing_lesson);
@@ -330,6 +369,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   function resetPreview() {
+    planRef.current = null;
     setPlan(null);
     setPack(null);
     setChangedDays([]);
@@ -355,6 +395,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setFocus(null);
     setWeekStart(next);
     resetPreview();
+    reopenWeek({ week_start: iso(next) });
   }
 
   function chooseUnit(id) {
@@ -1252,7 +1293,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   )}
                   {item.assignment_id && isComplete && (
                     <div className="flex flex-wrap gap-2 mt-3">
-                      <Link href={`/assignments/${item.assignment_id}`}
+                      <Link href={`/assignments/${item.assignment_id}?from=next-week`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                         style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         <FileText className="w-3.5 h-3.5" /> Open/Edit
@@ -1270,7 +1311,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }} />
                       )}
                       {SLIDE_SOURCES.has(item.template) && (slides[item.assignment_id]?.deckId ? (
-                        <Link href={`/assignments/${slides[item.assignment_id].deckId}`}
+                        <Link href={`/assignments/${slides[item.assignment_id].deckId}?from=next-week`}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
                           <BookOpen className="w-3.5 h-3.5" /> Open slides

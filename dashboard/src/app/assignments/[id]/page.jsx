@@ -9,6 +9,7 @@ import {
   ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { backLink, isStudentSlides, shownTopic } from '@/lib/materialView.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ExportMenu from '@/components/exports/ExportMenu';
@@ -45,9 +46,25 @@ export default function AssignmentDetail() {
   const { teacher } = useAuth();
   const [tab, setTab] = useState('student');
   const [studentSlidesRequested, setStudentSlidesRequested] = useState(false);
+  const [back, setBack] = useState(() => backLink(''));
   useEffect(() => {
     setStudentSlidesRequested(new URLSearchParams(window.location.search).get('export') === 'student-slides');
+    setBack(backLink(window.location.search));
   }, [params.id]);
+  // Student slides open on the slides themselves, drawn as students will see them (Phase 105).
+  const [slidesPreview, setSlidesPreview] = useState(null);   // { html } | { error } while open
+  const slidesMaterial = isStudentSlides(assignment);
+  useEffect(() => {
+    if (slidesMaterial && assignment?.status === 'complete') setTab('slides');
+  }, [slidesMaterial, assignment?.status]);
+  useEffect(() => {
+    if (tab !== 'slides' || slidesPreview) return undefined;
+    let live = true;
+    apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview`)
+      .then((r) => { if (live) setSlidesPreview({ html: r.html, count: r.slide_count }); })
+      .catch(() => { if (live) setSlidesPreview({ error: 'The slides could not be shown. Reload the page to try again.' }); });
+    return () => { live = false; };
+  }, [tab, slidesPreview, params.id]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -169,10 +186,11 @@ export default function AssignmentDetail() {
   const qaReport = assignment.qa_report || {};
   const studentHtml = assignment.student_html || '';
   const keyHtml = assignment.answer_key_html || '';
-  const html = tab === 'teacher' ? keyHtml : studentHtml;
+  const showingSlides = tab === 'slides';
+  const html = tab === 'teacher' ? keyHtml : showingSlides ? (slidesPreview?.html || '') : studentHtml;
   const generating = assignment.status === 'generating';
   const failed = assignment.status === 'failed';
-  const topic = assignment.work_order?.topic;
+  const topic = shownTopic(assignment.work_order?.topic);
   const safeTitle = (assignment.title || 'assignment').replace(/[\\/:*?"<>|]+/g, ' ').trim();
   const isDeck = assignment.output_template_id === 'slide_deck';
   const slideCount = assignment.content_json?.deck?.slide_count;
@@ -195,16 +213,16 @@ export default function AssignmentDetail() {
           onClose={() => setPrinting(null)}
         />
       )}
-      <Link href="/calendar" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 mb-4">
+      <Link href={back.href} className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 mb-4">
         <ArrowLeft className="w-4 h-4" />
-        Back to Calendar
+        {back.label}
       </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{assignment.title}</h1>
           <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-500">
-            <span className="capitalize">{assignment.output_template_id?.replace(/_/g, ' ')}</span>
+            <span className="capitalize">{slidesMaterial ? 'Student slides' : assignment.output_template_id?.replace(/_/g, ' ')}</span>
             <span>·</span>
             <span>{isDeck && slideCount ? `${slideCount} slides` : `${questions.length} questions`}</span>
             <span>·</span>
@@ -224,7 +242,14 @@ export default function AssignmentDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           {!ownSheet && <div className="flex rounded-lg overflow-hidden border border-gray-300">
-            <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')}>Student view</button>
+            {slidesMaterial && assignment.status === 'complete' && (
+              <button type="button" onClick={() => setTab('slides')} className={toggle(showingSlides)}>
+                <BookOpen className="w-3.5 h-3.5" /> Slides
+              </button>
+            )}
+            <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')}>
+              {slidesMaterial ? 'As a sheet' : 'Student view'}
+            </button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')}>
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
@@ -233,10 +258,10 @@ export default function AssignmentDetail() {
             <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
           )}
           {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
-            <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab}
+            <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
-              studentSlidesOnly={studentSlidesRequested && !isDeck && tab === 'student'}
-              label={isDeck ? 'Export teaching slides' : studentSlidesRequested && tab === 'student' ? 'Export student slides' : 'Export worksheet'} className={btn} />
+              studentSlidesOnly={!isDeck && ((studentSlidesRequested && tab === 'student') || showingSlides)}
+              label={isDeck ? 'Export teaching slides' : (studentSlidesRequested && tab === 'student') || showingSlides ? 'Export student slides' : 'Export worksheet'} className={btn} />
           )}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
@@ -253,7 +278,7 @@ export default function AssignmentDetail() {
           {!ownSheet && <button
             type="button"
             disabled={!html}
-            onClick={() => downloadHtml(html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : 'Student'}.html`)}
+            onClick={() => downloadHtml(html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : showingSlides ? 'Student slides' : 'Student'}.html`)}
             className={btn}
           >
             <Download className="w-4 h-4" />
@@ -338,10 +363,17 @@ export default function AssignmentDetail() {
                 </>}
           </div>
         )}
-        {!ownSheet && !generating && !failed && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
+        {!ownSheet && !generating && !failed && showingSlides && !html && (
+          slidesPreview?.error
+            ? <div className="p-10 text-center text-red-600 text-sm">{slidesPreview.error}</div>
+            : <div className="p-10 text-center text-gray-500 text-sm flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> Drawing the slides…
+              </div>
+        )}
+        {!ownSheet && !generating && !failed && !(showingSlides && !html) && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
         {html ? (
           <iframe
-            title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : 'student'})`}
+            title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : showingSlides ? 'student slides' : 'student'})`}
             srcDoc={html}
             sandbox="allow-same-origin"
             className="w-full bg-white"

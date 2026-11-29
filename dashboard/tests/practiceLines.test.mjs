@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newLine, practiceKey, practicePayload, toggleDay } from '../src/lib/practiceLines.mjs';
+import { linesFromEntries, newLine, practiceKey, practicePayload, toggleDay } from '../src/lib/practiceLines.mjs';
 
 const WEEK = ['mon', 'tue', 'wed', 'thu', 'fri'];
 const DAYS = [{ key: 'tue', label: 'Tue, Dec 1' }, { key: 'wed', label: 'Wed, Dec 2' }];
@@ -31,6 +31,21 @@ test('a line is sent as one entry a planned day, and a line with no words is lef
     { day: 'tue', site: 'ixl', what: 'Fractions', ref: 'H.1' },
     { day: 'thu', site: 'ixl', what: 'Fractions', ref: 'H.1' },
   ]);
+});
+
+test('a reopened week gives back one line per practice, with all its days, and sends the same entries', () => {
+  const stored = [
+    { day: 'tue', site: 'ixl', site_name: 'IXL', what: 'Fractions', ref: 'H.1' },
+    { day: 'wed', site: 'quill', site_name: 'Quill', what: 'Commas' },
+    { day: 'thu', site: 'ixl', site_name: 'IXL', what: 'Fractions', ref: 'H.1' },
+  ];
+  const lines = linesFromEntries(stored);
+  assert.deepEqual(lines, [
+    { days: ['tue', 'thu'], site: 'ixl', what: 'Fractions', ref: 'H.1' },
+    { days: ['wed'], site: 'quill', what: 'Commas', ref: null },
+  ]);
+  assert.equal(practiceKey(practicePayload(lines, WEEK)), practiceKey(stored), 'nothing looks changed after reopening');
+  assert.deepEqual(linesFromEntries(null), []);
 });
 
 test('the same practice in another order is not a change', () => {
