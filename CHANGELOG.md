@@ -7,6 +7,7 @@ Brian asked whether he could pick more than one day for IXL work in Next Week's 
 - **Day buttons.** A practice line has a button for each planned day (Mon to Fri, the date on hover) in place of the day dropdown; a tap turns a day on or off, and a line keeps at least one day (`PracticeOnSites.jsx`, `dashboard/src/lib/practiceLines.mjs`).
 - **Stored as before.** The line is sent as one entry a day (`{day, site, what, ref}`), so the planner, the day cards, the Calendar, Assign in Chrome and Add from IXL's "In Next Week" tag are unchanged. "Update this week's preview" compares the practice in any order, because the server keeps it in day order.
 - **Ten lines, not ten days.** `practice_sites.clean_lines` counts a line once whatever its days (`MAX_ENTRIES`, ten lines on five days); the request limits follow.
+- **The scrollbar no longer flickers while Lulia thinks.** In Tell Lulia what to change, the turning icon on the last line reached 0 to 2 pixels past the bottom of the box as it turned, so the box's scrollbar went in and out of view (Brian saw it). The icon is clipped to its own square; with a stand-in preview and a change that never answers, the box's overflow stays 0 on every frame, and was 0, 1 and 2 before.
 
 No model call and no migration. Tests: `tests/test_practice_sites.py`, `dashboard/tests/practiceLines.test.mjs`.
 

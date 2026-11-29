@@ -1056,7 +1056,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   ))}
                   {revising && (
                     <div className="flex items-center gap-2 text-[13px]" role="status" style={{ color: 'var(--text-mid)' }}>
-                      <Loader2 className="w-4 h-4 animate-spin" /> Lulia is updating your week. A big change can take a minute.
+                      {/* Clipped to its own square: turning, its corners reached 1px past the box's bottom on some
+                          frames and the box's scrollbar flicked in and out (Phase 105). */}
+                      <span className="inline-flex w-4 h-4 shrink-0 overflow-hidden"><Loader2 className="w-4 h-4 animate-spin" /></span>
+                      Lulia is updating your week. A big change can take a minute.
                     </div>
                   )}
                 </div>
