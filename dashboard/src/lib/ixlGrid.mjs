@@ -236,6 +236,42 @@ export function scoreGridUrl(subjectId, grades = []) {
   return SCORE_GRID_URL + (parts.length ? `#${parts.join('&')}` : '');
 }
 
+/** A subject the way a Lulia class names it, for a class made from an IXL reading. */
+export const LULIA_SUBJECT = { math: 'Mathematics', science: 'Science', ela: 'English Language Arts', sla: 'Spanish Language Arts',
+  social: 'Social Studies' };
+const SHORT_SUBJECT = { math: 'Math', science: 'Science', ela: 'ELA', sla: 'Spanish', social: 'Social Studies' };
+
+/** "5th Science": the name of a class made from an IXL reading of grade 5 Science. */
+export function classNameFor(grade, kind) {
+  const g = String(grade || '').toUpperCase();
+  const n = Number(g);
+  const ord = g === 'K' ? 'K' : n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${g}th`;
+  return `${ord} ${SHORT_SUBJECT[kind] || LULIA_SUBJECT[kind] || 'Class'}`;
+}
+
+/** The school year a class made today belongs to ("2026-2027" from August on). */
+export function schoolYear(today = new Date()) {
+  const y = today.getFullYear();
+  return today.getMonth() >= 6 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+/** Which of the subjects IXL offers this teacher get a button, from what Lulia has learned. ``memory`` holds the
+ * subjects the teacher has read from IXL (``mine``) and the ones they hid with × (``hidden``). A subject with a class at
+ * this grade, or the one being read, is shown elsewhere. Until the teacher has read two subjects, every subject IXL
+ * offers is shown; after that, the ones they read, and the rest wait behind More. Hidden ones are never shown. */
+export function subjectButtons(ixlSubjects, memory, { classKinds = [], readingKind = null } = {}) {
+  const mine = new Set(memory?.mine || []);
+  const hidden = new Set(memory?.hidden || []);
+  const learned = mine.size >= 2;
+  const out = { shown: [], more: [] };
+  for (const x of ixlSubjects || []) {
+    const kind = subjectKind(x.name);
+    if (!kind || kind === readingKind || classKinds.includes(kind) || hidden.has(kind)) continue;
+    (learned && !mine.has(kind) ? out.more : out.shown).push({ ...x, kind });
+  }
+  return out;
+}
+
 /** The teacher's classes that match an IXL reading's grade and subject. */
 export function classesFor(grid, classes) {
   const grade = gridGrade(grid);

@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
   skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor, scoreGridUrl,
+  subjectButtons, classNameFor, schoolYear,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -314,4 +315,24 @@ test('IXL’s Score Grid opens on a subject and grade from its address', () => {
   assert.equal(scoreGridUrl(2, ['5']), 'https://www.ixl.com/analytics/score-grid#subject=2&grades=5');
   assert.equal(scoreGridUrl(0, ['5', '6']), 'https://www.ixl.com/analytics/score-grid#subject=0&grades=5,6');
   assert.equal(scoreGridUrl(null, ['x']), 'https://www.ixl.com/analytics/score-grid');
+});
+
+test('the subject buttons start from what IXL offers and learn what the teacher teaches', () => {
+  const ixl = [{ id: 0, name: 'Math' }, { id: 1, name: 'English language arts' }, { id: 2, name: 'Science' }, { id: 5, name: 'Spanish language arts' }];
+  const names = (r) => [r.shown.map((x) => x.name), r.more.map((x) => x.name)];
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science'], hidden: [] }, { readingKind: 'science' })),
+    [['Math', 'English language arts', 'Spanish language arts'], []], 'at first, everything IXL offers but what is being read');
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science', 'math'], hidden: [] }, { readingKind: 'science' })),
+    [['Math'], ['English language arts', 'Spanish language arts']], 'after two subjects, the rest wait behind More');
+  assert.deepEqual(names(subjectButtons(ixl, { mine: ['science'], hidden: ['sla'] }, { readingKind: 'science', classKinds: ['math'] })),
+    [['English language arts'], []], 'a hidden subject and one with a class are not offered here');
+});
+
+test('a class made from an IXL reading is named and dated for it', () => {
+  assert.equal(classNameFor('5', 'science'), '5th Science');
+  assert.equal(classNameFor('6', 'math'), '6th Math');
+  assert.equal(classNameFor('1', 'ela'), '1st ELA');
+  assert.equal(classNameFor('K', 'math'), 'K Math');
+  assert.equal(schoolYear(new Date(2026, 10, 29)), '2026-2027');
+  assert.equal(schoolYear(new Date(2027, 2, 1)), '2026-2027');
 });

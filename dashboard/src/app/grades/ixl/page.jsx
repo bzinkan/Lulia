@@ -12,7 +12,7 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
-  IXL_SUBJECT, gridGrade, ixlBookmarkHref, scoreGridUrl, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, ixlBookmarkHref, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -149,7 +149,7 @@ function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
 
 function AddFromIxl() {
   const params = useSearchParams();
-  const { classes, activeClassId } = useClassContext();
+  const { classes, activeClassId, teacherId, createClass } = useClassContext();
   const [classId, setClassId] = useState(null);
   const [grid, setGrid] = useState(null);
   const [error, setError] = useState('');
@@ -166,6 +166,11 @@ function AddFromIxl() {
   const [gradeSet, setGradeSet] = useState(null);
   const [chosenFor, setChosenFor] = useState(null);
   const [doneIds, setDoneIds] = useState([]);
+  const [memory, setMemory] = useState({ mine: [], hidden: [] });
+  const [showMore, setShowMore] = useState(false);
+  const [making, setMaking] = useState(false);
+  // Each roster request is numbered: an answer that arrives after a newer request (a class switch, a list just saved) is dropped.
+  const rosterSeq = useRef(0);
   const [view, setView] = useState(null);
 
   useEffect(() => {
@@ -191,7 +196,10 @@ function AddFromIxl() {
     if (!classId) return;
     setSetup(null); setRoster([]); setResult(null);
     apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { setSetup(d); setRule(d.rule); }).catch((e) => setError(e.message));
-    apiFetch(`/api/v1/classes/${classId}/students`).then((d) => setRoster((d.students || []).filter((s) => s.class_number >= 0))).catch(() => setRoster([]));
+    const seq = ++rosterSeq.current;
+    apiFetch(`/api/v1/classes/${classId}/students`)
+      .then((d) => { if (seq === rosterSeq.current) setRoster((d.students || []).filter((s) => s.class_number >= 0)); })
+      .catch(() => { if (seq === rosterSeq.current) setRoster([]); });
     try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
   }, [classId]);
 
@@ -215,6 +223,28 @@ function AddFromIxl() {
     setClassId(fits[0].class_id);
     setChosenFor(fits[0].name);
   }, [grid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The subjects the teacher reads from IXL, and the ones they hid, remembered on this computer: the subject row learns
+  // what the teacher teaches from what they do.
+  const memoryKey = `lulia.ixl.subjects.${teacherId || 'me'}`;
+  useEffect(() => {
+    try { setMemory({ mine: [], hidden: [], ...JSON.parse(window.localStorage.getItem(memoryKey) || '{}') }); }
+    catch { setMemory({ mine: [], hidden: [] }); }
+  }, [memoryKey]);
+  function remember(next) {
+    setMemory(next);
+    try { window.localStorage.setItem(memoryKey, JSON.stringify(next)); } catch { /* private mode */ }
+  }
+  useEffect(() => {
+    const kind = subjectKind(grid?.subject);
+    if (!kind) return;
+    setMemory((m) => {
+      if (m.mine.includes(kind) && !m.hidden.includes(kind)) return m;
+      const next = { mine: [...new Set([...m.mine, kind])], hidden: m.hidden.filter((k) => k !== kind) };
+      try { window.localStorage.setItem(memoryKey, JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  }, [grid, memoryKey]);
 
   const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
   const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned, unit?.codes || []) : []),
@@ -250,6 +280,7 @@ function AddFromIxl() {
     try {
       const students = grid.students.map((s, i) => ({ class_number: i + 1, display_name: s.name }));
       const d = await apiFetch(`/api/v1/classes/${classId}/students`, { method: 'PUT', body: JSON.stringify({ students }) });
+      rosterSeq.current += 1;
       setRoster((d.students || []).filter((s) => s.class_number >= 0));
     } catch (e) { setError(e.message); } finally { setAdding(false); }
   }
@@ -283,8 +314,18 @@ function AddFromIxl() {
       here: c.class_id === classId, same: subjectKind(c.subject) === readingKind }))
     .filter((x) => x.same || x.ixl !== undefined);
   const otherSubjectClasses = gradeClasses.filter((x) => !x.same);
-  const ixlOnly = !otherSubjectClasses.length && grid?.from === 'page'
-    ? (grid.subjects || []).filter((x) => x.id !== grid.subjectId) : [];
+  const ixlSubjects = grid?.from === 'page' ? pickSubjects(grid.subjects, memory,
+    { classKinds: gradeClasses.map((x) => x.kind), readingKind }) : { shown: [], more: [] };
+  // The subject being read has no class at this grade: one tap makes it, named and graded from IXL.
+  const noClassForReading = Boolean(readingKind && ixlGrade && !gradeClasses.some((x) => x.same));
+  async function makeClass() {
+    setMaking(true); setError('');
+    try {
+      const made = await createClass({ name: classNameFor(ixlGrade, readingKind), grade_level: ixlGrade,
+        subject: LULIA_SUBJECT[readingKind], school_year: schoolYear() });
+      if (made?.class_id) { setClassId(made.class_id); setChosenFor(null); }
+    } catch (e) { setError(e.message); } finally { setMaking(false); }
+  }
   const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
     && subjectKind(grid.subject) !== subjectKind(cls?.subject));
   const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
@@ -313,11 +354,29 @@ function AddFromIxl() {
           {x.done ? <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> : null}{label}{x.done ? ' · added' : ''}
           {!x.done && <> · open in IXL <ExternalLink className="w-3.5 h-3.5" /></>}</a>;
       })}
-      {!onlyNext && ixlOnly.map((x) => (
-        <a key={x.id} href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className={pill}
-          style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--coral)' }}>
-          {x.name} · open in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
+      {!onlyNext && noClassForReading && (
+        <span className="inline-flex items-center gap-2">
+          <span className={pill} style={{ background: 'var(--teal)', color: 'white' }}>{IXL_SUBJECT[readingKind]} · no class yet</span>
+          <button type="button" onClick={makeClass} disabled={making} className={`${pill} action-primary disabled:opacity-60`}>
+            {making ? 'Making…' : `Make a ${classNameFor(ixlGrade, readingKind)} class`}</button>
+        </span>
+      )}
+      {(onlyNext ? ixlSubjects.shown : [...ixlSubjects.shown, ...(showMore ? ixlSubjects.more : [])]).map((x) => (
+        <span key={x.id} className="inline-flex items-center rounded-xl" style={{ border: '2px solid var(--coral)' }}>
+          <a href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer"
+            className="inline-flex items-center gap-1.5 pl-3.5 pr-2 py-1.5 text-[13px] font-extrabold" style={{ color: 'var(--coral)' }}>
+            {x.name} · open in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
+          {!onlyNext && (
+            <button type="button" aria-label={`I don't teach ${x.name}`} title={`I don't teach ${x.name}`}
+              onClick={() => remember({ mine: memory.mine.filter((k) => k !== x.kind), hidden: [...new Set([...memory.hidden, x.kind])] })}
+              className="px-2 py-1.5 text-[14px] font-extrabold" style={{ color: 'var(--text-light)' }}>×</button>
+          )}
+        </span>
       ))}
+      {!onlyNext && !showMore && ixlSubjects.more.length > 0 && (
+        <button type="button" onClick={() => setShowMore(true)} className="text-[12.5px] font-bold underline" style={{ color: 'var(--text-mid)' }}>
+          More subjects ({ixlSubjects.more.length})</button>
+      )}
     </>
   );
 
@@ -379,7 +438,8 @@ function AddFromIxl() {
             {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
             <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
           </p>
-          {(gradeClasses.length > 1 || otherSubjectClasses.length > 0 || ixlOnly.length > 0) && (
+          {(gradeClasses.length > 1 || otherSubjectClasses.length > 0 || noClassForReading
+            || ixlSubjects.shown.length > 0 || ixlSubjects.more.length > 0) && (
             <div className="rounded-2xl p-3 space-y-2" style={card}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-extrabold mr-1" style={{ color: 'var(--text-dark)' }}>
@@ -387,13 +447,19 @@ function AddFromIxl() {
                 {subjectButtons(false)}
               </div>
               <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-                {ixlOnly.length > 0 && !otherSubjectClasses.length
-                  ? <>To file another subject, add a class for it in Lulia first. </> : null}
                 An orange button opens that subject&apos;s Score Grid in IXL; click <b>{IXL_BOOKMARK_NAME}</b> there and it comes back to this tab.
+                {ixlSubjects.shown.length > 0 ? <> Tap × on a subject you don&apos;t teach and it stays hidden on this computer.</> : null}
+                {memory.hidden.length > 0 ? <>{' '}<button type="button" onClick={() => remember({ ...memory, hidden: [] })}
+                  className="font-bold underline">Show hidden subjects</button></> : null}
               </p>
             </div>
           )}
-          <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />
+          {subjectMismatch && !roster.length ? (
+            <p className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+              This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>, so its students are not added here.{' '}
+              {noClassForReading ? <>Use <b>Make a {classNameFor(ixlGrade, readingKind)} class</b> above.</> : <>Choose your {grid.subject} class at the top.</>}
+            </p>
+          ) : <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />}
 
           {roster.length > 0 && (
             <div className="rounded-2xl p-4 space-y-3" style={card}>
@@ -431,9 +497,11 @@ function AddFromIxl() {
               )}
               {skills.length > 0 && subjectMismatch && (
                 <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
-                  This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>. Choose your {grid.subject} class
-                  at the top, or set IXL&apos;s <b>Subject</b> to {cls?.subject} and click <b>{IXL_BOOKMARK_NAME}</b> again. IXL shows one
-                  subject at a time, so each subject is its own click.
+                  This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>.{' '}
+                  {noClassForReading
+                    ? <><button type="button" onClick={makeClass} disabled={making} className="font-extrabold underline">
+                        Make a {classNameFor(ixlGrade, readingKind)} class</button> for it, or open {cls?.subject} with the buttons above.</>
+                    : <>Choose your {grid.subject} class at the top, or open {cls?.subject} with the buttons above.</>}
                 </p>
               )}
               {skills.length > 0 && gradeMismatch && (
