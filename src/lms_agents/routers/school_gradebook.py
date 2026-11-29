@@ -146,7 +146,7 @@ def _last_send(cur, cid: str, key: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
-def _preview(conn, teacher_id: str, cid: str, key: str, need_list: bool = True) -> dict:
+def _preview(conn, teacher_id: str, cid: str, key: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         _class(cur, cid, teacher_id)
@@ -155,12 +155,11 @@ def _preview(conn, teacher_id: str, cid: str, key: str, need_list: bool = True) 
         roster = _roster(cur, cid)
     finally:
         cur.close()
+    # With no school list, Lulia's own class list in last-name order: the bookmark and a gradebook's own file match
+    # by name, and typing needs only the order. Only a file Lulia makes from scratch needs the school's numbers.
+    source = "school" if links else "lulia"
     if not links:
-        if need_list:
-            raise HTTPException(status_code=409, detail="Paste your school gradebook's student list first.")
-        # No school list yet: Lulia's own class list, which a gradebook's file is then matched against by name.
-        links = [{"position": i, "name": gb.student_name(s), "school_id": None, "student_id": s["student_id"]}
-                 for i, s in enumerate(roster, start=1)]
+        links = sg.lulia_links([{**s, "name": gb.student_name(s)} for s in roster if (s.get("display_name") or "").strip()])
     data, column = _column(conn, teacher_id, cid, key)
     rows = sg.column_rows(data, key, links)
     route = sg.SYSTEMS.get(system or "other", sg.SYSTEMS["other"])
@@ -171,7 +170,8 @@ def _preview(conn, teacher_id: str, cid: str, key: str, need_list: bool = True) 
             "rows": rows, "copy": sg.copy_text(rows),
             "sending": sum(1 for r in rows if r["value"]), "without": sum(1 for r in rows if not r["value"]),
             "no_number": sum(1 for r in rows if r["value"] and not r.get("school_id")), "roster": roster,
-            "own_file": route.get("own_file"),
+            "own_file": route.get("own_file"), "list": source, "numbers": any(r.get("school_id") for r in rows),
+            "needs_numbers": route.get("file") is not None and not route.get("own_file"),
             "last_sent": {"at": last["sent_at"].isoformat(), "route": last["route"], "changed": len(changed)} if last else None,
             "tips": route.get("tips", [])}
 
@@ -207,8 +207,8 @@ def column_file(class_id: UUID, key: str, teacher_id: str = Depends(require_teac
     if not preview["sending"]:
         raise HTTPException(status_code=409, detail="No approved or typed scores to send in this column yet.")
     if not sg.file_rows(preview["rows"]):
-        raise HTTPException(status_code=409, detail="Your school list has no student numbers, and the file joins on them. "
-                                                    "Paste a list that shows the numbers, or drop in a file your gradebook exported.")
+        raise HTTPException(status_code=409, detail="This file matches students by the school's student number, and Lulia "
+                                                    "has none for this class yet. Add them once, or fill a file your gradebook exported.")
     body, media, extension = sg.file_for(preview["system"], preview["column"], preview["rows"])
     _record(conn, teacher_id, cid, key, preview["system"], "file", preview["rows"])
     name = sg.file_name(preview["column"]["title"], extension)
@@ -235,7 +235,7 @@ async def fill_own_file(class_id: UUID, key: str, file: UploadFile = File(...), 
     ``preview`` says what would be filled; ``file`` returns the filled file and records the send."""
     cid = str(class_id)
     content = await file.read(sg.MAX_FILE + 1)
-    preview = _preview(conn, teacher_id, cid, key, need_list=False)
+    preview = _preview(conn, teacher_id, cid, key)
     if not preview["sending"]:
         raise HTTPException(status_code=409, detail="No approved or typed scores to send in this column yet.")
     try:
