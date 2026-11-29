@@ -885,6 +885,39 @@ async def assignment_student_slides(
             "cached": info["cached"]}
 
 
+@router.get("/{assignment_id}/student-slides/preview")
+async def assignment_student_slides_preview(
+    assignment_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """The student slides as a web page, slide by slide, for the material's page (Phase 105):
+    the same slides the PowerPoint holds, with no answers and no model call. Owner only."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        "SELECT teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
+        "answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    if str(teacher_id) != str(row["teacher_id"]):
+        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+    if row["status"] not in {"complete", "completed", "ready"}:
+        return JSONResponse({"error": "Wait until the slides are ready."}, status_code=409)
+    from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_html
+    try:
+        html, count = await asyncio.to_thread(student_slides_html, dict(row))
+    except StudentSlidesUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except Exception as exc:  # noqa: BLE001 - a preview that cannot be drawn says so
+        log.error(f"[Assignments] student slides preview failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": "The slides could not be shown. Try again."}, status_code=502)
+    return {"assignment_id": str(assignment_id), "html": html, "slide_count": count}
+
+
 @router.get("/{assignment_id}/pptx")
 async def assignment_pptx(
     assignment_id: UUID,

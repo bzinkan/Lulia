@@ -50,6 +50,19 @@ def test_practice_lines_are_checked_and_kept_in_day_order():
             practice_sites.clean_lines([bad], sites, days, Roster())
 
 
+def test_a_line_on_several_days_counts_as_one_line():
+    """Phase 105: a practice line on Mon to Fri is five entries but one line of the ten."""
+    sites = practice_sites.clean_sites([{"id": "ixl"}], Roster())
+    week = list(practice_sites.WEEKDAYS)
+    every_day = [{"day": day, "site": "ixl", "what": f"Skill {n}"} for n in range(10) for day in week]
+    lines = practice_sites.clean_lines(every_day, sites, week, Roster())
+    assert len(lines) == 50 and [line["day"] for line in lines[:10]] == ["mon"] * 10
+    assert [line["what"] for line in practice_sites.for_weekday({"practice": lines}, "thu")] == [f"Skill {n}" for n in range(10)]
+    with pytest.raises(PracticeProblem, match="up to 10 practice lines"):
+        practice_sites.clean_lines(every_day[:5] + [{"day": "mon", "site": "ixl", "what": f"Other {n}"} for n in range(10)],
+                                   sites, week, Roster())
+
+
 def test_the_planner_is_told_about_practice_it_must_not_repeat():
     text = practice_sites.prompt_section([{"day": "tue", "site": "ixl", "site_name": "IXL", "what": "Graph points"}])
     assert "Tuesday: IXL: Graph points" in text and "do not make a worksheet that repeats it" in text

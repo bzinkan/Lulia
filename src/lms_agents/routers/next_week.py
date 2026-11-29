@@ -72,7 +72,7 @@ class SlidesRequest(BaseModel):
 
 
 class PracticeUpdateRequest(BaseModel):
-    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
 
 
 class PracticeSitesRequest(BaseModel):
@@ -93,7 +93,7 @@ class NextWeekPreviewRequest(BaseModel):
     standards: list[str] | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
     pacing: PacingSelection | None = None
-    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
     print_look: PrintLook | None = None
 
@@ -449,6 +449,62 @@ def preview_next_week(
         "material_strategy": "fresh" if req.pacing is not None else "hybrid_library_first",
     }
     return result
+
+
+def reopened_preview(row: dict) -> dict:
+    """A stored week shaped as the preview the page showed when it was built (Phase 105), with
+    its conversation and whether a change can be undone; the stored undo copy stays on the server."""
+    data = dict(row.get("plan_data") or {})
+    undo = data.pop("undo", None)
+    week = row.get("week_start_date")
+    return {
+        **data,
+        "plan_id": str(row["plan_id"]),
+        "status": row["status"],
+        "duration_type": row.get("duration_type"),
+        "week_start_date": week.isoformat() if hasattr(week, "isoformat") else week,
+        "class_id": str(row["class_id"]),
+        "chat": data.get("chat") or [],
+        "can_undo": bool(undo),
+    }
+
+
+@router.get("/latest")
+async def latest_next_week(
+    class_id: UUID,
+    week_start: date | None = None,
+    from_week: date | None = None,
+    teacher_id: str = Depends(require_teacher),
+):
+    """The teacher's newest week for a class, so leaving Next Week and coming back shows it
+    again (Phase 105): ``week_start`` for one week, else the newest from ``from_week`` on.
+    A suggested week comes back as its preview; an approved one with its pack."""
+    if week_start is None and from_week is None:
+        raise HTTPException(status_code=400, detail="Say which week.")
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute(
+            """SELECT plan_id, class_id, status, duration_type, week_start_date, plan_data
+                 FROM lesson_plans
+                WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND duration_type = 'week'
+                  AND week_start_date IS NOT NULL
+                  AND (%s::date IS NULL OR week_start_date = %s::date)
+                  AND (%s::date IS NULL OR week_start_date >= %s::date)
+                ORDER BY created_at DESC
+                LIMIT 1""",
+            (teacher_id, str(class_id), week_start, week_start, from_week, from_week),
+        )
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    if not row:
+        return {"plan": None, "pack": None}
+    pack = None
+    if row["status"] != "suggested":
+        pack = await get_next_week(UUID(str(row["plan_id"])), teacher_id=teacher_id)
+    return {"plan": reopened_preview(dict(row)), "pack": pack}
 
 
 @router.get("/{plan_id}")

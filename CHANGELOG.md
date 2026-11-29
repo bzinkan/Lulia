@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 105 — One practice line on several days, and a week you can come back to (2026-11-29)
+
+Brian asked whether he could pick more than one day for IXL work in Next Week's Practice on your sites. Each line had one day in a dropdown, so IXL fractions on Tuesday and Thursday took two lines, and the week's ten lines ran out after two practices on every day.
+
+- **Day buttons.** A practice line has a button for each planned day (Mon to Fri, the date on hover) in place of the day dropdown; a tap turns a day on or off, and a line keeps at least one day (`PracticeOnSites.jsx`, `dashboard/src/lib/practiceLines.mjs`).
+- **Stored as before.** The line is sent as one entry a day (`{day, site, what, ref}`), so the planner, the day cards, the Calendar, Assign in Chrome and Add from IXL's "In Next Week" tag are unchanged. "Update this week's preview" compares the practice in any order, because the server keeps it in day order.
+- **Ten lines, not ten days.** `practice_sites.clean_lines` counts a line once whatever its days (`MAX_ENTRIES`, ten lines on five days); the request limits follow.
+- **Next Week reopens your week.** Brian opened a material from his pack and had no way back: Next Week kept the preview and the pack only in the page, so leaving lost them (the materials stayed on the Calendar and in the class folder). Coming back now reopens the class's newest week from this week on, and changing the week reopens that week: a preview with its conversation, Undo and practice lines, or the pack once approved, which keeps updating while it is made (`GET /next-week/latest`, `reopened_preview`; the undo copy stays on the server). A preview built after the page opened is never replaced.
+- **Student slides open as slides.** Open on a Student slides card showed the sheet underneath, because Lulia keeps student slides as a sheet of questions and makes the slides when they are saved. The material's page now opens on a Slides view drawn from the same parts as the PowerPoint (cover, reading, a slide a question with its drawing and a box to type in, the last slide; no answers, no model call; `student_slides.student_slides_html`, `GET /assignments/{id}/student-slides/preview`), with Export student slides beside it and the sheet one tap away (As a sheet).
+- **A way back.** A material opened from Next Week says Back to Next Week (`?from=next-week`, `lib/materialView.mjs`), and Lulia's own note to the writer ("a Chromebook slides activity: …") is no longer shown as the topic.
+- **The scrollbar no longer flickers while Lulia thinks.** In Tell Lulia what to change, the turning icon on the last line reached 0 to 2 pixels past the bottom of the box as it turned, so the box's scrollbar went in and out of view (Brian saw it). The icon is clipped to its own square; with a stand-in preview and a change that never answers, the box's overflow stays 0 on every frame, and was 0, 1 and 2 before.
+
+No model call and no migration. Checked in a browser with made-up teachers on a throwaway stack: a built pack and a changed preview both came back on returning, Open on a slides card showed the slides with no answers, and Back to Next Week returned to the pack. Not checked on the live site. Tests: `tests/test_practice_sites.py`, `tests/test_next_week_reopen.py`, `tests/test_student_slides.py`, `dashboard/tests/practiceLines.test.mjs`, `dashboard/tests/materialView.test.mjs`.
+
 ## Phase 104 — IXL skills into the gradebook in one click (2026-11-29)
 
 Brian wanted the IXL Score Grid upload made quick ("seems like a lot of clicking and work for the teacher... whole point is to make it easy and quick"), with IXL's own icon so teachers are not confused, and IXL graded the way he grades it: a SmartScore goal, or enough questions ("Sometimes a student just can't get to a SmartScore of 80 even after 100 questions").
