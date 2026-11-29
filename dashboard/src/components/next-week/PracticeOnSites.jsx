@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { newLine, toggleDay } from '@/lib/practiceLines.mjs';
 
 const MAX_LINES = 10;
 const field = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -21,8 +22,9 @@ function problem(error) {
  * Practice on the teacher's own sites (Phase 82). The teacher adds the sites they
  * use (IXL, Quill, ...) and writes a practice line for a day of the week. Lulia
  * plans around each line and shows it on the day; it never makes or assigns it.
+ * A line may be on several days, chosen with a button for each planned day (Phase 105).
  *
- * days: [{ key: 'mon', label: 'Mon, Nov 30' }]. lines: [{ day, site, what, ref }].
+ * days: [{ key: 'mon', label: 'Mon, Nov 30' }]. lines: [{ days: ['tue', 'thu'], site, what, ref }].
  */
 export default function PracticeOnSites({ classId, days, lines, onChange, disabled = false, footer = null }) {
   const [sites, setSites] = useState(null);
@@ -66,7 +68,7 @@ export default function PracticeOnSites({ classId, days, lines, onChange, disabl
 
   function addLine() {
     if (!sites?.length || !days.length || lines.length >= MAX_LINES) return;
-    onChange([...lines, { day: days[0].key, site: sites[0].id, what: '', ref: null }]);
+    onChange([...lines, newLine(days, sites[0].id)]);
   }
 
   function changeLine(index, patch) {
@@ -155,13 +157,25 @@ export default function PracticeOnSites({ classId, days, lines, onChange, disabl
             const targets = saved.filter(target => target.site === line.site);
             return (
               <div key={index} className="rounded-xl p-2.5" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
-                <div className="flex gap-2">
-                  <select value={line.day} disabled={disabled} aria-label="Day" onChange={e => changeLine(index, { day: e.target.value })}
-                    className="rounded-lg px-2 py-1 text-[12px]" style={field}>
-                    {days.map(day => <option key={day.key} value={day.key}>{day.label}</option>)}
-                  </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div role="group" aria-label="Days" className="flex gap-1">
+                    {days.map(day => {
+                      const on = (line.days || []).includes(day.key);
+                      return (
+                        <button key={day.key} type="button" disabled={disabled} aria-pressed={on} title={day.label}
+                          aria-label={day.label}
+                          onClick={() => onChange(lines.map((l, i) => (i === index ? toggleDay(l, day.key, days.map(d => d.key)) : l)))}
+                          className="rounded-lg px-2 py-1 text-[12px] font-bold disabled:opacity-50"
+                          style={on
+                            ? { background: 'var(--coral)', border: '1px solid var(--coral)', color: 'white' }
+                            : { background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                          {day.label.split(',')[0]}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <select value={line.site} disabled={disabled} aria-label="Site" onChange={e => changeLine(index, { site: e.target.value, ref: null })}
-                    className="flex-1 min-w-0 rounded-lg px-2 py-1 text-[12px]" style={field}>
+                    className="flex-1 min-w-[7rem] rounded-lg px-2 py-1 text-[12px]" style={field}>
                     {sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
                   </select>
                   <button type="button" aria-label="Remove this practice" disabled={disabled}

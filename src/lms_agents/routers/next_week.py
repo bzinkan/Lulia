@@ -72,7 +72,7 @@ class SlidesRequest(BaseModel):
 
 
 class PracticeUpdateRequest(BaseModel):
-    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
 
 
 class PracticeSitesRequest(BaseModel):
@@ -93,7 +93,7 @@ class NextWeekPreviewRequest(BaseModel):
     standards: list[str] | None = Field(default=None, max_length=200)
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
     pacing: PacingSelection | None = None
-    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_LINES * 2)
+    practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
     print_look: PrintLook | None = None
 

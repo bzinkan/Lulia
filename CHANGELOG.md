@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 105 — One practice line on several days (2026-11-29)
+
+Brian asked whether he could pick more than one day for IXL work in Next Week's Practice on your sites. Each line had one day in a dropdown, so IXL fractions on Tuesday and Thursday took two lines, and the week's ten lines ran out after two practices on every day.
+
+- **Day buttons.** A practice line has a button for each planned day (Mon to Fri, the date on hover) in place of the day dropdown; a tap turns a day on or off, and a line keeps at least one day (`PracticeOnSites.jsx`, `dashboard/src/lib/practiceLines.mjs`).
+- **Stored as before.** The line is sent as one entry a day (`{day, site, what, ref}`), so the planner, the day cards, the Calendar, Assign in Chrome and Add from IXL's "In Next Week" tag are unchanged. "Update this week's preview" compares the practice in any order, because the server keeps it in day order.
+- **Ten lines, not ten days.** `practice_sites.clean_lines` counts a line once whatever its days (`MAX_ENTRIES`, ten lines on five days); the request limits follow.
+
+No model call and no migration. Tests: `tests/test_practice_sites.py`, `dashboard/tests/practiceLines.test.mjs`.
+
 ## Phase 104 — IXL skills into the gradebook in one click (2026-11-29)
 
 Brian wanted the IXL Score Grid upload made quick ("seems like a lot of clicking and work for the teacher... whole point is to make it easy and quick"), with IXL's own icon so teachers are not confused, and IXL graded the way he grades it: a SmartScore goal, or enough questions ("Sometimes a student just can't get to a SmartScore of 80 even after 100 questions").

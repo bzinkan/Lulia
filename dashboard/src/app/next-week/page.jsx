@@ -19,6 +19,7 @@ import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
+import { practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
@@ -274,10 +275,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     ? selectedPacingSlots.map(slot => slot.date)
     : Array.from({ length: selectedDayCount }, (_, i) => { const d = new Date(`${weekDate}T12:00:00`); d.setDate(d.getDate() + i); return iso(d); }));
   const planPractice = plan?.practice || plan?.plan_data?.practice || [];
-  const practicePayload = practiceLines
-    .filter(line => line.what.trim() && practiceDays.some(day => day.key === line.day))
-    .map(({ day, site, what, ref }) => ({ day, site, what: what.trim(), ...(ref ? { ref } : {}) }));
-  const practiceKey = list => JSON.stringify(list.map(line => [line.day, line.site, line.what, line.ref || null]));
+  // A practice line may be on several days (Phase 105); the plan keeps one entry a day.
+  const practicePayload = practiceEntries(practiceLines, practiceDays.map(day => day.key));
   const practiceChanged = Boolean(plan?.plan_id) && practiceKey(practicePayload) !== practiceKey(planPractice);
   const legacyReady = chosenUnit
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)

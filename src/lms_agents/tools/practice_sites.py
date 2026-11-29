@@ -42,7 +42,8 @@ BY_ID = {site["id"]: site for site in CATALOG}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
 DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday"}
 MAX_OWN_SITES = 10
-MAX_LINES = 10
+MAX_LINES = 10   # practice lines a week; a line may be on several days (Phase 105)
+MAX_ENTRIES = MAX_LINES * len(WEEKDAYS)   # stored entries, one a day per line
 MAX_WHAT = 120
 # No links, addresses or numbers that look like an ID: a line is instructional text.
 NOT_INSTRUCTION = re.compile(r"@|://|\bwww\.|\b[\w-]+\.(?:com|org|net|edu|io|co|us)\b|[<>]|\d{6,}", re.I)
@@ -103,8 +104,9 @@ def save_sites(cur, teacher_id: str, sites: list[dict]) -> list[dict]:
 
 def clean_lines(lines: list[dict], sites: list[dict], days: list[str], roster) -> list[dict]:
     """The week's practice lines, each on a planned day and one of the teacher's sites.
+    A line on several days arrives as one entry a day; the limit counts lines, not days.
     A line that names a student on the teacher's class lists is refused (decision 10)."""
-    if len(lines) > MAX_LINES:
+    if len(lines) > MAX_ENTRIES:
         raise PracticeProblem(f"Add up to {MAX_LINES} practice lines a week.")
     by_id = {site["id"]: site for site in sites}
     out = []
@@ -127,6 +129,8 @@ def clean_lines(lines: list[dict], sites: list[dict], days: list[str], roster) -
                  **({"ref": ref} if ref else {}), **({"url": site["url"]} if site.get("url") else {})}
         if entry not in out:
             out.append(entry)
+    if len({(entry["site"], entry["what"], entry.get("ref")) for entry in out}) > MAX_LINES:
+        raise PracticeProblem(f"Add up to {MAX_LINES} practice lines a week.")
     return sorted(out, key=lambda entry: WEEKDAYS.index(entry["day"]))
 
 
