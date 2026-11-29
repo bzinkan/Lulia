@@ -15,6 +15,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools import gradebook as gb
+from src.lms_agents.tools import ixl_grades
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -310,7 +311,7 @@ def save_mark(class_id: UUID, body: MarkIn, teacher_id: str = Depends(require_te
             """INSERT INTO gradebook_marks (teacher_id, column_id, student_id, status, points)
                VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s)
                ON CONFLICT (column_id, student_id) DO UPDATE SET status = EXCLUDED.status, points = EXCLUDED.points,
-                 updated_at = NOW()""",
+                 detail = NULL, updated_at = NOW()""",
             (teacher_id, row["column_id"], sid, body.status, points),
         )
         conn.commit()
@@ -372,7 +373,7 @@ def save_class_marks(class_id: UUID, body: ClassMarksIn, teacher_id: str = Depen
                 """INSERT INTO gradebook_marks (teacher_id, column_id, student_id, status, points)
                    VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s)
                    ON CONFLICT (column_id, student_id) DO UPDATE SET status = EXCLUDED.status, points = EXCLUDED.points,
-                     updated_at = NOW()""",
+                     detail = NULL, updated_at = NOW()""",
                 (teacher_id, row["column_id"], sid, m.status, m.points if m.status == "score" else None),
             )
             saved += 1
@@ -383,6 +384,82 @@ def save_class_marks(class_id: UUID, body: ClassMarksIn, teacher_id: str = Depen
     finally:
         cur.close()
     return {"column": body.column, "saved": saved}
+
+
+# ---------------------------------------------------------------------------
+# IXL skills (Phase 104): read in the teacher's own browser, graded here by the class's rule
+# ---------------------------------------------------------------------------
+class IxlRuleIn(BaseModel):
+    goal: int = Field(80, ge=1, le=100)
+    questions: Optional[int] = Field(None, ge=1, le=2000)
+    points: float = Field(10, gt=0, le=MAX_POINTS)
+    category: Category = "classwork"
+
+
+class IxlSkillIn(BaseModel):
+    skill: str = Field(..., pattern=r"^[A-Za-z0-9]{2,10}$")      # IXL's permanent skill ID, as 83P
+    code: str = Field("", max_length=16)
+    name: str = Field(..., min_length=1, max_length=160)
+    grade: Optional[str] = Field(None, max_length=16)
+    students: list[UUID] = Field(default_factory=list, max_length=200)   # who it is for: IXL's suggestion, or empty for all
+
+
+class IxlCellIn(BaseModel):
+    student_id: UUID
+    skill: str = Field(..., max_length=10)
+    score: int = Field(..., ge=0, le=100)
+    questions: Optional[int] = Field(None, ge=0, le=100000)
+    seconds: Optional[int] = Field(None, ge=0, le=10_000_000)
+
+
+class IxlIn(BaseModel):
+    rule: IxlRuleIn
+    start: Optional[date] = None
+    end: Optional[date] = None
+    skills: list[IxlSkillIn] = Field(..., min_length=1, max_length=40)
+    cells: list[IxlCellIn] = Field(default_factory=list, max_length=6000)
+    students: list[UUID] = Field(default_factory=list, max_length=200)
+
+
+@router.get("/classes/{class_id}/ixl")
+def ixl_setup(class_id: UUID, start: Optional[date] = None, end: Optional[date] = None,
+              teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The class's way of grading IXL, the skills it already has columns for, and (given the dates read from IXL) the
+    IXL practice the teacher planned in Next Week for those days."""
+    cid = str(class_id)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class(cur, cid, teacher_id)
+        dated = bool(start and end and start <= end)
+        planned = ixl_grades.planned_lines(cur, cid, teacher_id, start, end) if dated else []
+        unit = ixl_grades.unit_for(cur, cid, teacher_id, start if dated else None, end if dated else None)
+        return {"class": {"class_id": cid, "name": cls["name"]}, "rule": ixl_grades.rule_for(cur, cid),
+                "columns": ixl_grades.columns_for(cur, cid, teacher_id), "planned": planned, "unit": unit}
+    finally:
+        cur.close()
+
+
+@router.put("/classes/{class_id}/ixl")
+def add_ixl(class_id: UUID, body: IxlIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """One column for each chosen skill, filled from what the teacher's IXL showed. Names were matched in the teacher's
+    browser; this gets Lulia's own student IDs. A score the teacher typed in one of these columns is left as it is."""
+    cid = str(class_id)
+    skills = {s.skill: s for s in body.skills}
+    if any(c.skill not in skills for c in body.cells):
+        raise HTTPException(status_code=422, detail="A score belongs to a skill that was not chosen.")
+    if body.start and body.end and body.end < body.start:
+        raise HTTPException(status_code=422, detail="The dates read from IXL end before they start.")
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class(cur, cid, teacher_id)
+    finally:
+        cur.close()
+    try:
+        return ixl_grades.apply(conn, teacher_id, cid, body.rule.model_dump(),
+                                [{**s.model_dump(), "students": [str(x) for x in s.students]} for s in skills.values()],
+                                [c.model_dump() for c in body.cells], [str(s) for s in body.students], body.start, body.end)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------

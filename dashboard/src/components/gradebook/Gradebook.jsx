@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, Download, Eye, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
 import ClassFiles from '@/components/exports/ClassFiles';
 import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
@@ -99,6 +100,10 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                 style={{ opacity: c.hidden || !c.counts ? 0.72 : 1 }}>
                 <button type="button" onClick={(e) => onColumn(c, e.currentTarget.getBoundingClientRect())}
                   className="text-left w-full" title="Open, copy scores, change kind or hide">
+                  {c.source?.provider === 'ixl' && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={IXL_ICON} alt="IXL" width={14} height={14} className="inline-block mr-1 mb-1 align-middle" />
+                  )}
                   <span className="inline-block text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-px rounded-[5px] mb-1 text-white"
                     style={{ background: colour }}>{label}</span>
                   <span className="block text-[12px] font-extrabold leading-tight line-clamp-2" style={{ color: 'var(--text-dark)' }}>{c.title}</span>
@@ -137,7 +142,8 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                   <button type="button" onClick={(e) => onCell(s, c, e.currentTarget.getBoundingClientRect())}
                     className="inline-flex items-center justify-center px-2 rounded-lg text-[13px] font-bold"
                     style={cellStyle(cell, c, isSel)}
-                    title={cell?.state === 'ready' ? 'Draft: scanned, not approved yet' : cell?.state === 'needs_you' ? 'Needs you in Review' : undefined}>
+                    title={cell?.ixl ? ixlNote(cell.ixl)
+                      : cell?.state === 'ready' ? 'Draft: scanned, not approved yet' : cell?.state === 'needs_you' ? 'Needs you in Review' : undefined}>
                     {cellText(cell, c, mode)}
                   </button>
                 </td>
@@ -293,6 +299,12 @@ export default function Gradebook({ classId, className, onReview }) {
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
           <Plus className="w-3.5 h-3.5" /> Add a grade
         </button>
+        <Link href={`/grades/ixl?class=${encodeURIComponent(classId)}`}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={IXL_ICON} alt="" width={14} height={14} /> Add from IXL
+        </Link>
         <div className="relative">
           <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"

@@ -1,0 +1,683 @@
+'use client';
+// Add from IXL (Phase 104). The 🟧 Lulia IXL bookmark, clicked on IXL's Score Grid, opens this page and hands it what
+// the grid holds: every student's SmartScore, questions answered and time on every skill. Names are matched to the
+// class list here, in the teacher's browser; the server gets Lulia's own student IDs and the class's way of grading
+// IXL, and fills one gradebook column a skill. The Score Grid's exported file works too, with SmartScores only.
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
+import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { useClassContext } from '@/components/ClassContext';
+import {
+  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
+  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+} from '@/lib/ixlGrid.mjs';
+
+const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
+const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
+const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
+const BOOKMARK_READY = LULIA_BOOKMARK_READY;
+const matchKey = (classId) => `lulia.ixl.match.${classId}`;
+
+function IxlMark({ size = 18 }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={IXL_ICON} alt="IXL" width={size} height={size} className="inline-block align-middle" />;
+}
+
+function day(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function Setup({ onFile }) {
+  const link = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { try { setReady(window.localStorage.getItem(BOOKMARK_READY) === '1'); } catch { /* private mode */ } }, []);
+  useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
+  const keep = (value) => { setReady(value); try { window.localStorage.setItem(BOOKMARK_READY, value ? '1' : '0'); } catch { /* private mode */ } };
+  async function copy() {
+    try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
+  }
+  return (
+    <div className="rounded-2xl p-5 space-y-4" style={card}>
+      {!ready && <BookmarkDragHint name={IXL_BOOKMARK_NAME} place="your IXL Score Grid" />}
+      <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
+        {!ready && (
+          <li>
+            <b style={{ color: 'var(--text-dark)' }}>Once:</b> show your bookmarks bar (Ctrl+Shift+B), then drag this button up onto it.{' '}
+            <a ref={link} onClick={(e) => e.preventDefault()} draggable
+              className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
+              style={{ background: 'var(--coral)', color: 'white' }}>{IXL_BOOKMARK_NAME}</a>
+            <span className="block text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+              Already have 🟧 Lulia Fill or 🟧 Lulia IXL? Right-click it on your bar and choose Delete: this one does both.
+              No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
+              <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
+              {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {IXL_BOOKMARK_NAME} and paste it as the URL.</> : '.'}
+            </span>
+            <button type="button" onClick={() => keep(true)}
+              className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13px] font-extrabold"
+              style={{ background: 'white', border: '2px solid var(--sage)', color: 'var(--text-dark)' }}>
+              <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> Done, it&apos;s on my bar
+            </button>
+          </li>
+        )}
+        <li>
+          Sign in to IXL, then{' '}
+          <a href={SCORE_GRID_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold"
+            style={{ color: 'var(--coral)' }}>
+            <IxlMark size={16} /> open your Score Grid <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          . Set <b>Date range</b> to the dates of the IXL you are grading.
+        </li>
+        <li>
+          Click <b>{IXL_BOOKMARK_NAME}</b> on the Score Grid. Lulia opens with every student&apos;s SmartScore, questions
+          answered and time, ready to add.
+        </li>
+      </ol>
+      {ready && (
+        <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+          The bookmark is on your bar on this computer.{' '}
+          <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
+        </p>
+      )}
+      <div className="pt-3 text-[12.5px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+        <label className="inline-flex items-center gap-1.5 font-extrabold cursor-pointer" style={{ color: 'var(--coral)' }}>
+          <FileUp className="w-4 h-4" /> Or use the Score Grid&apos;s exported file
+          <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        </label>
+        <span className="block mt-1" style={{ color: 'var(--text-light)' }}>
+          The file has SmartScores only, so a questions goal cannot count. If clicking the bookmark does nothing, your
+          school&apos;s Chrome may block bookmarks like it; use a personal Chrome profile where your school allows it.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
+  const unmatched = matched.unmatched;
+  const [open, setOpen] = useState(false);
+  const found = Object.keys(matched.matches).length;
+  if (!roster.length) {
+    return (
+      <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
+        <p style={{ color: 'var(--text-dark)' }}>This class has no students yet.</p>
+        <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+          If your Score Grid shows more than this class, choose the class in IXL&apos;s Students filter first, then click the bookmark again.
+        </p>
+        <button type="button" disabled={adding} onClick={onAddAll}
+          className="mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold disabled:opacity-60">
+          {adding ? 'Adding…' : `Add the ${grid.students.length} students from IXL to this class`}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
+      <p style={{ color: 'var(--text-dark)' }}>
+        <b>{found} of your {roster.length} students</b> found in IXL.
+        {matched.unused.length > 0 && <> Not in this IXL reading: {matched.unused.map((r) => r.display_name || `#${r.class_number}`).join(', ')}.</>}
+      </p>
+      {unmatched.length > 0 && (
+        <div className="mt-2">
+          <button type="button" onClick={() => setOpen(!open)} className="font-extrabold text-[12.5px]" style={{ color: 'var(--coral)' }}>
+            {open ? 'Hide' : 'Show'} {unmatched.length} IXL {unmatched.length === 1 ? 'name' : 'names'} not matched
+          </button>
+          {open && (
+            <ul className="mt-2 space-y-1.5">
+              {unmatched.map((s) => (
+                <li key={s.id} className="flex items-center gap-2">
+                  <span className="min-w-[180px] font-bold" style={{ color: 'var(--text-dark)' }}>{s.name}</span>
+                  <select className="rounded-lg px-2 py-1 text-[12.5px]" style={{ border: '1px solid var(--border)' }}
+                    value="" onChange={(e) => onPick(s.id, e.target.value)}>
+                    <option value="">Not in this class</option>
+                    {matched.unused.map((r) => <option key={r.student_id} value={r.student_id}>{r.display_name || `#${r.class_number}`}</option>)}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddFromIxl() {
+  const params = useSearchParams();
+  const { classes, activeClassId, teacherId, createClass, updateClass } = useClassContext();
+  const [classId, setClassId] = useState(null);
+  const [grid, setGrid] = useState(null);
+  const [error, setError] = useState('');
+  const [setup, setSetup] = useState(null);
+  const [roster, setRoster] = useState([]);
+  const [saved, setSaved] = useState({});
+  const [chosen, setChosen] = useState([]);
+  const [rule, setRule] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [result, setResult] = useState(null);
+  const [planned, setPlanned] = useState([]);
+  const [unit, setUnit] = useState(null);
+  const [gradeSet, setGradeSet] = useState(null);
+  const [chosenFor, setChosenFor] = useState(null);
+  const [doneIds, setDoneIds] = useState([]);
+  const [memory, setMemory] = useState({ mine: [], hidden: [] });
+  const [showMore, setShowMore] = useState(false);
+  const [making, setMaking] = useState(false);
+  // Each roster request is numbered: an answer that arrives after a newer request (a class switch, a list just saved) is dropped.
+  const rosterSeq = useRef(0);
+  const [view, setView] = useState(null);
+
+  useEffect(() => {
+    const asked = params.get('class');
+    const owned = (classes || []).map((c) => c.class_id);
+    setClassId((current) => current || (asked && owned.includes(asked) ? asked : activeClassId) || null);
+  }, [params, classes, activeClassId]);
+
+  // The bookmark opened this window: say ready to IXL's page, which then hands over its reading, once.
+  useEffect(() => {
+    try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
+    function hear(e) {
+      if (!IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
+      const clean = readGrid(e.data.grid);
+      if (clean) { setGrid(clean); setResult(null); setError(''); } else setError('What came from IXL was not a Score Grid Lulia can read.');
+    }
+    window.addEventListener('message', hear);
+    if (window.opener) window.opener.postMessage({ type: READY }, '*');
+    return () => window.removeEventListener('message', hear);
+  }, []);
+
+  useEffect(() => {
+    if (!classId) return;
+    setSetup(null); setRoster([]); setResult(null);
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { setSetup(d); setRule(d.rule); }).catch((e) => setError(e.message));
+    const seq = ++rosterSeq.current;
+    apiFetch(`/api/v1/classes/${classId}/students`)
+      .then((d) => { if (seq === rosterSeq.current) setRoster((d.students || []).filter((s) => s.class_number >= 0)); })
+      .catch(() => { if (seq === rosterSeq.current) setRoster([]); });
+    try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
+  }, [classId]);
+
+  // For the dates IXL's grid covers: the IXL practice planned in Next Week (a tag), and the unit the class was on
+  // (Next Week's chosen standards for those weeks, else the pacing's units, else the current unit) for This unit.
+  useEffect(() => {
+    setPlanned([]); setUnit(null);
+    if (!classId || !grid) return;
+    const dates = grid.start && grid.end ? `?start=${grid.start}&end=${grid.end}` : '';
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl${dates}`)
+      .then((d) => { setPlanned(d.planned || []); setUnit(d.unit || null); }).catch(() => { setPlanned([]); setUnit(null); });
+  }, [classId, grid]);
+
+  // A reading goes to the class that matches its grade and subject: math scores to the math class, science to the
+  // science class. Once a reading, and only when the class open now does not match and exactly one does.
+  useEffect(() => {
+    setChosenFor(null);
+    if (!grid || !(classes || []).length) return;
+    const fits = classesFor(grid, classes);
+    if (fits.some((c) => c.class_id === classId) || fits.length !== 1) return;
+    setClassId(fits[0].class_id);
+    setChosenFor(fits[0].name);
+  }, [grid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The subjects the teacher reads from IXL, and the ones they hid, remembered on this computer: the subject row learns
+  // what the teacher teaches from what they do.
+  const memoryKey = `lulia.ixl.subjects.${teacherId || 'me'}`;
+  useEffect(() => {
+    try { setMemory({ mine: [], hidden: [], ...JSON.parse(window.localStorage.getItem(memoryKey) || '{}') }); }
+    catch { setMemory({ mine: [], hidden: [] }); }
+  }, [memoryKey]);
+  function remember(next) {
+    setMemory(next);
+    try { window.localStorage.setItem(memoryKey, JSON.stringify(next)); } catch { /* private mode */ }
+  }
+  useEffect(() => {
+    const kind = subjectKind(grid?.subject);
+    if (!kind) return;
+    setMemory((m) => {
+      if (m.mine.includes(kind) && !m.hidden.includes(kind)) return m;
+      const next = { mine: [...new Set([...m.mine, kind])], hidden: m.hidden.filter((k) => k !== kind) };
+      try { window.localStorage.setItem(memoryKey, JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  }, [grid, memoryKey]);
+
+  const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
+  const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned, unit?.codes || []) : []),
+    [grid, matched, planned, unit]);
+  const columnSkills = useMemo(() => new Set((setup?.columns || []).map((c) => c.skill)), [setup]);
+  const canUnit = Boolean(unit?.codes?.length && grid?.byStandard);
+  const counts = useMemo(() => ({ unit: skills.filter((k) => k.inUnit || k.starred || k.planned).length, all: skills.length }), [skills]);
+
+  // Listed and ticked to begin with: the unit's skills when Lulia knows the unit and IXL's Standards view is on,
+  // otherwise everything practised. Ticked: what is starred in IXL or planned in Next Week; without that, the unit's
+  // skills the class practised. Nothing is ticked only because many students did it.
+  useEffect(() => {
+    if (!skills.length) { setChosen([]); return; }
+    setView(canUnit && skills.some((k) => k.inUnit) ? 'unit' : 'all');
+    const marked = skills.filter((k) => k.starred || k.planned);
+    const tick = marked.length ? marked : canUnit ? skills.filter((k) => k.inUnit && k.count > 0) : [];
+    setChosen(tick.map((k) => k.skill).slice(0, 8));
+  }, [skills, canUnit]);
+
+  async function readFile(file) {
+    setError('');
+    try { setGrid(gridFromCsv(await file.text())); setResult(null); } catch (e) { setError(e.message); }
+  }
+
+  function pick(ixlId, studentId) {
+    const next = { ...saved, [ixlId]: studentId || 'skip' };
+    setSaved(next);
+    try { window.localStorage.setItem(matchKey(classId), JSON.stringify(next)); } catch { /* private mode */ }
+  }
+
+  async function addAll() {
+    setAdding(true); setError('');
+    try {
+      const students = grid.students.map((s, i) => ({ class_number: i + 1, display_name: s.name }));
+      const d = await apiFetch(`/api/v1/classes/${classId}/students`, { method: 'PUT', body: JSON.stringify({ students }) });
+      rosterSeq.current += 1;
+      setRoster((d.students || []).filter((s) => s.class_number >= 0));
+    } catch (e) { setError(e.message); } finally { setAdding(false); }
+  }
+
+  async function add() {
+    setBusy(true); setError('');
+    try {
+      const body = ixlPayload(grid, chosen, matched.matches, rule);
+      setResult(await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) }));
+      const done = [...new Set([...doneIds, classId])];
+      setDoneIds(done);
+      try { window.sessionStorage.setItem(`lulia.ixl.done.${gridGrade(grid)}`, JSON.stringify(done)); } catch { /* private mode */ }
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+
+  const cls = (classes || []).find((c) => c.class_id === classId);
+  const listed = view === 'unit' ? skills.filter((k) => k.inUnit || k.starred || k.planned) : skills;
+  // Why This unit cannot be shown yet, in one line, rather than leaving it out without a word.
+  const unitBlocked = canUnit ? null : !unit?.codes?.length ? 'units' : grid?.from === 'file' ? 'file' : 'standards';
+  const ixlGrade = gridGrade(grid);
+  const classGrade = gradeSet || String(cls?.grade_level ?? '').trim().toUpperCase();
+  // The grade's classes as one row of buttons: the class this reading fills, the other classes of the same subject
+  // (another section), and a button for each other subject that opens IXL's grid on it; the bookmark brings that back
+  // here. Each class is ticked once its scores are added in this browser session. With no class for another subject,
+  // the subjects IXL offers, so the next step is never a dead end.
+  const sameGrade = (c) => ixlGrade && String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === ixlGrade;
+  const readingKind = subjectKind(grid?.subject);
+  const ixlIdFor = (kind) => (grid?.subjects || []).find((x) => subjectKind(x.name) === kind)?.id;
+  const gradeClasses = (classes || []).filter((c) => sameGrade(c) && subjectKind(c.subject))
+    .map((c) => ({ c, kind: subjectKind(c.subject), ixl: ixlIdFor(subjectKind(c.subject)), done: doneIds.includes(c.class_id),
+      here: c.class_id === classId, same: subjectKind(c.subject) === readingKind }))
+    .filter((x) => x.same || x.ixl !== undefined);
+  const otherSubjectClasses = gradeClasses.filter((x) => !x.same);
+  const ixlSubjects = grid?.from === 'page' ? pickSubjects(grid.subjects, memory,
+    { classKinds: gradeClasses.map((x) => x.kind), readingKind,
+      teaches: (classes || []).map((c) => subjectKind(c.subject)).filter(Boolean) }) : { shown: [], more: [] };
+  // The subject being read has no class at this grade: one tap makes it, named and graded from IXL.
+  const noClassForReading = Boolean(readingKind && ixlGrade && !gradeClasses.some((x) => x.same));
+  // The open class is this subject at another grade (a grade picked in a hurry at sign-up, say): setting its grade comes
+  // first, so the teacher does not end up with two math classes. Only the open class, never another one: a teacher of
+  // grades 5 and 6 reading grade 6 math with their 5th Math class open would otherwise be told to move it.
+  const regradeCandidate = noClassForReading && cls && subjectKind(cls.subject) === readingKind && !sameGrade(cls) ? cls : null;
+  async function makeClass() {
+    setMaking(true); setError('');
+    try {
+      const made = await createClass({ name: classNameFor(ixlGrade, readingKind), grade_level: ixlGrade,
+        subject: LULIA_SUBJECT[readingKind], school_year: schoolYear() });
+      if (made?.class_id) { setClassId(made.class_id); setChosenFor(null); }
+    } catch (e) { setError(e.message); } finally { setMaking(false); }
+  }
+  const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
+    && subjectKind(grid.subject) !== subjectKind(cls?.subject));
+  const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
+
+  useEffect(() => {
+    if (!ixlGrade) { setDoneIds([]); return; }
+    try { setDoneIds(JSON.parse(window.sessionStorage.getItem(`lulia.ixl.done.${ixlGrade}`) || '[]')); } catch { setDoneIds([]); }
+  }, [ixlGrade]);
+
+  const pill = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold';
+  const subjectButtons = (onlyNext) => (
+    <>
+      {gradeClasses.filter((x) => !onlyNext || (!x.same && !x.done)).map((x) => {
+        const label = `${x.c.name} · ${IXL_SUBJECT[x.kind] || x.c.subject}`;
+        if (x.same && x.here) {
+          return <span key={x.c.class_id} className={pill} style={{ background: 'var(--teal)', color: 'white' }}>
+            {x.done ? <Check className="w-4 h-4" /> : null}{label}{x.done ? ' · added' : ' · filling now'}</span>;
+        }
+        if (x.same) {
+          return <button key={x.c.class_id} type="button" onClick={() => setClassId(x.c.class_id)} className={pill}
+            style={{ background: 'white', border: '2px solid var(--teal)', color: 'var(--text-dark)' }}>
+            {x.done ? <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> : null}Fill {x.c.name} too</button>;
+        }
+        return <a key={x.c.class_id} href={scoreGridUrl(x.ixl, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className={pill}
+          style={x.done ? { background: 'white', border: '2px solid var(--sage)', color: 'var(--text-dark)' } : { background: 'var(--coral)', color: 'white' }}>
+          {x.done ? <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> : null}{label}{x.done ? ' · added' : ''}
+          {!x.done && <> · open in IXL <ExternalLink className="w-3.5 h-3.5" /></>}</a>;
+      })}
+      {!onlyNext && noClassForReading && (
+        <span className="inline-flex items-center gap-2">
+          <span className={pill} style={{ background: 'var(--teal)', color: 'white' }}>{IXL_SUBJECT[readingKind]} · no grade {ixlGrade} class yet</span>
+          {regradeCandidate && (
+            <button type="button" onClick={setClassGrade} className={`${pill} action-primary`}>
+              Set {regradeCandidate.name} to grade {ixlGrade}</button>
+          )}
+          <button type="button" onClick={makeClass} disabled={making}
+            className={`${pill} ${regradeCandidate ? '' : 'action-primary'} disabled:opacity-60`}
+            style={regradeCandidate ? { background: 'white', border: '2px solid var(--coral)', color: 'var(--coral)' } : undefined}>
+            {making ? 'Making…' : `${regradeCandidate ? 'or make' : 'Make'} a ${classNameFor(ixlGrade, readingKind)} class`}</button>
+        </span>
+      )}
+      {(onlyNext ? ixlSubjects.shown : [...ixlSubjects.shown, ...(showMore ? ixlSubjects.more : [])]).map((x) => (
+        <span key={x.id} className="inline-flex items-center rounded-xl" style={{ border: '2px solid var(--coral)' }}>
+          <a href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer"
+            className="inline-flex items-center gap-1.5 pl-3.5 pr-2 py-1.5 text-[13px] font-extrabold" style={{ color: 'var(--coral)' }}>
+            {x.name} · open in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
+          {!onlyNext && (
+            <button type="button" aria-label={`I don't teach ${x.name}`} title={`I don't teach ${x.name}`}
+              onClick={() => remember({ mine: memory.mine.filter((k) => k !== x.kind), hidden: [...new Set([...memory.hidden, x.kind])] })}
+              className="px-2 py-1.5 text-[14px] font-extrabold" style={{ color: 'var(--text-light)' }}>×</button>
+          )}
+        </span>
+      ))}
+      {!onlyNext && !showMore && ixlSubjects.more.length > 0 && (
+        <button type="button" onClick={() => setShowMore(true)} className="text-[12.5px] font-bold underline" style={{ color: 'var(--text-mid)' }}>
+          More subjects in your IXL ({ixlSubjects.more.length})</button>
+      )}
+    </>
+  );
+
+  async function setClassGrade() {
+    setError('');
+    try {
+      await updateClass(classId, { grade_level: ixlGrade });
+      setGradeSet(ixlGrade);
+    } catch (e) { setError(e.message); }
+  }
+  const shown = skills.filter((k) => chosen.includes(k.skill));
+  const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
+  const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
+  const byStudent = matched ? Object.fromEntries(Object.entries(matched.matches).map(([ixl, sid]) => [sid, ixl])) : {};
+  const noQuestions = grid?.from === 'file';
+  const longRange = Boolean(grid?.start && grid?.end && (new Date(grid.end) - new Date(grid.start)) / 86400000 > 14);
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-6 space-y-4">
+      <Link href="/grades?view=gradebook" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
+        <ArrowLeft className="w-4 h-4" /> Gradebook
+      </Link>
+      <header className="flex items-center gap-3 flex-wrap">
+        <IxlMark size={28} />
+        <h1 className="font-serif text-3xl" style={{ color: 'var(--text-dark)' }}>Add from IXL</h1>
+        {grid && (gridGrade(grid) || grid.subject) && (
+          <span className="px-3 py-1 rounded-full text-[13px] font-extrabold" style={{ background: 'var(--teal)', color: 'white' }}>
+            {[gridGrade(grid) ? `Grade ${gridGrade(grid)}` : null, grid.subject].filter(Boolean).join(' · ')}
+          </span>
+        )}
+        {(classes || []).length > 1 && (
+          <select value={classId || ''} onChange={(e) => setClassId(e.target.value)} className="rounded-xl px-3 py-2 text-[13px] font-bold"
+            style={{ border: '1px solid var(--border)' }} aria-label="Class">
+            {(classes || []).map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+          </select>
+        )}
+      </header>
+      {error && <p role="alert" className="rounded-xl px-3 py-2 text-[13px] font-bold" style={{ background: '#FDECEA', color: '#B42318' }}>{error}</p>}
+
+      {!grid && <Setup onFile={readFile} />}
+
+      {grid?.outdated && (
+        <div role="status" className="rounded-2xl p-4 text-[13.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
+          <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it misses some of what Lulia reads now (IXL&apos;s stars and standards).
+          Replace it once: right-click <b>{IXL_BOOKMARK_NAME}</b> on your bookmarks bar and choose <b>Delete</b>, then{' '}
+          <button type="button" className="font-extrabold underline" onClick={() => {
+            try { window.localStorage.setItem(BOOKMARK_READY, '0'); } catch { /* private mode */ }
+            setGrid(null); setResult(null);
+          }}>drag the new one up</button>{' '}and click it on your Score Grid again.
+        </div>
+      )}
+
+      {grid && matched && (
+        <>
+          <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
+            Read from your IXL {grid.from === 'file' ? 'Score Grid file' : 'Score Grid'}
+            {grid.subject ? <> (<b>{[ixlGrade ? `grade ${ixlGrade}` : null, grid.subject].filter(Boolean).join(' ')}</b>)</> : null}
+            {grid.start && grid.end ? <> for <b>{day(grid.start)} – {day(grid.end)}</b></> : null}
+            {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
+            <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
+          </p>
+          {(gradeClasses.length > 1 || otherSubjectClasses.length > 0 || noClassForReading
+            || ixlSubjects.shown.length > 0 || ixlSubjects.more.length > 0) && (
+            <div className="rounded-2xl p-3 space-y-2" style={card}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-extrabold mr-1" style={{ color: 'var(--text-dark)' }}>
+                  {ixlGrade ? `Grade ${ixlGrade}` : 'Your classes'}:</span>
+                {subjectButtons(false)}
+              </div>
+              <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                An orange button opens that subject&apos;s Score Grid in IXL; click <b>{IXL_BOOKMARK_NAME}</b> there and it comes back to this tab.
+                {ixlSubjects.shown.length > 0 ? <> Tap × on a subject you don&apos;t teach and it stays hidden on this computer.</> : null}
+                {memory.hidden.length > 0 ? <>{' '}<button type="button" onClick={() => remember({ ...memory, hidden: [] })}
+                  className="font-bold underline">Show hidden subjects</button></> : null}
+              </p>
+            </div>
+          )}
+          {subjectMismatch && !roster.length ? (
+            <p className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+              This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>, so its students are not added here.{' '}
+              {noClassForReading ? <>Use <b>Make a {classNameFor(ixlGrade, readingKind)} class</b> above.</> : <>Choose your {grid.subject} class at the top.</>}
+            </p>
+          ) : <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />}
+
+          {roster.length > 0 && (
+            <div className="rounded-2xl p-4 space-y-3" style={card}>
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
+                {skills.length > 0 && (
+                  <span className="text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>
+                    {chosen.length} ticked ·{' '}
+                    <button type="button" onClick={() => setChosen([...new Set([...chosen, ...listed.map((k) => k.skill)])])} className="underline"
+                      style={{ color: 'var(--coral)' }}>Tick all shown</button>
+                    {' · '}
+                    <button type="button" onClick={() => setChosen([])} className="underline" style={{ color: 'var(--coral)' }}>Clear</button>
+                  </span>
+                )}
+              </div>
+              {skills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
+                  {[['unit', canUnit ? `This unit (${counts.unit})` : 'This unit'], ['all', `Everything practised (${counts.all})`]].map(([id, label]) => {
+                    const off = id === 'unit' && !canUnit;
+                    return (
+                      <button key={id} type="button" onClick={() => !off && setView(id)} aria-pressed={!off && view === id} aria-disabled={off}
+                        className={`px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold ${off ? 'cursor-not-allowed opacity-55' : ''}`}
+                        style={!off && view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {chosenFor && !subjectMismatch && (
+                <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                  Lulia chose <b>{chosenFor}</b>, the class that matches IXL&apos;s {[ixlGrade ? `grade ${ixlGrade}` : null, grid.subject].filter(Boolean).join(' ')}.
+                  You can choose another class at the top.
+                </p>
+              )}
+              {skills.length > 0 && subjectMismatch && (
+                <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+                  This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>.{' '}
+                  {noClassForReading
+                    ? <><button type="button" onClick={makeClass} disabled={making} className="font-extrabold underline">
+                        Make a {classNameFor(ixlGrade, readingKind)} class</button> for it, or open {cls?.subject} with the buttons above.</>
+                    : <>Choose your {grid.subject} class at the top, or open {cls?.subject} with the buttons above.</>}
+                </p>
+              )}
+              {skills.length > 0 && gradeMismatch && !regradeCandidate && (
+                <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+                  This class is set to grade {classGrade}, but your IXL Score Grid is grade {ixlGrade}, so its units would not line up.{' '}
+                  <button type="button" onClick={setClassGrade} className="font-extrabold underline">Set {cls?.name || 'this class'} to grade {ixlGrade}</button>
+                </p>
+              )}
+              {skills.length > 0 && unitBlocked && (
+                <p className="text-[12.5px]" style={{ color: '#5C4300' }}>
+                  {unitBlocked === 'units' && <>This unit needs your class&apos;s units:{' '}
+                    <Link href="/curriculum" className="font-extrabold underline">add them in Curriculum</Link>, then click{' '}
+                    <b>{IXL_BOOKMARK_NAME}</b> again.{gradeSet ? ` The class is grade ${gradeSet} now.` : ''}</>}
+                  {unitBlocked === 'standards' && <>This unit needs IXL&apos;s Standards view, once: on the Score Grid, choose{' '}
+                    <b>Standards/skill plans › Standards</b> (Ohio Learning Standards). IXL remembers it. Then click{' '}
+                    <b>{IXL_BOOKMARK_NAME}</b> again.</>}
+                  {unitBlocked === 'file' && <>This unit needs the <b>{IXL_BOOKMARK_NAME}</b> bookmark: an exported file has no standards.</>}
+                </p>
+              )}
+              {skills.length > 0 && (
+                <div className="text-[12.5px] space-y-1" style={{ color: 'var(--text-mid)' }}>
+                  {canUnit && view === 'unit' && (
+                    <p>Skills IXL lines up with {unit.source === 'next_week' ? 'the standards your Next Week plan covered in these dates'
+                      : unit.source === 'pacing' ? 'the unit your pacing puts in these dates' : 'your current unit'}
+                      {unit.names?.length ? <>: <b>{unit.names.join(', ')}</b></> : null}{' '}
+                      ({unit.codes.slice(0, 6).join(', ')}{unit.codes.length > 6 ? '…' : ''}).</p>
+                  )}
+                  {(!canUnit || view === 'all') && <p>Every skill at least one of your students practised in these dates, most practised first.</p>}
+                  <p>★ shows a skill starred in IXL now; IXL keeps a star only while it is on, so a skill you have unstarred is still
+                    listed, just without ★. Each skill you tick becomes its own column; a student it was for who did not
+                    practise it is marked missing.</p>
+                  {longRange && <p>These dates are long ({day(grid.start)} – {day(grid.end)}). To grade one assignment, set IXL&apos;s{' '}
+                    <b>Date range</b> to its dates and click <b>{IXL_BOOKMARK_NAME}</b> again: the questions then count only those days.</p>}
+                </div>
+              )}
+              {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p>
+                : listed.length === 0 ? <p className="text-[13px]">No skill in these dates lines up with this unit. Look at Everything practised.</p> : (
+                <div className="grid sm:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                  {listed.map((k) => (
+                    <label key={k.skill} className="flex items-start gap-2 text-[13px] cursor-pointer rounded-lg px-2 py-1 hover:bg-[var(--cream)]">
+                      <input type="checkbox" className="mt-1" checked={chosen.includes(k.skill)}
+                        onChange={(e) => setChosen(e.target.checked ? [...chosen, k.skill] : chosen.filter((x) => x !== k.skill))} />
+                      <span>
+                        <b style={{ color: 'var(--text-dark)' }}>{k.code} {k.name}</b>
+                        <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+                          {k.suggestedTo > 0 && <b style={{ color: 'var(--teal)' }}>★ Starred in IXL for {k.suggestedTo} · </b>}
+                          {k.inUnit && <b style={{ color: 'var(--sage)' }}>{k.unitStandards.join(', ')} · </b>}
+                          {k.planned && <b style={{ color: 'var(--teal)' }}>In Next Week, {day(k.planned.date)} · </b>}
+                          {k.count ? <>{k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}</> : 'Nobody has practised it yet'}
+                          {columnSkills.has(k.skill) ? ' · already in your gradebook' : ''}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <h2 className="font-extrabold text-[15px] pt-2" style={{ color: 'var(--text-dark)' }}>How you grade IXL</h2>
+              {rule && (
+                <div className="flex flex-wrap items-end gap-3 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
+                  <label>Full credit at SmartScore
+                    <input type="number" min="1" max="100" value={rule.goal} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, goal: Math.max(1, Math.min(100, Number(e.target.value) || 80)) })} />
+                  </label>
+                  <label>or after this many questions
+                    <input type="number" min="1" max="2000" value={rule.questions || ''} placeholder="Off" disabled={noQuestions}
+                      className={`${field} block mt-1 disabled:opacity-50`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, questions: e.target.value ? Math.max(1, Math.min(2000, Number(e.target.value))) : null })} />
+                  </label>
+                  <label>Points
+                    <input type="number" min="1" max="1000" value={rule.points} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, points: Math.max(0.5, Math.min(1000, Number(e.target.value) || 10)) })} />
+                  </label>
+                  <label>Kind of work
+                    <select value={rule.category} className="block mt-1 rounded-lg px-2 py-1.5 text-[13px] font-bold" style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, category: e.target.value })}>
+                      {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </label>
+                  <span className="text-[11.5px] font-semibold max-w-[300px]" style={{ color: 'var(--text-light)' }}>
+                    Otherwise the better of the two: SmartScore 60 of 80 is 75%{rule.questions ? `, 50 of ${rule.questions} questions is ${Math.round(5000 / rule.questions)}%` : ''}.
+                    Saved for this class.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {rule && shown.length > 0 && students.length > 0 && (
+            <div className="rounded-2xl overflow-x-auto" style={card}>
+              <table className="w-full text-[13px] border-collapse">
+                <thead>
+                  <tr style={{ background: 'var(--cream)' }}>
+                    <th className="text-left px-3 py-2 font-extrabold" style={{ color: 'var(--text-dark)' }}>Student</th>
+                    {shown.map((k) => <th key={k.skill} className="text-left px-3 py-2 font-extrabold min-w-[150px]" style={{ color: 'var(--text-dark)' }}>
+                      {k.code} <span className="font-semibold">{k.name}</span></th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {students.map((r) => (
+                    <tr key={r.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
+                      <td className="px-3 py-1.5 font-bold whitespace-nowrap" style={{ color: 'var(--text-dark)' }}>{r.display_name}</td>
+                      {shown.map((k) => {
+                        const c = k.cells.find((x) => x.id === byStudent[r.student_id]);
+                        if (!c && !forSkill[k.skill]?.has(r.student_id)) {
+                          return <td key={k.skill} className="px-3 py-1.5 text-[12px]" style={{ color: 'var(--text-light)' }}>Not starred for them</td>;
+                        }
+                        if (!c) return <td key={k.skill} className="px-3 py-1.5 font-extrabold" style={{ color: '#C2412D' }}>Missing</td>;
+                        const g = gradeCell(c.score, c.questions, rule);
+                        return (
+                          <td key={k.skill} className="px-3 py-1.5" title={g.why}>
+                            <b style={{ color: 'var(--text-dark)' }}>{g.points}/{rule.points}</b>
+                            <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
+                              {[`SmartScore ${c.score}`, c.questions !== null ? `${c.questions} q` : null, minutes(c.seconds) || null].filter(Boolean).join(' · ')}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {result ? (
+            <div className="rounded-2xl p-4 text-[13.5px]" style={{ ...card, borderColor: 'var(--sage)' }}>
+              <p className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-dark)' }}><Check className="w-4 h-4" /> Added to the gradebook</p>
+              <ul className="mt-1.5 space-y-0.5" style={{ color: 'var(--text-mid)' }}>
+                {result.columns.map((c) => (
+                  <li key={c.key}>{c.title}: {c.filled} {c.filled === 1 ? 'score' : 'scores'}{c.missing ? `, ${c.missing} missing` : ''}
+                    {c.kept ? `, ${c.kept} you typed yourself left as they were` : ''}{c.new ? '' : ' (updated)'}</li>
+                ))}
+              </ul>
+              {otherSubjectClasses.some((x) => !x.done) && (
+                <div className="mt-2 rounded-xl px-3 py-2 flex flex-wrap items-center gap-2" style={{ background: 'var(--cream)' }}>
+                  <b style={{ color: 'var(--text-dark)' }}>Next:</b>
+                  {subjectButtons(true)}
+                  <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>then click <b>{IXL_BOOKMARK_NAME}</b> there.</span>
+                </div>
+              )}
+              <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
+            </div>
+          ) : roster.length > 0 && (
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule || subjectMismatch}
+                className="action-primary px-4 py-2 rounded-xl text-[14px] font-extrabold disabled:opacity-60 inline-flex items-center gap-2">
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                Add {shown.length} {shown.length === 1 ? 'skill' : 'skills'} to the gradebook
+              </button>
+              <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                Reading the same skill again updates its column. A score you typed yourself is never changed.
+              </span>
+            </div>
+          )}
+        </>
+      )}
+      <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>
+        IXL is a trademark of IXL Learning. Lulia reads your Score Grid in your own browser; no student&apos;s name is sent to an AI.
+      </p>
+    </div>
+  );
+}
+
+export default function AddFromIxlPage() {
+  return <Suspense fallback={<div className="p-6"><Loader2 className="w-5 h-5 animate-spin" /></div>}><AddFromIxl /></Suspense>;
+}
