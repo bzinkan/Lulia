@@ -57,9 +57,12 @@ function Setup({ onFile }) {
               No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
               <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
               {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {IXL_BOOKMARK_NAME} and paste it as the URL.</> : '.'}
-              {' '}
-              <button type="button" onClick={() => keep(true)} className="font-bold underline">It&apos;s on my bar</button>
             </span>
+            <button type="button" onClick={() => keep(true)}
+              className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13px] font-extrabold"
+              style={{ background: 'white', border: '2px solid var(--sage)', color: 'var(--text-dark)' }}>
+              <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> Done, it&apos;s on my bar
+            </button>
           </li>
         )}
         <li>
