@@ -12,10 +12,13 @@ export const IXL_ICON = 'https://www.ixl.com/favicon.ico';
 export const READY = 'lulia-ixl-ready';
 export const GRID = 'lulia-ixl-grid';
 export const IXL_ORIGIN = /^https:\/\/(?:[a-z0-9-]+\.)*ixl\.com$/;
-// A bookmark is a frozen copy of the reader. Raise this when the reader learns something new, and the page asks
-// a teacher with an older bookmark on their bar to replace it (2: IXL's stars; 3: each skill's state standard, when
-// IXL's Standards view is on).
-export const READER_VERSION = 3;
+// A bookmark is a frozen copy of its code, and IXL's pages may not load code or send requests to Lulia (its
+// content security policy), so a change to the bookmark means the teacher drags it again. Since version 4 the
+// bookmark hands over IXL's report itself, trimmed to what grading needs, and this page reads it (gridFromReport):
+// what Lulia understands of the report can change here without a new bookmark. Raise this only when the bookmark
+// must send something it leaves out now (2: IXL's stars; 3: standards; 4: the report itself, with its subject).
+export const READER_VERSION = 4;
+export const REPORT = 'lulia-ixl-report';
 
 // Runs on IXL's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line comments,
 // because the bookmark's address is this code on one line. It finds the page's own report through the React tree of
@@ -40,60 +43,66 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
     }
   }
   var st = store ? store.getState() : null;
-  var rep = st && st.scoreGridReport && st.scoreGridReport.data && st.scoreGridReport.data.reportJson;
+  var sg = (st && st.scoreGridReport) || {};
+  var data = sg.data || {};
+  var rep = data.reportJson;
   if (!rep || !rep.studentLegend || !rep.table) {
     say('The Score Grid has not finished loading, or it shows no students. Wait a moment, then click again.');
     return;
   }
-  var range = (st.reportCommons && st.reportCommons.globalOptions && st.reportCommons.globalOptions.dateRange) || {};
-  var day = function (d) {
-    if (typeof d === 'string') { return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; }
-    return d && d._year ? d._year + '-' + ('0' + d._month).slice(-2) + '-' + ('0' + d._day).slice(-2) : null;
+  var pick = function (o, keys) {
+    var r = {};
+    keys.forEach(function (k) { if (o && o[k] !== undefined && o[k] !== null) { r[k] = o[k]; } });
+    return r;
   };
-  var students = rep.studentLegend.map(function (s) {
-    return { id: String(s.userId), first: String(s.firstName || ''), last: String(s.lastName || '') };
-  });
-  var byPerm = {};
-  var skills = [];
-  var add = function (k, category, grade, standard) {
-    var perm = String(k.permacode || '');
-    var have = byPerm[perm];
-    if (have) {
-      if (standard && have.standards.indexOf(standard) < 0) { have.standards.push(standard); }
-      return;
-    }
-    var cells = [];
-    Object.keys(k.studentMap || {}).forEach(function (id) {
-      var v = k.studentMap[id];
-      if (v && typeof v.score === 'number') { cells.push([String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]); }
-    });
-    var sugg = (k.suggestedStudents || []).concat(k.coteacherSuggestedStudents || []).map(String);
-    if (!cells.length && !sugg.length) { return; }
-    have = { skill: perm, code: String(k.enhancedSkillCode || k.skillCode || ''), name: String(k.taglessSkillName || k.skillName || ''),
-      category: category, grade: grade, suggested: sugg, standards: standard ? [standard] : [], cells: cells };
-    byPerm[perm] = have;
-    skills.push(have);
+  var SKILL = ['permacode', 'enhancedSkillCode', 'skillCode', 'taglessSkillName', 'skillName', 'fullGradeName',
+    'suggestedStudents', 'coteacherSuggestedStudents', 'studentMap'];
+  var skillsOf = function (list) { return (list || []).map(function (k) { return pick(k, SKILL); }); };
+  var opts = sg.options || {};
+  var report = {
+    kind: 'lulia-ixl-report', version: 1,
+    dateRange: (st.reportCommons && st.reportCommons.globalOptions && st.reportCommons.globalOptions.dateRange) || {},
+    subject: opts.selectedSubject, grades: opts.selectedGrades, standardDoc: opts.selectedStandardDocInfo || null,
+    subjects: (data.gradeSubjectJson || []).map(function (x) { return pick(x, ['subject', 'subjectName', 'subjectEnumName']); }),
+    standardName: rep.standardName || null,
+    students: rep.studentLegend.map(function (x) { return pick(x, ['userId', 'firstName', 'lastName']); }),
+    table: rep.table.map(function (g) {
+      var row = pick(g, ['grade', 'gradeShortOrdinal', 'gradeName', 'standardCode', 'standardName']);
+      if (g.categories) {
+        row.categories = g.categories.map(function (c) {
+          var cat = pick(c, ['categoryName', 'categoryCode']);
+          cat.skills = skillsOf(c.skills);
+          return cat;
+        });
+      }
+      if (g.skills) { row.skills = skillsOf(g.skills); }
+      return row;
+    })
   };
-  var byStandard = rep.table.length > 0 && rep.table[0].standardCode !== undefined;
-  rep.table.forEach(function (g) {
-    if (byStandard) {
-      (g.skills || []).forEach(function (k) { add(k, String(g.standardName || ''), String(k.fullGradeName || ''), String(g.standardCode || '')); });
-      return;
-    }
-    (g.categories || []).forEach(function (c) {
-      (c.skills || []).forEach(function (k) { add(k, String(c.categoryName || ''), String(g.gradeShortOrdinal || ''), ''); });
-    });
-  });
-  var grid = { kind: 'lulia-ixl-grid', version: 1, reader: 3, byStandard: byStandard, start: day(range.localStartDateIncl),
-    end: day(range.localEndDateIncl), students: students, skills: skills };
+  var subj = report.subjects.filter(function (x) { return String(x.subject) === String(report.subject); })[0];
+  var what = ['grade ' + (report.grades || []).join(' and '), subj ? subj.subjectName : ''].join(' ').replace(/\s+/g, ' ').trim();
+  var note = function (m) {
+    var old = document.getElementById('lulia-ixl-note');
+    if (old) { old.remove(); }
+    var d = document.createElement('div');
+    d.id = 'lulia-ixl-note';
+    d.setAttribute('role', 'status');
+    d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:#fff;border:2px solid #D86C52;border-radius:12px;padding:12px 14px;font:14px/1.4 sans-serif;color:#3b2f27;box-shadow:0 6px 24px rgba(0,0,0,.18);cursor:pointer';
+    d.textContent = m;
+    d.onclick = function () { d.remove(); };
+    document.body.appendChild(d);
+    setTimeout(function () { if (d.parentNode) { d.remove(); } }, 15000);
+  };
   var w = window.open(LULIA + '/grades/ixl', 'lulia-ixl');
   if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); return; }
+  note('Sending ' + what + ' to Lulia...');
   var sent = false;
   var hear = function (e) {
     if (sent || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
     sent = true;
     window.removeEventListener('message', hear);
-    w.postMessage({ type: 'lulia-ixl-grid', grid: grid }, LULIA);
+    w.postMessage({ type: 'lulia-ixl-grid', grid: report }, LULIA);
+    note('Sent ' + what + ' to Lulia. For another subject, choose it in the Subject menu here, then click Lulia IXL again.');
   };
   window.addEventListener('message', hear);
   setTimeout(function () { window.removeEventListener('message', hear); }, 180000);
@@ -148,6 +157,79 @@ export function cleanGrid(raw) {
   if (!students.length) return null;
   return { from: 'page', start: DAY.test(raw.start || '') ? raw.start : null, end: DAY.test(raw.end || '') ? raw.end : null,
     students, skills, byStandard: raw.byStandard === true, outdated: raw.reader !== READER_VERSION };
+}
+
+const ixlDay = (d) => {
+  if (typeof d === 'string') return DAY.test(d) ? d : null;
+  return d && Number.isInteger(d._year) ? `${d._year}-${String(d._month).padStart(2, '0')}-${String(d._day).padStart(2, '0')}` : null;
+};
+
+/** IXL's report as the bookmark handed it over (version 4 and later) made into a reading: each skill once, with its
+ * code, name, the students it is starred for, its state standards when IXL's Standards view is on, and every student's
+ * SmartScore, questions and seconds; and the grid's subject and grades. Then checked like any reading (cleanGrid). */
+export function gridFromReport(raw) {
+  if (!raw || raw.kind !== REPORT || raw.version !== 1 || !Array.isArray(raw.students) || !Array.isArray(raw.table)) return null;
+  const byPerm = new Map();
+  const skills = [];
+  const add = (k, category, grade, standard) => {
+    const perm = String(k?.permacode || '');
+    const have = byPerm.get(perm);
+    if (have) {
+      if (standard && !have.standards.includes(standard)) have.standards.push(standard);
+      return;
+    }
+    const cells = Object.entries(k.studentMap || {})
+      .filter(([, v]) => v && typeof v.score === 'number')
+      .map(([id, v]) => [String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]);
+    const suggested = [...(k.suggestedStudents || []), ...(k.coteacherSuggestedStudents || [])].map(String);
+    if (!cells.length && !suggested.length) return;
+    const entry = { skill: perm, code: String(k.enhancedSkillCode || k.skillCode || ''), name: String(k.taglessSkillName || k.skillName || ''),
+      category, grade, suggested, standards: standard ? [standard] : [], cells };
+    byPerm.set(perm, entry);
+    skills.push(entry);
+  };
+  const byStandard = raw.table.length > 0 && raw.table[0].standardCode !== undefined;
+  for (const g of raw.table) {
+    if (byStandard) {
+      for (const k of g.skills || []) add(k, String(g.standardName || ''), String(k.fullGradeName || ''), String(g.standardCode || ''));
+    } else {
+      for (const c of g.categories || []) for (const k of c.skills || []) add(k, String(c.categoryName || ''), String(g.gradeShortOrdinal || ''), '');
+    }
+  }
+  const clean = cleanGrid({ kind: GRID, version: 1, reader: READER_VERSION, byStandard,
+    start: ixlDay(raw.dateRange?.localStartDateIncl), end: ixlDay(raw.dateRange?.localEndDateIncl),
+    students: raw.students.map((x) => ({ id: String(x.userId), first: x.firstName, last: x.lastName })), skills });
+  if (!clean) return null;
+  const subject = (Array.isArray(raw.subjects) ? raw.subjects : []).find((x) => String(x.subject) === String(raw.subject));
+  return { ...clean, subject: subject ? text(subject.subjectName, 40) : null,
+    grades: (Array.isArray(raw.grades) ? raw.grades : []).map(String).filter((x) => /^(K|\d{1,2})$/i.test(x)).slice(0, 13) };
+}
+
+/** Whatever the bookmark handed over: a report from version 4 on, or an older bookmark's own reading. */
+export function readGrid(raw) {
+  return gridFromReport(raw) || cleanGrid(raw);
+}
+
+/** A subject as both sides can compare it: IXL's "Math" and a class's "Mathematics" are both math. */
+export function subjectKind(name) {
+  const w = String(name || '').toLowerCase();
+  if (/spanish/.test(w)) return 'sla';
+  if (/math|algebra|geometry|calculus/.test(w)) return 'math';
+  if (/science|biology|chemistry|physics|earth|stem/.test(w)) return 'science';
+  if (/english|language arts|\bela\b|reading|writing|literacy/.test(w)) return 'ela';
+  if (/social|history|civics|geography|government/.test(w)) return 'social';
+  return null;
+}
+
+/** A subject the way IXL's Subject menu names it. */
+export const IXL_SUBJECT = { math: 'Math', science: 'Science', ela: 'English language arts', sla: 'Spanish language arts' };
+
+/** The teacher's classes that match an IXL reading's grade and subject. */
+export function classesFor(grid, classes) {
+  const grade = gridGrade(grid);
+  const kind = subjectKind(grid?.subject);
+  return (classes || []).filter((c) => (!grade || String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === grade)
+    && (!kind || subjectKind(c.subject) === kind));
 }
 
 /** The Score Grid's exported file (Report view: one row a skill, one column a student) as the same reading, with

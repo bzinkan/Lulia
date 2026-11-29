@@ -11,8 +11,8 @@ import { apiFetch } from '@/lib/api';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
-  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, cleanGrid, gradeCell, gridFromCsv,
-  gridGrade, ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
+  IXL_SUBJECT, gridGrade, ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -164,6 +164,7 @@ function AddFromIxl() {
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
+  const [chosenFor, setChosenFor] = useState(null);
   const [view, setView] = useState(null);
 
   useEffect(() => {
@@ -177,7 +178,7 @@ function AddFromIxl() {
     try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
     function hear(e) {
       if (!IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
-      const clean = cleanGrid(e.data.grid);
+      const clean = readGrid(e.data.grid);
       if (clean) { setGrid(clean); setResult(null); setError(''); } else setError('What came from IXL was not a Score Grid Lulia can read.');
     }
     window.addEventListener('message', hear);
@@ -202,6 +203,17 @@ function AddFromIxl() {
     apiFetch(`/api/v1/gradebook/classes/${classId}/ixl${dates}`)
       .then((d) => { setPlanned(d.planned || []); setUnit(d.unit || null); }).catch(() => { setPlanned([]); setUnit(null); });
   }, [classId, grid]);
+
+  // A reading goes to the class that matches its grade and subject: math scores to the math class, science to the
+  // science class. Once a reading, and only when the class open now does not match and exactly one does.
+  useEffect(() => {
+    setChosenFor(null);
+    if (!grid || !(classes || []).length) return;
+    const fits = classesFor(grid, classes);
+    if (fits.some((c) => c.class_id === classId) || fits.length !== 1) return;
+    setClassId(fits[0].class_id);
+    setChosenFor(fits[0].name);
+  }, [grid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
   const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned, unit?.codes || []) : []),
@@ -255,7 +267,13 @@ function AddFromIxl() {
   const unitBlocked = canUnit ? null : !unit?.codes?.length ? 'units' : grid?.from === 'file' ? 'file' : 'standards';
   const ixlGrade = gridGrade(grid);
   const classGrade = gradeSet || String(cls?.grade_level ?? '').trim().toUpperCase();
-  const gradeMismatch = Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
+  // The teacher's other classes of this grade, in another subject: what to read from IXL next.
+  const nextSubjects = (classes || []).filter((c) => ixlGrade
+    && String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === ixlGrade
+    && subjectKind(c.subject) && subjectKind(c.subject) !== subjectKind(grid?.subject || cls?.subject));
+  const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
+    && subjectKind(grid.subject) !== subjectKind(cls?.subject));
+  const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
 
   async function setClassGrade() {
     setError('');
@@ -279,6 +297,11 @@ function AddFromIxl() {
       <header className="flex items-center gap-3 flex-wrap">
         <IxlMark size={28} />
         <h1 className="font-serif text-3xl" style={{ color: 'var(--text-dark)' }}>Add from IXL</h1>
+        {grid && (gridGrade(grid) || grid.subject) && (
+          <span className="px-3 py-1 rounded-full text-[13px] font-extrabold" style={{ background: 'var(--teal)', color: 'white' }}>
+            {[gridGrade(grid) ? `Grade ${gridGrade(grid)}` : null, grid.subject].filter(Boolean).join(' · ')}
+          </span>
+        )}
         {(classes || []).length > 1 && (
           <select value={classId || ''} onChange={(e) => setClassId(e.target.value)} className="rounded-xl px-3 py-2 text-[13px] font-bold"
             style={{ border: '1px solid var(--border)' }} aria-label="Class">
@@ -305,6 +328,7 @@ function AddFromIxl() {
         <>
           <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
             Read from your IXL {grid.from === 'file' ? 'Score Grid file' : 'Score Grid'}
+            {grid.subject ? <> (<b>{[ixlGrade ? `grade ${ixlGrade}` : null, grid.subject].filter(Boolean).join(' ')}</b>)</> : null}
             {grid.start && grid.end ? <> for <b>{day(grid.start)} – {day(grid.end)}</b></> : null}
             {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
             <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
@@ -338,6 +362,19 @@ function AddFromIxl() {
                     );
                   })}
                 </div>
+              )}
+              {chosenFor && !subjectMismatch && (
+                <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                  Lulia chose <b>{chosenFor}</b>, the class that matches IXL&apos;s {[ixlGrade ? `grade ${ixlGrade}` : null, grid.subject].filter(Boolean).join(' ')}.
+                  You can choose another class at the top.
+                </p>
+              )}
+              {skills.length > 0 && subjectMismatch && (
+                <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
+                  This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>. Choose your {grid.subject} class
+                  at the top, or set IXL&apos;s <b>Subject</b> to {cls?.subject} and click <b>{IXL_BOOKMARK_NAME}</b> again. IXL shows one
+                  subject at a time, so each subject is its own click.
+                </p>
               )}
               {skills.length > 0 && gradeMismatch && (
                 <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
@@ -471,11 +508,18 @@ function AddFromIxl() {
                     {c.kept ? `, ${c.kept} you typed yourself left as they were` : ''}{c.new ? '' : ' (updated)'}</li>
                 ))}
               </ul>
+              {nextSubjects.length > 0 && (
+                <p className="mt-2 rounded-xl px-3 py-2" style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>
+                  <b>Next: {nextSubjects.map((c) => `${IXL_SUBJECT[subjectKind(c.subject)] || c.subject} for ${c.name}`).join(', ')}.</b> On your IXL tab, choose{' '}
+                  {nextSubjects.length === 1 ? <b>{IXL_SUBJECT[subjectKind(nextSubjects[0].subject)] || nextSubjects[0].subject}</b> : 'that subject'} in the <b>Subject</b> menu and click{' '}
+                  <b>{IXL_BOOKMARK_NAME}</b> again. Lulia opens here with it.
+                </p>
+              )}
               <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
             </div>
           ) : roster.length > 0 && (
             <div className="flex items-center gap-3">
-              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule}
+              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule || subjectMismatch}
                 className="action-primary px-4 py-2 rounded-xl text-[14px] font-extrabold disabled:opacity-60 inline-flex items-center gap-2">
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                 Add {shown.length} {shown.length === 1 ? 'skill' : 'skills'} to the gradebook

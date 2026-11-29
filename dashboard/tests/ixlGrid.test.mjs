@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
-  skillChoices, studentsFor, codeKey, gridGrade,
+  skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -13,7 +13,11 @@ function fakeIxlPage({ path = '/analytics/score-grid', loaded = true } = {}) {
   const state = {
     reportCommons: { globalOptions: { dateRange: { localStartDateIncl: { _year: 2026, _month: 11, _day: 23 },
       localEndDateIncl: { _year: 2026, _month: 11, _day: 29 } } } },
-    scoreGridReport: { data: { reportJson: {
+    scoreGridReport: { options: { selectedSubject: '2', selectedGrades: ['5'], selectedStandardDocInfo: null }, data: {
+      gradeSubjectJson: [{ subject: 0, subjectName: 'Math', subjectEnumName: 'MATH', gradeLabel: 'Grade' },
+        { subject: 2, subjectName: 'Science', subjectEnumName: 'SCIENCE' }],
+      skillPlanJson: [{ name: 'Jordan Reed’s growth plan', value: 1 }],
+      reportJson: {
       studentLegend: [
         { userId: 101, firstName: 'Jordan', lastName: 'Reed', studentId: 'S-0091' },
         { userId: 102, firstName: 'Maya', lastName: 'Flint', studentId: 'S-0092' },
@@ -36,6 +40,12 @@ function fakeIxlPage({ path = '/analytics/score-grid', loaded = true } = {}) {
   const listeners = [];
   const opened = { postMessage: (data, origin) => posted.push({ data, origin }) };
   const alerts = [];
+  const notes = [];
+  const document = {
+    querySelectorAll: () => [cell], getElementById: () => null,
+    createElement: () => ({ style: {}, setAttribute() {}, remove() {}, parentNode: null }),
+    body: { appendChild: (el) => notes.push(el.textContent) },
+  };
   const window = {
     open: (url, name) => { opened.url = url; opened.name = name; return opened; },
     addEventListener: (type, fn) => listeners.push(fn),
@@ -44,9 +54,9 @@ function fakeIxlPage({ path = '/analytics/score-grid', loaded = true } = {}) {
   };
   const context = vm.createContext({
     window, location: { hostname: 'www.ixl.com', pathname: path },
-    document: { querySelectorAll: () => [cell] }, setTimeout: () => 0,
+    document, setTimeout: () => 0,
   });
-  return { context, opened, posted, listeners, alerts };
+  return { context, opened, posted, listeners, alerts, notes };
 }
 
 function runBookmark(page) {
@@ -68,21 +78,53 @@ test('the bookmark reads the Score Grid, opens Lulia and hands the reading only 
   hear({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
   assert.equal(page.posted.length, 1);
   assert.equal(page.posted[0].origin, LULIA);
-  const grid = JSON.parse(JSON.stringify(page.posted[0].data.grid));   // as postMessage copies it out of IXL's page
-  assert.equal(grid.start, '2026-11-23');
-  assert.equal(grid.end, '2026-11-29');
-  assert.deepEqual(grid.students[0], { id: '101', first: 'Jordan', last: 'Reed' }, 'IXL’s student ID number is left on the page');
-  assert.deepEqual(grid.skills.map((k) => k.skill), ['83P', 'GZR'], 'a skill nobody practised is left out unless it is starred');
-  assert.deepEqual(grid.skills[0].cells, [['101', 79, 104, 2700], ['102', 100, 31, 600]]);
-  assert.deepEqual(grid.skills[1].suggested, ['102']);
-  assert.equal(grid.skills[0].name, 'Place value');
-  assert.equal(grid.skills[0].screenshot, undefined);
+  const report = JSON.parse(JSON.stringify(page.posted[0].data.grid));   // as postMessage copies it out of IXL's page
+  assert.equal(report.kind, 'lulia-ixl-report');
+  assert.deepEqual(report.students[0], { userId: 101, firstName: 'Jordan', lastName: 'Reed' }, 'IXL’s student ID number is left on the page');
+  assert.ok(!JSON.stringify(report).includes('growth plan'), 'the growth plans, which name students, are left on the page');
+  assert.ok(!JSON.stringify(report).includes('example.invalid'), 'pictures are left on the page');
   hear({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
   assert.equal(page.posted.length, 1, 'handed over once');
-  const clean = cleanGrid(grid);
-  assert.equal(clean.outdated, false);
-  assert.equal(clean.students[1].name, 'Maya Flint');
-  assert.deepEqual(clean.skills[0].cells[0], { id: '101', score: 79, questions: 104, seconds: 2700 });
+  assert.deepEqual(page.notes, ['Sending grade 5 Science to Lulia...',
+    'Sent grade 5 Science to Lulia. For another subject, choose it in the Subject menu here, then click Lulia IXL again.'],
+    'the IXL page says what it sent and how to do the next subject');
+  const grid = readGrid(report);
+  assert.equal(grid.outdated, false);
+  assert.equal(grid.start, '2026-11-23');
+  assert.equal(grid.end, '2026-11-29');
+  assert.equal(grid.subject, 'Science');
+  assert.deepEqual(grid.grades, ['5']);
+  assert.equal(grid.students[1].name, 'Maya Flint');
+  assert.deepEqual(grid.skills.map((k) => k.skill), ['83P', 'GZR'], 'a skill nobody practised is left out unless it is starred');
+  assert.deepEqual(grid.skills[0].cells[0], { id: '101', score: 79, questions: 104, seconds: 2700 });
+  assert.deepEqual(grid.skills[1].suggested, ['102']);
+  assert.equal(grid.skills[0].name, 'Place value');
+});
+
+test('a reading from a bookmark before version 4 is still read, and says it is older', () => {
+  const old = readGrid({ kind: 'lulia-ixl-grid', version: 1, reader: 3, start: '2026-11-23', end: '2026-11-29',
+    students: [{ id: '1', first: 'Jordan', last: 'Reed' }], skills: [{ skill: '83P', code: '5-A.2', name: 'Place value', cells: [['1', 70, 9, 60]] }] });
+  assert.equal(old.outdated, true);
+  assert.equal(old.skills.length, 1);
+  assert.equal(readGrid({ kind: 'lulia-ixl-report', version: 1, students: 'x', table: [] }), null);
+});
+
+test('a reading goes to the class of its grade and subject', () => {
+  assert.equal(subjectKind('Mathematics'), 'math');
+  assert.equal(subjectKind('Math'), 'math');
+  assert.equal(subjectKind('Science'), 'science');
+  assert.equal(subjectKind('English language arts'), 'ela');
+  assert.equal(subjectKind('Spanish language arts'), 'sla');
+  assert.equal(subjectKind('Homeroom'), null);
+  const classes = [
+    { class_id: 'm5', grade_level: '5', subject: 'Mathematics' }, { class_id: 's5', grade_level: '5', subject: 'Science' },
+    { class_id: 'm6', grade_level: '6', subject: 'Mathematics' }, { class_id: 's6', grade_level: '06', subject: 'Science' },
+  ];
+  const grid = (code, subject) => ({ subject, skills: [{ code }] });
+  assert.deepEqual(classesFor(grid('5-A.2', 'Science'), classes).map((c) => c.class_id), ['s5']);
+  assert.deepEqual(classesFor(grid('6-R.1', 'Science'), classes).map((c) => c.class_id), ['s6']);
+  assert.deepEqual(classesFor(grid('5-A.2', 'Math'), classes).map((c) => c.class_id), ['m5']);
+  assert.deepEqual(classesFor(grid('5-A.2', null), classes).map((c) => c.class_id), ['m5', 's5'], 'a file names no subject');
 });
 
 test('on another page, or before the grid has loaded, the bookmark says what to do and reads nothing', () => {
@@ -223,7 +265,7 @@ test('with IXL’s Standards view on, the bookmark reads each skill’s standard
   report.reportCommons.globalOptions.dateRange = { localStartDateIncl: '2026-11-23', localEndDateIncl: '2026-11-29' };
   runBookmark(page);
   page.listeners[0]({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
-  const grid = cleanGrid(JSON.parse(JSON.stringify(page.posted[0].data.grid)));
+  const grid = readGrid(JSON.parse(JSON.stringify(page.posted[0].data.grid)));
   assert.equal(grid.byStandard, true);
   assert.equal(grid.start, '2026-11-23');
   assert.equal(grid.skills.length, 1, 'one skill under two standards is one skill');
