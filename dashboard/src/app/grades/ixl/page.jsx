@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, cleanGrid, gradeCell, gridFromCsv,
@@ -43,10 +44,11 @@ function Setup({ onFile }) {
   }
   return (
     <div className="rounded-2xl p-5 space-y-4" style={card}>
+      {!ready && <BookmarkDragHint name={IXL_BOOKMARK_NAME} place="your IXL Score Grid" />}
       <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
         {!ready && (
           <li>
-            <b style={{ color: 'var(--text-dark)' }}>Once:</b> drag this button up to your bookmarks bar.{' '}
+            <b style={{ color: 'var(--text-dark)' }}>Once:</b> show your bookmarks bar (Ctrl+Shift+B), then drag this button up onto it.{' '}
             <a ref={link} onClick={(e) => e.preventDefault()} draggable
               className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
               style={{ background: 'var(--coral)', color: 'white' }}>{IXL_BOOKMARK_NAME}</a>

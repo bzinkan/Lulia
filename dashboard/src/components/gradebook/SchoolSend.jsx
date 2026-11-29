@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
 import { BOOKMARK_NAME, bookmarkHref, scoresForBookmark } from '@/lib/schoolFill.mjs';
+import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -71,50 +72,6 @@ function Lines({ rows }) {
 // remembers it and the setup folds away to one line.
 const READY = 'lulia.fillBookmark';
 
-// A first-time picture of the one move the setup asks for: the orange button dragged up onto the bookmarks bar, under
-// the address bar. Drawn here, so there is no video to load; it holds still for anyone who asks for less motion.
-function DragHint() {
-  return (
-    <figure className="mb-2.5">
-      <style>{`
-        .lf-move { animation: lfDrag 4.2s ease-in-out infinite; }
-        .lf-ghost { animation: lfGhost 4.2s ease-in-out infinite; }
-        .lf-bar { animation: lfBar 4.2s ease-in-out infinite; }
-        @keyframes lfDrag { 0%, 18% { transform: translate(0, 0); opacity: 1; } 55%, 88% { transform: translate(64px, -62px); opacity: 1; }
-          96% { transform: translate(64px, -62px); opacity: 0; } 100% { transform: translate(0, 0); opacity: 0; } }
-        @keyframes lfGhost { 0%, 18% { opacity: 0; } 30%, 88% { opacity: .35; } 100% { opacity: 0; } }
-        @keyframes lfBar { 0%, 50% { fill: #FAFAFA; } 58%, 88% { fill: #FDEBE5; } 100% { fill: #FAFAFA; } }
-        @media (prefers-reduced-motion: reduce) { .lf-move { animation: none; transform: translate(64px, -62px); } .lf-ghost, .lf-bar { animation: none; } }
-      `}</style>
-      <svg viewBox="0 0 340 150" className="w-full max-w-[360px] block" role="img"
-        aria-label="Drag the orange Lulia Fill button up onto the bookmarks bar, the row just under the address bar.">
-        <rect x="2" y="2" width="336" height="146" rx="10" fill="white" stroke="#E5DCCF" />
-        <rect x="3" y="3" width="334" height="18" rx="9" fill="#F3ECE2" />
-        <rect x="12" y="7" width="74" height="14" rx="4" fill="white" />
-        <rect x="12" y="25" width="316" height="14" rx="7" fill="#F1F1F1" />
-        <text x="24" y="35" fontSize="8" fill="#8A8A8A">lulialessonlab.com</text>
-        <rect className="lf-bar" x="3" y="42" width="334" height="17" fill="#FAFAFA" />
-        <rect x="14" y="46" width="40" height="9" rx="3" fill="#E3E3E3" />
-        <rect x="60" y="46" width="44" height="9" rx="3" fill="#E3E3E3" />
-        <text x="248" y="53.5" fontSize="8" fill="#9A9A9A">bookmarks bar</text>
-        <line x1="3" y1="59" x2="337" y2="59" stroke="#EEE" />
-        <rect x="40" y="72" width="260" height="66" rx="8" fill="#FFF8F0" stroke="#F0C9BD" />
-        <text x="52" y="88" fontSize="8.5" fontWeight="700" fill="#4A3B30">One click in your gradebook</text>
-        <path className="lf-ghost" d="M100 106 C 108 80, 120 70, 140 56" fill="none" stroke="#D86C52" strokeWidth="1.5" strokeDasharray="3 3" opacity="0" />
-        <rect x="52" y="98" width="78" height="16" rx="5" fill="#F4D6CC" />
-        <g className="lf-move">
-          <rect x="52" y="98" width="78" height="16" rx="5" fill="#D86C52" />
-          <text x="91" y="109" fontSize="8.5" fontWeight="700" fill="white" textAnchor="middle">🟧 Lulia Fill</text>
-          <path d="M118 108 l0 13 l3.2 -3.2 l2.6 5.6 l2.2 -1 l-2.6 -5.4 l4.6 0 z" fill="#2B2118" stroke="white" strokeWidth="0.8" />
-        </g>
-      </svg>
-      <figcaption className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>
-        Press and hold the orange button, drag it up to the bar just under the address bar, and let go.
-      </figcaption>
-    </figure>
-  );
-}
-
 function BookmarkSteps({ short }) {
   const link = useRef(null);
   const [ready, setReady] = useState(false);
@@ -136,9 +93,9 @@ function BookmarkSteps({ short }) {
   return (
     <div className="rounded-xl p-3 mb-3 text-[12.5px]" style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--text-mid)' }}>
       <p className="font-extrabold mb-1.5" style={{ color: 'var(--text-dark)' }}>One click in {short}</p>
-      <DragHint />
+      <BookmarkDragHint name={BOOKMARK_NAME} />
       <ol className="list-decimal ml-5 space-y-1">
-        <li>Once: drag this button to your bookmarks bar.{' '}
+        <li>Once: show your bookmarks bar (Ctrl+Shift+B), then drag this button onto it.{' '}
           <a ref={link} onClick={(e) => e.preventDefault()} draggable
             className="inline-block px-2.5 py-1 rounded-lg text-[12px] font-extrabold cursor-grab align-middle"
             style={{ background: 'var(--coral)', color: 'white' }}>{BOOKMARK_NAME}</a>
