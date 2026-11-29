@@ -13,8 +13,9 @@ export const READY = 'lulia-ixl-ready';
 export const GRID = 'lulia-ixl-grid';
 export const IXL_ORIGIN = /^https:\/\/(?:[a-z0-9-]+\.)*ixl\.com$/;
 // A bookmark is a frozen copy of the reader. Raise this when the reader learns something new, and the page asks
-// a teacher with an older bookmark on their bar to replace it (2: IXL's stars, the skills it is suggested for).
-export const READER_VERSION = 2;
+// a teacher with an older bookmark on their bar to replace it (2: IXL's stars; 3: each skill's state standard, when
+// IXL's Standards view is on).
+export const READER_VERSION = 3;
 
 // Runs on IXL's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line comments,
 // because the bookmark's address is this code on one line. It finds the page's own report through the React tree of
@@ -46,31 +47,45 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
   }
   var range = (st.reportCommons && st.reportCommons.globalOptions && st.reportCommons.globalOptions.dateRange) || {};
   var day = function (d) {
+    if (typeof d === 'string') { return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null; }
     return d && d._year ? d._year + '-' + ('0' + d._month).slice(-2) + '-' + ('0' + d._day).slice(-2) : null;
   };
   var students = rep.studentLegend.map(function (s) {
     return { id: String(s.userId), first: String(s.firstName || ''), last: String(s.lastName || '') };
   });
+  var byPerm = {};
   var skills = [];
+  var add = function (k, category, grade, standard) {
+    var perm = String(k.permacode || '');
+    var have = byPerm[perm];
+    if (have) {
+      if (standard && have.standards.indexOf(standard) < 0) { have.standards.push(standard); }
+      return;
+    }
+    var cells = [];
+    Object.keys(k.studentMap || {}).forEach(function (id) {
+      var v = k.studentMap[id];
+      if (v && typeof v.score === 'number') { cells.push([String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]); }
+    });
+    var sugg = (k.suggestedStudents || []).concat(k.coteacherSuggestedStudents || []).map(String);
+    if (!cells.length && !sugg.length) { return; }
+    have = { skill: perm, code: String(k.enhancedSkillCode || k.skillCode || ''), name: String(k.taglessSkillName || k.skillName || ''),
+      category: category, grade: grade, suggested: sugg, standards: standard ? [standard] : [], cells: cells };
+    byPerm[perm] = have;
+    skills.push(have);
+  };
+  var byStandard = rep.table.length > 0 && rep.table[0].standardCode !== undefined;
   rep.table.forEach(function (g) {
+    if (byStandard) {
+      (g.skills || []).forEach(function (k) { add(k, String(g.standardName || ''), String(k.fullGradeName || ''), String(g.standardCode || '')); });
+      return;
+    }
     (g.categories || []).forEach(function (c) {
-      (c.skills || []).forEach(function (k) {
-        var cells = [];
-        Object.keys(k.studentMap || {}).forEach(function (id) {
-          var v = k.studentMap[id];
-          if (v && typeof v.score === 'number') { cells.push([String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]); }
-        });
-        var sugg = (k.suggestedStudents || []).concat(k.coteacherSuggestedStudents || []).map(String);
-        if (cells.length || sugg.length) {
-          skills.push({ skill: String(k.permacode || ''), code: String(k.enhancedSkillCode || k.skillCode || ''),
-            name: String(k.taglessSkillName || k.skillName || ''), category: String(c.categoryName || ''),
-            grade: String(g.gradeShortOrdinal || ''), suggested: sugg, cells: cells });
-        }
-      });
+      (c.skills || []).forEach(function (k) { add(k, String(c.categoryName || ''), String(g.gradeShortOrdinal || ''), ''); });
     });
   });
-  var grid = { kind: 'lulia-ixl-grid', version: 1, reader: 2, start: day(range.localStartDateIncl), end: day(range.localEndDateIncl),
-    students: students, skills: skills };
+  var grid = { kind: 'lulia-ixl-grid', version: 1, reader: 3, byStandard: byStandard, start: day(range.localStartDateIncl),
+    end: day(range.localEndDateIncl), students: students, skills: skills };
   var w = window.open(LULIA + '/grades/ixl', 'lulia-ixl');
   if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); return; }
   var sent = false;
@@ -94,6 +109,7 @@ export function ixlBookmarkHref(origin) {
 const LIMITS = { students: 300, skills: 1500, text: 160 };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SKILL = /^[A-Za-z0-9]{2,10}$/;
+const STANDARD = /^[A-Za-z0-9][A-Za-z0-9.\-]{0,23}$/;
 const text = (v, n = LIMITS.text) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
 
@@ -124,12 +140,14 @@ export function cleanGrid(raw) {
       cells.push({ id: String(c[0]), score, questions: count(c[2]), seconds: count(c[3]) });
     }
     const suggested = [...new Set((Array.isArray(k.suggested) ? k.suggested : []).map(String))].filter((id) => ids.has(id));
+    const standards = [...new Set((Array.isArray(k.standards) ? k.standards : []).map((c) => text(c, 24)))]
+      .filter((c) => STANDARD.test(c)).slice(0, 8);
     if (cells.length || suggested.length) skills.push({ skill, code: text(k.code, 16), name: text(k.name) || skill,
-      category: text(k.category), grade: text(k.grade, 16), suggested, cells });
+      category: text(k.category), grade: text(k.grade, 16), suggested, standards, cells });
   }
   if (!students.length) return null;
   return { from: 'page', start: DAY.test(raw.start || '') ? raw.start : null, end: DAY.test(raw.end || '') ? raw.end : null,
-    students, skills, outdated: raw.reader !== READER_VERSION };
+    students, skills, byStandard: raw.byStandard === true, outdated: raw.reader !== READER_VERSION };
 }
 
 /** The Score Grid's exported file (Report view: one row a skill, one column a student) as the same reading, with
@@ -157,7 +175,7 @@ export function gridFromCsv(textIn) {
       if (/^(?:100|\d{1,2})$/.test(v)) cells.push({ id: s.id, score: Number(v), questions: null, seconds: null });
     }
     if (cells.length) skills.push({ skill, code: text(row[codeCol] || '', 16), name: text(row[nameCol] || '') || skill,
-      category: text(row[catCol] || ''), grade: '', suggested: [], cells });
+      category: text(row[catCol] || ''), grade: '', suggested: [], standards: [], cells });
   }
   return { from: 'file', start: null, end: null, students: students.map(({ column, ...s }) => s), skills };
 }
@@ -234,25 +252,33 @@ export function plannedFor(skill, planned = []) {
   }) || null;
 }
 
+/** A standard's code as both sides can compare it: IXL writes "5.NF.1", a unit may hold "5.nf.1", "5.NF.1a" or a
+ * learning-progression row "5.G.1.lp.a". The lettered part and the progression go; the rest must match exactly. */
+export function codeKey(code) {
+  return String(code || '').trim().replace(/\.lp\..*$/i, '').replace(/(\d)[a-z]$/, '$1').toUpperCase();
+}
+
 /** The skills to choose from, with what Lulia knows about each: how many of the class's students practised it and
- * their average SmartScore, how many of them IXL says it is suggested to (the teacher's star), and the Next Week line
- * that names it. ``assigned``: starred in IXL or planned; ``most``: practised by at least half of the class's students
- * found in IXL. A skill nobody in the class practised is kept only when it is assigned. Most practised first. */
-export function skillChoices(grid, matches, planned = []) {
+ * their average SmartScore, how many of them IXL says it is starred for, the Next Week line that names it, and
+ * whether IXL aligns it to one of the unit's standards (``unitCodes``; IXL's Standards view must be on for a skill to
+ * carry its standard). Starred and planned skills sort first, then the unit's, then the most practised. A skill
+ * nobody in the class practised is kept only when it is starred or planned. */
+export function skillChoices(grid, matches, planned = [], unitCodes = []) {
   const mine = new Set(Object.keys(matches));
-  const found = mine.size || 1;
-  const enough = Math.max(2, Math.ceil(found / 2));
+  const unit = new Set(unitCodes.map(codeKey));
   return grid.skills
     .map((k, order) => {
       const cells = k.cells.filter((c) => mine.has(c.id));
       const total = cells.reduce((sum, c) => sum + c.score, 0);
       const suggestedTo = (k.suggested || []).filter((id) => mine.has(id)).length;
       const plan = plannedFor(k, planned);
+      const unitStandards = (k.standards || []).filter((c) => unit.has(codeKey(c)));
       return { ...k, order, count: cells.length, average: cells.length ? Math.round(total / cells.length) : null,
-        suggestedTo, planned: plan, assigned: suggestedTo > 0 || Boolean(plan), most: cells.length >= enough };
+        suggestedTo, planned: plan, starred: suggestedTo > 0, inUnit: unitStandards.length > 0, unitStandards };
     })
-    .filter((k) => k.count > 0 || k.assigned)
-    .sort((a, b) => Number(b.assigned) - Number(a.assigned) || b.count - a.count || a.order - b.order);
+    .filter((k) => k.count > 0 || k.starred || k.planned)
+    .sort((a, b) => Number(b.starred || Boolean(b.planned)) - Number(a.starred || Boolean(a.planned))
+      || Number(b.inUnit) - Number(a.inUnit) || b.count - a.count || a.order - b.order);
 }
 
 /** Kept for callers that want only what the class practised. */

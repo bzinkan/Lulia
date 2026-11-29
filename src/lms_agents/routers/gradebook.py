@@ -430,9 +430,11 @@ def ixl_setup(class_id: UUID, start: Optional[date] = None, end: Optional[date] 
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cls = _class(cur, cid, teacher_id)
-        planned = ixl_grades.planned_lines(cur, cid, teacher_id, start, end) if start and end and start <= end else []
+        dated = bool(start and end and start <= end)
+        planned = ixl_grades.planned_lines(cur, cid, teacher_id, start, end) if dated else []
+        unit = ixl_grades.unit_for(cur, cid, teacher_id, start if dated else None, end if dated else None)
         return {"class": {"class_id": cid, "name": cls["name"]}, "rule": ixl_grades.rule_for(cur, cid),
-                "columns": ixl_grades.columns_for(cur, cid, teacher_id), "planned": planned}
+                "columns": ixl_grades.columns_for(cur, cid, teacher_id), "planned": planned, "unit": unit}
     finally:
         cur.close()
 

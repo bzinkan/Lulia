@@ -172,3 +172,34 @@ def test_next_week_ixl_lines_for_the_dates_read(book):
     d = httpx.get(f"{BASE}/classes/{cid}/ixl?start=2026-11-23&end=2026-12-04", headers=_auth(a), timeout=15).json()
     assert [p["date"] for p in d["planned"]] == ["2026-11-24", "2026-11-27"]                     # a draft week does not count
     assert httpx.get(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), timeout=15).json()["planned"] == []
+
+
+def test_this_unit_comes_from_next_week_then_the_pacing_then_the_current_unit(book):
+    import json
+    a, _, cid, _ = book
+    teacher = a["teacher_id"]
+
+    def unit(query=""):
+        r = httpx.get(f"{BASE}/classes/{cid}/ixl{query}", headers=_auth(a), timeout=15)
+        assert r.status_code == 200, r.text
+        return r.json()["unit"]
+
+    assert unit("?start=2026-10-12&end=2026-10-16") is None                      # no curriculum, no planned week
+    _sql("INSERT INTO curriculum_calendar (class_id, week_start_date, unit_name, standards_scheduled, sort_order) "
+         "VALUES (%s, '2026-10-05', 'Decimals', %s::jsonb, 1)", cid, json.dumps(["5.NBT.3", "5.NBT.4"]))
+    _sql("INSERT INTO curriculum_calendar (class_id, week_start_date, unit_name, standards_scheduled, sort_order) "
+         "VALUES (%s, '2026-10-12', 'Fractions', %s::jsonb, 2)", cid, json.dumps([{"code": "5.NF.1"}]))
+    _sql("INSERT INTO class_intelligence (class_id, has_curriculum) VALUES (%s, true) "
+         "ON CONFLICT (class_id) DO UPDATE SET has_curriculum = true", cid)
+    assert unit("?start=2026-10-12&end=2026-10-16") == {"source": "pacing", "names": ["Fractions"], "codes": ["5.NF.1"]}
+    assert unit("?start=2026-10-05&end=2026-10-16")["codes"] == ["5.NBT.3", "5.NBT.4", "5.NF.1"]
+
+    # The standards a Next Week plan was set to cover in those weeks win over the pacing.
+    plan = {"focus": {"unit_name": "Fractions, part 2", "standards": [{"code": "5.NF.2"}]}}
+    _sql("INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data) "
+         "VALUES (%s, %s, 'week', '2026-10-12', 'complete', %s::jsonb)", cid, teacher, json.dumps(plan))
+    assert unit("?start=2026-10-12&end=2026-10-16") == {"source": "next_week", "names": ["Fractions, part 2"], "codes": ["5.NF.2"]}
+
+    # No dates (an exported file): the class's current unit.
+    current = unit()
+    assert current["source"] == "current" and current["names"] == ["Decimals"] and current["codes"] == ["5.NBT.3", "5.NBT.4"]

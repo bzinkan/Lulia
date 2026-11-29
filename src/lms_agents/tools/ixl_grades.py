@@ -120,6 +120,59 @@ def planned_lines(cur, class_id: str, teacher_id: str, start: date, end: date) -
     return out
 
 
+def _codes(values) -> list[str]:
+    out = []
+    for v in values or []:
+        code = v if isinstance(v, str) else (v or {}).get("code") if isinstance(v, dict) else None
+        if code and isinstance(code, str) and code not in out:
+            out.append(code)
+    return out
+
+
+def unit_for(cur, class_id: str, teacher_id: str, start: Optional[date], end: Optional[date]) -> Optional[dict]:
+    """The standards the class was on in these dates, for Add from IXL's This unit: the standards Next Week was set to
+    cover in those weeks, else the units the class's pacing dates in them, else the class's current unit. None when
+    the class has no curriculum and no planned weeks."""
+    from datetime import timedelta
+
+    from src.lms_agents.tools.class_intelligence import _extract_standard_codes, get_current_curriculum_context
+
+    if start and end:
+        cur.execute(
+            """SELECT plan_data FROM lesson_plans
+               WHERE class_id = %s AND teacher_id = %s::uuid AND status = ANY(%s)
+                 AND week_start_date IS NOT NULL AND week_start_date BETWEEN %s AND %s
+               ORDER BY week_start_date""",
+            (class_id, teacher_id, list(PLAN_STATUSES), start - timedelta(days=6), end),
+        )
+        names, codes = [], []
+        for row in cur.fetchall():
+            focus = (row["plan_data"] or {}).get("focus") or {}
+            codes += [c for c in _codes(focus.get("standards")) if c not in codes]
+            if focus.get("unit_name") and focus["unit_name"] not in names:
+                names.append(focus["unit_name"])
+        if codes:
+            return {"source": "next_week", "names": names, "codes": codes}
+        cur.execute(
+            """SELECT unit_name, standards_scheduled FROM curriculum_calendar
+               WHERE class_id = %s AND week_start_date IS NOT NULL AND week_start_date BETWEEN %s AND %s
+               ORDER BY week_start_date""",
+            (class_id, start - timedelta(days=6), end),
+        )
+        for row in cur.fetchall():
+            codes += [c for c in _extract_standard_codes(row["standards_scheduled"]) if c and c not in codes]
+            if row["unit_name"] and row["unit_name"] not in names:
+                names.append(row["unit_name"])
+        if codes:
+            return {"source": "pacing", "names": names, "codes": codes}
+    context = get_current_curriculum_context(class_id)
+    if context:
+        codes = list(dict.fromkeys((context.get("standards_already_covered_in_unit") or []) + (context.get("standards_to_teach") or [])))
+        if codes:
+            return {"source": "current", "names": [context.get("current_unit") or "Current unit"], "codes": codes}
+    return None
+
+
 def column_title(skill: dict) -> str:
     title = " ".join(f"IXL {skill.get('code') or ''} {skill.get('name') or ''}".split())
     return title[:120]

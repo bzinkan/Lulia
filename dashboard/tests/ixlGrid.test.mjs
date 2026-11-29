@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
-  skillChoices, studentsFor,
+  skillChoices, studentsFor, codeKey,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -188,19 +188,48 @@ const STARRED = () => cleanGrid({ kind: 'lulia-ixl-grid', version: 1, start: '20
     { skill: 'D9N', code: '5-L.3', name: 'Add fractions with unlike denominators', cells: [] , suggested: ['3'] },
   ] });
 
-test('what was assigned comes first: starred in IXL, or planned in Next Week for these dates', () => {
+test('starred and planned skills come first, then the unit’s, then the most practised', () => {
   const matches = { 1: 'a', 2: 'b', 3: 'c', 4: 'd' };
   const planned = [{ what: 'IXL A.3 by Friday', ref: null, date: '2026-11-25' }];
-  const choices = skillChoices(STARRED(), matches, planned);
+  const grid = STARRED();
+  grid.skills.find((k) => k.skill === 'HU7').standards = ['5.NBT.3'];
+  grid.skills.find((k) => k.skill === 'ESA').standards = ['5.NBT.1', '5.NBT.2'];
+  const choices = skillChoices(grid, matches, planned, ['5.NBT.3a', '5.NBT.1']);
   const by = Object.fromEntries(choices.map((k) => [k.skill, k]));
-  assert.deepEqual(choices.map((k) => k.skill), ['83P', 'ESA', 'D9N', 'HU7'], 'assigned first, then most practised');
+  assert.deepEqual(choices.map((k) => k.skill), ['ESA', '83P', 'D9N', 'HU7'], 'marked first (the unit’s among them first), then the rest');
   assert.equal(by['83P'].suggestedTo, 2, 'starred for two of this class’s students (one star was for another section)');
   assert.equal(by.ESA.planned.date, '2026-11-25');
   assert.equal(by.D9N.count, 0, 'a starred skill nobody has done yet is still there');
-  assert.equal(by.HU7.assigned, false);
-  assert.equal(by.HU7.most, true, '3 of 4 practised it');
-  assert.equal(by.ESA.most, false);
+  assert.equal(by.HU7.inUnit, true, 'IXL lines it up with 5.NBT.3, which the unit holds as 5.NBT.3a');
+  assert.deepEqual(by.ESA.unitStandards, ['5.NBT.1']);
+  assert.equal(by['83P'].inUnit, false);
   assert.equal(by.DZS, undefined, 'starred only for another section and practised by none of this class');
+});
+
+test('a standard’s code compares the way both sides write it', () => {
+  assert.deepEqual(['5.NF.1', '5.nf.1', '5.G.1a', '5.G.1.lp.b', '5.NBT.5', ' 5.OA.2 '].map(codeKey),
+    ['5.NF.1', '5.NF.1', '5.G.1', '5.G.1', '5.NBT.5', '5.OA.2']);
+  assert.notEqual(codeKey('5.NF.1'), codeKey('5.NF.10'));
+});
+
+test('with IXL’s Standards view on, the bookmark reads each skill’s standards, once a skill', () => {
+  const page = fakeIxlPage();
+  const report = page.context.document.querySelectorAll()[0]['__reactFiber$abc'].return.return.memoizedProps.store.getState();
+  const skill = report.scoreGridReport.data.reportJson.table[0].categories[0].skills[0];
+  report.scoreGridReport.data.reportJson.table = [
+    { standardName: 'Explain patterns in zeros', standardCode: '5.NBT.2', skills: [skill] },
+    { standardName: 'Read, write and compare decimals', standardCode: '5.NBT.3', skills: [{ ...skill }] },
+  ];
+  report.reportCommons.globalOptions.dateRange = { localStartDateIncl: '2026-11-23', localEndDateIncl: '2026-11-29' };
+  runBookmark(page);
+  page.listeners[0]({ origin: LULIA, source: page.opened, data: { type: 'lulia-ixl-ready' } });
+  const grid = cleanGrid(JSON.parse(JSON.stringify(page.posted[0].data.grid)));
+  assert.equal(grid.byStandard, true);
+  assert.equal(grid.start, '2026-11-23');
+  assert.equal(grid.skills.length, 1, 'one skill under two standards is one skill');
+  assert.deepEqual(grid.skills[0].standards, ['5.NBT.2', '5.NBT.3']);
+  assert.equal(grid.skills[0].cells.length, 2);
+  assert.equal(grid.outdated, false);
 });
 
 test('a starred skill can be missing only for the students it was starred for', () => {

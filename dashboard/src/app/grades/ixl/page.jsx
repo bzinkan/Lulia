@@ -162,6 +162,7 @@ function AddFromIxl() {
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState(null);
   const [planned, setPlanned] = useState([]);
+  const [unit, setUnit] = useState(null);
   const [view, setView] = useState(null);
 
   useEffect(() => {
@@ -191,29 +192,33 @@ function AddFromIxl() {
     try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
   }, [classId]);
 
-  // The IXL practice planned in Next Week for the days IXL's grid covers, to say which skills were assigned.
+  // For the dates IXL's grid covers: the IXL practice planned in Next Week (a tag), and the unit the class was on
+  // (Next Week's chosen standards for those weeks, else the pacing's units, else the current unit) for This unit.
   useEffect(() => {
-    setPlanned([]);
-    if (!classId || !grid?.start || !grid?.end) return;
-    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl?start=${grid.start}&end=${grid.end}`)
-      .then((d) => setPlanned(d.planned || [])).catch(() => setPlanned([]));
+    setPlanned([]); setUnit(null);
+    if (!classId || !grid) return;
+    const dates = grid.start && grid.end ? `?start=${grid.start}&end=${grid.end}` : '';
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl${dates}`)
+      .then((d) => { setPlanned(d.planned || []); setUnit(d.unit || null); }).catch(() => { setPlanned([]); setUnit(null); });
   }, [classId, grid]);
 
   const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
-  const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned) : []), [grid, matched, planned]);
+  const skills = useMemo(() => (grid && matched ? skillChoices(grid, matched.matches, planned, unit?.codes || []) : []),
+    [grid, matched, planned, unit]);
   const columnSkills = useMemo(() => new Set((setup?.columns || []).map((c) => c.skill)), [setup]);
-  const counts = useMemo(() => ({ assigned: skills.filter((k) => k.assigned).length, most: skills.filter((k) => k.most).length,
-    all: skills.filter((k) => k.count > 0).length }), [skills]);
+  const canUnit = Boolean(unit?.codes?.length && grid?.byStandard);
+  const counts = useMemo(() => ({ unit: skills.filter((k) => k.inUnit || k.starred || k.planned).length, all: skills.length }), [skills]);
 
-  // What is listed and ticked to begin with: what the teacher assigned (starred in IXL, or planned in Next Week for
-  // these dates); without that, what most of the class practised; without that, everything practised.
+  // Listed and ticked to begin with: the unit's skills when Lulia knows the unit and IXL's Standards view is on,
+  // otherwise everything practised. Ticked: what is starred in IXL or planned in Next Week; without that, the unit's
+  // skills the class practised. Nothing is ticked only because many students did it.
   useEffect(() => {
     if (!skills.length) { setChosen([]); return; }
-    const start = counts.assigned ? 'assigned' : counts.most ? 'most' : 'all';
-    setView(start);
-    const tick = start === 'assigned' ? skills.filter((k) => k.assigned) : skills.filter((k) => k.most || columnSkills.has(k.skill));
+    setView(canUnit && skills.some((k) => k.inUnit) ? 'unit' : 'all');
+    const marked = skills.filter((k) => k.starred || k.planned);
+    const tick = marked.length ? marked : canUnit ? skills.filter((k) => k.inUnit && k.count > 0) : [];
     setChosen(tick.map((k) => k.skill).slice(0, 8));
-  }, [skills, counts, columnSkills]);
+  }, [skills, canUnit]);
 
   async function readFile(file) {
     setError('');
@@ -244,7 +249,7 @@ function AddFromIxl() {
   }
 
   const cls = (classes || []).find((c) => c.class_id === classId);
-  const listed = skills.filter((k) => (view === 'assigned' ? k.assigned : view === 'most' ? k.most : k.count > 0));
+  const listed = view === 'unit' ? skills.filter((k) => k.inUnit || k.starred || k.planned) : skills;
   const shown = skills.filter((k) => chosen.includes(k.skill));
   const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
   const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
@@ -273,7 +278,7 @@ function AddFromIxl() {
 
       {grid?.outdated && (
         <div role="status" className="rounded-2xl p-4 text-[13.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
-          <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it cannot tell which skills you starred in IXL.
+          <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it misses some of what Lulia reads now (IXL&apos;s stars and standards).
           Replace it once: right-click <b>{IXL_BOOKMARK_NAME}</b> on your bookmarks bar and choose <b>Delete</b>, then{' '}
           <button type="button" className="font-extrabold underline" onClick={() => {
             try { window.localStorage.setItem(BOOKMARK_READY, '0'); } catch { /* private mode */ }
@@ -306,10 +311,9 @@ function AddFromIxl() {
                   </span>
                 )}
               </div>
-              {skills.length > 0 && (
+              {skills.length > 0 && canUnit && (
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
-                  {[['assigned', `Assigned (${counts.assigned})`], ['most', `Most of the class (${counts.most})`],
-                    ['all', `Everything practised (${counts.all})`]].map(([id, label]) => (
+                  {[['unit', `This unit (${counts.unit})`], ['all', `Everything practised (${counts.all})`]].map(([id, label]) => (
                     <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id}
                       className="px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
                       style={view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
@@ -319,19 +323,28 @@ function AddFromIxl() {
                 </div>
               )}
               {skills.length > 0 && (
-                <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-                  {view === 'assigned' ? <>Skills you starred in IXL (IXL keeps only what is starred now) and IXL practice in your Next Week plan for these dates.</>
-                    : view === 'most' ? <>Skills at least half of your students practised in these dates.</>
-                      : <>Every skill at least one of your students practised in these dates, most practised first.</>}
-                  {' '}Each one you tick becomes its own column; a student it was for who did not practise it is marked missing.
-                  {longRange && <> These dates are long (IXL&apos;s Date range was {day(grid.start)} – {day(grid.end)}), so this lists
-                    everything since then. To grade one assignment, set IXL&apos;s <b>Date range</b> to its dates and click{' '}
-                    <b>{IXL_BOOKMARK_NAME}</b> again: the list gets short, and the questions count only those days.</>}
-                </p>
+                <div className="text-[12.5px] space-y-1" style={{ color: 'var(--text-mid)' }}>
+                  {canUnit && view === 'unit' && (
+                    <p>Skills IXL lines up with {unit.source === 'next_week' ? 'the standards your Next Week plan covered in these dates'
+                      : unit.source === 'pacing' ? 'the unit your pacing puts in these dates' : 'your current unit'}
+                      {unit.names?.length ? <>: <b>{unit.names.join(', ')}</b></> : null}{' '}
+                      ({unit.codes.slice(0, 6).join(', ')}{unit.codes.length > 6 ? '…' : ''}).</p>
+                  )}
+                  {(!canUnit || view === 'all') && <p>Every skill at least one of your students practised in these dates, most practised first.</p>}
+                  {unit?.codes?.length > 0 && !grid.byStandard && grid.from === 'page' && (
+                    <p style={{ color: '#5C4300' }}>To list only this unit&apos;s skills, turn on IXL&apos;s Standards view once: on the Score
+                      Grid, <b>Standards/skill plans › Standards</b> (Ohio Learning Standards). IXL remembers it. Then click{' '}
+                      <b>{IXL_BOOKMARK_NAME}</b> again.</p>
+                  )}
+                  <p>★ shows a skill starred in IXL now; IXL keeps a star only while it is on, so a skill you have unstarred is still
+                    listed, just without ★. Each skill you tick becomes its own column; a student it was for who did not
+                    practise it is marked missing.</p>
+                  {longRange && <p>These dates are long ({day(grid.start)} – {day(grid.end)}). To grade one assignment, set IXL&apos;s{' '}
+                    <b>Date range</b> to its dates and click <b>{IXL_BOOKMARK_NAME}</b> again: the questions then count only those days.</p>}
+                </div>
               )}
               {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p>
-                : listed.length === 0 ? <p className="text-[13px]">{view === 'assigned'
-                  ? 'Nothing is starred in IXL or planned in Next Week for these dates. Look at Most of the class.' : 'No skill here.'}</p> : (
+                : listed.length === 0 ? <p className="text-[13px]">No skill in these dates lines up with this unit. Look at Everything practised.</p> : (
                 <div className="grid sm:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
                   {listed.map((k) => (
                     <label key={k.skill} className="flex items-start gap-2 text-[13px] cursor-pointer rounded-lg px-2 py-1 hover:bg-[var(--cream)]">
@@ -341,6 +354,7 @@ function AddFromIxl() {
                         <b style={{ color: 'var(--text-dark)' }}>{k.code} {k.name}</b>
                         <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
                           {k.suggestedTo > 0 && <b style={{ color: 'var(--teal)' }}>★ Starred in IXL for {k.suggestedTo} · </b>}
+                          {k.inUnit && <b style={{ color: 'var(--sage)' }}>{k.unitStandards.join(', ')} · </b>}
                           {k.planned && <b style={{ color: 'var(--teal)' }}>In Next Week, {day(k.planned.date)} · </b>}
                           {k.count ? <>{k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}</> : 'Nobody has practised it yet'}
                           {columnSkills.has(k.skill) ? ' · already in your gradebook' : ''}
