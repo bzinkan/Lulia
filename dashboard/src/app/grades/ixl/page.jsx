@@ -149,7 +149,7 @@ function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
 
 function AddFromIxl() {
   const params = useSearchParams();
-  const { classes, activeClassId, teacherId, createClass } = useClassContext();
+  const { classes, activeClassId, teacherId, createClass, updateClass } = useClassContext();
   const [classId, setClassId] = useState(null);
   const [grid, setGrid] = useState(null);
   const [error, setError] = useState('');
@@ -319,6 +319,10 @@ function AddFromIxl() {
       teaches: (classes || []).map((c) => subjectKind(c.subject)).filter(Boolean) }) : { shown: [], more: [] };
   // The subject being read has no class at this grade: one tap makes it, named and graded from IXL.
   const noClassForReading = Boolean(readingKind && ixlGrade && !gradeClasses.some((x) => x.same));
+  // The open class is this subject at another grade (a grade picked in a hurry at sign-up, say): setting its grade comes
+  // first, so the teacher does not end up with two math classes. Only the open class, never another one: a teacher of
+  // grades 5 and 6 reading grade 6 math with their 5th Math class open would otherwise be told to move it.
+  const regradeCandidate = noClassForReading && cls && subjectKind(cls.subject) === readingKind && !sameGrade(cls) ? cls : null;
   async function makeClass() {
     setMaking(true); setError('');
     try {
@@ -357,9 +361,15 @@ function AddFromIxl() {
       })}
       {!onlyNext && noClassForReading && (
         <span className="inline-flex items-center gap-2">
-          <span className={pill} style={{ background: 'var(--teal)', color: 'white' }}>{IXL_SUBJECT[readingKind]} · no class yet</span>
-          <button type="button" onClick={makeClass} disabled={making} className={`${pill} action-primary disabled:opacity-60`}>
-            {making ? 'Making…' : `Make a ${classNameFor(ixlGrade, readingKind)} class`}</button>
+          <span className={pill} style={{ background: 'var(--teal)', color: 'white' }}>{IXL_SUBJECT[readingKind]} · no grade {ixlGrade} class yet</span>
+          {regradeCandidate && (
+            <button type="button" onClick={setClassGrade} className={`${pill} action-primary`}>
+              Set {regradeCandidate.name} to grade {ixlGrade}</button>
+          )}
+          <button type="button" onClick={makeClass} disabled={making}
+            className={`${pill} ${regradeCandidate ? '' : 'action-primary'} disabled:opacity-60`}
+            style={regradeCandidate ? { background: 'white', border: '2px solid var(--coral)', color: 'var(--coral)' } : undefined}>
+            {making ? 'Making…' : `${regradeCandidate ? 'or make' : 'Make'} a ${classNameFor(ixlGrade, readingKind)} class`}</button>
         </span>
       )}
       {(onlyNext ? ixlSubjects.shown : [...ixlSubjects.shown, ...(showMore ? ixlSubjects.more : [])]).map((x) => (
@@ -384,7 +394,7 @@ function AddFromIxl() {
   async function setClassGrade() {
     setError('');
     try {
-      await apiFetch(`/api/v1/classes/${classId}`, { method: 'PUT', body: JSON.stringify({ grade_level: ixlGrade }) });
+      await updateClass(classId, { grade_level: ixlGrade });
       setGradeSet(ixlGrade);
     } catch (e) { setError(e.message); }
   }
@@ -505,7 +515,7 @@ function AddFromIxl() {
                     : <>Choose your {grid.subject} class at the top, or open {cls?.subject} with the buttons above.</>}
                 </p>
               )}
-              {skills.length > 0 && gradeMismatch && (
+              {skills.length > 0 && gradeMismatch && !regradeCandidate && (
                 <p className="text-[12.5px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
                   This class is set to grade {classGrade}, but your IXL Score Grid is grade {ixlGrade}, so its units would not line up.{' '}
                   <button type="button" onClick={setClassGrade} className="font-extrabold underline">Set {cls?.name || 'this class'} to grade {ixlGrade}</button>
