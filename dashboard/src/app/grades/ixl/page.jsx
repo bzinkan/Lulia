@@ -165,6 +165,7 @@ function AddFromIxl() {
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
   const [chosenFor, setChosenFor] = useState(null);
+  const [doneIds, setDoneIds] = useState([]);
   const [view, setView] = useState(null);
 
   useEffect(() => {
@@ -258,6 +259,9 @@ function AddFromIxl() {
     try {
       const body = ixlPayload(grid, chosen, matched.matches, rule);
       setResult(await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) }));
+      const done = [...new Set([...doneIds, classId])];
+      setDoneIds(done);
+      try { window.sessionStorage.setItem(`lulia.ixl.done.${gridGrade(grid)}`, JSON.stringify(done)); } catch { /* private mode */ }
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
 
@@ -267,18 +271,55 @@ function AddFromIxl() {
   const unitBlocked = canUnit ? null : !unit?.codes?.length ? 'units' : grid?.from === 'file' ? 'file' : 'standards';
   const ixlGrade = gridGrade(grid);
   const classGrade = gradeSet || String(cls?.grade_level ?? '').trim().toUpperCase();
-  // The teacher's other classes of this grade, in another subject: what to read from IXL next.
-  const nextSubjects = (classes || []).filter((c) => ixlGrade
-    && String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === ixlGrade
-    && subjectKind(c.subject) && subjectKind(c.subject) !== subjectKind(grid?.subject || cls?.subject));
-  // Other subjects to read from IXL: the ones the teacher has classes in; with none, every subject IXL offers.
-  const mineKinds = new Set((classes || []).map((c) => subjectKind(c.subject)).filter(Boolean));
-  const otherSubjects = (grid?.subjects || []).filter((x) => x.id !== grid.subjectId);
-  const switchTo = otherSubjects.some((x) => mineKinds.has(subjectKind(x.name)))
-    ? otherSubjects.filter((x) => mineKinds.has(subjectKind(x.name))) : otherSubjects;
+  // The grade's classes as one row of buttons: the class this reading fills, the other classes of the same subject
+  // (another section), and a button for each other subject that opens IXL's grid on it; the bookmark brings that back
+  // here. Each class is ticked once its scores are added in this browser session. With no class for another subject,
+  // the subjects IXL offers, so the next step is never a dead end.
+  const sameGrade = (c) => ixlGrade && String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === ixlGrade;
+  const readingKind = subjectKind(grid?.subject);
+  const ixlIdFor = (kind) => (grid?.subjects || []).find((x) => subjectKind(x.name) === kind)?.id;
+  const gradeClasses = (classes || []).filter((c) => sameGrade(c) && subjectKind(c.subject))
+    .map((c) => ({ c, kind: subjectKind(c.subject), ixl: ixlIdFor(subjectKind(c.subject)), done: doneIds.includes(c.class_id),
+      here: c.class_id === classId, same: subjectKind(c.subject) === readingKind }))
+    .filter((x) => x.same || x.ixl !== undefined);
+  const otherSubjectClasses = gradeClasses.filter((x) => !x.same);
+  const ixlOnly = !otherSubjectClasses.length && grid?.from === 'page'
+    ? (grid.subjects || []).filter((x) => x.id !== grid.subjectId) : [];
   const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
     && subjectKind(grid.subject) !== subjectKind(cls?.subject));
   const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
+
+  useEffect(() => {
+    if (!ixlGrade) { setDoneIds([]); return; }
+    try { setDoneIds(JSON.parse(window.sessionStorage.getItem(`lulia.ixl.done.${ixlGrade}`) || '[]')); } catch { setDoneIds([]); }
+  }, [ixlGrade]);
+
+  const pill = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold';
+  const subjectButtons = (onlyNext) => (
+    <>
+      {gradeClasses.filter((x) => !onlyNext || (!x.same && !x.done)).map((x) => {
+        const label = `${x.c.name} · ${IXL_SUBJECT[x.kind] || x.c.subject}`;
+        if (x.same && x.here) {
+          return <span key={x.c.class_id} className={pill} style={{ background: 'var(--teal)', color: 'white' }}>
+            {x.done ? <Check className="w-4 h-4" /> : null}{label}{x.done ? ' · added' : ' · filling now'}</span>;
+        }
+        if (x.same) {
+          return <button key={x.c.class_id} type="button" onClick={() => setClassId(x.c.class_id)} className={pill}
+            style={{ background: 'white', border: '2px solid var(--teal)', color: 'var(--text-dark)' }}>
+            {x.done ? <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> : null}Fill {x.c.name} too</button>;
+        }
+        return <a key={x.c.class_id} href={scoreGridUrl(x.ixl, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className={pill}
+          style={x.done ? { background: 'white', border: '2px solid var(--sage)', color: 'var(--text-dark)' } : { background: 'var(--coral)', color: 'white' }}>
+          {x.done ? <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> : null}{label}{x.done ? ' · added' : ''}
+          {!x.done && <> · open in IXL <ExternalLink className="w-3.5 h-3.5" /></>}</a>;
+      })}
+      {!onlyNext && ixlOnly.map((x) => (
+        <a key={x.id} href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className={pill}
+          style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--coral)' }}>
+          {x.name} · open in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
+      ))}
+    </>
+  );
 
   async function setClassGrade() {
     setError('');
@@ -338,18 +379,19 @@ function AddFromIxl() {
             {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
             <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
           </p>
-          {switchTo.length > 0 && (
-            <p className="text-[13px] -mt-2" style={{ color: 'var(--text-mid)' }}>
-              Another subject:{' '}
-              {switchTo.map((x, i) => (
-                <span key={x.id}>
-                  {i > 0 && ' · '}
-                  <a href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold"
-                    style={{ color: 'var(--coral)' }}>Open {x.name} in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
-                </span>
-              ))}
-              , then click <b>{IXL_BOOKMARK_NAME}</b> there. It comes back to this tab.
-            </p>
+          {(gradeClasses.length > 1 || otherSubjectClasses.length > 0 || ixlOnly.length > 0) && (
+            <div className="rounded-2xl p-3 space-y-2" style={card}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-extrabold mr-1" style={{ color: 'var(--text-dark)' }}>
+                  {ixlGrade ? `Grade ${ixlGrade}` : 'Your classes'}:</span>
+                {subjectButtons(false)}
+              </div>
+              <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                {ixlOnly.length > 0 && !otherSubjectClasses.length
+                  ? <>To file another subject, add a class for it in Lulia first. </> : null}
+                An orange button opens that subject&apos;s Score Grid in IXL; click <b>{IXL_BOOKMARK_NAME}</b> there and it comes back to this tab.
+              </p>
+            </div>
           )}
           <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />
 
@@ -526,17 +568,12 @@ function AddFromIxl() {
                     {c.kept ? `, ${c.kept} you typed yourself left as they were` : ''}{c.new ? '' : ' (updated)'}</li>
                 ))}
               </ul>
-              {nextSubjects.length > 0 && (
-                <p className="mt-2 rounded-xl px-3 py-2" style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>
-                  <b>Next: {nextSubjects.map((c) => `${IXL_SUBJECT[subjectKind(c.subject)] || c.subject} for ${c.name}`).join(', ')}.</b> On your IXL tab, choose{' '}
-                  {nextSubjects.length === 1 ? <b>{IXL_SUBJECT[subjectKind(nextSubjects[0].subject)] || nextSubjects[0].subject}</b> : 'that subject'} in the <b>Subject</b> menu and click{' '}
-                  <b>{IXL_BOOKMARK_NAME}</b> again. Lulia opens here with it.
-                  {nextSubjects.length === 1 && grid?.subjects?.some((x) => subjectKind(x.name) === subjectKind(nextSubjects[0].subject)) && (
-                    <> <a href={scoreGridUrl(grid.subjects.find((x) => subjectKind(x.name) === subjectKind(nextSubjects[0].subject)).id, grid.grades)}
-                      target="lulia-ixl-source" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold" style={{ color: 'var(--coral)' }}>
-                      Open {IXL_SUBJECT[subjectKind(nextSubjects[0].subject)]} in IXL <ExternalLink className="w-3.5 h-3.5" /></a></>
-                  )}
-                </p>
+              {otherSubjectClasses.some((x) => !x.done) && (
+                <div className="mt-2 rounded-xl px-3 py-2 flex flex-wrap items-center gap-2" style={{ background: 'var(--cream)' }}>
+                  <b style={{ color: 'var(--text-dark)' }}>Next:</b>
+                  {subjectButtons(true)}
+                  <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>then click <b>{IXL_BOOKMARK_NAME}</b> there.</span>
+                </div>
               )}
               <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
             </div>
