@@ -9,16 +9,17 @@ import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
+import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
-  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, ixlBookmarkHref, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
 const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
-const BOOKMARK_READY = 'lulia.ixlBookmark';
+const BOOKMARK_READY = LULIA_BOOKMARK_READY;
 const matchKey = (classId) => `lulia.ixl.match.${classId}`;
 
 function IxlMark({ size = 18 }) {
@@ -37,10 +38,10 @@ function Setup({ onFile }) {
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => { try { setReady(window.localStorage.getItem(BOOKMARK_READY) === '1'); } catch { /* private mode */ } }, []);
-  useEffect(() => { link.current?.setAttribute('href', ixlBookmarkHref(window.location.origin)); }, [ready]);
+  useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
   const keep = (value) => { setReady(value); try { window.localStorage.setItem(BOOKMARK_READY, value ? '1' : '0'); } catch { /* private mode */ } };
   async function copy() {
-    try { await navigator.clipboard.writeText(ixlBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
+    try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
   }
   return (
     <div className="rounded-2xl p-5 space-y-4" style={card}>
@@ -53,7 +54,7 @@ function Setup({ onFile }) {
               className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
               style={{ background: 'var(--coral)', color: 'white' }}>{IXL_BOOKMARK_NAME}</a>
             <span className="block text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
-              Already have an older one? Right-click it on your bar and choose Delete first.
+              Already have 🟧 Lulia Fill or 🟧 Lulia IXL? Right-click it on your bar and choose Delete: this one does both.
               No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
               <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
               {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {IXL_BOOKMARK_NAME} and paste it as the URL.</> : '.'}

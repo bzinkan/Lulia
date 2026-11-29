@@ -1,5 +1,5 @@
 'use client';
-// A first-time picture of the two moves a Lulia bookmark asks for (🟧 Lulia Fill, 🟧 Lulia IXL). Chrome hides the
+// A first-time picture of the two moves the 🟧 Lulia bookmark asks for. Chrome hides the
 // bookmarks bar until it is asked to show it (Brian, 2026-11-29: "Always show bookmarks bar" is off by default), so the
 // picture first shows the bar coming in with Ctrl+Shift+B, then the orange button dragged up onto it. Drawn here, so
 // there is no video to load; it holds still on the finished picture for anyone who asks for less motion.

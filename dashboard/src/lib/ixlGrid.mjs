@@ -6,7 +6,8 @@
 // gets Lulia's own student IDs.
 import { csvRows } from '../components/report-share/reportImport.mjs';
 
-export const IXL_BOOKMARK_NAME = '🟧 Lulia IXL';
+// The one 🟧 Lulia bookmark reads IXL and fills OptionC (luliaBookmark.mjs); this is its name everywhere.
+export const IXL_BOOKMARK_NAME = '🟧 Lulia';
 export const SCORE_GRID_URL = 'https://www.ixl.com/analytics/score-grid';
 export const IXL_ICON = 'https://www.ixl.com/favicon.ico';
 export const READY = 'lulia-ixl-ready';
