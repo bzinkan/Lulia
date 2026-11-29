@@ -105,10 +105,12 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
         state = paper.get("state") or ("approved" if paper.get("approved_at") else "draft")
         return {"state": state, "earned": _num(paper.get("earned")), "possible": _num(paper.get("possible")),
                 "submission_id": paper.get("submission_id")}
+    ixl = mark.get("detail") if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "ixl" else None
     if mark and mark.get("status") == "score":
-        return {"state": "typed", "earned": _num(mark.get("points")), "possible": column.get("possible")}
+        cell = {"state": "typed", "earned": _num(mark.get("points")), "possible": column.get("possible")}
+        return {**cell, "ixl": ixl} if ixl else cell
     if mark and mark.get("status") == "missing":
-        return {"state": "missing", "auto": False}
+        return {"state": "missing", "auto": False, **({"ixl": ixl} if ixl else {})}
     if column.get("kind") == "sheet" and column.get("scanned"):
         return {"state": "missing", "auto": True}
     return {"state": "empty"}
@@ -317,13 +319,13 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         )
         all_papers = _rows(cur)
         cur.execute(
-            """SELECT column_id::text, title, category, points_possible, due_date, created_at, hidden
+            """SELECT column_id::text, title, category, points_possible, due_date, created_at, hidden, source
                FROM gradebook_columns WHERE class_id = %(c)s::uuid AND teacher_id = %(t)s::uuid AND assignment_id IS NULL""",
             args,
         )
         added = _rows(cur)
         cur.execute(
-            """SELECT m.student_id::text, m.status, m.points, gc.column_id::text, gc.assignment_id::text
+            """SELECT m.student_id::text, m.status, m.points, m.detail, gc.column_id::text, gc.assignment_id::text
                FROM gradebook_marks m JOIN gradebook_columns gc ON gc.column_id = m.column_id
                WHERE gc.class_id = %(c)s::uuid AND gc.teacher_id = %(t)s::uuid""",
             args,
@@ -369,13 +371,14 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                         "title": row.get("title") or "Grade", "template": None,
                         "category": row.get("category") or "classwork", "date": day.isoformat() if day else None,
                         "possible": float(row["points_possible"]) if row.get("points_possible") else None,
-                        "hidden": bool(row.get("hidden")), "scanned": False})
+                        "hidden": bool(row.get("hidden")), "scanned": False,
+                        **({"source": _ixl_source(row["source"])} if _ixl_source(row.get("source")) else {})})
     columns.sort(key=lambda c: (c["date"] or "", c["key"]), reverse=True)
 
     marks: dict[tuple, dict] = {}
     for m in mark_rows:
         key = f"s:{m['assignment_id']}" if m.get("assignment_id") else f"c:{m['column_id']}"
-        marks[(key, m["student_id"])] = {"status": m["status"], "points": m.get("points")}
+        marks[(key, m["student_id"])] = {"status": m["status"], "points": m.get("points"), "detail": m.get("detail")}
 
     roster = sheet_codes.roster(conn, class_id)
     listed = {s["student_id"] for s in roster}
@@ -397,6 +400,13 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
     data["standards"] = _standards(conn, teacher_id, class_id, [c["assignment_id"] for c in columns if c["kind"] == "sheet"],
                                    roster)
     return data
+
+
+def _ixl_source(source) -> Optional[dict]:
+    """What the page shows about a column read from IXL (Phase 104): the skill and the dates it was read for."""
+    if not isinstance(source, dict) or source.get("provider") != "ixl":
+        return None
+    return {k: source.get(k) for k in ("provider", "skill", "code", "name", "start", "end")}
 
 
 def _standards(conn, teacher_id: str, class_id: str, assignment_ids: list[str], roster: list[dict]) -> dict:

@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 104 — IXL skills into the gradebook in one click (2026-11-29)
+
+Brian wanted the IXL Score Grid upload made quick ("seems like a lot of clicking and work for the teacher... whole point is to make it easy and quick"), with IXL's own icon so teachers are not confused, and IXL graded the way he grades it: a SmartScore goal, or enough questions ("Sometimes a student just can't get to a SmartScore of 80 even after 100 questions").
+
+- **What IXL's files hold.** His real Score Grid export has one row a skill and one column a student, SmartScores only. The Student Usage print lists questions per skill only for each student's latest session (60 skill rows across 291 sessions). The Skill Score Chart has questions and time, but one skill at a time. The Score Grid page itself already holds every student's SmartScore, questions answered and seconds on every skill (its hover shows them), in the report its React page draws from.
+- **🟧 Lulia IXL**, a bookmark like 🟧 Lulia Fill: clicked on IXL's Score Grid it reads that report (names, skills with their code and permanent ID, the three numbers, the date range; IXL's student ID numbers are left on the page), opens Lulia's **Add from IXL** (`/grades/ixl`) and hands the reading only to that window, once it says it is ready (`dashboard/src/lib/ixlGrid.mjs`).
+- **Add from IXL** matches names to the class list in the browser (a full name that is one student on each side; a pick the teacher makes is remembered on that computer; two IXL students with one name are never guessed), ticks the skills most of the class practised, and grades each student by the class's rule: full credit at the SmartScore goal or at the questions goal, otherwise the better of the two shares. A class with no students can take IXL's list. The Score Grid's exported file works too, with SmartScores only.
+- **The gradebook** gets one column a skill, marked with IXL's icon; each cell's hover says what it came from ("SmartScore 52 · 110 questions · 45 min (Answered 110 questions)"). Reading the same skill again updates its column; a score the teacher typed is never changed (`tools/ixl_grades.py`, `PUT /gradebook/classes/{id}/ixl`, alembic 0049: `gradebook_columns.source`, `gradebook_marks.detail`, `gradebook_settings.ixl_rule`).
+
+No model is called, and no student's name reaches the server's IXL route. Checked end to end with made-up students on a stand-in Score Grid at IXL's own address. Not checked: Brian's real Score Grid through the bookmark in his personal Chrome profile. Tests: `tests/test_ixl_grades.py`, `dashboard/tests/ixlGrid.test.mjs`.
+
 ## Phase 103 — A worksheet Lulia did not make, scanned and graded (2026-11-29)
 
 Brian: "Can you implement the uploading of a non-Lulia worksheet and putting the QR codes or bubbles on them?" He wanted it to keep its own look ("all Lulia is doing is adding QR code or bubbles to it"), and the AI to write the answer key from the questions.

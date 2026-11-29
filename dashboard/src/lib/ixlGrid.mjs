@@ -1,0 +1,258 @@
+// "🟧 Lulia IXL" (Phase 104): a bookmark the teacher keeps in the bookmarks bar, clicked on IXL's Score Grid. IXL's
+// page already holds, for every student and skill, the SmartScore, the questions answered and the time spent (the
+// grid's own hover shows them); its exported file has the SmartScores only. The bookmark reads what the page holds,
+// opens Lulia's Add from IXL, and hands the reading to that window alone (decision 54: IXL's pages are read by code,
+// and students never reach a model). Names are matched to the class list here, in the teacher's browser; the server
+// gets Lulia's own student IDs.
+import { csvRows } from '../components/report-share/reportImport.mjs';
+
+export const IXL_BOOKMARK_NAME = '🟧 Lulia IXL';
+export const SCORE_GRID_URL = 'https://www.ixl.com/analytics/score-grid';
+export const IXL_ICON = 'https://www.ixl.com/favicon.ico';
+export const READY = 'lulia-ixl-ready';
+export const GRID = 'lulia-ixl-grid';
+export const IXL_ORIGIN = /^https:\/\/(?:[a-z0-9-]+\.)*ixl\.com$/;
+
+// Runs on IXL's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line comments,
+// because the bookmark's address is this code on one line. It finds the page's own report through the React tree of
+// the score cells (the store the page draws from), keeps only names, skills and the three numbers, and gives them to
+// the Lulia window it opened, once that window says it is ready.
+export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
+  var LULIA = '__LULIA_ORIGIN__';
+  var say = function (m) { window.alert('Lulia IXL: ' + m); };
+  if (!/(^|\.)ixl\.com$/.test(location.hostname) || location.pathname.indexOf('/analytics/score-grid') !== 0) {
+    say('Open your IXL Score Grid (Analytics, then Scores), then click this bookmark again.');
+    return;
+  }
+  var store = null;
+  var els = document.querySelectorAll('.score-grid-cell, .skill-row');
+  for (var i = 0; i < els.length && !store; i++) {
+    var key = Object.keys(els[i]).filter(function (k) { return k.indexOf('__reactFiber') === 0; })[0];
+    var f = key ? els[i][key] : null;
+    for (var hops = 0; f && !store && hops < 80; hops++) {
+      var p = f.memoizedProps;
+      if (p && p.store && typeof p.store.getState === 'function') { store = p.store; }
+      f = f.return;
+    }
+  }
+  var st = store ? store.getState() : null;
+  var rep = st && st.scoreGridReport && st.scoreGridReport.data && st.scoreGridReport.data.reportJson;
+  if (!rep || !rep.studentLegend || !rep.table) {
+    say('The Score Grid has not finished loading, or it shows no students. Wait a moment, then click again.');
+    return;
+  }
+  var range = (st.reportCommons && st.reportCommons.globalOptions && st.reportCommons.globalOptions.dateRange) || {};
+  var day = function (d) {
+    return d && d._year ? d._year + '-' + ('0' + d._month).slice(-2) + '-' + ('0' + d._day).slice(-2) : null;
+  };
+  var students = rep.studentLegend.map(function (s) {
+    return { id: String(s.userId), first: String(s.firstName || ''), last: String(s.lastName || '') };
+  });
+  var skills = [];
+  rep.table.forEach(function (g) {
+    (g.categories || []).forEach(function (c) {
+      (c.skills || []).forEach(function (k) {
+        var cells = [];
+        Object.keys(k.studentMap || {}).forEach(function (id) {
+          var v = k.studentMap[id];
+          if (v && typeof v.score === 'number') { cells.push([String(v.userId || id), v.score, v.questionsAnswered, v.secondsSpent]); }
+        });
+        if (cells.length) {
+          skills.push({ skill: String(k.permacode || ''), code: String(k.enhancedSkillCode || k.skillCode || ''),
+            name: String(k.taglessSkillName || k.skillName || ''), category: String(c.categoryName || ''),
+            grade: String(g.gradeShortOrdinal || ''), cells: cells });
+        }
+      });
+    });
+  });
+  var grid = { kind: 'lulia-ixl-grid', version: 1, start: day(range.localStartDateIncl), end: day(range.localEndDateIncl),
+    students: students, skills: skills };
+  var w = window.open(LULIA + '/grades/ixl', 'lulia-ixl');
+  if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); return; }
+  var sent = false;
+  var hear = function (e) {
+    if (sent || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
+    sent = true;
+    window.removeEventListener('message', hear);
+    w.postMessage({ type: 'lulia-ixl-grid', grid: grid }, LULIA);
+  };
+  window.addEventListener('message', hear);
+  setTimeout(function () { window.removeEventListener('message', hear); }, 180000);
+}`;
+
+/** The bookmark's address for this Lulia (its origin is where the reading goes, and the only place it can go). */
+export function ixlBookmarkHref(origin) {
+  if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(String(origin || ''))) throw new Error('Lulia origin');
+  const code = ('(' + IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', origin) + ')()').replace(/\s+/g, ' ');
+  return 'javascript:' + code.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
+}
+
+const LIMITS = { students: 300, skills: 1500, text: 160 };
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SKILL = /^[A-Za-z0-9]{2,10}$/;
+const text = (v, n = LIMITS.text) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+
+/** What arrived from IXL's page, checked again here: the page decides nothing about what Lulia keeps. Null if it is
+ * not a reading. Only names, skills and the three numbers survive. */
+export function cleanGrid(raw) {
+  if (!raw || raw.kind !== GRID || raw.version !== 1 || !Array.isArray(raw.students) || !Array.isArray(raw.skills)) return null;
+  if (raw.students.length > LIMITS.students || raw.skills.length > LIMITS.skills) return null;
+  const students = [];
+  const ids = new Set();
+  for (const s of raw.students) {
+    const id = text(s?.id, 24);
+    if (!/^\d{1,20}$/.test(id) || ids.has(id)) continue;
+    ids.add(id);
+    students.push({ id, first: text(s.first, 60), last: text(s.last, 60), name: text(`${text(s.first, 60)} ${text(s.last, 60)}`) });
+  }
+  const skills = [];
+  const seen = new Set();
+  for (const k of raw.skills) {
+    const skill = text(k?.skill, 10);
+    if (!SKILL.test(skill) || seen.has(skill) || !Array.isArray(k.cells)) continue;
+    seen.add(skill);
+    const cells = [];
+    for (const c of k.cells.slice(0, LIMITS.students)) {
+      if (!Array.isArray(c) || !ids.has(String(c[0]))) continue;
+      const score = Number.isInteger(c[1]) && c[1] >= 0 && c[1] <= 100 ? c[1] : null;
+      if (score === null) continue;
+      cells.push({ id: String(c[0]), score, questions: count(c[2]), seconds: count(c[3]) });
+    }
+    if (cells.length) skills.push({ skill, code: text(k.code, 16), name: text(k.name) || skill, category: text(k.category),
+      grade: text(k.grade, 16), cells });
+  }
+  if (!students.length) return null;
+  return { from: 'page', start: DAY.test(raw.start || '') ? raw.start : null, end: DAY.test(raw.end || '') ? raw.end : null,
+    students, skills };
+}
+
+/** The Score Grid's exported file (Report view: one row a skill, one column a student) as the same reading, with
+ * SmartScores only: the file has no questions or time, so a questions goal cannot apply to it. */
+export function gridFromCsv(textIn) {
+  const rows = csvRows(String(textIn || '').replace(/^﻿/, ''));
+  const head = rows.findIndex((r) => r.some((h) => /^permanent skill id$/i.test(String(h).trim())));
+  if (head < 0) throw new Error('This is not an IXL Score Grid file. In IXL, open Scores › Score Grid, press Export and choose Report view.');
+  const header = rows[head].map((h) => String(h).trim());
+  const at = (re) => header.findIndex((h) => re.test(h));
+  const idCol = at(/^permanent skill id$/i), nameCol = at(/^skill name$/i), codeCol = at(/skill code$/i), catCol = at(/^category$/i);
+  const fixed = new Set([idCol, nameCol, codeCol, catCol].filter((i) => i >= 0));
+  const students = [];
+  header.forEach((h, i) => {
+    if (!fixed.has(i) && h) students.push({ id: String(i), first: '', last: '', name: text(h), column: i });
+  });
+  if (!students.length) throw new Error('This Score Grid file has no students in it.');
+  const skills = [];
+  for (const row of rows.slice(head + 1)) {
+    const skill = text(row[idCol] || '', 10);
+    if (!SKILL.test(skill)) continue;
+    const cells = [];
+    for (const s of students) {
+      const v = String(row[s.column] ?? '').trim();
+      if (/^(?:100|\d{1,2})$/.test(v)) cells.push({ id: s.id, score: Number(v), questions: null, seconds: null });
+    }
+    if (cells.length) skills.push({ skill, code: text(row[codeCol] || '', 16), name: text(row[nameCol] || '') || skill,
+      category: text(row[catCol] || ''), grade: '', cells });
+  }
+  return { from: 'file', start: null, end: null, students: students.map(({ column, ...s }) => s), skills };
+}
+
+/** One student's points on one skill, by the class's rule. The same arithmetic as tools/ixl_grades.grade. */
+export function gradeCell(score, questions, rule) {
+  const goal = rule.goal, need = rule.questions || null, points = Number(rule.points);
+  const byScore = Math.min(Math.max(score, 0) / goal, 1);
+  const byWork = need ? Math.min(Math.max(questions || 0, 0) / need, 1) : 0;
+  const earned = Math.floor(points * Math.max(byScore, byWork) * 10 + 0.5 + 1e-9) / 10;
+  let why;
+  if (byScore >= 1) why = `Reached a SmartScore of ${goal}`;
+  else if (need && byWork >= 1) why = `Answered ${questions} questions`;
+  else if (need && byWork > byScore) why = `${questions} of ${need} questions`;
+  else why = `SmartScore ${score} of ${goal}`;
+  return { points: earned, why };
+}
+
+export function nameKey(value) {
+  const name = String(value || '').trim();
+  const parts = name.split(',');
+  const ordered = parts.length === 2 ? `${parts[1]} ${parts[0]}` : name;
+  return ordered.normalize('NFKC').toLowerCase().replace(/[’‘`]/g, "'").replace(/[.]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** IXL's students matched to the class list. A full name that names exactly one student on each side matches by
+ * itself; a pick the teacher made before (``saved``: IXL id to Lulia student id) wins. Everyone else is left for the
+ * teacher, never guessed. */
+export function matchStudents(students, roster, saved = {}) {
+  const byName = new Map();
+  for (const r of roster) {
+    const key = nameKey(r.display_name);
+    if (!key) continue;
+    byName.set(key, byName.has(key) ? null : r.student_id);
+  }
+  const ixlCount = new Map();
+  for (const s of students) ixlCount.set(nameKey(s.name), (ixlCount.get(nameKey(s.name)) || 0) + 1);
+  const inClass = new Set(roster.map((r) => r.student_id));
+  const matches = {};
+  const taken = new Set();
+  for (const s of students) {
+    if (saved[s.id] && inClass.has(saved[s.id]) && !taken.has(saved[s.id])) { matches[s.id] = saved[s.id]; taken.add(saved[s.id]); }
+  }
+  for (const s of students) {
+    if (matches[s.id] || saved[s.id] === 'skip') continue;
+    const key = nameKey(s.name);
+    const sid = ixlCount.get(key) === 1 ? byName.get(key) : null;
+    if (sid && !taken.has(sid)) { matches[s.id] = sid; taken.add(sid); }
+  }
+  return {
+    matches,
+    unmatched: students.filter((s) => !matches[s.id]),
+    unused: roster.filter((r) => !taken.has(r.student_id)),
+  };
+}
+
+/** The skills the class's own students practised in these dates, most practised first. */
+export function practicedSkills(grid, matches) {
+  const mine = new Set(Object.keys(matches));
+  return grid.skills
+    .map((k, order) => {
+      const cells = k.cells.filter((c) => mine.has(c.id));
+      const total = cells.reduce((sum, c) => sum + c.score, 0);
+      return { ...k, order, count: cells.length, average: cells.length ? Math.round(total / cells.length) : null };
+    })
+    .filter((k) => k.count > 0)
+    .sort((a, b) => b.count - a.count || a.order - b.order);
+}
+
+/** What goes to the server: Lulia's student IDs, never a name. */
+export function ixlPayload(grid, chosen, matches, rule) {
+  const pick = new Set(chosen);
+  const skills = grid.skills.filter((k) => pick.has(k.skill));
+  const cells = [];
+  for (const k of skills) {
+    for (const c of k.cells) {
+      if (matches[c.id]) cells.push({ student_id: matches[c.id], skill: k.skill, score: c.score, questions: c.questions, seconds: c.seconds });
+    }
+  }
+  return {
+    rule: { goal: rule.goal, questions: rule.questions || null, points: Number(rule.points), category: rule.category || 'classwork' },
+    start: grid.start, end: grid.end,
+    skills: skills.map((k) => ({ skill: k.skill, code: k.code, name: k.name, grade: k.grade || null })),
+    cells,
+    students: [...new Set(Object.values(matches))],
+  };
+}
+
+export function minutes(seconds) {
+  if (seconds === null || seconds === undefined) return '';
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr ${m % 60} min`;
+}
+
+/** What a cell filled from IXL was worked out from, for its hover text. */
+export function ixlNote(ixl) {
+  if (!ixl) return '';
+  if (ixl.smart_score === undefined || ixl.smart_score === null) return 'No practice on this skill in the dates read from IXL';
+  const parts = [`SmartScore ${ixl.smart_score}`];
+  if (ixl.questions !== null && ixl.questions !== undefined) parts.push(`${ixl.questions} questions`);
+  if (ixl.seconds !== null && ixl.seconds !== undefined) parts.push(minutes(ixl.seconds));
+  return parts.join(' · ') + (ixl.why ? ` (${ixl.why})` : '');
+}

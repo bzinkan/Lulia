@@ -1424,3 +1424,11 @@ CREATE TABLE gradebook_comments (
 );
 CREATE UNIQUE INDEX idx_gradebook_comments_student_term
     ON gradebook_comments (class_id, student_id, COALESCE(term_id, '00000000-0000-0000-0000-000000000000'::uuid));
+
+-- IXL skills in the gradebook (Phase 104, alembic 0049): where a column came from, what a cell Lulia filled was
+-- worked out from (a cell the teacher typed has none), and the class's way of grading IXL.
+ALTER TABLE gradebook_columns ADD COLUMN IF NOT EXISTS source JSONB;
+ALTER TABLE gradebook_marks ADD COLUMN IF NOT EXISTS detail JSONB;
+ALTER TABLE gradebook_settings ADD COLUMN IF NOT EXISTS ixl_rule JSONB;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gradebook_columns_ixl_skill
+    ON gradebook_columns (class_id, (source->>'skill')) WHERE source->>'provider' = 'ixl';

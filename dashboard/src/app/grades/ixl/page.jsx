@@ -1,0 +1,380 @@
+'use client';
+// Add from IXL (Phase 104). The 🟧 Lulia IXL bookmark, clicked on IXL's Score Grid, opens this page and hands it what
+// the grid holds: every student's SmartScore, questions answered and time on every skill. Names are matched to the
+// class list here, in the teacher's browser; the server gets Lulia's own student IDs and the class's way of grading
+// IXL, and fills one gradebook column a skill. The Score Grid's exported file works too, with SmartScores only.
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import { useClassContext } from '@/components/ClassContext';
+import {
+  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, cleanGrid, gradeCell, gridFromCsv,
+  ixlBookmarkHref, ixlPayload, matchStudents, minutes, practicedSkills,
+} from '@/lib/ixlGrid.mjs';
+
+const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
+const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
+const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
+const BOOKMARK_READY = 'lulia.ixlBookmark';
+const matchKey = (classId) => `lulia.ixl.match.${classId}`;
+
+function IxlMark({ size = 18 }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={IXL_ICON} alt="IXL" width={size} height={size} className="inline-block align-middle" />;
+}
+
+function day(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function Setup({ onFile }) {
+  const link = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { try { setReady(window.localStorage.getItem(BOOKMARK_READY) === '1'); } catch { /* private mode */ } }, []);
+  useEffect(() => { link.current?.setAttribute('href', ixlBookmarkHref(window.location.origin)); }, [ready]);
+  const keep = (value) => { setReady(value); try { window.localStorage.setItem(BOOKMARK_READY, value ? '1' : '0'); } catch { /* private mode */ } };
+  async function copy() {
+    try { await navigator.clipboard.writeText(ixlBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
+  }
+  return (
+    <div className="rounded-2xl p-5 space-y-4" style={card}>
+      <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
+        {!ready && (
+          <li>
+            <b style={{ color: 'var(--text-dark)' }}>Once:</b> drag this button up to your bookmarks bar.{' '}
+            <a ref={link} onClick={(e) => e.preventDefault()} draggable
+              className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
+              style={{ background: 'var(--coral)', color: 'white' }}>{IXL_BOOKMARK_NAME}</a>
+            <span className="block text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+              No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
+              <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
+              {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {IXL_BOOKMARK_NAME} and paste it as the URL.</> : '.'}
+              {' '}
+              <button type="button" onClick={() => keep(true)} className="font-bold underline">It&apos;s on my bar</button>
+            </span>
+          </li>
+        )}
+        <li>
+          Sign in to IXL, then{' '}
+          <a href={SCORE_GRID_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold"
+            style={{ color: 'var(--coral)' }}>
+            <IxlMark size={16} /> open your Score Grid <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          . Set <b>Date range</b> to the dates of the IXL you are grading.
+        </li>
+        <li>
+          Click <b>{IXL_BOOKMARK_NAME}</b> on the Score Grid. Lulia opens with every student&apos;s SmartScore, questions
+          answered and time, ready to add.
+        </li>
+      </ol>
+      {ready && (
+        <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+          The bookmark is on your bar on this computer.{' '}
+          <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
+        </p>
+      )}
+      <div className="pt-3 text-[12.5px]" style={{ borderTop: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+        <label className="inline-flex items-center gap-1.5 font-extrabold cursor-pointer" style={{ color: 'var(--coral)' }}>
+          <FileUp className="w-4 h-4" /> Or use the Score Grid&apos;s exported file
+          <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        </label>
+        <span className="block mt-1" style={{ color: 'var(--text-light)' }}>
+          The file has SmartScores only, so a questions goal cannot count. If clicking the bookmark does nothing, your
+          school&apos;s Chrome may block bookmarks like it; use a personal Chrome profile where your school allows it.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
+  const unmatched = matched.unmatched;
+  const [open, setOpen] = useState(false);
+  const found = Object.keys(matched.matches).length;
+  if (!roster.length) {
+    return (
+      <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
+        <p style={{ color: 'var(--text-dark)' }}>This class has no students yet.</p>
+        <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+          If your Score Grid shows more than this class, choose the class in IXL&apos;s Students filter first, then click the bookmark again.
+        </p>
+        <button type="button" disabled={adding} onClick={onAddAll}
+          className="mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold disabled:opacity-60">
+          {adding ? 'Adding…' : `Add the ${grid.students.length} students from IXL to this class`}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
+      <p style={{ color: 'var(--text-dark)' }}>
+        <b>{found} of your {roster.length} students</b> found in IXL.
+        {matched.unused.length > 0 && <> Not in this IXL reading: {matched.unused.map((r) => r.display_name || `#${r.class_number}`).join(', ')}.</>}
+      </p>
+      {unmatched.length > 0 && (
+        <div className="mt-2">
+          <button type="button" onClick={() => setOpen(!open)} className="font-extrabold text-[12.5px]" style={{ color: 'var(--coral)' }}>
+            {open ? 'Hide' : 'Show'} {unmatched.length} IXL {unmatched.length === 1 ? 'name' : 'names'} not matched
+          </button>
+          {open && (
+            <ul className="mt-2 space-y-1.5">
+              {unmatched.map((s) => (
+                <li key={s.id} className="flex items-center gap-2">
+                  <span className="min-w-[180px] font-bold" style={{ color: 'var(--text-dark)' }}>{s.name}</span>
+                  <select className="rounded-lg px-2 py-1 text-[12.5px]" style={{ border: '1px solid var(--border)' }}
+                    value="" onChange={(e) => onPick(s.id, e.target.value)}>
+                    <option value="">Not in this class</option>
+                    {matched.unused.map((r) => <option key={r.student_id} value={r.student_id}>{r.display_name || `#${r.class_number}`}</option>)}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddFromIxl() {
+  const params = useSearchParams();
+  const { classes, activeClassId } = useClassContext();
+  const [classId, setClassId] = useState(null);
+  const [grid, setGrid] = useState(null);
+  const [error, setError] = useState('');
+  const [setup, setSetup] = useState(null);
+  const [roster, setRoster] = useState([]);
+  const [saved, setSaved] = useState({});
+  const [chosen, setChosen] = useState([]);
+  const [rule, setRule] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    const asked = params.get('class');
+    const owned = (classes || []).map((c) => c.class_id);
+    setClassId((current) => current || (asked && owned.includes(asked) ? asked : activeClassId) || null);
+  }, [params, classes, activeClassId]);
+
+  // The bookmark opened this window: say ready to IXL's page, which then hands over its reading, once.
+  useEffect(() => {
+    try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
+    function hear(e) {
+      if (!IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
+      const clean = cleanGrid(e.data.grid);
+      if (clean) { setGrid(clean); setResult(null); setError(''); } else setError('What came from IXL was not a Score Grid Lulia can read.');
+    }
+    window.addEventListener('message', hear);
+    if (window.opener) window.opener.postMessage({ type: READY }, '*');
+    return () => window.removeEventListener('message', hear);
+  }, []);
+
+  useEffect(() => {
+    if (!classId) return;
+    setSetup(null); setRoster([]); setResult(null);
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { setSetup(d); setRule(d.rule); }).catch((e) => setError(e.message));
+    apiFetch(`/api/v1/classes/${classId}/students`).then((d) => setRoster((d.students || []).filter((s) => s.class_number >= 0))).catch(() => setRoster([]));
+    try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
+  }, [classId]);
+
+  const matched = useMemo(() => (grid ? matchStudents(grid.students, roster, saved) : null), [grid, roster, saved]);
+  const skills = useMemo(() => (grid && matched ? practicedSkills(grid, matched.matches) : []), [grid, matched]);
+  const columnSkills = useMemo(() => new Set((setup?.columns || []).map((c) => c.skill)), [setup]);
+
+  // Ticked to begin with: the skills most of the class practised in these dates, and any skill already a column.
+  useEffect(() => {
+    if (!skills.length) { setChosen([]); return; }
+    const found = Object.keys(matched?.matches || {}).length || 1;
+    setChosen(skills.filter((k) => k.count >= Math.max(2, Math.ceil(found / 2)) || columnSkills.has(k.skill)).map((k) => k.skill).slice(0, 8));
+  }, [skills, matched, columnSkills]);
+
+  async function readFile(file) {
+    setError('');
+    try { setGrid(gridFromCsv(await file.text())); setResult(null); } catch (e) { setError(e.message); }
+  }
+
+  function pick(ixlId, studentId) {
+    const next = { ...saved, [ixlId]: studentId || 'skip' };
+    setSaved(next);
+    try { window.localStorage.setItem(matchKey(classId), JSON.stringify(next)); } catch { /* private mode */ }
+  }
+
+  async function addAll() {
+    setAdding(true); setError('');
+    try {
+      const students = grid.students.map((s, i) => ({ class_number: i + 1, display_name: s.name }));
+      const d = await apiFetch(`/api/v1/classes/${classId}/students`, { method: 'PUT', body: JSON.stringify({ students }) });
+      setRoster((d.students || []).filter((s) => s.class_number >= 0));
+    } catch (e) { setError(e.message); } finally { setAdding(false); }
+  }
+
+  async function add() {
+    setBusy(true); setError('');
+    try {
+      const body = ixlPayload(grid, chosen, matched.matches, rule);
+      setResult(await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) }));
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+
+  const cls = (classes || []).find((c) => c.class_id === classId);
+  const shown = skills.filter((k) => chosen.includes(k.skill));
+  const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
+  const byStudent = matched ? Object.fromEntries(Object.entries(matched.matches).map(([ixl, sid]) => [sid, ixl])) : {};
+  const noQuestions = grid?.from === 'file';
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-6 space-y-4">
+      <Link href="/grades?view=gradebook" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
+        <ArrowLeft className="w-4 h-4" /> Gradebook
+      </Link>
+      <header className="flex items-center gap-3 flex-wrap">
+        <IxlMark size={28} />
+        <h1 className="font-serif text-3xl" style={{ color: 'var(--text-dark)' }}>Add from IXL</h1>
+        {(classes || []).length > 1 && (
+          <select value={classId || ''} onChange={(e) => setClassId(e.target.value)} className="rounded-xl px-3 py-2 text-[13px] font-bold"
+            style={{ border: '1px solid var(--border)' }} aria-label="Class">
+            {(classes || []).map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+          </select>
+        )}
+      </header>
+      {error && <p role="alert" className="rounded-xl px-3 py-2 text-[13px] font-bold" style={{ background: '#FDECEA', color: '#B42318' }}>{error}</p>}
+
+      {!grid && <Setup onFile={readFile} />}
+
+      {grid && matched && (
+        <>
+          <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
+            Read from your IXL {grid.from === 'file' ? 'Score Grid file' : 'Score Grid'}
+            {grid.start && grid.end ? <> for <b>{day(grid.start)} – {day(grid.end)}</b></> : null}
+            {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
+            <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
+          </p>
+          <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />
+
+          {roster.length > 0 && (
+            <div className="rounded-2xl p-4 space-y-3" style={card}>
+              <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
+              {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p> : (
+                <div className="grid sm:grid-cols-2 gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                  {skills.map((k) => (
+                    <label key={k.skill} className="flex items-start gap-2 text-[13px] cursor-pointer rounded-lg px-2 py-1 hover:bg-[var(--cream)]">
+                      <input type="checkbox" className="mt-1" checked={chosen.includes(k.skill)}
+                        onChange={(e) => setChosen(e.target.checked ? [...chosen, k.skill] : chosen.filter((x) => x !== k.skill))} />
+                      <span>
+                        <b style={{ color: 'var(--text-dark)' }}>{k.code} {k.name}</b>
+                        <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+                          {k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}
+                          {columnSkills.has(k.skill) ? ' · already in your gradebook' : ''}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <h2 className="font-extrabold text-[15px] pt-2" style={{ color: 'var(--text-dark)' }}>How you grade IXL</h2>
+              {rule && (
+                <div className="flex flex-wrap items-end gap-3 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
+                  <label>Full credit at SmartScore
+                    <input type="number" min="1" max="100" value={rule.goal} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, goal: Math.max(1, Math.min(100, Number(e.target.value) || 80)) })} />
+                  </label>
+                  <label>or after this many questions
+                    <input type="number" min="1" max="2000" value={rule.questions || ''} placeholder="Off" disabled={noQuestions}
+                      className={`${field} block mt-1 disabled:opacity-50`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, questions: e.target.value ? Math.max(1, Math.min(2000, Number(e.target.value))) : null })} />
+                  </label>
+                  <label>Points
+                    <input type="number" min="1" max="1000" value={rule.points} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, points: Math.max(0.5, Math.min(1000, Number(e.target.value) || 10)) })} />
+                  </label>
+                  <label>Kind of work
+                    <select value={rule.category} className="block mt-1 rounded-lg px-2 py-1.5 text-[13px] font-bold" style={{ border: '1px solid var(--border)' }}
+                      onChange={(e) => setRule({ ...rule, category: e.target.value })}>
+                      {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </label>
+                  <span className="text-[11.5px] font-semibold max-w-[300px]" style={{ color: 'var(--text-light)' }}>
+                    Otherwise the better of the two: SmartScore 60 of 80 is 75%{rule.questions ? `, 50 of ${rule.questions} questions is ${Math.round(5000 / rule.questions)}%` : ''}.
+                    Saved for this class.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {rule && shown.length > 0 && students.length > 0 && (
+            <div className="rounded-2xl overflow-x-auto" style={card}>
+              <table className="w-full text-[13px] border-collapse">
+                <thead>
+                  <tr style={{ background: 'var(--cream)' }}>
+                    <th className="text-left px-3 py-2 font-extrabold" style={{ color: 'var(--text-dark)' }}>Student</th>
+                    {shown.map((k) => <th key={k.skill} className="text-left px-3 py-2 font-extrabold min-w-[150px]" style={{ color: 'var(--text-dark)' }}>
+                      {k.code} <span className="font-semibold">{k.name}</span></th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {students.map((r) => (
+                    <tr key={r.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
+                      <td className="px-3 py-1.5 font-bold whitespace-nowrap" style={{ color: 'var(--text-dark)' }}>{r.display_name}</td>
+                      {shown.map((k) => {
+                        const c = k.cells.find((x) => x.id === byStudent[r.student_id]);
+                        if (!c) return <td key={k.skill} className="px-3 py-1.5 font-extrabold" style={{ color: '#C2412D' }}>Missing</td>;
+                        const g = gradeCell(c.score, c.questions, rule);
+                        return (
+                          <td key={k.skill} className="px-3 py-1.5" title={g.why}>
+                            <b style={{ color: 'var(--text-dark)' }}>{g.points}/{rule.points}</b>
+                            <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
+                              {[`SmartScore ${c.score}`, c.questions !== null ? `${c.questions} q` : null, minutes(c.seconds) || null].filter(Boolean).join(' · ')}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {result ? (
+            <div className="rounded-2xl p-4 text-[13.5px]" style={{ ...card, borderColor: 'var(--sage)' }}>
+              <p className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-dark)' }}><Check className="w-4 h-4" /> Added to the gradebook</p>
+              <ul className="mt-1.5 space-y-0.5" style={{ color: 'var(--text-mid)' }}>
+                {result.columns.map((c) => (
+                  <li key={c.key}>{c.title}: {c.filled} {c.filled === 1 ? 'score' : 'scores'}{c.missing ? `, ${c.missing} missing` : ''}
+                    {c.kept ? `, ${c.kept} you typed yourself left as they were` : ''}{c.new ? '' : ' (updated)'}</li>
+                ))}
+              </ul>
+              <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
+            </div>
+          ) : roster.length > 0 && (
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule}
+                className="action-primary px-4 py-2 rounded-xl text-[14px] font-extrabold disabled:opacity-60 inline-flex items-center gap-2">
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                Add {shown.length} {shown.length === 1 ? 'skill' : 'skills'} to the gradebook
+              </button>
+              <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                Reading the same skill again updates its column. A score you typed yourself is never changed.
+              </span>
+            </div>
+          )}
+        </>
+      )}
+      <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>
+        IXL is a trademark of IXL Learning. Lulia reads your Score Grid in your own browser; no student&apos;s name is sent to an AI.
+      </p>
+    </div>
+  );
+}
+
+export default function AddFromIxlPage() {
+  return <Suspense fallback={<div className="p-6"><Loader2 className="w-5 h-5 animate-spin" /></div>}><AddFromIxl /></Suspense>;
+}
