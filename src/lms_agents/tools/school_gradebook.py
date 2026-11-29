@@ -354,11 +354,13 @@ SYSTEMS: dict[str, dict] = {
     "optionc": {
         # Tried on a real OptionC Assignment Grades page on 2026-11-28 (a teacher's own test assignment, nothing saved):
         # a pasted column lands in one box; a score and Enter, or Tab, goes to the next student's Points box; a box
-        # filled by code is what Save Grades reads. So OptionC gets the Fill from Lulia bookmark.
+        # filled by code is what Save Grades reads. So OptionC gets the 🟧 Lulia Fill bookmark.
         "label": "OptionC", "short": "OptionC", "file": None, "own_file": None, "bookmark": True,
         "list_hint": "Open the assignment's grades page, select the student names down the left side and copy them.",
-        "tips": ["Fastest: press Copy for Fill from Lulia here, open the assignment's grades page in OptionC and click "
-                 "the Fill from Lulia bookmark. Check the yellow boxes, then press Save Grades.",
+        "tips": ["Fastest: press Copy for Lulia Fill here, open the assignment's grades page in OptionC and click "
+                 "the 🟧 Lulia Fill bookmark. Check the yellow boxes, then press Save Grades.",
+                 "A school-managed Chrome may block bookmarks that run code: clicking it then does nothing. Use a Chrome "
+                 "profile your school does not manage, or type the scores.",
                  "Or type them: click the first Points box, type a score and press Enter or Tab to go to the next "
                  "student. A pasted column does not work in OptionC: it lands in one box."],
     },

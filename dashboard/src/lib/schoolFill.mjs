@@ -1,4 +1,6 @@
-// "Fill from Lulia": a bookmark the teacher keeps in their browser's bookmarks bar (Phase 101).
+// "🟧 Lulia Fill": a bookmark the teacher keeps in their browser's bookmarks bar (Phase 101). A bookmark that runs code
+// always shows Chrome's grey globe (its icon comes from a website, and it opens none), and no page can add a bookmark by
+// itself, so the orange square in its name is the brand and the teacher drags it to the bar once.
 //
 // OptionC's score boxes take no pasted column: a pasted column lands in one box, run together. So Lulia copies the
 // scores with each student's name, and the bookmark, clicked on OptionC's Assignment Grades page, puts each score in
@@ -6,6 +8,9 @@
 // checks the boxes and saves. Nothing leaves the page; the scores come from the teacher's own clipboard.
 
 export const FILL_MARK = 'Lulia scores';
+
+/** The bookmark's name on the bar: it is the text of the button the teacher drags. */
+export const BOOKMARK_NAME = '🟧 Lulia Fill';
 
 /** What Lulia copies for the bookmark: a header line, then one "name<TAB>score" line per student with a score. */
 export function scoresForBookmark(preview) {
@@ -32,13 +37,13 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
   const say = (html) => { panel.querySelector('.lf-body').innerHTML = html; };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   panel.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
-    + '<b style="color:#D86C52">Fill from Lulia</b><button type="button" class="lf-close" style="border:0;background:none;font-size:18px;cursor:pointer">×</button></div>'
+    + '<b style="color:#D86C52">Lulia Fill</b><button type="button" class="lf-close" style="border:0;background:none;font-size:18px;cursor:pointer">×</button></div>'
     + '<div class="lf-body"></div>';
   doc.body.appendChild(panel);
   panel.querySelector('.lf-close').onclick = () => panel.remove();
   const table = doc.querySelector('#tblAssignmentGrades');
   if (!table) {
-    say('Open an assignment\'s grades page first (Grading &gt; Assignment Grades), then click Fill from Lulia again.');
+    say('Open an assignment\'s grades page first (Grading &gt; Assignment Grades), then click Lulia Fill again.');
     return;
   }
   say('<p style="margin:0 0 6px">Paste the scores you copied in Lulia:</p>'
@@ -51,7 +56,7 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
   const fill = (raw, anyway) => {
     const lines = String(raw || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
     if (!lines.length || !lines[0].startsWith(MARK)) {
-      say('That is not what Lulia copies. In Lulia, press <b>Copy for Fill from Lulia</b> on the column, then click the bookmark again.');
+      say('That is not what Lulia copies. In Lulia, press <b>Copy for Lulia Fill</b> on the column, then click the bookmark again.');
       return;
     }
     const [, title, possible] = lines[0].split('\t');
