@@ -103,6 +103,15 @@ def test_only_approved_and_typed_scores_go_and_every_blank_says_why():
     assert sg.copy_text(rows) == "7.5\n\n9\n\n\n"
 
 
+def test_lulias_own_list_stands_in_by_last_name():
+    roster = [{"student_id": "a", "class_number": 1, "name": "Maya Flint"}, {"student_id": "b", "class_number": 2, "name": "Jordan Reed"},
+              {"student_id": "c", "class_number": 3, "name": "Avery Stone"}, {"student_id": "d", "class_number": 4, "name": "Noah Vale"},
+              {"student_id": "e", "class_number": 5, "name": "ava gray"}, {"student_id": "f", "class_number": 6, "name": "Ayden Gray"}]
+    links = sg.lulia_links(roster)
+    assert [l["name"] for l in links] == ["Maya Flint", "ava gray", "Ayden Gray", "Jordan Reed", "Avery Stone", "Noah Vale"]
+    assert [l["position"] for l in links] == [1, 2, 3, 4, 5, 6] and all(l["school_id"] is None for l in links)
+
+
 def test_what_changed_since_the_last_send():
     rows = sg.column_rows(DATA, "s:q", LINKS)
     assert sg.changed_since(rows, None) == []
@@ -210,6 +219,26 @@ def school_book():
 
 def _url(cid, tail=""):
     return f"{BASE}/classes/{cid}/school{tail}"
+
+
+def test_without_a_school_list_lulias_own_list_is_used(school_book):
+    t, cid, key = school_book["a"], school_book["cid"], school_book["key"]
+    httpx.put(_url(cid), headers=_auth(t), json={"system": "optionc"}, timeout=30).raise_for_status()
+    r = httpx.get(_url(cid, f"/columns/{key}"), headers=_auth(t), timeout=30)
+    assert r.status_code == 200, r.text
+    p = r.json()
+    # Last-name order: Flint, Reed, Stone. Avery's paper is a draft, so it goes out empty.
+    assert p["list"] == "lulia" and [x["name"] for x in p["rows"]] == ["Maya Flint", "Jordan Reed", "Avery Stone"]
+    assert [x["value"] for x in p["rows"]] == ["7", "9", ""] and p["bookmark"] is True and p["numbers"] is False
+    # A gradebook that only imports a file Lulia makes asks for IDs; one with its own file to fill does not.
+    httpx.put(_url(cid), headers=_auth(t), json={"system": "aeries"}, timeout=30).raise_for_status()
+    p = httpx.get(_url(cid, f"/columns/{key}"), headers=_auth(t), timeout=30).json()
+    assert p["needs_numbers"] is True and p["numbers"] is False
+    r = httpx.get(_url(cid, f"/columns/{key}/file"), headers=_auth(t), timeout=30)
+    assert r.status_code == 409 and "student number" in r.json()["detail"]
+    httpx.put(_url(cid), headers=_auth(t), json={"system": "powerteacher_pro"}, timeout=30).raise_for_status()
+    p = httpx.get(_url(cid, f"/columns/{key}"), headers=_auth(t), timeout=30).json()
+    assert p["needs_numbers"] is False and p["own_file"]
 
 
 def test_the_school_list_is_read_paired_and_kept(school_book):

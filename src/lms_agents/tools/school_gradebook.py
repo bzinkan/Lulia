@@ -194,6 +194,15 @@ def pair(school_rows: list[dict], roster: list[dict]) -> list[dict]:
     return out
 
 
+def lulia_links(roster: list[dict]) -> list[dict]:
+    """Lulia's own class list standing in for the school's: each student as their own line, in last-name order, the
+    way most gradebooks list a class. ``roster`` rows carry ``student_id`` and ``name``."""
+    ordered = sorted(roster, key=lambda s: (first_last(s["name"])[1] or first_last(s["name"])[0], first_last(s["name"])[0],
+                                            s.get("class_number") or 0))
+    return [{"position": i, "name": s["name"], "school_id": None, "student_id": s["student_id"]}
+            for i, s in enumerate(ordered, start=1)]
+
+
 def clean_pairs(rows: list[dict], roster_ids: set[str]) -> list[dict]:
     """What the teacher saved, checked: each Lulia student at most once, only students of this class, and the
     school's order kept as given."""
@@ -324,7 +333,7 @@ SYSTEMS: dict[str, dict] = {
         "list_hint": "In the Grade Book, select the student names down the left side and copy them.",
         "tips": ["Infinite Campus has no score import for teachers, and a pasted column lands in one box.",
                  "Open the Grade Book, click the first student's score for the assignment, type it and press Enter "
-                 "to go down to the next student. The list here is in your Grade Book's order.",
+                 "to go down to the next student. The list here is by last name, as the Grade Book lists students unless you sorted it.",
                  "If your school links Google Classroom to Infinite Campus, scores returned in Classroom sync over."],
     },
     "facts": {

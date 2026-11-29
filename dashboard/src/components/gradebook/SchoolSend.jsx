@@ -6,7 +6,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
-import { copyScores } from '@/lib/gradebook.mjs';
 import { bookmarkHref, scoresForBookmark } from '@/lib/schoolFill.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
@@ -46,17 +45,18 @@ async function authed(path, options = {}) {
 }
 
 function Lines({ rows }) {
+  const numbers = rows.some((r) => r.school_id || r.number);
   return (
     <table className="w-full mb-3">
       <thead><tr style={{ color: 'var(--text-light)' }}>
-        <th className={th}>#</th><th className={th}>Student</th><th className={th}>Number</th><th className={th}>Score</th>
+        <th className={th}>#</th><th className={th}>Student</th>{numbers && <th className={th}>Number</th>}<th className={th}>Score</th>
       </tr></thead>
       <tbody>
         {rows.map((r, i) => (
           <tr key={i} style={{ borderTop: '1px solid var(--border)' }}>
             <td className={td} style={{ color: 'var(--text-light)' }}>{r.position || i + 1}</td>
             <td className={td} style={{ color: 'var(--text-dark)' }}>{r.name}</td>
-            <td className={td} style={{ color: 'var(--text-mid)' }}>{r.school_id || r.number || '–'}</td>
+            {numbers && <td className={td} style={{ color: 'var(--text-mid)' }}>{r.school_id || r.number || '–'}</td>}
             <td className={td}>{r.value ? <b className="text-[15px]" style={{ color: 'var(--text-dark)' }}>{r.value}</b>
               : <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>blank · {r.note}</span>}</td>
           </tr>
@@ -87,7 +87,7 @@ function BookmarkSteps({ short }) {
   );
 }
 
-export default function SchoolSendModal({ classId, column, students, onClose, onToast }) {
+export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   const base = `/api/v1/gradebook/classes/${classId}/school`;
   const columnPath = `${base}/columns/${encodeURIComponent(column.key)}`;
   const [stage, setStage] = useState('loading');
@@ -112,8 +112,8 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
         const s = await apiFetch(base);
         if (!live) return;
         setSetup(s); setSystem(s.system || '');
-        if (s.rows.length) await loadPreview(); else setStage('setup');
-      } catch (e) { if (live) { setError(problem(e)); setStage('setup'); } }
+        if (s.system) await loadPreview(); else setStage('choose');
+      } catch (e) { if (live) { setError(problem(e)); setStage('choose'); } }
     })();
     return () => { live = false; };
   }, [classId, column.key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -147,8 +147,10 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
   }
 
   async function changeSystem(next) {
-    setSystem(next); setError(null);
-    try { await keepSystem(next); if (setup?.rows.length) await loadPreview(); } catch (e) { setError(problem(e)); }
+    if (!next) { setError('Choose your school\'s gradebook first.'); return; }
+    setSystem(next); setError(null); setBusy(true);
+    try { await keepSystem(next); await loadPreview(); } catch (e) { setError(problem(e)); }
+    setBusy(false);
   }
 
   // The gradebook's own exported file: see what Lulia would fill, then download it filled.
@@ -176,7 +178,7 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
       const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || filled.file.name;
       saveBlob(await res.blob(), name);
       onToast(`Downloaded ${name}. Import it in ${label}.`);
-      if (setup?.rows.length) await loadPreview(); else onClose();
+      await loadPreview();
     } catch (e) { setError(problem(e)); }
     setBusy(false);
   }
@@ -198,7 +200,7 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
     try {
       await navigator.clipboard.writeText(preview.copy);
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });
-      onToast(`Copied ${preview.rows.length} lines in your school's order.`);
+      onToast(`Copied ${preview.rows.length} lines in ${preview.list === 'school' ? 'your school list\'s order' : 'last-name order'}.`);
       await loadPreview();
     } catch (e) { setError(e?.name === 'NotAllowedError' ? 'Your browser would not copy. Try again.' : problem(e)); }
     setBusy(false);
@@ -216,22 +218,18 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
     setBusy(false);
   }
 
-  async function copyLuliaOrder() {
-    try {
-      await navigator.clipboard.writeText(copyScores(students, column));
-      onToast('Copied in Lulia\'s class-number order.'); onClose();
-    } catch { setError('Your browser would not copy. Try again.'); }
-  }
-
-  const ownFile = (
+  const ownFile = (main) => (
     <span>
       <input ref={picker} type="file" accept=".csv,.txt,.xlsx" className="hidden" onChange={(e) => fillOwnFile(e.target.files?.[0])} />
-      <button type="button" disabled={busy} onClick={() => picker.current?.click()} className={pill} style={quiet}>
-        <FileUp className="w-4 h-4" /> Fill a file {label} exported</button>
+      <button type="button" disabled={busy} onClick={() => picker.current?.click()} className={main ? primary : pill} style={main ? undefined : quiet}>
+        <FileUp className="w-4 h-4" /> Fill the file {label} gives you</button>
     </span>
   );
+  // A gradebook whose import file Lulia must make itself (no file of its own to fill) needs the students' IDs once.
+  const needsIds = preview && preview.needs_numbers && !preview.numbers;
 
-  const title = stage === 'setup' || stage === 'pairs' ? 'Your school\'s gradebook' : `Send “${column.title}” to ${preview?.short || label}`;
+  const title = stage === 'choose' ? 'Your school\'s gradebook' : stage === 'setup' || stage === 'pairs' ? 'Add your school\'s student list'
+    : `Send “${column.title}” to ${preview?.short || label}`;
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
       <div className="rounded-card w-full max-w-2xl mx-4 max-h-[90vh] overflow-hidden flex flex-col"
@@ -241,8 +239,8 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
           <div>
             <h3 className="font-serif text-[20px] leading-tight" style={{ color: 'var(--text-dark)' }}>{title}</h3>
             <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-light)' }}>
-              {stage === 'setup' || stage === 'pairs'
-                ? 'Lulia needs your school\'s student list once. It pairs it with this class and remembers it.'
+              {stage === 'choose' ? 'Choose it once for this class. Lulia uses the class list it already has.'
+                : stage === 'setup' || stage === 'pairs' ? 'Only needed for the student IDs a file matches on. Lulia pairs it with this class and remembers it.'
                 : 'Approved and typed scores only. Nothing here goes to an AI model.'}
             </p>
           </div>
@@ -252,33 +250,24 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
         <div className="flex-1 overflow-y-auto px-5 pb-4">
           {stage === 'loading' && <div className="py-10 flex justify-center"><Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--coral)' }} /></div>}
 
+          {stage === 'choose' && setup && (
+            <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+              Your school&apos;s gradebook
+              <select value={system} onChange={(e) => setSystem(e.target.value)} className={`${input} mt-1`} style={inputStyle}>
+                <option value="">Choose…</option>
+                {setup.systems.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </select>
+            </label>
+          )}
+
           {stage === 'setup' && setup && (
             <div className="space-y-3">
+              {chosen && <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>{chosen.list_hint}</p>}
               <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
-                Your school&apos;s gradebook
-                <select value={system} onChange={(e) => setSystem(e.target.value)} className={`${input} mt-1`} style={inputStyle}>
-                  <option value="">Choose…</option>
-                  {setup.systems.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
-              </label>
-              {chosen?.own_file && (
-                <div className="rounded-xl p-3" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
-                  <p className="text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
-                    Quickest: in {chosen.short}, use <b>{chosen.own_file}</b> for this assignment and drop that file here.
-                    Lulia writes the scores into it, and you import it back.</p>
-                  {ownFile}
-                </div>
-              )}
-              {chosen && <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-                {chosen.own_file ? 'Or paste the student list: ' : ''}{chosen.list_hint}</p>}
-              <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
-                Paste the student list
+                Paste the student list, with IDs
                 <textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} spellCheck={false}
                   placeholder={'Reed, Jordan\t104233\nFlint, Maya\t104240\n…'} className={`${input} mt-1 font-mono text-[12px]`} style={inputStyle} />
               </label>
-              <button type="button" onClick={copyLuliaOrder} className="text-[12px] font-bold underline" style={{ color: 'var(--text-mid)' }}>
-                Or just copy these scores in Lulia&apos;s class-number order
-              </button>
             </div>
           )}
 
@@ -348,18 +337,27 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
                   className="px-2 py-1 rounded-lg text-[12.5px]" style={inputStyle}>
                   {setup.systems.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                 </select>
-                <button type="button" onClick={() => { setText(''); setStage('setup'); }} className="text-[12px] font-bold underline"
-                  style={{ color: 'var(--text-mid)' }}>Paste the student list again</button>
               </div>
+              <p className="text-[12px] mb-2" style={{ color: 'var(--text-light)' }}>
+                {preview.list === 'school' ? 'Using the student list you pasted from your school.' : 'Using this class\'s list from Lulia, by last name.'}
+                {preview.file && !needsIds && <>{' '}<button type="button" onClick={() => { setText(''); setStage('setup'); }} className="font-bold underline"
+                  style={{ color: 'var(--text-mid)' }}>{preview.numbers ? 'Paste the list again' : 'Add student IDs'}</button></>}
+              </p>
+              {needsIds && (
+                <div className="rounded-xl p-3 mb-3 text-[12.5px]" style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--text-mid)' }}>
+                  {preview.short} matches imported scores by student ID, not by name. Add this class&apos;s IDs once, and Lulia makes
+                  the file for every column after that.
+                </div>
+              )}
               <p className="text-[13px] mb-1" style={{ color: 'var(--text-dark)' }}>
                 <b>{preview.sending}</b> {preview.sending === 1 ? 'score' : 'scores'}
                 {preview.column.possible ? <> out of {preview.column.possible} points</> : null}
                 {preview.without ? <>; {preview.without} {preview.without === 1 ? 'line gets' : 'lines get'} nothing (the reason is beside each)</> : null}.
                 {preview.column.possible ? <> Give the assignment in {preview.short} the same points.</> : null}
               </p>
-              {preview.file && preview.no_number > 0 && <p className="text-[12.5px] mb-1" style={{ color: '#B7791F' }}>
-                {preview.no_number} {preview.no_number === 1 ? 'student has' : 'students have'} no school number, so the file leaves them out.
-                Paste a list that shows the numbers, or fill a file {preview.short} exported.</p>}
+              {preview.file && preview.numbers && preview.no_number > 0 && <p className="text-[12.5px] mb-1" style={{ color: '#B7791F' }}>
+                {preview.no_number} {preview.no_number === 1 ? 'student has' : 'students have'} no school number, so a file Lulia makes
+                leaves them out. Paste a list that shows the numbers{preview.own_file ? `, or fill the file ${preview.short} gives you` : ''}.</p>}
               {preview.last_sent && (
                 <p className="text-[12px] mb-2" style={{ color: preview.last_sent.changed ? '#B7791F' : 'var(--text-light)' }}>
                   Last sent {when(preview.last_sent.at)} ({preview.last_sent.route === 'file' ? 'as a file' : 'copied'}).
@@ -382,21 +380,27 @@ export default function SchoolSendModal({ classId, column, students, onClose, on
         </div>
 
         <div className="px-5 py-4 flex flex-wrap items-center gap-2" style={{ borderTop: '1px solid var(--border)' }}>
-          {stage === 'setup' && <button type="button" disabled={busy || !text.trim()} onClick={readList} className={primary}>
-            {busy ? 'Reading…' : 'Read the list'}</button>}
+          {stage === 'setup' && <>
+            <button type="button" disabled={busy || !text.trim()} onClick={readList} className={primary}>{busy ? 'Reading…' : 'Read the list'}</button>
+            {preview && <button type="button" onClick={() => setStage('send')} className={pill} style={quiet}>Back</button>}
+          </>}
           {stage === 'pairs' && <>
             <button type="button" disabled={busy} onClick={savePairs} className={primary}>{busy ? 'Saving…' : 'Save these pairs'}</button>
-            <button type="button" onClick={() => setStage('setup')} className={pill} style={quiet}>Back</button>
+            <button type="button" onClick={() => setStage(preview ? 'send' : 'choose')} className={pill} style={quiet}>Back</button>
           </>}
           {stage === 'fill' && filled && <>
             <button type="button" disabled={busy || !filled.report.filled} onClick={downloadFilled} className={primary}>
               <Download className="w-4 h-4" /> Download the filled file</button>
-            <button type="button" onClick={() => setStage(setup?.rows.length ? 'send' : 'setup')} className={pill} style={quiet}>Back</button>
+            <button type="button" onClick={() => setStage('send')} className={pill} style={quiet}>Back</button>
           </>}
+          {stage === 'choose' && <button type="button" disabled={busy || !system} onClick={() => changeSystem(system)} className={primary}>
+            {busy ? 'Saving…' : 'Continue'}</button>}
           {stage === 'send' && preview && <>
-            {preview.file && <button type="button" disabled={busy || !preview.sending} onClick={downloadMade} className={primary}>
-              <Download className="w-4 h-4" /> Download the file for {preview.short}</button>}
-            {preview.own_file && ownFile}
+            {preview.own_file && ownFile(true)}
+            {needsIds && <button type="button" onClick={() => { setText(''); setStage('setup'); }} className={primary}>Add student IDs</button>}
+            {preview.file && preview.numbers && <button type="button" disabled={busy || !preview.sending} onClick={downloadMade}
+              className={preview.own_file ? pill : primary} style={preview.own_file ? quiet : undefined}>
+              <Download className="w-4 h-4" /> {preview.own_file ? 'Or download a file Lulia makes' : `Download the file for ${preview.short}`}</button>}
             {preview.bookmark && <button type="button" disabled={busy || !preview.sending} onClick={copyForBookmark} className={primary}>
               <ClipboardCopy className="w-4 h-4" /> Copy for Fill from Lulia</button>}
             <button type="button" disabled={busy || !preview.sending} onClick={copy} className={pill} style={quiet}
