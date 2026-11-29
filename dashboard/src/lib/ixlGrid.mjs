@@ -201,7 +201,10 @@ export function gridFromReport(raw) {
     students: raw.students.map((x) => ({ id: String(x.userId), first: x.firstName, last: x.lastName })), skills });
   if (!clean) return null;
   const subject = (Array.isArray(raw.subjects) ? raw.subjects : []).find((x) => String(x.subject) === String(raw.subject));
-  return { ...clean, subject: subject ? text(subject.subjectName, 40) : null,
+  const subjects = (Array.isArray(raw.subjects) ? raw.subjects : [])
+    .filter((x) => Number.isInteger(x?.subject) && x.subject >= 0 && x.subject < 100)
+    .map((x) => ({ id: x.subject, name: text(x.subjectName, 40) })).slice(0, 8);
+  return { ...clean, subject: subject ? text(subject.subjectName, 40) : null, subjectId: subject ? subject.subject : null, subjects,
     grades: (Array.isArray(raw.grades) ? raw.grades : []).map(String).filter((x) => /^(K|\d{1,2})$/i.test(x)).slice(0, 13) };
 }
 
@@ -223,6 +226,15 @@ export function subjectKind(name) {
 
 /** A subject the way IXL's Subject menu names it. */
 export const IXL_SUBJECT = { math: 'Math', science: 'Science', ela: 'English language arts', sla: 'Spanish language arts' };
+
+/** IXL's Score Grid opened on one subject and grade (its address carries them after the #, as IXL's own menus set them). */
+export function scoreGridUrl(subjectId, grades = []) {
+  const parts = [];
+  if (Number.isInteger(subjectId)) parts.push(`subject=${subjectId}`);
+  const g = (grades || []).map(String).filter((x) => /^(K|\d{1,2})$/i.test(x));
+  if (g.length) parts.push(`grades=${g.join(',')}`);
+  return SCORE_GRID_URL + (parts.length ? `#${parts.join('&')}` : '');
+}
 
 /** The teacher's classes that match an IXL reading's grade and subject. */
 export function classesFor(grid, classes) {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
-  skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor,
+  skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor, scoreGridUrl,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -93,6 +93,8 @@ test('the bookmark reads the Score Grid, opens Lulia and hands the reading only 
   assert.equal(grid.start, '2026-11-23');
   assert.equal(grid.end, '2026-11-29');
   assert.equal(grid.subject, 'Science');
+  assert.equal(grid.subjectId, 2);
+  assert.deepEqual(grid.subjects, [{ id: 0, name: 'Math' }, { id: 2, name: 'Science' }]);
   assert.deepEqual(grid.grades, ['5']);
   assert.equal(grid.students[1].name, 'Maya Flint');
   assert.deepEqual(grid.skills.map((k) => k.skill), ['83P', 'GZR'], 'a skill nobody practised is left out unless it is starred');
@@ -306,4 +308,10 @@ test('the grade of an IXL reading is the grade most of its skills carry', () => 
   assert.equal(gridGrade({ skills: [{ code: 'K-B.1' }] }), 'K');
   assert.equal(gridGrade({ skills: [{ code: 'A.2' }] }), null);
   assert.equal(gridGrade(null), null);
+});
+
+test('IXL’s Score Grid opens on a subject and grade from its address', () => {
+  assert.equal(scoreGridUrl(2, ['5']), 'https://www.ixl.com/analytics/score-grid#subject=2&grades=5');
+  assert.equal(scoreGridUrl(0, ['5', '6']), 'https://www.ixl.com/analytics/score-grid#subject=0&grades=5,6');
+  assert.equal(scoreGridUrl(null, ['x']), 'https://www.ixl.com/analytics/score-grid');
 });

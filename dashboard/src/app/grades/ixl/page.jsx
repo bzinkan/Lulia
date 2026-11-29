@@ -12,7 +12,7 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
-  IXL_SUBJECT, gridGrade, ixlBookmarkHref, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  IXL_SUBJECT, gridGrade, ixlBookmarkHref, scoreGridUrl, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -271,6 +271,11 @@ function AddFromIxl() {
   const nextSubjects = (classes || []).filter((c) => ixlGrade
     && String(c.grade_level ?? '').trim().toUpperCase().replace(/^0+(?=\d)/, '') === ixlGrade
     && subjectKind(c.subject) && subjectKind(c.subject) !== subjectKind(grid?.subject || cls?.subject));
+  // Other subjects to read from IXL: the ones the teacher has classes in; with none, every subject IXL offers.
+  const mineKinds = new Set((classes || []).map((c) => subjectKind(c.subject)).filter(Boolean));
+  const otherSubjects = (grid?.subjects || []).filter((x) => x.id !== grid.subjectId);
+  const switchTo = otherSubjects.some((x) => mineKinds.has(subjectKind(x.name)))
+    ? otherSubjects.filter((x) => mineKinds.has(subjectKind(x.name))) : otherSubjects;
   const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
     && subjectKind(grid.subject) !== subjectKind(cls?.subject));
   const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
@@ -333,6 +338,19 @@ function AddFromIxl() {
             {cls ? <>, for <b>{cls.name}</b></> : null}.{' '}
             <button type="button" onClick={() => { setGrid(null); setResult(null); }} className="font-bold underline">Start over</button>
           </p>
+          {switchTo.length > 0 && (
+            <p className="text-[13px] -mt-2" style={{ color: 'var(--text-mid)' }}>
+              Another subject:{' '}
+              {switchTo.map((x, i) => (
+                <span key={x.id}>
+                  {i > 0 && ' · '}
+                  <a href={scoreGridUrl(x.id, grid.grades)} target="lulia-ixl-source" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold"
+                    style={{ color: 'var(--coral)' }}>Open {x.name} in IXL <ExternalLink className="w-3.5 h-3.5" /></a>
+                </span>
+              ))}
+              , then click <b>{IXL_BOOKMARK_NAME}</b> there. It comes back to this tab.
+            </p>
+          )}
           <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />
 
           {roster.length > 0 && (
@@ -513,6 +531,11 @@ function AddFromIxl() {
                   <b>Next: {nextSubjects.map((c) => `${IXL_SUBJECT[subjectKind(c.subject)] || c.subject} for ${c.name}`).join(', ')}.</b> On your IXL tab, choose{' '}
                   {nextSubjects.length === 1 ? <b>{IXL_SUBJECT[subjectKind(nextSubjects[0].subject)] || nextSubjects[0].subject}</b> : 'that subject'} in the <b>Subject</b> menu and click{' '}
                   <b>{IXL_BOOKMARK_NAME}</b> again. Lulia opens here with it.
+                  {nextSubjects.length === 1 && grid?.subjects?.some((x) => subjectKind(x.name) === subjectKind(nextSubjects[0].subject)) && (
+                    <> <a href={scoreGridUrl(grid.subjects.find((x) => subjectKind(x.name) === subjectKind(nextSubjects[0].subject)).id, grid.grades)}
+                      target="lulia-ixl-source" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold" style={{ color: 'var(--coral)' }}>
+                      Open {IXL_SUBJECT[subjectKind(nextSubjects[0].subject)]} in IXL <ExternalLink className="w-3.5 h-3.5" /></a></>
+                  )}
                 </p>
               )}
               <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
