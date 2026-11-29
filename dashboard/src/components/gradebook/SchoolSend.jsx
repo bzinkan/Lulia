@@ -152,7 +152,8 @@ function BookmarkSteps({ short }) {
       </ol>
       <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
         You only do this once: after your first copy, Lulia shows just a one-line reminder here on this computer.{' '}
-        If clicking it does nothing, your school may block bookmarks like this one. Type the scores from the list below instead.
+        If clicking it does nothing, your school&apos;s Chrome may block bookmarks like this one. Where your school allows it, use it
+        in a personal Chrome profile; otherwise type the scores from the list below.
       </p>
     </div>
   );
