@@ -1353,6 +1353,23 @@ CREATE TABLE IF NOT EXISTS class_textbook_lessons (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (class_id, publisher, lesson_ref)
 );
+-- Phase 108 (alembic 0051): each lesson's HMH pieces with HMH's label, and the student book's page numbers read
+-- from the Student eBook's own contents pages.
+ALTER TABLE class_textbook_lessons ADD COLUMN IF NOT EXISTS pieces JSONB NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS class_textbook_pages (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL,
+    book_title TEXT NOT NULL,
+    unit_number INT NOT NULL,
+    unit_name TEXT NOT NULL DEFAULT '',
+    lesson_number INT NOT NULL,
+    title TEXT NOT NULL,
+    first_page INT NOT NULL,
+    last_page INT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, book_id, unit_number, lesson_number)
+);
 
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;

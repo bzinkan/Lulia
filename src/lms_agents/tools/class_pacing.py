@@ -332,8 +332,9 @@ def _load(cur, class_id: str) -> dict:
         loaded = {"revision": row["revision"], **row["map_data"]}
         # A lesson that names a textbook lesson the teacher's bookmark read takes its HMH link, standards and
         # I Can where it has none of its own (Phase 106); a value the teacher entered is never replaced.
-        from src.lms_agents.tools.class_textbook import enrich_units, rows_for
-        enrich_units(loaded.get("units") or [], rows_for(cur, class_id))
+        from src.lms_agents.tools.class_textbook import enrich_units, textbook_for
+        rows, pages, use = textbook_for(cur, class_id)
+        enrich_units(loaded.get("units") or [], rows, pages, use)
         return loaded
     return {"revision": 0, "program": "", "edition": "", "units": []}
 

@@ -1155,6 +1155,12 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             {shownDay.pacing_lesson && (
               <div className="mt-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
                 <PacingLessonReference lesson={shownDay.pacing_lesson} />
+                {(shownDay.hmh_covers || []).length > 0 && (
+                  <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+                    Lulia makes no {shownDay.hmh_covers.map((part) => (part === 'exit_ticket' ? 'exit ticket' : 'worksheet')).join(' or ')} for
+                    this day: your HMH book covers {shownDay.hmh_covers.length > 1 ? 'them' : 'it'}.
+                  </p>
+                )}
               </div>
             )}
             <div className="mt-3 flex flex-wrap items-start justify-between gap-3 rounded-xl px-3 py-2"

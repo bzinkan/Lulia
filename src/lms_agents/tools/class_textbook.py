@@ -99,7 +99,8 @@ def clean_reading(raw: Any) -> dict:
         if detail:
             detail.update(i_can=_text(raw["lesson"].get("i_can"), 300) or None,
                           standards=_codes(raw["lesson"].get("standards")),
-                          standards_shown=bool(raw["lesson"].get("standards_shown")))
+                          standards_shown=bool(raw["lesson"].get("standards_shown")),
+                          pieces=clean_pieces(raw["lesson"].get("pieces")))
     if not lessons and not detail:
         raise TextbookProblem("Lulia found no lessons on that HMH page.")
     return {"program_id": program_id, "program_name": program_name,
@@ -126,19 +127,82 @@ def _match(unit_name: str, title: str, rows: list[dict]) -> dict | None:
     return found[0] if len(found) == 1 else None
 
 
-def enrich_units(units: list[dict], rows: list[dict]) -> int:
-    """Give each pacing lesson the textbook lesson it names, where it has none of its own. Returns how many."""
-    if not rows:
+# Phase 108: a lesson's HMH pieces, by HMH's own label. Brian prints (student book pages, PDFs); another teacher may
+# have students work in HMH online. Lulia reads every piece and suggests the ones that fit how the class uses HMH
+# (`hmh_use`: print, online or both, kept on the class). Pieces for the teacher (plans, guides, answer keys,
+# small-group lessons) are never suggested as student work.
+PRINT_COMPONENTS = {"Practice and Homework Journal", "Student Edition", "Exit Ticket", "Problem of the Day",
+                    "Differentiation: Reteach", "Differentiation: Challenge", "Differentiation: Fluency", "Are You Ready?"}
+ONLINE_COMPONENTS = {"Interactive Lesson", "Student eBook", "Quick Check"}
+HMH_USES = ("print", "online", "both")
+MAX_PIECES = 40
+
+
+def piece_kind(component: str, group: str = "") -> str:
+    """print, online or teacher: what a piece is by HMH's label (and the group HMH files it under)."""
+    if group in ("Planning", "Answer Keys") or re.search(r"answer key|teacher|editable|lesson plan", component, re.I):
+        return "teacher"
+    if component in PRINT_COMPONENTS:
+        return "print"
+    if component in ONLINE_COMPONENTS or re.search(r"interactive|ebook|online|digital", component, re.I):
+        return "online"
+    return "teacher"
+
+
+def clean_pieces(values: Any) -> list[dict]:
+    out = []
+    for value in (values if isinstance(values, list) else [])[:MAX_PIECES]:
+        if not isinstance(value, dict):
+            continue
+        title, component, group = _text(value.get("title")), _text(value.get("component"), 60), _text(value.get("group"), 60)
+        if title and component and {"title": title, "component": component, "group": group} not in out:
+            out.append({"title": title, "component": component, "group": group})
+    return out
+
+
+def pieces_for(pieces: list[dict], use: str) -> list[dict]:
+    """The pieces Lulia suggests for a class that uses HMH this way, each with its kind."""
+    wanted = {"print": {"print"}, "online": {"online"}, "both": {"print", "online"}}.get(use, {"print"})
+    seen, out = set(), []
+    for piece in pieces or []:
+        kind = piece_kind(piece.get("component") or "", piece.get("group") or "")
+        key = (piece.get("title"), piece.get("component"))
+        if kind in wanted and key not in seen:
+            seen.add(key)
+            out.append({"title": piece["title"], "component": piece["component"], "kind": kind})
+    return out
+
+
+def page_range(first: int | None, last: int | None) -> str | None:
+    if not first:
+        return None
+    return f"{first}–{last}" if last and last > first else str(first)
+
+
+def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None = None, use: str = "print") -> int:
+    """Give each pacing lesson the textbook lesson it names, where it has none of its own: its HMH link, standards,
+    I Can, the student book pages (Phase 108) and the HMH pieces that fit how the class uses HMH. Returns how many."""
+    if not rows and not pages:
         return 0
+    by_number = {(p["unit_number"], p["lesson_number"]): p for p in pages or []}
     matched = 0
     for unit in units or []:
         for lesson in unit.get("lessons") or []:
             if lesson.get("archived"):
                 continue
-            row = _match(unit.get("name") or "", lesson.get("title") or "", rows)
+            row = _match(unit.get("name") or "", lesson.get("title") or "", rows) if rows else None
+            numbers = (row["unit_number"], row["lesson_number"]) if row else (
+                unit_number(unit.get("name") or ""), lesson_number(lesson.get("title") or ""))
+            page = by_number.get(numbers)
+            if page:
+                lesson["book_pages"] = page_range(page["first_page"], page["last_page"])
+            else:
+                lesson.pop("book_pages", None)
             if not row:
+                lesson.pop("hmh_pieces", None)
                 continue
             matched += 1
+            lesson["hmh_pieces"] = pieces_for(row.get("pieces") or [], use)
             if not lesson.get("hmh_url"):
                 lesson["hmh_url"] = row["hmh_url"]
             if not lesson.get("target_standards") and row["target_standards"]:
@@ -154,7 +218,29 @@ def enrich_units(units: list[dict], rows: list[dict]) -> int:
 
 
 _COLUMNS = """lesson_ref, program_id, program_name, unit_label, unit_name, unit_number, lesson_label, lesson_number,
-              title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at"""
+              title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at, pieces"""
+
+
+def pages_for(cur, class_id: str) -> list[dict]:
+    """The student book's page numbers the class has, by module and lesson (Phase 108)."""
+    cur.execute("SELECT to_regclass('public.class_textbook_pages') IS NOT NULL AS present")
+    if not cur.fetchone()["present"]:
+        return []
+    cur.execute("""SELECT book_id, book_title, unit_number, unit_name, lesson_number, title, first_page, last_page
+                     FROM class_textbook_pages WHERE class_id = %s::uuid ORDER BY unit_number, lesson_number""", (class_id,))
+    return [dict(row) for row in cur.fetchall()]
+
+
+def hmh_use_for(cur, class_id: str) -> str:
+    """How the class uses HMH: print (student book pages and PDFs, the default), online or both."""
+    cur.execute("SELECT template_prefs->>'hmh_use' AS use FROM classes WHERE class_id = %s::uuid", (class_id,))
+    row = cur.fetchone()
+    use = row["use"] if row else None
+    return use if use in HMH_USES else "print"
+
+
+def textbook_for(cur, class_id: str) -> tuple[list[dict], list[dict], str]:
+    return rows_for(cur, class_id), pages_for(cur, class_id), hmh_use_for(cur, class_id)
 
 
 def rows_for(cur, class_id: str) -> list[dict]:
@@ -170,12 +256,15 @@ def rows_for(cur, class_id: str) -> list[dict]:
     return [dict(row) for row in cur.fetchall()]
 
 
-def _public(row: dict) -> dict:
+def _public(row: dict, pages: list[dict] | None = None, use: str = "print") -> dict:
     read = row["standards_read_at"]
+    page = next((p for p in pages or [] if (p["unit_number"], p["lesson_number"]) == (row["unit_number"], row["lesson_number"])), None)
     return {**{k: row[k] for k in ("lesson_ref", "program_id", "program_name", "unit_label", "unit_name", "unit_number",
                                      "lesson_label", "lesson_number", "title", "hmh_url", "i_can",
                                      "target_standards", "review_standards", "unknown_standards")},
-            "standards_read": read is not None, "standards_read_at": read.isoformat() if read else None}
+            "standards_read": read is not None, "standards_read_at": read.isoformat() if read else None,
+            "book_pages": page_range(page["first_page"], page["last_page"]) if page else None,
+            "pieces": pieces_for(row.get("pieces") or [], use)}
 
 
 def pacing_summary(cur, class_id: str, rows: list[dict]) -> dict:
@@ -185,15 +274,69 @@ def pacing_summary(cur, class_id: str, rows: list[dict]) -> dict:
     total = sum(1 for unit in units for lesson in unit.get("lessons") or [] if not lesson.get("archived"))
     matched = sum(1 for unit in units for lesson in unit.get("lessons") or []
                   if not lesson.get("archived") and lesson.get("textbook"))
-    return {"lessons": total, "matched": matched}
+    with_pages = sum(1 for unit in units for lesson in unit.get("lessons") or []
+                     if not lesson.get("archived") and lesson.get("book_pages"))
+    return {"lessons": total, "matched": matched, "with_pages": with_pages}
 
 
 def list_lessons(class_id: str, teacher_id: str) -> dict:
     from src.lms_agents.tools.class_pacing import _class_info, _cursor
     with _cursor() as cur:
         _class_info(cur, class_id, teacher_id)
-        rows = rows_for(cur, class_id)
-        return {"lessons": [_public(row) for row in rows], "pacing": pacing_summary(cur, class_id, rows)}
+        rows, pages, use = textbook_for(cur, class_id)
+        return {"lessons": [_public(row, pages, use) for row in rows], "pacing": pacing_summary(cur, class_id, rows),
+                "book": _book_summary(pages), "hmh_use": use}
+
+
+def _book_summary(pages: list[dict]) -> dict | None:
+    if not pages:
+        return None
+    return {"title": pages[0]["book_title"], "lessons": len(pages),
+            "modules": sorted({p["unit_number"] for p in pages})}
+
+
+MAX_BOOK_LESSONS = 400
+
+
+def save_book(class_id: str, teacher_id: str, raw: Any) -> dict:
+    """Keep the student book's page numbers the bookmark read from the Student eBook's contents pages (Phase 108)."""
+    from src.lms_agents.tools.class_pacing import _class_info, _cursor
+    if not isinstance(raw, dict):
+        raise TextbookProblem("That was not a student book Lulia can keep.")
+    book_id = _text(raw.get("id"), 80)
+    title = _text(raw.get("title"), 160)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{2,80}", book_id or "") or not title:
+        raise TextbookProblem("Lulia could not tell which student book this is.")
+    kept = []
+    for item in (raw.get("lessons") if isinstance(raw.get("lessons"), list) else [])[:MAX_BOOK_LESSONS]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            unit, number, first = int(item.get("unit_number")), int(item.get("lesson_number")), int(item.get("first_page"))
+            last = int(item["last_page"]) if item.get("last_page") not in (None, "") else None
+        except (TypeError, ValueError):
+            continue
+        name, lesson_title = _text(item.get("unit_name")), _text(item.get("title"))
+        if not (0 < unit < 100 and 0 < number < 60 and 0 < first < 5000) or not lesson_title or (last is not None and not first <= last < first + 60):
+            continue
+        kept.append((unit, name, number, lesson_title, first, last))
+    if not kept:
+        raise TextbookProblem("Lulia found no lessons with page numbers in that book's contents.")
+    with _cursor() as cur:
+        _class_info(cur, class_id, teacher_id)
+        for unit, name, number, lesson_title, first, last in kept:
+            cur.execute(
+                """INSERT INTO class_textbook_pages (class_id, teacher_id, book_id, book_title, unit_number, unit_name,
+                                                     lesson_number, title, first_page, last_page)
+                   VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (class_id, book_id, unit_number, lesson_number) DO UPDATE SET
+                       book_title = EXCLUDED.book_title, unit_name = EXCLUDED.unit_name, title = EXCLUDED.title,
+                       first_page = EXCLUDED.first_page, last_page = EXCLUDED.last_page, updated_at = NOW()""",
+                (class_id, teacher_id, book_id, title, unit, name, number, lesson_title, first, last),
+            )
+        rows, pages, use = textbook_for(cur, class_id)
+        return {"saved": len(kept), "book": _book_summary(pages), "lessons": [_public(row, pages, use) for row in rows],
+                "pacing": pacing_summary(cur, class_id, rows), "hmh_use": use}
 
 
 WINDOW_BEFORE, WINDOW_AFTER = 3, 28      # days around today whose calendar lessons Lulia reads HMH for
@@ -330,10 +473,13 @@ def save_reading(class_id: str, teacher_id: str, raw: Any) -> dict:
                  bool(detail["standards"]), Json(unknown), bool(detail["standards"]),
                  class_id, PUBLISHER, detail["ref"]),
             )
+            if detail.get("pieces"):
+                cur.execute("UPDATE class_textbook_lessons SET pieces = %s WHERE class_id = %s::uuid AND publisher = %s "
+                            "AND lesson_ref = %s", (Json(detail["pieces"]), class_id, PUBLISHER, detail["ref"]))
             kept = {"ref": detail["ref"], "title": detail["title"], "i_can": detail["i_can"],
                     "target_standards": target, "review_standards": review, "unknown_standards": unknown,
-                    "standards_shown": detail["standards_shown"]}
-        rows = rows_for(cur, class_id)
+                    "standards_shown": detail["standards_shown"], "pieces": len(detail.get("pieces") or [])}
+        rows, pages, use = textbook_for(cur, class_id)
         return {"program": {"id": reading["program_id"], "name": reading["program_name"]},
-                "saved": len(listed), "lesson": kept, "lessons": [_public(row) for row in rows],
-                "pacing": pacing_summary(cur, class_id, rows)}
+                "saved": len(listed), "lesson": kept, "lessons": [_public(row, pages, use) for row in rows],
+                "pacing": pacing_summary(cur, class_id, rows), "book": _book_summary(pages), "hmh_use": use}

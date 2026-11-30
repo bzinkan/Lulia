@@ -111,7 +111,7 @@ def test_saving_readings_splits_hmh_codes_and_the_calendar_takes_them():
         assert saved.status_code == 200, saved.text
         body = saved.json()
         assert body["saved"] == 2 and [l["lesson_label"] for l in body["lessons"]] == ["Lesson 1", "Lesson 2"]
-        assert body["pacing"] == {"lessons": 1, "matched": 1}
+        assert body["pacing"] == {"lessons": 1, "matched": 1, "with_pages": 0}
         assert not body["lessons"][1]["standards_read"]
 
         lesson = {**module, "lessons": [], "lesson": {
@@ -193,6 +193,92 @@ def test_needs_are_listed_for_the_teachers_own_classes_with_a_calendar():
     assert [c["class_id"] for c in mine["classes"]] == [with_calendar] and without not in str(mine)
     assert mine["classes"][0]["modules"] == [6] and mine["classes"][0]["program"] is None
     assert TestClient(app, headers=_auth(other)).get("/api/v1/textbook/needs").json()["classes"] == []
+
+
+PIECES = [
+    {"group": "Planning", "title": "Represent Fraction Sums and Differences", "component": "Teacher eBook"},
+    {"group": "Warm-up", "title": "Problem of the Day: Represent Fraction Sums and Differences", "component": "Problem of the Day"},
+    {"group": "Instruction", "title": "Spark Your Learning - Represent Fraction Sums and Differences", "component": "Interactive Lesson"},
+    {"group": "Independent Activities", "title": "More Practice/Homework: Represent Fraction Sums and Differences", "component": "Practice and Homework Journal"},
+    {"group": "Independent Activities", "title": "On Your Own: Represent Fraction Sums and Differences", "component": "Interactive Lesson"},
+    {"group": "Collaborative Activities", "title": "On Track: Represent Fraction Sums and Differences", "component": "Small Group Mini Lesson"},
+    {"group": "Wrap-up", "title": "Exit Ticket: Represent Fraction Sums and Differences", "component": "Exit Ticket"},
+    {"group": "Answer Keys", "title": "More Practice/Homework: Represent Fraction Sums and Differences - Answer Key", "component": "Practice and Homework Journal"},
+]
+
+
+def test_pieces_are_suggested_as_the_class_uses_hmh():
+    """Phase 108: print for Brian (student book and PDFs), online for a teacher whose students work in HMH, or both."""
+    assert ct.piece_kind("Practice and Homework Journal") == "print" and ct.piece_kind("Interactive Lesson") == "online"
+    assert ct.piece_kind("Teacher eBook") == "teacher" and ct.piece_kind("Small Group Mini Lesson") == "teacher"
+    assert ct.piece_kind("Practice and Homework Journal", "Answer Keys") == "teacher"
+    printed = ct.pieces_for(PIECES, "print")
+    assert [p["component"] for p in printed] == ["Problem of the Day", "Practice and Homework Journal", "Exit Ticket"]
+    online = ct.pieces_for(PIECES, "online")
+    assert [p["title"].split(":")[0].split(" - ")[0] for p in online] == ["Spark Your Learning", "On Your Own"]
+    assert len(ct.pieces_for(PIECES, "both")) == 5 and ct.pieces_for(PIECES, "nonsense") == printed
+    assert ct.clean_pieces([{"title": "<b>x</b>", "component": ""}, "junk", PIECES[1], PIECES[1]]) == [PIECES[1]]
+    assert ct.page_range(129, 132) == "129–132" and ct.page_range(129, None) == "129" and ct.page_range(None, 5) is None
+
+
+def test_a_calendar_lesson_gets_its_book_pages_and_pieces_and_lulia_skips_what_hmh_covers():
+    from src.lms_agents.tools import day_shape, pacing_week
+    rows = [{**_row(6, 1, "Represent Fraction Sums and Differences", read=True), "pieces": PIECES}]
+    pages = [{"unit_number": 6, "lesson_number": 1, "first_page": 129, "last_page": 132},
+             {"unit_number": 6, "lesson_number": 2, "first_page": 133, "last_page": 136}]
+    units = [{"name": "Module 6: Understand +,- fractions", "lessons": [
+        {"title": "L1 · Fraction sums", "target_standards": []}, {"title": "L2 · Different sizes", "target_standards": [],
+                                                                  "hmh_pieces": [{"title": "stale"}]}]}]
+    ct.enrich_units(units, rows, pages, "print")
+    first, second = units[0]["lessons"]
+    assert first["book_pages"] == "129–132" and second["book_pages"] == "133–136"     # pages need no HMH lesson read
+    assert [p["component"] for p in first["hmh_pieces"]] == ["Problem of the Day", "Practice and Homework Journal", "Exit Ticket"]
+    assert "hmh_pieces" not in second                                                 # a stale list goes
+    ct.enrich_units(units, rows, pages, "online")
+    assert {p["kind"] for p in units[0]["lessons"][0]["hmh_pieces"]} == {"online"}
+    ct.enrich_units(units, rows, pages, "print")
+
+    printed = {**units[0]["lessons"][0], "lesson_id": "L1", "kind": "lesson"}
+    assert day_shape.hmh_covers(printed) == {"worksheet", "exit_ticket"}
+    assert day_shape.hmh_covers({"book_pages": "133–136"}) == {"worksheet"}
+    assert day_shape.hmh_covers({}) == set()
+    week = [{"day": "mon", "standards": ["5.NF.2"], "pacing_lesson": printed, "work_orders": []},
+            {"day": "tue", "standards": ["5.NF.2"], "pacing_lesson": {"lesson_id": "L2", "kind": "lesson", "book_pages": "133–136"}, "work_orders": []},
+            {"day": "wed", "standards": [], "pacing_lesson": {"lesson_id": "L3", "kind": "lesson"}, "work_orders": []}]
+    settled = day_shape.settle_materials(week, ["worksheet", "quiz_test"])
+    assert [[o["output_template_id"] for o in d["work_orders"]] for d in settled] == [[], ["exit_ticket"], ["worksheet", "exit_ticket"]]
+    assert settled[0]["hmh_covers"] == ["exit_ticket", "worksheet"] and "hmh_covers" not in settled[2]
+
+    lines = pacing_week.textbook_lines(printed)
+    assert lines[0] == "Student book pp. 129–132" and any(line.startswith("Exit Ticket:") for line in lines)
+    days = pacing_week.pacing_model_days({"mon": {"date": "2026-11-30", "title": "L1", "objective": "L1", "kind": "lesson",
+                                                  "period_number": 1, "estimated_periods": 1, **printed}}, lambda t: t)
+    assert days["mon"]["from_textbook"] == lines
+
+
+def test_a_book_and_the_classes_hmh_choice_are_kept():
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher, other = _register("textbook-book"), _register("textbook-book-other")
+    class_id = _new_class(teacher)
+    client = TestClient(app, headers=_auth(teacher))
+    book = {"id": "G5_PSE", "title": "HMH-Into Math Grade 5 Student", "lessons": [
+        {"unit_number": 6, "unit_name": "Fractions", "lesson_number": 1, "title": "Represent Fraction Sums and Differences",
+         "first_page": 129, "last_page": 132},
+        {"unit_number": 6, "unit_name": "Fractions", "lesson_number": 2, "title": "Bad pages", "first_page": 140, "last_page": 120},
+        {"unit_number": "x", "lesson_number": 1, "title": "Bad unit", "first_page": 1}]}
+    saved = client.put(f"/api/v1/textbook/classes/{class_id}/book", json={"book": book})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["saved"] == 1 and saved.json()["book"] == {"title": "HMH-Into Math Grade 5 Student", "lessons": 1, "modules": [6]}
+    assert TestClient(app, headers=_auth(other)).put(f"/api/v1/textbook/classes/{class_id}/book", json={"book": book}).status_code == 403
+    assert client.put(f"/api/v1/textbook/classes/{class_id}/book", json={"book": {**book, "lessons": []}}).status_code == 422
+    assert client.get(f"/api/v1/textbook/classes/{class_id}").json()["hmh_use"] == "print"
+    changed = client.put("/api/v1/next-week/class-settings", json={"class_id": class_id, "hmh_use": "online"})
+    assert changed.status_code == 200 and changed.json()["hmh_use"] == "online"
+    assert client.get(f"/api/v1/textbook/classes/{class_id}").json()["hmh_use"] == "online"
+    assert client.put("/api/v1/next-week/class-settings", json={"class_id": class_id, "hmh_use": "paper"}).status_code == 422
 
 
 def test_the_planner_and_the_board_use_the_textbooks_title_and_i_can():

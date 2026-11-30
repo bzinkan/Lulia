@@ -65,6 +65,7 @@ class ClassSettingsRequest(BaseModel):
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
     print_look: PrintLook | None = None
+    hmh_use: Literal["print", "online", "both"] | None = None    # Phase 108: which HMH pieces Lulia suggests
 
 
 class SlidesRequest(BaseModel):
@@ -215,6 +216,7 @@ def _class_settings(cls: dict) -> dict:
         "period_length_minutes": int(cls.get("period_length_minutes") or 50),
         "grouping": [g for g in prefs.get("week_grouping") or [] if g in ("partner", "group", "stations")],
         "print_look": prefs.get("print_look") if prefs.get("print_look") in _print_looks() else "retro_earth",
+        "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in ("print", "online", "both") else "print",
     }
 
 
@@ -246,6 +248,13 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('week_grouping', %s::jsonb), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (Json(list(dict.fromkeys(req.grouping))), req.class_id, teacher_id),
+            )
+        if req.hmh_use is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
+                          || jsonb_build_object('hmh_use', %s::text), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (req.hmh_use, req.class_id, teacher_id),
             )
         cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
         row = dict(cur.fetchone())
