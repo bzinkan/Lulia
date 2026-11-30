@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 107 — One click, and the bookmark reads HMH for what the calendars need (2026-11-30)
+
+Brian finds HMH hard to get around ("im terrible at navigating HMH...can make the bookmark do some work in there?") and chose "What my calendar needs" over reading one module or the whole book.
+
+- **One click anywhere in HMH Ed** (even its home page) opens Add from HMH, which asks the server what each class's calendar needs (`GET /textbook/needs`, `class_textbook.needs_for`): the calendar lessons dated from three days ago to four weeks ahead (or, with no dates, the next two units not taught), the modules among them Lulia has no HMH lessons for, and the HMH lessons they use whose standards are not read. Modules already read are not read again; a calendar lesson that names no module, or none of a read module's lessons, is counted and said.
+- **The bookmark does the clicking** (`HMH_READER_SOURCE`, `LULIA_BOOKMARK_VERSION` 3): Lulia sends one step at a time, `programs` (HMH's program menu), `program` (choose one; Into Math: Grade 5 is offered only under "Also Available" on a math program's menu, so it looks there), `tile` (a module, or each Science discipline) and `lesson` (the I Can and the standards behind Show Standards), and the bookmark answers each with what the screen shows. It opens only Discover and lesson pages, presses only the program menu, module tiles and Show Standards, asks HMH's server for nothing, and stops when its note is clicked or after 20 minutes. Lulia decides what to read (`programForClass`, `tileLabels`), so that can improve without a new bookmark.
+- **Add from HMH** saves each reading to its class as it arrives and shows a card with each class's result and a Stop button; the HMH tab's note says what it is doing.
+
+Checked on Brian's real HMH, starting from its home page, with Lulia's window stubbed: the four steps listed his five programs, opened Into Math: Grade 5, read Module 7's six lessons and Lesson 7.2's standards (5.NBT.6, 5.NF.1, 5.NF.2). End to end on a stand-in HMH at HMH's address: one click read both classes' calendars in 38 seconds, opened only the four lessons the calendars use, matched every calendar lesson, and a second click found nothing left to read. Not checked: the real bookmark on his real HMH, and his real calendars' lesson names. Tests: `tests/test_class_textbook.py`, `dashboard/tests/hmhContents.test.mjs`.
+
 ## Phase 106 — HMH lessons from the teacher's own HMH Ed pages (2026-11-29)
 
 Brian's 6th grade teaches from HMH Into Math and Into Science in HMH Ed, through Clever, and his Next Week sheets said "No standards are attached" because his Drive calendar's lessons carry no codes. He asked for a bookmark for his textbook's contents, and chose to read only what HMH shows on the page over asking HMH's server for everything in one go.

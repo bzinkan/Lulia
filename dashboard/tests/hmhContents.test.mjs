@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  HMH_ORIGIN, HMH_READER_SOURCE, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, programFit, readHmh,
+  HMH_ORIGIN, HMH_READER_SOURCE, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, programFit, programForClass,
+  readHmh, tileLabels,
 } from '../src/lib/hmhContents.mjs';
 
 const REF = '916F5F15BAE719E89283333F22B49A34';
@@ -52,6 +53,25 @@ test('a program finds the class it is for: grade and subject', () => {
   assert.deepEqual(classesForProgram('Into Math: Grade 6', classes).map((c) => c.class_id), ['m6']);
   assert.deepEqual(classesForProgram('HMH Into Science: Grades 6-8', classes).map((c) => c.class_id), ['s6']);
   assert.deepEqual(classesForProgram('Into Math: Grade 4', classes), []);
+});
+
+test('the bookmark knows four steps in HMH and presses only what shows things (Phase 107)', () => {
+  for (const step of ['programs:', 'program:', 'tile:', 'lesson:']) assert.ok(HMH_READER_SOURCE.includes(step), step);
+  assert.doesNotMatch(HMH_READER_SOURCE, /assign|favou?rite|my lessons|share|delete|save/i, 'nothing that changes HMH is named');
+  assert.match(HMH_READER_SOURCE, /e\.origin !== LULIA \|\| e\.source !== w/, 'steps come only from the Lulia window it opened');
+  assert.match(HMH_READER_SOURCE, /\^\(Module\|Unit\|Discipline\)\\s\*\\d\+\$/, 'a tile is a module, unit or discipline, nothing else');
+});
+
+test('a class reads from the HMH program for its subject and grade', () => {
+  const names = ['HMH Into Science: Grades 6-8', 'Into Math: Accelerated 7', 'Into Math: Advanced 1', 'Into Math: Grade 6'];
+  assert.equal(programForClass({ subject: 'Mathematics', grade_level: '6' }, names), 'Into Math: Grade 6');
+  assert.equal(programForClass({ subject: 'Science', grade_level: '6' }, names), 'HMH Into Science: Grades 6-8');
+  assert.equal(programForClass({ subject: 'Mathematics', grade_level: '5' }, names), 'Into Math: Grade 5', 'HMH offers it under Also available');
+  assert.equal(programForClass({ subject: 'Science', grade_level: '5' }, names), null);
+  assert.equal(programForClass({ subject: 'Reading', grade_level: '5' }, names), null);
+  assert.deepEqual(tileLabels(['Program Overview', 'Discipline 1Engineering Design', 'Discipline 2Life Science', 'ResourcesOhio'], [3]),
+    ['Discipline 1', 'Discipline 2']);
+  assert.deepEqual(tileLabels(['WelcomeStart Here', 'Module 1Integer Concepts'], [6, 7]), ['Module 6', 'Module 7']);
 });
 
 test('a lesson has a place and an HMH address', () => {

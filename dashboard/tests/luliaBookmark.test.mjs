@@ -60,7 +60,7 @@ test('on IXL the bookmark reads; on a grades page it fills; elsewhere it says wh
 
   const hmh = run('www.hmhco.com');
   assert.equal(hmh.appended.some((el) => /Lulia/.test(el.said || '')), false, 'HMH never gets the fill panel');
-  assert.match(hmh.alerts[0] || '', /HMH Discover/, 'an HMH page that is not a program or a lesson says which pages it reads');
+  assert.match(hmh.alerts[0] || '', /Open HMH Ed/, 'an HMH address outside HMH Ed says to open HMH Ed');
 
   const elsewhere = run('www.example.org');
   assert.match(elsewhere.appended[0].said, /grades page first .* or your IXL Score Grid, then click Lulia again/);

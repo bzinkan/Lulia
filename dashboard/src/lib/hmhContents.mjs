@@ -1,47 +1,67 @@
-// HMH Ed contents through the one 🟧 Lulia bookmark (Phase 106). Brian teaches 6th grade from HMH Into Math and
-// Into Science, which he reaches through Clever. Clicked on HMH, the bookmark reads only what HMH shows him:
-//  - a program's Discover page: the program, the module (or Science's units) and each lesson's number, title and
-//    HMH link;
-//  - a lesson's page: the lesson's I Can objective and the standards HMH aligns it to, which HMH shows behind its
-//    own Information and Show Standards buttons (the bookmark presses Show Standards, which only shows them).
-// It reads nothing else: no lesson text, no student book, no classes, no Reports, and no request to HMH. The reading
-// goes only to the Lulia window it opens (Add from HMH, /curriculum/hmh), as the IXL part does.
+// HMH Ed contents through the one 🟧 Lulia bookmark (Phase 106; Phase 107 does the clicking). Brian teaches from HMH
+// Into Math and Into Science, which he reaches through Clever, and finds HMH hard to get around. Clicked anywhere in
+// HMH Ed, the bookmark opens Lulia's Add from HMH and does what Lulia asks there, one HMH screen at a time:
+//  - "programs": the programs in HMH's own program menu;
+//  - "program": choose a program in that menu (Discover);
+//  - "tile": open a module (or a Science discipline) and read its lessons: number, title, HMH link;
+//  - "lesson": open a lesson and read its I Can line and the standards HMH shows behind its own Show Standards.
+// It only opens Discover and lesson pages and presses only the program menu, module tiles and Show Standards, which
+// show things and change nothing. It reads nothing else (no lesson text, student book, classes or Reports), asks
+// HMH's server for nothing, and stops when the teacher clicks its note. What it reads goes only to the Lulia window
+// it opened. Lulia decides what to read (what each class's calendar needs next), so that can change without a new
+// bookmark; the bookmark only knows how to do these four things.
 
 export const HMH_ORIGIN = /^https:\/\/(?:www\.)?hmhco\.com$/;
 export const HMH_DISCOVER_URL = 'https://www.hmhco.com/ui/#/discover';
 export const HMH_ICON = 'https://www.hmhco.com/favicon.ico';
 export const READY = 'lulia-hmh-ready';
 export const READING = 'lulia-hmh-reading';
+export const HELLO = 'lulia-hmh-hello';
+export const DO = 'lulia-hmh-do';
+export const DONE = 'lulia-hmh-done';
+export const FINISHED = 'lulia-hmh-finished';
+export const STOPPED = 'lulia-hmh-stopped';
 export const LESSON_PATH = /^https:\/\/www\.hmhco\.com\/ui\/#\/allResources\/[A-Za-z0-9_-]+\/pCID\/[A-F0-9]{32}$/;
 
 // Runs on HMH's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line
 // comments, because the bookmark's address is this code on one line. The Lulia window is opened at once (a window
-// opened later is stopped as a pop-up); a lesson's standards arrive a moment after Show Standards is pressed, and the
-// reading goes once the page has them and Lulia has said it is ready.
+// opened later is stopped as a pop-up). HMH Ed is one page whose address changes after the #, so the bookmark keeps
+// running while it moves through HMH's screens; each step waits for the screen it asked for, a quarter second at a time.
 export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   var LULIA = '__LULIA_ORIGIN__';
   var say = function (m) { window.alert('Lulia: ' + m); };
-  var hash = location.hash || '';
-  var prog = hash.match(/^#\/discover\/([A-Za-z0-9_-]+)\/?$/);
-  var les = hash.match(/^#\/allResources\/([A-Za-z0-9_-]+)\/pCID\/([A-Fa-f0-9]{32})\/?$/);
-  if (!/(^|\.)hmhco\.com$/.test(location.hostname) || location.pathname.indexOf('/ui') !== 0 || (!prog && !les)) {
-    say('Open your program in HMH Discover (Into Math or Into Science), or one of its lessons, then click Lulia again.');
+  if (!/(^|\.)hmhco\.com$/.test(location.hostname) || location.pathname.indexOf('/ui') !== 0) {
+    say('Open HMH Ed (through Clever), then click Lulia again.');
     return;
   }
+  var DISCOVER = /^#\/discover\/([A-Za-z0-9_-]+)\/?$/;
+  var LESSONPAGE = /^#\/allResources\/([A-Za-z0-9_-]+)\/pCID\/([A-Fa-f0-9]{32})\/?$/;
+  var UNIT = /^(Module|Unit|Chapter|Topic)\s*(\d+)\s*:?\s*(.*)$/i;
+  var LESSON = /^Lesson\s*(\d+)\s*:?\s*(.*)$/i;
   var clean = function (t) { return String(t || '').replace(/\s+/g, ' ').trim(); };
   var leaves = function (el) {
     return Array.prototype.filter.call(el.querySelectorAll('*'), function (x) { return x.children.length === 0 && clean(x.textContent); })
       .map(function (x) { return { el: x, text: clean(x.textContent) }; });
   };
-  var UNIT = /^(Module|Unit|Chapter|Topic)\s*(\d+)\s*:?\s*(.*)$/i;
-  var LESSON = /^Lesson\s*(\d+)\s*:?\s*(.*)$/i;
-  var reading = { kind: 'lulia-hmh-reading', version: 1, publisher: 'hmh', program: { id: (prog || les)[1], name: '' },
-    group: null, lessons: [], lesson: null };
-  var what = '';
-  var panel = null;
-  if (prog) {
-    var main = document.querySelector('main') || document.body;
-    reading.program.name = clean((main.querySelector('h1') || {}).textContent);
+  var later = function (test, done, limit) {
+    var n = 0;
+    var tick = function () {
+      var v = null;
+      try { v = test(); } catch (x) { v = null; }
+      if (v) { done(v); return; }
+      n += 1;
+      if (n > (limit || 40)) { done(null); return; }
+      setTimeout(tick, 250);
+    };
+    tick();
+  };
+  var heading = function () { return clean(((document.querySelector('main') || document).querySelector('h1') || {}).textContent); };
+  var base = function (id, name) { return { kind: 'lulia-hmh-reading', version: 1, publisher: 'hmh', program: { id: id, name: name }, group: null, lessons: [], lesson: null }; };
+  var readModule = function () {
+    var m = (location.hash || '').match(DISCOVER);
+    var main = document.querySelector('main');
+    if (!m || !main) { return null; }
+    var reading = base(m[1], heading());
     var unit = { label: '', name: '' };
     var heads = main.querySelectorAll('h3, h4');
     for (var i = 0; i < heads.length; i++) {
@@ -57,101 +77,183 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
       var item = l && (heads[i].closest('li') || heads[i].parentElement);
       var link = item && item.querySelector('a[href*="/pCID/"]');
       var ref = link && (link.getAttribute('href') || '').match(/pCID\/([A-Fa-f0-9]{32})/);
-      if (!ref) { continue; }
-      reading.lessons.push({ unit_label: unit.label, unit_name: unit.name, label: 'Lesson ' + l[1], title: clean(l[2]), ref: ref[1] });
+      if (ref) { reading.lessons.push({ unit_label: unit.label, unit_name: unit.name, label: 'Lesson ' + l[1], title: clean(l[2]), ref: ref[1] }); }
     }
-    if (!reading.lessons.length) {
-      say('Lulia found no lessons on this page. Choose a module (or a Science discipline) in Discover, wait for its lessons to show, then click again.');
-      return;
-    }
-    what = reading.lessons.length + ' lessons of ' + (reading.lessons[0].unit_label || reading.program.name);
-  } else {
-    panel = Array.prototype.filter.call(document.querySelectorAll('aside, [role="complementary"]'), function (x) { return /Lesson information/i.test(x.textContent); })[0];
-    if (!panel) { say('Wait for the lesson to finish loading, then click Lulia again.'); return; }
-    var bits = leaves(panel);
-    var path = (bits.filter(function (x) { return x.text.indexOf(' / ') > 0; })[0] || {}).text || '';
-    var steps = path.split(' / ');
-    reading.program.name = clean(steps[0]);
-    var unitStep = steps.filter(function (s) { return UNIT.test(clean(s)); }).slice(-1)[0] || '';
-    var um = clean(unitStep).match(UNIT);
-    reading.group = clean(steps.filter(function (s) { return /^Discipline\s*\d+/i.test(clean(s)); })[0] || '') || null;
-    var heading = clean((panel.querySelector('h2') || {}).textContent);
-    var lm = heading.match(LESSON);
-    if (!lm) { say('Lulia could not find this lesson\'s number and title. Open the lesson from Discover, then click again.'); return; }
-    var after = function (label) {
-      for (var j = 0; j < bits.length - 1; j++) {
-        if (new RegExp('^' + label + '$', 'i').test(bits[j].text)) {
-          for (var k = j + 1; k < bits.length; k++) { if (bits[k].el.tagName === 'LI') { return bits[k].text; } if (bits[k].el.tagName === 'B') { return ''; } }
-        }
-      }
-      return '';
-    };
-    reading.lesson = { ref: les[2], unit_label: um ? um[1] + ' ' + um[2] : '', unit_name: um ? clean(um[3]) : '',
-      label: 'Lesson ' + lm[1], title: clean(lm[2]), i_can: after('I Can Objective'), standards: [], standards_shown: false };
-    what = (um ? um[1] + ' ' + um[2] + ', ' : '') + 'Lesson ' + lm[1];
-  }
-  var codesNow = function () {
-    if (!panel) { return []; }
+    return reading.lessons.length ? reading : null;
+  };
+  var lessonPanel = function () {
+    return Array.prototype.filter.call(document.querySelectorAll('aside, [role="complementary"]'), function (x) { return /Lesson information/i.test(x.textContent); })[0] || null;
+  };
+  var panelTitle = function (p) { return p ? clean((p.querySelector('h2') || {}).textContent) : ''; };
+  var codesIn = function (panel) {
     var all = leaves(panel);
     var start = -1;
     for (var j = 0; j < all.length; j++) { if (/Learning Standards/i.test(all[j].text)) { start = j; } }
     if (start < 0) { return []; }
-    return all.slice(start + 1).map(function (x) { return x.text; })
-      .filter(function (t) { return /^[A-Za-z0-9]+(\.[A-Za-z0-9-]+){2,}$/.test(t); });
+    return all.slice(start + 1).map(function (x) { return x.text; }).filter(function (t) { return /^[A-Za-z0-9]+(\.[A-Za-z0-9-]+){2,}$/.test(t); });
   };
-  var note = function (m) {
-    var old = document.getElementById('lulia-hmh-note');
-    if (old) { old.remove(); }
-    var d = document.createElement('div');
-    d.id = 'lulia-hmh-note';
-    d.setAttribute('role', 'status');
-    d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:#fff;border:2px solid #D86C52;border-radius:12px;padding:12px 14px;font:14px/1.4 sans-serif;color:#3b2f27;box-shadow:0 6px 24px rgba(0,0,0,.18);cursor:pointer';
-    d.textContent = m;
-    d.onclick = function () { d.remove(); };
-    document.body.appendChild(d);
-    setTimeout(function () { if (d.parentNode) { d.remove(); } }, 15000);
-  };
-  var w = window.open(LULIA + '/curriculum/hmh', 'lulia-hmh');
-  if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); return; }
-  note('Sending ' + what + ' to Lulia...');
-  var ready = false;
-  var gathered = !panel;
-  var sent = false;
-  var send = function () {
-    if (sent || !ready || !gathered) { return; }
-    sent = true;
-    window.removeEventListener('message', hear);
-    w.postMessage({ type: 'lulia-hmh-reading', reading: reading }, LULIA);
-    note('Sent ' + what + ' to Lulia.' + (panel ? '' : ' For a lesson\'s standards and I Can, open the lesson here and click Lulia again.'));
-  };
-  var hear = function (e) {
-    if (e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-hmh-ready') { return; }
-    ready = true;
-    send();
-  };
-  window.addEventListener('message', hear);
-  setTimeout(function () { window.removeEventListener('message', hear); }, 180000);
-  if (panel) {
-    var found = codesNow();
-    if (!found.length) {
+  var readLesson = function (done) {
+    var m = (location.hash || '').match(LESSONPAGE);
+    var panel = lessonPanel();
+    if (!m || !panel) { done(null); return; }
+    var bits = leaves(panel);
+    var path = (bits.filter(function (x) { return x.text.indexOf(' / ') > 0; })[0] || {}).text || '';
+    var steps = path.split(' / ');
+    var reading = base(m[1], clean(steps[0]));
+    var um = clean(steps.filter(function (s) { return UNIT.test(clean(s)); }).slice(-1)[0] || '').match(UNIT);
+    reading.group = clean(steps.filter(function (s) { return /^Discipline\s*\d+/i.test(clean(s)); })[0] || '') || null;
+    var lm = panelTitle(panel).match(LESSON);
+    if (!lm) { done(null); return; }
+    var icanAt = -1;
+    for (var j = 0; j < bits.length; j++) { if (/^I Can Objective$/i.test(bits[j].text)) { icanAt = j; break; } }
+    var ican = '';
+    for (var k = icanAt + 1; icanAt >= 0 && k < bits.length; k++) { if (bits[k].el.tagName === 'LI') { ican = bits[k].text; break; } if (bits[k].el.tagName === 'B') { break; } }
+    reading.lesson = { ref: m[2], unit_label: um ? um[1] + ' ' + um[2] : '', unit_name: um ? clean(um[3]) : '',
+      label: 'Lesson ' + lm[1], title: clean(lm[2]), i_can: ican, standards: [], standards_shown: false };
+    if (!codesIn(panel).length) {
       var show = Array.prototype.filter.call(panel.querySelectorAll('button'), function (b) { return /show standards/i.test(b.getAttribute('aria-label') || b.textContent); })[0];
       if (show) { show.click(); }
     }
-    var tries = 0;
-    var wait = function () {
-      var codes = codesNow();
-      if (codes.length || tries >= 24) {
-        reading.lesson.standards = codes;
-        reading.lesson.standards_shown = codes.length > 0;
-        gathered = true;
-        send();
-        return;
-      }
-      tries += 1;
-      setTimeout(wait, 250);
-    };
-    wait();
-  }
+    later(function () { var c = codesIn(panel); return c.length ? c : null; }, function (codes) {
+      reading.lesson.standards = codes || [];
+      reading.lesson.standards_shown = !!codes;
+      done(reading);
+    }, 24);
+  };
+  var stopped = false;
+  var note = function (m) {
+    var d = document.getElementById('lulia-hmh-note');
+    if (!d) {
+      d = document.createElement('div');
+      d.id = 'lulia-hmh-note';
+      d.setAttribute('role', 'status');
+      d.title = 'Click to stop Lulia here';
+      d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:#fff;border:2px solid #D86C52;border-radius:12px;padding:12px 14px;font:14px/1.4 sans-serif;color:#3b2f27;box-shadow:0 6px 24px rgba(0,0,0,.18);cursor:pointer';
+      d.onclick = function () { stopped = true; d.remove(); post({ type: 'lulia-hmh-stopped' }); };
+      document.body.appendChild(d);
+    }
+    d.textContent = m;
+  };
+  var menuButton = function () { return document.querySelector('[aria-label="Open Program Dropdown Menu and Select a Program"]'); };
+  var menuItems = function () {
+    return Array.prototype.filter.call(document.querySelectorAll('[role="menuitem"]'), function (x) {
+      return clean(x.textContent) && !/Mui-disabled/.test(x.className) && !/:$/.test(clean(x.textContent));
+    });
+  };
+  var closeMenu = function () {
+    var key = { key: 'Escape', code: 'Escape', bubbles: true };
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', key));
+    var backdrop = document.querySelector('.MuiBackdrop-root');
+    if (backdrop) { backdrop.click(); }
+  };
+  var toDiscover = function (done) {
+    if (DISCOVER.test(location.hash || '') && menuButton()) { done(true); return; }
+    location.hash = '#/discover';
+    later(function () { return DISCOVER.test(location.hash || '') && menuButton() && heading(); }, done, 60);
+  };
+  var openMenu = function (done) {
+    var b = menuButton();
+    if (!b) { done(null); return; }
+    b.click();
+    later(function () { var items = menuItems(); return items.length ? items : null; }, done, 20);
+  };
+  var tiles = function () {
+    return Array.prototype.filter.call(document.querySelectorAll('[role="group"]'), function (g) { return /of \d+/.test(g.getAttribute('aria-label') || ''); })
+      .map(function (g) { return clean(g.textContent).replace(/^Last Viewed\s*/i, ''); });
+  };
+  var here = function () { var m = (location.hash || '').match(DISCOVER); return { id: m ? m[1] : '', name: heading() }; };
+  var commands = {
+    programs: function (args, done) {
+      toDiscover(function (ok) {
+        if (!ok) { done({ error: 'discover' }); return; }
+        openMenu(function (items) {
+          var names = (items || []).map(function (x) { return clean(x.textContent); });
+          closeMenu();
+          done({ programs: names, current: here() });
+        });
+      });
+    },
+    program: function (args, done) {
+      var want = clean(args.name);
+      var tried = 0;
+      var attempt = function () {
+        if (heading() === want && DISCOVER.test(location.hash || '')) { done({ program: here(), tiles: tiles() }); return; }
+        openMenu(function (items) {
+          var hit = (items || []).filter(function (x) { return clean(x.textContent) === want; })[0];
+          if (hit) {
+            hit.click();
+            later(function () { return heading() === want && DISCOVER.test(location.hash || ''); }, function (fine) {
+              if (fine) { later(function () { return tiles().length > 1 ? true : null; }, function () { done({ program: here(), tiles: tiles() }); }, 20); }
+              else { done({ error: 'program' }); }
+            }, 60);
+            return;
+          }
+          var math = /math|algebra/i.test(want);
+          var other = (items || []).filter(function (x) { return /math|algebra/i.test(clean(x.textContent)) === math && clean(x.textContent) !== heading(); })[0];
+          if (other && tried < 1) {
+            tried += 1;
+            var name = clean(other.textContent);
+            other.click();
+            later(function () { return heading() === name; }, function () { attempt(); }, 60);
+            return;
+          }
+          closeMenu();
+          done({ error: 'program' });
+        });
+      };
+      toDiscover(function (ok) { if (ok) { attempt(); } else { done({ error: 'discover' }); } });
+    },
+    tile: function (args, done) {
+      var label = clean(args.label);
+      if (!/^(Module|Unit|Discipline)\s*\d+$/i.test(label)) { done({ error: 'tile' }); return; }
+      var group = Array.prototype.filter.call(document.querySelectorAll('[role="group"]'), function (g) {
+        var t = clean(g.textContent).replace(/^Last Viewed\s*/i, '');
+        return /of \d+/.test(g.getAttribute('aria-label') || '') && t.indexOf(label) === 0 && !/\d/.test(t.charAt(label.length));
+      })[0];
+      if (!group) { done({ error: 'tile' }); return; }
+      (group.querySelector('button, a, [role="button"]') || group).click();
+      later(function () {
+        var r = readModule();
+        return r && (r.lessons[0].unit_label === label || (r.group || '').indexOf(label + ':') === 0) ? r : null;
+      }, function (r) { done(r ? { reading: r } : { error: 'lessons' }); }, 40);
+    },
+    lesson: function (args, done) {
+      if (!/^[A-Za-z0-9_-]+$/.test(args.program || '') || !/^[A-Fa-f0-9]{32}$/.test(args.ref || '')) { done({ error: 'lesson' }); return; }
+      var same = (location.hash || '').toUpperCase().indexOf(String(args.ref).toUpperCase()) > 0;
+      var old = panelTitle(lessonPanel());
+      location.hash = '#/allResources/' + args.program + '/pCID/' + args.ref;
+      later(function () {
+        var p = lessonPanel();
+        var t = panelTitle(p);
+        return p && t && (same || t !== old) && LESSONPAGE.test(location.hash || '') ? p : null;
+      }, function (p) { if (!p) { done({ error: 'lesson' }); return; } readLesson(function (r) { done(r ? { reading: r } : { error: 'lesson' }); }); }, 60);
+    }
+  };
+  var w = window.open(LULIA + '/curriculum/hmh', 'lulia-hmh');
+  if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); return; }
+  var post = function (m) { try { w.postMessage(m, LULIA); } catch (x) { stopped = true; } };
+  note('Opening Lulia...');
+  var ready = false;
+  var initial = null;
+  var gathered = false;
+  var hello = function () {
+    if (!ready || !gathered) { return; }
+    post({ type: 'lulia-hmh-hello', version: 3, reading: initial, at: here() });
+  };
+  var hear = function (e) {
+    if (e.origin !== LULIA || e.source !== w || !e.data) { return; }
+    if (e.data.type === 'lulia-hmh-ready') { ready = true; hello(); return; }
+    if (e.data.type === 'lulia-hmh-do' && !stopped && commands[e.data.cmd]) {
+      if (e.data.say) { note(String(e.data.say).slice(0, 200) + ' (click here to stop)'); }
+      commands[e.data.cmd](e.data.args || {}, function (result) { post({ type: 'lulia-hmh-done', id: e.data.id, result: result }); });
+      return;
+    }
+    if (e.data.type === 'lulia-hmh-finished') { note(String(e.data.say || 'Lulia has what it needs.').slice(0, 300)); stopped = true; }
+  };
+  window.addEventListener('message', hear);
+  setTimeout(function () { stopped = true; window.removeEventListener('message', hear); }, 1200000);
+  if (LESSONPAGE.test(location.hash || '')) { readLesson(function (r) { initial = r; gathered = true; hello(); }); }
+  else { initial = readModule(); gathered = true; hello(); }
 }`;
 
 /** The bookmark's address for the HMH part alone (tests and the walk; teachers drag the one 🟧 Lulia). */
@@ -208,6 +310,23 @@ export function classesForProgram(name, classes) {
   const kind = (subject) => (/science/i.test(subject || '') ? 'science' : /math/i.test(subject || '') ? 'math' : null);
   const grade = (value) => Number(String(value || '').match(/\d{1,2}/)?.[0]);
   return (classes || []).filter((c) => kind(c.subject) === fit.subject && (!fit.grades.length || fit.grades.includes(grade(c.grade_level))));
+}
+
+/** The HMH program a class reads from: one the teacher's HMH lists for its subject and grade (a single grade before
+ * a range), else for math the Into Math grade, which HMH offers under "Also available" (the bookmark looks there). */
+export function programForClass(cls, names) {
+  const kind = /science/i.test(cls?.subject || '') ? 'science' : /math/i.test(cls?.subject || '') ? 'math' : null;
+  const grade = Number(String(cls?.grade_level || '').match(/\d{1,2}/)?.[0]);
+  if (!kind || !grade) return null;
+  const fits = (names || []).filter((n) => { const f = programFit(n); return f.subject === kind && f.grades.includes(grade); })
+    .sort((a, b) => programFit(a).grades.length - programFit(b).grades.length);
+  return fits[0] || (kind === 'math' ? `Into Math: Grade ${grade}` : null);
+}
+
+/** The tiles a program's Discover page offers to read: its modules, or for Science its disciplines. */
+export function tileLabels(tiles, modules) {
+  const disciplines = (tiles || []).map((t) => (String(t).match(/^Discipline\s*\d+/i) || [])[0]).filter(Boolean);
+  return disciplines.length ? disciplines : (modules || []).map((n) => `Module ${n}`);
 }
 
 /** The class a program was last saved to on this computer. */

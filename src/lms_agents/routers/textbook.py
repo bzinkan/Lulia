@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_pacing import PacingProblem
-from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_reading
+from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_reading, teacher_needs
 
 router = APIRouter(prefix="/textbook", tags=["Textbook"])
 
@@ -29,6 +29,13 @@ def _answer(work, *args):
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     except TextbookProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+
+
+@router.get("/needs")
+def textbook_needs(teacher_id: str = Depends(require_teacher)):
+    """What each class's calendar needs from HMH in the next four weeks (Phase 107): the modules whose lessons
+    Lulia has not read, and the lessons whose standards it has not. The bookmark opens exactly those in HMH."""
+    return teacher_needs(teacher_id)
 
 
 @router.get("/classes/{class_id}")
