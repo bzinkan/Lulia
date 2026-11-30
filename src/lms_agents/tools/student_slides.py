@@ -13,11 +13,13 @@ where Google turns it into Google Slides for Classroom's "Make a copy for each s
 from __future__ import annotations
 
 import io
+import base64
 import logging
 import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
+from src.lms_agents.tools.slide_artwork import encoded_art
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools.assignment_pptx import (
     CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _place_picture, _size_for, _textbox,
@@ -137,7 +139,8 @@ def _layout(row: dict) -> int:
 
 def drive_variant(row: dict) -> str:
     layout = _layout(row)
-    return "chromebook" if layout == 1 else f"chromebook-s{layout}"
+    variant = "chromebook" if layout == 1 else f"chromebook-s{layout}"
+    return variant + "-a" if encoded_art(row.get("content_json")) else variant
 
 
 def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[bytes, int]:
@@ -169,18 +172,23 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
 
     cover = prs.slides.add_slide(blank)
     _band(cover, prs, "")
-    _textbox(cover, 0.6, 1.0, width, 1.4, [(parts["title"], 40, True, INK)])
+    art = encoded_art(row.get("content_json"))
+    cover_width = 7.1 if art else width
+    title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
+    _textbox(cover, 0.6, 1.0, cover_width, 1.4, [(parts["title"], title_size, True, INK)])
+    if art:
+        cover.shapes.add_picture(io.BytesIO(base64.b64decode(art)), Inches(8.0), Inches(1.1), width=Inches(4.7))
     _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, INK)], anchor="middle")
-    _answer_box(cover, 2.0, 2.5, 6.0, 0.7, "Type your name.")
+    _answer_box(cover, 2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     video_url = _video_url(row)
     if video_url:
-        watch = _textbox(cover, 8.35, 2.5, SLIDE_W - 8.95, 0.7,
+        watch = _textbox(cover, 8.35, 5.9 if art else 2.5, SLIDE_W - 8.95, 0.7,
                          [("Watch the source video", 18, True, TEAL)], anchor="middle")
         watch.text_frame.paragraphs[0].runs[0].hyperlink.address = video_url
     directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
-    _textbox(cover, 0.6, 3.6, width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
+    _textbox(cover, 0.6, 3.6, cover_width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
     if parts.get("word_bank"):
-        _textbox(cover, 0.6, 5.9, width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
+        _textbox(cover, 0.6, 5.9, cover_width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
 
     passage = parts.get("passage")
     if passage and passage.get("paragraphs"):
@@ -278,13 +286,19 @@ def student_slides_html(row: dict) -> tuple[str, int]:
             band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, CORAL)]))
         slides.append(band + inner)
 
-    cover = _html_box(0.6, 1.0, width, 1.4, _html_text([(parts["title"], 40, True, INK)]))
+    art = encoded_art(row.get("content_json"))
+    cover_width = 7.1 if art else width
+    title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
+    cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text([(parts["title"], title_size, True, INK)]))
+    if art:
+        cover += _html_box(8.0, 1.1, 4.7, 4.7, f'<img alt="" src="data:image/jpeg;base64,{art}" '
+                           'style="width:100%;height:100%;object-fit:contain;border-radius:4%">')
     cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, INK)]), style="justify-content:center")
-    cover += _html_answer(2.0, 2.5, 6.0, 0.7, "Type your name.")
+    cover += _html_answer(2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
-    cover += _html_box(0.6, 3.6, width, 2.6, _html_text([("Directions", 18, True, TEAL), (directions, 22, False, INK)]))
+    cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text([("Directions", 18, True, TEAL), (directions, 22, False, INK)]))
     if parts.get("word_bank"):
-        cover += _html_box(0.6, 5.9, width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
+        cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
     slide(cover)
 
     passage = parts.get("passage")
@@ -344,7 +358,8 @@ def slides_key(assignment_id: str, row: dict) -> str:
         version = max(1, int(row.get("version") or 1))
     except (TypeError, ValueError):
         version = 1
-    return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}.pptx"
+    illustrated = ".illustrated" if encoded_art(row.get("content_json")) else ""
+    return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{illustrated}.pptx"
 
 
 def ensure_student_slides(assignment_id: str, row: dict, *, download_name: str | None = None) -> dict[str, Any]:

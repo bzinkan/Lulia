@@ -185,6 +185,25 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     eff_wo = best.get("work_order") or wo
     if wo.get("prepared"):
         eff_wo = {**eff_wo, "prepared": True}
+    from src.lms_agents.tools import slide_artwork
+
+    student_slides = wo.get("delivery") == "student_slides"
+    worksheet_image = None
+    if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
+        worksheet_image = slide_artwork.worksheet_image_request(best["content"])
+    slide_cover = ""
+    if student_slides or worksheet_image:
+        topic = worksheet_image["description"] if worksheet_image else best["content"].get("title") or wo.get("topic")
+
+        @in_thread
+        def _illustrate():
+            return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image))
+
+        if cover := await step.run("illustrate-material", _illustrate):
+            if worksheet_image:
+                best["content"][slide_artwork.WORKSHEET_FIELD] = cover
+            else:
+                slide_cover = cover
 
     # Phase 3: render the worksheet HTML. The student view and the answer key are
     # rendered as SEPARATE steps — each is a large Gemini call, and the two
@@ -211,6 +230,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     fmt_student = await step.run("format-student", _format_student)
     fmt_key = await step.run("format-key", _format_key)
+    if slide_cover:
+        best["content"][slide_artwork.FIELD] = slide_cover
     format_output = {
         "student_html": fmt_student.get("student_html", ""),
         "answer_key_html": fmt_key.get("answer_key_html", ""),

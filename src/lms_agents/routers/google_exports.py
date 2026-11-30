@@ -71,12 +71,14 @@ async def _save_student_slides(conn, teacher_id: str, aid: str, row: dict, deck:
     """A sheet as student slides, saved to the teacher's Drive as Google Slides (Phase 85).
     Student slide variants are separate from the teacher presentation and its notes."""
     from src.lms_agents.tools.assignment_events import record as record_event
+    from src.lms_agents.tools.slide_artwork import ensure_saved_cover
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, drive_variant, student_slides_bytes
     if deck:
         raise _unavailable("Student slides are made from a sheet. Open the sheet these slides came from.")
     subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
     if subject is None:
         await connections.get_access_token(teacher_id, "drive")
+    row = await asyncio.to_thread(ensure_saved_cover, teacher_id, row)
     variant = drive_variant(row)
     # The request's transaction stays open until after Drive confirms its upload and
     # the receipt is recorded. A second tab can then reopen the existing file.

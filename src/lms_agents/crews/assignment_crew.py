@@ -1643,6 +1643,21 @@ def run_content_agent(
                 "for grading equivalent responses or partial credit. These fields are for the teacher."
             )
 
+    worksheet_guidance = ""
+    if template_id == "worksheet":
+        worksheet_guidance = (
+            "- For fraction practice, use plain numeric fractions like 3/4. Supply one short worked example "
+            "that models the same skill with different numbers from every practice question. Write each "
+            "calculation as a separate step in scaffolds.worked_example.\n"
+        )
+        if work_order.get("illustrate_worksheet") and not work_order.get("delivery"):
+            worksheet_guidance += (
+                '- Only for a question where a realistic picture supplies useful teaching context, add '
+                'one top-level "instructional_image": {"question_number": 1, "description": "specific visible scene"}. '
+                'Keep that question fully answerable using its text if the image is unavailable. Omit the field '
+                'for cover art, decorative pictures, arithmetic, scientific labels, or anything that can use '
+                'an existing structured visual. Describe the scene without numbers, letters, or the answer.\n'
+            )
     user = f"""Create educational content for the following assignment:
 
 TEMPLATE: {template_id}{shape_hint}{shape_ref_block}
@@ -1700,6 +1715,7 @@ IMPORTANT:
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
 
+{worksheet_guidance}
 Respond with ONLY the JSON object."""
 
     # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
@@ -2320,7 +2336,12 @@ def run_format_agent(
 
     log.info(f"[Format Agent] Rendering {template_id} via {renderer}...")
 
-    if renderer == "gemini":
+    from src.lms_agents.tools.fraction_worksheet import uses_fraction_layout
+
+    use_worksheet_layout = template_id == "worksheet" and (
+        uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")
+    )
+    if renderer == "gemini" and not use_worksheet_layout:
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             student_html = render_worksheet_html(
@@ -2659,7 +2680,12 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
     brief_text = format_brief_for_prompt(pedagogy_brief) if pedagogy_brief else None
     renderer = os.environ.get("WORKSHEET_RENDERER", "python").lower()
 
-    if renderer == "gemini":
+    from src.lms_agents.tools.fraction_worksheet import uses_fraction_layout
+
+    use_worksheet_layout = template_id == "worksheet" and (
+        uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")
+    )
+    if renderer == "gemini" and not use_worksheet_layout:
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             html = render_worksheet_html(
@@ -2799,7 +2825,9 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             if not profile:
                 log.warning(f"[Accommodation] Profile not found: {profile_id}")
                 continue
-            modified = apply_modifications(content_output, profile, subject, grade)
+            from src.lms_agents.tools.slide_artwork import carry_worksheet_artwork, text_model_content
+            modified = apply_modifications(text_model_content(content_output), profile, subject, grade)
+            carry_worksheet_artwork(content_output, modified)
             from src.lms_agents.tools.sheet_looks import meta_from
             mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
             mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))
@@ -3223,6 +3251,7 @@ def _store_assignment(
     version: int = 1,
     source_assignment_id: str | None = None,
     pack_id: str | None = None,
+    key_corrections: dict | None = None,
 ) -> str:
     """Persist the completed assignment.
 
@@ -3296,12 +3325,12 @@ def _store_assignment(
                     plan_id, output_template_id, output_format, design_theme,
                     standards_ids, questions, answer_key, qa_report,
                     status, file_paths, content_json, work_order, pack_id, renderer,
-                    version, source_assignment_id)
+                    assigned_date, key_corrections, version, source_assignment_id)
                    VALUES (%s, %s::uuid, %s::uuid, %s, %s,
                            %s::uuid, %s, %s, %s,
                            %s, %s, %s, %s,
                            'complete', %s, %s, %s, %s, %s,
-                           %s, %s::uuid)""",
+                           %s, %s, %s, %s::uuid)""",
                 (
                     assignment_id,
                     work_order.get("class_id"),
@@ -3321,6 +3350,8 @@ def _store_assignment(
                     work_order_json,
                     pack_id,
                     renderer,
+                    work_order.get("_assigned_date"),
+                    Json(key_corrections or {}),
                     int(version or 1),
                     source_assignment_id,
                 ),

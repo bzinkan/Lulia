@@ -150,11 +150,11 @@ def test_render_round_trip_is_byte_identical_and_carries_scaffolds():
     first = render_template("worksheet", content)
     second = render_template("worksheet", content)
     assert first == second
-    assert "Worked Example" in first and "Did you compare the same whole?" in first
+    assert ">Worked example<" in first and "<li>Same whole</li>" in first and "Did you compare the same whole?" in first
     assert 'class="qnum"' in first and 'class="sheet-band"' in first and "sheet-namebar" in first
     assert "<svg" in first  # the fraction bars rendered
     key = render_template("worksheet", content, answer_key=True)
-    assert "3/4 is greater" in key and "Answer Key" in key
+    assert 'aria-label="3 over 4"' in key and "</span> is greater</span>" in key and "Answer Key" in key
 
 
 def test_python_renderer_is_the_default_and_reports_itself(monkeypatch):

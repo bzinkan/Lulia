@@ -280,11 +280,13 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
 
 def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
     """(pptx bytes, slide count) with text boxes a teacher can edit. SYNC: call via asyncio.to_thread."""
+    import base64
     import io
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches, Pt
+    from src.lms_agents.tools.slide_artwork import encoded_art
 
     content = row.get("content_json")
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
@@ -292,6 +294,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
     teacher = normalize_variant(variant) == "teacher"
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
+    cover_art = encoded_art(content)
     drawn = _deck_pictures(outline, work_order, row) if pictures else {}
 
     prs = Presentation()
@@ -315,8 +318,12 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
         kind = s["kind"]
 
         if kind == "title":
-            _textbox(slide, margin, 2.2, width, 2.4, [(s["title"], _size_for(s["title"], ((40, 54), (80, 44), (999, 36))), True, INK),
+            title_width = 6.8 if cover_art else width
+            sizes = ((40, 42), (80, 34), (999, 28)) if cover_art else ((40, 54), (80, 44), (999, 36))
+            _textbox(slide, margin, 2.2, title_width, 2.4, [(s["title"], _size_for(s["title"], sizes), True, INK),
                                                     (s["sub"], 24, False, GREY)], align="center", anchor="middle")
+            if cover_art:
+                slide.shapes.add_picture(io.BytesIO(base64.b64decode(cover_art)), Inches(7.8), Inches(0.9), width=Inches(4.8))
             _textbox(slide, margin, 6.5, width, 0.5, [("Lulia Lesson Lab", 16, True, TEAL)], align="center")
         elif kind == "objective":
             paras = [("Our goal", 26, True, TEAL), (s["text"], _size_for(s["text"], ((90, 40), (160, 34), (999, 28))), False, INK)]

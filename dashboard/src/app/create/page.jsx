@@ -293,7 +293,8 @@ export default function CreatePage() {
 
   async function onAction(action) {
     if (action.type === 'make') {
-      return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined });
+      return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined,
+        illustrate_worksheet: action.illustrate_worksheet || undefined });
     }
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
     // A Google button in the thread: open that material and press its Google button.
@@ -480,7 +481,7 @@ export default function CreatePage() {
               threadClassId={threadClassId}
               sending={busy}
               onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
-              onLook={(look) => sendTurn({ message: `${look.label} look`, action: 'look', look: look.id })}
+              onLook={(look) => sendTurn({ message: look.id === 'fraction_layout' ? look.label : `${look.label} look`, action: 'look', look: look.id })}
               googleTarget={context.google || null}
               googleRun={googleRun}
               onMakeSlidesForGoogle={makeSlidesForGoogle}

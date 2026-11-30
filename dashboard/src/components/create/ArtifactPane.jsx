@@ -501,6 +501,13 @@ export default function ArtifactPane({
             </button>
           ))}
           {!isDeck && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
+          {assignment?.can_refresh_fraction_layout && onLook && (
+            <button type="button" disabled={sending}
+              onClick={() => onLook({ id: 'fraction_layout', label: 'Refresh fraction layout' })}
+              className="px-2.5 py-1 rounded-full border border-[var(--border)] text-[11.5px] font-bold disabled:opacity-50">
+              Refresh fraction layout
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {artifact.class_id ? (

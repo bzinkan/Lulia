@@ -218,7 +218,8 @@ def _drive_calendar(teacher_id: str, name: str, content: str) -> dict | None:
     return {"school_year": school_year, "entries": entries[:400]} if entries else None
 
 
-def coursework_payload(title: str, *, link: str | None = None, file_id: str | None = None) -> dict:
+def coursework_payload(title: str, *, link: str | None = None, file_id: str | None = None,
+                       make_student_copy: bool = False) -> dict:
     title = title.strip()[:300]
     if not title or bool(link) == bool(file_id):
         raise ValueError("Give the draft a title and one student-ready attachment.")
@@ -228,7 +229,8 @@ def coursework_payload(title: str, *, link: str | None = None, file_id: str | No
             raise ValueError("Use a student-ready HTTPS link.")
         materials = [{"link": {"url": link}}]
     else:
-        materials = [{"driveFile": {"driveFile": {"id": file_id}, "shareMode": "VIEW"}}]
+        share_mode = "STUDENT_COPY" if make_student_copy else "VIEW"
+        materials = [{"driveFile": {"driveFile": {"id": file_id}, "shareMode": share_mode}}]
     return {"title": title, "workType": "ASSIGNMENT", "state": "DRAFT", "materials": materials}
 
 
@@ -1635,6 +1637,7 @@ def planner_note(kind: str, counts: dict) -> str | None:
 def _load_material(cur, teacher_id, assignment_id):
     cur.execute(
         """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,a.title,a.output_template_id,a.content_json,
+                  a.work_order,a.design_theme,a.answer_key,a.key_corrections,
                   (SELECT ia.access_url FROM interactive_activities ia
                    WHERE ia.assignment_id=a.assignment_id AND ia.teacher_id=a.teacher_id
                      AND ia.is_active AND ia.status IN ('ready','active','live')
@@ -1668,6 +1671,17 @@ def _student_link(assignment):
     return url
 
 
+def _has_student_slides(assignment: dict) -> bool:
+    from src.lms_agents.tools.slide_artwork import encoded_art
+
+    content = assignment.get("content_json") or {}
+    return bool(content.get("questions") and (
+        (assignment.get("output_template_id") == "slide_deck" and content.get("deck"))
+        or (assignment.get("work_order") or {}).get("delivery") == "student_slides"
+        or encoded_art(content)
+    ))
+
+
 def draft_attachments(teacher_id, assignment_id):
     from src.lms_agents.tools.assignment_pdf import html_for
     from src.lms_agents.config.feature_flags import browser_assistant_enabled
@@ -1693,10 +1707,13 @@ def draft_attachments(teacher_id, assignment_id):
         )
         courses = list(map(dict, cur.fetchall()))
     attachments = []
+    same_drive = provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"]
+    if same_drive and _has_student_slides(assignment):
+        attachments.append({"type": "slides", "label": "Google Slides · A copy for each student"})
     if link := _student_link(assignment):
         label = "Google Form quiz" if link == assignment.get("form_link") else "Student activity link"
         attachments.append({"type": "link", "label": label, "url": link})
-    if provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"] and html_for(assignment, "student").strip():
+    if same_drive and html_for(assignment, "student").strip():
         attachments.append({"type": "pdf", "label": "Private student PDF"})
     if browser_assistant_enabled(teacher_id) and student_question_text(assignment):
         attachments.append({"type": "student_text", "label": "Student questions in Classroom instructions"})
@@ -1711,10 +1728,12 @@ def draft_attachments(teacher_id, assignment_id):
 def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_version):
     with transaction() as cur:
         classroom = connection_state(cur, teacher_id, "classroom")
-        drive = connection_state(cur, teacher_id, "drive") if attachment == "pdf" else None
+        drive = connection_state(cur, teacher_id, "drive") if attachment in {"pdf", "slides"} else None
         if drive and drive["google_subject"] != classroom["google_subject"]:
-            raise SyncError("account_mismatch", "Connect Drive and Classroom with the same Google account for a private PDF.", 409)
+            raise SyncError("account_mismatch", "Connect Drive and Classroom with the same Google account for this attachment.", 409)
         assignment = _load_material(cur, teacher_id, assignment_id)
+        if attachment == "slides" and not _has_student_slides(assignment):
+            raise SyncError("slides_unavailable", "Choose a material with student slides.", 409)
         if expected_version is not None and assignment["version"] != expected_version:
             raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
         cur.execute(
@@ -1726,7 +1745,7 @@ def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_ve
             raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
     return classroom, drive, assignment
 
-def _reserve_draft(key, classroom, drive, attempt_id, title) -> dict | None:
+def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) -> dict | None:
     teacher_id, _, course_id, assignment_id, version = key
     with transaction() as cur:
         assert_connection(cur, teacher_id, "classroom", classroom["revision"])
@@ -1754,12 +1773,15 @@ def _reserve_draft(key, classroom, drive, attempt_id, title) -> dict | None:
         if cur.fetchone():
             return None
         cur.execute(
-            """SELECT status,google_draft_id,url FROM google_classroom_draft_receipts
+            """SELECT status,google_draft_id,url,material FROM google_classroom_draft_receipts
                WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s AND version=%s""",
             key,
         )
         existing = cur.fetchone()
         if existing and existing["status"] == "created":
+            material = existing.get("material") or {}
+            if attachment == "slides" and (material.get("driveFile") or {}).get("shareMode") != "STUDENT_COPY":
+                raise SyncError("draft_attachment_changed", "This version already has a Classroom draft in a different format.", 409)
             return {"id": existing["google_draft_id"], "url": existing["url"], "status": "existing"}
         raise SyncError("draft_uncertain", "Check the course in Classroom before retrying. A draft request may already have reached Google.", 409)
 
@@ -1826,6 +1848,37 @@ async def _upload_private_pdf(api: GoogleAPI, title: str, content: bytes) -> str
     return result["id"]
 
 
+async def _classroom_slides(teacher_id, assignment_id, assignment, drive):
+    from src.lms_agents.tools import google_exports, slide_artwork, student_slides
+    from src.lms_agents.tools.assignment_pptx import PptxUnavailable, pptx_bytes
+
+    is_deck = assignment["output_template_id"] == "slide_deck"
+    if not is_deck:
+        assignment = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, assignment)
+    variant = "classroom-deck" if is_deck else student_slides.drive_variant(assignment).replace("chromebook", "classroom", 1)
+    version = assignment["version"]
+    found = await asyncio.to_thread(
+        google_exports.existing, teacher_id, "slides", subject=drive["google_subject"],
+        assignment_id=assignment_id, variant=variant, version=version,
+    )
+    if found:
+        return found["google_file_id"]
+    try:
+        if is_deck:
+            data = await asyncio.to_thread(pptx_bytes, assignment_id, assignment, "student", "editable")
+        else:
+            data = await asyncio.to_thread(student_slides.student_slides_bytes, assignment_id, assignment)
+    except (PptxUnavailable, student_slides.StudentSlidesUnavailable) as exc:
+        raise SyncError("slides_unavailable", str(exc), 422) from None
+    api = await api_for(teacher_id, "drive", expected_revision=drive["revision"])
+    api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, "drive", drive["revision"])
+    result = await google_exports.upload_office_file(
+        teacher_id, "slides", assignment["title"], data, assignment_id=assignment_id,
+        variant=variant, version=version, drive_session=(api, drive["google_subject"]),
+    )
+    return result["file_id"]
+
+
 def _draft_connections_current(teacher_id, classroom_revision, drive_revision=None):
     expected = {"classroom": str(classroom_revision)}
     if drive_revision is not None:
@@ -1843,6 +1896,7 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
     from src.lms_agents.config.feature_flags import browser_assistant_enabled
     from src.lms_agents.tools.classroom_publication import set_due_time, student_question_text, text_receipt
+    from src.lms_agents.tools.google_connections import GoogleConnectionError
 
     classroom, drive, assignment = await asyncio.to_thread(
         _draft_context, teacher_id, assignment_id, course_id, attachment, expected_version,
@@ -1863,6 +1917,8 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
         except PdfUnavailable:
             raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
         payload = None
+    elif attachment == "slides":
+        payload = None
     elif attachment == "student_text":
         description = student_question_text(assignment) if browser_assistant_enabled(teacher_id) else None
         if not description:
@@ -1875,7 +1931,8 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             raise SyncError("link_unavailable", "This material has no student-ready link. Choose a private student PDF if available.") from None
     key = (teacher_id, classroom["google_subject"], course_id, assignment_id, assignment["version"])
     attempt_id = str(uuid4())
-    existing = await asyncio.to_thread(_reserve_draft, key, classroom, drive, attempt_id, title)
+    reservation = (key, classroom, drive, attempt_id, title)
+    existing = await asyncio.to_thread(_reserve_draft, *reservation, **({"attachment": "slides"} if attachment == "slides" else {}))
     if existing:
         return existing
     file_id = None
@@ -1884,6 +1941,9 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             if drive_api:
                 file_id = await _upload_private_pdf(drive_api, title, pdf)
                 payload = coursework_payload(title, file_id=file_id)
+            elif attachment == "slides":
+                slides_id = await _classroom_slides(teacher_id, assignment_id, assignment, drive)
+                payload = coursework_payload(title, file_id=slides_id, make_student_copy=True)
             set_due_time(payload, due_at)
             marker = text_receipt(payload["description"]) if attachment == "student_text" else payload["materials"][0]
             await asyncio.to_thread(_record_draft_material, key, attempt_id, marker)
@@ -1892,6 +1952,9 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             if not draft_id:
                 raise SyncError("google_unavailable", "Google did not return a Classroom draft ID.", 502)
     except SyncError as exc:
+        if attachment == "slides" and payload is None:
+            await asyncio.to_thread(_release_draft, key, attempt_id)
+            raise
         if exc.status in {400, 401, 403, 404} or exc.code in {"stale", "disconnected", "reconnect"}:
             if file_id:
                 try:
@@ -1902,11 +1965,20 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             raise
         await asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain")
         raise SyncError("draft_uncertain", "Google did not confirm the draft. Check the course in Classroom before retrying.", 409) from None
+    except GoogleConnectionError:
+        await asyncio.to_thread(_release_draft, key, attempt_id)
+        raise
     except TimeoutError:
+        if attachment == "slides" and payload is None:
+            await asyncio.to_thread(_release_draft, key, attempt_id)
+            raise SyncError("slides_unavailable", "Google could not prepare the Slides file. Try again.", 502) from None
         await asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain")
         raise SyncError("draft_uncertain", "Google did not confirm the draft. Check the course in Classroom before retrying.", 409) from None
     except asyncio.CancelledError:
-        await asyncio.shield(asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain"))
+        if attachment == "slides" and payload is None:
+            await asyncio.shield(asyncio.to_thread(_release_draft, key, attempt_id))
+        else:
+            await asyncio.shield(asyncio.to_thread(_complete_draft, key, attempt_id, "uncertain"))
         raise
     url = draft.get("alternateLink") or f"https://classroom.google.com/c/{_q(course_id)}"
     if not url.startswith("https://classroom.google.com/"):
@@ -1975,9 +2047,11 @@ def matches_draft_receipt(coursework: dict, course_id: str, receipt: dict) -> bo
         source_form = _google_form_key(source_url)
         return bool(source_form and source_form == _google_form_key(form_url or link_url))
     if "driveFile" in expected:
+        actual_drive = actual.get("driveFile") or {}
+        expected_drive = expected["driveFile"]
         return (
-            ((actual.get("driveFile") or {}).get("driveFile") or {}).get("id")
-            == expected["driveFile"]["driveFile"]["id"]
+            (actual_drive.get("driveFile") or {}).get("id") == expected_drive["driveFile"]["id"]
+            and actual_drive.get("shareMode", "VIEW") == expected_drive.get("shareMode", "VIEW")
         )
     return False
 
