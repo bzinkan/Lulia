@@ -1,5 +1,17 @@
 # Changelog
 
+## Phase 110 — A calendar's dates survive a save on Curriculum, and Next Week opens on the coming week (2026-11-30)
+
+Two faults found while reading how Next Week places a Drive calendar's lessons.
+
+- **A save on Curriculum dropped every date.** The pacing map's editor sends a lesson's words and no dates, and the server kept only progress and the Drive source from the stored lesson. After one save of any kind, even a typo in one title, `planned_date` and `planned_dates` were gone and Next Week went back to lesson order. `class_pacing.reconcile_units` now keeps a stored lesson's dates when the draft names none. A lesson whose periods the teacher changed keeps its first date and loses the list of its days, because there is no longer one day per period. A Drive re-sync ("Update from Drive") turns this off: its calendar is the whole word on dates, so a moved lesson moves and a date taken out of the calendar goes.
+- **Next Week opened on the week that just ended.** On a Sunday it opened on the Monday before. From Friday at 3 in the afternoon through Sunday it now opens on the coming Monday (`planningWeek`). The reopened week (Phase 105) is still looked for from this week's Monday (`reopenFrom`), because looking from the coming Monday would have lost the pack a teacher left on Friday. So a class whose newest stored week is the one that just ended still opens on that week.
+- The week helpers are one file now, `dashboard/src/lib/schoolWeek.mjs`, used by Next Week and the Calendar. The Calendar opens as it did.
+
+Not changed: Review Drive pacing on Curriculum still sends no dates, so a lesson it matches keeps its stored ones until Update from Drive on Next Week. Maps that already lost their dates get them back the same way, once the Drive file or its naming changes.
+
+Checked on the built page with a made-up teacher, a stubbed API and the clock set to a Wednesday, a Friday before and after 3, a Saturday and a Sunday. Not checked: the live site and a real Drive calendar. Tests: `tests/test_drive_pacing_calendar.py`, `dashboard/tests/schoolWeek.test.mjs` (5).
+
 ## Phase 109 — Standards for calendar lessons with no HMH lesson, and question counts set by code (2026-11-30)
 
 Brian, on a pack Next Week had built from his calendar: "1. State of Ohio standards should be available 2. why are there only 2 questions on my work sheet?" HMH lessons (Phases 106-108) answer the first only where a calendar day names a module and a lesson number. His 5th grade calendar rarely does ("Adding fractions · Unlike denominators"), so those days still had no standards, and so did their sheets.

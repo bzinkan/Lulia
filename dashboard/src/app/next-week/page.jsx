@@ -22,6 +22,7 @@ import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
+import { iso, mondayOf, planningWeek, reopenFrom } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
@@ -111,22 +112,6 @@ function defaultCodes(unit) {
   return left.length ? left : unit.standards.map(s => s.code);
 }
 
-// All week math is done in LOCAL calendar days. Mixing a local getDay() with
-// toISOString() (UTC) shifted week_start by a day for every teacher west of UTC.
-function monday(date) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = d.getDay();
-  d.setDate(d.getDate() - day + (day === 0 ? -6 : 1));
-  return d;
-}
-
-function iso(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /** The planned days as { key: 'mon', label: 'Mon, Nov 30' }, for practice lines (Phase 82). */
@@ -153,7 +138,7 @@ export default function NextWeekPage() {
   const { activeClassId, activeClass } = useClassContext();
   const { teacher } = useAuth();
   const teacherId = teacher?.teacher_id;
-  const [weekStart, setWeekStart] = useState(() => monday(new Date()));
+  const [weekStart, setWeekStart] = useState(() => planningWeek());
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
 
@@ -291,7 +276,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       planRef.current = restored;
       const dayCount = (restored.daily_plans || []).length;
       if (restored.week_start_date && restored.week_start_date !== weekDate) {
-        setWeekStart(monday(fromInput(restored.week_start_date)));
+        setWeekStart(mondayOf(fromInput(restored.week_start_date)));
       }
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
@@ -313,7 +298,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   useEffect(() => {
     if (!activeClassId || reopenAsked.current) return;
     reopenAsked.current = true;
-    reopenWeek({ from_week: weekDate });
+    reopenWeek({ from_week: iso(reopenFrom(weekStart)) });
   }, [activeClassId]);
 
   const dnaSummary = dna?.summary_json;
@@ -455,7 +440,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
   function changeWeek(value) {
     if (!value) return;
-    const next = monday(fromInput(value));
+    const next = mondayOf(fromInput(value));
     if (iso(next) === weekDate) return;
 
     setFocus(null);
