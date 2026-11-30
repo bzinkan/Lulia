@@ -210,7 +210,7 @@ from src.lms_agents.routers import (
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
-    gradebook, school_gradebook, own_sheets,
+    gradebook, school_gradebook, own_sheets, textbook,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -267,6 +267,7 @@ app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
 app.include_router(classes.router, prefix="/api/v1")
 app.include_router(class_pacing.router, prefix="/api/v1")
+app.include_router(textbook.router, prefix="/api/v1")  # Phase 106: textbook lessons from the teacher's HMH pages
 app.include_router(class_intelligence.router, prefix="/api/v1")
 app.include_router(teacher_dna.router, prefix="/api/v1")
 app.include_router(next_week.router, prefix="/api/v1")

@@ -106,6 +106,7 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             "period_number": period, "estimated_periods": lesson["periods"],
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
+                "i_can", "textbook",
             )},
             **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }
@@ -127,13 +128,19 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
             return fixed
         return hide(ref.get(key) or "")
 
+    def book(ref, key, fallback):
+        """A textbook lesson's own title and I Can (Phase 106): the publisher's words, not the teacher's, so
+        they need no class list to be sent, and they name the lesson more plainly than a calendar cell."""
+        value = (ref.get("textbook") or {}).get("title") if key == "title" else ref.get("i_can")
+        return hide(" ".join(str(value).split())[:300]) if value else fallback
+
     return {
         day: {
             "date": ref["date"],
             "unit": words(ref, "unit_name", ""),
-            "title": words(ref, "title", "Scheduled standards practice"),
-            "objective": words(
-                ref, "objective", "Use the verified standards and the teacher's planning note for the instructional objective."),
+            "title": book(ref, "title", words(ref, "title", "Scheduled standards practice")),
+            "objective": book(ref, "i_can", words(
+                ref, "objective", "Use the verified standards and the teacher's planning note for the instructional objective.")),
             "kind": ref.get("kind") or "lesson",
             "period_number": ref["period_number"],
             "estimated_periods": ref["estimated_periods"],

@@ -77,6 +77,10 @@ def _i_can(text: str) -> str:
 def learning_objectives(day: dict) -> list[str]:
     """One or two "I can" statements for the day: the planner's, else from its objective."""
     found = []
+    # The textbook's own I Can line for the lesson comes first when the teacher's bookmark read it (Phase 106).
+    book = (day.get("pacing_lesson") or {}).get("i_can")
+    if isinstance(book, str) and (statement := _i_can(book)) and len(statement) <= 200:
+        found.append(statement)
     for item in day.get("learning_objectives") or []:
         statement = _i_can(item) if isinstance(item, str) else ""
         if statement and len(statement) <= 200 and statement not in found:

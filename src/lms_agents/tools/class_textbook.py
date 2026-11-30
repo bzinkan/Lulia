@@ -1,0 +1,263 @@
+"""A class's textbook lessons, read from the publisher's own pages by the teacher's bookmark (Phase 106).
+
+Brian's 6th grade teaches from HMH Into Math and Into Science in HMH Ed, which he reaches through Clever. The
+🟧 Lulia bookmark reads what HMH shows him: on a program's Discover page the module or unit and each lesson's
+number, title and HMH link; on a lesson's page its I Can objective and the Ohio standards HMH aligns it to (the
+bookmark presses HMH's own Show Standards to see them). Nothing here calls a model or asks HMH for anything: the
+reading arrives from the teacher's browser, and only titles, numbers, links, the I Can line and standard codes are
+kept. HMH's lesson text, student pages and teacher guides are never read.
+
+A lesson in the class's pacing map (a Drive calendar or a typed map) that names the same module and lesson takes
+the textbook lesson's link, standards and I Can when it has none of its own (`enrich_units`), so the week Lulia
+plans, and every sheet made for that day, carry HMH's Ohio codes. A value the teacher entered is never replaced.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+PUBLISHER = "hmh"
+_REF = re.compile(r"^[A-Fa-f0-9]{32}$")
+_PROGRAM = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
+_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{1,40}$")
+_UNIT = re.compile(r"\b(?:module|mod|unit|chapter|topic)\s*(\d{1,3})\b", re.I)
+_LESSON = re.compile(r"^(?:lesson|les|l)\s*(\d{1,3})\b", re.I)
+_LESSON_ANYWHERE = re.compile(r"\blesson\s*(\d{1,3})\b", re.I)
+_DOTTED = re.compile(r"^(\d{1,3})\.(\d{1,3})\b")
+MAX_LESSONS = 400
+MAX_CODES = 30
+
+
+class TextbookProblem(ValueError):
+    """A reading Lulia cannot keep."""
+
+
+def _text(value: Any, limit: int = 160) -> str:
+    return " ".join(str(value or "").split())[:limit] if isinstance(value, (str, int)) else ""
+
+
+def unit_number(label: str) -> int | None:
+    """11 from "Module 11", "Module 11: Coordinate planes", "Unit 3: The Dynamic Earth" or "Mod 4"."""
+    match = _UNIT.search(label or "")
+    return int(match.group(1)) if match else None
+
+
+def lesson_number(label: str) -> int | None:
+    """1 from "Lesson 1", "L1 · Decimal song" or "3.1 Understand fraction division"."""
+    label = (label or "").strip()
+    for pattern, group in ((_LESSON, 1), (_DOTTED, 2), (_LESSON_ANYWHERE, 1)):
+        match = pattern.search(label)
+        if match:
+            return int(match.group(group))
+    return None
+
+
+def hmh_lesson_url(program_id: str, ref: str) -> str:
+    """The lesson's own address in HMH Ed, the shape `class_pacing.safe_hmh_url` accepts."""
+    return f"https://www.hmhco.com/ui/#/allResources/{program_id}/pCID/{ref.upper()}"
+
+
+def _codes(values: Any) -> list[str]:
+    out: list[str] = []
+    for value in values if isinstance(values, list) else []:
+        code = _text(value, 41)
+        if _CODE.match(code) and re.search(r"\d", code) and code not in out:
+            out.append(code)
+    return out[:MAX_CODES]
+
+
+def _lesson(raw: Any) -> dict | None:
+    if not isinstance(raw, dict) or not _REF.match(str(raw.get("ref") or "")):
+        return None
+    title = _text(raw.get("title"))
+    if not title:
+        return None
+    unit_label, lesson_label = _text(raw.get("unit_label"), 40), _text(raw.get("label"), 40)
+    return {
+        "ref": str(raw["ref"]).upper(),
+        "unit_label": unit_label,
+        "unit_name": _text(raw.get("unit_name")),
+        "unit_number": unit_number(unit_label),
+        "label": lesson_label,
+        "number": lesson_number(lesson_label),
+        "title": title,
+    }
+
+
+def clean_reading(raw: Any) -> dict:
+    """What arrived from HMH's page, checked again: the page decides nothing about what Lulia keeps."""
+    if not isinstance(raw, dict) or raw.get("kind") != "lulia-hmh-reading" or raw.get("publisher") != PUBLISHER:
+        raise TextbookProblem("That was not a reading of an HMH page Lulia can keep.")
+    program = raw.get("program") if isinstance(raw.get("program"), dict) else {}
+    program_id, program_name = str(program.get("id") or ""), _text(program.get("name"))
+    if not _PROGRAM.match(program_id) or not program_name:
+        raise TextbookProblem("Lulia could not tell which HMH program this is.")
+    lessons = [lesson for lesson in (_lesson(item) for item in (raw.get("lessons") or [])[:MAX_LESSONS]) if lesson]
+    detail = None
+    if isinstance(raw.get("lesson"), dict):
+        detail = _lesson(raw["lesson"])
+        if detail:
+            detail.update(i_can=_text(raw["lesson"].get("i_can"), 300) or None,
+                          standards=_codes(raw["lesson"].get("standards")),
+                          standards_shown=bool(raw["lesson"].get("standards_shown")))
+    if not lessons and not detail:
+        raise TextbookProblem("Lulia found no lessons on that HMH page.")
+    return {"program_id": program_id, "program_name": program_name,
+            "group": _text(raw.get("group")) or None, "lessons": lessons, "lesson": detail}
+
+
+def _match(unit_name: str, title: str, rows: list[dict]) -> dict | None:
+    """The textbook lesson a pacing lesson names: by module and lesson number, else by title."""
+    unit, number = unit_number(unit_name), lesson_number(title)
+    if unit is not None and number is not None:
+        same = [row for row in rows if row["unit_number"] == unit and row["lesson_number"] == number]
+        if len(same) == 1:
+            return same[0]
+        if len(same) > 1:     # Science numbers its units within each discipline
+            rows = same
+    words = set(re.findall(r"[a-z0-9']+", (title or "").lower())) - {"lesson", "l", "the", "a", "an", "and", "of"}
+    if len(words) < 2:
+        return None
+    found = []
+    for row in rows:
+        theirs = set(re.findall(r"[a-z0-9']+", row["title"].lower())) - {"the", "a", "an", "and", "of"}
+        if len(theirs) >= 2 and (theirs <= words or words <= theirs):
+            found.append(row)
+    return found[0] if len(found) == 1 else None
+
+
+def enrich_units(units: list[dict], rows: list[dict]) -> int:
+    """Give each pacing lesson the textbook lesson it names, where it has none of its own. Returns how many."""
+    if not rows:
+        return 0
+    matched = 0
+    for unit in units or []:
+        for lesson in unit.get("lessons") or []:
+            if lesson.get("archived"):
+                continue
+            row = _match(unit.get("name") or "", lesson.get("title") or "", rows)
+            if not row:
+                continue
+            matched += 1
+            if not lesson.get("hmh_url"):
+                lesson["hmh_url"] = row["hmh_url"]
+            if not lesson.get("target_standards") and row["target_standards"]:
+                lesson["target_standards"] = list(row["target_standards"])
+            if not lesson.get("review_standards") and row["review_standards"]:
+                lesson["review_standards"] = [c for c in row["review_standards"] if c not in lesson["target_standards"]]
+            if row["i_can"]:
+                lesson["i_can"] = row["i_can"]
+            lesson["textbook"] = {"publisher": PUBLISHER, "program": row["program_name"], "title": row["title"],
+                                  "label": row["lesson_label"], "unit": row["unit_name"],
+                                  "standards_read": row["standards_read_at"] is not None}
+    return matched
+
+
+_COLUMNS = """lesson_ref, program_id, program_name, unit_label, unit_name, unit_number, lesson_label, lesson_number,
+              title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at"""
+
+
+def rows_for(cur, class_id: str) -> list[dict]:
+    """The class's textbook lessons, in the book's order. Empty when the table is not there yet."""
+    cur.execute("SELECT to_regclass('public.class_textbook_lessons') IS NOT NULL AS present")
+    if not cur.fetchone()["present"]:
+        return []
+    cur.execute(
+        f"""SELECT {_COLUMNS} FROM class_textbook_lessons WHERE class_id = %s::uuid
+             ORDER BY program_name, unit_number NULLS LAST, unit_label, lesson_number NULLS LAST, title""",
+        (class_id,),
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
+def _public(row: dict) -> dict:
+    read = row["standards_read_at"]
+    return {**{k: row[k] for k in ("lesson_ref", "program_id", "program_name", "unit_label", "unit_name", "unit_number",
+                                     "lesson_label", "lesson_number", "title", "hmh_url", "i_can",
+                                     "target_standards", "review_standards", "unknown_standards")},
+            "standards_read": read is not None, "standards_read_at": read.isoformat() if read else None}
+
+
+def pacing_summary(cur, class_id: str, rows: list[dict]) -> dict:
+    """How many of the class's pacing lessons name a textbook lesson Lulia has."""
+    from src.lms_agents.tools.class_pacing import _load
+    units = _load(cur, class_id).get("units") or []
+    total = sum(1 for unit in units for lesson in unit.get("lessons") or [] if not lesson.get("archived"))
+    matched = sum(1 for unit in units for lesson in unit.get("lessons") or []
+                  if not lesson.get("archived") and lesson.get("textbook"))
+    return {"lessons": total, "matched": matched}
+
+
+def list_lessons(class_id: str, teacher_id: str) -> dict:
+    from src.lms_agents.tools.class_pacing import _class_info, _cursor
+    with _cursor() as cur:
+        _class_info(cur, class_id, teacher_id)
+        rows = rows_for(cur, class_id)
+        return {"lessons": [_public(row) for row in rows], "pacing": pacing_summary(cur, class_id, rows)}
+
+
+def _split_codes(cur, info: dict, codes: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """HMH's codes as the class's catalog writes them: the class's grade, others to review, unknown left out."""
+    from src.lms_agents.tools.class_pacing import _standards
+    target = _standards(cur, info, codes, target=True)
+    rest = [code for code in codes if code not in target]
+    review = _standards(cur, info, rest, target=False)
+    unknown = [code for code in rest if code not in review]
+    as_written = lambda found: list(dict.fromkeys(found[code]["code"] for code in codes if code in found))  # noqa: E731
+    return as_written(target), as_written(review), unknown
+
+
+def save_reading(class_id: str, teacher_id: str, raw: Any) -> dict:
+    """Keep what the bookmark read: every lesson on a module page, or one lesson with its I Can and standards."""
+    from psycopg2.extras import Json
+
+    from src.lms_agents.tools.class_pacing import _class_info, _cursor
+    reading = clean_reading(raw)
+    with _cursor() as cur:
+        info = _class_info(cur, class_id, teacher_id)
+        listed = {lesson["ref"]: lesson for lesson in reading["lessons"]}
+        detail = reading["lesson"]
+        if detail:
+            listed[detail["ref"]] = {**listed.get(detail["ref"], {}), **{k: v for k, v in detail.items() if v not in (None, "")}}
+        for lesson in listed.values():
+            cur.execute(
+                """INSERT INTO class_textbook_lessons
+                       (class_id, teacher_id, publisher, program_id, program_name, lesson_ref, unit_label, unit_name,
+                        unit_number, lesson_label, lesson_number, title, hmh_url)
+                   VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (class_id, publisher, lesson_ref) DO UPDATE SET
+                       program_id = EXCLUDED.program_id, program_name = EXCLUDED.program_name,
+                       unit_label = COALESCE(NULLIF(EXCLUDED.unit_label, ''), class_textbook_lessons.unit_label),
+                       unit_name = COALESCE(NULLIF(EXCLUDED.unit_name, ''), class_textbook_lessons.unit_name),
+                       unit_number = COALESCE(EXCLUDED.unit_number, class_textbook_lessons.unit_number),
+                       lesson_label = COALESCE(NULLIF(EXCLUDED.lesson_label, ''), class_textbook_lessons.lesson_label),
+                       lesson_number = COALESCE(EXCLUDED.lesson_number, class_textbook_lessons.lesson_number),
+                       title = EXCLUDED.title, hmh_url = EXCLUDED.hmh_url, updated_at = NOW()""",
+                (class_id, teacher_id, PUBLISHER, reading["program_id"], reading["program_name"], lesson["ref"],
+                 lesson.get("unit_label") or "", lesson.get("unit_name") or "", lesson.get("unit_number"),
+                 lesson.get("label") or "", lesson.get("number"), lesson["title"],
+                 hmh_lesson_url(reading["program_id"], lesson["ref"])),
+            )
+        kept = None
+        if detail:
+            target = review = unknown = []
+            if detail["standards"]:
+                target, review, unknown = _split_codes(cur, info, detail["standards"])
+            cur.execute(
+                """UPDATE class_textbook_lessons SET i_can = COALESCE(%s, i_can),
+                          target_standards = CASE WHEN %s THEN %s ELSE target_standards END,
+                          review_standards = CASE WHEN %s THEN %s ELSE review_standards END,
+                          unknown_standards = CASE WHEN %s THEN %s ELSE unknown_standards END,
+                          standards_read_at = CASE WHEN %s THEN NOW() ELSE standards_read_at END
+                    WHERE class_id = %s::uuid AND publisher = %s AND lesson_ref = %s""",
+                (detail["i_can"], bool(detail["standards"]), Json(target), bool(detail["standards"]), Json(review),
+                 bool(detail["standards"]), Json(unknown), bool(detail["standards"]),
+                 class_id, PUBLISHER, detail["ref"]),
+            )
+            kept = {"ref": detail["ref"], "title": detail["title"], "i_can": detail["i_can"],
+                    "target_standards": target, "review_standards": review, "unknown_standards": unknown,
+                    "standards_shown": detail["standards_shown"]}
+        rows = rows_for(cur, class_id)
+        return {"program": {"id": reading["program_id"], "name": reading["program_name"]},
+                "saved": len(listed), "lesson": kept, "lessons": [_public(row) for row in rows],
+                "pacing": pacing_summary(cur, class_id, rows)}
