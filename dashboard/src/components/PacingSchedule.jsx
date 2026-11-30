@@ -1,10 +1,11 @@
 import PacingLessonReference from './PacingLessonReference.jsx';
+import LessonStandards from './next-week/LessonStandards.jsx';
 
 const schoolDate = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
 });
 
-export default function PacingSchedule({ pacing, slots, onLessonChange, disabled }) {
+export default function PacingSchedule({ pacing, slots, onLessonChange, disabled, findingStandards = false, onEditStandards = null }) {
   const lessonsById = new Map(pacing.lessons.map(lesson => [lesson.id, lesson]));
   const choices = pacing.lessons.map(lesson => (
     <option key={lesson.id} value={lesson.id}>
@@ -42,9 +43,9 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
                   {dayOf && <p className="text-[12px] font-bold" style={{ color: 'var(--coral)' }}>{dayOf}</p>}
                   <PacingLessonReference lesson={lesson} />
                   {lesson.objective && <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>}
-                  {lesson.target_standards?.length > 0 && (
-                    <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>Targets {lesson.target_standards.join(', ')}</p>
-                  )}
+                  <LessonStandards codes={lesson.target_standards} from={lesson.standards_from} known={pacing.standards}
+                    finding={findingStandards && lesson.needs_standards} disabled={disabled}
+                    onEdit={onEditStandards ? () => onEditStandards(lesson) : null} />
                 </div>
               )}
             </div>

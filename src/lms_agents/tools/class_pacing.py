@@ -273,8 +273,23 @@ def parse_import(csv_text: str, validate_standards=None, *, today: date | None =
     return {"units": result, "errors": sorted(errors, key=lambda error: error["row"])}
 
 
-def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
-    """Keep durable lesson progress when a definition is edited or archived."""
+def _kept_dates(lesson: dict, saved: dict) -> dict:
+    """The stored days of a lesson whose draft names none. Every day of a lesson (``planned_dates``) is kept only
+    while there is still one per period."""
+    if lesson.get("planned_date") or lesson.get("planned_dates"):
+        return {}
+    kept = {"planned_date": saved["planned_date"]} if _iso_date(saved.get("planned_date")) else {}
+    if dates := _planned_dates(saved.get("planned_dates"), lesson.get("periods")):
+        kept["planned_dates"] = dates
+    return kept
+
+
+def reconcile_units(draft: list[dict], existing: list[dict], *, keep_dates: bool = True) -> list[dict]:
+    """Keep durable lesson progress when a definition is edited or archived.
+
+    The Curriculum editor sends no dates, so a lesson keeps the ones its Drive calendar gave it. A Drive re-sync
+    turns ``keep_dates`` off: its calendar is the whole word on dates, including a date it no longer has.
+    """
     saved_lessons = {lesson["id"]: lesson for unit in existing for lesson in unit["lessons"]}
     saved_ids = set()
     by_unit: dict[str, dict] = {}
@@ -289,6 +304,7 @@ def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
             saved = saved_lessons.get(lesson["id"], {})
             lessons.append({
                 **lesson,
+                **(_kept_dates(lesson, saved) if keep_dates else {}),
                 "periods_taught": saved.get("periods_taught", 0),
                 "status": saved.get("status", "pending"),
                 **({"source": "google_drive"} if saved.get("source") == "google_drive" else {}),
@@ -325,18 +341,28 @@ def _class_info(cur, class_id: str, teacher_id: str, *, lock: bool = False) -> d
     return row
 
 
-def _load(cur, class_id: str) -> dict:
+def _load_stored(cur, class_id: str) -> dict:
+    """The map as the teacher saved it, with nothing filled in. Only this is ever written back: writing a filled
+    map kept HMH's and Lulia's standards as if the teacher had typed them, so a later reading could not change them."""
     cur.execute("SELECT revision, map_data FROM class_pacing_maps WHERE class_id = %s::uuid", (class_id,))
     row = cur.fetchone()
     if row:
-        loaded = {"revision": row["revision"], **row["map_data"]}
+        return {"revision": row["revision"], **row["map_data"]}
+    return {"revision": 0, "program": "", "edition": "", "units": []}
+
+
+def _load(cur, class_id: str) -> dict:
+    loaded = _load_stored(cur, class_id)
+    if loaded["revision"]:
         # A lesson that names a textbook lesson the teacher's bookmark read takes its HMH link, standards and
         # I Can where it has none of its own (Phase 106); a value the teacher entered is never replaced.
-        from src.lms_agents.tools.class_textbook import enrich_units, textbook_for
-        rows, pages, use = textbook_for(cur, class_id)
-        enrich_units(loaded.get("units") or [], rows, pages, use)
-        return loaded
-    return {"revision": 0, "program": "", "edition": "", "units": []}
+        from src.lms_agents.tools import class_textbook, lesson_standards
+        units = loaded.get("units") or []
+        rows, pages, use = class_textbook.textbook_for(cur, class_id)
+        class_textbook.enrich_units(units, rows, pages, use)
+        # What is still without standards takes the ones matched from its words, or the teacher's pick (Phase 109).
+        lesson_standards.enrich_units(units, lesson_standards.rows_for(cur, class_id))
+    return loaded
 
 
 def load_pacing(class_id: str, teacher_id: str | None = None) -> dict:
@@ -364,7 +390,7 @@ def _standards(cur, info: dict, codes: list[str], *, target: bool) -> dict:
     keys = dict.fromkeys(_standard_key(code, state, subject) for code in codes)
     grade_sql, grade_values = grade_overlap_sql("s.grade_level", info["grade_level"]) if target else ("TRUE", [])
     cur.execute(
-        f"""SELECT DISTINCT ON (code_key) {CODE_KEY_SQL} AS code_key, s.code, s.description
+        f"""SELECT DISTINCT ON (code_key) {CODE_KEY_SQL} AS code_key, s.code, s.description, s.grade_level
               FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
              WHERE f.is_active = true AND s.subject ILIKE %s AND {grade_sql}
                AND ((f.tier = 'custom' AND f.uploaded_by = %s::uuid)
@@ -386,10 +412,15 @@ def known_codes(class_id: str, teacher_id: str, target: list[str], review: list[
         return (set(_standards(cur, info, target, target=True)), set(_standards(cur, info, review, target=False)))
 
 
-def pacing_standard_wordings(class_id: str, teacher_id: str, codes: list[str]) -> dict[str, str]:
+def pacing_standard_wordings(class_id: str, teacher_id: str, codes: list[str], *, any_grade: bool = False) -> dict[str, str]:
+    """The wording of each code. ``any_grade`` also finds a code of another grade, which a lesson takes when its
+    skill is that grade's (Phase 109: "GCF/LCM" in a 5th grade class is 6.NS.4)."""
     with _cursor() as cur:
         info = _class_info(cur, class_id, teacher_id)
-        return {code: row["description"] for code, row in _standards(cur, info, codes, target=True).items()}
+        found = _standards(cur, info, codes, target=True)
+        if any_grade:
+            found = {**_standards(cur, info, [code for code in codes if code not in found], target=False), **found}
+        return {code: row["description"] for code, row in found.items()}
 
 
 def _standard_maps(cur, info: dict, lessons: list[dict]) -> dict:
@@ -453,6 +484,27 @@ def _write(cur, class_id: str, revision: int, map_data: dict) -> dict:
     return {"revision": revision + 1, **map_data}
 
 
+def _leave_filled_values_out(cur, class_id: str, teacher_id: str, units: list[dict], stored: list[dict], *, typed: bool) -> None:
+    """The Curriculum page shows standards HMH or Lulia filled in, and sends them back on every save. A lesson whose
+    codes come back as they were shown keeps what the teacher had (none). Codes the teacher changed there (``typed``;
+    a Drive re-sync is not typing) are their own from now on, and codes they took out stay out."""
+    from src.lms_agents.tools import lesson_standards
+    own = {lesson["id"]: lesson for unit in stored for lesson in unit["lessons"]}
+    shown = {lesson["id"]: (unit, lesson) for unit in _load(cur, class_id)["units"] for lesson in unit["lessons"]}
+    for unit in units:
+        for lesson in unit["lessons"]:
+            if lesson["id"] not in shown:
+                continue
+            shown_unit, was = shown[lesson["id"]]
+            for field in ("target_standards", "review_standards"):
+                before = list(was.get(field) or [])
+                if list(lesson[field]) == before:
+                    lesson[field] = list(own[lesson["id"]].get(field) or [])
+                elif typed and field == "target_standards":
+                    lesson_standards.typed_on_curriculum(
+                        cur, class_id, teacher_id, shown_unit.get("name"), was.get("title"), emptied=not lesson[field])
+
+
 def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
     program = _required_text(draft["program"], "Program", 160)
     edition = _required_text(draft["edition"], "Edition", 120)
@@ -463,9 +515,11 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
     ]
     with _cursor() as cur:
         info = _class_info(cur, class_id, teacher_id, lock=True)
-        current = _load(cur, class_id)
+        current = _load_stored(cur, class_id)
         _check_revision(current, draft["revision"])
-        units = reconcile_units(units, current["units"])
+        typed = draft.get("drive_source") is None
+        _leave_filled_values_out(cur, class_id, teacher_id, units, current["units"], typed=typed)
+        units = reconcile_units(units, current["units"], keep_dates=typed)
         lessons = [lesson for unit in units for lesson in unit["lessons"]]
         if len(units) > MAX_UNITS or len(lessons) > MAX_LESSONS:
             raise PacingProblem(f"A pacing map holds up to {MAX_UNITS} units and {MAX_LESSONS} lessons.")
@@ -487,7 +541,7 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
 def save_progress(class_id: str, teacher_id: str, lesson_id: str, update: dict) -> dict:
     with _cursor() as cur:
         _class_info(cur, class_id, teacher_id, lock=True)
-        current = _load(cur, class_id)
+        current = _load_stored(cur, class_id)
         _check_revision(current, update["revision"])
         lesson = next(
             (lesson for unit in current["units"] for lesson in unit["lessons"]
@@ -498,4 +552,5 @@ def save_progress(class_id: str, teacher_id: str, lesson_id: str, update: dict) 
             raise PacingProblem("Lesson not found in this pacing map.", 404)
         lesson.update(periods_taught=update["periods_taught"], status=update["status"])
         revision = current.pop("revision")
-        return _write(cur, class_id, revision, current)
+        _write(cur, class_id, revision, current)
+        return _load(cur, class_id)

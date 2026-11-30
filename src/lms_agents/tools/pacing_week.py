@@ -106,7 +106,7 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             "period_number": period, "estimated_periods": lesson["periods"],
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
-                "i_can", "textbook", "book_pages", "hmh_pieces",
+                "i_can", "textbook", "book_pages", "hmh_pieces", "standards_from",
             )},
             **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }

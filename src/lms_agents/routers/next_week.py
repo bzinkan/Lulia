@@ -16,12 +16,14 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
-from src.lms_agents.tools import pacing_week, practice_sites
-from src.lms_agents.tools.class_pacing import load_pacing, pacing_standard_wordings
+from src.lms_agents.tools import lesson_standards, pacing_week, practice_sites, sheet_counts
+from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools.plan_reviser import MAX_MESSAGE_CHARS, PlanProblem, revise_preview, undo_preview
+from src.lms_agents.tools.plan_reviser import (
+    MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_question_counts, undo_preview,
+)
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
 from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
@@ -59,6 +61,13 @@ Grouping = Literal["partner", "group", "stations"]
 PrintLook = Literal["retro_earth", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
 
 
+class QuestionCounts(BaseModel):
+    worksheet: int | None = Field(default=None, ge=sheet_counts.BOUNDS["worksheet"][0], le=sheet_counts.BOUNDS["worksheet"][1])
+    exit_ticket: int | None = Field(default=None, ge=sheet_counts.BOUNDS["exit_ticket"][0], le=sheet_counts.BOUNDS["exit_ticket"][1])
+    quiz_test: int | None = Field(default=None, ge=sheet_counts.BOUNDS["quiz_test"][0], le=sheet_counts.BOUNDS["quiz_test"][1])
+    student_slides: int | None = Field(default=None, ge=sheet_counts.BOUNDS["student_slides"][0], le=sheet_counts.BOUNDS["student_slides"][1])
+
+
 class ClassSettingsRequest(BaseModel):
     """How long the class is and how it may be grouped (Phase 84), kept on the class."""
     class_id: str
@@ -66,6 +75,7 @@ class ClassSettingsRequest(BaseModel):
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
     print_look: PrintLook | None = None
     hmh_use: Literal["print", "online", "both"] | None = None    # Phase 108: which HMH pieces Lulia suggests
+    question_counts: QuestionCounts | None = None                 # Phase 109: how many questions each sheet has
 
 
 class SlidesRequest(BaseModel):
@@ -97,6 +107,21 @@ class NextWeekPreviewRequest(BaseModel):
     practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
     print_look: PrintLook | None = None
+
+
+class MatchStandardsRequest(BaseModel):
+    class_id: UUID
+    lesson_ids: list[UUID] = Field(min_length=1, max_length=20)
+
+
+class LessonStandardsRequest(BaseModel):
+    class_id: UUID
+    lesson_id: UUID
+    codes: list[str] | None = Field(default=None, max_length=40)    # None goes back to what Lulia found
+
+
+class DayStandardsRequest(BaseModel):
+    codes: list[str] = Field(max_length=40)
 
 
 class NextWeekApproveRequest(BaseModel):
@@ -190,7 +215,31 @@ def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> 
     result = pacing_week.pacing_options(pacing_map, [
         week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible
     ])
+    for lesson in result["lessons"]:
+        lesson["needs_standards"] = lesson_standards.needs_match(lesson)
     return result if result["lessons"] else None
+
+
+def _pacing_result(operation, *args):
+    try:
+        return operation(*args)
+    except PacingProblem as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/lesson-standards/match")
+@limiter.limit("20/minute")
+def match_lesson_standards(request: Request, req: MatchStandardsRequest, teacher_id: str = Depends(require_teacher)):
+    """Find standards for calendar lessons that have none (Phase 109): one call for their units, then kept."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    return _pacing_result(lesson_standards.match_lessons, str(req.class_id), teacher_id, [str(v) for v in req.lesson_ids])
+
+
+@router.put("/lesson-standards")
+def put_lesson_standards(req: LessonStandardsRequest, teacher_id: str = Depends(require_teacher)):
+    """The teacher's own standards for a lesson. No model call, and nothing replaces them."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    return _pacing_result(lesson_standards.save_choice, str(req.class_id), teacher_id, str(req.lesson_id), req.codes)
 
 
 @router.get("/focus")
@@ -204,7 +253,7 @@ def next_week_focus(
     options["class_settings"] = _class_settings(cls)
     pacing = _pacing_options(str(class_id), teacher_id, week_start)
     if pacing is not None:
-        options["pacing"] = pacing
+        options["pacing"] = {**pacing, "standards": lesson_standards.public(str(class_id), teacher_id)["standards"]}
     from src.lms_agents.tools.google_integration_sync import drive_pacing_offer
     if offer := drive_pacing_offer(teacher_id, str(class_id), week_start):
         options["drive_pacing"] = offer
@@ -218,6 +267,8 @@ def _class_settings(cls: dict) -> dict:
         "grouping": [g for g in prefs.get("week_grouping") or [] if g in ("partner", "group", "stations")],
         "print_look": prefs.get("print_look") if prefs.get("print_look") in _print_looks() else "retro_earth",
         "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in ("print", "online", "both") else "print",
+        "question_counts": sheet_counts.clean_counts(prefs.get("question_counts"), cls.get("grade_level"), cls.get("subject")),
+        "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
     }
 
 
@@ -256,6 +307,13 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('hmh_use', %s::text), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.hmh_use, req.class_id, teacher_id),
+            )
+        if req.question_counts is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb) || jsonb_build_object(
+                          'question_counts', COALESCE(template_prefs->'question_counts', '{}'::jsonb) || %s::jsonb), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json(req.question_counts.model_dump(exclude_none=True)), req.class_id, teacher_id),
             )
         cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
         row = dict(cur.fetchone())
@@ -401,6 +459,11 @@ def preview_next_week(
         options = _pacing_options(req.class_id, teacher_id, week_start)
         if options is None:
             return JSONResponse({"error": "This class's pacing map is unavailable. Refresh your choices."}, status_code=409)
+        picked = {str(day.lesson_id) for day in req.pacing.days}
+        if any(lesson["id"] in picked and lesson_standards.needs_match(lesson) for lesson in options["lessons"]):
+            # The page asks when it opens; this catches a week built before that answer came back.
+            lesson_standards.match_lessons(req.class_id, teacher_id, sorted(picked))
+            options = _pacing_options(req.class_id, teacher_id, week_start) or options
         try:
             refs = pacing_week.resolve_pacing(options, req.pacing.revision, [
                 {"date": day.date.isoformat(), "lesson_id": str(day.lesson_id)} for day in req.pacing.days
@@ -410,9 +473,17 @@ def preview_next_week(
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         codes = list(dict.fromkeys(code for ref in refs.values() for code in ref.get("target_standards") or []))
-        descriptions = pacing_standard_wordings(req.class_id, teacher_id, codes) if codes else {}
+        descriptions = pacing_standard_wordings(req.class_id, teacher_id, codes, any_grade=True) if codes else {}
+        for ref in refs.values():
+            if ref.get("standards_from") in ("lulia", "unit"):      # a match whose standard is gone never stops the week
+                ref["target_standards"] = [code for code in ref["target_standards"] if code in descriptions]
+        codes = list(dict.fromkeys(code for ref in refs.values() for code in ref.get("target_standards") or []))
         if set(codes) - descriptions.keys():
             return JSONResponse({"error": "A lesson's standards changed. Check the class pacing map."}, status_code=409)
+        own_grade = set(pacing_standard_wordings(req.class_id, teacher_id, codes)) if codes else set()
+        for ref in refs.values():
+            if borrowed := [code for code in ref.get("target_standards") or [] if code not in own_grade]:
+                ref["borrowed_standards"] = borrowed
         focus = {
             "note": clean_note(req.note),
             "standards": [{"code": code, "description": descriptions[code]} for code in codes],
@@ -450,6 +521,7 @@ def preview_next_week(
         grouping=list(dict.fromkeys(req.grouping)),
         materials_by_lesson=True,
         print_look=req.print_look or _class_settings(cls)["print_look"],
+        question_counts=_class_settings(cls)["question_counts"],
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
@@ -591,6 +663,29 @@ def update_practice(plan_id: UUID, req: PracticeUpdateRequest, teacher_id: str =
     finally:
         conn.close()
     return {"plan_id": str(plan_id), "practice": practice}
+
+
+@router.put("/{plan_id}/days/{day}/standards")
+def put_day_standards(plan_id: UUID, day: Literal["mon", "tue", "wed", "thu", "fri"], req: DayStandardsRequest,
+                      teacher_id: str = Depends(require_teacher)):
+    """Change the standards of a day in the preview (Phase 109). No model call: the day's lesson, its materials and the
+    class's other weeks take the teacher's choice."""
+    _plan_for_teacher(str(plan_id), teacher_id)
+    try:
+        return _pacing_result(set_day_standards, str(plan_id), teacher_id, day, req.codes)
+    except PlanProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+
+
+@router.put("/{plan_id}/question-counts")
+def put_question_counts(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """Put the class's question counts on a preview already built (Phase 109). No model call."""
+    plan = _plan_for_teacher(str(plan_id), teacher_id)
+    counts = _class_settings(_class_for_teacher(str(plan["class_id"]), teacher_id))["question_counts"]
+    try:
+        return set_question_counts(str(plan_id), teacher_id, counts)
+    except PlanProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
 
 
 @router.post("/{plan_id}/undo")

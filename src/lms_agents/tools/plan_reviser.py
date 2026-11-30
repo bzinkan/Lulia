@@ -19,6 +19,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools import sheet_counts
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -103,7 +104,8 @@ def _checked_procedures(raw: Any, original: list[dict]) -> Optional[list[dict]]:
     return phases if _fit_minutes(phases, target) else None
 
 
-def _checked_work_orders(raw: Any, original: list[dict]) -> list[dict]:
+def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = False) -> list[dict]:
+    """The changed materials. A sheet's question count changes only when the teacher asked about it (Phase 109)."""
     if not isinstance(raw, list) or not raw:
         return copy.deepcopy(original)
     orders = []
@@ -115,19 +117,21 @@ def _checked_work_orders(raw: Any, original: list[dict]) -> list[dict]:
             "difficulty_distribution": {"easy": 3, "medium": 4, "hard": 3}, "config": {}, "accommodations": [],
         }
         asked = item.get("output_template_id")
+        config = dict(base.get("config") or {})
         if asked in TEMPLATES and asked != base.get("output_template_id"):
             base["output_template_id"] = asked
             base["variant"] = asked     # a stale variant would override the new format
-        config = dict(base.get("config") or {})
+            # The new format takes its own count; the class's is put on when the week is settled.
+            base["question_count"] = config["question_count"] = sheet_counts.count_for(asked, None)
+            config.pop("count_from", None)
+        was = config.get("question_count", base.get("question_count"))
         if isinstance(item.get("config"), dict):
-            config.update(item["config"])
-        try:
-            count = int(item.get("question_count") or config.get("question_count") or base.get("question_count") or 0)
-        except (TypeError, ValueError):
-            count = 0
-        if 1 <= count <= 40:
-            base["question_count"] = count
-            config["question_count"] = count
+            config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from")})
+        asked_config = item.get("config") if isinstance(item.get("config"), dict) else {}
+        count = sheet_counts.whole(item.get("question_count")) or sheet_counts.whole(asked_config.get("question_count"))
+        if count_asked and count and count <= sheet_counts.MOST and count != was:
+            base["question_count"] = config["question_count"] = count
+            config["count_from"] = "teacher"
         base["config"] = config
         base["confirmed"] = False
         orders.append(base)
@@ -143,7 +147,8 @@ def _comparable(day: dict) -> str:
     return json.dumps(plain, sort_keys=True, default=str)
 
 
-def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set[str]) -> tuple[list[dict], list[str]]:
+def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set[str],
+                  count_asked: bool = False) -> tuple[list[dict], list[str]]:
     """The new week and the days that really changed. Anything that fails a check stays as it was."""
     by_key = {_day_key(d.get("day")): d for d in days}
     replaced: dict[str, dict] = {}
@@ -164,7 +169,7 @@ def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set
         if isinstance(raw.get("standards"), list):
             new_day["standards"] = raw["standards"]
         new_day["procedures"] = procedures
-        new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [])
+        new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [], count_asked)
         held = hold_days_to_focus([new_day], focus)[0]
         if _comparable(held) == _comparable(original):
             continue
@@ -180,7 +185,7 @@ def _load_plan(plan_id: str, teacher_id: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            "SELECT plan_id, status, plan_data FROM lesson_plans WHERE plan_id = %s::uuid AND teacher_id = %s::uuid",
+            "SELECT plan_id, class_id, status, plan_data FROM lesson_plans WHERE plan_id = %s::uuid AND teacher_id = %s::uuid",
             (plan_id, teacher_id),
         )
         row = cur.fetchone()
@@ -366,13 +371,14 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         _save(plan_id, teacher_id, revision, updates)
         return _result(plan_id, {**data, **updates}, False, TROUBLE, [])
 
-    new_days, changed = apply_changes(days, reply_data.get("days"), focus, allowed_days)
+    new_days, changed = apply_changes(days, reply_data.get("days"), focus, allowed_days,
+                                      count_asked=sheet_counts.asks_about_count(message))
     if changed and isinstance(data.get("day_shape"), dict):
         # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
         from src.lms_agents.tools import day_shape
         shape = data["day_shape"]
         settled = day_shape.settle_days(new_days, int(shape.get("period") or 50), shape.get("include") or [],
-                                        by_lesson=bool(shape.get("by_lesson")))
+                                        by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
     reply = roster.restore(clean_note(reply_data.get("reply"))[:500])
@@ -386,6 +392,73 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         updates["focus_missing"] = missing_standards(new_days, focus)
     _save(plan_id, teacher_id, revision, updates)
     return _result(plan_id, {**data, **updates}, bool(changed), reply, changed)
+
+
+def set_day_standards(plan_id: str, teacher_id: str, day: str, codes: list[str]) -> dict:
+    """The teacher's standards for one day of a paced preview (Phase 109). No model call. The choice is the lesson's, so
+    every day of the week on that lesson takes it, and so do the next weeks that teach it."""
+    from src.lms_agents.tools import lesson_standards
+    from src.lms_agents.tools.class_pacing import PacingProblem, pacing_standard_wordings
+
+    plan = _load_plan(plan_id, teacher_id)
+    data = plan["plan_data"] or {}
+    focus = copy.deepcopy(data.get("focus") or {})
+    refs = focus.get("pacing_days") or {}
+    ref = refs.get(day)
+    if not ref:
+        raise PlanProblem("This day's standards come from What are we covering?. Choose them there.")
+    class_id = str(plan["class_id"])
+    saved = lesson_standards.save_choice(class_id, teacher_id, ref["lesson_id"], codes)
+    chosen = saved["lessons"][ref["lesson_id"]]["target_standards"]
+    wording = pacing_standard_wordings(class_id, teacher_id, chosen, any_grade=True)
+    if set(chosen) - wording.keys():
+        raise PacingProblem("One of those standards isn't available for this class.")
+    changed = [key for key, other in refs.items() if other.get("lesson_id") == ref["lesson_id"]]
+    for key in changed:
+        refs[key].update(target_standards=list(chosen), standards_from="teacher")
+        refs[key]["borrowed_standards"] = [code for code in chosen if saved["standards"].get(code, {}).get("other_grade")]
+        instruction = (focus.get("pacing_instruction") or {}).get(key)
+        if instruction:
+            instruction["target_standards"] = list(chosen)
+    known = {s["code"]: s.get("description") for s in focus.get("standards") or []}
+    known.update(wording)
+    used = list(dict.fromkeys(code for other in refs.values() for code in other.get("target_standards") or []))
+    focus["standards"] = [{"code": code, "description": known.get(code)} for code in used]
+
+    def rebound(week: list[dict]) -> list[dict]:
+        return [hold_days_to_focus([d], focus)[0] if _day_key(d.get("day")) in changed else d for d in week]
+
+    new_days = rebound(data.get("daily_plans") or [])
+    revision = int(data.get("revision") or 0)
+    updates = {"daily_plans": new_days, "focus": focus, "revision": revision + 1,
+               "focus_missing": missing_standards(new_days, focus)}
+    if data.get("undo"):
+        updates["undo"] = [rebound(week) for week in data["undo"]]     # an undo keeps the standards chosen since
+    _save(plan_id, teacher_id, revision, updates)
+    return {**_result(plan_id, {**data, **updates}, True, "", changed), "focus": focus,
+            "lesson_standards": {"lessons": saved["lessons"], "standards": saved["standards"]}}
+
+
+def set_question_counts(plan_id: str, teacher_id: str, counts: dict) -> dict:
+    """The class's question counts on a preview already built (Phase 109). No model call; a number the teacher asked
+    for in their own words stays."""
+    plan = _load_plan(plan_id, teacher_id)
+    data = plan["plan_data"] or {}
+    shape = data.get("day_shape") if isinstance(data.get("day_shape"), dict) else {}
+    if not shape.get("by_lesson"):
+        raise PlanProblem("Build the preview again to use these question counts.")
+
+    def settled(week: list[dict]) -> list[dict]:
+        return [{**d, "work_orders": [sheet_counts.settle(o, counts) for o in d.get("work_orders") or [] if isinstance(o, dict)]}
+                for d in week]
+
+    revision = int(data.get("revision") or 0)
+    updates: dict[str, Any] = {"daily_plans": settled(data.get("daily_plans") or []),
+                               "day_shape": {**shape, "counts": counts}, "revision": revision + 1}
+    if data.get("undo"):
+        updates["undo"] = [settled(week) for week in data["undo"]]
+    _save(plan_id, teacher_id, revision, updates)
+    return _result(plan_id, {**data, **updates}, True, "", [])
 
 
 def undo_preview(plan_id: str, teacher_id: str) -> dict:

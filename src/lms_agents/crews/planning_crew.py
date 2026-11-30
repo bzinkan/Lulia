@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import day_shape, pacing_week, practice_sites, week_focus
+from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, week_focus
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
@@ -175,6 +175,7 @@ def run_planner(
     grouping: list[str] | None = None,
     materials_by_lesson: bool = False,
     print_look: str | None = None,
+    question_counts: dict | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -187,7 +188,7 @@ def run_planner(
     minutes at most, learning objectives for the board, ``grouping`` (partner, group,
     stations) on some days, and with ``materials_by_lesson`` (Next Week) materials
     decided by code: a worksheet once per lesson, an exit ticket each day, a quiz on a
-    test day.
+    test day, each with the class's own ``question_counts`` (Phase 109).
 
     Args:
         material_types: what the teacher wants generated (worksheet, interactive,
@@ -437,6 +438,7 @@ def run_planner(
         f"must match its phase structure, transition cadence, and manipulatives requirement."
     )
 
+    counts = sheet_counts.clean_counts(question_counts, grade, subject) if materials_by_lesson else None
     focus_prompt = week_focus.prompt_section(focus, hidden_note) if focus else ""
     assessment_instructions = """- FULL COVERAGE: across the week, address ALL listed standards at grade-level depth; do not silently drop a
   standard on any day. Spiral/re-teach where it helps.
@@ -476,7 +478,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson)}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts)}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -645,13 +647,17 @@ Respond with ONLY the JSON object."""
     # The day's shape is held by code, and a revision keeps it (Phase 84).
     shape = {"period": period_len, "include": list(material_types or []), "by_lesson": materials_by_lesson,
              "grouping": list(grouping or []), "print_look": print_look or "retro_earth"}
+    if materials_by_lesson:
+        shape["counts"] = counts
     plan_data["day_shape"] = shape
     plan_data["daily_plans"] = day_shape.settle_days(
-        plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson)
+        plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
+        counts=shape.get("counts"))
     for week in plan_data.get("weeks") or []:
         if isinstance(week, dict) and week.get("daily_plans"):
             week["daily_plans"] = day_shape.settle_days(
-                week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson)
+                week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson,
+                counts=shape.get("counts"))
 
     # Store plan in database
     plan_id = _store_plan(
@@ -973,6 +979,7 @@ def _build_plan_work_orders(
     # renders in the default theme underneath, so the grade look applies (decision 34);
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
+    counts = (plan_data.get("day_shape") or {}).get("counts")
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
@@ -1000,7 +1007,7 @@ def _build_plan_work_orders(
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
-                "question_count": wo_config.get("question_count", wo.get("question_count", 10)),
+                "question_count": sheet_counts.for_order(wo, effective_template, counts, plan_grade, plan_subject),
                 "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
                 "has_kb_coverage": True,
                 "variant": variant,
@@ -1014,7 +1021,12 @@ def _build_plan_work_orders(
             if paced:
                 if dp.get("objective"):
                     work_order["topic"] = f"{dp['topic']}. Learning objective: {dp['objective']}"
-                work_order["standards_origin"] = "pacing"
+                # Codes matched from a calendar lesson's words, or taken from another grade, serve the lesson's
+                # topic and never bind it (decision 29, Phase 109); the calendar's, HMH's and the teacher's do.
+                lesson_from = (dp.get("pacing_lesson") or {}).get("standards_from")
+                borrowed = (dp.get("pacing_lesson") or {}).get("borrowed_standards") or []
+                work_order["standards_origin"] = "matched" if work_order["standards_ids"] and (
+                    lesson_from in ("lulia", "unit") or borrowed) else "pacing"
                 work_order["_assigned_date"] = dp["date"]
             if template == "student_slides":
                 # A sheet of its own that the teacher gives as Chromebook slides (Phase 85).
@@ -1654,7 +1666,8 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
-                "question_count": wo_config.get("question_count", wo.get("question_count", 10)),
+                "question_count": sheet_counts.for_order(
+                    wo, effective_template, (plan_data.get("day_shape") or {}).get("counts"), plan_grade, plan_subject),
                 "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
                 "has_kb_coverage": True,
                 # Pass refinement extras through so downstream crews can honor them
