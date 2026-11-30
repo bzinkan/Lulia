@@ -14,6 +14,7 @@ from src.lms_agents.tools.class_pacing import (
     MAX_UNITS,
     PacingProblem,
     load_pacing,
+    made_from_drive,
     preview_import,
     save_pacing,
     save_progress,
@@ -65,6 +66,17 @@ def _pilot_teacher(teacher_id: str = Depends(require_teacher)) -> str:
     return teacher_id
 
 
+def _reader(class_id: UUID, teacher_id: str = Depends(require_teacher)) -> str:
+    """A teacher with the switch, or one whose class has a map made from their own Drive file. Only the switch edits."""
+    if not is_feature_enabled(teacher_id, FEATURE_KEY) and not made_from_drive(str(class_id), teacher_id):
+        raise HTTPException(404, "Class pacing is unavailable.")
+    return teacher_id
+
+
+def _shown(pacing_map: dict, teacher_id: str) -> dict:
+    return {**pacing_map, "editable": is_feature_enabled(teacher_id, FEATURE_KEY)}
+
+
 def _result(operation, *args):
     try:
         return operation(*args)
@@ -73,13 +85,13 @@ def _result(operation, *args):
 
 
 @router.get("")
-def get_map(class_id: UUID, teacher_id: str = Depends(_pilot_teacher)):
-    return _result(load_pacing, str(class_id), teacher_id)
+def get_map(class_id: UUID, teacher_id: str = Depends(_reader)):
+    return _shown(_result(load_pacing, str(class_id), teacher_id), teacher_id)
 
 
 @router.put("")
 def put_map(class_id: UUID, draft: MapInput, teacher_id: str = Depends(_pilot_teacher)):
-    return _result(save_pacing, str(class_id), teacher_id, draft.model_dump(mode="json"))
+    return _shown(_result(save_pacing, str(class_id), teacher_id, draft.model_dump(mode="json")), teacher_id)
 
 
 @router.post("/import-preview")
@@ -88,5 +100,5 @@ def get_import_preview(class_id: UUID, draft: ImportInput, teacher_id: str = Dep
 
 
 @router.put("/progress/{lesson_id}")
-def put_progress(class_id: UUID, lesson_id: UUID, update: ProgressInput, teacher_id: str = Depends(_pilot_teacher)):
-    return _result(save_progress, str(class_id), teacher_id, str(lesson_id), update.model_dump())
+def put_progress(class_id: UUID, lesson_id: UUID, update: ProgressInput, teacher_id: str = Depends(_reader)):
+    return _shown(_result(save_progress, str(class_id), teacher_id, str(lesson_id), update.model_dump()), teacher_id)

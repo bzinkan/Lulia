@@ -30,6 +30,32 @@ export function byUnit(hmh) {
   return groups;
 }
 
+/** Choices made in the review and not saved with Use these yet, kept in this tab for their class, so opening another
+ * class and coming back does not lose them. They are lesson ids and HMH keys only. */
+const picksKey = (classId) => `lulia.hmh.picks.${classId}`;
+
+export function readPicks(storage, classId) {
+  try {
+    const kept = JSON.parse(storage.getItem(picksKey(classId)) || '{}');
+    if (!kept || typeof kept !== 'object' || Array.isArray(kept)) return {};
+    return Object.fromEntries(Object.entries(kept).filter(([, keys]) => Array.isArray(keys) && keys.every((k) => typeof k === 'string')));
+  } catch { return {}; }
+}
+
+export function keepPicks(storage, classId, changed) {
+  try {
+    if (Object.keys(changed).length) storage.setItem(picksKey(classId), JSON.stringify(changed));
+    else storage.removeItem(picksKey(classId));
+  } catch { /* private mode */ }
+}
+
+/** The kept choices that still mean something: the lesson is still open, and the book still has every lesson chosen. */
+export function livePicks(matches, changed) {
+  const open = new Set(toReview(matches).map((l) => l.lesson_id));
+  const known = new Set((matches?.hmh || []).map((h) => h.key));
+  return Object.fromEntries(Object.entries(changed).filter(([id, keys]) => open.has(id) && keys.every((k) => known.has(k))));
+}
+
 /** What one HMH lesson is called in the review: "Module 6 · Lesson 2: Represent Addition… (pp. 133–136)". */
 export function hmhName(lesson) {
   if (!lesson) return '';

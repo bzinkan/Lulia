@@ -241,7 +241,7 @@ async def curriculum_gaps_endpoint(class_id: str):
         return get_standards_coverage(class_id)
     except Exception as e:
         log.error(f"[ClassIntel API] Curriculum gaps failed: {e}")
-        return JSONResponse({"error": str(e)}, status_code=500)
+        return JSONResponse({"error": "Lulia couldn't load this class's curriculum. Try again."}, status_code=500)
 
 
 class PositionOverrideRequest(BaseModel):

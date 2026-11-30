@@ -1003,8 +1003,9 @@ def get_standards_coverage(class_id: str) -> dict:
             }
 
     except Exception as e:
+        # Never answer "no curriculum" here: the Curriculum page would offer to set up a class that has one.
         log.warning(f"[ClassIntel] get_standards_coverage failed: {e}")
-        return {"has_curriculum": False, "covered_standards": [], "total_covered": 0}
+        raise
     finally:
         cur.close()
         conn.close()

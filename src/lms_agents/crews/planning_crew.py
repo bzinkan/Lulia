@@ -137,8 +137,9 @@ def _get_calendar_week(class_id: str, week_start: date) -> list[dict]:
     return rows
 
 
-def _get_standards_for_codes(codes: list[str]) -> list[dict]:
-    """Look up full standard descriptions by code."""
+def _get_standards_for_codes(codes: list[str], teacher_id: str) -> list[dict]:
+    """Look up full standard descriptions by code: state, national and the teacher's own uploads."""
+    from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
     if not codes:
         return []
     conn = get_connection()
@@ -148,9 +149,9 @@ def _get_standards_for_codes(codes: list[str]) -> list[dict]:
         f"""SELECT s.code, s.description, s.grade_level, s.subject, f.tier, f.name as framework_name
             FROM standards s
             JOIN standards_frameworks f ON s.framework_id = f.framework_id
-            WHERE s.code IN ({placeholders}) AND f.is_active = true
+            WHERE s.code IN ({placeholders}) AND f.is_active = true AND {OWN_STANDARDS_SQL}
             ORDER BY f.priority ASC""",
-        codes,
+        [*codes, teacher_id],
     )
     rows = [dict(r) for r in cur.fetchall()]
     cur.close()
@@ -313,7 +314,7 @@ def run_planner(
     elif content_source == 'standards' and standards_input:
         # Teacher specified specific standard codes
         requested_codes = [c.strip() for c in standards_input.split(',') if c.strip()]
-        standards = _get_standards_for_codes(requested_codes)
+        standards = _get_standards_for_codes(requested_codes, teacher_id)
         standards_text = "\n".join(
             f"- {s['code']}: {s['description']}" for s in standards
         ) if standards else f"Standards requested: {', '.join(requested_codes)}"
@@ -321,7 +322,7 @@ def run_planner(
         log.info(f"[Planner] Using teacher-specified standards: {requested_codes}")
     else:
         # Default: use curriculum calendar
-        standards = _get_standards_for_codes(standards_from_calendar)
+        standards = _get_standards_for_codes(standards_from_calendar, teacher_id)
         standards_text = "\n".join(
             f"- {s['code']}: {s['description']}" for s in standards
         ) if standards else "No specific standards scheduled. Use grade-appropriate standards for the subject."
