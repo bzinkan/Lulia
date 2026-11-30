@@ -29,11 +29,16 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     except (TypeError, ValueError):
         score_int = None
     problems = len(key.get("problems") or []) if key else 0
-    checked = bool(key) or score_int is not None or source == DIAGRAM_SOURCE
+    # The judge read the sheet as it was: words the teacher wrote since then have not been checked (Phase 112).
+    edit = qa.get("edit") if isinstance(qa.get("edit"), dict) else {}
+    own_words = bool(edit.get("changed") or edit.get("added"))
+    checked = bool(key) or (score_int is not None and not own_words) or source == DIAGRAM_SOURCE
     if source == DIAGRAM_SOURCE:
         label = "Answers are the drawing's own labels"
     elif key:
         label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
+    elif own_words:
+        label = "Edited by you · key not checked again"
     elif score_int is not None:
         label = f"Quality {score_int} · key checked by the judge"
     elif source == LIBRARY_SOURCE:

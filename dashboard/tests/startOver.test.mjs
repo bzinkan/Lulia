@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dayNames, daysBefore, firstDay, planStart, replacedText, replacing, weekDates, weekdaysBefore } from '../src/lib/startOver.mjs';
+
+const MON = '2026-11-30';
+const built = { built: true, days: [
+  { date: '2026-11-30', lesson: 'A', remove: [{ title: 'a1' }, { title: 'a2' }], keep: [] },
+  { date: '2026-12-01', lesson: 'B', remove: [{ title: 'b1' }], keep: [{ title: 'b2', why: 'you printed it' }] },
+  { date: '2026-12-02', lesson: null, remove: [{ title: 'c1' }], keep: [] },
+] };
+
+test('a week under way opens on today, so the days already taught stay', () => {
+  assert.deepEqual(weekDates(MON), ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+  assert.equal(firstDay(MON, '2026-12-02'), '2026-12-02');
+  assert.equal(firstDay(MON, '2026-11-27'), MON);          // a week still to come
+  assert.equal(firstDay(MON, '2026-12-05'), MON);          // a week that is over
+  assert.deepEqual(weekdaysBefore(MON, '2026-12-02'), ['2026-11-30', '2026-12-01']);
+  assert.deepEqual(weekdaysBefore(MON, MON), []);
+});
+
+test('days are named the way a teacher says them', () => {
+  assert.equal(dayNames([]), '');
+  assert.equal(dayNames(['2026-11-30']), 'Monday');
+  assert.equal(dayNames(['2026-11-30', '2026-12-01', '2026-12-02']), 'Monday, Tuesday and Wednesday');
+});
+
+test('what a new week replaces is counted from its first day', () => {
+  assert.deepEqual(replacing(built, MON), { lessons: 2, sheets: 4, keep: [{ title: 'b2', why: 'you printed it' }] });
+  assert.deepEqual(replacing(built, '2026-12-02'), { lessons: 0, sheets: 1, keep: [] });
+  assert.equal(replacing(built, '2026-12-03'), null);
+  assert.equal(replacing(null, MON), null);
+  assert.deepEqual(daysBefore(built, '2026-12-02'), ['2026-11-30', '2026-12-01']);
+  assert.equal(replacedText({ lessons: 1, sheets: 11 }), '1 lesson and 11 sheets');
+  assert.equal(replacedText({ lessons: 0, sheets: 1 }), '1 sheet');
+});
+
+test('a preview replaces from the day chosen, else from its own first day', () => {
+  const days = [{ day: 'thu', date: '2026-12-03' }, { day: 'Wednesday', date: '' }];
+  assert.equal(planStart({ replace_from: '2026-12-01' }, days, MON), '2026-12-01');
+  assert.equal(planStart({}, days, MON), '2026-12-02');
+  assert.equal(planStart({}, [], MON), MON);
+});

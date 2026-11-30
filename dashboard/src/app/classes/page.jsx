@@ -20,7 +20,7 @@ function UnfiledRow({ sheet, classes, onFiled }) {
   const [classId, setClassId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [letter, colour, label] = materialKind(sheet.output_template_id);
+  const [letter, colour, label] = materialKind(sheet.output_template_id, sheet.delivery);
 
   async function file(id) {
     setClassId(id);

@@ -6,12 +6,14 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Sparkles,
+  ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Pencil, Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { backLink, isStudentSlides, shownTopic } from '@/lib/materialView.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
+import ClickableSheet from '@/components/sheets/ClickableSheet';
+import SheetEditor from '@/components/sheets/SheetEditor';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 
@@ -85,6 +87,7 @@ export default function AssignmentDetail() {
   const [refining, setRefining] = useState(false);
   const [refineNote, setRefineNote] = useState(null);
   const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
+  const [editing, setEditing] = useState(null); // { part } while the sheet is being edited by hand (Phase 112)
   // A teacher's own worksheet (Phase 103): its page is the uploaded PDF, so this page shows the
   // key and the name box to check instead of a rendered copy.
   const [own, setOwn] = useState(null);
@@ -132,10 +135,7 @@ export default function AssignmentDetail() {
         body: JSON.stringify({ message: text, refresh_fraction_layout: refreshFractionLayout }),
       });
       if (r?.applied && r.assignment_id) {
-        try {
-          window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
-        } catch { /* storage unavailable */ }
-        router.push(`/assignments/${r.assignment_id}${back.search}`);
+        openVersion(r);
       } else {
         setRefineNote(r?.note || 'That change could not be made cleanly, so the sheet is unchanged.');
       }
@@ -144,6 +144,14 @@ export default function AssignmentDetail() {
     } finally {
       setRefining(false);
     }
+  }
+
+  // A new version of this sheet opens where the teacher was, with what changed at the top.
+  function openVersion(r) {
+    try {
+      window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
+    } catch { /* storage unavailable */ }
+    router.push(`/assignments/${r.assignment_id}${back.search}`);
   }
 
   function downloadHtml(html, filename) {
@@ -199,6 +207,7 @@ export default function AssignmentDetail() {
   const qaReport = assignment.qa_report || {};
   const studentHtml = assignment.student_html || '';
   const keyHtml = assignment.answer_key_html || '';
+  const canEdit = !!assignment.editor?.can_edit;
   const showingSlides = tab === 'slides';
   const html = tab === 'teacher' ? keyHtml : showingSlides ? (slidesPreview?.html || '') : studentHtml;
   const generating = assignment.status === 'generating';
@@ -237,7 +246,7 @@ export default function AssignmentDetail() {
           <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-500">
             <span className="capitalize">{slidesMaterial ? 'Student slides' : assignment.output_template_id?.replace(/_/g, ' ')}</span>
             <span>·</span>
-            <span>{isDeck && slideCount ? `${slideCount} slides` : `${questions.length} questions`}</span>
+            <span>{isDeck && slideCount ? `${slideCount} slides` : `${questions.length} question${questions.length === 1 ? '' : 's'}`}</span>
             <span>·</span>
             <span>{new Date(assignment.created_at).toLocaleDateString()}</span>
             {assignment.version > 1 && (<><span>·</span><span>v{assignment.version}</span></>)}
@@ -267,6 +276,11 @@ export default function AssignmentDetail() {
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
           </div>}
+          {canEdit && (
+            <button type="button" disabled={!!editing || refining} onClick={() => setEditing({ part: null })} className={btn}>
+              <Pencil className="w-4 h-4" /> Edit
+            </button>
+          )}
           {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
             <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
           )}
@@ -316,7 +330,7 @@ export default function AssignmentDetail() {
 
       {/* Refine by message (Phase 1). Each refine stores a new version; the
           original stays as it was, so nothing a teacher tries is destructive. */}
-      {!generating && !failed && assignment.content_json && !isDeck && (
+      {!generating && !failed && assignment.content_json && !isDeck && !editing && (
         <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm p-4">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="w-4 h-4 text-indigo-600" />
@@ -366,8 +380,20 @@ export default function AssignmentDetail() {
         </div>
       )}
 
+      {canEdit && !editing && html && (
+        <p className="mb-2 text-sm text-gray-600 flex items-center gap-1.5">
+          <Pencil className="w-3.5 h-3.5" aria-hidden /> Click the sheet to edit it, or to add and remove questions.
+        </p>
+      )}
       {/* Preview of the stored copy. srcDoc keeps the API token out of the iframe. */}
-      <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className={editing ? 'mb-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start' : ''}>
+      {editing && (
+        <div className="lg:order-2 lg:sticky lg:top-4">
+          <SheetEditor key={assignment.assignment_id} assignmentId={assignment.assignment_id} editor={assignment.editor}
+            focus={editing} onClose={() => setEditing(null)} onSaved={openVersion} />
+        </div>
+      )}
+      <div className={`${editing ? 'lg:order-1 lg:sticky lg:top-4' : 'mb-6'} bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden`}>
         {generating && (
           <div className="p-10 text-center text-gray-500 text-sm flex items-center justify-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin" /> Still generating. This page updates when you reload.
@@ -395,17 +421,17 @@ export default function AssignmentDetail() {
         )}
         {!ownSheet && !generating && !failed && !(showingSlides && !html) && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
         {html ? (
-          <iframe
+          <ClickableSheet
             title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : showingSlides ? 'student slides' : 'student'})`}
-            srcDoc={html}
-            sandbox="allow-same-origin"
-            className="w-full bg-white"
-            style={{ height: '85vh', border: 0 }}
+            html={html}
+            part={editing?.part ?? null}
+            onPick={canEdit && !refining ? (part) => setEditing({ part, at: Date.now() }) : null}
           />
         ) : (
           <div className="p-10 text-center text-gray-500 text-sm">No rendered copy is stored for this view.</div>
         )}
         </VideoAnswerKey>}
+      </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -433,7 +459,8 @@ export default function AssignmentDetail() {
             </span>
           </div>
           <p className={`text-xs ${qaReport.approved ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {qaReport.approved ? 'Content approved' : 'Content passed with notes'}
+            {qaReport.edit?.changed?.length || qaReport.edit?.added?.length ? 'You edited this sheet after it was checked'
+              : qaReport.approved ? 'Content approved' : 'Content passed with notes'}
           </p>
         </div>
 

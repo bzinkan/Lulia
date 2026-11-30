@@ -20,6 +20,8 @@ import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
+import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
+import { dayNames, daysBefore, planStart, replacing, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
@@ -205,6 +207,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [illustratedDays, setIllustratedDays] = useState([]);
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
+  // A week already built, and starting it over (Phase 111)
+  const [built, setBuilt] = useState(null);
+  const [startingOver, setStartingOver] = useState(false);
   const weekDate = iso(weekStart);
 
   // Reading a day and asking for changes
@@ -274,6 +279,23 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     return () => request.abort();
   }, [activeClassId, weekDate, focusRefresh]);
 
+  async function loadBuilt() {
+    try {
+      const params = new URLSearchParams({ class_id: activeClassId, week_start: weekDate });
+      const data = await apiFetch(`/api/v1/next-week/built-week?${params}`);
+      if (classIsOpen.current) setBuilt({ ...data, week: weekDate });
+      return data;
+    } catch {
+      if (classIsOpen.current) setBuilt(null);
+      return null;
+    }
+  }
+
+  useEffect(() => {
+    setBuilt(null);
+    if (activeClassId) loadBuilt();
+  }, [activeClassId, weekDate]);
+
   useEffect(() => {
     const el = chatRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -296,7 +318,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       if (restored.week_start_date && restored.week_start_date !== weekDate) {
         setWeekStart(mondayOf(fromInput(restored.week_start_date)));
       }
-      if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
+      // A week started over from Wednesday holds three days of the five it plans.
+      if (restored.replace_from) setDays(5);
+      else if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
       setPracticeLines(linesFromEntries(restored.practice));
@@ -349,6 +373,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
     : note.trim().length > 0;
   const focusReady = usePacing ? selectedPacingSlots.length > 0 : legacyReady;
+  const weekBuilt = Boolean(built?.built && built.week === weekDate);
+  const previewStart = plan && !pack ? planStart(plan, dailyPlans, weekDate) : null;
+  const replaced = weekBuilt && previewStart ? replacing(built, previewStart) : null;
+  const keptDays = weekBuilt && plan?.replace_from ? daysBefore(built, plan.replace_from) : [];
   const planningBusy = busy || revising || approving;
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
@@ -618,9 +646,33 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     }
   }
 
-  async function preview() {
+  // A week already built is asked about first: the new one takes its place (Phase 111).
+  function startOver() {
+    if (!canPreview) return;
+    setStartingOver(true);
+    loadBuilt();
+  }
+
+  // Back to the week the teacher built: the preview nobody approved goes, and its pack shows again.
+  async function keepBuilt() {
+    if (planningBusy) return;
+    setError(null);
+    try {
+      await apiFetch('/api/v1/next-week/keep-built', {
+        method: 'POST', body: JSON.stringify({ class_id: activeClassId, week_start: weekDate }),
+      });
+      resetPreview();
+      await reopenWeek({ week_start: weekDate });
+    } catch (e) {
+      setError(plainError(e));
+    }
+  }
+
+  async function preview(replaceFrom = null) {
     if (!activeClassId || !canPreview) return;
+    setStartingOver(false);
     setBusy(true); setError(null); resetPreview();
+    const keptKeys = new Set(replaceFrom ? plannedDays(weekdaysBefore(weekDate, replaceFrom)).map(day => day.key) : []);
     try {
       const data = await apiFetch('/api/v1/next-week/preview', {
         method: 'POST',
@@ -637,7 +689,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           ...(usePacing
             ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
             : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
-          practice: practicePayload,
+          practice: practicePayload.filter(line => !keptKeys.has(line.day)),
+          ...(replaceFrom ? { replace_from: replaceFrom } : {}),
         }),
       });
       setPlan(data);
@@ -660,13 +713,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays }),
+        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays, replace_built: Boolean(replaced) }),
       });
       await poll(plan.plan_id);
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
       setApproving(false);
     }
+    loadBuilt();
   }
 
   async function poll(planId) {
@@ -687,26 +741,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     }
     setApproving(false);
     setError('Generation is still running. Check back in a minute.');
-  }
-
-  async function approveArtifact(assignmentId) {
-    const key = `${assignmentId}:approve`;
-    setArtifactBusy(prev => ({ ...prev, [key]: true }));
-    setError(null);
-    try {
-      await apiFetch(`/api/v1/assignments/${assignmentId}/approval`, {
-        method: 'PUT',
-        body: JSON.stringify({ status: 'approved' }),
-      });
-      if (pack?.plan_id) {
-        const refreshed = await apiFetch(`/api/v1/next-week/${pack.plan_id}`);
-        setPack(refreshed);
-      }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setArtifactBusy(prev => ({ ...prev, [key]: false }));
-    }
   }
 
   async function reviseArtifact(assignmentId, action) {
@@ -767,11 +801,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             className="action-secondary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             <Upload className="w-4 h-4" /> Add materials
           </Link>
-          <button onClick={preview} disabled={!canPreview}
+          <button onClick={() => (weekBuilt ? startOver() : preview())} disabled={!canPreview}
             title={focusReady ? undefined : usePacing ? 'Choose at least one lesson' : 'Choose what this week covers first'}
             className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {busy ? 'Building your week...' : 'Build preview'}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : weekBuilt ? <RefreshCw className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            {busy ? 'Building your week...' : weekBuilt ? 'Start this week over' : 'Build preview'}
           </button>
         </div>
       </div>
@@ -780,6 +814,13 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         <div role="alert" className="rounded-card p-4 text-[13px]" style={{ background: '#FEF2F2', color: '#B91C1C', border: '1px solid #EF4444' }}>
           {error}
         </div>
+      )}
+
+      {startingOver && (
+        <StartOverDialog built={built} weekDate={weekDate} onClose={() => setStartingOver(false)} onStart={preview} />
+      )}
+      {weekBuilt && !busy && !approving && !pack && (
+        <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
       )}
 
       {showReportShare && canShare && (
@@ -1091,7 +1132,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Preview
               </h2>
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-                Review the week, then approve to build materials.
+                {pack ? 'This is the week you built.' : 'Review the week, then approve to build materials.'}
+                {keptDays.length > 0 && ` ${dayNames(keptDays)} ${keptDays.length === 1 ? 'keeps' : 'keep'} what you built before; see your Calendar.`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1102,7 +1144,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
                 className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
                 {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-                Approve & build
+                {replaced ? 'Approve & replace' : 'Approve & build'}
               </button>
             </div>
           </div>
@@ -1389,7 +1431,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {generatedAssignments.map(item => {
-                const qualityPassed = item.quality?.status === 'passed';
                 const isComplete = item.status === 'complete';
                 const anyBusy = Object.entries(artifactBusy).some(([key, value]) => (
                   value && key.startsWith(`${item.assignment_id}:`)
@@ -1430,12 +1471,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                         style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         <FileText className="w-3.5 h-3.5" /> Open/Edit
                       </Link>
-                      <button onClick={() => approveArtifact(item.assignment_id)}
-                        disabled={!qualityPassed || artifactBusy[`${item.assignment_id}:approve`]}
-                        className="action-primary inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold">
-                        {artifactBusy[`${item.assignment_id}:approve`] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
-                        {qualityPassed ? 'Approve' : 'Needs quality'}
-                      </button>
                       <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
