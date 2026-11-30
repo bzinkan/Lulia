@@ -151,7 +151,7 @@ export default function AssignmentDetail() {
     try {
       window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
     } catch { /* storage unavailable */ }
-    router.push(`/assignments/${r.assignment_id}${back.href === '/next-week' ? '?from=next-week' : ''}`);
+    router.push(`/assignments/${r.assignment_id}${back.search}`);
   }
 
   function downloadHtml(html, filename) {

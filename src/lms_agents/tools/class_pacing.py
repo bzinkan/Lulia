@@ -273,8 +273,23 @@ def parse_import(csv_text: str, validate_standards=None, *, today: date | None =
     return {"units": result, "errors": sorted(errors, key=lambda error: error["row"])}
 
 
-def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
-    """Keep durable lesson progress when a definition is edited or archived."""
+def _kept_dates(lesson: dict, saved: dict) -> dict:
+    """The stored days of a lesson whose draft names none. Every day of a lesson (``planned_dates``) is kept only
+    while there is still one per period."""
+    if lesson.get("planned_date") or lesson.get("planned_dates"):
+        return {}
+    kept = {"planned_date": saved["planned_date"]} if _iso_date(saved.get("planned_date")) else {}
+    if dates := _planned_dates(saved.get("planned_dates"), lesson.get("periods")):
+        kept["planned_dates"] = dates
+    return kept
+
+
+def reconcile_units(draft: list[dict], existing: list[dict], *, keep_dates: bool = True) -> list[dict]:
+    """Keep durable lesson progress when a definition is edited or archived.
+
+    The Curriculum editor sends no dates, so a lesson keeps the ones its Drive calendar gave it. A Drive re-sync
+    turns ``keep_dates`` off: its calendar is the whole word on dates, including a date it no longer has.
+    """
     saved_lessons = {lesson["id"]: lesson for unit in existing for lesson in unit["lessons"]}
     saved_ids = set()
     by_unit: dict[str, dict] = {}
@@ -289,6 +304,7 @@ def reconcile_units(draft: list[dict], existing: list[dict]) -> list[dict]:
             saved = saved_lessons.get(lesson["id"], {})
             lessons.append({
                 **lesson,
+                **(_kept_dates(lesson, saved) if keep_dates else {}),
                 "periods_taught": saved.get("periods_taught", 0),
                 "status": saved.get("status", "pending"),
                 **({"source": "google_drive"} if saved.get("source") == "google_drive" else {}),
@@ -501,8 +517,9 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
         info = _class_info(cur, class_id, teacher_id, lock=True)
         current = _load_stored(cur, class_id)
         _check_revision(current, draft["revision"])
-        _leave_filled_values_out(cur, class_id, teacher_id, units, current["units"], typed=draft.get("drive_source") is None)
-        units = reconcile_units(units, current["units"])
+        typed = draft.get("drive_source") is None
+        _leave_filled_values_out(cur, class_id, teacher_id, units, current["units"], typed=typed)
+        units = reconcile_units(units, current["units"], keep_dates=typed)
         lessons = [lesson for unit in units for lesson in unit["lessons"]]
         if len(units) > MAX_UNITS or len(lessons) > MAX_LESSONS:
             raise PacingProblem(f"A pacing map holds up to {MAX_UNITS} units and {MAX_LESSONS} lessons.")

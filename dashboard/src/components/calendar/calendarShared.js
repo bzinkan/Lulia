@@ -40,22 +40,9 @@ export function materialKind(templateId, delivery) {
   return [label.charAt(0).toUpperCase(), '#9A8678', label.charAt(0).toUpperCase() + label.slice(1)];
 }
 
-// Local-date helpers. toISOString() is UTC and shifts the day west of UTC.
-export function iso(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+// Local-date helpers, shared with Next Week.
+export { iso, addDays, mondayOf, currentSchoolWeek } from '@/lib/schoolWeek.mjs';
 export function fromIso(s) { return new Date(`${s}T00:00:00`); }
-export function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
-export function mondayOf(d) {
-  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const dow = x.getDay();                      // Sun = 0
-  return addDays(x, dow === 0 ? -6 : 1 - dow);
-}
-// The school week to open on: this week, or next week once it is the weekend.
-export function currentSchoolWeek(today = new Date()) {
-  const dow = today.getDay();
-  return mondayOf(dow === 6 ? addDays(today, 2) : dow === 0 ? addDays(today, 1) : today);
-}
 export function time12(hhmm) {
   if (!hhmm) return '';
   const [h, m] = hhmm.split(':').map(Number);

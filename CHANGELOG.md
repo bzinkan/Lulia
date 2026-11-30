@@ -31,6 +31,19 @@ Open: an empty sheet still shows as finished in the pack.
 
 Tests: `tests/test_start_over.py`, `dashboard/tests/startOver.test.mjs` (4).
 
+## Phase 110 — A calendar's dates survive a save on Curriculum, and Next Week opens on the coming week (2026-11-30)
+
+Two faults found while reading how Next Week places a Drive calendar's lessons.
+
+- **A save on Curriculum dropped every date.** The pacing map's editor sends a lesson's words and no dates, and the server kept only progress and the Drive source from the stored lesson. After one save of any kind, even a typo in one title, `planned_date` and `planned_dates` were gone and Next Week went back to lesson order. `class_pacing.reconcile_units` now keeps a stored lesson's dates when the draft names none. A lesson whose periods the teacher changed keeps its first date and loses the list of its days, because there is no longer one day per period. A Drive re-sync ("Update from Drive") turns this off: its calendar is the whole word on dates, so a moved lesson moves and a date taken out of the calendar goes.
+- **Next Week opened on the week that just ended.** On a Sunday it opened on the Monday before. From Friday at 3 in the afternoon through Sunday it now opens on the coming Monday (`planningWeek`), and shows the newest week the class has stored from there on (Phase 105). A pack for the week that just ended no longer opens by itself then, which Brian chose on 2026-11-30: a weekend visit is for planning ahead. Picking that week's date still opens it.
+- **The address remembers the week.** Without that, opening a sheet from last week's pack on a Saturday and going back would have lost the pack, the fault Phase 105 fixed. Whenever Next Week is on a week other than the one it opens on, its address names it (`/next-week?week=2026-11-23`), so the browser's Back, a reload and the return from Google's permission screen come back to it. Back to Next Week on a material names the week it was opened from (`fromNextWeek`, `backLink`), through a refine too. On a school day this also means Back goes to the week the sheet is from, where it used to go to the class's newest week.
+- The week helpers are one file now, `dashboard/src/lib/schoolWeek.mjs`, used by Next Week and the Calendar. The Calendar opens as it did.
+
+Not changed: Review Drive pacing on Curriculum still sends no dates, so a lesson it matches keeps its stored ones until Update from Drive on Next Week. Maps that already lost their dates get them back the same way, once the Drive file or its naming changes.
+
+Checked on the built site with a made-up teacher, a stubbed API and the clock set from a Wednesday to the Monday after: which week opens, and every way back to last week's pack (Back to Next Week, the browser's Back, a reload, a refined sheet, another class). Not checked: the live site, a real Drive calendar, and the return from Google's own permission screen. Tests: `tests/test_drive_pacing_calendar.py`, `dashboard/tests/schoolWeek.test.mjs` (5), `dashboard/tests/materialView.test.mjs`.
+
 ## Phase 109 — Standards for calendar lessons with no HMH lesson, and question counts set by code (2026-11-30)
 
 Brian, on a pack Next Week had built from his calendar: "1. State of Ohio standards should be available 2. why are there only 2 questions on my work sheet?" HMH lessons (Phases 106-108) answer the first only where a calendar day names a module and a lesson number. His 5th grade calendar rarely does ("Adding fractions · Unlike denominators"), so those days still had no standards, and so did their sheets.

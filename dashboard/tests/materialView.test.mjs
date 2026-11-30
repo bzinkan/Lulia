@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backLink, isStudentSlides, shownTopic } from '../src/lib/materialView.mjs';
+import { backLink, fromNextWeek, isStudentSlides, shownTopic } from '../src/lib/materialView.mjs';
 
 test("Lulia's instruction to the writer is not shown as the topic", () => {
   const topic = 'Fractions with unlike denominators. Learning objective: I can add fractions. (a Chromebook slides activity: '
@@ -17,7 +17,18 @@ test('student slides are known by how they are given', () => {
 });
 
 test('the back link goes where the teacher came from', () => {
-  assert.deepEqual(backLink('?from=next-week'), { href: '/next-week', label: 'Back to Next Week' });
-  assert.deepEqual(backLink(''), { href: '/calendar', label: 'Back to Calendar' });
-  assert.deepEqual(backLink('?export=student-slides'), { href: '/calendar', label: 'Back to Calendar' });
+  const calendar = { href: '/calendar', label: 'Back to Calendar', search: '' };
+  assert.deepEqual(backLink('?from=next-week'), { href: '/next-week', label: 'Back to Next Week', search: '?from=next-week' });
+  assert.deepEqual(backLink(''), calendar);
+  assert.deepEqual(backLink('?export=student-slides'), calendar);
+  assert.deepEqual(backLink('?week=2026-11-23'), calendar);
+});
+
+test('the back link remembers the week on Next Week, and so does the next version of the material', () => {
+  const back = backLink(fromNextWeek('2026-11-23'));
+  assert.deepEqual(back, { href: '/next-week?week=2026-11-23', label: 'Back to Next Week', search: '?from=next-week&week=2026-11-23' });
+  assert.deepEqual(backLink(back.search), back);
+  // A week that is not a date is left out, never passed on.
+  assert.equal(backLink('?from=next-week&week=2026-13-45').href, '/next-week');
+  assert.equal(backLink('?from=next-week&week=//example.test').href, '/next-week');
 });
