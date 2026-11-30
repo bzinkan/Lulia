@@ -38,7 +38,7 @@ def test_student_slide_preview_and_editable_export_use_the_same_artwork():
     presentation = Presentation(io.BytesIO(data))
     assert len(presentation.slides) == count == deck_count
     assert any(shape.shape_type == 13 for shape in presentation.slides[0].shapes)
-    assert any(shape.has_text_frame and "Type your answer here." in shape.text for shape in presentation.slides[1].shapes)
+    assert any(shape.has_text_frame and "Type your final answer." in shape.text for shape in presentation.slides[1].shapes)
     variant = student_slides.drive_variant(row)
     assert len(variant) <= 16
     assert variant != student_slides.drive_variant({**row, "content_json": {}})
