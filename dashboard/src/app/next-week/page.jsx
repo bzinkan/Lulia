@@ -910,6 +910,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy}
                   findingStandards={findingStandards} onEditStandards={setEditingLesson} />
                 {standardsNote && <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{standardsNote}</p>}
+                {pacing.hmh_open > 0 && (
+                  <p className="mt-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                    {pacing.hmh_open} of these lessons {pacing.hmh_open === 1 ? 'has' : 'have'} no HMH lesson yet.{' '}
+                    <Link href={`/curriculum/hmh?class=${activeClassId}`} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                      Match {pacing.hmh_open === 1 ? 'it' : 'them'} for the student book pages
+                    </Link>
+                  </p>
+                )}
               </div>
             ) : <div>
               {focusUnits.length > 0 && (

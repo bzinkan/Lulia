@@ -10,9 +10,11 @@ import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
+import HmhMatches from '@/components/HmhMatches';
 import { useClassContext } from '@/components/ClassContext';
 import { misfit } from '@/lib/classFit.mjs';
-import { LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
+import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
 import {
   BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, PROGRAMS_KEY, READING, READY, STOPPED, chosenKey,
   classForProgram, classesForProgram, lessonPlace, noProgramNote, parseBookContents, programNameFor, readHmh, readTilesKey, tilesToRead,
@@ -20,7 +22,6 @@ import {
 } from '@/lib/hmhContents.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
-const VERSION_KEY = 'lulia.bookmark.version';
 
 function plain(error) {
   const text = String(error?.message || '').replace(/^API \d+: /, '');
@@ -33,20 +34,14 @@ function Setup() {
   const [old, setOld] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    try {
-      const has = window.localStorage.getItem(LULIA_BOOKMARK_READY) === '1';
-      const version = Number(window.localStorage.getItem(VERSION_KEY) || 1);
-      setReady(has && version >= LULIA_BOOKMARK_VERSION);
-      setOld(has && version < LULIA_BOOKMARK_VERSION);
-    } catch { setReady(false); }
+    const here = bookmarkHere(window.localStorage);
+    setReady(here.onBar && !here.old);
+    setOld(here.old);
   }, []);
   useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
   const keep = (value) => {
     setReady(value); setOld(false);
-    try {
-      window.localStorage.setItem(LULIA_BOOKMARK_READY, value ? '1' : '0');
-      window.localStorage.setItem(VERSION_KEY, String(value ? LULIA_BOOKMARK_VERSION : 0));
-    } catch { /* private mode */ }
+    keepBookmark(window.localStorage, value);
   };
   async function copy() {
     try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
@@ -92,7 +87,7 @@ function Setup() {
       </ol>
       {ready && (
         <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-          The bookmark is on your bar on this computer.{' '}
+          The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
           <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
         </p>
       )}
@@ -175,11 +170,11 @@ function Saved({ data, onOpened }) {
     <div className="space-y-3">
       <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
         {data.pacing.lessons
-          ? <><b style={{ color: 'var(--text-dark)' }}>{data.pacing.matched} of your {data.pacing.lessons} calendar lessons</b> now carry their HMH lesson.
+          ? <><b style={{ color: 'var(--text-dark)' }}>{data.pacing.matched} of your {data.pacing.lessons} calendar lessons</b> {data.pacing.matched === 1 ? 'carries its' : 'carry their'} HMH lesson.
             {' '}Next Week uses their standards and I Can wherever your calendar has none of its own.</>
           : <>This class has no lesson calendar yet, so Next Week cannot use these lessons yet. Add your pacing calendar on Curriculum.</>}
         {data.pacing.lessons > 0 && !data.pacing.matched && (
-          <> None matches yet: Lulia goes by the module and lesson number (Module 6, Lesson 2) or HMH&apos;s own title.</>
+          <> None matches by its number or HMH&apos;s own title. Match your calendar to HMH above.</>
         )}
         {data.book && <> Student book: <b style={{ color: 'var(--text-dark)' }}>{data.book.title}</b>, page numbers for {data.book.lessons} lessons.</>}
       </p>
@@ -226,10 +221,12 @@ function AddFromHmh() {
   // class and said so, with a button to open it; the teacher's tab never moves by itself.
   const classId = activeClassId || null;
   const [data, setData] = useState(null);
+  const [matches, setMatches] = useState(null);         // the calendar's coming lessons and their HMH lessons (Phase 115)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [said, setSaid] = useState(null);              // { text, classId } once a page is saved
   const [opened, setOpened] = useState('');
+  const [oldBookmark, setOldBookmark] = useState(false);   // the one just clicked in HMH is older than the newest
 
   // A link may name the class to open with; after that the tab decides.
   const askedClass = useRef(false);
@@ -299,11 +296,12 @@ function AddFromHmh() {
   async function drivePage(lessonPage) {
     driving.current = true; stopped.current = false;
     const lines = [];
-    const show = (extra) => setDrive({ running: true, lines: [...lines], ...extra });
-    const line = (said) => { lines.push(said); show(); };
-    const finish = (summary, refused = false) => { pick.current = null; setDrive({ running: false, lines: [...lines], summary, refused }); tellHmh(summary); driving.current = false; };
-    show();
     const cls = (classesRef.current || []).find((c) => c.class_id === classIdRef.current);
+    const whose = { classId: cls?.class_id || null, className: cls?.name || '' };
+    const show = (extra) => setDrive({ ...whose, running: true, lines: [...lines], ...extra });
+    const line = (said) => { lines.push(said); show(); };
+    const finish = (summary, refused = false) => { pick.current = null; if (classIdRef.current) loadMatches(classIdRef.current); setDrive({ ...whose, running: false, lines: [...lines], summary, refused }); tellHmh(summary); driving.current = false; };
+    show();
     try {
       if (!cls) { finish('Open a class in Lulia, then click 🟧 Lulia in HMH again.'); return; }
       const onLesson = !!lessonPage && !misfit(lessonPage.name, cls, { chosen: chosenFor(lessonPage.id) === cls.class_id });
@@ -354,6 +352,7 @@ function AddFromHmh() {
       if (lists) { line(`${cls.name}: ${lists} lessons listed from ${name}.`); fresh = await needNow(); }
 
       const readLessons = async (items, what) => {
+        const titles = new Map((await apiFetch(`/api/v1/textbook/classes/${cls.class_id}`)).lessons.map((l) => [l.lesson_ref, l.title]));
         let done = 0;
         for (let i = 0; i < items.length && !stopped.current; i += 1) {
           show({ label: `Reading I Can and standards for ${what}: lesson ${i + 1} of ${items.length}. Leave your HMH tab open.` });
@@ -369,24 +368,56 @@ function AddFromHmh() {
         }
         return { done, lost: false };
       };
-      const titles = new Map((await apiFetch(`/api/v1/textbook/classes/${cls.class_id}`)).lessons.map((l) => [l.lesson_ref, l.title]));
       const refs = (fresh?.refs || []).map((r) => ({ ref: r.ref, program: r.program_id }));
       if (refs.length && !stopped.current) {
         const { done, lost } = await readLessons(refs, `${cls.name}’s calendar`);
         line(`${done} calendar lesson${done === 1 ? '' : 's'} read for standards and I Can.`);
         if (lost) { finish(lostHmh); return; }
       }
-      const gap = fresh ? (fresh.unnamed || 0) + (fresh.unmatched || 0) : 0;
-      if (gap) line(`${gap} of the calendar’s ${fresh.window} lessons in the next four weeks could not be matched to an HMH lesson. Lulia matches by module and lesson number (Module 6, Lesson 2) or by HMH’s own title.`);
+      const gapIn = (n) => (n ? (n.unnamed || 0) + (n.unmatched || 0) : 0);
+      let gap = gapIn(fresh);
+      if (gap) line(`${gap} of the calendar’s ${fresh.window} lessons in the next four weeks name no HMH lesson by its number.`);
+
+      // Lulia suggests an HMH lesson for each from its words; the teacher accepts or changes them below, and only then are
+      // they read and put on their days.
+      let suggested = 0;
+      if (gap && !onLesson && !stopped.current) {
+        show({ label: 'Looking through your book for the lessons your calendar names…' });
+        const got = await apiFetch(`/api/v1/textbook/classes/${cls.class_id}/matches/suggest`, { method: 'POST' }).catch(() => null);
+        if (got && cls.class_id === classIdRef.current) setMatches(got);
+        if (got?.note) line(got.note);
+        suggested = got?.waiting || 0;
+        if (suggested) {
+          await ask('program', { name }, 'Lulia suggested HMH lessons for your calendar. Check them in Lulia.', 30000);
+          const used = await new Promise((resolve) => {
+            pick.current = resolve;
+            show({ label: `Check Lulia’s suggestions for ${suggested} of ${cls.name}’s lessons below and press Use these. Lulia then reads them in HMH.`, review: true });
+          });
+          pick.current = null;
+          if (used) {
+            fresh = await needNow();
+            if (!await readTiles(tilesToRead(opened.tiles, fresh, { read, calendarOnly: true }))) { finish(lostHmh); return; }
+            fresh = await needNow();
+            const more = (fresh?.refs || []).map((r) => ({ ref: r.ref, program: r.program_id }));
+            if (more.length && !stopped.current) {
+              const { done, lost } = await readLessons(more, `${cls.name}’s calendar`);
+              line(`${done} matched lesson${done === 1 ? '' : 's'} read for standards and I Can.`);
+              if (lost) { finish(lostHmh); return; }
+            }
+            gap = gapIn(fresh);
+          }
+          if (cls.class_id === classIdRef.current) loadMatches(cls.class_id);
+        }
+      }
 
       // No calendar, or one that cannot say which lessons: the teacher says which units to read.
-      while (!onLesson && (gap || !fresh) && !stopped.current) {
+      while (!onLesson && ((gap && !suggested) || !fresh) && !stopped.current) {
         const units = unitsToRead((await apiFetch(`/api/v1/textbook/classes/${cls.class_id}`)).lessons.filter((l) => l.program_name === name));
         if (!units.length) break;
         await ask('program', { name }, 'Lulia has the lesson list. Choose your unit in Lulia.', 30000);
         const unit = await new Promise((resolve) => { pick.current = resolve; show({ label: `Which unit is ${cls.name} on? Lulia reads its lessons’ I Can and standards in HMH.`, units }); });
         pick.current = null;
-        if (!unit) break;
+        if (!unit || !unit.lessons) break;
         const { done, lost } = await readLessons(unit.lessons, unit.name);
         line(`${unit.name}: ${done} lesson${done === 1 ? '' : 's'} read for standards and I Can.`);
         if (lost) { finish(lostHmh); return; }
@@ -401,6 +432,10 @@ function AddFromHmh() {
 
   function stopDrive() { stopped.current = true; pick.current?.(null); }
 
+  function loadMatches(id) {
+    apiFetch(`/api/v1/textbook/classes/${id}/matches`).then((m) => { if (id === classIdRef.current) setMatches(m); }).catch(() => { /* the list is optional */ });
+  }
+
   // Phase 108: the Student eBook's contents pages, read by the bookmark, give each lesson its student book pages. They go
   // to the class the book is for (the one class of its grade and subject, else the one it went to before).
   const [bookChoice, setBookChoice] = useState(null);     // { book, lessons, fits } when the class is not plain
@@ -414,12 +449,13 @@ function AddFromHmh() {
       if (chosen) { try { window.localStorage.setItem(bookKey(book.id), toClass); } catch { /* private mode */ } }
       const name = (classesRef.current || []).find((c) => c.class_id === toClass)?.name || 'your class';
       if (toClass === classIdRef.current) setData({ lessons: result.lessons, pacing: result.pacing, book: result.book, hmh_use: result.hmh_use });
+      if (toClass === classIdRef.current) loadMatches(toClass);
       const summary = `Saved student book pages for ${result.saved} lessons of ${book.title} to ${name}.`
         + (result.pacing.with_pages ? ` ${result.pacing.with_pages} of your calendar lessons now show their pages.` : '');
-      setDrive({ running: false, lines: [], summary });
+      setDrive({ classId: toClass, className: name, running: false, lines: [], summary, news: true });
       tellHmh(summary);
     } catch (e) {
-      setDrive({ running: false, lines: [], summary: plain(e), refused: true });
+      setDrive({ classId: toClass, className: (classesRef.current || []).find((c) => c.class_id === toClass)?.name || '', running: false, lines: [], summary: plain(e), refused: true, news: true });
       tellHmh(plain(e));
     }
   }
@@ -491,6 +527,7 @@ function AddFromHmh() {
       if (e.data.type === BOOK_MSG) { hmhOrigin.current = e.origin; keepBook(e.data.book); return; }
       if (e.data.type !== READING && e.data.type !== HELLO) return;
       hmhOrigin.current = e.origin;
+      setOldBookmark(sawBookmark(window.localStorage, e.data.bookmark).old);
       if (e.data.reading) {
         const clean = readHmh(e.data.reading);
         if (clean) { setReading(clean); setError(''); setSaid(null); setRefused(null); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
@@ -509,7 +546,8 @@ function AddFromHmh() {
   useEffect(() => {
     if (!classId) return undefined;
     let current = true;
-    setData(null); setOpened('');
+    setData(null); setOpened(''); setMatches(null); setError('');
+    loadMatches(classId);
     apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (current) setData(d); }).catch((e) => { if (current) setError(plain(e)); });
     return () => { current = false; };
   }, [classId]);
@@ -528,7 +566,7 @@ function AddFromHmh() {
   const target = reading && !classesLoading && !wrong ? (openCls ? classId : classForProgram(reading.program.name, classes, { chosenId })) : null;
   useEffect(() => {
     if (!wrong) return;
-    setRefused({ message: wrong.message, reading, goTo: fits.length === 1 ? fits[0] : null,
+    setRefused({ classId, message: wrong.message, reading, goTo: fits.length === 1 ? fits[0] : null,
       canUse: ['level', 'grade', 'other'].includes(wrong.reason) ? openCls : null });
     setReading(null);
   }, [wrong?.message]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -544,12 +582,12 @@ function AddFromHmh() {
       if (result.lesson) {
         const l = result.lesson;
         const codes = [...l.target_standards, ...l.review_standards];
-        setSaid({ classId: toClass, text: `Saved ${[reading.lesson.unit_label, reading.lesson.label].filter(Boolean).join(', ')} to ${name}: `
+        setSaid({ classId: toClass, openWas: classIdRef.current, text: `Saved ${[reading.lesson.unit_label, reading.lesson.label].filter(Boolean).join(', ')} to ${name}: `
           + (codes.length ? `${codes.length} standard${codes.length === 1 ? '' : 's'}` : (l.standards_shown ? 'none of its standards are ones Lulia knows for this class' : 'HMH showed no standards'))
           + (l.i_can ? ' and its I Can.' : '.')
           + (l.unknown_standards.length ? ` Left out: ${l.unknown_standards.join(', ')}.` : '') });
       } else {
-        setSaid({ classId: toClass, text: `Saved ${result.saved} lessons of ${reading.lessons[0]?.unit_label || reading.program.name} to ${name}.` });
+        setSaid({ classId: toClass, openWas: classIdRef.current, text: `Saved ${result.saved} lessons of ${reading.lessons[0]?.unit_label || reading.program.name} to ${name}.` });
       }
       if (!elsewhere) setData({ lessons: result.lessons, pacing: result.pacing, book: result.book, hmh_use: result.hmh_use });
       setReading(null);
@@ -563,6 +601,7 @@ function AddFromHmh() {
   useEffect(() => { if (reading && target) save(target, reading, chosenId === target); }, [reading, target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const className = (id) => (classes || []).find((c) => c.class_id === id)?.name;
+  const away = Boolean(drive?.classId && drive.classId !== classId);
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       <Link href="/curriculum" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
@@ -578,11 +617,24 @@ function AddFromHmh() {
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
 
-      {drive && (
+      {oldBookmark && <OldBookmark />}
+
+      {/* A run is for one class: on another class's tab it is one line that leads back, and nothing once it is done. */}
+      {drive && away && (drive.running || drive.news) && (
+        <div className="rounded-2xl px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1" style={card} role="status" aria-label="Reading HMH for another class">
+          <p className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            {!drive.running ? drive.summary : drive.units || drive.review ? `${drive.className} is waiting for your answer.` : `Lulia is reading HMH for ${drive.className}. It carries on while you are here.`}
+          </p>
+          <button type="button" onClick={() => setActiveClassId(drive.classId)} className="text-[13px] font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+            Open {drive.className}
+          </button>
+        </div>
+      )}
+      {drive && !away && (
         <div className="rounded-2xl p-4 space-y-1.5" style={card} role="status" aria-live="polite" aria-label="Reading HMH">
           <p className="flex items-center gap-2 text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
             {drive.running
-              ? (drive.units ? <BookOpen className="w-4 h-4 shrink-0" style={{ color: 'var(--coral)' }} />
+              ? (drive.units || drive.review ? <BookOpen className="w-4 h-4 shrink-0" style={{ color: 'var(--coral)' }} />
                 : <span className="inline-flex w-4 h-4 shrink-0 overflow-hidden"><Loader2 className="w-4 h-4 animate-spin" /></span>)
               : drive.refused ? <span aria-hidden="true" style={{ color: '#C2412D' }}>✕</span>
                 : <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--sage)' }} />}
@@ -601,16 +653,16 @@ function AddFromHmh() {
           )}
           {drive.lines.map((text, i) => <p key={i} className="text-[13px] pl-6" style={{ color: 'var(--text-mid)' }}>{text}</p>)}
           {drive.running && (
-            <button type="button" onClick={() => (drive.units ? pick.current?.(null) : stopDrive())}
+            <button type="button" onClick={() => (drive.units || drive.review ? pick.current?.(null) : stopDrive())}
               className="ml-6 mt-1 px-3 py-1 rounded-xl text-[12.5px] font-extrabold"
               style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
-              {drive.units ? 'Done' : 'Stop'}
+              {drive.units ? 'Done' : drive.review ? 'Not now' : 'Stop'}
             </button>
           )}
         </div>
       )}
 
-      {refused && (
+      {refused && refused.classId === classId && (
         <div role="alert" className="rounded-2xl p-4 space-y-2" style={{ background: '#FDECEA', border: '1px solid #C2412D' }}>
           <p className="text-[14px] font-bold" style={{ color: '#8A2416' }}>{refused.message}</p>
           <div className="flex flex-wrap gap-2">
@@ -649,7 +701,7 @@ function AddFromHmh() {
         </div>
       )}
       {busy && <p className="text-[13px] inline-flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Saving…</p>}
-      {said && (
+      {said && (said.classId === classId || said.openWas === classId) && (
         <p role="status" className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#E6F0EC', color: 'var(--text-dark)' }}>
           {said.text}
           {said.classId && said.classId !== classId && className(said.classId) && (
@@ -683,6 +735,11 @@ function AddFromHmh() {
       )}
 
       {(!data || !data.lessons.length) && <Setup />}
+
+      {data && classId && openCls && (
+        <HmhMatches key={classId} classId={classId} className={openCls.name} matches={matches} onMatches={setMatches}
+          onUsed={() => { apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (classId === classIdRef.current) setData(d); }).catch(() => {}); pick.current?.(true); }} />
+      )}
 
       {data && classId && (data.lessons.length > 0 || data.book) && <UseChoice value={data.hmh_use || 'print'} onChange={changeUse} />}
 

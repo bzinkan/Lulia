@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
 import PasswordSettings from '@/components/PasswordSettings';
+import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
 import { useAuth } from '@/components/AuthContext';
 import { apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
@@ -11,7 +12,7 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
  * Settings: who is signed in, and the Google connections when the server has them
  * switched on. Connecting happens where it is used (Save to Google Drive, Make a
  * Google Form, Send to Classroom); this page lists what is connected and lets the
- * teacher disconnect it.
+ * teacher disconnect it. The newest 🟧 Lulia bookmark is here to drag (Phase 116).
  */
 export default function SettingsPage() {
   const { teacher } = useAuth();
@@ -60,6 +61,7 @@ export default function SettingsPage() {
           ))}
         </dl>
       </section>
+      <LuliaBookmark />
       <PasswordSettings />
       <GoogleSettings />
       {(legacyConnected || legacyNotice) && (

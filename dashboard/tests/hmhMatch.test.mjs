@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { blanks, byUnit, choicesToSave, datesLabel, hmhName, lessonOnDay, partsForDay, settled, toReview } from '../src/lib/hmhMatch.mjs';
+
+const matches = {
+  lessons: [
+    { lesson_id: 'a', title: 'Adding fractions', keys: ['6.2'], source: 'suggested' },
+    { lesson_id: 'b', title: 'Games day', keys: [], source: 'suggested' },
+    { lesson_id: 'c', title: 'Borrowing', keys: [], source: null },
+    { lesson_id: 'd', title: 'L1', keys: ['6.1'], source: 'number' },
+    { lesson_id: 'e', title: 'Fractions', keys: ['6.4'], source: 'teacher' },
+  ],
+  hmh: [],
+};
+
+test('only suggestions and lessons with no answer are reviewed', () => {
+  assert.deepEqual(toReview(matches).map((l) => l.lesson_id), ['a', 'b', 'c']);
+  assert.deepEqual(settled(matches).map((l) => l.lesson_id), ['d', 'e']);
+});
+
+test('Use these saves the suggestions as they stand and what was changed, and leaves an untouched blank open', () => {
+  assert.deepEqual(choicesToSave(matches, {}), [{ lesson_id: 'a', keys: ['6.2'] }], 'Lulia found none is not the teacher saying none');
+  assert.deepEqual(choicesToSave(matches, { a: ['6.2', '6.4'], c: ['7.4'] }),
+    [{ lesson_id: 'a', keys: ['6.2', '6.4'] }, { lesson_id: 'c', keys: ['7.4'] }]);
+  assert.deepEqual(blanks(matches, {}).map((l) => l.lesson_id), ['b', 'c']);
+  assert.deepEqual(choicesToSave(matches, { b: [] }), [{ lesson_id: 'a', keys: ['6.2'] }, { lesson_id: 'b', keys: [] }]);
+});
+
+test('names, dates and modules read plainly', () => {
+  assert.equal(datesLabel(['2026-12-01', '2026-12-02'], 2), 'Tue, Dec 1 – Wed, Dec 2 · 2 days');
+  assert.equal(datesLabel(['2026-12-07']), 'Mon, Dec 7');
+  assert.equal(datesLabel([]), '');
+  const lesson = { key: '6.2', unit_label: 'Module 6', unit_name: 'Fractions', lesson_label: 'Lesson 2', title: 'Represent Addition', book_pages: '133–136' };
+  assert.equal(hmhName(lesson), 'Module 6 · Lesson 2: Represent Addition (pp. 133–136)');
+  assert.deepEqual(byUnit([lesson, { ...lesson, key: '6.4' }]).map((g) => [g.name, g.lessons.length]), [['Module 6: Fractions', 2]]);
+});
+
+test('a day of a lesson of several days shows its own HMH lesson, split as the server splits it', () => {
+  assert.deepEqual([1, 2].map((d) => partsForDay(['a', 'b'], d, 2)), [['a'], ['b']]);
+  assert.deepEqual([1, 2].map((d) => partsForDay(['a', 'b', 'c'], d, 2)), [['a'], ['b', 'c']]);
+  assert.deepEqual([1, 2, 3].map((d) => partsForDay(['a', 'b'], d, 3)), [['a'], ['a'], ['b']]);
+  const lesson = { title: 'Adding', book_pages: '129–132, 133–136',
+    textbook: { parts: [{ book_pages: '129–132', hmh_url: 'x', hmh_pieces: [] }, { book_pages: '133–136', hmh_url: 'y', hmh_pieces: [] }] } };
+  assert.equal(lessonOnDay(lesson, 2, 2).book_pages, '133–136');
+  assert.equal(lessonOnDay(lesson, 1, 1).book_pages, '129–132, 133–136');
+  assert.equal(lessonOnDay({ title: 'x' }, 1, 2).title, 'x');
+});

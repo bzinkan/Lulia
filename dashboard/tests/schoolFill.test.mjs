@@ -20,10 +20,10 @@ test('Lulia copies a header and one line for each student with a score', () => {
 test('the copied scores say which class they are from, and the bookmark refuses a page of another subject', () => {
   const copied = scoresForBookmark(preview, { name: '5 Mathematics', subject: 'Mathematics' });
   assert.equal(copied.split('\n')[0], `${FILL_MARK}\tRatios Quiz\t10\t5 Mathematics\tmath`);
-  const run = (heading) => {
+  const run = (heading, newest = '') => {
     const boxes = { 'Flint, Maya': { value: '', style: {}, dispatchEvent() {} }, 'Reed, Jordan': { value: '', style: {}, dispatchEvent() {} } };
     let said = '';
-    const nodes = { '.lf-close': {}, '.lf-go': {}, '.lf-text': { value: copied }, '.lf-any': {}, '.lf-body': { set innerHTML(v) { said = v; } } };
+    const nodes = { '.lf-close': {}, '.lf-go': {}, '.lf-text': { value: newest ? copied.replace('\tmath', '\tmath\t' + newest) : copied }, '.lf-any': {}, '.lf-body': { set innerHTML(v) { said = v; } } };
     const panel = { style: {}, remove() {}, set innerHTML(v) {}, querySelector: (s) => nodes[s] };
     const table = { querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
     const doc = { getElementById: () => null, createElement: () => panel, body: { appendChild() {}, innerText: '' },
@@ -40,6 +40,8 @@ test('the copied scores say which class they are from, and the bookmark refuses 
   assert.deepEqual(science.now(), ['7', '9.5'], 'the teacher can say it is the right class');
   assert.deepEqual(run('Mathematics 5').values, ['7', '9.5']);
   assert.deepEqual(run('Homeroom').values, ['7', '9.5'], 'a page that names no subject is filled as before');
+  assert.doesNotMatch(run('Homeroom').said, /older one/);
+  assert.match(run('Homeroom', 99).said, /This Lulia bookmark is an older one\. The newest is in Lulia, under Settings\./);
 });
 
 test('the bookmark is one self-contained piece of code that never presses save', () => {

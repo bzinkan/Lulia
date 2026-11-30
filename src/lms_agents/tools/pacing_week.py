@@ -110,9 +110,29 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             )},
             **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }
+        _textbook_day(picked[day])
     if not picked:
         raise ValueError("Choose at least one day and lesson.")
     return {WEEKDAYS[date.fromisoformat(day).weekday()]: ref for day, ref in picked.items()}
+
+
+def _textbook_day(ref: dict) -> None:
+    """The day's own HMH lessons of a calendar lesson matched to several (Phase 115): its pages, pieces and I Can."""
+    from src.lms_agents.tools.textbook_match import merged, parts_for_day
+    book = ref.get("textbook") or {}
+    parts = book.pop("parts", None)
+    if not parts or len(parts) < 2:
+        return
+    today = parts_for_day(parts, ref["period_number"], ref["estimated_periods"])
+    if not today or len(today) == len(parts):
+        return
+    both = merged(today)
+    if ref.get("hmh_url") in {p["hmh_url"] for p in parts}:       # the teacher's own link stays
+        ref["hmh_url"] = both["hmh_url"]
+    ref["book_pages"], ref["hmh_pieces"] = both["book_pages"], both["hmh_pieces"]
+    if both["i_can"]:
+        ref["i_can"] = both["i_can"]
+    book.update(title=both["title"], label=" + ".join(p["label"] for p in today), unit=today[0]["unit"])
 
 
 def textbook_lines(ref: dict) -> list[str]:

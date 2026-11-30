@@ -7,13 +7,15 @@ request to HMH, no student data: titles, numbers, links, the I Can line and HMH'
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_fit import MisfitProblem
 from src.lms_agents.tools.class_pacing import PacingProblem
+from src.lms_agents.tools import textbook_match
+from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_book, save_reading, teacher_needs
 
 router = APIRouter(prefix="/textbook", tags=["Textbook"])
@@ -44,6 +46,35 @@ def textbook_needs(teacher_id: str = Depends(require_teacher)):
 def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The class's textbook lessons, and how many of its pacing lessons name one."""
     return _answer(list_lessons, str(class_id), teacher_id)
+
+
+class ChoiceIn(BaseModel):
+    lesson_id: UUID
+    keys: list[str] | None = Field(default=None, max_length=textbook_match.MAX_HMH)     # [] is "none of HMH's", None forgets
+
+
+class ChoicesIn(BaseModel):
+    choices: list[ChoiceIn] = Field(..., min_length=1, max_length=120)
+
+
+@router.get("/classes/{class_id}/matches")
+def textbook_matches(class_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """The calendar's coming lessons, each with its HMH lessons, and the class's HMH list (Phase 115). No model call."""
+    return _answer(textbook_match.listing, str(class_id), teacher_id)
+
+
+@router.post("/classes/{class_id}/matches/suggest")
+@limiter.limit("10/minute")
+def suggest_matches(request: Request, class_id: UUID, again: bool = False, teacher_id: str = Depends(require_teacher)):
+    """Suggest an HMH lesson for each coming calendar lesson that has none: one call, kept, and put on no day until the
+    teacher accepts it."""
+    return _answer(lambda c, t: textbook_match.suggest(c, t, again=again), str(class_id), teacher_id)
+
+
+@router.put("/classes/{class_id}/matches")
+def save_matches(class_id: UUID, body: ChoicesIn, teacher_id: str = Depends(require_teacher)):
+    """The teacher's own HMH lessons for calendar lessons. Nothing replaces them."""
+    return _answer(textbook_match.save_choices, str(class_id), teacher_id, [c.model_dump() for c in body.choices])
 
 
 class BookIn(BaseModel):

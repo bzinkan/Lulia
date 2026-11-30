@@ -27,6 +27,7 @@ export const REPORT = 'lulia-ixl-report';
 // the Lulia window it opened, once that window says it is ready.
 export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
   var LULIA = '__LULIA_ORIGIN__';
+  var VERSION = Number('__LULIA_VERSION__') || 0;
   var say = function (m) { window.alert('Lulia IXL: ' + m); };
   if (!/(^|\.)ixl\.com$/.test(location.hostname) || location.pathname.indexOf('/analytics/score-grid') !== 0) {
     say('Open your IXL Score Grid (Analytics, then Scores), then click this bookmark again.');
@@ -102,7 +103,7 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
     if (sent || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
     sent = true;
     window.removeEventListener('message', hear);
-    w.postMessage({ type: 'lulia-ixl-grid', grid: report }, LULIA);
+    w.postMessage({ type: 'lulia-ixl-grid', bookmark: VERSION, grid: report }, LULIA);
     note('Sent ' + what + ' to Lulia. For another subject, choose it in the Subject menu here, then click Lulia IXL again.');
   };
   window.addEventListener('message', hear);

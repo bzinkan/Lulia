@@ -17,7 +17,9 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
-from src.lms_agents.tools import lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, week_replace
+from src.lms_agents.tools import (
+    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, textbook_match, week_replace,
+)
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
@@ -265,7 +267,11 @@ def next_week_focus(
     options["class_settings"] = _class_settings(cls)
     pacing = _pacing_options(str(class_id), teacher_id, week_start)
     if pacing is not None:
-        options["pacing"] = {**pacing, "standards": lesson_standards.public(str(class_id), teacher_id)["standards"]}
+        matches = textbook_match.listing(str(class_id), teacher_id)
+        waiting = {item["lesson_id"] for item in matches["lessons"]
+                   if item["source"] is None or (item["source"] == "suggested" and item["keys"])} if matches["hmh"] else set()
+        options["pacing"] = {**pacing, "standards": lesson_standards.public(str(class_id), teacher_id)["standards"],
+                             "hmh_open": len(waiting & {day["lesson_id"] for day in pacing["days"]})}
     from src.lms_agents.tools.google_integration_sync import drive_pacing_offer
     if offer := drive_pacing_offer(teacher_id, str(class_id), week_start):
         options["drive_pacing"] = offer

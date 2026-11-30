@@ -9,7 +9,8 @@ import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { BOOKMARK_NAME, scoresForBookmark } from '@/lib/schoolFill.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
-import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { NewestBookmarkLink } from '@/components/bookmarks/LuliaBookmark';
+import { LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -72,22 +73,21 @@ function Lines({ rows }) {
 // The 🟧 Lulia Fill bookmark, dragged to the bookmarks bar once. Its address is code, which React will not put in an
 // href itself, so it is set on the element after it is drawn. Once the teacher says it is on the bar, this browser
 // remembers it and the setup folds away to one line.
-const READY = LULIA_BOOKMARK_READY;
 
 function BookmarkSteps({ short }) {
   const link = useRef(null);
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
-  useEffect(() => { try { setReady(window.localStorage.getItem(READY) === '1'); } catch { /* private mode */ } }, []);
+  useEffect(() => { setReady(bookmarkHere(window.localStorage).onBar); }, []);
   useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
-  const keep = (value) => { setReady(value); try { window.localStorage.setItem(READY, value ? '1' : '0'); } catch { /* private mode */ } };
+  const keep = (value) => { setReady(value); keepBookmark(window.localStorage, value); };
   async function copyBookmark() {
     try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
   }
   if (ready) {
     return (
       <p className="text-[12.5px] mb-3" style={{ color: 'var(--text-mid)' }}>
-        Press <b>Copy for the bookmark</b>, then click <b>{BOOKMARK_NAME}</b> on {short}&apos;s grades page.{' '}
+        Press <b>Copy for the bookmark</b>, then click <b>{BOOKMARK_NAME}</b> on {short}&apos;s grades page. <NewestBookmarkLink />{' '}
         <button type="button" onClick={() => keep(false)} className="font-bold underline" style={{ color: 'var(--text-light)' }}>Set it up again</button>
       </p>
     );
@@ -243,9 +243,9 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   async function copyForBookmark() {
     setBusy(true); setError(null);
     try {
-      await navigator.clipboard.writeText(scoresForBookmark(preview, (classes || []).find((c) => c.class_id === classId)));
+      await navigator.clipboard.writeText(scoresForBookmark(preview, (classes || []).find((c) => c.class_id === classId), LULIA_BOOKMARK_VERSION));
       // The first copy means the setup is done: from the next time on, the setup folds to a one-line reminder.
-      try { window.localStorage.setItem(READY, '1'); } catch { /* private mode */ }
+      if (!bookmarkHere(window.localStorage).onBar) keepBookmark(window.localStorage, true);
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });
       onToast(`Copied ${preview.sending} scores. In ${preview.short}, open the assignment's grades page and click ${BOOKMARK_NAME}.`);
       await loadPreview();
