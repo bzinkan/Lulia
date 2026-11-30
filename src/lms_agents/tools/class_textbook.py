@@ -228,7 +228,8 @@ def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None =
 
 
 _COLUMNS = """lesson_ref, program_id, program_name, unit_label, unit_name, unit_number, lesson_label, lesson_number,
-              title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at, pieces"""
+              title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at, pieces,
+              group_name, created_at"""
 
 
 def pages_for(cur, class_id: str) -> list[dict]:
@@ -270,7 +271,7 @@ def rows_for(cur, class_id: str) -> list[dict]:
         return []
     cur.execute(
         f"""SELECT {_COLUMNS} FROM class_textbook_lessons WHERE class_id = %s::uuid
-             ORDER BY program_name, unit_number NULLS LAST, unit_label, lesson_number NULLS LAST, title""",
+             ORDER BY program_name, group_name, unit_number NULLS LAST, unit_label, lesson_number NULLS LAST, title""",
         (class_id,),
     )
     return _of_this_subject(cur, class_id, [dict(row) for row in cur.fetchall()], "program_name")
@@ -279,7 +280,7 @@ def rows_for(cur, class_id: str) -> list[dict]:
 def _public(row: dict, pages: list[dict] | None = None, use: str = "print") -> dict:
     read = row["standards_read_at"]
     page = next((p for p in pages or [] if (p["unit_number"], p["lesson_number"]) == (row["unit_number"], row["lesson_number"])), None)
-    return {**{k: row[k] for k in ("lesson_ref", "program_id", "program_name", "unit_label", "unit_name", "unit_number",
+    return {**{k: row[k] for k in ("lesson_ref", "program_id", "program_name", "group_name", "unit_label", "unit_name", "unit_number",
                                      "lesson_label", "lesson_number", "title", "hmh_url", "i_can",
                                      "target_standards", "review_standards", "unknown_standards")},
             "standards_read": read is not None, "standards_read_at": read.isoformat() if read else None,
@@ -483,8 +484,8 @@ def save_reading(class_id: str, teacher_id: str, raw: Any, chosen: bool = False)
             cur.execute(
                 """INSERT INTO class_textbook_lessons
                        (class_id, teacher_id, publisher, program_id, program_name, lesson_ref, unit_label, unit_name,
-                        unit_number, lesson_label, lesson_number, title, hmh_url)
-                   VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        unit_number, lesson_label, lesson_number, title, hmh_url, group_name)
+                   VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (class_id, publisher, lesson_ref) DO UPDATE SET
                        program_id = EXCLUDED.program_id, program_name = EXCLUDED.program_name,
                        unit_label = COALESCE(NULLIF(EXCLUDED.unit_label, ''), class_textbook_lessons.unit_label),
@@ -492,11 +493,12 @@ def save_reading(class_id: str, teacher_id: str, raw: Any, chosen: bool = False)
                        unit_number = COALESCE(EXCLUDED.unit_number, class_textbook_lessons.unit_number),
                        lesson_label = COALESCE(NULLIF(EXCLUDED.lesson_label, ''), class_textbook_lessons.lesson_label),
                        lesson_number = COALESCE(EXCLUDED.lesson_number, class_textbook_lessons.lesson_number),
+                       group_name = COALESCE(NULLIF(EXCLUDED.group_name, ''), class_textbook_lessons.group_name),
                        title = EXCLUDED.title, hmh_url = EXCLUDED.hmh_url, updated_at = NOW()""",
                 (class_id, teacher_id, PUBLISHER, reading["program_id"], reading["program_name"], lesson["ref"],
                  lesson.get("unit_label") or "", lesson.get("unit_name") or "", lesson.get("unit_number"),
                  lesson.get("label") or "", lesson.get("number"), lesson["title"],
-                 hmh_lesson_url(reading["program_id"], lesson["ref"])),
+                 hmh_lesson_url(reading["program_id"], lesson["ref"]), reading["group"] or ""),
             )
         kept = None
         if detail:

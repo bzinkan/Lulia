@@ -1353,6 +1353,8 @@ CREATE TABLE IF NOT EXISTS class_textbook_lessons (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (class_id, publisher, lesson_ref)
 );
+-- The discipline a Science lesson is filed under in HMH (alembic 0054). Empty for a program that has none.
+ALTER TABLE class_textbook_lessons ADD COLUMN IF NOT EXISTS group_name TEXT NOT NULL DEFAULT '';
 -- Phase 108 (alembic 0051): each lesson's HMH pieces with HMH's label, and the student book's page numbers read
 -- from the Student eBook's own contents pages.
 ALTER TABLE class_textbook_lessons ADD COLUMN IF NOT EXISTS pieces JSONB NOT NULL DEFAULT '[]'::jsonb;

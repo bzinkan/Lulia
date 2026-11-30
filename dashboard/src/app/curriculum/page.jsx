@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, Loader2, ChevronDown, ChevronRight, Check, Pencil, SkipForward, Plus, Sparkles } from 'lucide-react';
@@ -9,6 +9,7 @@ import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
 import OwnUnitsDialog, { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingMap from '@/components/curriculum/PacingMap';
+import { latestFor } from '@/lib/latestFor.mjs';
 
 const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'];
 
@@ -32,14 +33,19 @@ function shortDate(value) {
 }
 
 export default function CurriculumPage() {
-  const { activeClassId, classes } = useClassContext();
+  const { activeClassId, classes, loading: classesLoading } = useClassContext();
   const { teacher } = useAuth();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
   const [coverage, setCoverage] = useState(null);
   const [position, setPosition] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [expandedUnit, setExpandedUnit] = useState(null);
+  // What is loaded must be for the class that is open now: a slow answer for the class before it is dropped.
+  const latest = useRef(null);
+  if (!latest.current) latest.current = latestFor();
+  latest.current.open(activeClassId);
 
   // One standard: its wording, sheets and taught mark
   const [standards, setStandards] = useState({});
@@ -65,6 +71,10 @@ export default function CurriculumPage() {
     setOpenCode(null);
     setOwnUnits(null);
     setStandardError('');
+    setShowGenerate(false);
+    setCoverage(null);
+    setPosition(null);
+    setStandards({});
     if (activeClassId) loadData();
   }, [activeClassId]);
 
@@ -97,24 +107,27 @@ export default function CurriculumPage() {
   }, [showGenerate, genState, activeClassId]);
 
   async function loadData({ quiet = false } = {}) {
+    const mine = latest.current.start(activeClassId);
+    if (!mine()) return;
     if (!quiet) setLoading(true);
+    setLoadError('');
     try {
       const [gapsData, posData] = await Promise.all([
         apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/gaps`),
         apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/position`),
       ]);
+      const detail = gapsData?.has_curriculum
+        ? await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/standards`)
+        : null;
+      if (!mine()) return;
       setCoverage(gapsData);
       setPosition(posData);
-      if (gapsData?.has_curriculum) {
-        const detail = await apiFetch(`/api/v1/classes/${activeClassId}/intelligence/curriculum/standards`);
-        setStandards(detail.standards || {});
-      } else {
-        setStandards({});
-      }
+      setStandards(detail?.standards || {});
     } catch (e) {
       console.error(e);
+      if (mine()) setLoadError(plainError(e));
     } finally {
-      if (!quiet) setLoading(false);
+      if (mine()) setLoading(false);
     }
   }
 
@@ -209,7 +222,7 @@ export default function CurriculumPage() {
     setOwnUnits(null);
   }
 
-  if (!activeClassId) {
+  if (!activeClassId && !classesLoading) {
     return (
       <div className="max-w-[900px] mx-auto text-center py-16">
         <Image src="/icons/calendar.png" alt="" width={48} height={48} className="mx-auto mb-4" style={{ opacity: 0.5 }} />
@@ -223,9 +236,9 @@ export default function CurriculumPage() {
     );
   }
 
-  if (loading) {
+  if (loading || !activeClassId) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="flex items-center justify-center py-20" role="status" aria-label="Loading your curriculum">
         <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--coral)' }} />
       </div>
     );
@@ -271,8 +284,21 @@ export default function CurriculumPage() {
         Add your HMH lessons (Into Math, Into Science) <ArrowUp className="w-3.5 h-3.5 rotate-45" />
       </Link>
 
+      {/* A load that failed is never an empty curriculum: nothing is offered to set up over it. */}
+      {loadError && (
+        <div role="alert" className="rounded-card p-5 mb-4" style={{ background: 'var(--red-bg, #FEF2F2)', border: '1px solid var(--border)' }}>
+          <p className="text-[14px] font-bold" style={{ color: 'var(--red, #B91C1C)' }}>
+            {coverage ? 'Lulia couldn’t refresh this class’s curriculum.' : 'Lulia couldn’t load this class’s curriculum.'}
+          </p>
+          <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>Everything you saved is still there.</p>
+          <button type="button" onClick={() => loadData({ quiet: Boolean(coverage) })} className="action-secondary mt-3 px-4 py-2 rounded-xl text-[13px] font-semibold">
+            Try again
+          </button>
+        </div>
+      )}
+
       {/* No curriculum — show setup options */}
-      {!hasCurriculum && (
+      {coverage && !hasCurriculum && (
         <div
           className="rounded-card p-8 text-center"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}

@@ -157,6 +157,9 @@ def description_key(description: Optional[str]) -> str:
 # `standards.subject` uses four core names. Classes and work orders say
 # "Mathematics", "English Language Arts", "Social Studies"...; "Mathematics"
 # ILIKE-matched nothing, so every class with that subject got no codes.
+# State and national standards, and only the signed-in teacher's own uploads. Takes one teacher_id.
+OWN_STANDARDS_SQL = "(f.tier <> 'custom' OR f.uploaded_by = %s::uuid)"
+
 STANDARDS_SUBJECTS = {"math": "Math", "ela": "ELA", "science": "Science", "social": "Social Studies"}
 
 
@@ -237,7 +240,7 @@ def rank_topic_candidates(
         primary = ["framework_rank", "hits DESC"]
     else:
         if teacher_id:
-            conditions.append("(f.tier <> 'custom' OR f.uploaded_by = %s::uuid)")
+            conditions.append(OWN_STANDARDS_SQL)
             where_params.append(teacher_id)
         else:
             conditions.append("f.tier IN ('state', 'national')")

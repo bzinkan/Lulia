@@ -439,7 +439,7 @@ export default function PacingMap({ classId }) {
             </p>
           )}
         </div>
-        {map && !draft && (
+        {map && !draft && map.editable !== false && (
           <button type="button" className={primaryButton} disabled={busy}
             onClick={() => {
               setError('');
@@ -450,7 +450,12 @@ export default function PacingMap({ classId }) {
           </button>
         )}
       </header>
-      {map && !draft && googleSources.length > 0 && (
+      {map && !draft && map.editable === false && (
+        <p className="mb-3 text-[13px]" style={labelStyle}>
+          These lessons come from your Google Drive file. Change them there, and Next Week offers the new version.
+        </p>
+      )}
+      {map && !draft && map.editable !== false && googleSources.length > 0 && (
         <div className="mb-4 flex flex-wrap items-end gap-2">
           <label className={labelClass} style={labelStyle}>
             Drive pacing guide

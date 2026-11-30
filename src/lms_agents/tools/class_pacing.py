@@ -373,6 +373,20 @@ def load_pacing(class_id: str, teacher_id: str | None = None) -> dict:
         return _load(cur, class_id)
 
 
+def made_from_drive(class_id: str, teacher_id: str) -> bool:
+    """True when this teacher's class has a pacing map Lulia made from their own Drive file. Next Week always plans from
+    one (Phase 74), so Curriculum shows it whether or not the class_pacing switch is on."""
+    with _cursor() as cur:
+        cur.execute(
+            """SELECT m.map_data ? 'drive_source' AS drive
+                 FROM class_pacing_maps m JOIN classes c ON c.class_id = m.class_id
+                WHERE m.class_id = %s::uuid AND c.teacher_id = %s::uuid""",
+            (class_id, teacher_id),
+        )
+        row = cur.fetchone()
+        return bool(row and row["drive"])
+
+
 def _standard_key(value: str, state: str | None, subject: str) -> str:
     # Ed exposes labels such as OH.Math.6.NS.1 while the state catalog uses 6.NS.1.
     if state:
@@ -520,6 +534,11 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
         typed = draft.get("drive_source") is None
         _leave_filled_values_out(cur, class_id, teacher_id, units, current["units"], typed=typed)
         units = reconcile_units(units, current["units"], keep_dates=typed)
+        # What the teacher chose for a lesson is kept by its words, so it moves with a lesson they reworded.
+        from src.lms_agents.tools import lesson_standards, textbook_match
+        changes = textbook_match.reworded(current["units"], units)
+        textbook_match.follow_rewording(cur, class_id, changes)
+        lesson_standards.follow_rewording(cur, class_id, changes)
         lessons = [lesson for unit in units for lesson in unit["lessons"]]
         if len(units) > MAX_UNITS or len(lessons) > MAX_LESSONS:
             raise PacingProblem(f"A pacing map holds up to {MAX_UNITS} units and {MAX_LESSONS} lessons.")

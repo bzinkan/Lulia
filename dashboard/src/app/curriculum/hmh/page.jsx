@@ -161,9 +161,9 @@ function Pieces({ lesson }) {
 function Saved({ data, onOpened }) {
   const groups = [];
   for (const lesson of data.lessons) {
-    const key = `${lesson.program_name}|${lesson.unit_label}|${lesson.unit_name}`;
+    const key = `${lesson.program_name}|${lesson.group_name || ''}|${lesson.unit_label}|${lesson.unit_name}`;
     let group = groups.find((g) => g.key === key);
-    if (!group) { group = { key, program: lesson.program_name, unit: [lesson.unit_label, lesson.unit_name].filter(Boolean).join(': '), lessons: [] }; groups.push(group); }
+    if (!group) { group = { key, program: [lesson.program_name, lesson.group_name].filter(Boolean).join(' · '), unit: [lesson.unit_label, lesson.unit_name].filter(Boolean).join(': '), lessons: [] }; groups.push(group); }
     group.lessons.push(lesson);
   }
   return (
@@ -222,6 +222,9 @@ function AddFromHmh() {
   const classId = activeClassId || null;
   const [data, setData] = useState(null);
   const [matches, setMatches] = useState(null);         // the calendar's coming lessons and their HMH lessons (Phase 115)
+  const [loadError, setLoadError] = useState('');       // the class's saved HMH lessons did not load; nothing is known about them
+  const [matchesFailed, setMatchesFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [said, setSaid] = useState(null);              // { text, classId } once a page is saved
@@ -433,7 +436,9 @@ function AddFromHmh() {
   function stopDrive() { stopped.current = true; pick.current?.(null); }
 
   function loadMatches(id) {
-    apiFetch(`/api/v1/textbook/classes/${id}/matches`).then((m) => { if (id === classIdRef.current) setMatches(m); }).catch(() => { /* the list is optional */ });
+    apiFetch(`/api/v1/textbook/classes/${id}/matches`)
+      .then((m) => { if (id === classIdRef.current) { setMatches(m); setMatchesFailed(false); } })
+      .catch(() => { if (id === classIdRef.current) setMatchesFailed(true); });
   }
 
   // Phase 108: the Student eBook's contents pages, read by the bookmark, give each lesson its student book pages. They go
@@ -546,11 +551,11 @@ function AddFromHmh() {
   useEffect(() => {
     if (!classId) return undefined;
     let current = true;
-    setData(null); setOpened(''); setMatches(null); setError('');
+    setData(null); setOpened(''); setMatches(null); setError(''); setLoadError(''); setMatchesFailed(false);
     loadMatches(classId);
-    apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (current) setData(d); }).catch((e) => { if (current) setError(plain(e)); });
+    apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (current) setData(d); }).catch((e) => { if (current) setLoadError(plain(e)); });
     return () => { current = false; };
-  }, [classId]);
+  }, [classId, reload]);
 
   // The class open in Lulia decides. An HMH page that does not belong in it is never saved, and Lulia says why, where it
   // belongs, and (for a level or another grade of the same subject) lets the teacher say it is for this class after all.
@@ -727,6 +732,19 @@ function AddFromHmh() {
         </div>
       )}
 
+      {classId && !data && !loadError && (
+        <p role="status" className="text-[13.5px] inline-flex items-center gap-2" style={{ color: 'var(--text-mid)' }}>
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading this class&apos;s HMH lessons…
+        </p>
+      )}
+      {classId && !data && loadError && (
+        <div role="alert" className="rounded-2xl p-4 space-y-2" style={{ background: '#FDECEA', border: '1px solid #C2412D' }}>
+          <p className="text-[14px] font-bold" style={{ color: '#8A2416' }}>Lulia couldn&apos;t load this class&apos;s HMH lessons. Everything you saved is still there.</p>
+          <button type="button" onClick={() => setReload((n) => n + 1)} className="px-3 py-1.5 rounded-xl text-[13px] font-extrabold"
+            style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>Try again</button>
+        </div>
+      )}
+
       {data && !data.lessons.length && classId && (
         <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
           No HMH lessons saved for {className(classId) || 'this class'} yet.{' '}
@@ -734,8 +752,14 @@ function AddFromHmh() {
         </p>
       )}
 
-      {(!data || !data.lessons.length) && <Setup />}
+      {(classId ? data && !data.lessons.length : !classesLoading) && <Setup />}
 
+      {data && matchesFailed && !matches && (data.lessons.length > 0 || data.book) && (
+        <p role="alert" className="text-[13px]" style={{ color: '#8A2416' }}>
+          Lulia couldn&apos;t load your calendar&apos;s HMH matches. They are still saved.{' '}
+          <button type="button" onClick={() => loadMatches(classId)} className="font-extrabold underline">Try again</button>
+        </p>
+      )}
       {data && classId && openCls && (
         <HmhMatches key={classId} classId={classId} className={openCls.name} matches={matches} onMatches={setMatches}
           onUsed={() => { apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (classId === classIdRef.current) setData(d); }).catch(() => {}); pick.current?.(true); }} />
