@@ -15,7 +15,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools import gradebook as gb
-from src.lms_agents.tools import ixl_grades
+from src.lms_agents.tools import class_fit, ixl_grades
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -36,7 +36,7 @@ def get_db():
 
 
 def _class(cur, class_id: str, teacher_id: str) -> dict:
-    cur.execute("SELECT class_id::text, teacher_id, name FROM classes WHERE class_id = %s::uuid", (class_id,))
+    cur.execute("SELECT class_id::text, teacher_id, name, subject, grade_level FROM classes WHERE class_id = %s::uuid", (class_id,))
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Class not found")
@@ -419,6 +419,9 @@ class IxlIn(BaseModel):
     skills: list[IxlSkillIn] = Field(..., min_length=1, max_length=40)
     cells: list[IxlCellIn] = Field(default_factory=list, max_length=6000)
     students: list[UUID] = Field(default_factory=list, max_length=200)
+    subject: Optional[str] = Field(None, max_length=60)      # IXL's own Subject menu; None from a page that did not say
+    grade: Optional[str] = Field(None, max_length=16)
+    chosen: bool = False                                     # the teacher said to add another grade's skills here
 
 
 @router.get("/classes/{class_id}/ixl")
@@ -451,9 +454,12 @@ def add_ixl(class_id: UUID, body: IxlIn, teacher_id: str = Depends(require_teach
         raise HTTPException(status_code=422, detail="The dates read from IXL end before they start.")
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        _class(cur, cid, teacher_id)
+        cls = _class(cur, cid, teacher_id)
     finally:
         cur.close()
+    misfit = class_fit.skills_misfit(body.subject, body.grade, cls, chosen=body.chosen)
+    if misfit:
+        raise HTTPException(status_code=422, detail=misfit.message)
     try:
         return ixl_grades.apply(conn, teacher_id, cid, body.rule.model_dump(),
                                 [{**s.model_dump(), "students": [str(x) for x in s.students]} for s in skills.values()],

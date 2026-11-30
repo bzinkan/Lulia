@@ -329,7 +329,7 @@ def _cursor():
 
 
 def _class_info(cur, class_id: str, teacher_id: str, *, lock: bool = False) -> dict:
-    sql = """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code
+    sql = """SELECT c.teacher_id, c.name, c.grade_level, c.subject, t.state_code
                FROM classes c LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
               WHERE c.class_id = %s::uuid"""
     cur.execute(sql + (" FOR UPDATE OF c" if lock else ""), (class_id,))

@@ -259,10 +259,12 @@ def test_a_calendar_lesson_gets_its_book_pages_and_pieces_and_lulia_skips_what_h
 def test_a_book_and_the_classes_hmh_choice_are_kept():
     from fastapi.testclient import TestClient
     from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
     from tests.test_scan_batches import _auth, _new_class, _register
 
     teacher, other = _register("textbook-book"), _register("textbook-book-other")
     class_id = _new_class(teacher)
+    _sql("UPDATE classes SET grade_level = '5' WHERE class_id = %s::uuid", class_id)      # a book is kept for its own grade
     client = TestClient(app, headers=_auth(teacher))
     book = {"id": "G5_PSE", "title": "HMH-Into Math Grade 5 Student", "lessons": [
         {"unit_number": 6, "unit_name": "Fractions", "lesson_number": 1, "title": "Represent Fraction Sums and Differences",

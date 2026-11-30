@@ -11,6 +11,8 @@
 // it opened. Lulia decides what to read (what each class's calendar needs next), so that can change without a new
 // bookmark; the bookmark only knows how to do these four things.
 
+import { classGrades, classKind, misfit } from './classFit.mjs';
+
 export const HMH_ORIGIN = /^https:\/\/(?:www\.)?hmhco\.com$/;
 export const HMH_DISCOVER_URL = 'https://www.hmhco.com/ui/#/discover';
 export const HMH_ICON = 'https://www.hmhco.com/favicon.ico';
@@ -241,6 +243,8 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
       }, function (p) { if (!p) { done({ error: 'lesson' }); return; } readLesson(function (r) { done(r ? { reading: r } : { error: 'lesson' }); }); }, 60);
     }
   };
+  if (typeof window.luliaHmhStop === 'function') { window.luliaHmhStop(); }
+  window.luliaHmhStop = function () { stopped = true; };
   var w = window.open(LULIA + '/curriculum/hmh', 'lulia-hmh');
   if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); return; }
   var post = function (m) { try { w.postMessage(m, LULIA); } catch (x) { stopped = true; } };
@@ -364,34 +368,19 @@ export function programFit(name) {
   return { subject, grades };
 }
 
-/** The classes a program fits, best first: the subject and a grade it covers. */
+/** The classes a program is plainly for, by its name's subject and grade (classFit.mjs; the server checks it again). */
 export function classesForProgram(name, classes) {
-  const fit = programFit(name);
-  const kind = (subject) => (/science/i.test(subject || '') ? 'science' : /math/i.test(subject || '') ? 'math' : null);
-  const grade = (value) => Number(String(value || '').match(/\d{1,2}/)?.[0]);
-  return (classes || []).filter((c) => kind(c.subject) === fit.subject && (!fit.grades.length || fit.grades.includes(grade(c.grade_level))));
+  return (classes || []).filter((c) => !misfit(name, c));
 }
 
-/** The class an HMH page (or student book) is saved to: the open class when the program is for it, else the class this
- * program went to before on this computer, else the one class it fits. Never the open class only because it is open. */
-export function classForProgram(name, classes, { activeId = null, rememberedId = null } = {}) {
+/** The class an HMH page (or student book) is saved to: the open class when the program is for it, else the class the
+ * teacher chose for this program, else the one class it fits. Never a class of another subject, whatever was chosen. */
+export function classForProgram(name, classes, { activeId = null, chosenId = null } = {}) {
   const fits = classesForProgram(name, classes);
   if (fits.some((c) => c.class_id === activeId)) return activeId;
-  if ((classes || []).some((c) => c.class_id === rememberedId)) return rememberedId;
+  const chosen = (classes || []).find((c) => c.class_id === chosenId);
+  if (chosen && !misfit(name, chosen, { chosen: true })) return chosenId;
   return fits.length === 1 ? fits[0].class_id : null;
-}
-
-/** Calendar lessons in the next four weeks that name no HMH lesson, said for each class that has an HMH program: never
- * "already have them". A class with no program (Morning Work, a science grade HMH does not list) is left alone. */
-export function unmatchedLines(classes, names = []) {
-  return (classes || []).map((c) => {
-    const gap = (c.unnamed || 0) + (c.unmatched || 0);
-    if (!gap || (!c.program && !programForClass(c, names))) return null;
-    const of = `${gap} of its ${c.window} lessons in the next four weeks`;
-    return c.program
-      ? `${c.name}: ${of} could not be matched to an HMH lesson. Lulia matches by module and lesson number (Module 6, Lesson 2) or by HMH's own title.`
-      : `${c.name}: nothing from HMH is saved for it, and ${of} name no HMH module.`;
-  }).filter(Boolean);
 }
 
 /** The programs this teacher's HMH listed last time Lulia looked, kept on this computer. */
@@ -406,9 +395,9 @@ export function noProgramNote(cls, names) {
 /** The HMH program a class reads from: one the teacher's HMH lists for its subject and grade (a single grade before
  * a range), else for math the Into Math grade, which HMH offers under "Also available" (the bookmark looks there). */
 export function programForClass(cls, names) {
-  const kind = /science/i.test(cls?.subject || '') ? 'science' : /math/i.test(cls?.subject || '') ? 'math' : null;
-  const grade = Number(String(cls?.grade_level || '').match(/\d{1,2}/)?.[0]);
-  if (!kind || !grade) return null;
+  const kind = ['science', 'math'].find((k) => k === classKind(cls)) || null;
+  const grade = classGrades(cls?.grade_level)[0];
+  if (!kind || grade === undefined) return null;
   const fits = (names || []).filter((n) => { const f = programFit(n); return f.subject === kind && f.grades.includes(grade); })
     .sort((a, b) => programFit(a).grades.length - programFit(b).grades.length);
   return fits[0] || (kind === 'math' ? `Into Math: Grade ${grade}` : null);
@@ -419,6 +408,57 @@ export function tileLabels(tiles, modules) {
   const disciplines = (tiles || []).map((t) => (String(t).match(/^Discipline\s*\d+/i) || [])[0]).filter(Boolean);
   return disciplines.length ? disciplines : (modules || []).map((n) => `Module ${n}`);
 }
+
+/** The program the open class reads: the one its HMH lessons came from when that is for the class (or the teacher chose
+ * it), else the one its HMH lists for its grade and subject (Phase 114). */
+export function programNameFor(cls, names, savedName, { chosen = false } = {}) {
+  if (savedName && !misfit(savedName, cls, { chosen })) return savedName;
+  return programForClass(cls, names);
+}
+
+/** Why what came back from a step is not what Lulia asked HMH for, or null. A page can still show the one before it. */
+export function wrongPage(clean, { program, ref, title } = {}) {
+  if (!clean) return null;
+  if (program && clean.program.name !== program) return `HMH showed ${clean.program.name} when Lulia asked for ${program}`;
+  if (!ref) return null;
+  const same = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const got = clean.lesson;
+  if (!got || got.ref !== String(ref).toUpperCase()) return 'HMH showed another lesson than the one Lulia asked for';
+  if (title && same(got.title) !== same(title)) return `HMH showed “${got.title}” when Lulia asked for “${title}”`;
+  return null;
+}
+
+/** Every module or discipline a program's Discover page offers, by its label: "Module 6", "Discipline 2". */
+export function allTileLabels(tiles) {
+  const labels = (tiles || []).map((t) => String(t).replace(/^Last Viewed\s*/i, '').match(/^(Module|Discipline)\s*(\d{1,2})/i))
+    .filter(Boolean).map((m) => `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}`);
+  return [...new Set(labels)];
+}
+
+/** What to read for the open class: what its calendar names first, then (when the calendar cannot say, because there is
+ * none or its lessons match none of HMH's) every other module or discipline not read yet. */
+export function tilesToRead(tiles, need, { read = [], calendarOnly = false } = {}) {
+  const asked = (need?.modules || []).length ? tileLabels(tiles, need.modules) : [];
+  const says = need && need.window > 0 && !((need.unnamed || 0) + (need.unmatched || 0));
+  const rest = calendarOnly || says ? [] : allTileLabels(tiles).filter((label) => !read.includes(label));
+  return [...new Set([...asked, ...rest])];
+}
+
+/** The units of saved lessons that still have a lesson whose standards were not read, for the teacher to choose from. */
+export function unitsToRead(lessons) {
+  const units = [];
+  for (const lesson of lessons || []) {
+    const key = `${lesson.program_name}|${lesson.unit_label}|${lesson.unit_name}`;
+    let unit = units.find((u) => u.key === key);
+    if (!unit) { unit = { key, name: [lesson.unit_label, lesson.unit_name].filter(Boolean).join(': ') || 'Lessons', lessons: [], total: 0 }; units.push(unit); }
+    unit.total += 1;
+    if (!lesson.standards_read) unit.lessons.push({ ref: lesson.lesson_ref, program: lesson.program_id, title: lesson.title });
+  }
+  return units.filter((u) => u.lessons.length);
+}
+
+/** The modules or disciplines of a program already read for a class, kept on this computer. */
+export const readTilesKey = (classId, program) => `lulia.hmh.read.${classId}.${program}`;
 
 /** The message a Student eBook's contents arrive in (Phase 108). */
 export const BOOK_MSG = 'lulia-hmh-book';
@@ -447,8 +487,8 @@ export function parseBookContents(pages) {
 
 export const HMH_USE_LABELS = { print: 'Print', online: 'Online', both: 'Both' };
 
-/** The class a program was last saved to on this computer. */
-export const classMemoryKey = (programId) => `lulia.hmh.class.${programId}`;
+/** The class the teacher chose for a program whose name does not say (a level, another grade), on this computer. */
+export const chosenKey = (programId) => `lulia.hmh.chosen.${programId}`;
 
 /** A lesson's place in the book: "Module 3 · Lesson 2". */
 export function lessonPlace(lesson) {

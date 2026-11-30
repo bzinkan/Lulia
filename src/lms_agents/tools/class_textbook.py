@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from src.lms_agents.tools.class_fit import MisfitProblem, misfit, subject_conflict
+
 PUBLISHER = "hmh"
 _REF = re.compile(r"^[A-Fa-f0-9]{32}$")
 _PROGRAM = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
@@ -229,7 +231,17 @@ def pages_for(cur, class_id: str) -> list[dict]:
         return []
     cur.execute("""SELECT book_id, book_title, unit_number, unit_name, lesson_number, title, first_page, last_page
                      FROM class_textbook_pages WHERE class_id = %s::uuid ORDER BY unit_number, lesson_number""", (class_id,))
-    return [dict(row) for row in cur.fetchall()]
+    rows = [dict(row) for row in cur.fetchall()]
+    return _of_this_subject(cur, class_id, rows, "book_title")
+
+
+def _of_this_subject(cur, class_id: str, rows: list[dict], source: str) -> list[dict]:
+    """Without a row of plainly another subject (Phase 114): math kept in a science class is never shown or used."""
+    if not rows:
+        return rows
+    cur.execute("SELECT name, subject FROM classes WHERE class_id = %s::uuid", (class_id,))
+    cls = dict(cur.fetchone() or {})
+    return [row for row in rows if not subject_conflict(row[source], cls)]
 
 
 def hmh_use_for(cur, class_id: str) -> str:
@@ -254,7 +266,7 @@ def rows_for(cur, class_id: str) -> list[dict]:
              ORDER BY program_name, unit_number NULLS LAST, unit_label, lesson_number NULLS LAST, title""",
         (class_id,),
     )
-    return [dict(row) for row in cur.fetchall()]
+    return _of_this_subject(cur, class_id, [dict(row) for row in cur.fetchall()], "program_name")
 
 
 def _public(row: dict, pages: list[dict] | None = None, use: str = "print") -> dict:
@@ -299,8 +311,14 @@ def _book_summary(pages: list[dict]) -> dict | None:
 MAX_BOOK_LESSONS = 400
 
 
-def save_book(class_id: str, teacher_id: str, raw: Any) -> dict:
-    """Keep the student book's page numbers the bookmark read from the Student eBook's contents pages (Phase 108)."""
+def _refuse(found) -> None:
+    if found:
+        raise MisfitProblem(found.message)
+
+
+def save_book(class_id: str, teacher_id: str, raw: Any, chosen: bool = False) -> dict:
+    """Keep the student book's page numbers the bookmark read from the Student eBook's contents pages (Phase 108).
+    A book that is not for this class is refused (`class_fit`); `chosen` is the teacher saying it is."""
     from src.lms_agents.tools.class_pacing import _class_info, _cursor
     if not isinstance(raw, dict):
         raise TextbookProblem("That was not a student book Lulia can keep.")
@@ -324,7 +342,7 @@ def save_book(class_id: str, teacher_id: str, raw: Any) -> dict:
     if not kept:
         raise TextbookProblem("Lulia found no lessons with page numbers in that book's contents.")
     with _cursor() as cur:
-        _class_info(cur, class_id, teacher_id)
+        _refuse(misfit(title, dict(_class_info(cur, class_id, teacher_id)), chosen=chosen))
         for unit, name, number, lesson_title, first, last in kept:
             cur.execute(
                 """INSERT INTO class_textbook_pages (class_id, teacher_id, book_id, book_title, unit_number, unit_name,
@@ -427,14 +445,16 @@ def _split_codes(cur, info: dict, codes: list[str]) -> tuple[list[str], list[str
     return as_written(target), as_written(review), unknown
 
 
-def save_reading(class_id: str, teacher_id: str, raw: Any) -> dict:
-    """Keep what the bookmark read: every lesson on a module page, or one lesson with its I Can and standards."""
+def save_reading(class_id: str, teacher_id: str, raw: Any, chosen: bool = False) -> dict:
+    """Keep what the bookmark read: every lesson on a module page, or one lesson with its I Can and standards. A program
+    that is not for this class is refused (`class_fit`); `chosen` is the teacher saying it is."""
     from psycopg2.extras import Json
 
     from src.lms_agents.tools.class_pacing import _class_info, _cursor
     reading = clean_reading(raw)
     with _cursor() as cur:
         info = _class_info(cur, class_id, teacher_id)
+        _refuse(misfit(reading["program_name"], dict(info), chosen=chosen))
         listed = {lesson["ref"]: lesson for lesson in reading["lessons"]}
         detail = reading["lesson"]
         if detail:

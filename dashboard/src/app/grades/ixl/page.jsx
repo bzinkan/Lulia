@@ -11,6 +11,7 @@ import { apiFetch } from '@/lib/api';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import { useClassContext } from '@/components/ClassContext';
+import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
   IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
@@ -21,6 +22,10 @@ const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
 const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
 const BOOKMARK_READY = LULIA_BOOKMARK_READY;
 const matchKey = (classId) => `lulia.ixl.match.${classId}`;
+const plainError = (e) => {
+  const raw = String(e?.message || '').replace(/^API \d+: /, '');
+  try { const body = JSON.parse(raw); return body.detail || body.error || raw; } catch { return raw || 'Lulia could not add that.'; }
+};
 
 function IxlMark({ size = 18 }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -165,6 +170,7 @@ function AddFromIxl() {
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
+  const [anywayFor, setAnywayFor] = useState(null);       // the class and reading the teacher said to add another grade's skills to
   const [chosenFor, setChosenFor] = useState(null);
   const [doneIds, setDoneIds] = useState([]);
   const [memory, setMemory] = useState({ mine: [], hidden: [] });
@@ -289,12 +295,12 @@ function AddFromIxl() {
   async function add() {
     setBusy(true); setError('');
     try {
-      const body = ixlPayload(grid, chosen, matched.matches, rule);
+      const body = ixlPayload(grid, chosen, matched.matches, rule, anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`);
       setResult(await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) }));
       const done = [...new Set([...doneIds, classId])];
       setDoneIds(done);
       try { window.sessionStorage.setItem(`lulia.ixl.done.${gridGrade(grid)}`, JSON.stringify(done)); } catch { /* private mode */ }
-    } catch (e) { setError(e.message); } finally { setBusy(false); }
+    } catch (e) { setError(plainError(e)); } finally { setBusy(false); }
   }
 
   const cls = (classes || []).find((c) => c.class_id === classId);
@@ -334,6 +340,9 @@ function AddFromIxl() {
   }
   const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
     && subjectKind(grid.subject) !== subjectKind(cls?.subject));
+  // Skills of another subject are never added to a class; another grade's only when the teacher says so (class_fit).
+  const misfitKey = `${classId}|${readingKind}|${ixlGrade}`;
+  const misplaced = grid && cls ? skillsMisfit(grid.subject, ixlGrade, { ...cls, grade_level: classGrade }, { chosen: anywayFor === misfitKey }) : null;
   const gradeMismatch = !subjectMismatch && Boolean(ixlGrade && classGrade && ixlGrade !== classGrade.replace(/^0+/, ''));
 
   useEffect(() => {
@@ -466,9 +475,9 @@ function AddFromIxl() {
               </p>
             </div>
           )}
-          {subjectMismatch && !roster.length ? (
-            <p className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FFF4D6', color: '#5C4300' }}>
-              This class is <b>{cls?.subject}</b>, but your IXL Score Grid shows <b>{grid.subject}</b>, so its students are not added here.{' '}
+          {(subjectMismatch || misplaced) && !roster.length ? (
+            <p role="alert" className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FDECEA', border: '1px solid #C2412D', color: '#8A2416' }}>
+              <b>{misplaced?.message || `Nothing was added. Your IXL Score Grid shows ${grid.subject}, and this class is ${cls?.subject}.`}</b> Its students are not added here.{' '}
               {noClassForReading ? <>Use <b>Make a {classNameFor(ixlGrade, readingKind)} class</b> above.</> : <>Choose your {grid.subject} class at the top.</>}
             </p>
           ) : <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />}
@@ -658,8 +667,16 @@ function AddFromIxl() {
               <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>
             </div>
           ) : roster.length > 0 && (
+            <div className="space-y-2">
+            {misplaced && (
+              <p role="alert" className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FDECEA', border: '1px solid #C2412D', color: '#8A2416' }}>
+                <b>{misplaced.message}</b>{' '}
+                {misplaced.reason === 'subject' ? <>Choose your {grid.subject} class at the top.</>
+                  : <button type="button" onClick={() => setAnywayFor(misfitKey)} className="font-extrabold underline">Add them to {cls?.name} anyway</button>}
+              </p>
+            )}
             <div className="flex items-center gap-3">
-              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule || subjectMismatch}
+              <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule || subjectMismatch || !!misplaced}
                 className="action-primary px-4 py-2 rounded-xl text-[14px] font-extrabold disabled:opacity-60 inline-flex items-center gap-2">
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                 Add {shown.length} {shown.length === 1 ? 'skill' : 'skills'} to the gradebook
@@ -667,6 +684,7 @@ function AddFromIxl() {
               <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
                 Reading the same skill again updates its column. A score you typed yourself is never changed.
               </span>
+            </div>
             </div>
           )}
         </>

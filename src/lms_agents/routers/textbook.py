@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.class_fit import MisfitProblem
 from src.lms_agents.tools.class_pacing import PacingProblem
 from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_book, save_reading, teacher_needs
 
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/textbook", tags=["Textbook"])
 
 class ReadingIn(BaseModel):
     reading: dict[str, Any]
+    chosen: bool = False        # the teacher said this program is for this class (another grade, or a level)
 
 
 def _answer(work, *args):
@@ -27,7 +29,7 @@ def _answer(work, *args):
         return work(*args)
     except PacingProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
-    except TextbookProblem as exc:
+    except (TextbookProblem, MisfitProblem) as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
 
@@ -46,15 +48,16 @@ def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
 
 class BookIn(BaseModel):
     book: dict[str, Any]
+    chosen: bool = False
 
 
 @router.put("/classes/{class_id}/book")
 def save_student_book(class_id: UUID, body: BookIn, teacher_id: str = Depends(require_teacher)):
     """Keep the student book's page numbers, read by the bookmark from the Student eBook's contents (Phase 108)."""
-    return _answer(save_book, str(class_id), teacher_id, body.book)
+    return _answer(save_book, str(class_id), teacher_id, body.book, body.chosen)
 
 
 @router.put("/classes/{class_id}/hmh")
 def save_hmh(class_id: UUID, body: ReadingIn, teacher_id: str = Depends(require_teacher)):
     """Keep what the bookmark read on an HMH module page (its lessons) or a lesson page (I Can and standards)."""
-    return _answer(save_reading, str(class_id), teacher_id, body.reading)
+    return _answer(save_reading, str(class_id), teacher_id, body.reading, body.chosen)

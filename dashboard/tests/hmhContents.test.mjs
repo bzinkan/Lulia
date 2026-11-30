@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  HMH_ORIGIN, HMH_READER_SOURCE, PING, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, noProgramNote,
-  parseBookContents, programFit, programForClass, readHmh, tileLabels, unmatchedLines,
+  HMH_ORIGIN, HMH_READER_SOURCE, PING, allTileLabels, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace,
+  noProgramNote, parseBookContents, programFit, programForClass, programNameFor, readHmh, tileLabels, tilesToRead, unitsToRead, wrongPage,
 } from '../src/lib/hmhContents.mjs';
 
 const REF = '916F5F15BAE719E89283333F22B49A34';
@@ -116,24 +116,62 @@ test('an HMH page goes to the class its program is for, whatever class is open (
     { class_id: 'm6b', name: '6 Math B', grade_level: '6', subject: 'Math' },
   ];
   assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5' }), 'm5', 'math never lands in science');
-  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5', rememberedId: 'm5' }), 'm5');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm6b', rememberedId: 'm6a' }), 'm6b', 'the open class, when the program is for it');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'm6a' }), 'm6a');
+  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5', chosenId: 's5' }), 'm5', 'not even when science was chosen for it');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm6b', chosenId: 'm6a' }), 'm6b', 'the open class, when the program is for it');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', chosenId: 'm6a' }), 'm6a');
   assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5' }), null, 'two classes fit: the teacher is asked');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'gone' }), null);
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', chosenId: 'gone' }), null);
+  assert.equal(classForProgram('Into Math: Accelerated 7', [classes[0]], { activeId: 'm5' }), null, 'a level is not a grade: it never goes to 5th grade by itself');
   assert.equal(classForProgram('HMH Into Science: Grades 6-8', classes, { activeId: 's5' }), null, 'grades 6-8 is not grade 5');
 });
 
-test('a calendar that matches no HMH lesson is never called finished', () => {
-  const gap = { name: '5 Mathematics', program: { id: 'IM_NL20_G5', name: 'Into Math: Grade 5' }, window: 11, matched: 0, unnamed: 0, unmatched: 11 };
-  const lines = unmatchedLines([gap, { name: '6th Grade Mathematics', program: { id: 'x', name: 'y' }, window: 9, matched: 9, unnamed: 0, unmatched: 0 }]);
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^5 Mathematics: 11 of its 11 lessons in the next four weeks could not be matched/);
-  assert.match(unmatchedLines([{ ...gap, program: null, subject: 'Math', grade_level: '5', unmatched: 0, unnamed: 4 }])[0],
-    /nothing from HMH is saved for it/);
-  const other = { name: '5th Morning Work', subject: 'Other', grade_level: '5', program: null, window: 5, unnamed: 5, unmatched: 0 };
-  assert.deepEqual(unmatchedLines([other, { ...other, subject: 'Science' }], ['HMH Into Science: Grades 6-8']), [], 'no HMH program, no nagging');
-  assert.deepEqual(unmatchedLines(undefined), []);
+test('the class open in Lulia decides which HMH program is read (Phase 114)', () => {
+  const names = ['HMH Into Science: Grades 6-8', 'Into Math: Accelerated 7', 'Into Math: Advanced 1', 'Into Math: Grade 6'];
+  const science6 = { class_id: 's6', name: '6th Grade Science', grade_level: '6', subject: 'Science' };
+  const math5 = { class_id: 'm5', name: '5 Mathematics', grade_level: '5', subject: 'Mathematics' };
+  assert.equal(programNameFor(science6, names), 'HMH Into Science: Grades 6-8');
+  assert.equal(programNameFor(math5, names), 'Into Math: Grade 5');
+  assert.equal(programNameFor(math5, names, 'Into Math: Grade 5'), 'Into Math: Grade 5');
+  assert.equal(programNameFor(science6, names, 'Into Math: Grade 5'), 'HMH Into Science: Grades 6-8', 'a math lesson kept in a science class does not make it math');
+  assert.equal(programNameFor({ ...science6, grade_level: '5' }, names), null);
+  assert.equal(programNameFor(science6, names, 'Into Math: Grade 5', { chosen: true }), 'HMH Into Science: Grades 6-8', 'nor when it was chosen');
+  assert.equal(programNameFor(math5, names, 'Into Math: Accelerated 7'), 'Into Math: Grade 5');
+  assert.equal(programNameFor(math5, names, 'Into Math: Accelerated 7', { chosen: true }), 'Into Math: Accelerated 7', 'the teacher chose the level');
+});
+
+test('what is read for the open class: its calendar first, the rest only when the calendar cannot say', () => {
+  const science = ['Program Overview', 'Discipline 1Engineering Design', 'Last ViewedDiscipline 2Life Science', 'ResourcesOhio'];
+  const math = ['WelcomeStart Here', 'Module 1Integer Concepts', 'Module 2Rational Numbers', 'Module 3Fraction Division'];
+  assert.deepEqual(allTileLabels(science), ['Discipline 1', 'Discipline 2']);
+  assert.deepEqual(allTileLabels(math), ['Module 1', 'Module 2', 'Module 3']);
+  assert.deepEqual(tilesToRead(science, undefined), ['Discipline 1', 'Discipline 2'], 'no calendar: the whole program');
+  assert.deepEqual(tilesToRead(science, undefined, { read: ['Discipline 1'] }), ['Discipline 2'], 'it goes on where it stopped');
+  const need = { window: 9, modules: [3], unnamed: 0, unmatched: 0 };
+  assert.deepEqual(tilesToRead(math, need), ['Module 3'], 'a calendar that names its modules: only those');
+  assert.deepEqual(tilesToRead(math, { ...need, unmatched: 4 }, { read: ['Module 1'] }), ['Module 3', 'Module 2'], 'lessons it cannot place: the rest too');
+  assert.deepEqual(tilesToRead(math, { ...need, unmatched: 4 }, { calendarOnly: true }), ['Module 3'], 'on a lesson page: only the calendar');
+});
+
+test('what came back from HMH is kept only when it is what Lulia asked for', () => {
+  const page = { program: { id: 'IM_NL20_G5', name: 'Into Math: Grade 5' }, lessons: [], lesson: { ref: REF, title: 'Represent Fraction Sums and Differences' } };
+  const asked = { program: 'Into Math: Grade 5', ref: REF, title: 'Represent fraction sums and differences' };
+  assert.equal(wrongPage(page, asked), null);
+  assert.equal(wrongPage(page, { program: 'HMH Into Science: Grades 6-8' }), 'HMH showed Into Math: Grade 5 when Lulia asked for HMH Into Science: Grades 6-8');
+  assert.match(wrongPage(page, { ...asked, ref: 'B'.repeat(32) }), /another lesson/);
+  assert.match(wrongPage(page, { ...asked, title: 'Rewrite Fractions with a Common Denominator' }), /HMH showed “Represent Fraction Sums/, 'the lesson before was still on the page');
+  assert.match(wrongPage({ ...page, lesson: null }, asked), /another lesson/);
+  assert.equal(wrongPage(null, asked), null);
+});
+
+test('the teacher picks from the units whose standards are not read yet', () => {
+  const row = (unit, name, ref, read) => ({ program_id: 'SCI', program_name: 'HMH Into Science: Grades 6-8', unit_label: unit, unit_name: name, lesson_ref: ref, standards_read: read });
+  const units = unitsToRead([row('Unit 1', 'Cells', 'a', true), row('Unit 1', 'Cells', 'b', false), row('Unit 1', 'Dynamic Earth', 'c', false), row('Unit 2', 'Heredity', 'd', true)]);
+  assert.deepEqual(units.map((u) => [u.name, u.lessons.map((l) => l.ref)]), [['Unit 1: Cells', ['b']], ['Unit 1: Dynamic Earth', ['c']]]);
+  assert.deepEqual(unitsToRead([]), []);
+});
+
+test('a second click replaces the first, so one HMH tab never runs a step twice', () => {
+  assert.match(HMH_READER_SOURCE, /window\.luliaHmhStop\(\); \}\s+window\.luliaHmhStop = function/);
 });
 
 test('a class with no HMH program is told so, and only when the programs are known', () => {

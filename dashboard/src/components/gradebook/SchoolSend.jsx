@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { useClassContext } from '@/components/ClassContext';
 import { BOOKMARK_NAME, scoresForBookmark } from '@/lib/schoolFill.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
@@ -119,6 +120,7 @@ function BookmarkSteps({ short }) {
 }
 
 export default function SchoolSendModal({ classId, column, onClose, onToast }) {
+  const { classes } = useClassContext();
   const base = `/api/v1/gradebook/classes/${classId}/school`;
   const columnPath = `${base}/columns/${encodeURIComponent(column.key)}`;
   const [stage, setStage] = useState('loading');
@@ -241,7 +243,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   async function copyForBookmark() {
     setBusy(true); setError(null);
     try {
-      await navigator.clipboard.writeText(scoresForBookmark(preview));
+      await navigator.clipboard.writeText(scoresForBookmark(preview, (classes || []).find((c) => c.class_id === classId)));
       // The first copy means the setup is done: from the next time on, the setup folds to a one-line reminder.
       try { window.localStorage.setItem(READY, '1'); } catch { /* private mode */ }
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });

@@ -426,7 +426,7 @@ export function studentsFor(skill, matches) {
 }
 
 /** What goes to the server: Lulia's student IDs, never a name. */
-export function ixlPayload(grid, chosen, matches, rule) {
+export function ixlPayload(grid, chosen, matches, rule, anyway = false) {
   const pick = new Set(chosen);
   const skills = grid.skills.filter((k) => pick.has(k.skill));
   const cells = [];
@@ -441,6 +441,8 @@ export function ixlPayload(grid, chosen, matches, rule) {
     skills: skills.map((k) => ({ skill: k.skill, code: k.code, name: k.name, grade: k.grade || null, students: studentsFor(k, matches) })),
     cells,
     students: [...new Set(Object.values(matches))],
+    // What IXL says these skills are: the server refuses another subject's, and another grade's unless the teacher said so.
+    subject: grid.subject || null, grade: gridGrade(grid) || null, chosen: anyway,
   };
 }
 
