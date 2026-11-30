@@ -181,42 +181,49 @@ def page_range(first: int | None, last: int | None) -> str | None:
     return f"{first}–{last}" if last and last > first else str(first)
 
 
-def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None = None, use: str = "print") -> int:
-    """Give each pacing lesson the textbook lesson it names, where it has none of its own: its HMH link, standards,
-    I Can, the student book pages (Phase 108) and the HMH pieces that fit how the class uses HMH. Returns how many."""
+def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None = None, use: str = "print",
+                 links: dict | None = None) -> int:
+    """Give each pacing lesson its textbook lesson, where it has none of its own: its HMH link, standards, I Can, the
+    student book pages (Phase 108) and the HMH pieces that fit how the class uses HMH. The teacher's own match comes first
+    (`links`, Phase 115), then the module and lesson the calendar names. Returns how many."""
+    from src.lms_agents.tools import textbook_match
     if not rows and not pages:
         return 0
-    by_number = {(p["unit_number"], p["lesson_number"]): p for p in pages or []}
+    by_key = {c["key"]: c for c in textbook_match.candidates(rows, pages or [])}
     matched = 0
     for unit in units or []:
         for lesson in unit.get("lessons") or []:
             if lesson.get("archived"):
                 continue
-            row = _match(unit.get("name") or "", lesson.get("title") or "", rows) if rows else None
-            numbers = (row["unit_number"], row["lesson_number"]) if row else (
-                unit_number(unit.get("name") or ""), lesson_number(lesson.get("title") or ""))
-            page = by_number.get(numbers)
-            if page:
-                lesson["book_pages"] = page_range(page["first_page"], page["last_page"])
+            found, source = textbook_match.resolve(unit, lesson, links or {}, by_key, rows)
+            parts = [textbook_match.part(c, use) for c in found]
+            both = textbook_match.merged(parts)
+            if both["book_pages"]:
+                lesson["book_pages"] = both["book_pages"]
             else:
                 lesson.pop("book_pages", None)
-            if not row:
+            if not found or source == "page":      # a numbered lesson whose HMH page is not read yet has its pages only
                 lesson.pop("hmh_pieces", None)
                 continue
             matched += 1
-            lesson["hmh_pieces"] = pieces_for(row.get("pieces") or [], use)
-            if not lesson.get("hmh_url"):
-                lesson["hmh_url"] = row["hmh_url"]
-            if not lesson.get("target_standards") and row["target_standards"]:
-                lesson["target_standards"] = list(row["target_standards"])
+            kept = [c["row"] for c in found if c["row"]]
+            lesson["hmh_pieces"] = both["hmh_pieces"]
+            if both["hmh_url"] and not lesson.get("hmh_url"):
+                lesson["hmh_url"] = both["hmh_url"]
+            target = list(dict.fromkeys(code for row in kept for code in row["target_standards"] or []))
+            if not lesson.get("target_standards") and target:
+                lesson["target_standards"] = target
                 lesson["standards_from"] = "textbook"
-            if not lesson.get("review_standards") and row["review_standards"]:
-                lesson["review_standards"] = [c for c in row["review_standards"] if c not in lesson["target_standards"]]
-            if row["i_can"]:
-                lesson["i_can"] = row["i_can"]
-            lesson["textbook"] = {"publisher": PUBLISHER, "program": row["program_name"], "title": row["title"],
-                                  "label": row["lesson_label"], "unit": row["unit_name"],
-                                  "standards_read": row["standards_read_at"] is not None}
+            review = list(dict.fromkeys(code for row in kept for code in row["review_standards"] or []))
+            if not lesson.get("review_standards") and review:
+                lesson["review_standards"] = [c for c in review if c not in (lesson.get("target_standards") or [])]
+            if both["i_can"]:
+                lesson["i_can"] = both["i_can"]
+            lesson["textbook"] = {"publisher": PUBLISHER, "program": parts[0]["program"], "title": both["title"],
+                                  "label": " + ".join(p["label"] for p in parts), "unit": parts[0]["unit"], "from": source,
+                                  "standards_read": all(p["standards_read"] for p in parts)}
+            if len(parts) > 1:
+                lesson["textbook"]["parts"] = parts
     return matched
 
 
@@ -382,20 +389,31 @@ def window_lessons(units: list[dict], today) -> list[tuple[dict, dict]]:
     return [(unit, lesson) for unit, lesson in live if any(unit is chosen for chosen in open_units)]
 
 
-def needs_for(units: list[dict], rows: list[dict], today) -> dict:
+def needs_for(units: list[dict], rows: list[dict], today, pages: list[dict] | None = None, links: dict | None = None) -> dict:
     """What the class's calendar needs from HMH next: modules whose lessons Lulia has not read (by the number in
-    the calendar's unit name), and textbook lessons the calendar uses whose standards are not read yet."""
+    the calendar's unit name, or in the HMH lesson the teacher matched), and textbook lessons the calendar uses whose
+    standards are not read yet. A review day, a test and a lesson the teacher said HMH does not have need nothing."""
+    from src.lms_agents.tools import textbook_match
+    from src.lms_agents.tools.lesson_standards import names_no_skill
     window = window_lessons(units, today)
     known_units = {row["unit_number"] for row in rows if row["unit_number"] is not None}
+    by_key = {c["key"]: c for c in textbook_match.candidates(rows, pages or [])}
     modules: set[int] = set()
     refs: list[dict] = []
     unnamed = unmatched = matched = 0
     for unit, lesson in window:
-        row = _match(unit.get("name") or "", lesson.get("title") or "", rows)
-        if row:
+        found, source = textbook_match.resolve(unit, lesson, links or {}, by_key, rows)
+        if source in ("teacher", "number"):
             matched += 1
-            if row["standards_read_at"] is None and all(r["ref"] != row["lesson_ref"] for r in refs):
-                refs.append({"ref": row["lesson_ref"], "program_id": row["program_id"]})
+            for candidate in found:
+                row = candidate["row"]
+                if row is None:                 # its pages are known, its HMH page is not
+                    modules.add(candidate["unit_number"])
+                elif row["standards_read_at"] is None and all(r["ref"] != row["lesson_ref"] for r in refs):
+                    refs.append({"ref": row["lesson_ref"], "program_id": row["program_id"]})
+            continue
+        if names_no_skill(lesson.get("title")) or textbook_match.found_none(links or {}, unit.get("name"), lesson.get("title")):
+            matched += 1                        # "Review", "Go over test", or Lulia looked and the book has none
             continue
         number = unit_number(unit.get("name") or "")
         if number is None:
@@ -413,6 +431,7 @@ def teacher_needs(teacher_id: str, today=None) -> dict:
     from datetime import date
 
     from src.lms_agents.tools.class_pacing import _cursor, _load
+    from src.lms_agents.tools.textbook_match import links_for
     today = today or date.today()
     out = []
     with _cursor() as cur:
@@ -422,7 +441,8 @@ def teacher_needs(teacher_id: str, today=None) -> dict:
         for cls in cur.fetchall():
             class_id = str(cls["class_id"])
             rows = rows_for(cur, class_id)
-            need = needs_for(_load(cur, class_id).get("units") or [], rows, today)
+            need = needs_for(_load(cur, class_id).get("units") or [], rows, today, pages_for(cur, class_id),
+                             links_for(cur, class_id))
             if not need["window"]:
                 continue
             programs = {}

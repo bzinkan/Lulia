@@ -1,0 +1,70 @@
+// Which HMH lesson a calendar day is (Phase 115): what the review shows and what it saves. Lulia suggests; nothing is put
+// on a day until the teacher presses Use these (tools/textbook_match.py).
+
+const short = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const say = (iso) => short.format(new Date(`${iso}T00:00:00Z`));
+
+/** "Tue, Dec 1", or "Tue, Dec 1 – Wed, Dec 2 · 2 days". */
+export function datesLabel(dates, days = 1) {
+  const list = dates || [];
+  if (!list.length) return '';
+  const last = list[list.length - 1];
+  return list.length > 1 || days > 1 ? `${say(list[0])}${last !== list[0] ? ` – ${say(last)}` : ''} · ${Math.max(list.length, days)} days` : say(list[0]);
+}
+
+/** The lessons the teacher still has to look at: a suggestion, or nothing found yet. */
+export const toReview = (matches) => (matches?.lessons || []).filter((l) => l.source === 'suggested' || l.source === null);
+
+/** The lessons that have their answer, for changing one later. */
+export const settled = (matches) => (matches?.lessons || []).filter((l) => l.source && l.source !== 'suggested');
+
+/** HMH's lessons under their modules or units, for a list to choose from. */
+export function byUnit(hmh) {
+  const groups = [];
+  for (const lesson of hmh || []) {
+    const name = [lesson.unit_label, lesson.unit_name].filter(Boolean).join(': ') || 'Lessons';
+    let group = groups.find((g) => g.name === name);
+    if (!group) { group = { name, lessons: [] }; groups.push(group); }
+    group.lessons.push(lesson);
+  }
+  return groups;
+}
+
+/** What one HMH lesson is called in the review: "Module 6 · Lesson 2: Represent Addition… (pp. 133–136)". */
+export function hmhName(lesson) {
+  if (!lesson) return '';
+  const place = [lesson.unit_label, lesson.lesson_label].filter(Boolean).join(' · ');
+  return `${place ? `${place}: ` : ''}${lesson.title}${lesson.book_pages ? ` (pp. ${lesson.book_pages})` : ''}`;
+}
+
+/** What Use these saves: every suggestion as it stands now, and every row the teacher changed. "Lulia found none" is not
+ * the teacher's answer, so a row with nothing on it stays open until they say HMH has none. */
+export function choicesToSave(matches, changed) {
+  return toReview(matches)
+    .filter((l) => changed[l.lesson_id] !== undefined || (l.source === 'suggested' && l.keys.length))
+    .map((l) => ({ lesson_id: l.lesson_id, keys: changed[l.lesson_id] ?? l.keys }));
+}
+
+/** The rows with nothing on them yet: what "None of HMH's for the other 2" marks. */
+export const blanks = (matches, changed) => toReview(matches)
+  .filter((l) => changed[l.lesson_id] === undefined && !(l.source === 'suggested' && l.keys.length));
+
+/** The HMH lessons of one day of a lesson that takes several days, the same split the server uses (parts_for_day). */
+export function partsForDay(parts, period, periods) {
+  const list = parts || [];
+  const count = list.length;
+  const days = Math.max(1, periods || 1);
+  const day = Math.min(Math.max(1, period || 1), days) - 1;
+  if (count <= 1 || days === 1) return list;
+  if (count <= days) return [list[Math.floor((day * count) / days)]];
+  return list.slice(Math.floor((day * count) / days), Math.floor(((day + 1) * count) / days));
+}
+
+/** A lesson as one of its days shows it: that day's pages, pieces and link. */
+export function lessonOnDay(lesson, period, periods) {
+  const parts = lesson?.textbook?.parts;
+  const today = partsForDay(parts, period, periods);
+  if (!parts || parts.length < 2 || today.length === parts.length) return lesson;
+  return { ...lesson, book_pages: today.map((p) => p.book_pages).filter(Boolean).join(', ') || null,
+    hmh_pieces: today.flatMap((p) => p.hmh_pieces || []), hmh_url: today.find((p) => p.hmh_url)?.hmh_url || lesson.hmh_url };
+}

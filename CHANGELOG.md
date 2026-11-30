@@ -1,5 +1,21 @@
 # Changelog
 
+## Phase 115 — Calendar days with no lesson number, matched to HMH lessons (2026-11-30)
+
+Brian's 5th grade calendar says "Adding fractions · Unlike denominators", so 0 of its 56 lessons matched HMH and no day had its student book pages. He asked for the match to be built: Lulia suggests, he accepts or changes.
+
+- **Suggest, then the teacher decides** (`tools/textbook_match.py`, `class_lesson_textbook`, alembic 0053). The candidates are the class's own HMH list: the lessons the bookmark read and every lesson of the Student eBook's contents, with their pages. One call for the coming lessons that name none, keeping the teaching order and any page the calendar writes ("Pg. 82"); code drops anything not on the list, and review and test days are never asked. A suggestion puts nothing on a day, because a wrong one would hand out the wrong pages and stop Lulia making its sheet. "Lulia found none" is not the teacher's answer and is not saved as one. What the teacher accepts or chooses ("none of HMH's" too) is kept by the lesson's words, so a Drive re-sync keeps it, and nothing replaces it.
+- **A number is doubted when the day's words name another lesson** (`doubtful`). Brian's October days sit under an old "Module 2" heading, so "L1 write expressions" had matched Module 2 Lesson 1, division. On his calendar five of the ten numbered days were wrong this way, and all five are now asked instead of used.
+- **A lesson of several days takes its HMH lessons one after the other** (`parts_for_day`): pages, pieces, link and I Can each day, in Next Week and the plan.
+- **Where:** a card on Add from HMH, in the bookmark's own run (it lists HMH, shows the suggestions, and after Use these reads just those lessons for I Can, standards and pieces), and a line on Next Week that says how many of the week's lessons have none. Changing or taking off a match later is in the same card.
+- `needs` no longer counts review days or lessons the teacher said HMH does not have, and asks HMH for the module of a match whose page is known only from the book.
+
+Measured on Brian's real calendar and the 98 lessons of his Grade 5 book, with the model production uses. Six runs on the seven coming lessons: the five fraction days always got a lesson, the games day never did, and there were two odd picks in 42 (an estimating lesson for "Subtracting fractions" once, and 6.1 once for the day on like denominators, a fourth grade skill). Three runs on the year's 47 unnumbered or doubted days: the same lesson or its neighbour each time, and nothing for events, reviews and other grades' skills. A Drive lesson's words are sent only with a class list to hide names; without one, code matches what it can and says why.
+
+- **The bookmark's run stays on its own class** (Brian clicked 6th Grade Mathematics while 5 Mathematics was loading, and its panel showed there; the lessons had gone only to 5 Mathematics). The panel, its questions and its messages show only on the class the run is for. Another tab shows one line that leads back while it runs or waits, and nothing once it is done.
+
+Tests: `tests/test_textbook_match.py`, `dashboard/tests/hmhMatch.test.mjs`.
+
 ## Phase 114 — The class open in Lulia decides what the HMH bookmark reads (2026-11-30)
 
 Brian asked whether opening 6th Grade Science in Lulia and clicking 🟧 Lulia anywhere in HMH would load his 6th grade science. It did not: one click went through every class's calendar, and a class without one got nothing. He said yes to the open class deciding.
