@@ -241,6 +241,8 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
       }, function (p) { if (!p) { done({ error: 'lesson' }); return; } readLesson(function (r) { done(r ? { reading: r } : { error: 'lesson' }); }); }, 60);
     }
   };
+  if (typeof window.luliaHmhStop === 'function') { window.luliaHmhStop(); }
+  window.luliaHmhStop = function () { stopped = true; };
   var w = window.open(LULIA + '/curriculum/hmh', 'lulia-hmh');
   if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); return; }
   var post = function (m) { try { w.postMessage(m, LULIA); } catch (x) { stopped = true; } };
@@ -381,19 +383,6 @@ export function classForProgram(name, classes, { activeId = null, rememberedId =
   return fits.length === 1 ? fits[0].class_id : null;
 }
 
-/** Calendar lessons in the next four weeks that name no HMH lesson, said for each class that has an HMH program: never
- * "already have them". A class with no program (Morning Work, a science grade HMH does not list) is left alone. */
-export function unmatchedLines(classes, names = []) {
-  return (classes || []).map((c) => {
-    const gap = (c.unnamed || 0) + (c.unmatched || 0);
-    if (!gap || (!c.program && !programForClass(c, names))) return null;
-    const of = `${gap} of its ${c.window} lessons in the next four weeks`;
-    return c.program
-      ? `${c.name}: ${of} could not be matched to an HMH lesson. Lulia matches by module and lesson number (Module 6, Lesson 2) or by HMH's own title.`
-      : `${c.name}: nothing from HMH is saved for it, and ${of} name no HMH module.`;
-  }).filter(Boolean);
-}
-
 /** The programs this teacher's HMH listed last time Lulia looked, kept on this computer. */
 export const PROGRAMS_KEY = 'lulia.hmh.programs';
 
@@ -419,6 +408,53 @@ export function tileLabels(tiles, modules) {
   const disciplines = (tiles || []).map((t) => (String(t).match(/^Discipline\s*\d+/i) || [])[0]).filter(Boolean);
   return disciplines.length ? disciplines : (modules || []).map((n) => `Module ${n}`);
 }
+
+/** The program the open class reads: the one its HMH lessons came from when that is for the class, else the one its HMH
+ * lists for its grade and subject (Phase 114). */
+export function programNameFor(cls, names, savedName) {
+  if (savedName && classesForProgram(savedName, [cls]).length) return savedName;
+  return programForClass(cls, names);
+}
+
+/** Is an HMH page for the class open in Lulia? Its program is for that class, the teacher put this program there before,
+ * or the class is neither math nor science (then Lulia cannot say it is not). */
+export function isForOpenClass(programName, cls, rememberedId = null) {
+  if (!cls || cls.class_id === rememberedId) return true;
+  if (!/science|math/i.test(cls.subject || '')) return true;
+  return classesForProgram(programName, [cls]).length > 0;
+}
+
+/** Every module or discipline a program's Discover page offers, by its label: "Module 6", "Discipline 2". */
+export function allTileLabels(tiles) {
+  const labels = (tiles || []).map((t) => String(t).replace(/^Last Viewed\s*/i, '').match(/^(Module|Discipline)\s*(\d{1,2})/i))
+    .filter(Boolean).map((m) => `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}`);
+  return [...new Set(labels)];
+}
+
+/** What to read for the open class: what its calendar names first, then (when the calendar cannot say, because there is
+ * none or its lessons match none of HMH's) every other module or discipline not read yet. */
+export function tilesToRead(tiles, need, { read = [], calendarOnly = false } = {}) {
+  const asked = (need?.modules || []).length ? tileLabels(tiles, need.modules) : [];
+  const says = need && need.window > 0 && !((need.unnamed || 0) + (need.unmatched || 0));
+  const rest = calendarOnly || says ? [] : allTileLabels(tiles).filter((label) => !read.includes(label));
+  return [...new Set([...asked, ...rest])];
+}
+
+/** The units of saved lessons that still have a lesson whose standards were not read, for the teacher to choose from. */
+export function unitsToRead(lessons) {
+  const units = [];
+  for (const lesson of lessons || []) {
+    const key = `${lesson.program_name}|${lesson.unit_label}|${lesson.unit_name}`;
+    let unit = units.find((u) => u.key === key);
+    if (!unit) { unit = { key, name: [lesson.unit_label, lesson.unit_name].filter(Boolean).join(': ') || 'Lessons', lessons: [], total: 0 }; units.push(unit); }
+    unit.total += 1;
+    if (!lesson.standards_read) unit.lessons.push({ ref: lesson.lesson_ref, program: lesson.program_id });
+  }
+  return units.filter((u) => u.lessons.length);
+}
+
+/** The modules or disciplines of a program already read for a class, kept on this computer. */
+export const readTilesKey = (classId, program) => `lulia.hmh.read.${classId}.${program}`;
 
 /** The message a Student eBook's contents arrive in (Phase 108). */
 export const BOOK_MSG = 'lulia-hmh-book';

@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 114 — The class open in Lulia decides what the HMH bookmark reads (2026-11-30)
+
+Brian asked whether opening 6th Grade Science in Lulia and clicking 🟧 Lulia anywhere in HMH would load his 6th grade science. It did not: one click went through every class's calendar, and a class without one got nothing. He said yes to the open class deciding.
+
+- **One click reads the open class's program.** From any HMH page Lulia opens that class's program (`hmhContents.programNameFor`: HMH Into Science: Grades 6-8 for 6th Grade Science, Into Math: Grade 5 under Also Available for 5 Mathematics). Other classes that still need HMH are only named. `tilesToRead` reads what the class's calendar names first, and stops there when the calendar's lessons all match. With no calendar, or one whose lessons match none of HMH's, it lists every module or discipline, once, and goes on where it stopped (`readTilesKey`, on this computer).
+- **The teacher picks the unit.** When the calendar cannot say which lessons, Add from HMH asks "Which unit is 6th Grade Science on?" with HMH's own units, and reads that unit's I Can, standards and pieces in HMH; it can be asked again for the next unit. Into Science holds three grades, so reading every lesson would be slow and mostly not his.
+- **A page of another class's program is left alone** (`isForOpenClass`): with 6th Grade Science open, a click on a math page opens Into Science and saves no math. This replaces Phase 113's saving to the other class. A class HMH has no program for is told so. On one of the class's own lesson pages the click still reads only that lesson.
+- A second click in the same HMH tab stops the first (`window.luliaHmhStop`). Bookmarks already on a bar keep working; `LULIA_BOOKMARK_VERSION` is unchanged.
+
+Dashboard only. Not done: HMH's units as a class's own curriculum, so a class with no calendar still cannot use these lessons in Next Week, and the page says so. Tests: `dashboard/tests/hmhContents.test.mjs`.
+
 ## Phase 113 — Add from HMH follows the class tab (2026-11-30)
 
 Brian opened 5th Grade Science, clicked 🟧 Lulia on an HMH page, and got 5th grade math under the Science tab. The math had gone to the right class; the page kept showing the first class it opened with and ignored the tab.
