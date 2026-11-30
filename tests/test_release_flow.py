@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,8 +29,10 @@ SHA = "a" * 40
 
 
 class FakeEcs:
-    def __init__(self, *, migrate_exit=0, fail_service=None, first_release=False):
+    def __init__(self, *, migrate_exit=0, fail_service=None, first_release=False, runner="http://inngest.lulia.internal:8288",
+                 old_has_address=True):
         self.migrate_exit, self.fail_service = migrate_exit, fail_service
+        self.runner, self.old_has_address = runner, old_has_address
         self.updates, self.registered, self.ran = [], [], []
         desired = 0 if first_release else 1
         self.services = {
@@ -44,11 +47,17 @@ class FakeEcs:
         return {"services": [self.services[services[0]]]}
 
     def describe_task_definition(self, taskDefinition):
-        container = taskDefinition.rsplit("-", 1)[-1]
+        new = next((d for d in self.registered if taskDefinition == f"arn:td/{d['family']}:8"), None)
+        if new:
+            return {"taskDefinition": new}
+        container = taskDefinition.rsplit("-", 1)[-1].split(":")[0]
+        environment = [{"name": "INNGEST_BASE_URL", "value": self.runner}] if container == "api" and self.runner else []
+        if container == "api" and self.old_has_address:
+            environment.append({"name": deploy.JOB_ADDRESS, "value": "http://api.lulia.internal:8000"})
         return {"taskDefinition": {
             "family": taskDefinition, "taskDefinitionArn": "arn:old", "revision": 7, "status": "ACTIVE",
             "requiresAttributes": [], "compatibilities": ["FARGATE"], "registeredAt": "x", "registeredBy": "y",
-            "cpu": "1024", "containerDefinitions": [{"name": container, "image": "old", "environment": []}],
+            "cpu": "1024", "containerDefinitions": [{"name": container, "image": "old", "environment": environment}],
         }}
 
     def register_task_definition(self, **definition):
@@ -94,9 +103,9 @@ class FakeLogs:
         return {"events": [{"message": "migration step finished"}]}
 
 
-def release(ecs, smoke=lambda: None):
+def release(ecs, smoke=lambda: None, tell_jobs=lambda: None, say=lambda _: None):
     return deploy.Release(ecs, FakeRds(), FakeLogs(), SHA, f"r/lulia-api:{SHA}", f"r/lulia-dashboard:{SHA}", smoke,
-                          say=lambda _: None, sleep=lambda _: None)
+                          tell_jobs=tell_jobs, say=say, sleep=lambda _: None)
 
 
 def test_a_good_release_runs_in_order():
@@ -194,6 +203,96 @@ def test_the_first_release_starts_everything_and_a_failed_one_goes_back_to_zero(
     with pytest.raises(deploy.ReleaseFailed):
         release(ecs, smoke=bad).run()
     assert ecs.services["api"]["desiredCount"] == 0 and ecs.services["dashboard"]["desiredCount"] == 0
+
+
+def test_a_release_tells_the_job_runner_its_jobs_once_everything_is_live():
+    """The runner learns its jobs only when it starts. A release that did not tell it left a shipped job unrun for a week."""
+    ecs, order = FakeEcs(), []
+    release(ecs, smoke=lambda: order.append("smoke"), tell_jobs=lambda: order.append([u[0] for u in ecs.updates])).run()
+    assert order == [["api", "dashboard"], "smoke"]                    # after the rollout, before the smoke test, and no restart
+    first = FakeEcs(first_release=True)
+    release(first, tell_jobs=lambda: order.append([u[0] for u in first.updates])).run()
+    assert order[-1] == ["api", "dashboard", "inngest"]               # a runner that is off is started, then told
+
+
+def test_the_api_gives_the_runner_its_address_inside_the_network():
+    ecs = FakeEcs(old_has_address=False)
+    release(ecs).run()
+    environments = {d["containerDefinitions"][0]["name"]: deploy.environment_of(d, d["containerDefinitions"][0]["name"]) for d in ecs.registered}
+    assert environments["api"][deploy.JOB_ADDRESS] == "http://api.lulia.internal:8000"
+    assert deploy.JOB_ADDRESS not in environments["dashboard"] and deploy.JOB_ADDRESS not in environments["migrate"]
+    for wrong in ("", "http://localhost:8288", "https://evil.example/inngest.lulia.internal:8288"):
+        assert deploy.job_address([{"name": "INNGEST_BASE_URL", "value": wrong}]) is None
+    terraform = (ROOT / "infra" / "terraform" / "ecs.tf").read_text(encoding="utf-8")
+    origin = re.search(deploy.JOB_ADDRESS + r'\s*=\s*"([^"]+)"', terraform).group(1)
+    assert f'"--sdk-url", "{origin}/api/inngest"' in terraform         # the address the runner is started with
+
+
+def test_a_release_with_no_address_for_its_jobs_changes_nothing():
+    ecs = FakeEcs(runner="", old_has_address=False)
+    run = release(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="Nothing was changed"):
+        run.run()
+    assert ecs.updates == [] and run.rds.created == []
+
+
+def test_a_runner_that_will_not_take_the_jobs_fails_the_release():
+    ecs, tried = FakeEcs(), []
+
+    def refuse():
+        tried.append(ecs.services["api"]["taskDefinition"][-2:])
+        if len(tried) == 1:
+            raise deploy.ReleaseFailed("The job runner did not take this version's jobs (500).")
+    with pytest.raises(deploy.ReleaseFailed, match="did not take"):
+        release(ecs, smoke=lambda: pytest.fail("the smoke test ran"), tell_jobs=refuse).run()
+    assert ecs.services["api"]["taskDefinition"].endswith(":7") and tried == [":8", ":7"]          # told again by the version put back
+
+
+@pytest.mark.parametrize("ecs, told", [(FakeEcs(), [":8", ":7"]), (FakeEcs(old_has_address=False), [":8"]), (FakeEcs(first_release=True), [":8"])])
+def test_a_rolled_back_release_puts_the_old_jobs_back_when_that_version_can_send_them(ecs, told):
+    seen = []
+
+    def bad():
+        raise RuntimeError("smoke failed")
+    with pytest.raises(deploy.ReleaseFailed, match="smoke failed"):
+        release(ecs, smoke=bad, tell_jobs=lambda: seen.append(ecs.services["api"]["taskDefinition"][-2:])).run()
+    assert seen == told
+
+
+def test_a_failure_before_the_jobs_were_told_leaves_the_runner_alone():
+    ecs, seen = FakeEcs(fail_service="dashboard"), []
+    with pytest.raises(deploy.ReleaseFailed):
+        release(ecs, tell_jobs=lambda: seen.append(1)).run()
+    assert seen == []
+
+
+class Answer:
+    def __init__(self, status, body):
+        self.status_code, self.body = status, body
+
+    def json(self):
+        if isinstance(self.body, Exception):
+            raise self.body
+        return self.body
+
+
+def test_the_runner_is_asked_until_it_has_the_jobs_and_never_for_ever():
+    import httpx
+    answers = [Answer(500, {"code": "unknown", "message": "Name or service not known"}), httpx.ConnectError("no"), Answer(200, ValueError("not json")),
+               Answer(200, {"ok": True, "modified": True})]
+    asked, waits, said = [], [], []
+
+    def put(url, timeout):
+        asked.append(url)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    deploy.tell_job_runner("https://api.example", put=put, sleep=waits.append, say=said.append)
+    assert asked == ["https://api.example/api/inngest"] * 4 and len(waits) == 3 and said[-1] == "the job runner has them"
+    for reply in (Answer(500, {"message": "down"}), Answer(200, {"ok": False}), Answer(200, [])):
+        with pytest.raises(deploy.ReleaseFailed, match="did not take"):
+            deploy.tell_job_runner("https://api.example", put=lambda url, timeout, r=reply: r, attempts=3, sleep=lambda _: None, say=lambda _: None)
 
 
 def test_only_old_predeploy_snapshots_are_removed():
