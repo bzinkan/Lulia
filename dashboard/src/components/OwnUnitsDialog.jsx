@@ -39,7 +39,7 @@ function GradeTag({ grade }) {
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
 
 /** The chosen standards, with a search to add any other from the class's grade or the grades beside it. */
-function StandardPicker({ codes, offered, onChange, catalog, known, disabled }) {
+export function StandardPicker({ codes, offered, onChange, catalog, known, disabled }) {
   const [query, setQuery] = useState('');
   const byCode = useMemo(() => Object.fromEntries((catalog?.standards || []).map(s => [s.code, s])), [catalog]);
 

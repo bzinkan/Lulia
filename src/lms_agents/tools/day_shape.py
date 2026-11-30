@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 
+from src.lms_agents.tools import sheet_counts
+
 GROUPINGS = {"partner": "partner work", "group": "small-group work", "stations": "stations"}
 WARM_UP = re.compile(r"warm|bell ?ringer|do ?now|starter|entry|opener", re.I)
 MAX_ACTIVITY = 30
@@ -31,7 +33,8 @@ def warm_up_minutes(period: int) -> int:
     return 10 if period >= 50 else 5
 
 
-def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson: bool = False) -> str:
+def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson: bool = False,
+                   counts: dict | None = None) -> str:
     """The day's shape, for the planner."""
     warm = warm_up_minutes(period)
     blocks = max(1, round((period - warm) / 25))
@@ -55,6 +58,11 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
             + "Say in the phase description how students are grouped and what each group does."
         )
     if by_lesson:
+        lines.append(
+            f"- QUESTION COUNTS: the teacher set how long each sheet is: {sheet_counts.words(counts)}. A question_count you "
+            "write is replaced by these. Give the phase that uses a sheet enough minutes for it, and never describe a "
+            "worksheet as having no question set."
+        )
         lines.append(
             "- MATERIALS: give a worksheet on the first day of a lesson (a lesson over several days shares it), an "
             "exit ticket to close every lesson day, and a quiz instead of the exit ticket on a test day. When "
@@ -148,10 +156,11 @@ def hmh_covers(paced: dict) -> set[str]:
     return covered
 
 
-def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
+def settle_materials(days: list[dict], include: list[str], counts: dict | None = None) -> list[dict]:
     """Each day's work orders, decided by code from the teacher's choices (see module doc).
     Student slides (Phase 85) are a separate Chromebook activity, once per lesson like
-    the worksheet, with questions of their own."""
+    the worksheet, with questions of their own. How many questions a sheet has is code's
+    too (Phase 109): the planner once wrote 2 for a worksheet, and it was made with 2."""
     want_sheet, want_check = "worksheet" in include, "quiz_test" in include
     want_slides = "student_slides" in include
     seen_lessons: set[str] = set()
@@ -180,16 +189,18 @@ def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
             kind = "quiz_test" if test_day else "exit_ticket"
             same = [o for o in orders if _template(o) == kind]
             settled.append(same[0] if same else _order(kind, codes, 10 if test_day else 4))
-        day["work_orders"] = settled
+        day["work_orders"] = [sheet_counts.settle(order, counts) for order in settled]
         out.append(day)
     if want_sheet and days and not any(_template(o) in WORKSHEETS for d in out for o in d["work_orders"]) \
             and not any("worksheet" in (d.get("hmh_covers") or []) for d in out):
         first = out[0]
-        first["work_orders"] = [_order("worksheet", [str(c) for c in first.get("standards") or [] if c], 10)] + first["work_orders"]
+        sheet = _order("worksheet", [str(c) for c in first.get("standards") or [] if c], 10)
+        first["work_orders"] = [sheet_counts.settle(sheet, counts)] + first["work_orders"]
     return out
 
 
-def settle_days(days: list[dict], period: int, include: list[str] | None = None, *, by_lesson: bool = False) -> list[dict]:
+def settle_days(days: list[dict], period: int, include: list[str] | None = None, *, by_lesson: bool = False,
+                counts: dict | None = None) -> list[dict]:
     """Warm-up first and learning objectives on every day; with ``by_lesson``, materials by code."""
     shaped = []
     for day in days or []:
@@ -200,5 +211,5 @@ def settle_days(days: list[dict], period: int, include: list[str] | None = None,
         day["learning_objectives"] = learning_objectives(day)
         shaped.append(day)
     if by_lesson and include:
-        shaped = settle_materials(shaped, include)
+        shaped = settle_materials(shaped, include, counts)
     return shaped

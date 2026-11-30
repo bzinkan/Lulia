@@ -19,6 +19,8 @@ import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
+import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
+import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
@@ -72,6 +74,15 @@ const TEMPLATE_LABELS = {
   student_slides: 'Student slides',
   interactive: 'Interactive',
 };
+
+// How many questions each material has (Phase 109), kept on the class and set by code, never by the planner.
+const COUNT_LABELS = { worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides' };
+const COUNTS_FOR = { worksheet: ['worksheet'], quiz_test: ['exit_ticket', 'quiz_test'], student_slides: ['student_slides'] };
+
+function orderLabel(order) {
+  const count = Number(order?.question_count);
+  return `${templateLabel(order?.output_template_id)}${count > 0 ? ` · ${count} question${count === 1 ? '' : 's'}` : ''}`;
+}
 
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
 
@@ -182,6 +193,13 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [periodLength, setPeriodLength] = useState(null);
   const [grouping, setGrouping] = useState([]);
   const [printLook, setPrintLook] = useState('retro_earth');
+  const [counts, setCounts] = useState(null);
+  const [countChoices, setCountChoices] = useState({});
+  // Standards for calendar lessons that name none (Phase 109)
+  const [findingStandards, setFindingStandards] = useState(false);
+  const [standardsNote, setStandardsNote] = useState('');
+  const [editingLesson, setEditingLesson] = useState(null);
+  const standardsAsked = useRef(new Set());
   const [illustratedDays, setIllustratedDays] = useState([]);
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
@@ -239,6 +257,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setPeriodLength(data.class_settings.period_length_minutes);
         setGrouping(data.class_settings.grouping || []);
         setPrintLook(data.class_settings.print_look || 'retro_earth');
+        setCounts(data.class_settings.question_counts || null);
+        setCountChoices(data.class_settings.question_choices || {});
       }
       setFocus(data);
       setUnitId(unit?.unit_id || '');
@@ -311,6 +331,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     lesson_id: Object.hasOwn(lessonChoices, slot.date) ? lessonChoices[slot.date] : slot.lesson_id,
   })) : [];
   const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
+  const openLessons = usePacing ? lessonsToMatch(pacing, selectedPacingSlots) : [];
+  const openLessonsKey = openLessons.join(',');
   const practiceDays = plannedDays(usePacing
     ? selectedPacingSlots.map(slot => slot.date)
     : Array.from({ length: selectedDayCount }, (_, i) => { const d = new Date(`${weekDate}T12:00:00`); d.setDate(d.getDate() + i); return iso(d); }));
@@ -326,6 +348,48 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
+  const knownStandards = withWording(pacing?.standards, (plan?.focus || plan?.plan_data?.focus)?.standards);
+
+  // This week's lessons with no standards are looked up once when they show: one short call for their
+  // units, kept for the class, so the next weeks ask nothing.
+  useEffect(() => {
+    const asked = standardsAsked.current;
+    const ids = openLessonsKey ? openLessonsKey.split(',').filter(id => !asked.has(id)) : [];
+    if (!ids.length || !activeClassId) return;
+    ids.forEach(id => asked.add(id));
+    setFindingStandards(true); setStandardsNote('');
+    apiFetch('/api/v1/next-week/lesson-standards/match', {
+      method: 'POST',
+      body: JSON.stringify({ class_id: activeClassId, lesson_ids: ids }),
+    }).then(result => {
+      if (!classIsOpen.current) return;
+      setFocus(prev => (prev?.pacing ? { ...prev, pacing: applyStandards(prev.pacing, result) } : prev));
+      setStandardsNote(result.note || '');
+    }).catch(() => {
+      if (classIsOpen.current) setStandardsNote("Lulia couldn't look up standards right now. You can add them yourself.");
+    }).finally(() => {
+      if (classIsOpen.current) setFindingStandards(false);
+    });
+  }, [activeClassId, openLessonsKey]);
+
+  // The teacher's standards for a lesson. With a preview on that lesson, its days and sheets take them too.
+  async function saveLessonStandards(lessonId, codes) {
+    const day = canRevise && codes ? dailyPlans.find(d => d.pacing_lesson?.lesson_id === lessonId) : null;
+    const result = day
+      ? await apiFetch(`/api/v1/next-week/${plan.plan_id}/days/${String(day.day).toLowerCase().slice(0, 3)}/standards`, {
+        method: 'PUT', body: JSON.stringify({ codes }),
+      })
+      : await apiFetch('/api/v1/next-week/lesson-standards', {
+        method: 'PUT', body: JSON.stringify({ class_id: activeClassId, lesson_id: lessonId, codes }),
+      });
+    if (day) {
+      applyRevision({ ...result, changed_days: [] });
+      setPlan(prev => ({ ...prev, focus: result.focus }));
+    }
+    if (!codes) standardsAsked.current.delete(lessonId);
+    const kept = day ? result.lesson_standards : result;
+    setFocus(prev => (prev?.pacing ? { ...prev, pacing: applyStandards(prev.pacing, kept) } : prev));
+  }
 
   function applyPlanningEvidence(summary) {
     if (planningBusy) return false;
@@ -487,6 +551,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
     if (change.print_look) setPrintLook(change.print_look);
+    if (change.question_counts) setCounts(prev => ({ ...prev, ...change.question_counts }));
     try {
       const saved = await apiFetch('/api/v1/next-week/class-settings', {
         method: 'PUT',
@@ -495,6 +560,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       setPeriodLength(saved.period_length_minutes);
       setGrouping(saved.grouping || []);
       setPrintLook(saved.print_look || 'retro_earth');
+      setCounts(saved.question_counts || null);
+      if (change.question_counts && canRevise && !revising) {
+        // A preview already built takes the new counts with no new preview (Phase 109).
+        applyRevision(await apiFetch(`/api/v1/next-week/${plan.plan_id}/question-counts`, { method: 'PUT' }));
+      }
     } catch (e) {
       setError(plainError(e));
     }
@@ -762,7 +832,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         {focus && (
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
             {usePacing ? (
-              <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy} />
+              <div>
+                <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy}
+                  findingStandards={findingStandards} onEditStandards={setEditingLesson} />
+                {standardsNote && <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{standardsNote}</p>}
+              </div>
             ) : <div>
               {focusUnits.length > 0 && (
                 <>
@@ -935,6 +1009,28 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
+          {counts && include.length > 0 && (
+            <fieldset className="mt-4" disabled={planningBusy}>
+              <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
+              <div className="grid grid-cols-2 gap-3 mt-1.5">
+                {MATERIALS.filter(m => include.includes(m.id)).flatMap(m => COUNTS_FOR[m.id] || []).map(id => (
+                  <label key={id} className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+                    {COUNT_LABELS[id]}
+                    <select value={counts[id] || ''} onChange={e => saveClassSettings({ question_counts: { [id]: Number(e.target.value) } })}
+                      className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+                      style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                      {[...new Set([...(countChoices[id] || []), counts[id]])].filter(Boolean).sort((a, b) => a - b).map(n => (
+                        <option key={n} value={n}>{n} questions</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <span className="block mt-1 text-[11px]" style={{ color: 'var(--text-mid)' }}>
+                Saved for this class, and the planner can&apos;t change it. For one different sheet, tell Lulia below.
+              </span>
+            </fieldset>
+          )}
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
@@ -1050,6 +1146,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
                     {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
                   </p>
+                  {day.pacing_lesson && !(day.standards || []).length && (
+                    <p className="text-[11px] mt-3 font-semibold" style={{ color: 'var(--amber, #B45309)' }}>No standards. Open to add one.</p>
+                  )}
                   {(day.standards || []).length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-3">
                       {day.standards.map(code => (
@@ -1063,7 +1162,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                     {(day.work_orders || []).map((wo, idx) => (
                       <span key={idx} className="text-[10px] px-2 py-0.5 rounded-full"
                         style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                        {templateLabel(wo.output_template_id)}
+                        {orderLabel(wo)}
                       </span>
                     ))}
                   </div>
@@ -1195,15 +1294,22 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Show on the board
               </button>
             </div>
+            {shownDay.pacing_lesson && (
+              <div className="mt-3">
+                <LessonStandards codes={shownDay.standards} from={shownDay.pacing_lesson.standards_from} known={knownStandards} wordings
+                  disabled={planningBusy}
+                  onEdit={canRevise ? () => setEditingLesson({ ...shownDay.pacing_lesson, id: shownDay.pacing_lesson.lesson_id }) : null} />
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5 mt-3">
-              {(shownDay.standards || []).map(code => (
+              {!shownDay.pacing_lesson && (shownDay.standards || []).map(code => (
                 <span key={code} className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
                   {code}
                 </span>
               ))}
               {(shownDay.work_orders || []).map((wo, idx) => (
                 <span key={idx} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                  {templateLabel(wo.output_template_id)}
+                  {orderLabel(wo)}
                 </span>
               ))}
             </div>
@@ -1367,6 +1473,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             </div>
           )}
         </section>
+      )}
+      {editingLesson && (
+        <StandardsDialog classId={activeClassId} title={editingLesson.title} codes={editingLesson.target_standards || []}
+          known={knownStandards} canReset={editingLesson.standards_from === 'teacher' && !dailyPlans.some(d => d.pacing_lesson?.lesson_id === editingLesson.id)}
+          onSave={codes => saveLessonStandards(editingLesson.id, codes)} onClose={() => setEditingLesson(null)} />
       )}
       {boardDay && <BoardView day={boardDay} className={activeClass?.name} onClose={() => setBoardDay(null)} />}
     </div>

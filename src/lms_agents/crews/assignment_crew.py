@@ -742,6 +742,16 @@ def cap_question_count(work_order: dict) -> dict:
     return work_order
 
 
+def hold_question_count(content: dict, wanted) -> int:
+    """Leave out the questions past the number asked for, before the key is written; returns how many. Too few is the
+    checker's fixed rule (it sends the sheet back), because code cannot write the missing ones."""
+    questions = content.get("questions") if isinstance(content, dict) else None
+    if not isinstance(questions, list) or not isinstance(wanted, int) or wanted < 1 or len(questions) <= wanted:
+        return 0
+    content["questions"] = questions[:wanted]
+    return len(questions) - wanted
+
+
 def _get_client() -> anthropic.Anthropic:
     return get_client(api_key=llm_api_key())
 
@@ -1742,6 +1752,8 @@ Respond with ONLY the JSON object."""
     # A second round repairs what the checker named and nothing else.
     if prior_content and isinstance(result, dict) and result.get("questions"):
         result = carry_through(prior_content, result, revision_targets(prior_qa))
+    if not interactive_template_id and (extra := hold_question_count(result, question_count)):
+        log.info(f"[Content Agent] {extra} questions past the {question_count} asked for were left out")
     _attach_standards_glossary(result, curriculum_output)
     if not interactive_template_id:
         for change in fold_unprinted_options(result):
