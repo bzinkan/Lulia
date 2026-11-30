@@ -30,7 +30,7 @@ def get_db():
         conn.close()
 
 
-async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False) -> None:
+async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, illustrated_worksheet_days=None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Ownership is the caller's job;
@@ -42,8 +42,10 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False) -
     try:
         cur = conn.cursor()
         cur.execute(
-            "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
-            (plan_id,),
+            """UPDATE lesson_plans SET status = 'generating', approved_at = NOW(),
+               plan_data = plan_data || %s::jsonb WHERE plan_id = %s""",
+            (Json({"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}),
+             plan_id),
         )
         conn.commit()
         cur.close()

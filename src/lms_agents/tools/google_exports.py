@@ -94,12 +94,15 @@ def _safe_name(name: str) -> str:
 
 async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes, *, assignment_id=None,
                              class_id=None, variant: str = "student", version=None, plan_id=None,
-                             fingerprint=None) -> dict:
+                             fingerprint=None, drive_session=None) -> dict:
     """Upload a Word, Excel or PowerPoint file and let Google convert it. Returns {url, name, existing}."""
     if kind not in GOOGLE_TYPES:
         raise SyncError("unsupported", "Lulia can save a Google Doc, Sheet or Slides here.")
-    subject = await asyncio.to_thread(drive_subject, teacher_id)
-    api = await api_for(teacher_id, "drive")
+    if drive_session is None:
+        subject = await asyncio.to_thread(drive_subject, teacher_id)
+        api = await api_for(teacher_id, "drive")
+    else:
+        api, subject = drive_session
     boundary = uuid4().hex
     metadata = json.dumps({"name": _safe_name(name), "mimeType": GOOGLE_TYPES[kind]})
     body = (
@@ -117,7 +120,10 @@ async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes,
     await asyncio.to_thread(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
                             class_id=class_id, variant=variant, version=version, plan_id=plan_id,
                             fingerprint=fingerprint)
-    return {"url": url, "name": _safe_name(name), "existing": False}
+    result = {"url": url, "name": _safe_name(name), "existing": False}
+    if drive_session is not None:
+        result["file_id"] = file_id
+    return result
 
 
 # ---------------------------------------------------------------------------

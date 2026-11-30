@@ -126,6 +126,7 @@ class DayStandardsRequest(BaseModel):
 
 class NextWeekApproveRequest(BaseModel):
     sync_to_classroom: bool = False
+    illustrated_worksheet_days: list[Literal["mon", "tue", "wed", "thu", "fri"]] | None = Field(default=None, max_length=5)
 
 
 class NextWeekReviseRequest(BaseModel):
@@ -706,7 +707,9 @@ async def approve_next_week(
     _plan_for_teacher(str(plan_id), teacher_id)
     # Same state change + enqueue as PUT /plans/{id}/approve, one implementation.
     try:
-        await start_plan_generation(str(plan_id), req.sync_to_classroom)
+        options = ({"illustrated_worksheet_days": list(dict.fromkeys(req.illustrated_worksheet_days))}
+                   if req.illustrated_worksheet_days is not None else {})
+        await start_plan_generation(str(plan_id), req.sync_to_classroom, **options)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not enqueue generation: {e}")
 

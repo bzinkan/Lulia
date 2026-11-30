@@ -200,6 +200,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [standardsNote, setStandardsNote] = useState('');
   const [editingLesson, setEditingLesson] = useState(null);
   const standardsAsked = useRef(new Set());
+  const [illustratedDays, setIllustratedDays] = useState([]);
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
   const weekDate = iso(weekStart);
@@ -433,6 +434,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   function resetPreview() {
+    setIllustratedDays([]);
     planRef.current = null;
     setPlan(null);
     setPack(null);
@@ -653,7 +655,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({ sync_to_classroom: false }),
+        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays }),
       });
       await poll(plan.plan_id);
     } catch (e) {
@@ -1099,6 +1101,19 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </button>
             </div>
           </div>
+          {pack?.status !== 'complete' && dailyPlans.some(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')) && (
+            <fieldset className="mb-4 flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-[var(--border)] px-3 py-2"
+              disabled={planningBusy}>
+              <legend className="px-1 text-xs font-bold">Allow teaching illustrations on worksheets</legend>
+              {dailyPlans.filter(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')).map(day => (
+                <label key={day.day} className="inline-flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={illustratedDays.includes(day.day)}
+                    onChange={event => setIllustratedDays(days => event.target.checked ? [...days, day.day] : days.filter(d => d !== day.day))} />
+                  {DAY_LABELS[day.day] || day.day}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
             {dailyPlans.map(day => {
               const changed = changedDays.includes(String(day.day || '').toLowerCase().slice(0, 3));

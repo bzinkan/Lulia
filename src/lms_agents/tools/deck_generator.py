@@ -318,6 +318,9 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
                     "source_assignment_id": source_id}
     deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
     new_content["deck"] = deck
+    from src.lms_agents.tools import slide_artwork
+    if cover := slide_artwork.make_cover_art(teacher_id, deck["title"]):
+        new_content[slide_artwork.FIELD] = cover
     from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
     work_order["design_theme"] = base_theme(work_order.get("design_theme") or "retro_earth")
     student = deck_slides(new_content, work_order, base_theme(source.get("design_theme") or "retro_earth"), teacher=False)
