@@ -265,6 +265,12 @@ export default function CurriculumPage() {
 
       <PacingMap key={activeClassId} classId={activeClassId} />
 
+      {/* Phase 106: the class's HMH lessons, read by the 🟧 Lulia bookmark, give the calendar's lessons their standards. */}
+      <Link href={`/curriculum/hmh${activeClassId ? `?class=${activeClassId}` : ''}`}
+        className="inline-flex items-center gap-1.5 mb-4 text-[13.5px] font-extrabold" style={{ color: 'var(--coral)' }}>
+        Add your HMH lessons (Into Math, Into Science) <ArrowUp className="w-3.5 h-3.5 rotate-45" />
+      </Link>
+
       {/* No curriculum — show setup options */}
       {!hasCurriculum && (
         <div

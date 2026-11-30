@@ -1,0 +1,154 @@
+"""A class's textbook lessons from HMH Ed, read by the teacher's bookmark (Phase 106)."""
+import uuid
+
+import pytest
+
+from src.lms_agents.tools import class_textbook as ct
+
+REF = "916F5F15BAE719E89283333F22B49A34"
+REF1 = "87177AAC9DB5D29DDE495EE3ADB9BF2E"
+
+
+def test_module_and_lesson_numbers_are_read_from_hmh_and_from_a_calendar():
+    assert ct.unit_number("Module 11") == 11 and ct.unit_number("Module 11: Coordinate planes") == 11
+    assert ct.unit_number("Unit 3: The Dynamic Earth") == 3 and ct.unit_number("Mod 4") == 4
+    assert ct.unit_number("Fractions") is None
+    assert ct.lesson_number("Lesson 2") == 2 and ct.lesson_number("L1 · Decimal song") == 1
+    assert ct.lesson_number("3.1 Understand fraction division") == 1
+    assert ct.lesson_number("Long division") is None and ct.lesson_number("Review: Lesson 4") == 4
+
+
+def test_a_reading_keeps_only_a_program_lessons_an_i_can_and_codes():
+    raw = {"kind": "lulia-hmh-reading", "publisher": "hmh", "program": {"id": "IM_NL20_G6", "name": "Into Math: Grade 6"},
+           "lessons": [{"unit_label": "Module 3", "unit_name": "Fraction Division", "label": "Lesson 1",
+                        "title": "Understand Fraction Division", "ref": REF1.lower()},
+                       {"label": "Lesson 9", "title": "No link", "ref": "javascript:alert(1)"}],
+           "lesson": {"ref": REF, "unit_label": "Module 3", "label": "Lesson 2", "title": "Explore Division",
+                      "i_can": "I can divide two fractions.", "standards": ["OH.Math.6.NS.1", "<script>", "6.NS.7a"],
+                      "standards_shown": True}, "students": ["never"]}
+    clean = ct.clean_reading(raw)
+    assert [lesson["ref"] for lesson in clean["lessons"]] == [REF1]
+    assert clean["lessons"][0]["unit_number"] == 3 and clean["lessons"][0]["number"] == 1
+    assert clean["lesson"]["standards"] == ["OH.Math.6.NS.1", "6.NS.7a"] and clean["lesson"]["number"] == 2
+    assert "students" not in clean
+    assert ct.hmh_lesson_url("IM_NL20_G6", REF.lower()).endswith(f"/allResources/IM_NL20_G6/pCID/{REF}")
+    for bad in ({**raw, "publisher": "ixl"}, {**raw, "program": {"id": "x y", "name": "Z"}}, {**raw, "lessons": [], "lesson": None}):
+        with pytest.raises(ct.TextbookProblem):
+            ct.clean_reading(bad)
+
+
+def _row(unit, number, title, **extra):
+    return {"unit_number": unit, "lesson_number": number, "title": title, "hmh_url": f"https://www.hmhco.com/ui/#/x{unit}{number}",
+            "target_standards": extra.get("target", []), "review_standards": extra.get("review", []),
+            "i_can": extra.get("i_can"), "program_name": "Into Math: Grade 6", "lesson_label": f"Lesson {number}",
+            "unit_name": "Fraction Division", "standards_read_at": extra.get("read")}
+
+
+def test_a_calendar_lesson_takes_its_textbook_lesson_but_never_loses_the_teachers_own_values():
+    rows = [_row(3, 1, "Understand Fraction Division", target=["6.NS.1"], review=["5.NF.4"], i_can="I can divide.", read=True),
+            _row(3, 2, "Explore Division of Fractions with Unlike Denominators"),
+            _row(11, 1, "Polygons on the Coordinate Plane")]
+    units = [
+        {"name": "Module 3: Fraction Division", "lessons": [
+            {"title": "L1 · Fraction strips", "target_standards": [], "review_standards": []},
+            {"title": "L2 · Unlike denominators", "target_standards": ["6.NS.1"], "review_standards": [],
+             "hmh_url": "https://www.hmhco.com/ui/#/discover/IM_NL20_G6"},
+            {"title": "Quiz", "target_standards": [], "review_standards": []},
+        ]},
+        {"name": "Coordinate planes", "lessons": [
+            {"title": "Polygons on the coordinate plane: practice", "target_standards": [], "review_standards": []}]},
+        {"name": "Module 3", "lessons": [{"title": "L1", "archived": True, "target_standards": [], "review_standards": []}]},
+    ]
+    assert ct.enrich_units(units, rows) == 3
+    first, second, quiz = units[0]["lessons"]
+    assert first["target_standards"] == ["6.NS.1"] and first["review_standards"] == ["5.NF.4"] and first["i_can"] == "I can divide."
+    assert first["hmh_url"].endswith("x31") and first["textbook"]["title"] == "Understand Fraction Division"
+    assert second["target_standards"] == ["6.NS.1"] and second["hmh_url"].endswith("IM_NL20_G6")   # the teacher's own stay
+    assert "textbook" not in quiz
+    assert units[1]["lessons"][0]["textbook"]["title"] == "Polygons on the Coordinate Plane"    # by title, with no numbers
+    assert "textbook" not in units[2]["lessons"][0]
+    assert ct.enrich_units(units, []) == 0
+
+
+def test_science_units_numbered_in_each_discipline_match_by_title():
+    rows = [_row(1, 1, "Cell Structure and Function"), _row(1, 1, "Circulation in Earth's Atmosphere")]
+    units = [{"name": "Unit 1: Cells", "lessons": [{"title": "Lesson 1 Cell structure and function", "target_standards": []}]}]
+    assert ct.enrich_units(units, rows) == 1 and units[0]["lessons"][0]["textbook"]["title"] == "Cell Structure and Function"
+    units = [{"name": "Unit 1", "lessons": [{"title": "Lesson 1", "target_standards": []}]}]
+    assert ct.enrich_units(units, rows) == 0          # two Unit 1 Lesson 1s and no words to tell them apart
+
+
+def test_saving_readings_splits_hmh_codes_and_the_calendar_takes_them():
+    from psycopg2.extras import Json
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from src.lms_agents.tools.class_pacing import load_pacing
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher, other = _register("textbook"), _register("textbook-other")
+    class_id = _new_class(teacher)
+    _sql("UPDATE classes SET grade_level = '6' WHERE class_id = %s::uuid", class_id)
+    _sql("UPDATE teachers SET state_code = 'OH' WHERE teacher_id = %s::uuid", teacher["teacher_id"])
+    framework, stem = str(uuid.uuid4()), f"T{uuid.uuid4().hex[:6].upper()}"
+    _sql("""INSERT INTO standards_frameworks (framework_id, name, tier, priority, uploaded_by)
+            VALUES (%s::uuid, 'Textbook test', 'custom', 1, %s::uuid)""", framework, teacher["teacher_id"])
+    for code, grade in ((f"6.{stem}.1", "6"), (f"6.{stem}.7a", "6"), (f"5.{stem}.4", "5")):
+        _sql("""INSERT INTO standards (framework_id, code, description, grade_level, subject)
+                VALUES (%s::uuid, %s, 'A textbook fixture.', %s, 'Math')""", framework, code, grade)
+    lesson_id = str(uuid.uuid4())
+    _sql("INSERT INTO class_pacing_maps (class_id, revision, map_data) VALUES (%s::uuid, 1, %s)", class_id, Json({
+        "program": "DeSales calendar", "edition": "2026", "units": [{"id": str(uuid.uuid4()), "name": "Module 3: Fraction Division", "lessons": [
+            {"id": lesson_id, "title": "L2 · Dividing unlike fractions", "objective": "L2", "periods": 1, "target_standards": [],
+             "review_standards": [], "hmh_url": None, "kind": "lesson", "archived": False, "source": "google_drive"}]}]}))
+    client = TestClient(app, headers=_auth(teacher))
+    module = {"kind": "lulia-hmh-reading", "publisher": "hmh", "program": {"id": "IM_NL20_G6", "name": "Into Math: Grade 6"},
+              "lessons": [{"unit_label": "Module 3", "unit_name": "Fraction Division", "label": f"Lesson {n}",
+                           "title": title, "ref": ref} for n, title, ref in ((1, "Understand Fraction Division", REF1),
+                                                                              (2, "Explore Division of Fractions", REF))]}
+    try:
+        saved = client.put(f"/api/v1/textbook/classes/{class_id}/hmh", json={"reading": module})
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["saved"] == 2 and [l["lesson_label"] for l in body["lessons"]] == ["Lesson 1", "Lesson 2"]
+        assert body["pacing"] == {"lessons": 1, "matched": 1}
+        assert not body["lessons"][1]["standards_read"]
+
+        lesson = {**module, "lessons": [], "lesson": {
+            "ref": REF, "unit_label": "Module 3", "unit_name": "Fraction Division", "label": "Lesson 2",
+            "title": "Explore Division of Fractions", "i_can": "I can divide two fractions with unlike denominators.",
+            "standards": [f"OH.Math.5.{stem}.4", f"OH.Math.6.{stem}.1", f"OH.Math.6.{stem}.7a", "OH.Math.9.ZZ.1"],
+            "standards_shown": True}}
+        kept = client.put(f"/api/v1/textbook/classes/{class_id}/hmh", json={"reading": lesson}).json()
+        assert kept["lesson"]["target_standards"] == [f"6.{stem}.1", f"6.{stem}.7a"]
+        assert kept["lesson"]["review_standards"] == [f"5.{stem}.4"]
+        assert kept["lesson"]["unknown_standards"] == ["OH.Math.9.ZZ.1"]
+        assert kept["lessons"][1]["standards_read"] and kept["lessons"][1]["i_can"].startswith("I can divide")
+
+        paced = load_pacing(class_id)["units"][0]["lessons"][0]
+        assert paced["target_standards"] == [f"6.{stem}.1", f"6.{stem}.7a"] and paced["review_standards"] == [f"5.{stem}.4"]
+        assert paced["hmh_url"] == f"https://www.hmhco.com/ui/#/allResources/IM_NL20_G6/pCID/{REF}"
+        assert paced["i_can"].startswith("I can divide") and paced["textbook"]["title"] == "Explore Division of Fractions"
+        assert client.get(f"/api/v1/textbook/classes/{class_id}").json()["pacing"]["matched"] == 1
+
+        stranger = TestClient(app, headers=_auth(other))
+        assert stranger.put(f"/api/v1/textbook/classes/{class_id}/hmh", json={"reading": module}).status_code == 403
+        assert stranger.get(f"/api/v1/textbook/classes/{class_id}").status_code == 403
+        assert client.put(f"/api/v1/textbook/classes/{class_id}/hmh",
+                          json={"reading": {**module, "publisher": "ixl"}}).status_code == 422
+    finally:
+        _sql("DELETE FROM standards WHERE framework_id = %s::uuid", framework)
+        _sql("DELETE FROM standards_frameworks WHERE framework_id = %s::uuid", framework)
+
+
+def test_the_planner_and_the_board_use_the_textbooks_title_and_i_can():
+    from src.lms_agents.tools import day_shape, pacing_week
+    ref = {"date": "2026-12-01", "unit_name": "Module 3", "title": "L2 · Dividing", "objective": "L2", "kind": "lesson",
+           "period_number": 1, "estimated_periods": 1, "source": "google_drive", "i_can": "I can divide two fractions.",
+           "textbook": {"title": "Explore Division of Fractions"}}
+    days = pacing_week.pacing_model_days({"tue": ref}, lambda text: text, drive_text=False)
+    assert days["tue"]["title"] == "Explore Division of Fractions" and days["tue"]["objective"] == "I can divide two fractions."
+    plain = pacing_week.pacing_model_days({"tue": {**ref, "i_can": None, "textbook": None}}, lambda text: text, drive_text=False)
+    assert plain["tue"]["title"] == "Scheduled standards practice"
+    day = {"pacing_lesson": ref, "learning_objectives": ["I can model division."]}
+    assert day_shape.learning_objectives(day) == ["I can divide two fractions.", "I can model division."]

@@ -1328,6 +1328,32 @@ INSERT INTO feature_flags (key, name, description, default_enabled)
 VALUES ('class_pacing', 'Class pacing', 'Plan next week from a class lesson sequence.', false)
 ON CONFLICT (key) DO NOTHING;
 
+-- A class's textbook lessons, read by the teacher's bookmark from HMH Ed (Phase 106, alembic 0050): titles,
+-- numbers, links, the I Can line and HMH's standards as the class's catalog writes them. No student data.
+CREATE TABLE IF NOT EXISTS class_textbook_lessons (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    publisher TEXT NOT NULL,
+    program_id TEXT NOT NULL,
+    program_name TEXT NOT NULL,
+    lesson_ref TEXT NOT NULL,
+    unit_label TEXT NOT NULL DEFAULT '',
+    unit_name TEXT NOT NULL DEFAULT '',
+    unit_number INT,
+    lesson_label TEXT NOT NULL DEFAULT '',
+    lesson_number INT,
+    title TEXT NOT NULL,
+    hmh_url TEXT NOT NULL,
+    i_can TEXT,
+    target_standards JSONB NOT NULL DEFAULT '[]'::jsonb,
+    review_standards JSONB NOT NULL DEFAULT '[]'::jsonb,
+    unknown_standards JSONB NOT NULL DEFAULT '[]'::jsonb,
+    standards_read_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, publisher, lesson_ref)
+);
+
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;
 

@@ -1,0 +1,43 @@
+"""A class's textbook lessons, from the teacher's own HMH Ed pages (Phase 106).
+
+The 🟧 Lulia bookmark reads an HMH program's module page or a lesson's page in the teacher's browser and hands the
+reading to Lulia's Add from HMH page, which sends it here for the class the teacher chose. No model call, no
+request to HMH, no student data: titles, numbers, links, the I Can line and HMH's standards.
+"""
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.class_pacing import PacingProblem
+from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_reading
+
+router = APIRouter(prefix="/textbook", tags=["Textbook"])
+
+
+class ReadingIn(BaseModel):
+    reading: dict[str, Any]
+
+
+def _answer(work, *args):
+    try:
+        return work(*args)
+    except PacingProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except TextbookProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+
+
+@router.get("/classes/{class_id}")
+def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """The class's textbook lessons, and how many of its pacing lessons name one."""
+    return _answer(list_lessons, str(class_id), teacher_id)
+
+
+@router.put("/classes/{class_id}/hmh")
+def save_hmh(class_id: UUID, body: ReadingIn, teacher_id: str = Depends(require_teacher)):
+    """Keep what the bookmark read on an HMH module page (its lessons) or a lesson page (I Can and standards)."""
+    return _answer(save_reading, str(class_id), teacher_id, body.reading)
