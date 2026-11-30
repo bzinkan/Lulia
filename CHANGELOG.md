@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 116 — The newest bookmark, in Settings (2026-11-30)
+
+Brian found no easy way to update the 🟧 Lulia bookmark after a fix: the setup screens hide once a class has data.
+
+- **Settings › 🟧 Lulia bookmark** (`components/bookmarks/LuliaBookmark.jsx`, `/settings#bookmark`) always has the newest one to drag or copy, says whether this computer's is up to date, older or not set up, and lists what is new since the one it has (`BOOKMARK_CHANGES`). Copying it also updates the old one in place: right-click, Edit, paste over the URL.
+- **Lulia knows which one was clicked.** From version 6 the bookmark says its version to the HMH and IXL pages (`sawBookmark`); one that says nothing is older, even if the teacher told Lulia they had the newest, because an old one may still be on the bar beside it. The page it opened says so in one line, with a link to Settings in a new tab so a run is never left, and clicking the newest settles it. On OptionC the copied scores carry the newest number, and an older bookmark says so in its panel.
+- The HMH, IXL and gradebook setups share one memory of it (`keepBookmark`, `bookmarkHere`) and point to Settings.
+
+Dashboard only. Version 6, so it is dragged once more. Raise `LULIA_BOOKMARK_VERSION` with a line in `BOOKMARK_CHANGES` whenever the bookmark's own code changes; a test checks it. Tests: `dashboard/tests/luliaBookmark.test.mjs`, `schoolFill.test.mjs`.
+
 ## Phase 115 — Calendar days with no lesson number, matched to HMH lessons (2026-11-30)
 
 Brian's 5th grade calendar says "Adding fractions · Unlike denominators", so 0 of its 56 lessons matched HMH and no day had its student book pages. He asked for the match to be built: Lulia suggests, he accepts or changes.

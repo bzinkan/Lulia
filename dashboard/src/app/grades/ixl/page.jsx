@@ -9,7 +9,8 @@ import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
-import { LULIA_BOOKMARK_READY, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
+import { bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
@@ -20,7 +21,6 @@ import {
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
 const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
-const BOOKMARK_READY = LULIA_BOOKMARK_READY;
 const matchKey = (classId) => `lulia.ixl.match.${classId}`;
 const plainError = (e) => {
   const raw = String(e?.message || '').replace(/^API \d+: /, '');
@@ -42,9 +42,9 @@ function Setup({ onFile }) {
   const link = useRef(null);
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
-  useEffect(() => { try { setReady(window.localStorage.getItem(BOOKMARK_READY) === '1'); } catch { /* private mode */ } }, []);
+  useEffect(() => { setReady(bookmarkHere(window.localStorage).onBar); }, []);
   useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
-  const keep = (value) => { setReady(value); try { window.localStorage.setItem(BOOKMARK_READY, value ? '1' : '0'); } catch { /* private mode */ } };
+  const keep = (value) => { setReady(value); keepBookmark(window.localStorage, value); };
   async function copy() {
     try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
   }
@@ -86,7 +86,7 @@ function Setup({ onFile }) {
       </ol>
       {ready && (
         <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-          The bookmark is on your bar on this computer.{' '}
+          The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
           <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
         </p>
       )}
@@ -170,6 +170,7 @@ function AddFromIxl() {
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
+  const [oldBookmark, setOldBookmark] = useState(false);  // the one just clicked in IXL is older than the newest
   const [anywayFor, setAnywayFor] = useState(null);       // the class and reading the teacher said to add another grade's skills to
   const [chosenFor, setChosenFor] = useState(null);
   const [doneIds, setDoneIds] = useState([]);
@@ -191,6 +192,7 @@ function AddFromIxl() {
     try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
     function hear(e) {
       if (!IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
+      setOldBookmark(sawBookmark(window.localStorage, e.data.bookmark).old);
       const clean = readGrid(e.data.grid);
       if (clean) { setGrid(clean); setResult(null); setError(''); } else setError('What came from IXL was not a Score Grid Lulia can read.');
     }
@@ -439,14 +441,12 @@ function AddFromIxl() {
 
       {!grid && <Setup onFile={readFile} />}
 
+      {oldBookmark && !grid?.outdated && <OldBookmark />}
+
       {grid?.outdated && (
         <div role="status" className="rounded-2xl p-4 text-[13.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
           <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it misses some of what Lulia reads now (IXL&apos;s stars and standards).
-          Replace it once: right-click <b>{IXL_BOOKMARK_NAME}</b> on your bookmarks bar and choose <b>Delete</b>, then{' '}
-          <button type="button" className="font-extrabold underline" onClick={() => {
-            try { window.localStorage.setItem(BOOKMARK_READY, '0'); } catch { /* private mode */ }
-            setGrid(null); setResult(null);
-          }}>drag the new one up</button>{' '}and click it on your Score Grid again.
+          Replace it once: <NewestBookmarkLink /> Then click it on your Score Grid again.
         </div>
       )}
 

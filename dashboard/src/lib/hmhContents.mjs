@@ -34,6 +34,7 @@ export const LESSON_PATH = /^https:\/\/www\.hmhco\.com\/ui\/#\/allResources\/[A-
 // running while it moves through HMH's screens; each step waits for the screen it asked for, a quarter second at a time.
 export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   var LULIA = '__LULIA_ORIGIN__';
+  var VERSION = Number('__LULIA_VERSION__') || 0;
   var say = function (m) { window.alert('Lulia: ' + m); };
   var BOOK = location.pathname.match(/^\/content\/(.+?)\/epub\/([A-Za-z0-9_.-]+)\/?$/);
   if (!/(^|\.)hmhco\.com$/.test(location.hostname) || (!BOOK && location.pathname.indexOf('/ui') !== 0)) {
@@ -254,7 +255,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   var gathered = false;
   var hello = function () {
     if (!ready || !gathered) { return; }
-    post({ type: 'lulia-hmh-hello', version: 3, reading: initial, at: here() });
+    post({ type: 'lulia-hmh-hello', version: 3, bookmark: VERSION, reading: initial, at: here() });
   };
   var hear = function (e) {
     if (e.origin !== LULIA || e.source !== w || !e.data) { return; }
@@ -307,7 +308,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     };
     gathered = true;
     initial = null;
-    hello = function () { if (ready && gathered) { post({ type: 'lulia-hmh-hello', version: 4, mode: 'book', reading: null, at: here() }); } };
+    hello = function () { if (ready && gathered) { post({ type: 'lulia-hmh-hello', version: 4, bookmark: VERSION, mode: 'book', reading: null, at: here() }); } };
     note('Lulia is reading the contents pages of ' + title + '... (click here to stop)');
     turn();
     return;
