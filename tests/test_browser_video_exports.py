@@ -15,9 +15,12 @@ from src.lms_agents.inngest.client import inngest_client
 from src.lms_agents.routers import google_exports as export_routes
 from src.lms_agents.tools import create_orchestrator, google_exports, storage, youtube_worksheet
 from src.lms_agents.tools.browser_video import YouTubeLesson
+from src.lms_agents.tools.google_integration_sync import transaction
 
 
 def test_saved_video_sheet_exports_its_prompts_and_source_without_keys(browser, drive_on, monkeypatch):
+    with transaction() as cur:
+        cur.execute("UPDATE classes SET name='Science', subject='Science' WHERE class_id=%s", (browser.classroom,))
     browser.client.app.include_router(export_routes.router)
     lesson = YouTubeLesson("tEsT12345Ab", "A forest food web",
                            "The film follows a beetle eating a fallen leaf. A robin then eats the beetle.",
@@ -33,6 +36,7 @@ def test_saved_video_sheet_exports_its_prompts_and_source_without_keys(browser, 
     assert made.is_success, made.text
     aid = made.json()["assignment_id"]
     work = enqueue.await_args.args[0].data["work_order"]
+    assert work["subject"] == "Science"
     path = f"/assignments/{aid}/student-slides"
     pending = browser.client.get(path, headers=browser.headers)
     assert pending.status_code == 409 and "ready" in pending.json()["error"]
