@@ -1,6 +1,6 @@
 """A Drive pacing guide sets the week; a Drive school calendar offers its days off (Phase 74)."""
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -57,7 +57,7 @@ def _map(lessons):
 
 
 def test_the_sheets_dates_decide_the_week_and_undated_maps_keep_their_order():
-    week = [date(2026, 11, 30) + __import__("datetime").timedelta(days=i) for i in range(5)]
+    week = [date(2026, 11, 30) + timedelta(days=i) for i in range(5)]
     dated = _map([
         ("old", 1, "pending", "2026-11-16"), ("ratio", 2, "pending", "2026-11-30"),
         ("rates", 1, "pending", "2026-12-02"), ("quiz", 1, "pending", "2026-12-03"), ("next", 2, "pending", None),
@@ -195,3 +195,89 @@ def test_a_map_made_another_way_is_never_replaced_from_next_week(monkeypatch):
         sync.use_drive_pacing(teacher["teacher_id"], source_id)
     assert refused.value.code == "pacing_exists"
     assert class_pacing.load_pacing(class_id)["program"] == "HMH"
+
+
+def test_a_curriculum_save_keeps_a_calendars_dates_and_a_drive_resync_replaces_them(monkeypatch):
+    """Phase 110: the Curriculum editor sends no dates, and every save used to drop the ones Drive gave."""
+    from psycopg2.extras import Json
+    from src.lms_agents.main import app
+    from src.lms_agents.tools import calendar_grid, google_connections
+    from tests.test_lesson_days import MODULE_11
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("drive-dates")
+    class_id = _new_class(teacher)
+    _sql("INSERT INTO teacher_feature_overrides VALUES (%s::uuid, 'class_pacing', true)", teacher["teacher_id"])
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider == "drive")
+    _sql("""INSERT INTO google_integration_connections
+            (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision)
+            VALUES (%s,'drive','fixture','teacher@example.test','fixture','{}',gen_random_uuid())""", teacher["teacher_id"])
+    source_id = _sql("""INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url, version, data)
+                        VALUES (gen_random_uuid(), %s, 'drive', %s, 'cal', 'Calendar', 'https://docs.google.com/c', '1', %s)
+                        RETURNING id::text""", teacher["teacher_id"], class_id,
+                     Json({"pacing": calendar_grid.dated_pacing(MODULE_11), "planner": {"days": 10}}))[0][0]
+    client = TestClient(app, headers=_auth(teacher))
+    path = f"/api/v1/classes/{class_id}/pacing"
+
+    def use_drive():
+        used = client.post(f"/api/v1/integrations/google/sources/{source_id}/pacing/use")
+        assert used.status_code == 200, used.text
+
+    def dates():
+        return {lesson["title"]: (lesson.get("planned_date"), lesson.get("planned_dates"))
+                for unit in client.get(path).json()["units"] for lesson in unit["lessons"]}
+
+    def save(changes=None):
+        """What the Curriculum page sends (pacingSaveBody): a lesson's words and no dates."""
+        shown = client.get(path).json()
+        fields = ("id", "title", "objective", "periods", "target_standards", "review_standards", "hmh_url", "kind", "archived", "source")
+        saved = client.put(path, json={
+            "revision": shown["revision"], "program": shown["program"], "edition": shown["edition"],
+            "units": [{"id": unit["id"], "name": unit["name"], "lessons": [
+                {key: lesson[key] for key in fields} | (changes or {}).get(lesson["title"], {}) for lesson in unit["lessons"]]}
+                for unit in shown["units"]]})
+        assert saved.status_code == 200, saved.text
+        return saved.json()
+
+    def planned(monday):
+        week = [monday + timedelta(days=i) for i in range(5)]
+        options = pacing_week.pacing_options(class_pacing.load_pacing(class_id), week)
+        titles = {lesson["id"]: lesson["title"] for lesson in options["lessons"]}
+        return [titles.get(day["lesson_id"]) for day in options["days"]]
+
+    use_drive()
+    from_drive = dates()
+    assert from_drive["L3 find distance"] == ("2026-12-04", ["2026-12-04", "2026-12-07"])
+    assert from_drive["test"] == ("2026-12-11", None)
+    week = planned(date(2026, 12, 7))
+    assert week == ["L3 find distance", "L4 find perimeter", "L4 find perimeter", "review", "test"]
+
+    # Saved as it was, then again with a lesson renamed, one given another period and one archived.
+    assert save()["drive_source"]["id"] == source_id
+    assert dates() == from_drive and planned(date(2026, 12, 7)) == week
+    save({"L4 find perimeter": {"title": "L4 perimeter and area"}, "L2 graph polygons": {"periods": 3}, "review": {"archived": True}})
+    edited = dates()
+    assert edited["L4 perimeter and area"] == from_drive["L4 find perimeter"]
+    assert edited["L2 graph polygons"] == ("2026-12-02", None)          # its two days no longer agree with three periods
+    assert edited["L3 find distance"] == from_drive["L3 find distance"] and edited["review"] == from_drive["review"]
+    assert planned(date(2026, 12, 7)) == ["L3 find distance", "L4 perimeter and area", "L4 perimeter and area", None, "test"]
+
+    # The calendar moves: a Drive re-sync replaces every date, and one it no longer has goes.
+    moved = {date(2026, 11, 30): ["Module 11", "Coordinate planes", "L1"], date(2026, 12, 1): ["L2 graph polygons"],
+             date(2026, 12, 2): ["L2 graph polygons"], date(2026, 12, 9): ["L3 find distance"],
+             date(2026, 12, 10): ["L3 find distance"], date(2026, 12, 14): ["test"]}
+    pacing = calendar_grid.dated_pacing(moved)
+    del pacing["units"][0]["lessons"][-1]["planned_date"]
+    _sql("UPDATE google_integration_sources SET version = '2', data = %s WHERE id = %s",
+         Json({"pacing": pacing, "planner": {"days": 6}}), source_id)
+    before = {lesson["title"]: lesson["id"] for unit in client.get(path).json()["units"] for lesson in unit["lessons"]}
+    use_drive()
+    after = client.get(path).json()
+    ids = {lesson["title"]: lesson["id"] for unit in after["units"] for lesson in unit["lessons"] if not lesson["archived"]}
+    assert all(ids[title] == before[title] for title in ("L2 graph polygons", "L3 find distance", "test"))    # the same lessons
+    resynced = {lesson["title"]: (lesson.get("planned_date"), lesson.get("planned_dates"))
+                for unit in after["units"] for lesson in unit["lessons"] if not lesson["archived"]}
+    assert resynced["L2 graph polygons"] == ("2026-12-01", ["2026-12-01", "2026-12-02"])
+    assert resynced["L3 find distance"] == ("2026-12-09", ["2026-12-09", "2026-12-10"])
+    assert resynced["test"] == (None, None)
