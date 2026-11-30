@@ -53,6 +53,10 @@ test('the chooser takes files only, several at once, in a list, from Drive and s
     assert.equal(view.includeFolders, true);
     assert.equal(view.selectFolders, false);
     assert.ok(view.mimeTypes.includes(fileMime));
+    // Word and Excel files uploaded to Drive, beside Google's own formats (Phase 120).
+    for (const kind of ['wordprocessingml.document', 'spreadsheetml.sheet']) {
+      assert.ok(view.mimeTypes.includes(`application/vnd.openxmlformats-officedocument.${kind}`));
+    }
     assert.ok(!view.mimeTypes.includes(folderMime));
     assert.equal(view.mode, 'list');
     assert.equal(view.parent, undefined);

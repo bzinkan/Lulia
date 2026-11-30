@@ -170,6 +170,8 @@ function loadPicker() {
 const planningFileTypes = [
   'application/vnd.google-apps.document',
   'application/vnd.google-apps.spreadsheet',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/csv',
   'application/pdf',
 ];

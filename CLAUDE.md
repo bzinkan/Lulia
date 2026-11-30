@@ -191,6 +191,7 @@ src/lms_agents/
 │   ├── teacher_guide.py            # Phase 119: a guide to a day's direct instruction: written, checked, Sunburst art
 │   ├── teacher_guide_pages.py      # Phase 119: the guide on paper and its pictures for the board, no model
 │   ├── equation_check.py           # Phase 119: whether a number sentence is true, in exact fractions
+│   ├── office_reader.py            # Phase 120: Word and Excel files from Drive as the text a Doc or Sheet gives, no model
 │   ├── sheet_editor.py             # Phase 112: a teacher's own edit of a sheet, saved as a new version, no model
 │   ├── ixl_grades.py               # Phase 104: IXL skills as gradebook columns, by the class's SmartScore or questions goal
 │   ├── trouble_notes.py            # Phase 102: what a student had trouble with on a paper (code), and a suggested report comment
@@ -389,6 +390,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | 117 | **A warm-up sheet, and messages that keep their word** (2026-11-30; Brian asked for a 4 question warm-up sheet; the plan said one and no sheet was made). Pack setup has Warm-up, with its own count: a half page every day that reviews the lesson before, written from the plan's own Warm-up step. What a teacher adds, drops or recounts by message stays, a day changed by message keeps all its sheets, and code says what changed. What Next Week makes is kept on the class. Fixed: the sheet editor let an exit ticket pass the 5 questions it prints. Tests: `tests/test_warm_up.py`. |
 | 118 | **Tell Lulia what to change in a built pack** (2026-11-30; Brian looked for the preview's box after his pack was built). Under the pack: edit, add, take out or remake a sheet by message, with what really happened and Undo. Used sheets stay (`tools/pack_changes.py`). Tests: `tests/test_pack_changes.py`. |
 | 119 | **A teacher guide for direct instruction, with board pictures** (2026-11-30; Brian: on a day he teaches and students need no worksheet he still wants a guide and Sunburst pictures; built from a mockup he approved). A Teacher guide choice in Pack setup makes one for every day with direct instruction: what to say, write and ask step by step, the mistake to expect, practice answers, words, a quick check, and strips to cut when the lesson needs them. Show on the board steps through its pictures after the day's objectives; they also save to Google Slides and PowerPoint. Changed by message on its page or in the pack's box. Not offered on Create. Tests: `tests/test_teacher_guide.py` (87). |
+| 120 | **Word and Excel files from Google Drive** (2026-11-30; Brian's chooser hid files a teacher keeps as Word or Excel). Choose from Google Drive offers .docx and .xlsx. Drive cannot export them, so Lulia downloads each and reads it by code (`tools/office_reader.py`): Word as the markdown a Doc gives, the first visible Excel sheet as the CSV a Sheet gives, with dates as the sheet shows them. Every later reader is unchanged (pacing, unit guide, month grid, days off, passages). Not checked against real Drive or a file made in Microsoft Office. Tests: `tests/test_drive_office_files.py`. |
 
 ## Local Development
 

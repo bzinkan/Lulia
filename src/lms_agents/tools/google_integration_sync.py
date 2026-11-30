@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from psycopg2.extras import execute_values, Json, RealDictCursor
 
-from src.lms_agents.tools import calendar_grid, unit_guide
+from src.lms_agents.tools import calendar_grid, office_reader, unit_guide
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -27,7 +27,11 @@ MAX_SOURCE_BYTES = 8_000_000
 DRIVE_DOC = "application/vnd.google-apps.document"
 DRIVE_SHEET = "application/vnd.google-apps.spreadsheet"
 DRIVE_FOLDER = "application/vnd.google-apps.folder"
-MIMES = {DRIVE_DOC, DRIVE_SHEET, "text/csv", "application/pdf"}
+WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TABLE_MIMES = {DRIVE_SHEET, EXCEL, "text/csv"}   # read as rows; every other file is read as a document
+PARSED_MIMES = {WORD, EXCEL, "application/pdf"}
+MIMES = TABLE_MIMES | PARSED_MIMES | {DRIVE_DOC}
 DRIVE_FIELDS = "id,name,mimeType,version,modifiedTime,trashed"
 DATE_PATTERN = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
 STANDARD_PATTERN = re.compile(
@@ -241,7 +245,7 @@ def _q(value: str) -> str:
 def drive_file(raw: dict) -> dict:
     mime = raw.get("mimeType")
     if (mime not in MIMES and mime != DRIVE_FOLDER) or raw.get("trashed") or not raw.get("id"):
-        raise SyncError("unsupported_file", "Choose a folder, Google Doc, Google Sheet, CSV, or text PDF.")
+        raise SyncError("unsupported_file", "Choose a folder, Google Doc, Google Sheet, Word or Excel file, CSV, or text PDF.")
     file_id = str(raw["id"])
     return {
         "id": file_id, "name": str(raw.get("name", "Drive file"))[:300],
@@ -919,6 +923,19 @@ def _pdf_text(body: bytes) -> str:
     return "\n".join(lines)
 
 
+def _file_text(mime: str, body: bytes) -> str:
+    """The text of a downloaded Word, Excel or PDF file. Drive exports its own formats as
+    text, but cannot export an uploaded file, so Lulia reads it itself (Phase 120)."""
+    try:
+        if mime == WORD:
+            return office_reader.word_markdown(body)
+        if mime == EXCEL:
+            return office_reader.excel_csv(body)
+    except office_reader.OfficeFileError as exc:
+        raise SyncError(exc.code, str(exc)) from None
+    return _pdf_text(body)
+
+
 def _calendar_card(item: dict, calendar: dict) -> dict:
     return {
         "key": f"calendar:{item['version']}", "kind": "calendar", "title": "Add your school's days off",
@@ -965,13 +982,14 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
         })
     else:
         response = await api.request("GET", base, params={"alt": "media", "supportsAllDrives": "true"})
-    content = await asyncio.to_thread(_pdf_text, response.content) if mime == "application/pdf" else response.text
+    # Google's exports are already text; a file that has to be parsed is, off the event loop.
+    content = await asyncio.to_thread(_file_text, mime, response.content) if mime in PARSED_MIMES else response.text
     try:
-        data = drive_signals(content, is_csv=mime in {DRIVE_SHEET, "text/csv"})
+        data = drive_signals(content, is_csv=mime in TABLE_MIMES)
     except (csv.Error, ValueError):
         raise SyncError("unreadable_source", "This Google source could not be parsed.") from None
     previous = source.get("data") or {}
-    planner = None if mime in {DRIVE_SHEET, "text/csv"} else calendar_grid.read_planner(content)
+    planner = None if mime in TABLE_MIMES else calendar_grid.read_planner(content)
     if planner:
         return _planner_result(item, data, previous, planner, content)
     if not data["pacing"] and looks_like_school_calendar(content, item["name"]):
@@ -982,7 +1000,7 @@ async def _read_drive(api: GoogleAPI, source: dict) -> tuple[dict, dict | None, 
             if calendar != previous.get("calendar"):
                 return item, data, [_calendar_card(item, calendar)]
             return item, data, []
-    if mime != DRIVE_SHEET and mime != "text/csv" and content.strip():
+    if mime not in TABLE_MIMES and content.strip():
         data["_text"] = content   # kept for the class's knowledge base, never stored with the source
     data["changes"] = {
         key: {"before": len(previous.get(key, [])), "after": len(data[key])}
@@ -1069,7 +1087,7 @@ def _drive_path(source_id) -> str:
 
 
 def _sections(text: str) -> list[dict]:
-    """Split a Doc's markdown or a PDF's text at its headings, for chunking."""
+    """Split a Doc's or Word file's markdown, or a PDF's text, at its headings, for chunking."""
     sections, heading, lines = [], None, []
     for line in text.splitlines():
         match = re.match(r"^\s*#{1,6}\s+(.+)", line)
@@ -1085,7 +1103,7 @@ def _sections(text: str) -> list[dict]:
 
 
 def ground_drive_text(teacher_id: str, source: dict, item: dict, text: str) -> int:
-    """Keep a linked Doc's or PDF's text in the class's own knowledge base, so sheets
+    """Keep a linked Doc's, Word file's or PDF's text in the class's own knowledge base, so sheets
     for the class can follow the teacher's plans (Phase 77).
 
     Names on the teacher's class lists become STUDENT_ tokens before anything is
