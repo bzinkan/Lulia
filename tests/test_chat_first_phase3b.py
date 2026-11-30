@@ -118,8 +118,8 @@ def test_deck_slides_follow_the_sheet():
     assert content["deck"]["slide_count"] == 15
     practice = [s for s in student if s["kind"] == "practice"]
     assert [s["n"] for s in practice] == list(range(1, 9))
-    assert "Compare 2/3 and 3/4" in practice[0]["body"] and "Your answer" in practice[0]["body"] and "<svg" in practice[0]["body"]
-    assert "3/4" not in practice[0]["body"].split("Your answer")[0].split("</div>")[-1]   # no answer on the student slide
+    assert "Compare 2/3 and 3/4" in practice[0]["body"] and "Final answer" in practice[0]["body"] and "<svg" in practice[0]["body"]
+    assert ">3/4</div>" not in practice[0]["body"]   # no answer on the student slide
     objective = student[1]
     assert "I can compare" in objective["body"] and "numerator" in objective["body"] and "benchmark" in objective["body"]
     teach = [s for s in student if s["kind"] == "teach"]
@@ -146,7 +146,7 @@ def test_slide_deck_renders_pages_and_notes_pages():
     rubric = _rubric(content)
     student = tr.render_template("slide_deck", content)
     assert student.count('class="slide-page"') == 15 and "size: 13.333in 7.5in" in student
-    assert '<div class="slide">' in student and "Your answer" in student and "Answer key" not in student
+    assert '<div class="slide">' in student and "Show your work" in student and "Answer key" not in student
     teacher = tr.render_template("slide_deck", content, answer_key=True)
     assert teacher.count('class="notes-page"') == 16 and "size: letter" in teacher
     assert "Start with the strips" in teacher and "teacher notes" in teacher and "Teacher Notes" in teacher
