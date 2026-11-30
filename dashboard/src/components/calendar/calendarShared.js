@@ -32,7 +32,9 @@ const MATERIALS = {
   study_guide:     ['G', '#4E8C96', 'Study guide'],
   own_sheet:       ['Y', '#9A6B4E', 'Your own sheet'],
 };
-export function materialKind(templateId) {
+export function materialKind(templateId, delivery) {
+  // Student slides are a sheet of questions given as slides (Phase 85).
+  if (delivery === 'student_slides') return ['S', '#DAB04E', 'Student slides'];
   if (MATERIALS[templateId]) return MATERIALS[templateId];
   const label = String(templateId || 'Material').replace(/_/g, ' ');
   return [label.charAt(0).toUpperCase(), '#9A8678', label.charAt(0).toUpperCase() + label.slice(1)];

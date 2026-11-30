@@ -12,7 +12,7 @@ import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
 from psycopg2.extras import RealDictCursor, Json
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.assignment_crew import (
     run_assignment_crew,
@@ -130,6 +130,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
             (source.get("work_order") or {}).get("topic")
             if isinstance(source.get("work_order"), dict) else None
         ) or source.get("title") or "",
+        **({"delivery": source["work_order"]["delivery"]}
+           if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
         "revision_action": action,
         "revision_notes": notes or "",
         "revision_instructions": REVISION_ACTIONS[action],
@@ -520,6 +522,9 @@ async def get_assignment(
     d = dict(row)
     from src.lms_agents.tools.fraction_worksheet import can_refresh
     d["can_refresh_fraction_layout"] = str(teacher_id) == str(row["teacher_id"]) and can_refresh(d)
+    if str(teacher_id) == str(row["teacher_id"]):
+        from src.lms_agents.tools.sheet_editor import editor_view
+        d["editor"] = editor_view(d)        # what clicking the sheet opens (Phase 112)
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
     # the owner's internal identifiers.
     if str(teacher_id) != str(row["teacher_id"]):
@@ -635,6 +640,88 @@ async def revise_assignment(
     }
 
 
+def _sheet_source(conn, assignment_id) -> dict | None:
+    """The row a refine or an edit starts from."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute(
+        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
+                  a.title, a.output_template_id, a.output_format, a.design_theme,
+                  a.standards_ids, a.answer_key, a.qa_report, a.status,
+                  a.content_json, a.work_order, a.pack_id, a.version, a.file_paths, a.key_corrections, a.assigned_date,
+                  c.subject AS class_subject, c.grade_level AS class_grade
+           FROM assignments a
+           LEFT JOIN classes c ON c.class_id = a.class_id
+           WHERE a.assignment_id = %s::uuid""",
+        (str(assignment_id),),
+    )
+    row = cur.fetchone()
+    cur.close()
+    return dict(row) if row else None
+
+
+def _take_place_in_plan(source: dict, result: dict, action: str) -> bool:
+    """The new version stands where the old one stood in its week's pack."""
+    if not (result.get("applied") and source.get("plan_id")):
+        return False
+    try:
+        from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
+        return bool(replace_plan_progress_assignment(
+            str(source["plan_id"]), str(source["assignment_id"]), result["assignment_id"], action,
+        ))
+    except Exception as exc:  # noqa: BLE001 - the new version itself was stored
+        log.warning(f"[Assignments] plan replacement after {action} failed: {exc}")
+        return False
+
+
+class EditedQuestion(BaseModel):
+    from_number: Optional[int] = Field(default=None, alias="from")     # its number on the sheet; None for a new one
+    question_text: str = Field(default="", max_length=8000)
+    answer: str = Field(default="", max_length=4000)
+    choices: Optional[list[str]] = Field(default=None, max_length=40)
+    drop_drawing: bool = False
+
+
+class EditRequest(BaseModel):
+    """The whole sheet as the teacher left it, in order; a question left out is removed."""
+    title: Optional[str] = Field(default=None, max_length=1000)
+    instructions: Optional[str] = Field(default=None, max_length=4000)
+    questions: list[EditedQuestion] = Field(max_length=100)
+    lulia_adds: int = Field(default=0, ge=0, le=50)
+
+
+@router.post("/{assignment_id}/edit")
+@limiter.limit("30/minute")
+def edit_assignment_endpoint(
+    request: Request,
+    assignment_id: UUID,
+    req: EditRequest,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Save a teacher's own edit of a sheet as a new version (Phase 112). No model call unless
+    they ask Lulia to write more questions. The sheet they had is kept."""
+    from src.lms_agents.tools.assignment_refiner import RefineFailed, RefineUnavailable
+    from src.lms_agents.tools.sheet_editor import EditProblem, edit_sheet
+
+    source = _sheet_source(conn, assignment_id)
+    if not source:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, source["teacher_id"])
+    edit = {"title": req.title, "instructions": req.instructions, "lulia_adds": req.lulia_adds,
+            "questions": [{**q.model_dump(), "from": q.from_number} for q in req.questions]}
+    try:
+        result = edit_sheet(source, str(teacher_id), edit)
+    except RefineUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except EditProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RefineFailed as exc:
+        log.error(f"[Assignments] edit failed for {assignment_id}: {exc}")
+        return JSONResponse({"error": "Lulia couldn't write the new questions just now. Nothing was saved."}, status_code=502)
+    result["plan_replaced"] = _take_place_in_plan(source, result, "edit")
+    return result
+
+
 class RefineRequest(BaseModel):
     message: str = ""
     class_id: Optional[str] = None            # accepted for parity with the chat orchestrator; unused today
@@ -672,20 +759,7 @@ async def refine_assignment_endpoint(
                 req.question_count, req.refresh_fraction_layout)):
         return JSONResponse({"error": "Say what to change."}, status_code=400)
 
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
-                  a.title, a.output_template_id, a.output_format, a.design_theme,
-                  a.standards_ids, a.answer_key, a.qa_report, a.status,
-                  a.content_json, a.work_order, a.pack_id, a.version, a.file_paths, a.key_corrections, a.assigned_date,
-                  c.subject AS class_subject, c.grade_level AS class_grade
-           FROM assignments a
-           LEFT JOIN classes c ON c.class_id = a.class_id
-           WHERE a.assignment_id = %s::uuid""",
-        (str(assignment_id),),
-    )
-    source = cur.fetchone()
-    cur.close()
+    source = _sheet_source(conn, assignment_id)
     if not source:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     assert_owner_or_403(teacher_id, source["teacher_id"])
@@ -708,15 +782,7 @@ async def refine_assignment_endpoint(
         log.error(f"[Assignments] refine failed for {assignment_id}: {exc}")
         return JSONResponse({"error": str(exc)}, status_code=502)
 
-    result["plan_replaced"] = False
-    if result.get("applied") and req.replace_in_plan and source.get("plan_id"):
-        try:
-            from src.lms_agents.crews.planning_crew import replace_plan_progress_assignment
-            result["plan_replaced"] = replace_plan_progress_assignment(
-                str(source["plan_id"]), str(assignment_id), result["assignment_id"], "refine",
-            )
-        except Exception as exc:  # noqa: BLE001 - the refine itself succeeded
-            log.warning(f"[Assignments] plan replacement after refine failed: {exc}")
+    result["plan_replaced"] = req.replace_in_plan and _take_place_in_plan(source, result, "refine")
     return result
 
 

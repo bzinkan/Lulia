@@ -1269,7 +1269,8 @@ def replace_plan_progress_assignment(
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s::uuid", (plan_id,))
+        # A week that was started over keeps no progress, and editing a sheet it left must not bring it back.
+        cur.execute("SELECT plan_data FROM lesson_plans WHERE plan_id = %s::uuid AND status <> 'discarded'", (plan_id,))
         row = cur.fetchone()
         if not row:
             return False
@@ -1329,7 +1330,7 @@ def finalize_plan(plan_id: str) -> dict:
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("UPDATE lesson_plans SET status = %s WHERE plan_id = %s", (status, plan_id))
+        cur.execute("UPDATE lesson_plans SET status = %s WHERE plan_id = %s AND status <> 'discarded'", (status, plan_id))
         conn.commit()
     finally:
         cur.close()

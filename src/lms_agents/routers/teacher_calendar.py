@@ -201,8 +201,11 @@ async def calendar_days(
                )
                SELECT DISTINCT ON (fam.root_id, a.output_template_id)
                       a.assignment_id, a.title, a.output_template_id, a.version,
-                      fam.day, a.created_at
+                      fam.day, a.created_at,
+                      COALESCE(a.work_order->>'delivery', CASE WHEN a.output_template_id = made.output_template_id
+                          THEN made.work_order->>'delivery' END) AS delivery
                FROM fam JOIN assignments a ON a.assignment_id = fam.assignment_id
+               JOIN assignments made ON made.assignment_id = fam.root_id
                WHERE a.status = 'complete'
                ORDER BY fam.root_id, a.output_template_id, COALESCE(a.version, 1) DESC, a.created_at DESC""",
             (str(class_id), teacher_id, first, last, teacher_id),
@@ -214,6 +217,7 @@ async def calendar_days(
                 "title": row["title"],
                 "output_template_id": row["output_template_id"],
                 "version": row["version"],
+                "delivery": row["delivery"],
             })
 
         # What the class's linked Classroom courses have due, as Lulia last read

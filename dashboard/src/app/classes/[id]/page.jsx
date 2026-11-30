@@ -80,7 +80,7 @@ function Week({ classId }) {
                   : <p className="text-[12px] mb-1.5" style={{ color: 'var(--text-light)' }}>No lesson planned</p>}
                 <ul className="space-y-1">
                   {day.materials.map((m) => {
-                    const [letter, colour] = materialKind(m.output_template_id);
+                    const [letter, colour] = materialKind(m.output_template_id, m.delivery);
                     return (
                       <li key={m.assignment_id}>
                         <Link href={`/assignments/${m.assignment_id}`} className="flex items-center gap-1.5 text-[12px] hover:underline" style={{ color: 'var(--text-mid)' }}>
@@ -126,7 +126,7 @@ function Materials({ classId }) {
       {items.length === 0 ? <Empty>Nothing here yet. Print a sheet for this class, or make one on Create.</Empty> : (
         <ul className="rounded-card overflow-hidden" style={panel}>
           {items.map((m, index) => {
-            const [letter, colour, label] = materialKind(m.output_template_id);
+            const [letter, colour, label] = materialKind(m.output_template_id, m.delivery);
             const printable = m.kind === 'sheet';
             return (
               <li key={m.assignment_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5" style={index ? { borderTop: '1px solid var(--border)' } : undefined}>

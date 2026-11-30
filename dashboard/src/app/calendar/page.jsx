@@ -88,7 +88,7 @@ function LessonCard({ lesson, onOpen }) {
 }
 
 function MaterialRow({ m }) {
-  const [letter, color, label] = materialKind(m.output_template_id);
+  const [letter, color, label] = materialKind(m.output_template_id, m.delivery);
   return (
     <Link href={`/assignments/${m.assignment_id}`} title={`${label}: ${m.title || ''}`}
       className="cal-row flex items-center gap-2 rounded-[10px] px-2 py-1.5 mb-1.5"
@@ -229,7 +229,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
         </div>
       )}
       <div className="flex flex-wrap gap-[3px] mt-1">
-        {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id)[1] }} />)}
+        {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id, m.delivery)[1] }} />)}
         {day.items.map(it => <i key={it.item_id} className="w-[7px] h-[7px] rounded-full" style={{ background: (ITEM_KIND_BY_ID[it.kind] || ITEM_KIND_BY_ID.event).color }} />)}
         {(day.classroom || []).map((work, i) => <i key={`c${i}`} className="w-[7px] h-[7px] rounded-full" style={{ background: '#25A667' }} />)}
       </div>

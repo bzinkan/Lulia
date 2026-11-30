@@ -34,13 +34,19 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Ownership is the caller's job;
-    this only performs the state change and the enqueue."""
+    this only performs the state change and the enqueue. Raises
+    launch_limits.DailyCapReached when today's packs are used up."""
     import inngest as _inngest
     from src.lms_agents.inngest.client import inngest_client
+    from src.lms_agents.tools.launch_limits import check_pack_cap
 
     conn = _pool_get_connection()
     try:
         cur = conn.cursor()
+        cur.execute("SELECT teacher_id::text, status, approved_at FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        before = cur.fetchone()
+        if before:
+            check_pack_cap(before[0], plan_id, conn)
         cur.execute(
             """UPDATE lesson_plans SET status = 'generating', approved_at = NOW(),
                plan_data = plan_data || %s::jsonb WHERE plan_id = %s""",
@@ -54,12 +60,26 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
 
     # Fire Inngest event — the plan_approval function picks it up with
     # automatic retries and observability via the Inngest dashboard.
-    await inngest_client.send(
-        _inngest.Event(
-            name="plan/approval.requested",
-            data={"plan_id": plan_id, "sync_to_classroom": sync_to_classroom},
+    try:
+        await inngest_client.send(
+            _inngest.Event(
+                name="plan/approval.requested",
+                data={"plan_id": plan_id, "sync_to_classroom": sync_to_classroom},
+            )
         )
-    )
+    except Exception:
+        # Nothing will build it, so it must not read as a week being built.
+        if before:
+            conn = _pool_get_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE lesson_plans SET status = %s, approved_at = %s "
+                            "WHERE plan_id = %s AND status = 'generating'", (before[1], before[2], plan_id))
+                conn.commit()
+                cur.close()
+            finally:
+                conn.close()
+        raise
 
 
 def get_db_conn():
@@ -171,7 +191,11 @@ async def approve(
         return JSONResponse({"error": "Plan not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
 
-    await start_plan_generation(plan_id_str, req.sync_to_classroom)
+    from src.lms_agents.tools.launch_limits import DailyCapReached
+    try:
+        await start_plan_generation(plan_id_str, req.sync_to_classroom)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc)}, status_code=429)
 
     return {"plan_id": plan_id_str, "status": "generating"}
 

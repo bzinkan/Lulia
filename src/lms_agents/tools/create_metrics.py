@@ -111,7 +111,7 @@ def compute_create_metrics(conn, days: int = 30) -> dict:
     if out["fresh_cap"]:
         scalar("teachers_at_cap_today",
                "SELECT COUNT(*) FROM (SELECT teacher_id FROM assignments "
-               f"WHERE created_at >= date_trunc('day', NOW()) AND {FRESH_FILTER} "
+               f"WHERE created_at >= date_trunc('day', NOW()) AND plan_id IS NULL AND {FRESH_FILTER} "
                "GROUP BY teacher_id HAVING COUNT(*) >= %s) x", (cap,))
     else:
         out["teachers_at_cap_today"] = 0

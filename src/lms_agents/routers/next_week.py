@@ -16,11 +16,12 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
-from src.lms_agents.tools import lesson_standards, pacing_week, practice_sites, sheet_counts
+from src.lms_agents.tools import lesson_standards, pacing_week, practice_sites, sheet_counts, week_replace
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
+from src.lms_agents.tools.launch_limits import DailyCapReached
 from src.lms_agents.tools.plan_reviser import (
     MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_question_counts, undo_preview,
 )
@@ -107,6 +108,12 @@ class NextWeekPreviewRequest(BaseModel):
     practice: list[PracticeLine] = Field(default_factory=list, max_length=practice_sites.MAX_ENTRIES * 2)
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
     print_look: PrintLook | None = None
+    replace_from: date | None = None      # starting a built week over: the first day to replace (Phase 111)
+
+
+class KeepBuiltRequest(BaseModel):
+    class_id: UUID
+    week_start: date
 
 
 class MatchStandardsRequest(BaseModel):
@@ -127,6 +134,7 @@ class DayStandardsRequest(BaseModel):
 class NextWeekApproveRequest(BaseModel):
     sync_to_classroom: bool = False
     illustrated_worksheet_days: list[Literal["mon", "tue", "wed", "thu", "fri"]] | None = Field(default=None, max_length=5)
+    replace_built: bool = False           # the teacher was told this takes the place of a week already built (Phase 111)
 
 
 class NextWeekReviseRequest(BaseModel):
@@ -451,8 +459,20 @@ def preview_next_week(
         except ValueError:
             return JSONResponse({"error": "Invalid week_start date"}, status_code=400)
 
+    starts = None
+    if req.replace_from is not None:
+        if week_start is None or not 0 <= (req.replace_from - week_start).days <= 4:
+            return JSONResponse({"error": "Choose a day of the week you want to start over."}, status_code=400)
+        starts = req.replace_from
+    nothing_left = JSONResponse({"error": "Nothing is planned from that day on. Choose an earlier day, "
+                                          "or add a lesson to one of the days left."}, status_code=400)
+
     focus = None
     selected_days = DAY_IDS[: req.days]
+    if starts:
+        selected_days = [day for index, day in enumerate(selected_days) if week_start + timedelta(days=index) >= starts]
+        if not selected_days and req.pacing is None:
+            return nothing_left
     if req.pacing is not None:
         if week_start is None or week_start.weekday() != 0:
             return JSONResponse({"error": "Choose the Monday of the week you want to plan."}, status_code=400)
@@ -472,6 +492,11 @@ def preview_next_week(
             return JSONResponse({"error": str(exc)}, status_code=409)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
+        if starts:
+            # Every chosen day is resolved first, so a lesson's "Day 2 of 2" stays day 2 when day 1 is kept.
+            refs = {day: ref for day, ref in refs.items() if date.fromisoformat(ref["date"]) >= starts}
+            if not refs:
+                return nothing_left
         codes = list(dict.fromkeys(code for ref in refs.values() for code in ref.get("target_standards") or []))
         descriptions = pacing_standard_wordings(req.class_id, teacher_id, codes, any_grade=True) if codes else {}
         for ref in refs.values():
@@ -525,12 +550,57 @@ def preview_next_week(
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
+    if starts and result.get("plan_id"):
+        _mark_replace_from(str(result["plan_id"]), teacher_id, starts)
+        result["replace_from"] = starts.isoformat()
     result["product_flow"] = "next_week_pack"
     result["launch_defaults"] = {
         "video_excluded": True,
         "material_strategy": "fresh" if req.pacing is not None else "hybrid_library_first",
     }
     return result
+
+
+def _mark_replace_from(plan_id: str, teacher_id: str, starts: date) -> None:
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE lesson_plans SET plan_data = plan_data || %s WHERE plan_id = %s::uuid AND teacher_id = %s::uuid",
+                    (Json({"replace_from": starts.isoformat()}), plan_id, teacher_id))
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+
+@router.get("/built-week")
+def get_built_week(class_id: UUID, week_start: date, teacher_id: str = Depends(require_teacher)):
+    """What is already built for a class's week, day by day: the sheets that starting over would
+    remove and the ones it would keep because the teacher used them (Phase 111)."""
+    _class_for_teacher(str(class_id), teacher_id)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        week = week_replace.built_week(cur, teacher_id, str(class_id), week_start)
+        cur.close()
+    finally:
+        conn.close()
+    return week_replace.shown(week)
+
+
+@router.post("/keep-built")
+def keep_built_week(req: KeepBuiltRequest, teacher_id: str = Depends(require_teacher)):
+    """Go back to the week already built: drop the previews nobody approved."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    conn = get_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        dropped = week_replace.drop_previews(cur, teacher_id, str(req.class_id), req.week_start)
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+    return {"dropped": dropped}
 
 
 def reopened_preview(row: dict) -> dict:
@@ -560,7 +630,8 @@ async def latest_next_week(
 ):
     """The teacher's newest week for a class, so leaving Next Week and coming back shows it
     again (Phase 105): ``week_start`` for one week, else the newest from ``from_week`` on.
-    A suggested week comes back as its preview; an approved one with its pack."""
+    A suggested week comes back as its preview; an approved one with its pack. A week that was
+    started over, or a preview the teacher turned down, is gone (Phase 111)."""
     if week_start is None and from_week is None:
         raise HTTPException(status_code=400, detail="Say which week.")
     conn = get_connection()
@@ -570,7 +641,7 @@ async def latest_next_week(
             """SELECT plan_id, class_id, status, duration_type, week_start_date, plan_data
                  FROM lesson_plans
                 WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND duration_type = 'week'
-                  AND week_start_date IS NOT NULL
+                  AND week_start_date IS NOT NULL AND status <> 'discarded'
                   AND (%s::date IS NULL OR week_start_date = %s::date)
                   AND (%s::date IS NULL OR week_start_date >= %s::date)
                 ORDER BY created_at DESC
@@ -704,13 +775,36 @@ async def approve_next_week(
     req: NextWeekApproveRequest = NextWeekApproveRequest(),
     teacher_id: str = Depends(require_teacher),
 ):
-    _plan_for_teacher(str(plan_id), teacher_id)
-    # Same state change + enqueue as PUT /plans/{id}/approve, one implementation.
+    plan = _plan_for_teacher(str(plan_id), teacher_id)
+    if plan.get("status") == "discarded":
+        return JSONResponse({"error": "This week was replaced. Reload the page to see the new one."}, status_code=409)
+    week_start, class_id = plan.get("week_start_date"), plan.get("class_id")
+    replaced = None
+    conn = get_connection()
     try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        if week_start and class_id and plan.get("duration_type") == "week":
+            starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
+            week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))
+            if week_replace.replaces(week, starts):
+                if not req.replace_built:
+                    return JSONResponse({"error": "You already built this week. Reload the page, then start the week "
+                                                  "over to replace it."}, status_code=409)
+                replaced = week_replace.replace_week(cur, teacher_id, str(class_id), week_start, starts, str(plan_id))
+        # Same state change + enqueue as PUT /plans/{id}/approve, one implementation. The old week
+        # leaves only once the new one is on its way: an error here puts it back untouched.
         options = ({"illustrated_worksheet_days": list(dict.fromkeys(req.illustrated_worksheet_days))}
                    if req.illustrated_worksheet_days is not None else {})
         await start_plan_generation(str(plan_id), req.sync_to_classroom, **options)
+        conn.commit()
+    except week_replace.WeekBusy as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc)}, status_code=429)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not enqueue generation: {e}")
+    finally:
+        conn.rollback()
+        conn.close()
 
-    return {"plan_id": str(plan_id), "status": "generating"}
+    return {"plan_id": str(plan_id), "status": "generating", **({"replaced": replaced} if replaced else {})}

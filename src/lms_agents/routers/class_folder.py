@@ -53,6 +53,19 @@ def kind_of(template: Optional[str]) -> str:
     return "activity" if template in ACTIVITY_TEMPLATES else "sheet"
 
 
+def set_delivery(rows: list[dict]) -> None:
+    """How a sheet is given: student slides stay student slides through every version of them.
+    A version made before its work order carried this takes it from the sheet it came from."""
+    by_id = {r["assignment_id"]: r for r in rows}
+    for row in rows:
+        source, seen = row, set()
+        while not source.get("delivery") and source.get("source_id") in by_id and source["assignment_id"] not in seen:
+            seen.add(source["assignment_id"])
+            source = by_id[source["source_id"]]
+        if source.get("output_template_id") == row.get("output_template_id"):
+            row["delivery"] = source.get("delivery")
+
+
 def keep_current(rows: list[dict]) -> list[dict]:
     """The newest version of each sheet, plus any older one that was actually printed
     for this class or has papers: those are what the students really had. A deck is
@@ -98,7 +111,7 @@ async def list_folders(teacher_id: str = Depends(require_teacher), conn=Depends(
     classes = [dict(r) for r in cur.fetchall()]
     cur.execute(
         """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
-                  a.source_assignment_id::text AS source_id
+                  a.source_assignment_id::text AS source_id, a.work_order->>'delivery' AS delivery
            FROM assignments a
            WHERE a.teacher_id = %s::uuid AND a.class_id IS NULL AND a.status IN ('complete', 'ready')
              AND NOT EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id AND sc.class_id IS NOT NULL)
@@ -170,6 +183,7 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
         cur.execute(
             """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at, a.assigned_date,
                       a.source_assignment_id::text AS source_id, a.class_id::text AS filed_class,
+                      a.work_order->>'delivery' AS delivery,
                       EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
                               AND sc.class_id = %s::uuid) AS printed,
                       (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
@@ -183,11 +197,13 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
                ORDER BY a.created_at DESC LIMIT 400""",
             (cid, cid, cid, teacher_id, cid, cid),
         )
-        rows = keep_current([dict(r) for r in cur.fetchall()])
+        rows = [dict(r) for r in cur.fetchall()]
+        set_delivery(rows)
+        rows = keep_current(rows)
     finally:
         cur.close()
     for row in rows:
-        row["kind"] = kind_of(row.get("output_template_id"))
+        row["kind"] = "slides" if row.get("delivery") == "student_slides" else kind_of(row.get("output_template_id"))
     return {"class_id": cid, "items": rows}
 
 

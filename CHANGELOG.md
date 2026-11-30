@@ -1,5 +1,36 @@
 # Changelog
 
+## Phase 112 — Click a sheet to edit it, and add or remove questions (2026-11-30)
+
+Brian, on a worksheet's page: "can you also make it so when teacher clicks on work sheet here they can edit it. one of the edit features needs to be 'adding and removing' the number of questions". Until now a sheet could only be changed by describing the change to Lulia.
+
+- **A click opens it.** Clicking a question, the title or the directions on the sheet (or the Edit button) opens an editor beside it, with that part's fields ready to type in and the question outlined on the sheet. The sheet is drawn smaller to fit beside the editor and on a phone.
+- **Number of questions.** A minus and plus at the top. Plus adds a question Lulia writes when the sheet is saved, which can be turned into one the teacher writes; minus takes the last one off. Each question can be removed (with Undo until it is saved), moved up or down, reworded, given a new answer, or have its choices or drawing changed. A sheet keeps at least one question and has at most 40.
+- **An edit is a new version** (`tools/sheet_editor.py`, `POST /assignments/{id}/edit`). The old one is kept. Untouched questions are copied through exactly, the key is renumbered with them (a corrected answer travels with its question), totals are worked out again, and the new version takes the old one's place on the Calendar, in the class folder and in its week's pack. No model call, unless Lulia is asked to write questions: those go through the refine and its answer check.
+- **Safe to type in.** Question text is printed as HTML and drawn to a PDF on the server, so what a teacher types is stored as plain text (`clean_text`).
+- **Honest about checking.** Reworded or hand-written questions clear "key checked": the sheet says it was edited, and the key check before the first print runs again. The editor points out a question whose words changed and whose answer did not, and will not save one with no answer.
+
+Checked in a running app with a made-up teacher: clicked a question, changed it and its answer, removed one, wrote one, saved version 2, and read all four back from the new sheet. One live call on the dev models added four questions to a one-question sheet in 14 seconds for half a cent, all four right, the teacher's own question untouched. Not checked: the live site.
+
+Tests: `tests/test_sheet_editor.py`, `dashboard/tests/sheetEdit.test.mjs` (6).
+
+## Phase 111 — Start a built week over, and higher daily limits (2026-11-30)
+
+Brian, on Next Week: "What if i want to start completely over? do i just hit the build preview again? And If i 'approve' anything or everything in generated pack. what happens then?" Build preview did start over, but the old sheets stayed on the same days of the Calendar, the built week could not be reached again, and a card's Approve set a flag nothing read.
+
+- **Start this week over.** With a week already built, the button asks first. It names the lessons and sheets the new week will replace and lists the ones that stay because they were used, and the first day to replace opens on today, so the days already taught are left alone. The preview covers only the days from there.
+- **Swap, don't wipe** (`tools/week_replace.py`). Nothing changes until Approve & replace. Then the old lessons from that day on leave their plan and the old sheets leave the Calendar and Materials (status `discarded`; nothing is deleted, and what left is kept in `plan_data.replaced`). Printed, downloaded, sent, saved to Google, shared or graded sheets stay. If the new week cannot start, the old one is put back. A sheet still being made holds the swap.
+- **A way back.** Keep the week I built drops the unapproved preview and shows the pack again; a page that never asked the teacher cannot replace a week.
+- **Limits.** Create allows 30 fresh sheets a day (it was 10), and a Next Week pack no longer uses them up. Packs have their own limit of 10 a day. A sheet is one sheet however many students it is printed for.
+- **Removed:** the Approve button on each pack card.
+- **Fixed:** student slides showed a worksheet's letter on the Calendar and in the class folder, a regenerated set of student slides became a worksheet, and a week whose job could not start was left reading as "being built".
+
+Checked in a running app: the dialog's counts with a printed sheet kept, from Monday and from Wednesday; the banner over a new preview; Keep the week I built; student slides as S. Not checked: an approval with the live job runner (it is stood in for in the tests), and the live site.
+
+Open: an empty sheet still shows as finished in the pack.
+
+Tests: `tests/test_start_over.py`, `dashboard/tests/startOver.test.mjs` (4).
+
 ## Phase 109 — Standards for calendar lessons with no HMH lesson, and question counts set by code (2026-11-30)
 
 Brian, on a pack Next Week had built from his calendar: "1. State of Ohio standards should be available 2. why are there only 2 questions on my work sheet?" HMH lessons (Phases 106-108) answer the first only where a calendar day names a module and a lesson number. His 5th grade calendar rarely does ("Adding fractions · Unlike denominators"), so those days still had no standards, and so did their sheets.
