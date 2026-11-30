@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  HMH_ORIGIN, HMH_READER_SOURCE, PING, allTileLabels, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, isForOpenClass, lessonPlace,
-  noProgramNote, parseBookContents, programFit, programForClass, programNameFor, readHmh, tileLabels, tilesToRead, unitsToRead,
+  HMH_ORIGIN, HMH_READER_SOURCE, PING, allTileLabels, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace,
+  noProgramNote, parseBookContents, programFit, programForClass, programNameFor, readHmh, tileLabels, tilesToRead, unitsToRead, wrongPage,
 } from '../src/lib/hmhContents.mjs';
 
 const REF = '916F5F15BAE719E89283333F22B49A34';
@@ -116,11 +116,12 @@ test('an HMH page goes to the class its program is for, whatever class is open (
     { class_id: 'm6b', name: '6 Math B', grade_level: '6', subject: 'Math' },
   ];
   assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5' }), 'm5', 'math never lands in science');
-  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5', rememberedId: 'm5' }), 'm5');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm6b', rememberedId: 'm6a' }), 'm6b', 'the open class, when the program is for it');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'm6a' }), 'm6a');
+  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5', chosenId: 's5' }), 'm5', 'not even when science was chosen for it');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm6b', chosenId: 'm6a' }), 'm6b', 'the open class, when the program is for it');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', chosenId: 'm6a' }), 'm6a');
   assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5' }), null, 'two classes fit: the teacher is asked');
-  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'gone' }), null);
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', chosenId: 'gone' }), null);
+  assert.equal(classForProgram('Into Math: Accelerated 7', [classes[0]], { activeId: 'm5' }), null, 'a level is not a grade: it never goes to 5th grade by itself');
   assert.equal(classForProgram('HMH Into Science: Grades 6-8', classes, { activeId: 's5' }), null, 'grades 6-8 is not grade 5');
 });
 
@@ -133,10 +134,9 @@ test('the class open in Lulia decides which HMH program is read (Phase 114)', ()
   assert.equal(programNameFor(math5, names, 'Into Math: Grade 5'), 'Into Math: Grade 5');
   assert.equal(programNameFor(science6, names, 'Into Math: Grade 5'), 'HMH Into Science: Grades 6-8', 'a math lesson kept in a science class does not make it math');
   assert.equal(programNameFor({ ...science6, grade_level: '5' }, names), null);
-  assert.equal(isForOpenClass('Into Math: Grade 5', science6), false, 'a math page is left alone while science is open');
-  assert.equal(isForOpenClass('HMH Into Science: Grades 6-8', science6), true);
-  assert.equal(isForOpenClass('Into Math: Grade 7', math5, 'm5'), true, 'a program the teacher put in this class before');
-  assert.equal(isForOpenClass('Into Math: Grade 5', { class_id: 'w', subject: 'Morning Work', grade_level: '5' }), true);
+  assert.equal(programNameFor(science6, names, 'Into Math: Grade 5', { chosen: true }), 'HMH Into Science: Grades 6-8', 'nor when it was chosen');
+  assert.equal(programNameFor(math5, names, 'Into Math: Accelerated 7'), 'Into Math: Grade 5');
+  assert.equal(programNameFor(math5, names, 'Into Math: Accelerated 7', { chosen: true }), 'Into Math: Accelerated 7', 'the teacher chose the level');
 });
 
 test('what is read for the open class: its calendar first, the rest only when the calendar cannot say', () => {
@@ -150,6 +150,17 @@ test('what is read for the open class: its calendar first, the rest only when th
   assert.deepEqual(tilesToRead(math, need), ['Module 3'], 'a calendar that names its modules: only those');
   assert.deepEqual(tilesToRead(math, { ...need, unmatched: 4 }, { read: ['Module 1'] }), ['Module 3', 'Module 2'], 'lessons it cannot place: the rest too');
   assert.deepEqual(tilesToRead(math, { ...need, unmatched: 4 }, { calendarOnly: true }), ['Module 3'], 'on a lesson page: only the calendar');
+});
+
+test('what came back from HMH is kept only when it is what Lulia asked for', () => {
+  const page = { program: { id: 'IM_NL20_G5', name: 'Into Math: Grade 5' }, lessons: [], lesson: { ref: REF, title: 'Represent Fraction Sums and Differences' } };
+  const asked = { program: 'Into Math: Grade 5', ref: REF, title: 'Represent fraction sums and differences' };
+  assert.equal(wrongPage(page, asked), null);
+  assert.equal(wrongPage(page, { program: 'HMH Into Science: Grades 6-8' }), 'HMH showed Into Math: Grade 5 when Lulia asked for HMH Into Science: Grades 6-8');
+  assert.match(wrongPage(page, { ...asked, ref: 'B'.repeat(32) }), /another lesson/);
+  assert.match(wrongPage(page, { ...asked, title: 'Rewrite Fractions with a Common Denominator' }), /HMH showed “Represent Fraction Sums/, 'the lesson before was still on the page');
+  assert.match(wrongPage({ ...page, lesson: null }, asked), /another lesson/);
+  assert.equal(wrongPage(null, asked), null);
 });
 
 test('the teacher picks from the units whose standards are not read yet', () => {

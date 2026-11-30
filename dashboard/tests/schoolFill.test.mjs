@@ -17,6 +17,31 @@ test('Lulia copies a header and one line for each student with a score', () => {
   assert.equal(scoresForBookmark({ column: { title: 'Lab' }, rows: [] }), `${FILL_MARK}\tLab\t`);
 });
 
+test('the copied scores say which class they are from, and the bookmark refuses a page of another subject', () => {
+  const copied = scoresForBookmark(preview, { name: '5 Mathematics', subject: 'Mathematics' });
+  assert.equal(copied.split('\n')[0], `${FILL_MARK}\tRatios Quiz\t10\t5 Mathematics\tmath`);
+  const run = (heading) => {
+    const boxes = { 'Flint, Maya': { value: '', style: {}, dispatchEvent() {} }, 'Reed, Jordan': { value: '', style: {}, dispatchEvent() {} } };
+    let said = '';
+    const nodes = { '.lf-close': {}, '.lf-go': {}, '.lf-text': { value: copied }, '.lf-any': {}, '.lf-body': { set innerHTML(v) { said = v; } } };
+    const panel = { style: {}, remove() {}, set innerHTML(v) {}, querySelector: (s) => nodes[s] };
+    const table = { querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
+    const doc = { getElementById: () => null, createElement: () => panel, body: { appendChild() {}, innerText: '' },
+      querySelector: (s) => (s === '#tblAssignmentGrades' ? table : { textContent: 'Ratios Quiz' }),
+      querySelectorAll: () => [{ textContent: 'Ratios Quiz' }, { textContent: heading }] };
+    new Function('document', 'navigator', 'Event', `(${FILL_SOURCE})()`)(doc, {}, class {});
+    nodes['.lf-go'].onclick();
+    return { said, values: Object.values(boxes).map((b) => b.value), anyway: () => nodes['.lf-any'].onclick(), now: () => Object.values(boxes).map((b) => b.value) };
+  };
+  const science = run('Grade 5 Science');
+  assert.match(science.said, /Nothing was filled\.<\/b> These scores are from <b>5 Mathematics<\/b>, and this page looks like <b>science/);
+  assert.deepEqual(science.values, ['', '']);
+  science.anyway();
+  assert.deepEqual(science.now(), ['7', '9.5'], 'the teacher can say it is the right class');
+  assert.deepEqual(run('Mathematics 5').values, ['7', '9.5']);
+  assert.deepEqual(run('Homeroom').values, ['7', '9.5'], 'a page that names no subject is filled as before');
+});
+
 test('the bookmark is one self-contained piece of code that never presses save', () => {
   const href = bookmarkHref();
   assert.ok(href.startsWith('javascript:'));
@@ -26,5 +51,5 @@ test('the bookmark is one self-contained piece of code that never presses save',
   assert.doesNotMatch(source, /\bimport\b|\bfetch\(|XMLHttpRequest|\.submit\(|\.click\(\)/);
   assert.doesNotMatch(source, /Save Grades['"]?\)/);              // it names Save Grades only to tell the teacher to press it
   assert.match(source, /input\.points/);                         // only OptionC's Points boxes are filled
-  assert.ok(href.length < 8000, `the bookmark is ${href.length} characters`);
+  assert.ok(href.length < 9500, `the bookmark is ${href.length} characters`);
 });

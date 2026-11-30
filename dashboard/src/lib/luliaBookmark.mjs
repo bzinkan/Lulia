@@ -12,8 +12,8 @@ import { FILL_SOURCE } from './schoolFill.mjs';
 export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
 // Set on a computer once the teacher says the bookmark is on their bar; every setup screen reads it.
 export const LULIA_BOOKMARK_READY = 'lulia.bookmark';
-// Raised when the bookmark learns a new site, so a setup screen asks for it to be dragged again (2: HMH Ed; 3: it clicks through HMH for what the calendar needs; 4: lesson pieces and student book pages).
-export const LULIA_BOOKMARK_VERSION = 4;
+// Raised when the bookmark learns a new site, so a setup screen asks for it to be dragged again (2: HMH Ed; 3: it clicks through HMH for what the calendar needs; 4: lesson pieces and student book pages; 5: a second click replaces the first, and OptionC's page is checked for the class's subject).
+export const LULIA_BOOKMARK_VERSION = 5;
 
 // A bookmark's address is code on one line, so every statement ends in a semicolon and there are no line comments.
 const WRAPPER = String.raw`function lulia() {

@@ -7,15 +7,18 @@
 // that student's Points box. It never presses Save Grades and never touches a tick box or a comment: the teacher
 // checks the boxes and saves. Nothing leaves the page; the scores come from the teacher's own clipboard.
 
+import { classKind } from './classFit.mjs';
+
 export const FILL_MARK = 'Lulia scores';
 
 /** The bookmark's name on the bar: it is the text of the button the teacher drags. Since Phase 104 Fill is one part of
  * the one 🟧 Lulia bookmark (luliaBookmark.mjs), which also reads IXL's Score Grid. */
 export const BOOKMARK_NAME = '🟧 Lulia';
 
-/** What Lulia copies for the bookmark: a header line, then one "name<TAB>score" line per student with a score. */
-export function scoresForBookmark(preview) {
-  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? ''].join('\t');
+/** What Lulia copies for the bookmark: a header line (with the class and its subject, so the bookmark can tell a page of
+ * another subject), then one "name<TAB>score" line per student with a score. */
+export function scoresForBookmark(preview, cls) {
+  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '', ...(cls ? [cls.name || '', classKind(cls) || ''] : [])].join('\t');
   const lines = preview.rows.filter((r) => r.value).map((r) => `${r.name}\t${r.value}`);
   return [head, ...lines].join('\n');
 }
@@ -60,7 +63,19 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
       say('That is not what Lulia copies. In Lulia, press <b>Copy for the bookmark</b> on the column, then click the bookmark again.');
       return;
     }
-    const [, title, possible] = lines[0].split('\t');
+    const [, title, possible, fromClass, subject] = lines[0].split('\t');
+    const words = { math: /\b(?:math\w*|algebra|geometry)\b/i, science: /\b(?:sciences?|biology|chemistry|physics)\b/i,
+      social: /\b(?:social studies|history|civics|geography)\b/i, ela: /\b(?:english|language arts|ela|reading|literature)\b/i };
+    const names = [...doc.querySelectorAll('select option:checked, h1, h2, h3')].map((x) => x.textContent).join(' | ');
+    const here = Object.keys(words).filter((k) => words[k].test(names));
+    if (!anyway && subject && here.length && !here.includes(subject)) {
+      say('<p style="margin:0 0 8px;color:#8A2416"><b>Nothing was filled.</b> These scores are from <b>' + esc(fromClass) + '</b>, and this page looks like <b>'
+        + here.map((k) => ({ math: 'math', science: 'science', social: 'social studies', ela: 'language arts' }[k])).join(', ')
+        + '</b>. Open the right class here, or copy the right column in Lulia.</p><button type="button" class="lf-any" style="background:#fff;color:#8A2416;border:1px solid #8A2416;'
+        + 'border-radius:10px;padding:6px 12px;font-weight:bold;cursor:pointer">It is the right class: fill it</button>');
+      panel.querySelector('.lf-any').onclick = () => fill(raw, true);
+      return;
+    }
     const page = (doc.querySelector('select option:checked') || {}).textContent || '';
     if (!anyway && title && page && !key(page).includes(key(title))) {
       say('<p style="margin:0 0 8px">These scores are for <b>' + esc(title) + '</b> in Lulia, and this page is <b>' + esc(page.trim())
@@ -94,7 +109,7 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
     if (missing.length) notes.push('Not on this page: ' + missing.map(esc).join(', ') + '.');
     if (twice.length) notes.push('More than one student here is called ' + twice.map(esc).join(', ') + ': type theirs yourself.');
     if (kept.length) notes.push('Already had a different score, left as it was: ' + kept.map(esc).join(', ') + '.');
-    say('<p style="margin:0 0 6px"><b>Filled ' + filled + (filled === 1 ? ' box' : ' boxes') + '</b>, shaded yellow. Check them, then press <b>Save Grades</b>. Nothing is saved until you do.</p>'
+    say('<p style="margin:0 0 6px"><b>Filled ' + filled + (filled === 1 ? ' box' : ' boxes') + '</b>' + (fromClass ? ' from ' + esc(fromClass) : '') + ', shaded yellow. Check them, then press <b>Save Grades</b>. Nothing is saved until you do.</p>'
       + notes.map((n) => '<p style="margin:6px 0 0;color:#8A5A00">' + n + '</p>').join(''));
   };
   panel.querySelector('.lf-go').onclick = () => fill(text.value, false);
