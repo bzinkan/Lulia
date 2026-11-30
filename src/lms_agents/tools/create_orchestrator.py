@@ -1062,8 +1062,12 @@ async def run_turn(
                 ctx["artifact_id"] = new_id
                 record_event("look", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
                              look=look, thread_id=thread["thread_id"])
-                reply = _message("lulia", f"{result.get('summary')} Saved as version {result.get('version')}.",
-                                 kind="look", artifact_id=new_id)
+                if look == REFRESH_LOOK:
+                    message_text = f"{result.get('summary')} Saved as version {result.get('version')}."
+                else:
+                    message_text = (f"Done. {result.get('summary')} Nothing else changed. "
+                                    f"This is v{result.get('version')}; the earlier one is kept.")
+                reply = _message("lulia", message_text, kind="look", artifact_id=new_id)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
                 reply = _message("lulia", result.get("note") or "The look is unchanged.", kind="info")

@@ -3325,12 +3325,12 @@ def _store_assignment(
                     plan_id, output_template_id, output_format, design_theme,
                     standards_ids, questions, answer_key, qa_report,
                     status, file_paths, content_json, work_order, pack_id, renderer,
-                    version, source_assignment_id, assigned_date, key_corrections)
+                    assigned_date, key_corrections, version, source_assignment_id)
                    VALUES (%s, %s::uuid, %s::uuid, %s, %s,
                            %s::uuid, %s, %s, %s,
                            %s, %s, %s, %s,
                            'complete', %s, %s, %s, %s, %s,
-                           %s, %s::uuid, %s, %s)""",
+                           %s, %s, %s, %s::uuid)""",
                 (
                     assignment_id,
                     work_order.get("class_id"),
@@ -3350,10 +3350,10 @@ def _store_assignment(
                     work_order_json,
                     pack_id,
                     renderer,
-                    int(version or 1),
-                    source_assignment_id,
                     work_order.get("_assigned_date"),
                     Json(key_corrections or {}),
+                    int(version or 1),
+                    source_assignment_id,
                 ),
             )
         conn.commit()

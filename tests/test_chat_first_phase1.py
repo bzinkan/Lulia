@@ -465,10 +465,10 @@ def test_render_python_view_folds_the_key_without_mutating_content():
     rubric = _rubric(content)
     rubric["answer_key"][0]["correct_answer"] = "3/4 is greater"
     key = crew.render_python_view("worksheet", content, rubric, "retro_earth", answer_key=True)
-    assert "3/4 is greater" in key and "2 pts" in key
+    assert 'aria-label="3 over 4"' in key and "</span> is greater</span>" in key and "2 pts" in key
     assert content["questions"][0]["answer"] == "3/4" and "points" not in content["questions"][0]
     student = crew.render_python_view("worksheet", content, rubric, "retro_earth", answer_key=False)
-    assert "3/4 is greater" not in student and 'class="qnum"' in student
+    assert "</span> is greater</span>" not in student and 'class="qnum"' in student
 
 
 def test_store_assignment_insert_carries_version_and_source(monkeypatch):
