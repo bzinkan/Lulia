@@ -18,7 +18,7 @@ test('one bookmark, one line of code, carrying both the IXL reader and Lulia Fil
   assert.ok(code(href).includes('function fillFromLulia()') && code(href).includes('function luliaIxl()'));
   assert.doesNotMatch(FILL_SOURCE + IXL_READER_SOURCE, /\.submit\(|\bfetch\(|XMLHttpRequest/, 'it saves nothing and sends nothing but the hand-over');
   // Chrome keeps a bookmark address up to 2 MB; this only catches the bookmark growing by accident.
-  assert.ok(href.length < 24000, `the bookmark is ${href.length} characters`);
+  assert.ok(href.length < 32000, `the bookmark is ${href.length} characters`);
   assert.ok(code(href).includes('function luliaHmh()'), 'it reads HMH Ed too (Phase 106)');
   assert.throws(() => luliaBookmarkHref('javascript:alert(1)'));
 });

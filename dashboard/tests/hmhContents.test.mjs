@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  HMH_ORIGIN, HMH_READER_SOURCE, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, programFit, programForClass,
+  HMH_ORIGIN, HMH_READER_SOURCE, PING, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, parseBookContents, programFit, programForClass,
   readHmh, tileLabels,
 } from '../src/lib/hmhContents.mjs';
 
@@ -26,7 +26,8 @@ test('a reading is checked again in Lulia: only a program, lessons, an I Can and
     lessons: [{ unit_label: 'Module 3', unit_name: 'Fraction Division', label: 'Lesson 1', title: 'Understand Fraction Division', ref: REF.toLowerCase() },
       { unit_label: 'Module 3', label: 'Lesson 2', title: 'No link', ref: 'not-a-ref' }],
     lesson: { ref: REF, unit_label: 'Module 3', label: 'Lesson 2', title: '  Explore  Division ', i_can: 'I can divide.',
-      standards: ['OH.Math.6.NS.1', '<b>', 'OH.Math.5.NF.4'], standards_shown: true, extra: 'ignored' },
+      standards: ['OH.Math.6.NS.1', '<b>', 'OH.Math.5.NF.4'], standards_shown: true, extra: 'ignored',
+      pieces: [{ group: 'Wrap-up', title: 'Exit Ticket: Explore Division', component: 'Exit Ticket', link: 'dropped' }, { title: 'no component' }] },
     students: ['never kept'],
   };
   const clean = readHmh(raw);
@@ -35,6 +36,7 @@ test('a reading is checked again in Lulia: only a program, lessons, an I Can and
   assert.equal(clean.lessons[0].ref, REF);
   assert.deepEqual(clean.lesson.standards, ['OH.Math.6.NS.1', 'OH.Math.5.NF.4']);
   assert.equal(clean.lesson.title, 'Explore Division');
+  assert.deepEqual(clean.lesson.pieces, [{ title: 'Exit Ticket: Explore Division', component: 'Exit Ticket', group: 'Wrap-up' }]);
   assert.equal(clean.students, undefined);
   assert.equal(readHmh({ ...raw, publisher: 'ixl' }), null);
   assert.equal(readHmh({ ...raw, program: { id: 'bad id!', name: 'x' } }), null);
@@ -72,6 +74,38 @@ test('a class reads from the HMH program for its subject and grade', () => {
   assert.deepEqual(tileLabels(['Program Overview', 'Discipline 1Engineering Design', 'Discipline 2Life Science', 'ResourcesOhio'], [3]),
     ['Discipline 1', 'Discipline 2']);
   assert.deepEqual(tileLabels(['WelcomeStart Here', 'Module 1Integer Concepts'], [6, 7]), ['Module 6', 'Module 7']);
+});
+
+test('student book pages come from the eBook contents pages, each lesson running to the next (Phase 108)', () => {
+  const pages = [
+    { page: 'pagefm20.xhtml', text: 'Module 20 Classify Two-Dimensional Figures Module Opener 495 Are You Ready? 496 Lesson 1 Identify and Classify Polygons 497 Lesson 2 Classify and Organize Triangles 501 Lesson 3 Classify and Organize Quadrilaterals 505 Lesson 4 Use Venn Diagrams to Classify Two-Dimensional Figures 509 Module Review 513' },
+    { page: 'pagefm9.xhtml', text: 'Module 6 Understand Addition and Subtraction of Fractions with Unlike Denominators Module Opener 127 Are You Ready? 128 Lesson 1 Represent Fraction Sums and Differences 129 Lesson 2 Represent Addition with Different-Sized Parts 133 Lesson 3 Represent Subtraction with Different-Sized Parts 137 Lesson 4 Rewrite Fractions with a Common Denominator 141 Module Review 145 Build Understanding Connect Concepts and Skills Apply and Practice © Houghton Mifflin Harcourt Publishing Company ix' },
+  ];
+  const lessons = parseBookContents(pages);
+  assert.deepEqual(lessons.slice(0, 2), [
+    { unit_number: 6, unit_name: 'Understand Addition and Subtraction of Fractions with Unlike Denominators', lesson_number: 1,
+      title: 'Represent Fraction Sums and Differences', first_page: 129, last_page: 132 },
+    { unit_number: 6, unit_name: 'Understand Addition and Subtraction of Fractions with Unlike Denominators', lesson_number: 2,
+      title: 'Represent Addition with Different-Sized Parts', first_page: 133, last_page: 136 },
+  ]);
+  assert.deepEqual(lessons.find((l) => l.unit_number === 6 && l.lesson_number === 4), {
+    unit_number: 6, unit_name: 'Understand Addition and Subtraction of Fractions with Unlike Denominators', lesson_number: 4,
+    title: 'Rewrite Fractions with a Common Denominator', first_page: 141, last_page: 144 });
+  assert.equal(lessons.filter((l) => l.unit_number === 20).length, 4, 'pages in any order are read in the book\'s order');
+  assert.deepEqual(parseBookContents([{ page: 'pagefm3.xhtml', text: 'Welcome to Into Math' }]), []);
+});
+
+test('the bookmark reads a lesson\'s labelled pieces and the eBook\'s contents pages only', () => {
+  assert.match(HMH_READER_SOURCE, /MuiDataGrid-row/, 'pieces come from the lesson page\'s own list');
+  assert.match(HMH_READER_SOURCE, /\\\/epub\\\/\(\[A-Za-z0-9_\.-\]\+\)/, 'the Student eBook is known by its address');
+  assert.match(HMH_READER_SOURCE, /'#pagefm' \+ n/, 'it turns only the contents (front matter) pages');
+  assert.match(HMH_READER_SOURCE, /n > 60/, 'and stops');
+});
+
+test('a bookmark clicked in a second HMH tab asks the open Lulia window for itself, and a finished one stays quiet', () => {
+  assert.equal(PING, 'lulia-hmh-ping');
+  assert.match(HMH_READER_SOURCE, /post\(\{ type: 'lulia-hmh-ping' \}\)/);
+  assert.match(HMH_READER_SOURCE, /if \(stopped\) \{ return; \}/, 'a finished tab no longer answers a ready');
 });
 
 test('a lesson has a place and an HMH address', () => {

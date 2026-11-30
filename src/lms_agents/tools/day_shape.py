@@ -130,6 +130,24 @@ def _template(order: dict) -> str:
     return str(order.get("output_template_id") or "worksheet")
 
 
+PRACTICE_PIECES = {"Practice and Homework Journal", "Student Edition"}
+
+
+def hmh_covers(paced: dict) -> set[str]:
+    """What the textbook gives a lesson in the way the class uses HMH (Phase 108; Brian: "use HMH's" rather than a
+    second sheet): student book pages or a practice piece cover the worksheet, an HMH Exit Ticket covers the exit
+    ticket. Lulia makes no sheet for a covered part; it still makes slides and quizzes when asked."""
+    pieces = [p for p in (paced or {}).get("hmh_pieces") or [] if isinstance(p, dict)]
+    components = {p.get("component") for p in pieces}
+    covered = set()
+    if (paced or {}).get("book_pages") or components & PRACTICE_PIECES or any(
+            p.get("kind") == "online" and re.search(r"on your own|more practice", p.get("title") or "", re.I) for p in pieces):
+        covered.add("worksheet")
+    if "Exit Ticket" in components:
+        covered.add("exit_ticket")
+    return covered
+
+
 def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
     """Each day's work orders, decided by code from the teacher's choices (see module doc).
     Student slides (Phase 85) are a separate Chromebook activity, once per lesson like
@@ -149,19 +167,23 @@ def settle_materials(days: list[dict], include: list[str]) -> list[dict]:
         first_day = not lesson or lesson not in seen_lessons
         if lesson:
             seen_lessons.add(lesson)
-        if want_sheet and first_day and not test_day:
+        covered = hmh_covers(paced)
+        if covered:
+            day["hmh_covers"] = sorted(covered)
+        if want_sheet and first_day and not test_day and "worksheet" not in covered:
             sheets = [o for o in orders if _template(o) in WORKSHEETS]
             settled.append(sheets[0] if sheets else _order("worksheet", codes, 10))
         if want_slides and first_day and not test_day:
             slides = [o for o in orders if _template(o) == "student_slides"]
             settled.append(slides[0] if slides else _order("student_slides", codes, 8))
-        if want_check:
+        if want_check and not (not test_day and "exit_ticket" in covered):
             kind = "quiz_test" if test_day else "exit_ticket"
             same = [o for o in orders if _template(o) == kind]
             settled.append(same[0] if same else _order(kind, codes, 10 if test_day else 4))
         day["work_orders"] = settled
         out.append(day)
-    if want_sheet and days and not any(_template(o) in WORKSHEETS for d in out for o in d["work_orders"]):
+    if want_sheet and days and not any(_template(o) in WORKSHEETS for d in out for o in d["work_orders"]) \
+            and not any("worksheet" in (d.get("hmh_covers") or []) for d in out):
         first = out[0]
         first["work_orders"] = [_order("worksheet", [str(c) for c in first.get("standards") or [] if c], 10)] + first["work_orders"]
     return out

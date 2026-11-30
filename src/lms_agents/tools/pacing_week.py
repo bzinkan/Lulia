@@ -106,13 +106,24 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             "period_number": period, "estimated_periods": lesson["periods"],
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
-                "i_can", "textbook",
+                "i_can", "textbook", "book_pages", "hmh_pieces",
             )},
             **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }
     if not picked:
         raise ValueError("Choose at least one day and lesson.")
     return {WEEKDAYS[date.fromisoformat(day).weekday()]: ref for day, ref in picked.items()}
+
+
+def textbook_lines(ref: dict) -> list[str]:
+    """What the textbook gives this lesson, in the class's way of using HMH (Phase 108): the student book's pages and
+    the HMH pieces by their own names. The publisher's words, so they need no class list to be sent."""
+    lines = [f"Student book pp. {ref['book_pages']}"] if ref.get("book_pages") else []
+    for piece in ref.get("hmh_pieces") or []:
+        if isinstance(piece, dict) and piece.get("title"):
+            where = "HMH online" if piece.get("kind") == "online" else "HMH print"
+            lines.append(f"{piece['title']} ({piece.get('component') or where}, {where})"[:200])
+    return lines[:10]
 
 
 def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
@@ -146,6 +157,7 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
             "estimated_periods": ref["estimated_periods"],
             "target_standards": ref.get("target_standards") or [],
             "review_standards": ref.get("review_standards") or [],
+            **({"from_textbook": textbook_lines(ref)} if textbook_lines(ref) else {}),
         }
         for day, ref in refs.items()
     }

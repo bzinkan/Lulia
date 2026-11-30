@@ -21,6 +21,9 @@ export const DO = 'lulia-hmh-do';
 export const DONE = 'lulia-hmh-done';
 export const FINISHED = 'lulia-hmh-finished';
 export const STOPPED = 'lulia-hmh-stopped';
+// Phase 108: the bookmark asks "are you there?" until Lulia says ready. Lulia may already be open from another HMH tab
+// (the eBook opens in its own tab), and then its ready goes to that tab; the ping tells it which tab is asking now.
+export const PING = 'lulia-hmh-ping';
 export const LESSON_PATH = /^https:\/\/www\.hmhco\.com\/ui\/#\/allResources\/[A-Za-z0-9_-]+\/pCID\/[A-F0-9]{32}$/;
 
 // Runs on HMH's page when the bookmark is clicked. Every statement ends in a semicolon and there are no line
@@ -30,7 +33,8 @@ export const LESSON_PATH = /^https:\/\/www\.hmhco\.com\/ui\/#\/allResources\/[A-
 export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   var LULIA = '__LULIA_ORIGIN__';
   var say = function (m) { window.alert('Lulia: ' + m); };
-  if (!/(^|\.)hmhco\.com$/.test(location.hostname) || location.pathname.indexOf('/ui') !== 0) {
+  var BOOK = location.pathname.match(/^\/content\/(.+?)\/epub\/([A-Za-z0-9_.-]+)\/?$/);
+  if (!/(^|\.)hmhco\.com$/.test(location.hostname) || (!BOOK && location.pathname.indexOf('/ui') !== 0)) {
     say('Open HMH Ed (through Clever), then click Lulia again.');
     return;
   }
@@ -117,6 +121,14 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     later(function () { var c = codesIn(panel); return c.length ? c : null; }, function (codes) {
       reading.lesson.standards = codes || [];
       reading.lesson.standards_shown = !!codes;
+      var heads3 = Array.prototype.slice.call(document.querySelectorAll('h3'));
+      reading.lesson.pieces = Array.prototype.map.call(document.querySelectorAll('[role="row"].MuiDataGrid-row'), function (r) {
+        var cells = Array.prototype.map.call(r.querySelectorAll('[role="gridcell"]'), function (c) { return clean(c.textContent); })
+          .filter(function (t) { return t && !/^Add To My Favou?rites$/i.test(t); });
+        var group = '';
+        heads3.forEach(function (h) { if (h.compareDocumentPosition(r) & 4) { group = clean(h.textContent); } });
+        return cells.length > 1 ? { group: group, title: cells[0].replace(/Add To My Favou?rites$/i, ''), component: cells[1] } : null;
+      }).filter(function (p) { return p; }).slice(0, 40);
       done(reading);
     }, 24);
   };
@@ -242,7 +254,8 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   };
   var hear = function (e) {
     if (e.origin !== LULIA || e.source !== w || !e.data) { return; }
-    if (e.data.type === 'lulia-hmh-ready') { ready = true; hello(); return; }
+    if (stopped) { return; }
+    if (e.data.type === 'lulia-hmh-ready') { if (!ready) { ready = true; hello(); } return; }
     if (e.data.type === 'lulia-hmh-do' && !stopped && commands[e.data.cmd]) {
       if (e.data.say) { note(String(e.data.say).slice(0, 200) + ' (click here to stop)'); }
       commands[e.data.cmd](e.data.args || {}, function (result) { post({ type: 'lulia-hmh-done', id: e.data.id, result: result }); });
@@ -252,6 +265,49 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   };
   window.addEventListener('message', hear);
   setTimeout(function () { stopped = true; window.removeEventListener('message', hear); }, 1200000);
+  var pings = 0;
+  var ping = function () { if (ready || stopped || pings >= 60) { return; } pings += 1; post({ type: 'lulia-hmh-ping' }); setTimeout(ping, 1000); };
+  setTimeout(ping, 1000);
+  if (BOOK) {
+    var title = clean(document.title.replace(/^page\w*\s*-\s*/i, ''));
+    var pages = [];
+    var seen = {};
+    var start = location.hash;
+    var n = 1;
+    var misses = 0;
+    var frameText = function (f) { try { return f.contentDocument && f.contentDocument.body ? clean(f.contentDocument.body.innerText) : ''; } catch (x) { return ''; } };
+    var readFrames = function () {
+      Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) {
+        var src = (f.getAttribute('src') || '').split('/').pop();
+        var text = frameText(f);
+        if (!/^pagefm\d+\.xhtml$/.test(src) || seen[src] || !text) { return; }
+        seen[src] = true;
+        if (/Lesson\s+\d+\s+\S.{1,150}?\s\d{1,4}\b/.test(text)) { pages.push({ page: src, text: text.slice(0, 5000) }); }
+      });
+    };
+    var send = function () {
+      if (!ready && !stopped) { setTimeout(send, 500); return; }
+      location.hash = start;
+      post({ type: 'lulia-hmh-book', book: { id: BOOK[2], path: BOOK[1].slice(0, 120), title: title, pages: pages } });
+      note(pages.length ? 'Sent the contents of ' + title + ' to Lulia.' : 'Lulia found no contents pages in this book.');
+    };
+    var turn = function () {
+      if (stopped || n > 60 || (pages.length && misses >= 4)) { send(); return; }
+      var before = pages.length;
+      location.hash = '#pagefm' + n + '/';
+      later(function () {
+        return Array.prototype.some.call(document.querySelectorAll('iframe'), function (f) {
+          return (f.getAttribute('src') || '').indexOf('pagefm' + n + '.xhtml') >= 0 && frameText(f);
+        }) ? true : null;
+      }, function () { readFrames(); misses = pages.length > before ? 0 : misses + 1; n += 1; turn(); }, 12);
+    };
+    gathered = true;
+    initial = null;
+    hello = function () { if (ready && gathered) { post({ type: 'lulia-hmh-hello', version: 4, mode: 'book', reading: null, at: here() }); } };
+    note('Lulia is reading the contents pages of ' + title + '... (click here to stop)');
+    turn();
+    return;
+  }
   if (LESSONPAGE.test(location.hash || '')) { readLesson(function (r) { initial = r; gathered = true; hello(); }); }
   else { initial = readModule(); gathered = true; hello(); }
 }`;
@@ -282,7 +338,11 @@ export function readHmh(raw) {
     const base = lesson(raw.lesson);
     if (base) {
       detail = { ...base, i_can: text(raw.lesson.i_can, 300), standards_shown: raw.lesson.standards_shown === true,
-        standards: (Array.isArray(raw.lesson.standards) ? raw.lesson.standards : []).map((c) => text(c, 41)).filter((c) => /^[A-Za-z0-9][A-Za-z0-9.-]{1,40}$/.test(c)).slice(0, 30) };
+        standards: (Array.isArray(raw.lesson.standards) ? raw.lesson.standards : []).map((c) => text(c, 41)).filter((c) => /^[A-Za-z0-9][A-Za-z0-9.-]{1,40}$/.test(c)).slice(0, 30),
+        // Phase 108: the lesson's pieces, by HMH's own labels (title, component, the group it is listed under).
+        pieces: (Array.isArray(raw.lesson.pieces) ? raw.lesson.pieces : []).slice(0, 40)
+          .map((p) => ({ title: text(p?.title), component: text(p?.component, 60), group: text(p?.group, 60) }))
+          .filter((p) => p.title && p.component) };
     }
   }
   if (!lessons.length && !detail) return null;
@@ -328,6 +388,33 @@ export function tileLabels(tiles, modules) {
   const disciplines = (tiles || []).map((t) => (String(t).match(/^Discipline\s*\d+/i) || [])[0]).filter(Boolean);
   return disciplines.length ? disciplines : (modules || []).map((n) => `Module ${n}`);
 }
+
+/** The message a Student eBook's contents arrive in (Phase 108). */
+export const BOOK_MSG = 'lulia-hmh-book';
+
+/** Each lesson's student book pages from the Student eBook's contents pages, as HMH prints them:
+ *  "Module 6 Understand … Module Opener 127 Are You Ready? 128 Lesson 1 Represent Fraction Sums and Differences 129
+ *  Lesson 2 … 133 … Module Review 145". A lesson runs to the page before the next one (the last, before the review). */
+export function parseBookContents(pages) {
+  const order = (p) => Number(String(p?.page || '').match(/pagefm(\d+)/)?.[1] || 0);
+  const text = [...(pages || [])].sort((a, b) => order(a) - order(b)).map((p) => String(p?.text || '')).join(' ').replace(/\s+/g, ' ');
+  const starts = [...text.matchAll(/Module\s+(\d{1,2})\s+(.+?)\s+Module Opener\s+(\d{1,4})/g)];
+  const out = [];
+  starts.forEach((m, i) => {
+    const chunk = text.slice(m.index + m[0].length, i + 1 < starts.length ? starts[i + 1].index : undefined);
+    const review = Number(chunk.match(/Module Review\s+(\d{1,4})/)?.[1]) || null;
+    const lessons = [...chunk.matchAll(/Lesson\s+(\d{1,2})\s+(.+?)\s+(\d{1,4})(?=\s+(?:Lesson\s+\d|Module Review|Unit\s+\d|Module\s+\d)|\s*$)/g)]
+      .map((l) => ({ number: Number(l[1]), title: l[2].trim(), first: Number(l[3]) }));
+    lessons.forEach((l, j) => {
+      const next = lessons[j + 1]?.first || review;
+      out.push({ unit_number: Number(m[1]), unit_name: m[2].trim().slice(0, 160), lesson_number: l.number, title: l.title.slice(0, 160),
+        first_page: l.first, last_page: next && next > l.first ? next - 1 : null });
+    });
+  });
+  return out;
+}
+
+export const HMH_USE_LABELS = { print: 'Print', online: 'Online', both: 'Both' };
 
 /** The class a program was last saved to on this computer. */
 export const classMemoryKey = (programId) => `lulia.hmh.class.${programId}`;

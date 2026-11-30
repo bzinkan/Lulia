@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_pacing import PacingProblem
-from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_reading, teacher_needs
+from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_book, save_reading, teacher_needs
 
 router = APIRouter(prefix="/textbook", tags=["Textbook"])
 
@@ -42,6 +42,16 @@ def textbook_needs(teacher_id: str = Depends(require_teacher)):
 def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The class's textbook lessons, and how many of its pacing lessons name one."""
     return _answer(list_lessons, str(class_id), teacher_id)
+
+
+class BookIn(BaseModel):
+    book: dict[str, Any]
+
+
+@router.put("/classes/{class_id}/book")
+def save_student_book(class_id: UUID, body: BookIn, teacher_id: str = Depends(require_teacher)):
+    """Keep the student book's page numbers, read by the bookmark from the Student eBook's contents (Phase 108)."""
+    return _answer(save_book, str(class_id), teacher_id, body.book)
 
 
 @router.put("/classes/{class_id}/hmh")

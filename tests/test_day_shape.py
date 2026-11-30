@@ -90,10 +90,11 @@ def test_class_length_and_grouping_are_kept_on_the_class_and_reach_the_planner(m
     saved = client.put("/api/v1/next-week/class-settings",
                        json={"class_id": class_id, "period_length_minutes": 90, "grouping": ["partner", "stations"]})
     assert saved.status_code == 200, saved.text
-    assert saved.json() == {"period_length_minutes": 90, "grouping": ["partner", "stations"], "print_look": "retro_earth"}
+    assert saved.json() == {"period_length_minutes": 90, "grouping": ["partner", "stations"], "print_look": "retro_earth",
+                            "hmh_use": "print"}
     focus = client.get("/api/v1/next-week/focus", params={"class_id": class_id}).json()
     assert focus["class_settings"] == {"period_length_minutes": 90, "grouping": ["partner", "stations"],
-                                       "print_look": "retro_earth"}
+                                       "print_look": "retro_earth", "hmh_use": "print"}
     assert client.put("/api/v1/next-week/class-settings",
                       json={"class_id": class_id, "period_length_minutes": 5}).status_code == 422
 

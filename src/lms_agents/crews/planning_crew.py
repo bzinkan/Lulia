@@ -275,7 +275,10 @@ def run_planner(
                     "estimated total to continue a lesson in progress. If the estimate is exceeded, use the day for "
                     "follow-up. Work from the objective and create original examples. "
                     "Use a quiz or larger assessment only if kind is assessment. On other days a short "
-                    "formative exit ticket is appropriate.\n"
+                    "formative exit ticket is appropriate. When a day lists from_textbook, students use those "
+                    "textbook pages and pieces: build the day around them and name them in the phase where students "
+                    "use them (for example independent practice on the student book pages, the warm-up on Problem of "
+                    "the Day), and do not plan another worksheet or exit ticket that repeats one.\n"
                     + json.dumps(instruction, ensure_ascii=False)
                     + (f"\nTeacher's note (within the scheduled lessons): {hidden_note}" if hidden_note else "")
                 )
