@@ -1,6 +1,6 @@
 # Changelog
 
-## Phase 120 — Word and Excel files from Google Drive (2026-11-30)
+## Phase 122 — Word and Excel files from Google Drive (2026-11-30)
 
 On 2026-11-25 Brian opened the Drive chooser twice and picked nothing. Many teachers keep pacing guides and lesson plans as Word or Excel files uploaded to Drive, and the chooser hid them because Lulia could not read them.
 
@@ -14,6 +14,18 @@ On 2026-11-25 Brian opened the Drive chooser twice and picked nothing. Many teac
 Also read without a problem: the 1,593 Word files of Lulia's worksheet library. Not checked: a file made in Microsoft Word or Excel by a teacher, and real Google Drive.
 
 Tests: `tests/test_drive_office_files.py` (41), `dashboard/tests/drivePicker.test.mjs`.
+
+## Phase 120 — A release tells the job runner its jobs (2026-11-30)
+
+Found while releasing the teacher guide: the new job showed in the API and would never have run. Production's job runner (`inngest start`) asks the API for its jobs when it starts and not again, and a release does not restart it. It had last done so on 2026-11-23, so the opt-in 6 a.m. Google check, shipped on 11-24, had never run. The runner was restarted by hand that evening.
+
+- **After the rollout, the release asks the API to send the runner its jobs** (`PUT /api/inngest`, `deploy.tell_job_runner`), up to ten times over two minutes for a runner that has just started. The runner answers through the API, so a 200 means it has them. If it will not take them the release fails and rolls back. No restart, so no minute in which a week cannot be approved.
+- **A rollback sends the previous version's jobs back**, when that version knows its address.
+- **The address is fixed.** Without `INNGEST_SERVE_ORIGIN` the SDK uses the address it was asked on, and the request needs no signature: anyone asking the public API would have moved the runner to the public address, where the load balancer cuts a job off at three minutes. The release sets it from `INNGEST_BASE_URL`, and Terraform declares the same value. A release that cannot work it out stops before anything changes.
+
+Checked against the production runner version (v1.51.0) in a local copy: a new API behind an already running runner was not noticed in 20 seconds of polling; told once, the runner had the new job at once; an older version told put the old list back; without the fixed address the runner moved to the public one; with the runner down, the release waited and went on when it came up. Not checked: a real release, which the next one will be.
+
+Tests: `tests/test_release_flow.py` (27).
 
 ## Phase 119 — A teacher guide for direct instruction, with pictures for the board (2026-11-30)
 

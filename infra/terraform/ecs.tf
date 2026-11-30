@@ -34,6 +34,7 @@ locals {
 
     WORKSHEET_LIBRARY_BUCKET = "lulia-worksheets"
     INNGEST_BASE_URL         = "http://inngest.${aws_service_discovery_private_dns_namespace.main.name}:8288"
+    INNGEST_SERVE_ORIGIN     = "http://api.${aws_service_discovery_private_dns_namespace.main.name}:8000" # where the job runner calls the API (Phase 120)
     LULIA_PRODUCT_MODE       = "launch"
     LULIA_MATERIAL_SOURCE    = "library"
     LULIA_BILLING_ENABLED    = "0"

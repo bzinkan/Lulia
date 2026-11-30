@@ -925,7 +925,7 @@ def _pdf_text(body: bytes) -> str:
 
 def _file_text(mime: str, body: bytes) -> str:
     """The text of a downloaded Word, Excel or PDF file. Drive exports its own formats as
-    text, but cannot export an uploaded file, so Lulia reads it itself (Phase 120)."""
+    text, but cannot export an uploaded file, so Lulia reads it itself (Phase 122)."""
     try:
         if mime == WORD:
             return office_reader.word_markdown(body)
