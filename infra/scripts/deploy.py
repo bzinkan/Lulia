@@ -1,9 +1,9 @@
 """Release one commit of Lulia to production.
 
 Order: snapshot the database, run migrations as a one-off task, roll out the API, then
-the website, start the job runner, run the smoke test. A failure before the rollout
-changes nothing that is serving. A failure after it puts both services back on the
-versions they were running. The database is not rolled back, so migrations must stay
+the website, start the job runner, tell it this version's jobs, run the smoke test. A
+failure before the rollout changes nothing that is serving. A failure after it puts both
+services back on the versions they were running, with that version's jobs. The database is not rolled back, so migrations must stay
 compatible with the previous release; the snapshot is there for a manual restore.
 
     python infra/scripts/deploy.py --sha <40-character commit>
@@ -32,6 +32,9 @@ SERVICE_TIMEOUT = 25 * 60
 MIGRATION_TIMEOUT = 60 * 60
 SNAPSHOT_TIMEOUT = 45 * 60
 POLL_SECONDS = 15
+JOBS_ATTEMPTS, JOBS_WAIT = 10, 12           # about two minutes, for a runner that has just started
+# Where the job runner calls the API: the network's own name for it, never the public address (Phase 120).
+JOB_ADDRESS = "INNGEST_SERVE_ORIGIN"
 
 # Fields ECS returns on a task definition but refuses when registering one.
 READ_ONLY_FIELDS = (
@@ -42,6 +45,20 @@ READ_ONLY_FIELDS = (
 
 class ReleaseFailed(RuntimeError):
     """The release stopped. The message says what is running now."""
+
+
+def job_address(environment: list[dict]) -> Optional[str]:
+    """The API's address inside the network, from the job runner's beside it."""
+    runner = next((e["value"] for e in environment if e["name"] == "INNGEST_BASE_URL"), "")
+    found = re.fullmatch(r"http://inngest\.([a-z0-9.-]+):8288/?", runner)
+    return f"http://api.{found.group(1)}:8000" if found else None
+
+
+def environment_of(task_definition: dict, container: str) -> dict[str, str]:
+    for definition in task_definition.get("containerDefinitions", []):
+        if definition["name"] == container:
+            return {e["name"]: e["value"] for e in definition.get("environment", [])}
+    return {}
 
 
 def valid_sha(sha: str) -> bool:
@@ -62,6 +79,9 @@ def with_image(task_definition: dict, container: str, image: str, *, picker_conf
                 definition["environment"] = [
                     item for item in definition.get("environment", []) if item["name"] not in switches
                 ] + [{"name": name, "value": value} for name, value in switches.items()]
+            if container == "api" and (address := job_address(definition.get("environment", []))):
+                definition["environment"] = [e for e in definition["environment"] if e["name"] != JOB_ADDRESS] + [
+                    {"name": JOB_ADDRESS, "value": address}]
             if container == "api" and picker_configured:
                 secrets = definition.get("secrets", [])
                 drive_client = next((s["valueFrom"] for s in secrets if s["name"] == "GOOGLE_DRIVE_INTEGRATION_CLIENT_ID"), "")
@@ -111,12 +131,13 @@ class Previous:
 
 class Release:
     def __init__(self, ecs, rds, logs, sha: str, api_image: str, dashboard_image: str,
-                 smoke: Callable[[], None], *, picker_configured: bool = False, say: Callable[[str], None] = print,
+                 smoke: Callable[[], None], *, tell_jobs: Callable[[], None] = lambda: None, picker_configured: bool = False,
+                 say: Callable[[str], None] = print,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
         self.ecs, self.rds, self.logs = ecs, rds, logs
         self.sha = sha
         self.images = {"api": api_image, "dashboard": dashboard_image, "migrate": api_image}
-        self.smoke = smoke
+        self.smoke, self.tell_jobs = smoke, tell_jobs
         self.picker_configured = picker_configured
         self.say, self.sleep, self.clock = say, sleep, clock
 
@@ -135,6 +156,12 @@ class Release:
         arn = new["taskDefinition"]["taskDefinitionArn"]
         self.say(f"registered {arn.rsplit('/', 1)[-1]}")
         return arn
+
+    def _has_job_address(self, task_definition: str) -> bool:
+        """Whether a version of the API knows its address inside the network. One that does not would hand the job
+        runner the public address, where a long job is cut off."""
+        found = self.ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]
+        return bool(environment_of(found, "api").get(JOB_ADDRESS))
 
     # -- steps ---------------------------------------------------------------
     def snapshot(self) -> str:
@@ -207,6 +234,17 @@ class Release:
         if previous.desired:
             self._wait_stable(name)
 
+    def _tell_jobs_again(self, previous: Previous) -> None:
+        """After a rollback, the previous version's jobs. Never decides anything: the services are already back."""
+        try:
+            if not previous.desired or not self._has_job_address(previous.task_definition):
+                self.say("the job runner keeps the new list of jobs; the previous version cannot send its own")
+                return
+            self.tell_jobs()
+            self.say("the job runner has the previous version's jobs")
+        except Exception as exc:  # noqa: BLE001
+            self.say(f"could not tell the job runner the previous version's jobs: {exc}")
+
     def prepare(self) -> None:
         """First release only: put the new image in the migration task and stop, so the seed can run."""
         self._service("api")
@@ -221,11 +259,14 @@ class Release:
         network = self._service("api")["networkConfiguration"]
 
         targets = {name: self._register(name, name) for name in ROLLOUT}
+        if not self._has_job_address(targets["api"]):
+            raise ReleaseFailed("The API does not know the job runner's address (INNGEST_BASE_URL). Nothing was changed.")
         migration = self._register("migrate", "migrate")
         snapshot = self.snapshot()
         self.migrate(migration, network)
 
         changed: list[str] = []
+        told = False
         try:
             for name in ROLLOUT:
                 self.say(f"rolling out {name}")
@@ -237,6 +278,11 @@ class Release:
             if not job_runner.get("desiredCount"):
                 self.ecs.update_service(cluster=NAME, service="inngest", desiredCount=1)
                 self._wait_stable("inngest")
+            # The runner learns its jobs only when it starts, so a release tells it (Phase 120). A job it was never
+            # told about waits forever: the first three weeks of releases left one shipped job unrun.
+            self.say("telling the job runner this version's jobs")
+            told = True
+            self.tell_jobs()
             self.say("running the smoke test")
             self.smoke()
         except Exception as exc:
@@ -246,8 +292,33 @@ class Release:
                     self._roll_back(name, before[name])
                 except Exception as back:  # noqa: BLE001 - keep trying the other service
                     self.say(f"could not roll {name} back: {back}")
+            if told:
+                self._tell_jobs_again(before["api"])
             raise ReleaseFailed(f"{exc} Services were rolled back. Database snapshot: {snapshot}.") from exc
         self.say(f"released {self.sha[:12]}")
+
+
+def tell_job_runner(api_url: str, *, put: Optional[Callable] = None, attempts: int = JOBS_ATTEMPTS, wait: float = JOBS_WAIT,
+                    sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = print) -> None:
+    """Have the API send the job runner its list of jobs. The runner answers through the API, so a 200 means it has them."""
+    import httpx
+
+    put = put or httpx.put
+    said = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            answer = put(f"{api_url}/api/inngest", timeout=60)
+            body = answer.json()
+            if answer.status_code == 200 and isinstance(body, dict) and body.get("ok") is True:
+                say("the job runner has them" + ("" if body.get("modified") else ", unchanged"))
+                return
+            said = f"{answer.status_code}: {str(body)[:200]}"
+        except (httpx.HTTPError, ValueError) as exc:
+            said = f"{type(exc).__name__}: {str(exc)[:200]}"
+        if attempt < attempts:
+            say(f"  not yet ({said}); trying again")
+            sleep(wait)
+    raise ReleaseFailed(f"The job runner did not take this version's jobs ({said}).")
 
 
 def run_smoke(ssm, site_url: str, api_url: str, files_url: str) -> None:
@@ -285,6 +356,7 @@ def main() -> int:
         session.client("ecs"), session.client("rds"), session.client("logs"), args.sha,
         f"{args.registry}/lulia-api:{args.sha}", f"{args.registry}/lulia-dashboard:{args.sha}",
         lambda: run_smoke(ssm, args.site, args.api, args.files),
+        tell_jobs=lambda: tell_job_runner(args.api),
         picker_configured=os.environ.get("DRIVE_PICKER_CONFIGURED") == "true",
     )
     try:
