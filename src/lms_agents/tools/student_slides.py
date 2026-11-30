@@ -21,8 +21,9 @@ from typing import Any
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
 from src.lms_agents.tools.slide_artwork import encoded_art
 from src.lms_agents.tools.assignment_pdf import bucket_name
+from src.lms_agents.tools import slide_practice as practice
 from src.lms_agents.tools.assignment_pptx import (
-    CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _place_picture, _size_for, _textbox,
+    CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _answer_box, _place_picture, _size_for, _textbox, add_math_work,
 )
 
 log = logging.getLogger(__name__)
@@ -33,30 +34,6 @@ PASSAGE_CHARS = 900        # about what one slide holds at a readable size
 
 class StudentSlidesUnavailable(RuntimeError):
     """The row has no stored questions to put on slides."""
-
-
-def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here."):
-    """A bordered box with a line of grey text the student replaces by typing."""
-    from pptx.dml.color import RGBColor
-    from pptx.enum.shapes import MSO_SHAPE
-    from pptx.util import Inches, Pt
-
-    box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
-    box.adjustments[0] = 0.08
-    box.fill.solid()
-    box.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
-    box.line.color.rgb = RGBColor.from_string(TEAL)
-    box.line.width = Pt(2)
-    frame = box.text_frame
-    frame.word_wrap = True
-    frame.margin_left = frame.margin_right = Inches(0.15)
-    p = frame.paragraphs[0]
-    run = p.add_run()
-    run.text = prompt
-    run.font.size = Pt(20)
-    run.font.name = "Arial"
-    run.font.color.rgb = RGBColor.from_string("9C948C")
-    return box
 
 
 # Slides are seen on a screen, so a library drawing shows its colour copy and a picture
@@ -134,7 +111,9 @@ def _video_url(row: dict) -> str | None:
 
 def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
-    return LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+    layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+    content = row.get("content_json") or {}
+    return layout + 2 if practice.uses_math_work(content, row.get("work_order") or {}) else layout
 
 
 def drive_variant(row: dict) -> str:
@@ -156,6 +135,9 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
     questions = [q for group in parts["groups"] for q in group["questions"]]
     if not questions:
         raise StudentSlidesUnavailable("This sheet has no questions to put on slides.")
+    order = row.get("work_order") or {}
+    math_work = practice.uses_math_work(row["content_json"], order)
+    grade = order.get("grade_level") or ""
     drawn = {}
     if pictures:
         try:
@@ -185,7 +167,8 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
         watch = _textbox(cover, 8.35, 5.9 if art else 2.5, SLIDE_W - 8.95, 0.7,
                          [("Watch the source video", 18, True, TEAL)], anchor="middle")
         watch.text_frame.paragraphs[0].runs[0].hyperlink.address = video_url
-    directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
+    directions = parts.get("instructions") or (practice.MATH_DIRECTIONS if math_work else
+                                               "Read each slide. Type your answer in the box. Then turn it in.")
     _textbox(cover, 0.6, 3.6, cover_width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
     if parts.get("word_bank"):
         _textbox(cover, 0.6, 5.9, cover_width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
@@ -204,12 +187,21 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
         _band(slide, prs, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
         text = q.get("text") or ""
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
-        text_w = width * (0.55 if picture else 1.0)
-        size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-        _textbox(slide, 0.6, 0.9, text_w, 3.4, [(text, size, False, INK)])
+        if math_work:
+            text_w = practice.math_prompt_width(width, text, picture is not None)
+            question_height = practice.QUESTION_BOTTOM - 0.9
+            size = practice.math_prompt_size(text, text_w, question_height)
+        else:
+            text_w = width * (0.55 if picture else 1.0)
+            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
+            question_height = 3.4
+        _textbox(slide, 0.6, 0.9, text_w, question_height, [(text, size, False, INK)])
         if picture:
-            _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, 3.4)
-        _answer_box(slide, 0.6, 4.5, width, 2.4)
+            _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height)
+        if math_work:
+            add_math_work(slide, practice.math_steps(text, parts["title"], grade=grade))
+        else:
+            _answer_box(slide, 0.6, 4.5, width, 2.4)
 
     done = prs.slides.add_slide(blank)
     _band(done, prs, "")
@@ -248,6 +240,25 @@ def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
     return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
 
 
+def _html_math_work(prompts: tuple[str, str, str]) -> str:
+    x, response_x = practice.WORK_MARGIN, practice.RESPONSE_LEFT
+    label_w, response_w = response_x - x - 0.18, SLIDE_W - response_x - x
+    middle = "justify-content:center"
+    content = _html_box(x, practice.WORK_TOP, label_w, 0.36,
+                        _html_text([(practice.WORK_HEADING, 19, True, TEAL)]))
+    for n, (prompt, (y, height)) in enumerate(zip(prompts, practice.STEP_FIELDS), 1):
+        content += _html_box(x, y, label_w, height, _html_text([(f"{n}. {prompt}", 16, False, INK)]),
+                             style=middle)
+        content += _html_box(response_x, y, response_w, height, _html_text([(practice.STEP_PLACEHOLDER, 17, False, GREY)]),
+                             "ss-answer ss-step", style="justify-content:flex-start;padding-top:.65cqw")
+    y, height = practice.ANSWER_FIELD
+    content += _html_box(x, y, label_w, height, _html_text([(practice.FINAL_ANSWER, 18, True, TEAL)]),
+                         style=middle)
+    content += _html_box(response_x, y, response_w, height,
+                         _html_text([(practice.ANSWER_PLACEHOLDER, 17, False, GREY)]), "ss-answer")
+    return content
+
+
 def student_slides_html(row: dict) -> tuple[str, int]:
     """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
     preview on the material's page (Phase 105): the same parts in the same places, drawings
@@ -278,6 +289,9 @@ def student_slides_html(row: dict) -> tuple[str, int]:
             log.warning(f"[student_slides] diagrams not warmed for the preview: {exc}")
 
     width = SLIDE_W - 1.2
+    order = row.get("work_order") or {}
+    math_work = practice.uses_math_work(row["content_json"], order)
+    grade = order.get("grade_level") or ""
     slides: list[str] = []
 
     def slide(inner: str, label: str = "") -> None:
@@ -295,7 +309,8 @@ def student_slides_html(row: dict) -> tuple[str, int]:
                            'style="width:100%;height:100%;object-fit:contain;border-radius:4%">')
     cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, INK)]), style="justify-content:center")
     cover += _html_answer(2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
-    directions = parts.get("instructions") or "Read each slide. Type your answer in the box. Then turn it in."
+    directions = parts.get("instructions") or (practice.MATH_DIRECTIONS if math_work else
+                                               "Read each slide. Type your answer in the box. Then turn it in.")
     cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text([("Directions", 18, True, TEAL), (directions, 22, False, INK)]))
     if parts.get("word_bank"):
         cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
@@ -316,12 +331,20 @@ def student_slides_html(row: dict) -> tuple[str, int]:
             except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
         text = q.get("text") or ""
-        text_w = width * (0.55 if drawing else 1.0)
-        size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-        inner = _html_box(0.6, 0.9, text_w, 3.4, _html_text([(text, size, False, INK)]))
+        if math_work:
+            text_w = practice.math_prompt_width(width, text, bool(drawing))
+            question_height = practice.QUESTION_BOTTOM - 0.9
+            size = practice.math_prompt_size(text, text_w, question_height)
+            response = _html_math_work(practice.math_steps(text, parts["title"], grade=grade))
+        else:
+            text_w = width * (0.55 if drawing else 1.0)
+            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
+            question_height = 3.4
+            response = _html_answer(0.6, 4.5, width, 2.4)
+        inner = _html_box(0.6, 0.9, text_w, question_height, _html_text([(text, size, False, INK)]))
         if drawing:
-            inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, 3.4, drawing, "ss-pic")
-        inner += _html_answer(0.6, 4.5, width, 2.4)
+            inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height, drawing, "ss-pic")
+        inner += response
         slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
 
     slide(_html_box(0.6, 2.2, width, 2.5, _html_text([

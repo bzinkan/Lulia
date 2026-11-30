@@ -15,6 +15,7 @@ import os
 import tempfile
 from typing import Any
 
+from src.lms_agents.tools import slide_practice as practice
 from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 
 log = logging.getLogger(__name__)
@@ -40,12 +41,21 @@ def deck_work_order(row: dict) -> dict:
     the deck's own meta."""
     wo = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
-    meta = ((content.get("deck") or {}).get("meta") or {}) if isinstance(content.get("deck"), dict) else {}
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
     return {
         "grade_level": wo.get("grade_level") or meta.get("grade") or "",
         "subject": wo.get("subject") or meta.get("subject") or "",
         "standards_ids": wo.get("standards_ids") or meta.get("codes") or [],
     }
+
+
+def slides_export_variant(row: dict, variant: str) -> str:
+    """Use a fresh cached file for student decks that now include math work space."""
+    content = row.get("content_json")
+    if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
+        return f"{variant}-m"
+    return variant
 
 
 def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
@@ -184,7 +194,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         if teacher:
             note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
         add("practice", title=f"Practice {n}", chip=f"Practice {n} · {chip_meta}".strip(" ·"),
-            text=str(q.get("question_text") or ""), answer=str(q.get("answer") or "") if teacher else "",
+            text=str(q.get("question_text") or q.get("text") or ""), answer=str(q.get("answer") or "") if teacher else "",
             visual=_practice_visual(q.get("visual"), teacher), notes=note.strip())
 
     closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
@@ -237,6 +247,48 @@ def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
         run.font.name = "Arial"
         run.font.color.rgb = RGBColor.from_string(color)
     return shape
+
+
+def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, size: int = 20, top: bool = False):
+    """A bordered box with a line of grey text the student replaces by typing."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Inches, Pt
+
+    box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    box.adjustments[0] = 0.08
+    box.fill.solid()
+    box.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+    box.line.color.rgb = RGBColor.from_string(TEAL)
+    box.line.width = Pt(2)
+    frame = box.text_frame
+    frame.word_wrap = True
+    if top:
+        frame.vertical_anchor = MSO_ANCHOR.TOP
+    frame.margin_left = frame.margin_right = Inches(0.15)
+    p = frame.paragraphs[0]
+    run = p.add_run()
+    run.text = prompt
+    run.font.size = Pt(size)
+    run.font.name = "Arial"
+    run.font.color.rgb = RGBColor.from_string("9C948C")
+    return box
+
+
+def add_math_work(slide, prompts: tuple[str, str, str]) -> None:
+    """Place instructions beside independently editable, bordered response shapes."""
+    margin, response_left = practice.WORK_MARGIN, practice.RESPONSE_LEFT
+    label_width = response_left - margin - 0.18
+    response_width = SLIDE_W - response_left - margin
+    _textbox(slide, margin, practice.WORK_TOP, label_width, 0.36,
+             [(practice.WORK_HEADING, 19, True, TEAL)])
+    for n, (prompt, (y, height)) in enumerate(zip(prompts, practice.STEP_FIELDS), 1):
+        _textbox(slide, margin, y, label_width, height, [(f"{n}. {prompt}", 16, False, INK)], anchor="middle")
+        _answer_box(slide, response_left, y, response_width, height, practice.STEP_PLACEHOLDER, size=17, top=True)
+    y, height = practice.ANSWER_FIELD
+    _textbox(slide, margin, y, label_width, height, [(practice.FINAL_ANSWER, 18, True, TEAL)], anchor="middle")
+    _answer_box(slide, response_left, y, response_width, height, practice.ANSWER_PLACEHOLDER, size=17)
 
 
 def _place_picture(slide, picture, x, y, w, h) -> None:
@@ -295,6 +347,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
     cover_art = encoded_art(content)
+    math_work = not teacher and practice.uses_math_work(content, work_order)
     drawn = _deck_pictures(outline, work_order, row) if pictures else {}
 
     prs = Presentation()
@@ -316,8 +369,16 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
         picture = drawn.get(index)
         text_w = width * 0.52 if picture else width
         kind = s["kind"]
+        show_work = math_work and kind in ("practice", "closing")
 
-        if kind == "title":
+        if show_work:
+            text_w = practice.math_prompt_width(width, s["text"], picture is not None)
+            question_height = practice.QUESTION_BOTTOM - top
+            size = practice.math_prompt_size(s["text"], text_w, question_height)
+            _textbox(slide, margin, top, text_w, question_height, [(s["text"], size, False, INK)])
+            add_math_work(slide, practice.math_steps(s["text"], content.get("title") or "",
+                                                    grade=work_order["grade_level"]))
+        elif kind == "title":
             title_width = 6.8 if cover_art else width
             sizes = ((40, 42), (80, 34), (999, 28)) if cover_art else ((40, 54), (80, 44), (999, 36))
             _textbox(slide, margin, 2.2, title_width, 2.4, [(s["title"], _size_for(s["title"], sizes), True, INK),
@@ -374,7 +435,8 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
                     _textbox(slide, margin + col * width / 2, top, width / 2 - 0.2, SLIDE_H - top - 0.4,
                              [(f"{n}.  {a}", size, False, INK) for n, a in chunk])
         if picture is not None:
-            _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, SLIDE_H - top - 0.4)
+            bottom = practice.QUESTION_BOTTOM if show_work else SLIDE_H - 0.4
+            _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
         if teacher and s["notes"]:
             slide.notes_slide.notes_text_frame.text = s["notes"]
 
@@ -402,6 +464,8 @@ def ensure_pptx(
     editable = style == "editable"
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
+    if slides_export_variant(row, variant) != variant:
+        key = key.removesuffix(".pptx") + ".math.pptx"
     if editable:
         key = key[: -len(".pptx")] + f".edit{EDITABLE_LAYOUT}.pptx"
     bucket = bucket_name()
