@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from src.lms_agents.tools.ai_fill_engine import ai_fill_template, render_custom_template
 from src.lms_agents.tools.rag_search import search_kb
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
+from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 log = logging.getLogger(__name__)
@@ -337,7 +338,7 @@ class ExportGoogleRequest(BaseModel):
 
 
 def _suggest_standards_for_topic(
-    topic: str, grade: str, subject: str, conn,
+    topic: str, grade: str, subject: str, conn, teacher_id: str,
 ) -> tuple[list[str], list[dict]]:
     """
     Use Claude Haiku to suggest standard codes for a topic, then match in DB.
@@ -378,13 +379,13 @@ def _suggest_standards_for_topic(
 
     for code in codes:
         cur.execute(
-            """SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
+            f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
                       s.domain, f.name AS framework_name, f.tier, f.priority
                FROM standards s
                JOIN standards_frameworks f ON s.framework_id = f.framework_id
-               WHERE f.is_active = true AND s.code ILIKE %s
+               WHERE f.is_active = true AND s.code ILIKE %s AND {OWN_STANDARDS_SQL}
                ORDER BY f.priority ASC LIMIT 3""",
-            (f"%{code}%",),
+            (f"%{code}%", teacher_id),
         )
         matched.extend([dict(r) for r in cur.fetchall()])
 
@@ -399,8 +400,9 @@ def _suggest_standards_for_topic(
                    WHERE f.is_active = true
                      AND s.description ILIKE %s
                      AND {_gsql}
+                     AND {OWN_STANDARDS_SQL}
                    ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", *_gparams),
+                (f"%{term}%", *_gparams, teacher_id),
             )
             matched.extend([dict(r) for r in cur.fetchall()])
 
@@ -508,7 +510,7 @@ async def generate_content(
     matched_standards: list[dict] = []
     if not standards_used:
         standards_used, matched_standards = _suggest_standards_for_topic(
-            req.topic, req.grade, req.subject, conn,
+            req.topic, req.grade, req.subject, conn, teacher_id,
         )
     # Resolve the codes to their full descriptions, scoped to THIS teacher's
     # framework (custom > their state > national), so the prompt aligns to the

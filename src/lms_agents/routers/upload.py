@@ -20,6 +20,8 @@ from src.lms_agents.tools import storage
 from src.lms_agents.tools.knowledge_ingestion import ingest_file, ingest_url
 from src.lms_agents.tools.curriculum_importer import import_curriculum
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
+from src.lms_agents.tools.grade_levels import grade_label
+from src.lms_agents.tools.standards_match import standards_subject
 
 log = logging.getLogger(__name__)
 
@@ -278,10 +280,10 @@ async def upload_standards(
     cur.execute(
         """INSERT INTO standards_frameworks
            (framework_id, name, tier, state_code, authority, subjects_covered,
-            grade_range, is_active, priority)
-           VALUES (%s, %s, 'custom', NULL, %s, %s, NULL, true, 1)
+            grade_range, is_active, priority, uploaded_by)
+           VALUES (%s, %s, 'custom', NULL, %s, %s, NULL, true, 1, %s::uuid)
            RETURNING framework_id""",
-        (framework_id, fw["name"], fw.get("authority"), Json(fw.get("subjects", []))),
+        (framework_id, fw["name"], fw.get("authority"), Json(fw.get("subjects", [])), teacher_id),
     )
 
     loaded = 0
@@ -296,7 +298,7 @@ async def upload_standards(
                 subject, domain, cluster, cognitive_level)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (str(uuid4()), framework_id, code, description,
-             std.get("grade"), std.get("subject"), std.get("domain"),
+             grade_label(std.get("grade")), standards_subject(std.get("subject")), std.get("domain"),
              std.get("cluster"), std.get("cognitive_level")),
         )
         loaded += 1

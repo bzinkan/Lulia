@@ -1,5 +1,22 @@
 # Changelog
 
+## Phase 120 — What is saved stays, and stays shown (2026-11-30)
+
+Brian: "do the things that bookmark puts in curriculum save properly? sometimes i see it and sometimes I dont." They saved. These made them look lost, or lost them.
+
+- **A load that fails says so.** Curriculum answered "no curriculum" when its query failed, so a class with units was offered Set Up Your Curriculum. It is an error now, with Try again, and nothing is offered over it. Add from HMH showed the bookmark's setup while it loaded and after a failed load; it shows that it is loading, or what failed.
+- **A slow answer for the class before is dropped** (`lib/latestFor.mjs`), so a quick change of class tab cannot show one class's units under another's name.
+- **An HMH match keeps its lesson.** It was kept by number ("1.2"), and a second Science discipline has its own Unit 1 Lesson 2: the match then found nothing and read as the teacher's "none of HMH's". It is kept by HMH's own lesson id (`textbook_match.permanent`), older ones are found by which lessons the class had when they were kept (`find`), and one that cannot be placed is asked again.
+- **A match follows a reworded lesson** (`follow_rewording`), by the lesson's id or, for a Drive calendar, its own days. The same words said another way keep the answer (the teacher's own standards too); other words on the same skill make it a yellow suggestion, which puts nothing on a day.
+- **Choices not saved yet stay with their class** in that tab, and the page counts them. Changing a matched lesson no longer clears the others.
+- **Uploaded standards belong to their teacher.** They were stored with no owner, so nothing that plans or makes a sheet used them. Their grade and subject are written as the rest of the table writes them ("Grade 5", "Mathematics" → 5, Math). `GET /standards` and `/standards/frameworks` need a signed-in teacher and, with every other lookup that missed it, leave out another teacher's uploads (`OWN_STANDARDS_SQL`).
+- **A pacing map made from the teacher's Drive file shows on Curriculum** without the `class_pacing` switch, as Next Week already plans from it. Editing it there still needs the switch: the Drive file is where it changes.
+- **A Science lesson keeps its discipline** (alembic 0054, `group_name`). Lessons read before this have none until the bookmark reads their page again.
+
+Standards uploaded before this have no owner and nothing says whose they are: upload them again. No new bookmark is needed.
+
+Tests: `tests/test_curriculum_saves.py` (29), `dashboard/tests/latestFor.test.mjs` (3), `hmhMatch.test.mjs`.
+
 ## Phase 119 — A teacher guide for direct instruction, with pictures for the board (2026-11-30)
 
 Brian: "When Lulia makes its plans and has a 'teacher direct instructions' and requires no worksheet for the student, I still want a work sheet teacher guide and visual/pictures (from Sunburst) that helps the teacher." He approved a mockup made from his own Monday lesson.

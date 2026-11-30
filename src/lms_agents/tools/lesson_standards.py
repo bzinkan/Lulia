@@ -344,6 +344,22 @@ def typed_on_curriculum(cur, class_id: str, teacher_id: str, unit_name: Any, tit
                     (class_id, lesson_key(unit_name, title)))
 
 
+def follow_rewording(cur, class_id: str, changes: list[tuple[str, str, str, str]]) -> None:
+    """Keep the teacher's own standards for a lesson whose words say the same thing another way. Any other rewording is a
+    lesson Lulia matches again."""
+    from src.lms_agents.tools.textbook_match import same_words
+    for old_unit, old_title, new_unit, new_title in changes:
+        if not same_words(old_title, new_title):
+            continue
+        cur.execute(
+            """INSERT INTO class_lesson_standards (class_id, teacher_id, lesson_key, unit_name, title, codes, source)
+               SELECT class_id, teacher_id, %s, %s, %s, codes, source
+                 FROM class_lesson_standards WHERE class_id = %s::uuid AND lesson_key = %s AND source = 'teacher'
+               ON CONFLICT (class_id, lesson_key) DO NOTHING""",
+            (lesson_key(new_unit, new_title), new_unit[:160], new_title[:160], class_id, lesson_key(old_unit, old_title)),
+        )
+
+
 def wordings(cur, info: dict, codes: list[str]) -> dict[str, dict]:
     """{code: {description, grade, other_grade}} for the codes of a class's lessons, the class's grade first."""
     from src.lms_agents.tools.class_pacing import _standards

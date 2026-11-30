@@ -7,7 +7,10 @@ and the teacher accepts or changes it.
 
 - A suggestion does nothing. A wrong match would put the wrong pages on a day and stop Lulia making its sheet, so only
   what the teacher accepts (`source = 'teacher'`) reaches the calendar, the planner or a sheet.
-- The choice is kept by the lesson's words (`lesson_standards.lesson_key`), so a Drive re-sync does not lose it.
+- The choice is kept by the lesson's words (`lesson_standards.lesson_key`), so a Drive re-sync does not lose it. When a
+  lesson is reworded it follows (`follow_rewording`): as it was when the words say the same thing, else as a suggestion.
+- What is kept is HMH's own lesson id (`permanent`), because a number is not one lesson once a second Science discipline
+  is read: "1.2" was Life Science's until Earth Science's Unit 1 arrived. Older answers kept by number are still found.
 - The candidates are the class's own HMH list: the lessons the bookmark read, and every lesson of the Student eBook's
   contents pages, which carry the page numbers. The model only picks from that list; code drops anything else.
 - One call for the lessons still open, at the teacher's tap or after the bookmark listed HMH's lessons. A Drive lesson's
@@ -74,6 +77,34 @@ def candidates(rows: list[dict], pages: list[dict]) -> list[dict]:
     return out
 
 
+def permanent(keys: list[str], found: list[dict]) -> list[str]:
+    """The keys as they are kept: HMH's own lesson id, or the module and lesson number of a lesson known by its pages only."""
+    rows = {c["key"]: c["row"] for c in found}
+    return [(rows.get(key) or {}).get("lesson_ref") or key for key in keys]
+
+
+def find(key: str, by_key: dict[str, dict], kept_at: Any = None) -> Optional[dict]:
+    """The lesson a kept key means now. A key kept as a number that has since become two lessons means the one the class
+    had when it was kept; when that is not plain it means nothing, and the teacher is asked again."""
+    if key in by_key:
+        return by_key[key]
+    for candidate in by_key.values():
+        if candidate["row"] and candidate["row"].get("lesson_ref") == key:
+            return candidate
+    pair = re.fullmatch(r"(\d+)\.(\d+)", key)
+    if not pair or kept_at is None:
+        return None
+    number = (int(pair.group(1)), int(pair.group(2)))
+    had = [c for c in by_key.values() if c["row"] and (c["unit_number"], c["lesson_number"]) == number
+           and c["row"].get("created_at") and c["row"]["created_at"] <= kept_at]
+    return had[0] if len(had) == 1 else None
+
+
+def _find_all(link: dict, by_key: dict[str, dict]) -> list[dict]:
+    found = [find(key, by_key, link.get("kept_at")) for key in link["keys"]]
+    return list({c["key"]: c for c in found if c}.values())
+
+
 def public_candidate(candidate: dict) -> dict:
     page, row = candidate["page"], candidate["row"]
     return {**{k: candidate[k] for k in ("key", "unit_label", "unit_name", "lesson_label", "title")},
@@ -85,12 +116,14 @@ def public_candidate(candidate: dict) -> dict:
 # What is kept
 # ---------------------------------------------------------------------------
 def links_for(cur, class_id: str) -> dict[str, dict]:
-    """What is kept for the class's lessons, by lesson key: {keys, source, listed}. Empty when the table is not there yet."""
+    """What is kept for the class's lessons, by lesson key: {keys, source, listed, kept_at}. Empty when the table is not
+    there yet."""
     cur.execute("SELECT to_regclass('public.class_lesson_textbook') IS NOT NULL AS present")
     if not cur.fetchone()["present"]:
         return {}
-    cur.execute("SELECT lesson_key, hmh_keys, source, listed FROM class_lesson_textbook WHERE class_id = %s::uuid", (class_id,))
-    return {row["lesson_key"]: {"keys": list(row["hmh_keys"] or []), "source": row["source"], "listed": row["listed"]}
+    cur.execute("SELECT lesson_key, hmh_keys, source, listed, updated_at FROM class_lesson_textbook WHERE class_id = %s::uuid", (class_id,))
+    return {row["lesson_key"]: {"keys": list(row["hmh_keys"] or []), "source": row["source"], "listed": row["listed"],
+                                "kept_at": row["updated_at"]}
             for row in cur.fetchall()}
 
 
@@ -108,10 +141,12 @@ def chosen_for(links: dict[str, dict], unit_name: Any, title: Any) -> Optional[l
 
 def resolve(unit: dict, lesson: dict, links: dict, by_key: dict[str, dict], rows: list[dict]) -> tuple[list[dict], Optional[str]]:
     """The HMH lessons of a calendar lesson and who said so: "teacher" (their choice, which may be none), "number" (the
-    calendar names the module and lesson, or HMH's title), or nothing."""
+    calendar names the module and lesson, or HMH's title), or nothing. A choice whose lesson is no longer in the list is
+    open again: it is never read as "none of HMH's"."""
     keys = chosen_for(links, unit.get("name"), lesson.get("title"))
     if keys is not None:
-        return [by_key[key] for key in keys if key in by_key], "teacher"
+        found = _find_all(links[lesson_key(unit.get("name"), lesson.get("title"))], by_key)
+        return (found, "teacher") if found or not keys else ([], None)
     named, source = by_number(unit, lesson, by_key, rows)
     if named is None or doubtful(lesson.get("title") or "", named, by_key.values()):
         return [], None
@@ -162,6 +197,67 @@ def _keep(cur, class_id: str, teacher_id: str, unit_name: str, title: str, keys:
            WHERE class_lesson_textbook.source <> 'teacher' OR EXCLUDED.source = 'teacher'""",
         (class_id, teacher_id, lesson_key(unit_name, title), (unit_name or "")[:160], (title or "")[:160], Json(keys), source, listed),
     )
+
+
+# ---------------------------------------------------------------------------
+# A lesson the teacher reworded
+# ---------------------------------------------------------------------------
+_FILLER = {"the", "a", "an", "and", "of", "to", "with", "for", "in", "on", "us", "our", "by"}
+
+
+def same_words(old: str, new: str) -> bool:
+    """True when two titles say the same thing: the same words and numbers, whatever their order, small words or marks.
+    Nothing looser: "Adding fractions" and "Subtracting fractions" are one word apart."""
+    def words(title: str) -> set[str]:
+        found = [w for w in re.findall(r"[a-z0-9&]+", (title or "").lower()) if w not in _FILLER]
+        return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in found}
+    return bool(words(old)) and words(old) == words(new)
+
+
+def reworded(before: list[dict], after: list[dict]) -> list[tuple[str, str, str, str]]:
+    """The lessons whose unit or title changed between two versions of a class's map: (old unit, old title, new unit, new
+    title). One is the same lesson by its id, or (a Drive calendar gives a reworded lesson a new id) by its own days."""
+    from src.lms_agents.tools.class_textbook import _dates
+
+    def live(units: list[dict]) -> dict[str, tuple[dict, dict]]:
+        return {lesson["id"]: (unit, lesson) for unit in units or [] for lesson in unit.get("lessons") or []
+                if not lesson.get("archived")}
+
+    old, new = live(before), live(after)
+    pairs = [(old[key], new[key]) for key in old if key in new]
+    gone, fresh = {}, {}
+    for items, other, kept in ((old, new, gone), (new, old, fresh)):
+        for key, pair in items.items():
+            days = tuple(_dates(pair[1]))
+            if key not in other and days:
+                kept.setdefault(days, []).append(pair)
+    pairs += [(gone[days][0], fresh[days][0]) for days in gone if len(gone[days]) == 1 and len(fresh.get(days, [])) == 1]
+    out = [(a.get("name") or "", b.get("title") or "", c.get("name") or "", d.get("title") or "") for (a, b), (c, d) in pairs]
+    return [change for change in out if lesson_key(change[0], change[1]) != lesson_key(change[2], change[3])]
+
+
+def follow_rewording(cur, class_id: str, changes: list[tuple[str, str, str, str]]) -> None:
+    """Keep the teacher's HMH lesson for a lesson they reworded. The same words said another way keep the answer; words
+    that only share a skill make it a suggestion, which puts nothing on a day until the teacher accepts it."""
+    links = links_for(cur, class_id) if changes else {}
+    for old_unit, old_title, new_unit, new_title in changes:
+        link = links.get(lesson_key(old_unit, old_title))
+        if not link or link["source"] != "teacher":
+            continue
+        if same_words(old_title, new_title):
+            source = "teacher"
+        elif link["keys"] and set(_skill_stems(old_title)) & set(_skill_stems(new_title)):
+            source = "suggested"
+        else:
+            continue
+        # `updated_at` is copied: it says which lessons the class had when the answer was given (`find`).
+        cur.execute(
+            """INSERT INTO class_lesson_textbook (class_id, teacher_id, lesson_key, unit_name, title, hmh_keys, source, listed, updated_at)
+               SELECT class_id, teacher_id, %s, %s, %s, hmh_keys, %s, listed, updated_at
+                 FROM class_lesson_textbook WHERE class_id = %s::uuid AND lesson_key = %s
+               ON CONFLICT (class_id, lesson_key) DO NOTHING""",
+            (lesson_key(new_unit, new_title), new_unit[:160], new_title[:160], source, class_id, lesson_key(old_unit, old_title)),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +420,10 @@ def _open(state: dict, today: date) -> list[tuple[dict, dict]]:
         if source:
             continue
         link = state["links"].get(lesson_key(unit.get("name"), lesson.get("title")))
-        if link and link["source"] == "suggested" and (link["listed"] or 0) >= len(state["found"]) and all(k in by_key for k in link["keys"]):
+        if link and link["source"] == "teacher":
+            continue            # the teacher's answer is theirs to give again; a suggestion would never replace it
+        if link and link["source"] == "suggested" and (link["listed"] or 0) >= len(state["found"]) \
+                and all(find(k, by_key, link.get("kept_at")) for k in link["keys"]):
             continue
         out.append((unit, lesson))
     return out
@@ -361,7 +460,8 @@ def suggest(class_id: str, teacher_id: str, *, again: bool = False, today: Optio
                     keys = word_match(unit.get("name") or "", lesson.get("title") or "", found)
                     if not keys:
                         continue        # no answer: it can be asked again
-                _keep(cur, class_id, teacher_id, unit.get("name") or "", lesson.get("title") or "", keys, "suggested", len(state["found"]))
+                _keep(cur, class_id, teacher_id, unit.get("name") or "", lesson.get("title") or "", permanent(keys, found),
+                      "suggested", len(state["found"]))
     return {**listing(class_id, teacher_id, today=today), "note": note}
 
 
@@ -379,7 +479,7 @@ def listing(class_id: str, teacher_id: str, *, today: Optional[date] = None) -> 
         hmh, source = resolve(unit, lesson, state["links"], by_key, state["rows"])
         link = state["links"].get(lesson_key(unit.get("name"), lesson.get("title")))
         if not source and link and link["source"] == "suggested":
-            hmh, source = [by_key[key] for key in link["keys"] if key in by_key], "suggested"
+            hmh, source = _find_all(link, by_key), "suggested"
         named = by_number(unit, lesson, by_key, state["rows"])[0] if source in (None, "suggested") else None
         lessons.append({"lesson_id": lesson["id"], "calendar_says": named["key"] if named else None, "unit": unit.get("name") or "", "title": lesson.get("title") or "",
                         "dates": _dates(lesson), "days": max(1, int(lesson.get("periods") or 1)),
@@ -414,5 +514,6 @@ def save_choices(class_id: str, teacher_id: str, choices: list[dict]) -> dict:
             if set(keys) - known:
                 raise PacingProblem("One of those HMH lessons is no longer in this class's list. Reload this page.")
             order = [c["key"] for c in state["found"]]
-            _keep(cur, class_id, teacher_id, unit.get("name") or "", lesson.get("title") or "", sorted(keys, key=order.index), "teacher", len(order))
+            _keep(cur, class_id, teacher_id, unit.get("name") or "", lesson.get("title") or "",
+                  permanent(sorted(keys, key=order.index), state["found"]), "teacher", len(order))
     return listing(class_id, teacher_id)

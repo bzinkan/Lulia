@@ -31,6 +31,21 @@ def grade_to_int(grade) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def grade_label(value) -> str | None:
+    """A grade as the standards table writes it: "5" from "Grade 5", "5th" or 5, "6-8" from "Grades 6 to 8", "K" from
+    "Kindergarten". Anything else stays as it was written."""
+    text = " ".join(str(value).split()) if value is not None else ""
+    if not text:
+        return None
+    if re.fullmatch(r"k|kindergarten|grade k", text, re.I):
+        return "K"
+    span = re.fullmatch(r"(?:grades?\s*)?(K|\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})", text, re.I)
+    if span:
+        return f"{span.group(1).upper()}-{span.group(2)}"
+    one = re.fullmatch(r"(?:grade\s*)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*grade)?", text, re.I)
+    return str(int(one.group(1))) if one else text
+
+
 def grade_overlap_sql(col: str, grade) -> tuple[str, list]:
     """Return (sql_condition, params) matching ``col`` (a grade_level column) to a
     requested grade, band-aware.

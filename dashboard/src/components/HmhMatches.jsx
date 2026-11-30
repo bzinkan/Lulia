@@ -2,10 +2,10 @@
 // Match calendar days to HMH lessons (Phase 115). A calendar that names a day in a few words ("Adding fractions · Unlike
 // denominators") gives Lulia no module and lesson to go by, so Lulia suggests a lesson of the class's own book and the
 // teacher accepts or changes it here. Until Use these is pressed, a suggestion puts nothing on any day.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { blanks, byUnit, choicesToSave, datesLabel, hmhName, settled, toReview } from '@/lib/hmhMatch.mjs';
+import { blanks, byUnit, choicesToSave, datesLabel, hmhName, keepPicks, livePicks, readPicks, settled, toReview } from '@/lib/hmhMatch.mjs';
 
 const MAX_HMH = 3;
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -63,12 +63,15 @@ function Row({ lesson, keys, hmh, groups, suggested, lookedFor, says, disabled, 
 
 /** `matches` is GET /textbook/classes/{id}/matches; `onMatches` gets it again after a change, `onUsed` after Use these. */
 export default function HmhMatches({ classId, className, matches, onMatches, onUsed }) {
-  const [changed, setChanged] = useState({});
+  const [picked, setChanged] = useState(() => (typeof window === 'undefined' ? {} : readPicks(window.sessionStorage, classId)));
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const [showSettled, setShowSettled] = useState(false);
+  useEffect(() => { keepPicks(window.sessionStorage, classId, picked); }, [classId, picked]);
   if (!matches || !matches.hmh.length || !matches.lessons.length) return null;
 
+  const changed = livePicks(matches, picked);
+  const unsaved = Object.keys(changed).length;
   const review = toReview(matches);
   const done = settled(matches);
   const groups = byUnit(matches.hmh);
@@ -89,7 +92,8 @@ export default function HmhMatches({ classId, className, matches, onMatches, onU
     setBusy('save'); setNote('');
     try {
       const got = await apiFetch(`/api/v1/textbook/classes/${classId}/matches`, { method: 'PUT', body: JSON.stringify({ choices }) });
-      setChanged({});
+      const saved = new Set(choices.map((c) => c.lesson_id));
+      setChanged((now) => Object.fromEntries(Object.entries(now).filter(([id]) => !saved.has(id))));
       onMatches(got);
       after?.(got);
     } catch (e) { setNote(plain(e)); } finally { setBusy(''); }
@@ -131,7 +135,9 @@ export default function HmhMatches({ classId, className, matches, onMatches, onU
                 HMH has none for the other {empty.length}
               </button>
             )}
-            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Their book pages, I Can and standards then show on those days.</span>
+            {unsaved > 0
+              ? <span role="status" className="text-[12px] font-bold" style={{ color: '#8A5A00' }}>{unsaved} {unsaved === 1 ? 'choice is' : 'choices are'} not saved yet. Press Use these.</span>
+              : <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Their book pages, I Can and standards then show on those days.</span>}
           </div>
         </>
       ) : (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blanks, byUnit, choicesToSave, datesLabel, hmhName, lessonOnDay, partsForDay, settled, toReview } from '../src/lib/hmhMatch.mjs';
+import { blanks, byUnit, choicesToSave, datesLabel, hmhName, keepPicks, lessonOnDay, livePicks, partsForDay, readPicks, settled, toReview } from '../src/lib/hmhMatch.mjs';
 
 const matches = {
   lessons: [
@@ -44,4 +44,30 @@ test('a day of a lesson of several days shows its own HMH lesson, split as the s
   assert.equal(lessonOnDay(lesson, 2, 2).book_pages, '133–136');
   assert.equal(lessonOnDay(lesson, 1, 1).book_pages, '129–132, 133–136');
   assert.equal(lessonOnDay({ title: 'x' }, 1, 2).title, 'x');
+});
+
+function memory() {
+  const kept = new Map();
+  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k), size: () => kept.size };
+}
+
+test('choices not saved yet stay with their class until they are saved', () => {
+  const storage = memory();
+  keepPicks(storage, 'math', { c: ['7.4'], b: [] });
+  keepPicks(storage, 'science', { z: ['1.1'] });
+  assert.deepEqual(readPicks(storage, 'math'), { c: ['7.4'], b: [] });
+  assert.deepEqual(readPicks(storage, 'science'), { z: ['1.1'] });
+  keepPicks(storage, 'math', {});
+  assert.deepEqual(readPicks(storage, 'math'), {});
+  assert.equal(storage.size(), 1, 'nothing is left behind');
+});
+
+test('a kept choice that means nothing any more is left out, and broken storage is no choice', () => {
+  const now = { ...matches, hmh: [{ key: '7.4' }, { key: '6.2' }] };
+  assert.deepEqual(livePicks(now, { c: ['7.4'], b: [], d: ['6.2'], gone: ['6.2'], a: ['9.9'] }), { c: ['7.4'], b: [] });
+  for (const broken of ['not json', '[]', 'null', '{"c": "7.4"}', '{"c": [1]}']) {
+    assert.deepEqual(readPicks({ getItem: () => broken }, 'math'), {});
+  }
+  assert.deepEqual(readPicks({ getItem: () => { throw new Error('blocked'); } }, 'math'), {});
+  keepPicks({ setItem: () => { throw new Error('blocked'); } }, 'math', { c: [] });
 });

@@ -21,6 +21,7 @@ from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["Standards"])
@@ -38,27 +39,19 @@ def get_db():
 @router.get("/standards/frameworks")
 async def list_frameworks(
     tier: Optional[str] = Query(None, description="Filter by tier: custom, state, national"),
+    teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """List all standards frameworks, ordered by tier priority."""
+    """The standards frameworks this teacher can use, ordered by tier priority: never another teacher's uploads."""
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    if tier:
-        cur.execute(
-            """SELECT framework_id, name, tier, state_code, authority,
-                      subjects_covered, grade_range, is_active, priority
-               FROM standards_frameworks
-               WHERE tier = %s AND is_active = true
-               ORDER BY priority ASC, name ASC""",
-            (tier,),
-        )
-    else:
-        cur.execute(
-            """SELECT framework_id, name, tier, state_code, authority,
-                      subjects_covered, grade_range, is_active, priority
-               FROM standards_frameworks
-               WHERE is_active = true
-               ORDER BY priority ASC, name ASC""",
-        )
+    cur.execute(
+        f"""SELECT f.framework_id, f.name, f.tier, f.state_code, f.authority,
+                   f.subjects_covered, f.grade_range, f.is_active, f.priority
+            FROM standards_frameworks f
+            WHERE f.is_active = true AND {OWN_STANDARDS_SQL} AND (%s::text IS NULL OR f.tier = %s)
+            ORDER BY f.priority ASC, f.name ASC""",
+        (teacher_id, tier, tier),
+    )
     rows = cur.fetchall()
     cur.close()
     return {"frameworks": [dict(r) for r in rows]}
@@ -73,18 +66,20 @@ async def query_standards(
     code: Optional[str] = Query(None, description="Search by standard code (partial match)"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """
     Query standards with three-tier priority ordering.
 
     Results are ordered by framework priority (1=custom, 2=state, 3=national)
-    so that the highest-priority standards appear first.
+    so that the highest-priority standards appear first. Custom standards are the
+    signed-in teacher's own.
     """
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-    conditions = ["f.is_active = true"]
-    params: list = []
+    conditions = ["f.is_active = true", OWN_STANDARDS_SQL]
+    params: list = [teacher_id]
 
     if subject:
         conditions.append("s.subject ILIKE %s")
@@ -367,13 +362,13 @@ Return ONLY the JSON object."""
     # First: try exact code matches
     for code in codes:
         cur.execute(
-            """SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
+            f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
                       s.domain, f.name AS framework_name, f.tier, f.priority
                FROM standards s
                JOIN standards_frameworks f ON s.framework_id = f.framework_id
-               WHERE f.is_active = true AND s.code ILIKE %s
+               WHERE f.is_active = true AND s.code ILIKE %s AND {OWN_STANDARDS_SQL}
                ORDER BY f.priority ASC LIMIT 3""",
-            (f"%{code}%",),
+            (f"%{code}%", teacher_id),
         )
         matched.extend([dict(r) for r in cur.fetchall()])
 
@@ -389,8 +384,9 @@ Return ONLY the JSON object."""
                    WHERE f.is_active = true
                      AND s.description ILIKE %s
                      AND {_gsql}
+                     AND {OWN_STANDARDS_SQL}
                    ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", *_gparams),
+                (f"%{term}%", *_gparams, teacher_id),
             )
             matched.extend([dict(r) for r in cur.fetchall()])
 
