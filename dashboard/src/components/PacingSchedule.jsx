@@ -1,5 +1,6 @@
 import PacingLessonReference from './PacingLessonReference.jsx';
 import LessonStandards from './next-week/LessonStandards.jsx';
+import { lessonOnDay } from '../lib/hmhMatch.mjs';
 
 const schoolDate = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
@@ -41,7 +42,7 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
               {lesson && (
                 <div className="mt-1.5 space-y-1">
                   {dayOf && <p className="text-[12px] font-bold" style={{ color: 'var(--coral)' }}>{dayOf}</p>}
-                  <PacingLessonReference lesson={lesson} />
+                  <PacingLessonReference lesson={dayOf ? lessonOnDay(lesson, dates.indexOf(slot.date) + 1, dates.length) : lesson} />
                   {lesson.objective && <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>}
                   <LessonStandards codes={lesson.target_standards} from={lesson.standards_from} known={pacing.standards}
                     finding={findingStandards && lesson.needs_standards} disabled={disabled}

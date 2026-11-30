@@ -356,10 +356,10 @@ def _load(cur, class_id: str) -> dict:
     if loaded["revision"]:
         # A lesson that names a textbook lesson the teacher's bookmark read takes its HMH link, standards and
         # I Can where it has none of its own (Phase 106); a value the teacher entered is never replaced.
-        from src.lms_agents.tools import class_textbook, lesson_standards
+        from src.lms_agents.tools import class_textbook, lesson_standards, textbook_match
         units = loaded.get("units") or []
         rows, pages, use = class_textbook.textbook_for(cur, class_id)
-        class_textbook.enrich_units(units, rows, pages, use)
+        class_textbook.enrich_units(units, rows, pages, use, textbook_match.links_for(cur, class_id))
         # What is still without standards takes the ones matched from its words, or the teacher's pick (Phase 109).
         lesson_standards.enrich_units(units, lesson_standards.rows_for(cur, class_id))
     return loaded
