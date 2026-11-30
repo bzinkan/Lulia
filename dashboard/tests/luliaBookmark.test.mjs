@@ -3,7 +3,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { FILL_SOURCE } from '../src/lib/schoolFill.mjs';
 import { IXL_READER_SOURCE } from '../src/lib/ixlGrid.mjs';
-import { LULIA_BOOKMARK_NAME, luliaBookmarkHref } from '../src/lib/luliaBookmark.mjs';
+import {
+  BOOKMARK_CHANGES, BOOKMARK_VERSION_KEY, LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark,
+  luliaBookmarkHref, newSince, sawBookmark,
+} from '../src/lib/luliaBookmark.mjs';
 
 const LULIA = 'https://lulialessonlab.com';
 const code = (href) => decodeURIComponent(href.slice('javascript:'.length));
@@ -21,6 +24,34 @@ test('one bookmark, one line of code, carrying both the IXL reader and Lulia Fil
   assert.ok(href.length < 32000, `the bookmark is ${href.length} characters`);
   assert.ok(code(href).includes('function luliaHmh()'), 'it reads HMH Ed too (Phase 106)');
   assert.throws(() => luliaBookmarkHref('javascript:alert(1)'));
+});
+
+const storage = (items = {}) => ({ items, getItem: (k) => (k in items ? items[k] : null), setItem: (k, v) => { items[k] = String(v); } });
+
+test('the bookmark carries its own version to Lulia, and each version says what is new in it', () => {
+  const js = code(luliaBookmarkHref(LULIA));
+  assert.equal((js.match(new RegExp(`Number\\('${LULIA_BOOKMARK_VERSION}'\\)`, 'g')) || []).length, 3, 'HMH, IXL and OptionC');
+  assert.ok(!js.includes('__LULIA_VERSION__') && !js.includes('__LULIA_ORIGIN__'));
+  assert.ok(js.includes("type: 'lulia-hmh-hello', version: 3, bookmark: VERSION") && js.includes("type: 'lulia-ixl-grid', bookmark: VERSION"));
+  assert.equal(BOOKMARK_CHANGES[0][0], LULIA_BOOKMARK_VERSION, 'the newest version says what is new');
+  assert.equal(newSince(LULIA_BOOKMARK_VERSION).length, 0);
+  assert.deepEqual(newSince(LULIA_BOOKMARK_VERSION - 1), [BOOKMARK_CHANGES[0][1]]);
+});
+
+test('Lulia knows which bookmark a computer really has', () => {
+  const s = storage();
+  assert.deepEqual(bookmarkHere(s), { onBar: false, version: 0, old: false });
+  keepBookmark(s, true);
+  assert.deepEqual(bookmarkHere(s), { onBar: true, version: LULIA_BOOKMARK_VERSION, old: false });
+  // The old one was left on the bar beside the new, and it is the one that was clicked: it says nothing about itself.
+  assert.deepEqual(sawBookmark(s, undefined), { onBar: true, version: 5, old: true });
+  assert.deepEqual(sawBookmark(s, LULIA_BOOKMARK_VERSION), { onBar: true, version: LULIA_BOOKMARK_VERSION, old: false });
+  assert.equal(sawBookmark(s, 'six').old, true, 'only a number counts');
+  keepBookmark(s, false);
+  assert.equal(bookmarkHere(s).onBar, false);
+  assert.equal(bookmarkHere(storage({ [LULIA_BOOKMARK_READY]: '1' })).old, true, 'set up before versions were kept');
+  assert.equal(sawBookmark(storage({ [LULIA_BOOKMARK_READY]: '1', [BOOKMARK_VERSION_KEY]: '4' }), undefined).version, 4);
+  assert.deepEqual(bookmarkHere(null), { onBar: false, version: 0, old: false }, 'private mode');
 });
 
 // Which part runs is decided by the page: IXL reads, everywhere else fills.

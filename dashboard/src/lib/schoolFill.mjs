@@ -16,9 +16,9 @@ export const FILL_MARK = 'Lulia scores';
 export const BOOKMARK_NAME = '🟧 Lulia';
 
 /** What Lulia copies for the bookmark: a header line (with the class and its subject, so the bookmark can tell a page of
- * another subject), then one "name<TAB>score" line per student with a score. */
-export function scoresForBookmark(preview, cls) {
-  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '', ...(cls ? [cls.name || '', classKind(cls) || ''] : [])].join('\t');
+ * another subject, and the newest bookmark's number, so an older one says so), then one "name<TAB>score" line per student with a score. */
+export function scoresForBookmark(preview, cls, version = '') {
+  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '', ...(cls ? [cls.name || '', classKind(cls) || '', ...(version ? [version] : [])] : [])].join('\t');
   const lines = preview.rows.filter((r) => r.value).map((r) => `${r.name}\t${r.value}`);
   return [head, ...lines].join('\n');
 }
@@ -29,6 +29,7 @@ export function scoresForBookmark(preview, cls) {
  * before any box is filled; only empty Points boxes are filled; Save Grades is never pressed. */
 export const FILL_SOURCE = String.raw`function fillFromLulia() {
   const MARK = 'Lulia scores';
+  const VERSION = Number('__LULIA_VERSION__') || 0;
   const doc = document;
   const key = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’']/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !['jr', 'sr', 'ii', 'iii', 'iv'].includes(w)).sort().join(' ');
@@ -63,7 +64,7 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
       say('That is not what Lulia copies. In Lulia, press <b>Copy for the bookmark</b> on the column, then click the bookmark again.');
       return;
     }
-    const [, title, possible, fromClass, subject] = lines[0].split('\t');
+    const [, title, possible, fromClass, subject, newest] = lines[0].split('\t');
     const words = { math: /\b(?:math\w*|algebra|geometry)\b/i, science: /\b(?:sciences?|biology|chemistry|physics)\b/i,
       social: /\b(?:social studies|history|civics|geography)\b/i, ela: /\b(?:english|language arts|ela|reading|literature)\b/i };
     const names = [...doc.querySelectorAll('select option:checked, h1, h2, h3')].map((x) => x.textContent).join(' | ');
@@ -105,6 +106,7 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
     });
     const total = ((doc.body.innerText.match(/Assignment Total Points:\s*([\d.]+)/) || [])[1]) || '';
     const notes = [];
+    if (Number(newest) > VERSION) notes.push('This Lulia bookmark is an older one. The newest is in Lulia, under Settings.');
     if (possible && total && Number(total) !== Number(possible)) notes.push('Lulia marked these out of ' + esc(possible) + ' points; this assignment is worth ' + esc(total) + '.');
     if (missing.length) notes.push('Not on this page: ' + missing.map(esc).join(', ') + '.');
     if (twice.length) notes.push('More than one student here is called ' + twice.map(esc).join(', ') + ': type theirs yourself.');

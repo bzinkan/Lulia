@@ -12,8 +12,52 @@ import { FILL_SOURCE } from './schoolFill.mjs';
 export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
 // Set on a computer once the teacher says the bookmark is on their bar; every setup screen reads it.
 export const LULIA_BOOKMARK_READY = 'lulia.bookmark';
-// Raised when the bookmark learns a new site, so a setup screen asks for it to be dragged again (2: HMH Ed; 3: it clicks through HMH for what the calendar needs; 4: lesson pieces and student book pages; 5: a second click replaces the first, and OptionC's page is checked for the class's subject).
-export const LULIA_BOOKMARK_VERSION = 5;
+// Raised when the bookmark's own code changes in a way a teacher should have; Settings always holds the newest, and says
+// what is new since the one this computer has (BOOKMARK_CHANGES).
+export const LULIA_BOOKMARK_VERSION = 6;
+export const BOOKMARK_CHANGES = [
+  [6, 'It tells Lulia which version you have, so Lulia can say when there is a newer one.'],
+  [5, 'It checks that OptionC is on the right class before it fills, and a second click in HMH replaces the first.'],
+  [4, 'In HMH it reads each lesson’s printable pieces and your student book’s page numbers.'],
+  [3, 'It clicks through HMH for you.'],
+  [2, 'It reads HMH as well as IXL and OptionC.'],
+];
+// The version this computer's bookmark was last known to be: what it said itself when it was clicked (version 6 on), or
+// the newest, when the teacher says they dragged it up.
+export const BOOKMARK_VERSION_KEY = 'lulia.bookmark.version';
+const LAST_SILENT_VERSION = 5;       // a bookmark before 6 says nothing about itself
+
+/** What this computer has: { onBar, version, old }. Storage is window.localStorage; null in private mode. */
+export function bookmarkHere(storage) {
+  try {
+    const onBar = storage.getItem(LULIA_BOOKMARK_READY) === '1';
+    const version = onBar ? Number(storage.getItem(BOOKMARK_VERSION_KEY)) || 1 : 0;
+    return { onBar, version, old: onBar && version < LULIA_BOOKMARK_VERSION };
+  } catch { return { onBar: false, version: 0, old: false }; }
+}
+
+/** The teacher says the newest one is on their bar, or asks to set it up again. */
+export function keepBookmark(storage, onBar) {
+  try {
+    storage.setItem(LULIA_BOOKMARK_READY, onBar ? '1' : '0');
+    if (onBar) storage.setItem(BOOKMARK_VERSION_KEY, String(LULIA_BOOKMARK_VERSION));
+  } catch { /* private mode */ }
+}
+
+/** A bookmark was clicked and said its version (an older one says none). Returns what this computer has now: the one that
+ * was really clicked, whatever the teacher told Lulia before, because an old one may still be on the bar beside it. */
+export function sawBookmark(storage, said) {
+  try {
+    const known = Number(storage.getItem(BOOKMARK_VERSION_KEY)) || 0;
+    const version = Number.isInteger(said) && said > 0 ? said : Math.min(known || LAST_SILENT_VERSION, LAST_SILENT_VERSION);
+    storage.setItem(LULIA_BOOKMARK_READY, '1');
+    storage.setItem(BOOKMARK_VERSION_KEY, String(version));
+  } catch { /* private mode */ }
+  return bookmarkHere(storage);
+}
+
+/** What the newest bookmark does that this computer's does not. */
+export const newSince = (version) => BOOKMARK_CHANGES.filter(([v]) => v > version).map(([, change]) => change);
 
 // A bookmark's address is code on one line, so every statement ends in a semicolon and there are no line comments.
 const WRAPPER = String.raw`function lulia() {
@@ -32,6 +76,6 @@ export function luliaBookmarkHref(origin) {
     .replace('__IXL__', () => IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__FILL__', () => FILL_SOURCE);
-  const line = ('(' + code + ')()').replace(/\s+/g, ' ');
+  const line = ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)) + ')()').replace(/\s+/g, ' ');
   return 'javascript:' + line.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
 }

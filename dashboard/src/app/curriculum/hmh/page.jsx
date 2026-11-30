@@ -13,7 +13,8 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import HmhMatches from '@/components/HmhMatches';
 import { useClassContext } from '@/components/ClassContext';
 import { misfit } from '@/lib/classFit.mjs';
-import { LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
+import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
 import {
   BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, PROGRAMS_KEY, READING, READY, STOPPED, chosenKey,
   classForProgram, classesForProgram, lessonPlace, noProgramNote, parseBookContents, programNameFor, readHmh, readTilesKey, tilesToRead,
@@ -21,7 +22,6 @@ import {
 } from '@/lib/hmhContents.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
-const VERSION_KEY = 'lulia.bookmark.version';
 
 function plain(error) {
   const text = String(error?.message || '').replace(/^API \d+: /, '');
@@ -34,20 +34,14 @@ function Setup() {
   const [old, setOld] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    try {
-      const has = window.localStorage.getItem(LULIA_BOOKMARK_READY) === '1';
-      const version = Number(window.localStorage.getItem(VERSION_KEY) || 1);
-      setReady(has && version >= LULIA_BOOKMARK_VERSION);
-      setOld(has && version < LULIA_BOOKMARK_VERSION);
-    } catch { setReady(false); }
+    const here = bookmarkHere(window.localStorage);
+    setReady(here.onBar && !here.old);
+    setOld(here.old);
   }, []);
   useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
   const keep = (value) => {
     setReady(value); setOld(false);
-    try {
-      window.localStorage.setItem(LULIA_BOOKMARK_READY, value ? '1' : '0');
-      window.localStorage.setItem(VERSION_KEY, String(value ? LULIA_BOOKMARK_VERSION : 0));
-    } catch { /* private mode */ }
+    keepBookmark(window.localStorage, value);
   };
   async function copy() {
     try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
@@ -93,7 +87,7 @@ function Setup() {
       </ol>
       {ready && (
         <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-          The bookmark is on your bar on this computer.{' '}
+          The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
           <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
         </p>
       )}
@@ -232,6 +226,7 @@ function AddFromHmh() {
   const [error, setError] = useState('');
   const [said, setSaid] = useState(null);              // { text, classId } once a page is saved
   const [opened, setOpened] = useState('');
+  const [oldBookmark, setOldBookmark] = useState(false);   // the one just clicked in HMH is older than the newest
 
   // A link may name the class to open with; after that the tab decides.
   const askedClass = useRef(false);
@@ -532,6 +527,7 @@ function AddFromHmh() {
       if (e.data.type === BOOK_MSG) { hmhOrigin.current = e.origin; keepBook(e.data.book); return; }
       if (e.data.type !== READING && e.data.type !== HELLO) return;
       hmhOrigin.current = e.origin;
+      setOldBookmark(sawBookmark(window.localStorage, e.data.bookmark).old);
       if (e.data.reading) {
         const clean = readHmh(e.data.reading);
         if (clean) { setReading(clean); setError(''); setSaid(null); setRefused(null); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
@@ -620,6 +616,8 @@ function AddFromHmh() {
         Your HMH lessons in Lulia: each lesson&apos;s HMH link, its I Can and the Ohio standards HMH gives it, on the matching day
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
+
+      {oldBookmark && <OldBookmark />}
 
       {/* A run is for one class: on another class's tab it is one line that leads back, and nothing once it is done. */}
       {drive && away && (drive.running || drive.news) && (
