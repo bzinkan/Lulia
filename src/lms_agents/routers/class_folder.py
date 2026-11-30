@@ -50,6 +50,8 @@ def _class_or_404(cur, class_id: str, teacher_id: str) -> dict:
 def kind_of(template: Optional[str]) -> str:
     if template == "slide_deck":
         return "slides"
+    if template == "teacher_guide":
+        return "guide"
     return "activity" if template in ACTIVITY_TEMPLATES else "sheet"
 
 

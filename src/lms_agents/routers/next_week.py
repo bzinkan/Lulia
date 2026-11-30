@@ -4,6 +4,7 @@ This is a launch-mode wrapper over the existing planner. It keeps the old plan
 engine as the source of truth while giving the dashboard a product-specific
 surface for "next week's ready-to-teach pack."
 """
+import asyncio
 from datetime import date, timedelta
 from typing import Literal
 from uuid import UUID
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
-from src.lms_agents.tools import lesson_standards, pacing_week, practice_sites, sheet_counts, week_replace
+from src.lms_agents.tools import lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, week_replace
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
@@ -63,6 +64,7 @@ PrintLook = Literal["retro_earth", "full_colour", "ink_saver"]   # sheet_looks.P
 
 
 class QuestionCounts(BaseModel):
+    warm_up: int | None = Field(default=None, ge=sheet_counts.BOUNDS["warm_up"][0], le=sheet_counts.BOUNDS["warm_up"][1])
     worksheet: int | None = Field(default=None, ge=sheet_counts.BOUNDS["worksheet"][0], le=sheet_counts.BOUNDS["worksheet"][1])
     exit_ticket: int | None = Field(default=None, ge=sheet_counts.BOUNDS["exit_ticket"][0], le=sheet_counts.BOUNDS["exit_ticket"][1])
     quiz_test: int | None = Field(default=None, ge=sheet_counts.BOUNDS["quiz_test"][0], le=sheet_counts.BOUNDS["quiz_test"][1])
@@ -77,6 +79,8 @@ class ClassSettingsRequest(BaseModel):
     print_look: PrintLook | None = None
     hmh_use: Literal["print", "online", "both"] | None = None    # Phase 108: which HMH pieces Lulia suggests
     question_counts: QuestionCounts | None = None                 # Phase 109: how many questions each sheet has
+    materials: list[Literal["warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides"]] | None = Field(
+        default=None, min_length=1, max_length=5)                  # Phase 117: what Next Week makes for this class
 
 
 class SlidesRequest(BaseModel):
@@ -174,7 +178,7 @@ def _plan_for_teacher(plan_id: str, teacher_id: str) -> dict:
 def _safe_include(include: list[str]) -> list[str]:
     # The week's builder makes sheets and checks; slides are made from a finished sheet
     # after approval (Phase 84), and interactive or forms here only ever made a worksheet.
-    allowed = {"worksheet", "quiz_test", "exit_ticket", "student_slides"}
+    allowed = {"warm_up", "teacher_guide", "worksheet", "quiz_test", "exit_ticket", "student_slides"}
     mapped = []
     for item in include:
         if item == "video":
@@ -277,6 +281,7 @@ def _class_settings(cls: dict) -> dict:
         "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in ("print", "online", "both") else "print",
         "question_counts": sheet_counts.clean_counts(prefs.get("question_counts"), cls.get("grade_level"), cls.get("subject")),
         "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
+        "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
 
 
@@ -322,6 +327,13 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           'question_counts', COALESCE(template_prefs->'question_counts', '{}'::jsonb) || %s::jsonb), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (Json(req.question_counts.model_dump(exclude_none=True)), req.class_id, teacher_id),
+            )
+        if req.materials is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
+                          || jsonb_build_object('week_materials', %s::jsonb), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json(list(dict.fromkeys(req.materials))), req.class_id, teacher_id),
             )
         cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
         row = dict(cur.fetchone())
@@ -514,6 +526,7 @@ def preview_next_week(
             "standards": [{"code": code, "description": descriptions[code]} for code in codes],
             "pacing_revision": options["revision"],
             "pacing_days": refs,
+            "lesson_before": pacing_week.lesson_before(options, refs),
         }
         selected_days = list(refs)
     elif req.unit_id or req.standards or (req.note or "").strip():
@@ -608,6 +621,7 @@ def reopened_preview(row: dict) -> dict:
     its conversation and whether a change can be undone; the stored undo copy stays on the server."""
     data = dict(row.get("plan_data") or {})
     undo = data.pop("undo", None)
+    data.pop("pack_changes", None)
     week = row.get("week_start_date")
     return {
         **data,
@@ -677,12 +691,14 @@ async def get_next_week(
             # a background refresh misses; Inngest will retry the same refresh.
             pass
     pdata = plan.get("plan_data") or {}
+    changes = pack_changes.shown(pdata)
+    pdata.pop("pack_changes", None)         # the copies Undo goes back to stay on the server
     assignments = _merge_progress_metadata(pdata)
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
         # only hit content_quality_scores for entries that don't carry one yet.
-        if aid and not item.get("quality"):
+        if aid and not item.get("quality") and item.get("template") != "teacher_guide":
             item["quality"] = latest_quality_for_assignment(str(aid), teacher_id)
     return {
         "plan_id": str(plan["plan_id"]),
@@ -691,7 +707,53 @@ async def get_next_week(
         "week_start_date": plan["week_start_date"],
         "plan_data": pdata,
         "assignments": assignments,
+        "pack_chat": changes["chat"],
+        "can_undo_pack": changes["can_undo"],
     }
+
+
+@router.post("/{plan_id}/pack/change")
+@limiter.limit("20/minute")
+async def change_built_pack(
+    request: Request,
+    plan_id: UUID,
+    req: NextWeekReviseRequest,
+    teacher_id: str = Depends(require_teacher),
+):
+    """The teacher says what to change in a pack that is already built (Phase 118): edit, add, take out or make a
+    sheet again. The changes run on a worker thread; new sheets are sent to the job runner from here."""
+    import inngest
+    from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+    from src.lms_agents.inngest.client import inngest_client
+    from src.lms_agents.tools.teacher_guide import event_name
+    _plan_for_teacher(str(plan_id), teacher_id)
+    try:
+        result = await asyncio.to_thread(pack_changes.change_pack, str(plan_id), teacher_id, req.message)
+    except pack_changes.PackProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    reply = result["reply"]
+    for event in result["events"]:
+        try:
+            await inngest_client.send(inngest.Event(
+                name=event_name(event["work_order"]), id=event["id"],
+                data={"assignment_id": event["assignment_id"], "work_order": event["work_order"]},
+            ))
+        except Exception as exc:  # noqa: BLE001 - the rest of the change stands
+            mark_assignment_failed(event["assignment_id"], f"could not enqueue: {exc}")
+            reply = "Lulia changed the pack but could not start a new sheet. Try that part again."
+    return {"reply": reply, "changed": result["changed"], "applied": result["applied"],
+            "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
+@router.post("/{plan_id}/pack/undo")
+async def undo_built_pack(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """The pack as it was before its last change by message."""
+    _plan_for_teacher(str(plan_id), teacher_id)
+    try:
+        reply = await asyncio.to_thread(pack_changes.undo_pack, str(plan_id), teacher_id)
+    except pack_changes.PackProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    return {"reply": reply, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 
 @router.post("/{plan_id}/revise")

@@ -36,6 +36,12 @@ class EditProblem(ValueError):
     """What the teacher sent cannot be saved. The message is written for the teacher."""
 
 
+def most_questions(template: str) -> int:
+    """How many questions the page can print: a half-page ticket or warm-up leaves out the ones past its limit."""
+    from src.lms_agents.tools.template_renderer import get_template_config
+    return int((get_template_config(template) or {}).get("max_questions") or MAX_QUESTIONS)
+
+
 def squash(value) -> str:
     return " ".join(str(value if value is not None else "").split())
 
@@ -62,6 +68,8 @@ def why_not(row: dict) -> str | None:
     template = row.get("output_template_id") or "worksheet"
     if template == "slide_deck":
         return "This is a slide deck. Edit the sheet it came from, then make slides again."
+    if template == "teacher_guide":
+        return "This is a teacher guide. Say what to change and Lulia changes it."
     if template not in EDITABLE:
         return "This kind of material can't be edited here."
     content = row.get("content_json")
@@ -106,7 +114,8 @@ def editor_view(row: dict) -> dict:
         })
     return {
         "can_edit": True, "title": str(content.get("title") or ""), "instructions": str(content.get("instructions") or ""),
-        "questions": questions, "max_questions": MAX_QUESTIONS, "max_lulia_adds": MAX_LULIA_ADDS,
+        "questions": questions, "max_lulia_adds": MAX_LULIA_ADDS,
+        "max_questions": most_questions(row.get("output_template_id") or "worksheet"),
     }
 
 
@@ -199,8 +208,10 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
         raise EditProblem("Keep at least one question on the sheet.")
     if not 0 <= adds <= MAX_LULIA_ADDS:
         raise EditProblem(f"Lulia can write up to {MAX_LULIA_ADDS} questions at a time.")
-    if len(entries) + adds > MAX_QUESTIONS:
-        raise EditProblem(f"A sheet can have up to {MAX_QUESTIONS} questions.")
+    most = most_questions(row.get("output_template_id") or "worksheet")
+    if len(entries) + adds > max(most, len(old)):
+        raise EditProblem(f"A sheet can have up to {most} questions." if most == MAX_QUESTIONS
+                          else f"This sheet prints up to {most} questions.")
 
     corrected = row.get("key_corrections") if isinstance(row.get("key_corrections"), dict) else {}
     code = _common_code(content)

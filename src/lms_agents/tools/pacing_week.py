@@ -163,6 +163,40 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
     }
 
 
+def lesson_before(options: dict, refs: dict) -> dict | None:
+    """The lesson taught just before a week's first day, as a ref: the same lesson when that day continues one,
+    else the lesson before it in the pacing map. None when there is none."""
+    if not refs:
+        return None
+    first = min(refs.values(), key=lambda ref: ref["date"])
+    lessons = options.get("lessons") or []
+    at = next((i for i, lesson in enumerate(lessons) if lesson["id"] == first["lesson_id"]), None)
+    if at is None:
+        return None
+    if int(first.get("period_number") or 1) <= 1:
+        at -= 1
+    if at < 0:
+        return None
+    lesson = lessons[at]
+    return {"date": first["date"], "period_number": 1, "estimated_periods": lesson.get("periods") or 1,
+            **{key: deepcopy(lesson.get(key)) for key in (
+                "unit_name", "title", "objective", "kind", "target_standards", "i_can", "textbook")},
+            **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {})}
+
+
+def lesson_before_words(ref: dict | None, hide, *, drive_text: bool = False) -> dict | None:
+    """That lesson as a warm-up may be told about it, under the same rule as a day of the week: a Drive lesson's own
+    words only when a class list can hide names."""
+    if not ref:
+        return None
+    shown = pacing_model_days({"before": ref}, hide, drive_text=drive_text)["before"]
+    standards = [str(code) for code in shown["target_standards"]]
+    if ref.get("source") == "google_drive" and not drive_text and not (ref.get("textbook") or {}).get("title"):
+        # Its words stay out; its standards still say what to review.
+        return {"topic": "The last lesson's skill", "standards": standards} if standards else None
+    return {"topic": shown["title"], "standards": standards}
+
+
 def bind_pacing_day(day: dict, ref: dict, instructional: dict) -> dict:
     """Fix the model's day, citations, and material scope to the saved lesson."""
     day = deepcopy(day)

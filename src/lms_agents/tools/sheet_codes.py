@@ -54,8 +54,8 @@ PREFIX = "LL1"
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
 _PAYLOAD_RE = re.compile(r"^LL1\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
 
-# Templates a code cannot go on: a deck is not handed in.
-UNCODED_TEMPLATES = ("slide_deck",)
+# Templates a code cannot go on: a deck is not handed in, and a teacher guide is the teacher's.
+UNCODED_TEMPLATES = ("slide_deck", "teacher_guide")
 
 # An exit ticket prints two copies to a page when they fit. One code would then
 # cover two students, so a coded ticket prints one copy to a page (`one_ticket`).
@@ -300,7 +300,7 @@ def one_ticket(html: str) -> str:
     start = parts[0].find(_TICKET_OPEN)
     ticket = parts[0][start:] if start >= 0 else ""
     if len(parts) != 2 or html.count(_TICKET_OPEN) != 2 or not ticket or not parts[1].startswith(ticket):
-        raise CodesUnavailable("Scan codes are not available for this exit ticket: it prints two to a page.")
+        raise CodesUnavailable("Scan codes are not available for this sheet: it prints two to a page.")
     return parts[0] + parts[1][len(ticket):]
 
 
@@ -330,6 +330,8 @@ def print_block(row: dict) -> str | None:
     from src.lms_agents.tools.answer_rules import grading_key, key_is_usable
 
     if (row.get("output_template_id") or "") in UNCODED_TEMPLATES:
+        if row["output_template_id"] == "teacher_guide":
+            return "A teacher guide is for you, so it prints without a scan code."
         return "Slides are not handed in, so they print without a scan code."
     if (row.get("output_template_id") or "") == "own_sheet":
         from src.lms_agents.tools import own_sheets
@@ -355,7 +357,7 @@ def _source_pdf(row: dict, template: str) -> bytes:
         raise PdfUnavailable("This sheet's pages could not be read. Upload it again.")
     html = html_for(row, "student")
     if html.strip():
-        return html_to_pdf_bytes(one_ticket(html) if template == "exit_ticket" else html)
+        return html_to_pdf_bytes(one_ticket(html) if template in ("exit_ticket", "warm_up") else html)
     paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
     if paths.get("pdf_url"):
         data = storage.read_public_bytes(paths["pdf_url"])

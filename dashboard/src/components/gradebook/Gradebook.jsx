@@ -70,7 +70,7 @@ function CountsLine({ settings, onEdit }) {
     : ['Every point counts the same'];
   const off = settings.weighted
     ? CATEGORY_ORDER.filter((c) => !(Number(settings.weights[c]) > 0)).map((c) => CATEGORY_LABELS[c])
-    : (settings.exit_tickets_count ? [] : ['Exit tickets']);
+    : (settings.exit_tickets_count ? [] : ['Exit tickets and warm-ups']);
   return (
     <div className="flex flex-wrap items-center gap-2 text-[12px] mb-2.5" style={{ color: 'var(--text-mid)' }}>
       <span>Counts toward the grade:</span>

@@ -24,7 +24,7 @@ DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thur
              "sat": "Saturday", "sun": "Sunday"}
 TEMPLATE_NAMES = {
     "worksheet": "Worksheet", "morning_work": "Morning work", "homework_packet": "Homework packet",
-    "quiz_test": "Quiz", "exit_ticket": "Exit ticket", "slide_deck": "Slides", "slides": "Slides",
+    "quiz_test": "Quiz", "exit_ticket": "Exit ticket", "warm_up": "Warm-up", "teacher_guide": "Teacher guide", "slide_deck": "Slides", "slides": "Slides",
     "student_slides": "Student slides", "task_cards": "Task cards", "study_guide": "Study guide",
     "interactive": "Online activity",
 }

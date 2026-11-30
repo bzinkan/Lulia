@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ArrowRight, BookOpen, CalendarDays, CheckCircle, FileText, Loader2,
-  ImagePlus, Languages, ListPlus, RefreshCw, Scissors, Send, ShieldCheck, Sparkles,
-  ScanLine, Undo2, Upload, Wand2, X,
+  ImagePlus, Languages, ListPlus, RefreshCw, Scissors, ShieldCheck, Sparkles, Sun,
+  Presentation, ScanLine, Upload, Wand2, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -21,6 +21,7 @@ import GoogleRecommendations from '@/components/integrations/GoogleRecommendatio
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
+import ChangeBox from '@/components/next-week/ChangeBox';
 import { dayNames, daysBefore, planStart, replacing, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
@@ -28,6 +29,7 @@ import { linesFromEntries, practiceKey, practicePayload as practiceEntries } fro
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
+import { guideForDay } from '@/lib/boardPictures.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
 import WeekFiles from '@/components/exports/WeekFiles';
@@ -42,6 +44,8 @@ import {
 // student slides (Phase 85) are a separate Chromebook activity once per lesson. Teaching
 // slides are made from a finished sheet after approval.
 const MATERIALS = [
+  { id: 'warm_up', label: 'Warm-up', hint: 'A half page every day, reviewing the lesson before', icon: Sun },
+  { id: 'teacher_guide', label: 'Teacher guide', hint: 'What to say, write and ask in direct instruction, with board pictures', icon: Presentation },
   { id: 'worksheet', label: 'Worksheet', hint: 'One per lesson', icon: FileText },
   { id: 'quiz_test', label: 'Exit ticket + quiz', hint: 'Every day; a quiz on test days', icon: CheckCircle },
   { id: 'student_slides', label: 'Student slides', hint: 'Chromebook activity, one per lesson; students type answers', icon: BookOpen },
@@ -58,7 +62,7 @@ const PRINT_LOOKS = [
   { id: 'full_colour', label: 'Full colour', hint: 'Drawings and pictures in colour, for a colour printer.' },
   { id: 'ink_saver', label: 'Ink saver', hint: 'Black and white, for the copier.' },
 ];
-const SLIDE_SOURCES = new Set(['worksheet', 'morning_work', 'homework_packet', 'quiz_test', 'exit_ticket']);
+const SLIDE_SOURCES = new Set(['worksheet', 'warm_up', 'morning_work', 'homework_packet', 'quiz_test', 'exit_ticket']);
 
 const ARTIFACT_ACTIONS = [
   { id: 'regenerate', label: 'Regenerate', icon: RefreshCw },
@@ -68,6 +72,8 @@ const ARTIFACT_ACTIONS = [
   { id: 'add_word_bank', label: 'Add word bank', icon: ListPlus },
   { id: 'add_ell_support', label: 'Add ELL support', icon: Languages },
 ];
+// A guide is changed by saying what to change, below the pack or on its own page (Phase 119).
+const actionsFor = template => (template === 'teacher_guide' ? ARTIFACT_ACTIONS.filter(a => a.id === 'regenerate') : ARTIFACT_ACTIONS);
 
 const TEMPLATE_LABELS = {
   worksheet: 'Worksheet',
@@ -75,14 +81,16 @@ const TEMPLATE_LABELS = {
   homework_packet: 'Homework packet',
   quiz_test: 'Quiz',
   exit_ticket: 'Exit ticket',
+  warm_up: 'Warm-up',
+  teacher_guide: 'Teacher guide',
   slides: 'Slides',
   student_slides: 'Student slides',
   interactive: 'Interactive',
 };
 
 // How many questions each material has (Phase 109), kept on the class and set by code, never by the planner.
-const COUNT_LABELS = { worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides' };
-const COUNTS_FOR = { worksheet: ['worksheet'], quiz_test: ['exit_ticket', 'quiz_test'], student_slides: ['student_slides'] };
+const COUNT_LABELS = { warm_up: 'Warm-up', worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides' };
+const COUNTS_FOR = { warm_up: ['warm_up'], worksheet: ['worksheet'], quiz_test: ['exit_ticket', 'quiz_test'], student_slides: ['student_slides'] };
 
 function orderLabel(order) {
   const count = Number(order?.question_count);
@@ -214,10 +222,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
   // Reading a day and asking for changes
   const [openDay, setOpenDay] = useState(null);
-  const [chatInput, setChatInput] = useState('');
   const [revising, setRevising] = useState(false);
   const [changedDays, setChangedDays] = useState([]);
-  const chatRef = useRef(null);
+  // Changing a pack that is already built (Phase 118)
+  const [packBusy, setPackBusy] = useState(false);
+  const [changedSheets, setChangedSheets] = useState([]);
   const classIsOpen = useRef(false);
 
   useEffect(() => {
@@ -266,6 +275,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setPrintLook(data.class_settings.print_look || 'retro_earth');
         setCounts(data.class_settings.question_counts || null);
         setCountChoices(data.class_settings.question_choices || {});
+        // What Next Week makes for this class (Phase 117). A week that reopened keeps its own.
+        const kept = (data.class_settings.materials || []).filter(id => MATERIALS.some(m => m.id === id));
+        if (kept.length && !planRef.current) setInclude(kept);
       }
       setFocus(data);
       setUnitId(unit?.unit_id || '');
@@ -295,11 +307,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setBuilt(null);
     if (activeClassId) loadBuilt();
   }, [activeClassId, weekDate]);
-
-  useEffect(() => {
-    const el = chatRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [plan?.chat?.length, revising]);
 
   // Leaving Next Week and coming back reopens the week left, or the class's newest week from the one
   // the page opened on: its preview, or its pack once approved (Phase 105). It never replaces a preview
@@ -473,7 +480,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setPack(null);
     setChangedDays([]);
     setOpenDay(null);
-    setChatInput('');
+    setChangedSheets([]);
   }
 
   function changePacedLesson(date, lessonId) {
@@ -519,25 +526,43 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setChangedDays(result.changed_days || []);
   }
 
-  async function reviseWeek(event) {
-    event?.preventDefault?.();
-    const message = chatInput.trim();
-    if (!message || !canRevise || revising) return;
-    const before = plan.chat || [];
-    setRevising(true); setError(null); setChatInput('');
-    setPlan(prev => ({ ...prev, chat: [...before, { role: 'teacher', text: message }] }));
+  async function reviseWeek(message) {
+    if (!canRevise || revising) return false;
+    setRevising(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${plan.plan_id}/revise`, {
         method: 'POST',
         body: JSON.stringify({ message }),
       });
       applyRevision(result);
+      return true;
     } catch (e) {
-      setPlan(prev => ({ ...prev, chat: before }));
-      setChatInput(message);
       setError(plainError(e));
+      return false;
     } finally {
       setRevising(false);
+    }
+  }
+
+  // A built pack changes by message too (Phase 118): its sheets, never the lessons. New sheets are watched until made.
+  async function changePack(path, body) {
+    const planId = pack?.plan_id;
+    if (!planId || packBusy) return false;
+    setPackBusy(true); setError(null);
+    try {
+      const result = await apiFetch(`/api/v1/next-week/${planId}/pack/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
+      setPack(result.pack);
+      setChangedSheets(result.changed || []);
+      if (result.pack?.status === 'generating') {
+        setApproving(true);
+        poll(planId);
+      }
+      return true;
+    } catch (e) {
+      setError(plainError(e));
+      return false;
+    } finally {
+      setPackBusy(false);
     }
   }
 
@@ -577,7 +602,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   function toggleMaterial(id) {
-    setInclude(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    const next = include.includes(id) ? include.filter(x => x !== id) : [...include, id];
+    setInclude(next);
+    const kept = next.filter(x => MATERIALS.some(m => m.id === x));
+    if (kept.length) saveClassSettings({ materials: kept });
   }
 
   async function saveClassSettings(change) {
@@ -1055,7 +1083,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
-          {counts && include.length > 0 && (
+          {counts && include.some(id => (COUNTS_FOR[id] || []).length) && (
             <fieldset className="mt-4" disabled={planningBusy}>
               <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
               <div className="grid grid-cols-2 gap-3 mt-1.5">
@@ -1230,63 +1258,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           )}
 
           {canRevise && (
-            <div className="mt-5 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-              <div className="flex flex-wrap items-center gap-3 mb-2">
-                <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>
-                  Tell Lulia what to change
-                </h3>
-                {plan.can_undo && (
-                  <button type="button" onClick={undoRevision} disabled={revising}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-bold disabled:opacity-50"
-                    style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                    <Undo2 className="w-3.5 h-3.5" /> Undo last change
-                  </button>
-                )}
-              </div>
-
-              {((plan.chat || []).length > 0 || revising) && (
-                <div ref={chatRef} aria-live="polite" className="space-y-2 max-h-[220px] overflow-y-auto mb-3 pr-1">
-                  {(plan.chat || []).map((entry, index) => (
-                    <div key={index} className={`flex ${entry.role === 'teacher' ? 'justify-end' : 'justify-start'}`}>
-                      <p className="max-w-[80%] rounded-xl px-3 py-2 text-[13px]"
-                        style={entry.role === 'teacher'
-                          ? { background: 'var(--coral)', color: 'white' }
-                          : { background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}>
-                        {entry.text}
-                      </p>
-                    </div>
-                  ))}
-                  {revising && (
-                    <div className="flex items-center gap-2 text-[13px]" role="status" style={{ color: 'var(--text-mid)' }}>
-                      {/* Clipped to its own square: turning, its corners reached 1px past the box's bottom on some
-                          frames and the box's scrollbar flicked in and out (Phase 105). */}
-                      <span className="inline-flex w-4 h-4 shrink-0 overflow-hidden"><Loader2 className="w-4 h-4 animate-spin" /></span>
-                      Lulia is updating your week. A big change can take a minute.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <form onSubmit={reviseWeek} className="flex gap-2">
-                <label htmlFor="week-change" className="sr-only">Tell Lulia what to change</label>
-                <input id="week-change" value={chatInput} maxLength={600} disabled={revising}
-                  onChange={e => setChatInput(e.target.value)}
-                  placeholder={pacedPreview
-                    ? 'Try "make Tuesday more hands-on"'
-                    : 'Try "make it more hands-on" or "change Wednesday to a microscope lab"'}
-                  className="flex-1 min-w-0 rounded-xl px-3 py-2.5 text-[13px]"
-                  style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
-                <button type="submit" disabled={revising || !chatInput.trim()}
-                  className="action-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold">
-                  <Send className="w-4 h-4" /> Send
-                </button>
-              </form>
-              <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>
-                {pacedPreview
-                  ? 'To reschedule a lesson, adjust Lessons by day and build a new preview.'
-                  : 'Lulia changes only what you ask. Nothing is built until you approve.'}
-              </p>
-            </div>
+            <ChangeBox id="week-change" chat={plan.chat || []} busy={revising} canUndo={Boolean(plan.can_undo)} onUndo={undoRevision} onSend={reviseWeek}
+              busyText="Lulia is updating your week. A big change can take a minute."
+              placeholder={pacedPreview
+                ? 'Try "make Tuesday more hands-on" or "add a warm-up with 4 questions on Monday"'
+                : 'Try "make it more hands-on" or "change Wednesday to a microscope lab"'}
+              hint={pacedPreview
+                ? 'To reschedule a lesson, adjust Lessons by day and build a new preview.'
+                : 'Lulia changes only what you ask. Nothing is built until you approve.'} />
           )}
         </section>
       )}
@@ -1413,7 +1392,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             </div>
             {(() => {
               const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
-                && SLIDE_SOURCES.has(item.template) && item.template !== 'exit_ticket' && !slides[item.assignment_id]?.deckId);
+                && SLIDE_SOURCES.has(item.template) && !['exit_ticket', 'warm_up'].includes(item.template) && !slides[item.assignment_id]?.deckId);
               return sheets.length > 1 ? (
                 <button type="button" onClick={() => makeAllSlides(sheets)}
                   disabled={sheets.some(item => slides[item.assignment_id]?.busy)}
@@ -1437,11 +1416,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 ));
                 return (
                 <div key={item.assignment_id || `${item.day}-${item.template}`}
-                  className="rounded-xl p-4" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+                  className="rounded-xl p-4" style={{ background: 'var(--cream)', border: changedSheets.includes(item.assignment_id) ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>
-                        {item.day} · {item.template} · {item.source || 'generate'}
+                        {DAY_LABELS[String(item.day || '').toLowerCase().slice(0, 3)] || item.day} · {templateLabel(item.template)}
                       </div>
                       <h3 className="font-serif text-[18px] mt-1" style={{ color: 'var(--text-dark)' }}>
                         {item.title || 'Material'}
@@ -1452,9 +1431,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                       {item.status}
                     </span>
                   </div>
-                  <div className="mt-3">
-                    <QualityScorecard quality={item.quality} />
-                  </div>
+                  {item.template !== 'teacher_guide' && (
+                    <div className="mt-3">
+                      <QualityScorecard quality={item.quality} />
+                    </div>
+                  )}
                   {slides[item.assignment_id]?.error && (
                     <p role="alert" className="mt-2 text-[12px]" style={{ color: 'var(--red, #B91C1C)' }}>{slides[item.assignment_id].error}</p>
                   )}
@@ -1469,9 +1450,16 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                       <Link href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                         style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                        <FileText className="w-3.5 h-3.5" /> Open/Edit
+                        <FileText className="w-3.5 h-3.5" /> {item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
                       </Link>
-                      <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />
+                      {item.template === 'teacher_guide' ? (
+                        <button type="button" onClick={() => setBoardDay(dailyPlans.find(d => String(d.day || '').slice(0, 3).toLowerCase() === String(item.day || '').slice(0, 3).toLowerCase())
+                          || { title: item.title, learning_objectives: [], procedures: [], guideId: item.assignment_id })}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
+                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
+                          <Presentation className="w-3.5 h-3.5" /> Show on the board
+                        </button>
+                      ) : <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
@@ -1492,7 +1480,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                           {slides[item.assignment_id]?.busy ? 'Making slides…' : 'Make slides'}
                         </button>
                       ))}
-                      {ARTIFACT_ACTIONS.map(({ id, label, icon: Icon }) => {
+                      {actionsFor(item.template).map(({ id, label, icon: Icon }) => {
                         const key = `${item.assignment_id}:${id}`;
                         return (
                           <button key={id}
@@ -1512,6 +1500,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               })}
             </div>
           )}
+          {pack && generatedAssignments.length > 0 && (
+            <ChangeBox id="pack-change" title="Tell Lulia what to change in this pack" chat={pack.pack_chat || []} busy={packBusy} disabled={approving}
+              canUndo={Boolean(pack.can_undo_pack)} onUndo={() => changePack('undo')} onSend={message => changePack('change', { message })}
+              busyText="Lulia is changing your pack. A few sheets can take a minute."
+              placeholder={'Try "make Tuesday\u2019s worksheet easier" or "add a warm-up with 4 questions on Wednesday"'}
+              hint={approving ? 'You can change the pack when every sheet is made.'
+                : 'Lulia changes only the sheets you name, and keeps the old version. A sheet you printed or sent stays.'} />
+          )}
         </section>
       )}
       {editingLesson && (
@@ -1519,7 +1515,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           known={knownStandards} canReset={editingLesson.standards_from === 'teacher' && !dailyPlans.some(d => d.pacing_lesson?.lesson_id === editingLesson.id)}
           onSave={codes => saveLessonStandards(editingLesson.id, codes)} onClose={() => setEditingLesson(null)} />
       )}
-      {boardDay && <BoardView day={boardDay} className={activeClass?.name} onClose={() => setBoardDay(null)} />}
+      {boardDay && <BoardView day={boardDay} guideId={boardDay.guideId || guideForDay(generatedAssignments, boardDay.day)} className={activeClass?.name} onClose={() => setBoardDay(null)} />}
     </div>
   );
 }

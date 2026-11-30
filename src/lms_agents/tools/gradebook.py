@@ -23,10 +23,10 @@ from typing import Optional
 
 CATEGORIES = ("test", "quiz", "classwork", "homework", "exit_ticket")
 CATEGORY_LABELS = {"test": "Tests", "quiz": "Quizzes", "classwork": "Classwork", "homework": "Homework",
-                   "exit_ticket": "Exit tickets"}
+                   "exit_ticket": "Exit tickets and warm-ups"}
 DEFAULT_WEIGHTS = {"test": 40, "quiz": 30, "classwork": 30, "homework": 0, "exit_ticket": 0}
-TEMPLATE_CATEGORY = {"quiz_test": "quiz", "quiz": "quiz", "exit_ticket": "exit_ticket", "homework_packet": "homework"}
-UNGRADED_TEMPLATES = ("slide_deck",)
+TEMPLATE_CATEGORY = {"quiz_test": "quiz", "quiz": "quiz", "exit_ticket": "exit_ticket", "warm_up": "exit_ticket", "homework_packet": "homework"}
+UNGRADED_TEMPLATES = ("slide_deck", "teacher_guide")
 GOT_IT, GETTING_THERE = 80.0, 60.0          # a standard's level, from approved questions tagged with it
 UNDER = 70.0                                 # the "under 70%" card
 COUNTING = ("approved", "typed")

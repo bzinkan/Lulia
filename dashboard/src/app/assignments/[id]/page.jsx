@@ -2,7 +2,7 @@
 
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useAuth } from '@/components/AuthContext';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -14,6 +14,7 @@ import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
 import SheetEditor from '@/components/sheets/SheetEditor';
+import GuideView from '@/components/sheets/GuideView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 
@@ -122,6 +123,10 @@ export default function AssignmentDetail() {
     } catch { /* storage unavailable */ }
   }, [params.id]);
 
+  const reload = useCallback(() => {
+    apiFetch(`/api/v1/assignments/${params.id}`).then(setAssignment).catch(() => {});
+  }, [params.id]);
+
   // Refine = patch the stored content JSON and re-render as a NEW version. The
   // backend runs the deterministic checks and the answer-key check; when it
   // cannot make the change cleanly it returns applied:false and nothing changes.
@@ -201,6 +206,11 @@ export default function AssignmentDetail() {
         </Link>
       </div>
     );
+  }
+
+  // A teacher guide has its own page: no student copy, no questions (Phase 119).
+  if (assignment.output_template_id === 'teacher_guide') {
+    return <GuideView key={assignment.assignment_id} assignment={assignment} back={back} onReload={reload} />;
   }
 
   const questions = assignment.questions || [];

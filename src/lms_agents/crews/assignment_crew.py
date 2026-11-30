@@ -1632,6 +1632,11 @@ def run_content_agent(
     except Exception:  # noqa: BLE001 - never block generation on a prompt hint
         shape_hint = ""
     shape_ref_block = _shape_reference_block(work_order.get("shape_reference"))
+    step_block = ""
+    if work_order.get("lesson_step"):
+        # The step of the planned lesson this sheet is for (Phase 117), so the paper matches what the plan says.
+        step_block = ("\nWHERE THIS SHEET IS USED: the lesson plan says: \"" + str(work_order["lesson_step"])[:600]
+                      + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
     browser_brief = ""
     if work_order.get("browser_material"):
         browser_brief = (
@@ -1670,7 +1675,7 @@ def run_content_agent(
             )
     user = f"""Create educational content for the following assignment:
 
-TEMPLATE: {template_id}{shape_hint}{shape_ref_block}
+TEMPLATE: {template_id}{shape_hint}{shape_ref_block}{step_block}
 SUBJECT: {subject}
 GRADE LEVEL: {grade}
 QUESTION COUNT: {question_count}
@@ -2466,6 +2471,7 @@ def _fetch_reference_exemplars(work_order: dict, curriculum_output: dict) -> lis
             "worksheet": "worksheet",
             "task_cards": "task_cards",
             "exit_ticket": "assessment",
+            "warm_up": "worksheet",
             "quiz_test": "assessment",
             "morning_work": "worksheet",
             "reading_comprehension": "reading_passage",

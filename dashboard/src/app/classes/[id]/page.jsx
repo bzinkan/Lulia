@@ -27,7 +27,7 @@ const TABS = [
   { id: 'reports', label: 'Reports', Icon: FileText },
   { id: 'students', label: 'Students', Icon: Users },
 ];
-const KINDS = [['all', 'All'], ['sheet', 'Sheets'], ['slides', 'Slides'], ['activity', 'Activities']];
+const KINDS = [['all', 'All'], ['sheet', 'Sheets'], ['slides', 'Slides'], ['guide', 'Teacher guides'], ['activity', 'Activities']];
 const panel = { background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' };
 
 function Empty({ children, action }) {

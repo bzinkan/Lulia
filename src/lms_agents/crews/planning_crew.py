@@ -259,6 +259,7 @@ def run_planner(
     paced = bool(focus and focus.get("pacing_days"))
     hidden_note = ""
     pacing_prompt = ""
+    lesson_before = None        # the lesson taught just before this week, for the first warm-up (Phase 117)
     if focus and (focus.get("note") or paced):
         roster_conn = get_connection()
         roster_cur = roster_conn.cursor(cursor_factory=RealDictCursor)
@@ -270,6 +271,9 @@ def run_planner(
                 instruction = pacing_week.pacing_model_days(
                     focus["pacing_days"], roster.hide, drive_text=bool(roster.students))
                 focus = {**focus, "pacing_instruction": week_focus.scrub_students(instruction)}
+                lesson_before = pacing_week.lesson_before_words(
+                    focus.pop("lesson_before", None), roster.hide, drive_text=bool(roster.students))
+                lesson_before = week_focus.scrub_students(lesson_before)
                 pacing_prompt = (
                     "TEACHER'S PACING MAP. Use the assigned lesson on each date and its own objective and "
                     "target standards. Review standards are prerequisites only. Use the period number and "
@@ -356,6 +360,7 @@ def run_planner(
             'quiz_test': ['quiz_test', 'exit_ticket'],
             'slides': ['slides'],
             'student_slides': ['student_slides'],
+            'warm_up': ['warm_up'],
             'video': ['video'],
             'forms': ['forms'],
         }
@@ -478,7 +483,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts)}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in (material_types or []), lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -650,6 +655,8 @@ Respond with ONLY the JSON object."""
     if materials_by_lesson:
         shape["counts"] = counts
     plan_data["day_shape"] = shape
+    if lesson_before and plan_data.get("daily_plans") and isinstance(plan_data["daily_plans"][0], dict):
+        plan_data["daily_plans"][0]["lesson_before"] = lesson_before
     plan_data["daily_plans"] = day_shape.settle_days(
         plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
         counts=shape.get("counts"))
@@ -945,7 +952,7 @@ def _quality_progress_summary(score: dict | None) -> dict | None:
 # the fan-out generates the base content; the secondary conversion is a separate
 # follow-up (those generators have their own long-running pipelines).
 _ASSIGNMENT_ONLY_TEMPLATES = {
-    "worksheet", "task_cards", "exit_ticket", "quiz_test", "morning_work",
+    "worksheet", "warm_up", "teacher_guide", "task_cards", "exit_ticket", "quiz_test", "morning_work",
     "homework_packet", "flashcards", "bingo", "word_search", "crossword",
     "board_game", "scavenger_hunt", "escape_room", "vocab_cards",
     "anchor_chart", "study_guide", "reading_comprehension",
@@ -980,6 +987,7 @@ def _build_plan_work_orders(
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
     counts = (plan_data.get("day_shape") or {}).get("counts")
+    from src.lms_agents.tools.teacher_guide import lesson_of
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
@@ -1028,6 +1036,19 @@ def _build_plan_work_orders(
                 work_order["standards_origin"] = "matched" if work_order["standards_ids"] and (
                     lesson_from in ("lulia", "unit") or borrowed) else "pacing"
                 work_order["_assigned_date"] = dp["date"]
+            if template == "warm_up":
+                # It reviews the lesson before, in the step the plan wrote for it (Phase 117).
+                review = dp.get("warm_up_review") or {}
+                work_order["topic"] = review.get("topic") or work_order.get("topic") or dp.get("title") or ""
+                work_order["standards_origin"] = "matched"
+                step = next((str(p.get("description") or "") for p in dp.get("procedures") or []
+                             if isinstance(p, dict) and str(p.get("phase") or "").lower().startswith("warm")), "")
+                if step:
+                    work_order["lesson_step"] = step[:600]
+            if template == "teacher_guide":
+                # Written from the day's own plan, for the teacher (Phase 119).
+                work_order["lesson"] = lesson_of(dp)
+                work_order["standards_origin"] = "matched"
             if template == "student_slides":
                 # A sheet of its own that the teacher gives as Chromebook slides (Phase 85).
                 work_order["delivery"] = "student_slides"
@@ -1037,9 +1058,15 @@ def _build_plan_work_orders(
             illustrate = day in illustrated_days and template == "worksheet" and effective_template == "worksheet"
             if illustrate:
                 work_order["illustrate_worksheet"] = True
-            fresh = illustrate or paced or teacher_note or bool(wo_config.get("teacher_changed"))
+            fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide") or bool(wo_config.get("teacher_changed"))
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
+
+
+def build_signature(built: list[dict]) -> str:
+    return hashlib.sha256(
+        json.dumps([b["work_order"] for b in built], sort_keys=True, default=str).encode()
+    ).hexdigest()
 
 
 def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dict:
@@ -1077,9 +1104,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
     # an UNCHANGED plan (vs. a plan edited mid-generation, which must NOT reuse
     # stale assignment_ids — a length-only check would silently mis-pair a
     # swapped work_order with an existing row).
-    build_sig = hashlib.sha256(
-        json.dumps([b["work_order"] for b in built], sort_keys=True, default=str).encode()
-    ).hexdigest()
+    build_sig = build_signature(built)
 
     # Idempotent retry: only reuse already-created rows when the plan is byte-for-
     # byte the same build, so an Inngest step retry never double-creates rows.
@@ -1225,9 +1250,10 @@ def count_plan_terminal(plan_id: str) -> dict:
         if status == "complete":
             # Scores are computed once per assignment; reuse the summary stored
             # on a previous poll instead of re-querying content_quality_scores.
-            quality = m.get("quality") or _quality_progress_summary(
+            # A guide has no questions to score; its own checks are on it (Phase 119).
+            quality = m.get("quality") or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
                 _run_quality_safely(aid, plan_teacher_id)
-            )
+            ))
             complete += 1; done += 1
         elif status == "failed":
             failed += 1; done += 1
@@ -1649,6 +1675,8 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
         day_date = dp.get("date", "")
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
+            if template == "teacher_guide":         # made by its own job, from Next Week (Phase 119)
+                continue
             variant = wo.get("variant")
             wo_config = wo.get("config") or {}
             wo_accommodations = wo.get("accommodations") or []

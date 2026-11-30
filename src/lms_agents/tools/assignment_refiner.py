@@ -74,6 +74,7 @@ DIFFICULTIES = ("easy", "medium", "hard")
 SWITCHABLE_TEMPLATES: dict[str, tuple[str, ...]] = {
     "worksheet": ("worksheet", "work sheet"),
     "exit_ticket": ("exit ticket", "exit tickets", "exit slip"),
+    "warm_up": ("warm-up", "warm up", "warmup", "bell ringer"),
     "quiz_test": ("quiz", "test"),
     "task_cards": ("task cards", "task card"),
     "homework_packet": ("homework packet", "packet"),
@@ -83,6 +84,7 @@ SWITCHABLE_TEMPLATES: dict[str, tuple[str, ...]] = {
 # most 5 items; a weekly packet needs Mon-Thu plus a Friday review.
 SWITCH_COUNT_RULES: dict[str, dict[str, int]] = {
     "exit_ticket": {"max": 5},
+    "warm_up": {"max": 6},
     "homework_packet": {"min": 20},
 }
 _SWITCH_VERB_RE = re.compile(
@@ -799,6 +801,8 @@ def refine_assignment(
         raise RefineUnavailable("Only a completed assignment can be refined.")
     if (source.get("output_template_id") or "") == "slide_deck":
         raise RefineUnavailable("This is a slide deck. Change the sheet it came from, then make slides again.")
+    if (source.get("output_template_id") or "") == "teacher_guide":      # changed by the job that writes it (Phase 119)
+        raise RefineUnavailable("Open the teacher guide and say what to change there.")
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise RefineUnavailable(
@@ -943,6 +947,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         raise RefineUnavailable("Only a finished sheet can change its look.")
     if (source.get("output_template_id") or "") == "slide_deck":
         raise RefineUnavailable("Slides are for a screen, so they keep their colour. Change the look of the sheet they came from.")
+    if (source.get("output_template_id") or "") == "teacher_guide":
+        raise RefineUnavailable("A teacher guide keeps its look.")
     if (source.get("output_template_id") or "") == "label_diagram":   # Label the Diagram (Phase 49): a live page, never printed
         raise RefineUnavailable("This is an online activity, not a printed sheet, so it has no look to change.")
     content = source.get("content_json")

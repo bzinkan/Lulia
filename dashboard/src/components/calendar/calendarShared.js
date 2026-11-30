@@ -25,6 +25,8 @@ const MATERIALS = {
   quiz_test:       ['Q', '#4E8C96', 'Quiz'],
   quiz:            ['Q', '#4E8C96', 'Quiz'],
   exit_ticket:     ['E', '#C3787E', 'Exit ticket'],
+  warm_up:         ['U', '#C9822B', 'Warm-up'],
+  teacher_guide:   ['TG', '#2F7F8C', 'Teacher guide'],
   slide_deck:      ['S', '#DAB04E', 'Slides'],
   slides:          ['S', '#DAB04E', 'Slides'],
   task_cards:      ['T', '#8C5A82', 'Task cards'],

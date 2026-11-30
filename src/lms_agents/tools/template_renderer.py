@@ -809,7 +809,7 @@ _CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA
 DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
 PACKET_DAYS = 5
 GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
-SHEET_FAMILY = ("worksheet", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
+SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
 
 
 def short_code(code) -> str:
@@ -875,6 +875,14 @@ def _template_shape(template_id: str, question_count: int) -> str:
             "(at most 20 words). Title: the topic followed by 'Study Guide'. `instructions`: how to use the "
             "guide, in one or two sentences."
         )
+    if template_id == "warm_up":
+        return (
+            "WARM-UP SHAPE: a half page students do alone in the first minutes of class, before any teaching. "
+            f"Write {question_count} short questions, easiest first, each about a minute's work, that review the TOPIC "
+            "and never introduce a new skill. One or two sentences a question; no passage, no word bank and no scaffold "
+            "boxes. Title: the topic in at most 5 words, followed by 'Warm-Up'. `instructions`: one short sentence. "
+            "Word each problem so it has one meaning: never 'used 3/8 of a ribbon 7/8 meter long' for 7/8 - 3/8."
+        )
     return ""
 
 
@@ -939,8 +947,9 @@ def shape_brief(template_id: str, question_count: int, *, subject=None, grade=No
     studies (chat-first Phases 3a and 4)."""
     parts = [
         _template_shape(template_id, question_count),
-        _reading_shape(grade, codes, template_id, subject),
-        _inquiry_shape(subject),
+        # A warm-up is a few minutes of review: no passage to read and no writing frame.
+        _reading_shape(grade, codes, template_id, subject) if template_id != "warm_up" else "",
+        _inquiry_shape(subject) if template_id != "warm_up" else "",
     ]
     return "\n".join(p for p in parts if p)
 
@@ -1314,7 +1323,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     """Exit ticket (half-page format): at most `max_questions` items under a
     slim band; two copies on a page with a cut line when they fit
     (`ticket_fits_twice`), otherwise one copy."""
-    title = content.get("title", "Exit Ticket")
+    title = content.get("title") or config.get("name") or "Exit Ticket"
     instructions = content.get("instructions", "")
     max_q = int(config.get("max_questions") or 5)
     questions = (content.get("questions", []) or [])[:max_q]
@@ -2344,6 +2353,7 @@ RENDERERS = {
     "worksheet": render_worksheet,
     "task_cards": render_task_cards,
     "exit_ticket": render_exit_ticket,
+    "warm_up": render_exit_ticket,          # the same half page; its name and length come from its config
     "quiz_test": render_quiz_test,
     "flashcards": render_flashcards,
     "bingo": render_bingo,
