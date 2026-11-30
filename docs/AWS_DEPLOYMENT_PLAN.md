@@ -18,7 +18,7 @@ Pull request → automatic tests → merge → press **Deploy** in GitHub → bu
 |---|---|---|
 | API (FastAPI with Chromium) | ECS Fargate | 1 vCPU, 3 GB |
 | Website (Next.js) | ECS Fargate | 0.25 vCPU, 0.5 GB |
-| Job runner (Inngest) | ECS Fargate, reached only inside Lulia's network | 0.5 vCPU, 1 GB |
+| Job runner (Inngest) | ECS Fargate, reached only inside Lulia's network. It learns the API's jobs only when it starts, so each release sends them (`deploy.tell_job_runner`) | 0.5 vCPU, 1 GB |
 | Database | RDS PostgreSQL 16 with pgvector, private, TLS required, backups kept 14 days, deletion protection on | `db.t4g.medium` |
 | Cache | ElastiCache Redis 7.1 with TLS | `cache.t4g.micro` |
 | Files | S3 (`lulia-uploads`, `-generated`, `-scans`, `-templates`, `-activities`), all private | |
