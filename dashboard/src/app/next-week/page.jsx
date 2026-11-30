@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ArrowRight, BookOpen, CalendarDays, CheckCircle, FileText, Loader2,
   ImagePlus, Languages, ListPlus, RefreshCw, Scissors, Send, ShieldCheck, Sparkles,
@@ -22,7 +23,8 @@ import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
-import { iso, mondayOf, planningWeek, reopenFrom } from '@/lib/schoolWeek.mjs';
+import { fromNextWeek } from '@/lib/materialView.mjs';
+import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
@@ -135,18 +137,33 @@ function fromInput(value) {
 }
 
 export default function NextWeekPage() {
+  return <Suspense fallback={null}><NextWeek /></Suspense>;
+}
+
+function NextWeek() {
   const { activeClassId, activeClass } = useClassContext();
   const { teacher } = useAuth();
   const teacherId = teacher?.teacher_id;
-  const [weekStart, setWeekStart] = useState(() => planningWeek());
+  // The page opens on the week it is time to plan, or on the week its address names: a material's back link, the
+  // browser's Back, a reload and the return from Google's permission screen all come back to the week left.
+  const params = useSearchParams();
+  const cameBackTo = useRef(weekNamed(params.get('week')));
+  const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (iso(weekStart) === iso(planningWeek())) url.searchParams.delete('week');
+    else url.searchParams.set('week', iso(weekStart));
+    if (url.href !== window.location.href) window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }, [weekStart, params]);
+
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
-    weekStart={weekStart} setWeekStart={setWeekStart} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
+    weekStart={weekStart} setWeekStart={setWeekStart} cameBackTo={cameBackTo} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, days, setDays, include, setInclude }) {
+function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, cameBackTo, days, setDays, include, setInclude }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -262,8 +279,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (el) el.scrollTop = el.scrollHeight;
   }, [plan?.chat?.length, revising]);
 
-  // Leaving Next Week and coming back reopens the class's newest week: its preview, or its pack
-  // once approved (Phase 105). It never replaces a preview the teacher built after the page opened.
+  // Leaving Next Week and coming back reopens the week left, or the class's newest week from the one
+  // the page opened on: its preview, or its pack once approved (Phase 105). It never replaces a preview
+  // the teacher built after the page opened.
   const planRef = useRef(null);
   planRef.current = plan;
   const reopenAsked = useRef(false);
@@ -298,7 +316,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   useEffect(() => {
     if (!activeClassId || reopenAsked.current) return;
     reopenAsked.current = true;
-    reopenWeek({ from_week: iso(reopenFrom(weekStart)) });
+    const cameBack = cameBackTo.current && iso(cameBackTo.current) === weekDate;
+    cameBackTo.current = null;
+    reopenWeek(cameBack ? { week_start: weekDate } : { from_week: weekDate });
   }, [activeClassId]);
 
   const dnaSummary = dna?.summary_json;
@@ -1405,7 +1425,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   )}
                   {item.assignment_id && isComplete && (
                     <div className="flex flex-wrap gap-2 mt-3">
-                      <Link href={`/assignments/${item.assignment_id}?from=next-week`}
+                      <Link href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                         style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         <FileText className="w-3.5 h-3.5" /> Open/Edit
@@ -1423,7 +1443,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }} />
                       )}
                       {SLIDE_SOURCES.has(item.template) && (slides[item.assignment_id]?.deckId ? (
-                        <Link href={`/assignments/${slides[item.assignment_id].deckId}?from=next-week`}
+                        <Link href={`/assignments/${slides[item.assignment_id].deckId}${fromNextWeek(weekDate)}`}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
                           <BookOpen className="w-3.5 h-3.5" /> Open slides

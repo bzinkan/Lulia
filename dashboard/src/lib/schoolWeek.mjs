@@ -30,9 +30,9 @@ export function planningWeek(now = new Date()) {
   return fridayAfternoon ? mondayOf(addDays(now, 7)) : currentSchoolWeek(now);
 }
 
-/** Where Next Week looks from for the class's newest stored week (Phase 105). A page on the week it opens on looks
- * from this week's Monday, so a pack the teacher left on a Friday or over the weekend still comes back; a week the
- * teacher went to looks from itself. */
-export function reopenFrom(weekStart, now = new Date()) {
-  return iso(weekStart) === iso(planningWeek(now)) ? mondayOf(now) : weekStart;
+/** The Monday of the week an address names (?week=2026-11-23), or null when it names none. */
+export function weekNamed(value) {
+  const [, y, m, d] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '') || [];
+  const date = y ? new Date(Number(y), Number(m) - 1, Number(d)) : null;
+  return date && iso(date) === value ? mondayOf(date) : null;
 }

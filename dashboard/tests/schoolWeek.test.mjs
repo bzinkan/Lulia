@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { currentSchoolWeek, iso, mondayOf, planningWeek, reopenFrom } from '../src/lib/schoolWeek.mjs';
+import { currentSchoolWeek, iso, mondayOf, planningWeek, weekNamed } from '../src/lib/schoolWeek.mjs';
 
 // Local times, as in a teacher's browser. Monday 23 November 2026 to Monday 30 November 2026.
 const at = (day, hour = 12) => new Date(2026, 10, day, hour);
@@ -26,17 +26,13 @@ test('the coming Monday is right across a month, a year and a clock change', () 
   assert.equal(iso(planningWeek(new Date(2027, 2, 14, 1))), '2027-03-15', 'the Sunday they change');
 });
 
-test('a page on the week it opened on still finds the week a teacher left', () => {
-  // The reopened week is the newest one from here on (Phase 105), so a pack for the week
-  // that just ended comes back on Friday evening, Saturday and Sunday too.
-  for (const [day, hour] of [[25, 12], [27, 16], [28, 12], [29, 12]]) {
-    const now = at(day, hour);
-    assert.equal(iso(reopenFrom(planningWeek(now), now)), '2026-11-23', `November ${day}`);
+test('an address names a week by any of its days, and nothing else names one', () => {
+  assert.equal(iso(weekNamed('2026-11-23')), '2026-11-23');
+  assert.equal(iso(weekNamed('2026-11-25')), '2026-11-23');
+  assert.equal(iso(weekNamed('2026-11-29')), '2026-11-23', 'a Sunday is the end of its week');
+  for (const value of [null, undefined, '', 'next', '2026-11', '2026-02-30', '2026-13-01', '2026-11-23T00:00:00', ' 2026-11-23']) {
+    assert.equal(weekNamed(value), null, String(value));
   }
-  assert.equal(iso(reopenFrom(planningWeek(at(30)), at(30))), '2026-11-30');
-  // A week the teacher went to looks from itself, so another class opens on that week.
-  assert.equal(iso(reopenFrom(new Date(2026, 11, 7), at(29))), '2026-12-07');
-  assert.equal(iso(reopenFrom(new Date(2026, 10, 16), at(29))), '2026-11-16');
 });
 
 test('the Calendar still opens on this week on Friday and on the next at the weekend', () => {
