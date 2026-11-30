@@ -207,6 +207,7 @@ def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None =
                 lesson["hmh_url"] = row["hmh_url"]
             if not lesson.get("target_standards") and row["target_standards"]:
                 lesson["target_standards"] = list(row["target_standards"])
+                lesson["standards_from"] = "textbook"
             if not lesson.get("review_standards") and row["review_standards"]:
                 lesson["review_standards"] = [c for c in row["review_standards"] if c not in lesson["target_standards"]]
             if row["i_can"]:

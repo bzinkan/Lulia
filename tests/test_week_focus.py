@@ -361,7 +361,9 @@ def test_a_new_format_replaces_the_old_variant():
     change = {**_day("mon", "Quiz day"), "work_orders": [{"output_template_id": "quiz_test", "question_count": 8}]}
     week, _ = apply_changes(days, [change], FOCUS, set())
     order = week[0]["work_orders"][0]
-    assert (order["output_template_id"], order["variant"], order["question_count"]) == ("quiz_test", "quiz_test", 8)
+    assert (order["output_template_id"], order["variant"], order["question_count"]) == ("quiz_test", "quiz_test", 10)   # code's count
+    week, _ = apply_changes(days, [change], FOCUS, set(), count_asked=True)
+    assert week[0]["work_orders"][0]["question_count"] == 8                                  # the teacher asked for a number
 
 
 def test_revise_keeps_names_from_the_model_and_the_stored_days(course):

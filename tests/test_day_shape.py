@@ -64,7 +64,7 @@ def test_materials_come_from_the_teachers_choices_one_worksheet_a_lesson():
     kinds = [[o["output_template_id"] for o in day["work_orders"]] for day in settled]
     assert kinds == [["worksheet", "exit_ticket"], ["exit_ticket"], ["worksheet", "exit_ticket"], ["exit_ticket"],
                      ["quiz_test"]]
-    assert settled[0]["work_orders"][0]["question_count"] == 12          # the planner's own sheet is kept
+    assert settled[0]["work_orders"][0]["question_count"] == 10          # the planner's sheet, with code's count (Phase 109)
     assert settled[2]["work_orders"][0]["standards_ids"] == ["6.NS.8"]
     only_checks = day_shape.settle_materials(week, ["quiz_test"])
     assert all(len(day["work_orders"]) == 1 for day in only_checks)
@@ -90,11 +90,10 @@ def test_class_length_and_grouping_are_kept_on_the_class_and_reach_the_planner(m
     saved = client.put("/api/v1/next-week/class-settings",
                        json={"class_id": class_id, "period_length_minutes": 90, "grouping": ["partner", "stations"]})
     assert saved.status_code == 200, saved.text
-    assert saved.json() == {"period_length_minutes": 90, "grouping": ["partner", "stations"], "print_look": "retro_earth",
-                            "hmh_use": "print"}
+    kept = {"period_length_minutes": 90, "grouping": ["partner", "stations"], "print_look": "retro_earth", "hmh_use": "print"}
+    assert {key: saved.json()[key] for key in kept} == kept
     focus = client.get("/api/v1/next-week/focus", params={"class_id": class_id}).json()
-    assert focus["class_settings"] == {"period_length_minutes": 90, "grouping": ["partner", "stations"],
-                                       "print_look": "retro_earth", "hmh_use": "print"}
+    assert {key: focus["class_settings"][key] for key in kept} == kept
     assert client.put("/api/v1/next-week/class-settings",
                       json={"class_id": class_id, "period_length_minutes": 5}).status_code == 422
 

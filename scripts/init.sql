@@ -1371,6 +1371,19 @@ CREATE TABLE IF NOT EXISTS class_textbook_pages (
     PRIMARY KEY (class_id, book_id, unit_number, lesson_number)
 );
 
+-- Standards kept for a calendar lesson that names none (Phase 109, alembic 0052).
+CREATE TABLE IF NOT EXISTS class_lesson_standards (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    lesson_key TEXT NOT NULL,
+    unit_name TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source TEXT NOT NULL CHECK (source IN ('lulia', 'teacher')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, lesson_key)
+);
+
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;
 

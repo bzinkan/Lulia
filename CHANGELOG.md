@@ -1,5 +1,25 @@
 # Changelog
 
+## Phase 109 — Standards for calendar lessons with no HMH lesson, and question counts set by code (2026-11-30)
+
+Brian, on a pack Next Week had built from his calendar: "1. State of Ohio standards should be available 2. why are there only 2 questions on my work sheet?" HMH lessons (Phases 106-108) answer the first only where a calendar day names a module and a lesson number. His 5th grade calendar rarely does ("Adding fractions · Unlike denominators"), so those days still had no standards, and so did their sheets.
+
+**Why.** A calendar lesson is made with no standards (`calendar_grid.dated_pacing`) and only an HMH match ever filled them; `bind_pacing_day` then set the day, its phases and its sheets to none. A sheet's question count was whatever the planner wrote: 2 was built with 2, 0 with none, and "10-12" raised in the writer.
+
+- **Standards from the lesson's own words** (`tools/lesson_standards.py`, `class_lesson_standards`, alembic 0052). Opening Next Week looks up this week's lessons that have none, with the rest of their units, in one call (`POST /next-week/lesson-standards/match`); the preview does it too if the page has not. The model picks only from the state's clean list for this grade and the grades beside it; other codes are dropped, and "none fit" is kept as an answer, so a lesson is asked about once. It is kept by the lesson's words, so a Drive re-sync keeps it. A skill of another grade takes that grade's code, with its grade shown ("GCF/LCM" in 5th is 6.NS.4).
+- **Review and test days** take the codes of the lessons since the last test in their unit, in code.
+- **The teacher decides.** Each day says where its standards came from (From HMH, From your calendar, Matched by Lulia, From the lessons before it, Your choice) and has Change, before the preview and on its days (`PUT /next-week/lesson-standards`, `PUT /next-week/{plan}/days/{day}/standards`, no model call). A choice is the lesson's: its days, its sheets, an undo and later weeks take it, and nothing replaces it.
+- **Student names.** A Drive lesson's words go to the model only with a class list to hide names; without one, code matches what is clear and leaves the rest for the teacher.
+- **Create's matcher was measured first and not used.** On 41 lessons of Brian's calendars it gave "test" 7.RP.2, "write expressions" 5.NF.2, "Fractions" a line-plot standard, and alternate-assessment codes such as 5.NF.1a and 5.MD.4c. The closed list, asked three times over 32 lessons with answers worked out by hand: main tier 93 of 96 and the other three blank, fast tier 94 of 96 with a wrong-grade code. The clean list leaves out a standard's lettered parts, so the matcher reads the state's longer copy (`_with_parts`).
+- **Question counts** (`tools/sheet_counts.py`). Pack setup has Questions on each (worksheet, exit ticket, quiz, student slides), kept on the class within the grade band's ceiling; 10, 4, 10 and 8 by default (8, 3, 8 and 6 in K-2). `settle_materials` puts them on every planned sheet, the planner is told them, and the preview shows them ("Worksheet · 12 questions"). Changing one updates an open preview with no model call. A change by message moves a count only when the message is about it. A plan stored before this builds no sheet of one or two, and `hold_question_count` leaves out questions the writer adds past the number.
+- **Fixed: filled-in values were saved as the teacher's.** Marking a lesson taught, or any save on Curriculum, wrote HMH's standards into the stored map, where a later HMH reading could not change them. Only the stored map is written back now (`_load_stored`).
+
+Checked live with a made-up Ohio teacher, the wording of Brian's two calendars, the real Ohio standards and the dev models: both classes' next three weeks matched in two calls, later weeks asked nothing, a built preview carried 4.NF.3 and 5.NF.1 and 12 / 8 / 4 questions, a changed standard and a changed count showed on it at once, "make Tuesday more hands-on" left the counts alone, and two sheets built from it had 15 and 4 questions on those codes (checker 100 and 96). Not checked: the live site and Brian's own class.
+
+Open, from the same report: a sheet that comes back with no questions still shows as finished, and the pack's cards still show a score.
+
+Tests: `tests/test_lesson_standards.py` (12), `tests/test_sheet_counts.py` (8), `dashboard/tests/lessonStandards.test.mjs` (4).
+
 ## Phase 108 — Student book pages and HMH's own pieces on the calendar, the way the class uses HMH (2026-11-30)
 
 Brian asked whether Lulia could tell him (not do) "assign page 112", found the Student eBook's contents pages in HMH, and said: "I dont want to use HMH interactive environment. always either suggest page numbers from student text book or pdf", and that Lulia should make no sheet for a part HMH already covers. Then: "another teacher might want to use interactive... every teacher is different". So each class says how it uses HMH, and Print is the default.
