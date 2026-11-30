@@ -372,6 +372,37 @@ export function classesForProgram(name, classes) {
   return (classes || []).filter((c) => kind(c.subject) === fit.subject && (!fit.grades.length || fit.grades.includes(grade(c.grade_level))));
 }
 
+/** The class an HMH page (or student book) is saved to: the open class when the program is for it, else the class this
+ * program went to before on this computer, else the one class it fits. Never the open class only because it is open. */
+export function classForProgram(name, classes, { activeId = null, rememberedId = null } = {}) {
+  const fits = classesForProgram(name, classes);
+  if (fits.some((c) => c.class_id === activeId)) return activeId;
+  if ((classes || []).some((c) => c.class_id === rememberedId)) return rememberedId;
+  return fits.length === 1 ? fits[0].class_id : null;
+}
+
+/** Calendar lessons in the next four weeks that name no HMH lesson, said for each class that has an HMH program: never
+ * "already have them". A class with no program (Morning Work, a science grade HMH does not list) is left alone. */
+export function unmatchedLines(classes, names = []) {
+  return (classes || []).map((c) => {
+    const gap = (c.unnamed || 0) + (c.unmatched || 0);
+    if (!gap || (!c.program && !programForClass(c, names))) return null;
+    const of = `${gap} of its ${c.window} lessons in the next four weeks`;
+    return c.program
+      ? `${c.name}: ${of} could not be matched to an HMH lesson. Lulia matches by module and lesson number (Module 6, Lesson 2) or by HMH's own title.`
+      : `${c.name}: nothing from HMH is saved for it, and ${of} name no HMH module.`;
+  }).filter(Boolean);
+}
+
+/** The programs this teacher's HMH listed last time Lulia looked, kept on this computer. */
+export const PROGRAMS_KEY = 'lulia.hmh.programs';
+
+/** Why a class has nothing from HMH, when its programs are known: "Your HMH lists no grade 5 Science program." */
+export function noProgramNote(cls, names) {
+  if (!cls || !(names || []).length || programForClass(cls, names)) return null;
+  return `Your HMH lists no grade ${cls.grade_level} ${cls.subject} program. It lists ${names.join(', ')}.`;
+}
+
 /** The HMH program a class reads from: one the teacher's HMH lists for its subject and grade (a single grade before
  * a range), else for math the Into Math grade, which HMH offers under "Also available" (the bookmark looks there). */
 export function programForClass(cls, names) {

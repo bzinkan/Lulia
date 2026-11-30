@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  HMH_ORIGIN, HMH_READER_SOURCE, PING, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, parseBookContents, programFit, programForClass,
-  readHmh, tileLabels,
+  HMH_ORIGIN, HMH_READER_SOURCE, PING, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace, noProgramNote,
+  parseBookContents, programFit, programForClass, readHmh, tileLabels, unmatchedLines,
 } from '../src/lib/hmhContents.mjs';
 
 const REF = '916F5F15BAE719E89283333F22B49A34';
@@ -106,6 +106,43 @@ test('a bookmark clicked in a second HMH tab asks the open Lulia window for itse
   assert.equal(PING, 'lulia-hmh-ping');
   assert.match(HMH_READER_SOURCE, /post\(\{ type: 'lulia-hmh-ping' \}\)/);
   assert.match(HMH_READER_SOURCE, /if \(stopped\) \{ return; \}/, 'a finished tab no longer answers a ready');
+});
+
+test('an HMH page goes to the class its program is for, whatever class is open (Phase 113)', () => {
+  const classes = [
+    { class_id: 'm5', name: '5 Mathematics', grade_level: '5', subject: 'Mathematics' },
+    { class_id: 's5', name: '5th Grade Science', grade_level: '5', subject: 'Science' },
+    { class_id: 'm6a', name: '6 Math A', grade_level: '6', subject: 'Math' },
+    { class_id: 'm6b', name: '6 Math B', grade_level: '6', subject: 'Math' },
+  ];
+  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5' }), 'm5', 'math never lands in science');
+  assert.equal(classForProgram('Into Math: Grade 5', classes, { activeId: 's5', rememberedId: 'm5' }), 'm5');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm6b', rememberedId: 'm6a' }), 'm6b', 'the open class, when the program is for it');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'm6a' }), 'm6a');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5' }), null, 'two classes fit: the teacher is asked');
+  assert.equal(classForProgram('Into Math: Grade 6', classes, { activeId: 'm5', rememberedId: 'gone' }), null);
+  assert.equal(classForProgram('HMH Into Science: Grades 6-8', classes, { activeId: 's5' }), null, 'grades 6-8 is not grade 5');
+});
+
+test('a calendar that matches no HMH lesson is never called finished', () => {
+  const gap = { name: '5 Mathematics', program: { id: 'IM_NL20_G5', name: 'Into Math: Grade 5' }, window: 11, matched: 0, unnamed: 0, unmatched: 11 };
+  const lines = unmatchedLines([gap, { name: '6th Grade Mathematics', program: { id: 'x', name: 'y' }, window: 9, matched: 9, unnamed: 0, unmatched: 0 }]);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^5 Mathematics: 11 of its 11 lessons in the next four weeks could not be matched/);
+  assert.match(unmatchedLines([{ ...gap, program: null, subject: 'Math', grade_level: '5', unmatched: 0, unnamed: 4 }])[0],
+    /nothing from HMH is saved for it/);
+  const other = { name: '5th Morning Work', subject: 'Other', grade_level: '5', program: null, window: 5, unnamed: 5, unmatched: 0 };
+  assert.deepEqual(unmatchedLines([other, { ...other, subject: 'Science' }], ['HMH Into Science: Grades 6-8']), [], 'no HMH program, no nagging');
+  assert.deepEqual(unmatchedLines(undefined), []);
+});
+
+test('a class with no HMH program is told so, and only when the programs are known', () => {
+  const names = ['HMH Into Science: Grades 6-8', 'Into Math: Accelerated 7', 'Into Math: Advanced 1', 'Into Math: Grade 6'];
+  const science = { name: '5th Grade Science', grade_level: '5', subject: 'Science' };
+  assert.equal(noProgramNote(science, names), `Your HMH lists no grade 5 Science program. It lists ${names.join(', ')}.`);
+  assert.equal(noProgramNote(science, []), null);
+  assert.equal(noProgramNote({ grade_level: '6', subject: 'Science' }, names), null);
+  assert.equal(noProgramNote({ grade_level: '5', subject: 'Mathematics' }, names), null, 'HMH offers Grade 5 math under Also available');
 });
 
 test('a lesson has a place and an HMH address', () => {
