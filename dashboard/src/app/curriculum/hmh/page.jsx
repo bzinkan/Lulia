@@ -1,7 +1,7 @@
 'use client';
 // Add from HMH (Phase 106). The one 🟧 Lulia bookmark, clicked on an HMH Ed program's Discover page, hands this page
 // the module's lessons (number, title, HMH link); clicked on a lesson's page, that lesson's I Can line and the Ohio
-// standards HMH aligns it to. This page keeps them for the class the teacher chooses, and Lulia gives each lesson in
+// standards HMH aligns it to. This page keeps them for the class the program is for, and Lulia gives each lesson in
 // the class's calendar its HMH link, standards and I Can (class_textbook.enrich_units). No model, nothing from HMH
 // beyond what the bookmark read, and no student data.
 import { Suspense, useEffect, useRef, useState } from 'react';
@@ -13,8 +13,8 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import { LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import {
-  BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, READING, READY, STOPPED, classMemoryKey, classesForProgram,
-  lessonPlace, parseBookContents, programForClass, readHmh, tileLabels,
+  BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, PROGRAMS_KEY, READING, READY, STOPPED, classForProgram,
+  classMemoryKey, classesForProgram, lessonPlace, noProgramNote, parseBookContents, programForClass, readHmh, tileLabels, unmatchedLines,
 } from '@/lib/hmhContents.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -115,6 +115,11 @@ function openInHmh(url) {
   return false;
 }
 
+/** The programs HMH listed the last time Lulia looked on this computer. */
+function knownPrograms() {
+  try { const names = JSON.parse(window.localStorage.getItem(PROGRAMS_KEY) || '[]'); return Array.isArray(names) ? names.filter((n) => typeof n === 'string') : []; } catch { return []; }
+}
+
 const USE_NOTE = {
   print: 'Next Week suggests student book pages and HMH’s printable pieces, and makes no sheet for a part they cover.',
   online: 'Next Week suggests HMH’s online lessons, and makes no sheet for a part they cover.',
@@ -171,6 +176,9 @@ function Saved({ data, onOpened }) {
           ? <><b style={{ color: 'var(--text-dark)' }}>{data.pacing.matched} of your {data.pacing.lessons} calendar lessons</b> now carry their HMH lesson.
             {' '}Next Week uses their standards and I Can wherever your calendar has none of its own.</>
           : <>This class has no lesson calendar yet, so Next Week cannot use these lessons yet. Add your pacing calendar on Curriculum.</>}
+        {data.pacing.lessons > 0 && !data.pacing.matched && (
+          <> None matches yet: Lulia goes by the module and lesson number (Module 6, Lesson 2) or HMH&apos;s own title.</>
+        )}
         {data.book && <> Student book: <b style={{ color: 'var(--text-dark)' }}>{data.book.title}</b>, page numbers for {data.book.lessons} lessons.</>}
       </p>
       {groups.map((group) => (
@@ -210,20 +218,28 @@ function Saved({ data, onOpened }) {
 
 function AddFromHmh() {
   const params = useSearchParams();
-  const { classes, activeClassId, loading: classesLoading } = useClassContext();
+  const { classes, activeClassId, setActiveClassId, loading: classesLoading } = useClassContext();
   const [reading, setReading] = useState(null);
-  const [classId, setClassId] = useState(null);
+  // The class tab at the top decides what this page shows (Phase 113). An HMH page for another class is saved to that
+  // class and said so, with a button to open it; the teacher's tab never moves by itself.
+  const classId = activeClassId || null;
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [said, setSaid] = useState('');
+  const [said, setSaid] = useState(null);              // { text, classId } once a page is saved
   const [opened, setOpened] = useState('');
 
+  // A link may name the class to open with; after that the tab decides.
+  const askedClass = useRef(false);
   useEffect(() => {
+    if (askedClass.current || classesLoading) return;
+    askedClass.current = true;
     const asked = params.get('class');
-    const owned = (classes || []).map((c) => c.class_id);
-    setClassId((current) => current || (asked && owned.includes(asked) ? asked : activeClassId) || null);
-  }, [params, classes, activeClassId]);
+    if (asked && asked !== activeClassId && (classes || []).some((c) => c.class_id === asked)) setActiveClassId(asked);
+  }, [params, classes, classesLoading, activeClassId, setActiveClassId]);
+
+  const [programs, setPrograms] = useState([]);
+  useEffect(() => { setPrograms(knownPrograms()); }, []);
 
   // Phase 107: the bookmark does the clicking in HMH. Lulia asks it for one step at a time (open a program, a module, a
   // lesson) and keeps what each step reads; what to read is what each class's calendar needs in the next four weeks.
@@ -274,16 +290,21 @@ function AddFromHmh() {
       const needs = await apiFetch('/api/v1/textbook/needs');
       const work = (needs.classes || []).filter((c) => c.modules.length || c.refs.length);
       if (!work.length) {
-        finish((needs.classes || []).length
-          ? 'Your calendars already have their HMH lessons and standards for the next four weeks.'
-          : 'None of your classes has a lesson calendar yet, so there is nothing to look up. Add your calendar on Curriculum.');
+        const gaps = unmatchedLines(needs.classes, knownPrograms());
+        gaps.forEach(line);
+        finish(!(needs.classes || []).length
+          ? 'None of your classes has a lesson calendar yet, so there is nothing to look up. Add your calendar on Curriculum.'
+          : gaps.length ? 'Lulia has nothing left to open in HMH for your calendars.'
+            : 'Your calendars already have their HMH lessons and standards for the next four weeks.');
         return;
       }
       const listed = await ask('programs', {}, 'Lulia is looking at your HMH programs…');
       if (listed.error) { finish('Lulia could not open HMH Discover. Wait for HMH to finish loading, then click 🟧 Lulia again.'); return; }
+      const programs = listed.programs || [];
+      setPrograms(programs);
+      try { window.localStorage.setItem(PROGRAMS_KEY, JSON.stringify(programs)); } catch { /* private mode */ }
       for (const cls of work) {
         if (stopped.current) break;
-        const programs = listed.programs || [];
         const name = cls.program?.name && programs.includes(cls.program.name) ? cls.program.name : programForClass(cls, programs) || cls.program?.name;
         if (!name) { line(`${cls.name}: none of your HMH programs is for grade ${cls.grade_level} ${cls.subject}.`); continue; }
         let lists = 0;
@@ -310,7 +331,8 @@ function AddFromHmh() {
         line(`${cls.name}: ${lists ? `${lists} lessons listed from ${name}, ` : ''}${standards} lesson${standards === 1 ? '' : 's'} with standards and I Can.`
           + (left ? ` ${left} calendar lesson${left === 1 ? '' : 's'} could not be matched to an HMH lesson.` : ''));
       }
-      finish(stopped.current ? 'Stopped. Lulia kept everything it had read.' : 'Done. Lulia has what your calendars need from HMH for the next four weeks.');
+      unmatchedLines((needs.classes || []).filter((c) => !work.includes(c)), programs).forEach(line);
+      finish(stopped.current ? 'Stopped. Lulia kept everything it had read.' : 'Done. Lulia has read everything it could match to your calendars for the next four weeks.');
     } catch (e) {
       finish(`Lulia stopped: ${plain(e)}`);
     }
@@ -361,7 +383,7 @@ function AddFromHmh() {
     let remembered = null;
     try { remembered = window.localStorage.getItem(bookKey(book.id)); } catch { /* private mode */ }
     const fits = classesForProgram(book.title, all);
-    const target = all.some((c) => c.class_id === remembered) ? remembered : fits.length === 1 ? fits[0].class_id : null;
+    const target = classForProgram(book.title, all, { activeId: classIdRef.current, rememberedId: remembered });
     if (target) { saveBook(target, book, lessons); return; }
     setDrive(null);
     setBookChoice({ book, lessons, fits: fits.length ? fits : all });
@@ -399,7 +421,7 @@ function AddFromHmh() {
       hmhOrigin.current = e.origin;
       if (e.data.reading) {
         const clean = readHmh(e.data.reading);
-        if (clean) { setReading(clean); setError(''); setSaid(''); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
+        if (clean) { setReading(clean); setError(''); setSaid(null); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
       }
       if (e.data.type === HELLO && e.data.mode === 'book') {
         setDrive({ running: true, lines: [], label: 'Lulia is reading the contents pages of your student book. Leave that tab open.' });
@@ -413,18 +435,19 @@ function AddFromHmh() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!classId) return;
-    setData(null);
-    apiFetch(`/api/v1/textbook/classes/${classId}`).then(setData).catch((e) => setError(plain(e)));
+    if (!classId) return undefined;
+    let current = true;
+    setData(null); setOpened('');
+    apiFetch(`/api/v1/textbook/classes/${classId}`).then((d) => { if (current) setData(d); }).catch((e) => { if (current) setError(plain(e)); });
+    return () => { current = false; };
   }, [classId]);
 
-  // A reading goes to the class this program was saved to before on this computer, else the one class it fits.
   const fits = reading ? classesForProgram(reading.program.name, classes) : [];
   const remembered = (() => {
     if (!reading) return null;
-    try { const id = window.localStorage.getItem(classMemoryKey(reading.program.id)); return (classes || []).some((c) => c.class_id === id) ? id : null; } catch { return null; }
+    try { return window.localStorage.getItem(classMemoryKey(reading.program.id)); } catch { return null; }
   })();
-  const target = remembered || (fits.length === 1 ? fits[0].class_id : null);
+  const target = reading && !classesLoading ? classForProgram(reading.program.name, classes, { activeId: classId, rememberedId: remembered }) : null;
 
   async function save(toClass) {
     if (!reading || !toClass || busy) return;
@@ -433,18 +456,19 @@ function AddFromHmh() {
       const result = await apiFetch(`/api/v1/textbook/classes/${toClass}/hmh`, { method: 'PUT', body: JSON.stringify({ reading }) });
       try { window.localStorage.setItem(classMemoryKey(reading.program.id), toClass); } catch { /* private mode */ }
       const name = (classes || []).find((c) => c.class_id === toClass)?.name || 'your class';
+      const elsewhere = toClass !== classIdRef.current;
+      const why = elsewhere ? `That HMH page is ${reading.program.name}. ` : '';
       if (result.lesson) {
         const l = result.lesson;
         const codes = [...l.target_standards, ...l.review_standards];
-        setSaid(`Saved ${[reading.lesson.unit_label, reading.lesson.label].filter(Boolean).join(', ')} to ${name}: `
+        setSaid({ classId: toClass, text: `${why}Saved ${[reading.lesson.unit_label, reading.lesson.label].filter(Boolean).join(', ')} to ${name}: `
           + (codes.length ? `${codes.length} standard${codes.length === 1 ? '' : 's'}` : (l.standards_shown ? 'none of its standards are ones Lulia knows for this class' : 'HMH showed no standards'))
           + (l.i_can ? ' and its I Can.' : '.')
-          + (l.unknown_standards.length ? ` Left out: ${l.unknown_standards.join(', ')}.` : ''));
+          + (l.unknown_standards.length ? ` Left out: ${l.unknown_standards.join(', ')}.` : '') });
       } else {
-        setSaid(`Saved ${result.saved} lessons of ${reading.lessons[0]?.unit_label || reading.program.name} to ${name}.`);
+        setSaid({ classId: toClass, text: `${why}Saved ${result.saved} lessons of ${reading.lessons[0]?.unit_label || reading.program.name} to ${name}.` });
       }
-      setClassId(toClass);
-      setData({ lessons: result.lessons, pacing: result.pacing, book: result.book, hmh_use: result.hmh_use });
+      if (!elsewhere) setData({ lessons: result.lessons, pacing: result.pacing, book: result.book, hmh_use: result.hmh_use });
       setReading(null);
     } catch (e) {
       setError(plain(e));
@@ -456,6 +480,7 @@ function AddFromHmh() {
   useEffect(() => { if (reading && target) save(target); }, [reading, target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const className = (id) => (classes || []).find((c) => c.class_id === id)?.name;
+  const openClass = (classes || []).find((c) => c.class_id === classId);
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       <Link href="/curriculum" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
@@ -464,6 +489,7 @@ function AddFromHmh() {
       <div className="flex items-center gap-2.5">
         <BookOpen className="w-6 h-6" style={{ color: 'var(--coral)' }} />
         <h1 className="font-serif text-[28px]" style={{ color: 'var(--text-dark)' }}>Add from HMH</h1>
+        {openClass && <span className="text-[14px] font-bold mt-1.5" style={{ color: 'var(--text-light)' }}>{openClass.name}</span>}
       </div>
       <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
         Your HMH lessons in Lulia: each lesson&apos;s HMH link, its I Can and the Ohio standards HMH gives it, on the matching day
@@ -508,7 +534,14 @@ function AddFromHmh() {
         </div>
       )}
       {busy && <p className="text-[13px] inline-flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Saving…</p>}
-      {said && <p role="status" className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#E6F0EC', color: 'var(--text-dark)' }}>{said}</p>}
+      {said && (
+        <p role="status" className="rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#E6F0EC', color: 'var(--text-dark)' }}>
+          {said.text}
+          {said.classId !== classId && className(said.classId) && (
+            <>{' '}<button type="button" onClick={() => setActiveClassId(said.classId)} className="font-extrabold underline">Show {className(said.classId)}</button></>
+          )}
+        </p>
+      )}
       {opened && <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>{opened}</p>}
       {error && <p role="alert" className="text-[13px]" style={{ color: 'var(--red, #B91C1C)' }}>{error}</p>}
 
@@ -527,26 +560,21 @@ function AddFromHmh() {
         </div>
       )}
 
+      {data && !data.lessons.length && classId && (
+        <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
+          No HMH lessons saved for {className(classId) || 'this class'} yet.{' '}
+          {noProgramNote(openClass, programs) || 'Lulia saves an HMH page to the class its program is for, so open this class’s program in HMH and click 🟧 Lulia there.'}
+        </p>
+      )}
+
       {(!data || !data.lessons.length) && <Setup />}
 
-      {data && classId && <UseChoice value={data.hmh_use || 'print'} onChange={changeUse} />}
+      {data && classId && (data.lessons.length > 0 || data.book) && <UseChoice value={data.hmh_use || 'print'} onChange={changeUse} />}
 
-      {(classes || []).length > 1 && data && (
-        <label className="block text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
-          Class{' '}
-          <select value={classId || ''} onChange={(e) => setClassId(e.target.value)} className="ml-1 rounded-lg px-2 py-1 text-[13px]"
-            style={{ border: '1px solid var(--border)', background: 'white' }}>
-            {(classes || []).map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
-          </select>
-        </label>
-      )}
       {data && data.lessons.length > 0 && (
         <Saved data={data} onOpened={(sameTab, lesson) => setOpened(sameTab
           ? `Opened ${lesson.lesson_label} in your HMH tab. Click ${LULIA_BOOKMARK_NAME} there for its standards and I Can.`
           : `Opened ${lesson.lesson_label} in a new tab. If HMH asks you to sign in, open the lesson from your HMH tab instead, then click ${LULIA_BOOKMARK_NAME}.`)} />
-      )}
-      {data && !data.lessons.length && classId && (
-        <p className="text-[13px]" style={{ color: 'var(--text-light)' }}>No HMH lessons saved for {className(classId) || 'this class'} yet.</p>
       )}
     </div>
   );

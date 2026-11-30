@@ -180,6 +180,17 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
     .answerbox{{margin-top:34px;min-height:150px;border:4px dashed var(--t-primary-lighter);border-radius:24px;background:var(--t-bg-tint);
       padding:22px 30px;font-size:{chip + 6}px;font-weight:800;color:var(--t-primary-dark);text-transform:uppercase;letter-spacing:.1em;}}
+    .math-question{{height:350px;margin-top:24px;min-height:0;}}
+    .math-question .body{{height:100%;margin-top:0;gap:40px;}}
+    .math-question .qcol{{justify-content:flex-start;}}
+    .math-question .prompt{{white-space:pre-wrap;line-height:1.2;}}
+    .math-question .vcol{{max-height:100%;}}
+    .math-work{{font-size:30px;color:var(--t-text);display:grid;gap:14px;}}
+    .math-heading,.math-final span{{font-weight:800;color:var(--t-primary-dark);}}
+    .math-step{{display:grid;grid-template-columns:32% 1fr;gap:20px;align-items:center;min-height:84px;}}
+    .math-step:nth-child(3){{min-height:138px;}}
+    .math-step div{{height:100%;padding:10px 18px;border:3px solid var(--t-primary);
+      border-radius:14px;background:var(--t-bg);color:var(--t-text-light);}}
     .answerbox.teacher{{border-style:solid;border-color:var(--t-primary);text-transform:none;letter-spacing:0;font-size:{bullet}px;color:var(--t-primary-darkest);}}
     .answerbox.teacher .lab{{display:block;font-size:{chip}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:8px;}}
     .key-grid{{display:grid;grid-template-columns:1fr 1fr;gap:18px 60px;margin-top:30px;}}
@@ -353,6 +364,24 @@ def _chip(label: str, meta: str) -> str:
     return f'<div class="chip"><span class="q">{_esc(label)}</span>' + (f' &nbsp; {_esc(meta)}' if meta else "") + "</div>"
 
 
+def _math_practice_body(label: str, meta: str, question: str, visual: str, topic: str, grade: str) -> str:
+    from src.lms_agents.tools import slide_practice as practice
+
+    # The themed preview uses a 1920x1080 canvas in place of the 13.33x7.5 PPTX.
+    width = 5.5 if visual else 11.5
+    height = 1.2 if _is_wide_diagram(visual) else 2.42
+    size = practice.math_prompt_size(question, width, height) * 2
+    prompt = f'<div class="prompt" style="font-size:{size}px">{_esc(question)}</div>'
+    question_html = _body(prompt, visual) if visual else prompt
+    rows = "".join(
+        f'<div class="math-step"><span>{n}. {_esc(step)}</span><div>{practice.STEP_PLACEHOLDER}</div></div>'
+        for n, step in enumerate(practice.math_steps(question, topic, grade=grade), 1)
+    )
+    answer = f'<div class="math-step math-final"><span>{practice.FINAL_ANSWER}</span><div>{practice.ANSWER_PLACEHOLDER}</div></div>'
+    return (f'<div class="wrap">{_chip(label, meta)}<div class="math-question">{question_html}</div>'
+            f'<div class="math-work"><div class="math-heading">{practice.WORK_HEADING}</div>{rows}{answer}</div></div>')
+
+
 def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """The slides of a deck, in order, each {kind, title, body, notes}. `body` is
     the inner HTML of a 1920x1080 .slide (after the accent bar).
@@ -466,6 +495,9 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         add("worked", body, title=we.get("title") or "Try it together", notes=we.get("notes") or "")
 
     # Practice: one slide per question
+    from src.lms_agents.tools.slide_practice import uses_math_work
+
+    math_work = not teacher and uses_math_work(content, work_order)
     practice_notes = deck.get("practice_notes") if isinstance(deck.get("practice_notes"), dict) else {}
     for q in questions:
         n = q.get("question_number")
@@ -475,7 +507,10 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:
             box = '<div class="answerbox">Your answer</div>'
-        if vcol:
+        if math_work:
+            body = _math_practice_body(f"Practice {n}", chip_meta, q.get("question_text") or q.get("text") or "",
+                                       vcol, str(content.get("title") or ""), grade)
+        elif vcol:
             body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
                     + _body(f'<div class="prompt split">{prompt}</div>{box}', vcol) + "</div>")
         else:
@@ -494,10 +529,10 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         sp = sc.get("self_check_prompt")
         prompt = " ".join(sp) if isinstance(sp, list) else (sp or "")
     if prompt:
-        add("closing",
-            f'<div class="wrap">{_chip("Before you go", chip_meta)}'
-            f'<div class="body center"><div class="closing">{_esc(prompt)}</div></div></div>',
-            title=closing.get("title") or "Before you go", notes=closing.get("notes") or "")
+        body = (_math_practice_body("Before you go", chip_meta, str(prompt), "", str(content.get("title") or ""), grade)
+                if math_work else f'<div class="wrap">{_chip("Before you go", chip_meta)}'
+                f'<div class="body center"><div class="closing">{_esc(prompt)}</div></div></div>')
+        add("closing", body, title=closing.get("title") or "Before you go", notes=closing.get("notes") or "")
 
     # Teacher-only answer key
     if teacher and questions:
@@ -518,6 +553,26 @@ def slide_document(slide: dict, theme: str, band: str, look_band: str | None = N
     """One standalone 1920x1080 HTML document (for PNG rasterizing)."""
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_slide_css(theme, band, look_band=look_band)}</style></head>'
             f'<body><div class="slide"><div class="accent"></div>{slide["body"]}</div></body></html>')
+
+
+def current_student_deck_preview(row: dict, stored_html: str) -> str:
+    """Refresh the preview of an earlier math deck without changing the saved assignment."""
+    from src.lms_agents.tools.assignment_pptx import deck_work_order, slides_export_variant
+    from src.lms_agents.tools.template_renderer import render_template
+
+    if ('class="math-work"' in stored_html or
+            slides_export_variant(row, "student") == "student"):
+        return stored_html
+    content = row.get("content_json")
+    deck = content.get("deck")
+    if not isinstance(deck, dict):
+        return stored_html
+    order = deck_work_order(row)
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    meta = {**meta, "grade": order["grade_level"], "subject": order["subject"], "codes": order["standards_ids"]}
+    refreshed = {**content, "deck": {**deck, "meta": meta}}
+    theme = looks.base_theme(row.get("design_theme") or "retro_earth")
+    return render_template("slide_deck", refreshed, theme=theme)
 
 
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:

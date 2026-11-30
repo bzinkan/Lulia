@@ -37,7 +37,7 @@ def test_a_sheet_becomes_slides_students_type_into_with_no_answers():
     assert count == len(slides) == 5                  # cover, the reading, two questions, done
     assert "Type your name." in slides[0] and "Answer each question." in slides[0]
     assert "Mapping the park" in slides[1] and "1. The park map uses a grid." in slides[1]
-    assert "In which quadrant is the point (-4, 2)?" in slides[2] and "Type your answer here." in slides[2]
+    assert "In which quadrant is the point (-4, 2)?" in slides[2] and "Show your work" in slides[2]
     assert "Question 2" in slides[3]
     assert "turn it in" in slides[4]
     everything = " ".join(slides)
@@ -51,7 +51,7 @@ def test_the_slides_preview_shows_the_same_slides_with_no_answers():
     assert count == 5 and html.count('class="ss-slide"') == 5          # cover, the reading, two questions, done
     assert "Type your name." in html and "Answer each question." in html
     assert "Mapping the park" in html and "1. The park map uses a grid." in html
-    assert "In which quadrant is the point (-4, 2)?" in html and html.count("Type your answer here.") == 2
+    assert "In which quadrant is the point (-4, 2)?" in html and html.count("Type your final answer.") == 2
     assert "Question 2" in html and "turn it in" in html and "5 / 5" in html
     assert "Quadrant II" not in html and "8 units" not in html
 

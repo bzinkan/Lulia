@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 113 — Add from HMH follows the class tab (2026-11-30)
+
+Brian opened 5th Grade Science, clicked 🟧 Lulia on an HMH page, and got 5th grade math under the Science tab. The math had gone to the right class; the page kept showing the first class it opened with and ignored the tab.
+
+- **The tab decides what Add from HMH shows.** The page's own class list is gone. An HMH page is saved to the class its program is for (`hmhContents.classForProgram`: the open class when the program is for it, else the class this program went to before, else the one it fits). When that is another class the page stays where the teacher is, says "That HMH page is Into Math: Grade 5" and offers Show 5 Mathematics.
+- **A class with no HMH program is told so** ("Your HMH lists no grade 5 Science program"), once Lulia has seen the program menu on that computer. Looked up on Brian's HMH, looking only: his menu has HMH Into Science: Grades 6-8 and no 5th grade science, also not under Also Available.
+- **"Your calendars already have their HMH lessons" was wrong** when the calendar's lessons match no HMH lesson. 5 Mathematics showed 0 of 56: his calendar says "Adding fractions", with no lesson number and none of HMH's titles. Each class with an HMH program now gets a line with how many of its next four weeks' lessons could not be matched, and how Lulia matches.
+
+Dashboard only, no server change and no new bookmark. Checked in a browser against a stand-in API and a stand-in HMH page (14 checks). Not done: matching those calendar lessons to HMH lessons. Tests: `dashboard/tests/hmhContents.test.mjs`.
+
 ## Phase 112 — Click a sheet to edit it, and add or remove questions (2026-11-30)
 
 Brian, on a worksheet's page: "can you also make it so when teacher clicks on work sheet here they can edit it. one of the edit features needs to be 'adding and removing' the number of questions". Until now a sheet could only be changed by describing the change to Lulia.

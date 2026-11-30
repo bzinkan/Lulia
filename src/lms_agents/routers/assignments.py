@@ -540,7 +540,10 @@ async def get_assignment(
     # qa_score/qa_approved/question_count are derived from the stored columns.
     fp = d.get("file_paths") or {}
     if isinstance(fp, dict):
-        d["student_html"] = fp.get("student_html", "")
+        d["student_html"] = fp.get("student_html") or ""
+        if d["output_template_id"] == "slide_deck" and d["student_html"]:
+            from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
+            d["student_html"] = await asyncio.to_thread(current_student_deck_preview, dict(row), d["student_html"])
         d["answer_key_html"] = fp.get("answer_key_html", "")
         if fp.get("error"):
             d["error"] = fp["error"]
@@ -797,7 +800,8 @@ async def preview_assignment(
     public) or `version=teacher` / `answer_key` (owner only)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, visibility, status, file_paths FROM assignments WHERE assignment_id = %s",
+        """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order
+           FROM assignments WHERE assignment_id = %s""",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -812,6 +816,9 @@ async def preview_assignment(
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     html = html_for(dict(row), variant)
+    if variant == "student" and row["output_template_id"] == "slide_deck" and html:
+        from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
+        html = await asyncio.to_thread(current_student_deck_preview, dict(row), html)
     if not html.strip():
         return JSONResponse(
             {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
