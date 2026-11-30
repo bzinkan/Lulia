@@ -973,6 +973,7 @@ def _build_plan_work_orders(
     # renders in the default theme underneath, so the grade look applies (decision 34);
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
+    illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     for dp in plan_data.get("daily_plans", []):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
@@ -1021,7 +1022,10 @@ def _build_plan_work_orders(
                 work_order["topic"] = (f"{work_order.get('topic') or dp.get('title') or ''} (a Chromebook slides "
                                        "activity: students answer every question by typing a short answer; no drawing, "
                                        "circling or matching)").strip()
-            fresh = paced or teacher_note or bool(wo_config.get("teacher_changed"))
+            illustrate = day in illustrated_days and template == "worksheet" and effective_template == "worksheet"
+            if illustrate:
+                work_order["illustrate_worksheet"] = True
+            fresh = illustrate or paced or teacher_note or bool(wo_config.get("teacher_changed"))
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 

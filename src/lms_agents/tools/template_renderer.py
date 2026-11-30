@@ -1159,16 +1159,29 @@ def _example_box(example: dict, title: str = "How to") -> str:
 
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render a worksheet template."""
+    from src.lms_agents.tools import fraction_worksheet as fractions
+    from src.lms_agents.tools.slide_artwork import WORKSHEET_FIELD, encoded_art, worksheet_image_request
+
     title = content.get("title", "Worksheet")
     instructions = content.get("instructions", "")
     questions = content.get("questions", [])
     standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
     word_bank_items = content.get("word_bank", [])
+    fraction_layout = fractions.uses_fraction_layout(content)
+    image_request = worksheet_image_request(content)
+    art = encoded_art(content, WORKSHEET_FIELD) if image_request else ""
     shown = content
     if not answer_key and looks.current():      # helps that are for the teacher stay on the key
         sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
         organizer = sc.get("graphic_organizer") if isinstance(sc.get("graphic_organizer"), dict) else {}
         shown = looks.student_view(content, organizer_wants_lines(organizer.get("steps")))
+    fraction_example = ""
+    if fraction_layout:
+        if answer_key or looks.current() != "cut_paper":
+            fraction_example = fractions.example_html(shown)
+        scaffolds = shown.get("scaffolds")
+        if isinstance(scaffolds, dict):
+            shown = {**shown, "scaffolds": {k: v for k, v in scaffolds.items() if k != "worked_example"}}
     scaffolds_top, scaffolds_bottom = _render_scaffolds(shown, answer_key)
     passage_html = _passage_html(content)
 
@@ -1183,19 +1196,26 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     for q in questions:
         num = q.get("question_number", "")
         text = q.get("question_text", "")
+        if fraction_layout:
+            text = fractions.fraction_text(text)
         diff = q.get("difficulty", "")
         pts = q.get("points", 1)
         diff_badge = f'<span class="difficulty-badge diff-{diff}">{diff}</span>' if diff and answer_key else ""
         pts_html = f'<span class="points">{pts} pt{"s" if pts > 1 else ""}</span>' if answer_key else ""
 
         visual_html = render_visual(_visual_for(q, answer_key))
+        if art and str(num) == str(image_request["question_number"]):
+            visual_html += f'<img class="worksheet-artwork" alt="" src="data:image/jpeg;base64,{art}">'
 
         answer_html = ""
         if answer_key:
             ans = q.get("answer", "")
+            if fraction_layout:
+                ans = fractions.fraction_text(ans)
             answer_html = f'<div style="margin-top:4px;margin-left:20px;"><span class="answer-key-answer">{ans}</span></div>'
         else:
-            answer_html = "" if answers_on_picture(q) else '<div class="answer-line"></div>'
+            if not answers_on_picture(q):
+                answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
 
         blocks.append(f"""
         <div class="question">
@@ -1220,13 +1240,18 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     else:
         band_html = (f'<div class="sheet-band">\n    <div class="kicker">Lulia Lesson Lab · {kicker}</div>\n'
                      f'    <h1>{title}{ak_label}</h1>\n    <div class="meta">{chips}</div>\n  </div>')
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}{ak_label}</title>{_base_css()}{_SHEET_PRINT_CSS}{looks.css()}</head>
-<body class="sheet-body{looks.body_class()}"><div class="page sheet">
+    directions = f'<div class="instructions">{fractions.fraction_text(instructions) if fraction_layout else instructions}</div>'
+    marker = fractions.LAYOUT_MARKER if fraction_layout else ""
+    layout_class = " fraction-sheet" if fraction_layout else ""
+    css = fractions.CSS if fraction_layout or art else ""
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{marker}<title>{title}{ak_label}</title>{_base_css()}{_SHEET_PRINT_CSS}{looks.css()}{css}</head>
+<body class="sheet-body{looks.body_class()}"><div class="page sheet{layout_class}">
   {band_html}
   <div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span><span class="fill"></span></div>
-  <div class="instructions">{instructions}</div>
+  {directions}
   {passage_html}
   {word_bank_html}
+  {fraction_example}
   {scaffolds_top}
   {questions_html}
 </div></body></html>"""

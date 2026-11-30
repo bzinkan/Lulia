@@ -388,12 +388,17 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         slides.append(slide)
 
     # Title
+    from src.lms_agents.tools.slide_artwork import encoded_art
+    art = encoded_art(content)
+    cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
+             'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
+    title_width = "width:55%;" if art else ""
     add("title",
-        '<div class="wrap" style="justify-content:center;">'
+        f'<div class="wrap" style="justify-content:center;{title_width}">'
         f'<div class="title-main">{_esc(title)}</div>'
         f'<div class="title-sub">{_esc(sub)}</div></div>'
         '<div class="title-brand">Lulia Lesson Lab</div>'
-        + ('<div class="mascot">🦊</div>' if mascot else ""),
+        + (cover or ('<div class="mascot">🦊</div>' if mascot else "")),
         title=title, notes=deck.get("title_notes") or "")
 
     # Objective (+ words to know)

@@ -518,6 +518,8 @@ async def get_assignment(
     if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     d = dict(row)
+    from src.lms_agents.tools.fraction_worksheet import can_refresh
+    d["can_refresh_fraction_layout"] = str(teacher_id) == str(row["teacher_id"]) and can_refresh(d)
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
     # the owner's internal identifiers.
     if str(teacher_id) != str(row["teacher_id"]):
@@ -640,6 +642,7 @@ class RefineRequest(BaseModel):
     accommodation_profile: Optional[str] = None  # ell_beginner | iep_reading_reduced | 504_extended_time | gifted_enriched
     question_count: Optional[int] = None
     replace_in_plan: bool = True
+    refresh_fraction_layout: bool = False
 
 
 @router.post("/{assignment_id}/refine")
@@ -659,13 +662,14 @@ async def refine_assignment_endpoint(
     checks or the answer-key check could not be satisfied (nothing is stored).
     """
     from src.lms_agents.tools.assignment_refiner import (
-        RefineFailed, RefineUnavailable, SWITCHABLE_TEMPLATES, refine_assignment,
+        RefineFailed, RefineUnavailable, SWITCHABLE_TEMPLATES, change_look, refine_assignment,
     )
     if req.target_template and req.target_template not in SWITCHABLE_TEMPLATES:
         return JSONResponse(
             {"error": f"target_template must be one of {sorted(SWITCHABLE_TEMPLATES)}"}, status_code=400,
         )
-    if not (req.message or "").strip() and not req.target_template and not req.accommodation_profile and not req.question_count:
+    if not any(((req.message or "").strip(), req.target_template, req.accommodation_profile,
+                req.question_count, req.refresh_fraction_layout)):
         return JSONResponse({"error": "Say what to change."}, status_code=400)
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -673,7 +677,7 @@ async def refine_assignment_endpoint(
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
                   a.title, a.output_template_id, a.output_format, a.design_theme,
                   a.standards_ids, a.answer_key, a.qa_report, a.status,
-                  a.content_json, a.work_order, a.pack_id, a.version,
+                  a.content_json, a.work_order, a.pack_id, a.version, a.file_paths, a.key_corrections, a.assigned_date,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
            LEFT JOIN classes c ON c.class_id = a.class_id
@@ -687,11 +691,15 @@ async def refine_assignment_endpoint(
     assert_owner_or_403(teacher_id, source["teacher_id"])
 
     try:
-        result = await asyncio.to_thread(
-            refine_assignment, dict(source), str(teacher_id), req.message,
-            target_template=req.target_template, profile_id=req.accommodation_profile,
-            question_count=req.question_count,
-        )
+        if req.refresh_fraction_layout:
+            from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK
+            result = await asyncio.to_thread(change_look, dict(source), str(teacher_id), REFRESH_LOOK)
+        else:
+            result = await asyncio.to_thread(
+                refine_assignment, dict(source), str(teacher_id), req.message,
+                target_template=req.target_template, profile_id=req.accommodation_profile,
+                question_count=req.question_count,
+            )
     except RefineUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
     except ValueError as exc:
@@ -850,8 +858,7 @@ async def assignment_student_slides(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """A sheet as student slides for Chromebooks (Phase 85): one slide a question with a
-    box to type in, no answers, no model call. Owner only; cached per version."""
+    """An illustrated student deck with editable answer boxes. Owner only; cached per version."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
@@ -866,13 +873,17 @@ async def assignment_student_slides(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     if row["status"] not in {"complete", "completed", "ready"}:
         return JSONResponse({"error": "Wait until the worksheet is ready."}, status_code=409)
+    from src.lms_agents.tools.slide_artwork import ensure_saved_cover
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
     download_name = None
     if download:
         safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
         download_name = f"{safe_title} - Student slides.pptx"
     try:
-        info = await asyncio.to_thread(ensure_student_slides, str(assignment_id), dict(row), download_name=download_name)
+        illustrated = await asyncio.to_thread(
+            ensure_saved_cover, teacher_id, {**dict(row), "assignment_id": str(assignment_id)},
+        )
+        info = await asyncio.to_thread(ensure_student_slides, str(assignment_id), illustrated, download_name=download_name)
     except StudentSlidesUnavailable as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except Exception as exc:  # noqa: BLE001 - surface build/storage failures as 502
@@ -886,7 +897,10 @@ async def assignment_student_slides(
 
 
 @router.get("/{assignment_id}/student-slides/preview")
+@router.post("/{assignment_id}/student-slides/preview")
+@limiter.limit("6/minute", methods=["POST"])
 async def assignment_student_slides_preview(
+    request: Request,
     assignment_id: UUID,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
@@ -895,7 +909,7 @@ async def assignment_student_slides_preview(
     the same slides the PowerPoint holds, with no answers and no model call. Owner only."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
+        "SELECT assignment_id, teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
         "answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
@@ -907,7 +921,14 @@ async def assignment_student_slides_preview(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     if row["status"] not in {"complete", "completed", "ready"}:
         return JSONResponse({"error": "Wait until the slides are ready."}, status_code=409)
+    from src.lms_agents.tools import slide_artwork
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_html
+    if request.method == "POST":
+        if (row.get("work_order") or {}).get("delivery") != "student_slides":
+            return JSONResponse({"error": "Open a Student slides activity to illustrate it."}, status_code=409)
+        row = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, dict(row))
+        if not slide_artwork.encoded_art(row.get("content_json")):
+            return JSONResponse({"error": "Sunburst couldn't add artwork right now. Try again."}, status_code=503)
     try:
         html, count = await asyncio.to_thread(student_slides_html, dict(row))
     except StudentSlidesUnavailable as exc:
@@ -915,7 +936,8 @@ async def assignment_student_slides_preview(
     except Exception as exc:  # noqa: BLE001 - a preview that cannot be drawn says so
         log.error(f"[Assignments] student slides preview failed for {assignment_id}: {exc}")
         return JSONResponse({"error": "The slides could not be shown. Try again."}, status_code=502)
-    return {"assignment_id": str(assignment_id), "html": html, "slide_count": count}
+    return {"assignment_id": str(assignment_id), "html": html, "slide_count": count,
+            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json")))}
 
 
 @router.get("/{assignment_id}/pptx")

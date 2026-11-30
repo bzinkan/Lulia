@@ -611,6 +611,8 @@ def make_actions(primary: str) -> list[dict]:
     for tid in MAKE_TEMPLATES:
         if tid != primary:
             actions.append({"type": "make", "template_id": tid, "label": _label(tid).capitalize()})
+    actions.append({"type": "make", "template_id": "worksheet", "illustrate_worksheet": True,
+                    "label": "Make worksheet with optional illustration"})
     return actions
 
 
@@ -665,6 +667,7 @@ async def run_turn(
     browser_material: dict | None = None,
     standard_code: str | None = None,
     google: str | None = None,
+    illustrate_worksheet: bool = False,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -941,6 +944,8 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if tid == "worksheet" and illustrate_worksheet:
+                payload["illustrate_worksheet"] = True
             if prepared:      # Lulia is preparing this one: it counts for nothing until kept
                 payload["prepared"] = True
             if browser_material is not None:
@@ -1032,10 +1037,12 @@ async def run_turn(
             return _finish(conn, thread, ctx, reply, artifacts)
 
         if decided == "look":
+            from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK
+
             target = current
             if not target:
                 raise CreateError("There is no sheet to change yet.")
-            if look not in TEACHER_LOOKS:
+            if look not in TEACHER_LOOKS and look != REFRESH_LOOK:
                 raise CreateError("Pick a look: " + ", ".join(TEACHER_LOOKS.values()) + ".")
             if target.get("status") != "complete":
                 reply = _message("lulia", "Still making that one. Change its look once it is on the right.", kind="info")
@@ -1055,8 +1062,7 @@ async def run_turn(
                 ctx["artifact_id"] = new_id
                 record_event("look", assignment_id=new_id, teacher_id=teacher_id, conn=conn,
                              look=look, thread_id=thread["thread_id"])
-                reply = _message("lulia", f"Done. {result.get('summary')} Nothing else changed. "
-                                          f"This is v{result.get('version')}; the earlier one is kept.",
+                reply = _message("lulia", f"{result.get('summary')} Saved as version {result.get('version')}.",
                                  kind="look", artifact_id=new_id)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
@@ -1269,7 +1275,7 @@ def _load_assignment_row(cur, teacher_id: str, assignment_id: str) -> dict:
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
                   a.title, a.output_template_id, a.output_format, a.design_theme,
                   a.standards_ids, a.answer_key, a.qa_report, a.status, a.file_paths,
-                  a.content_json, a.work_order, a.pack_id, a.version,
+                  a.content_json, a.work_order, a.pack_id, a.version, a.key_corrections, a.assigned_date,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
            LEFT JOIN classes c ON c.class_id = a.class_id

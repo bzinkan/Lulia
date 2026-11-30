@@ -37,7 +37,7 @@ class CourseLinksRequest(BaseModel):
 class DraftRequest(BaseModel):
     course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
     title: str = Field(min_length=1, max_length=300)
-    attachment: Literal["link", "pdf", "student_text"]
+    attachment: Literal["link", "pdf", "student_text", "slides"]
     version: int | None = Field(default=None, ge=1)
     due_at: AwareDatetime | None = None
 

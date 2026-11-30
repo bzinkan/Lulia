@@ -423,7 +423,8 @@ def build_prompt(
             "YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and change nothing else:\n"
             + "\n".join(f"- {n}" for n in revision_notes)
         )
-    sections.append("CURRENT CONTENT JSON:\n" + json.dumps(content, indent=2, default=str))
+    from src.lms_agents.tools.slide_artwork import text_model_content
+    sections.append("CURRENT CONTENT JSON:\n" + json.dumps(text_model_content(content), indent=2, default=str))
     sections.append("Return the full updated content JSON now.")
     return system_blocks, "\n\n".join(sections)
 
@@ -876,6 +877,9 @@ def refine_assignment(
         if checked_ref:
             entry["source_ref"] = checked_ref
     theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
+    if template_id == "worksheet":
+        from src.lms_agents.tools.slide_artwork import carry_worksheet_artwork
+        carry_worksheet_artwork(content, new_content)
     views = render_views(template_id, new_content, rubric, theme, work_order=work_order)
 
     new_work_order = dict(work_order)
@@ -928,8 +932,12 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     stay as they are. The content, the answer key and the checker's report are
     copied through unchanged; only ``design_theme`` and the HTML differ."""
     from src.lms_agents.tools import sheet_looks
+    from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK, can_refresh
 
-    if look not in sheet_looks.TEACHER_LOOKS:
+    refresh = look == REFRESH_LOOK
+    if refresh and not can_refresh(source):
+        raise RefineUnavailable("Choose an editable fractions worksheet with an earlier layout.")
+    if not refresh and look not in sheet_looks.TEACHER_LOOKS:
         raise ValueError("Pick one of: " + ", ".join(sheet_looks.TEACHER_LOOKS.values()) + ".")
     if str(source.get("status") or "complete") != "complete":
         raise RefineUnavailable("Only a finished sheet can change its look.")
@@ -943,15 +951,25 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     source_id = str(source.get("assignment_id"))
     version = int(source.get("version") or 1)
     current = source.get("design_theme") or "retro_earth"
+    if refresh:
+        look = current
     label = sheet_looks.look_label(look)
-    if current == look:
+    if current == look and not refresh:
         return {"applied": False, "assignment_id": source_id, "source_assignment_id": source_id, "version": version,
                 "look": look, "look_label": label, "note": f"This sheet is already in {label}."}
 
     work_order = _work_order_from_row(source)
     template_id = source.get("output_template_id") or work_order.get("output_template_id") or "worksheet"
     rubric = source.get("answer_key") if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
-    views = render_views(template_id, content, rubric, look, work_order=work_order)
+    corrections = source.get("key_corrections") if refresh else None
+    render_rubric = rubric
+    if corrections:
+        from src.lms_agents.tools.answer_rules import grading_key
+        render_rubric = {**rubric, "answer_key": [
+            {**item, "question_number": item["question"].get("question_number")}
+            for item in grading_key(source)
+        ]}
+    views = render_views(template_id, content, render_rubric, look, work_order=work_order)
     new_work_order = dict(work_order)
     new_work_order.update({
         "work_order_id": f"LOOK-{source_id[:8]}-{uuid4().hex[:6]}",
@@ -959,16 +977,19 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         "design_theme": look,
         "source_assignment_id": source_id,
     })
+    if refresh and source.get("assigned_date"):
+        new_work_order["_assigned_date"] = str(source["assigned_date"])
     qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
     new_id = crew._store_assignment(
         new_work_order, content, rubric, qa_report, views,
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id"),
+        **({"key_corrections": corrections} if corrections else {}),
     )
     log.info(f"[Look] {source_id} -> {new_id} v{version + 1}: {look}")
     return {
         "applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
         "template": template_id, "title": content.get("title"), "look": look, "look_label": label,
-        "summary": f"Same sheet in {label}.",
+        "summary": "Updated the fraction layout." if refresh else f"Same sheet in {label}.",
         "student_html": views["student_html"], "answer_key_html": views["answer_key_html"],
     }
 

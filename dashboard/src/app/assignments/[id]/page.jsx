@@ -53,6 +53,7 @@ export default function AssignmentDetail() {
   }, [params.id]);
   // Student slides open on the slides themselves, drawn as students will see them (Phase 105).
   const [slidesPreview, setSlidesPreview] = useState(null);   // { html } | { error } while open
+  const [illustrating, setIllustrating] = useState(false);
   const slidesMaterial = isStudentSlides(assignment);
   useEffect(() => {
     if (slidesMaterial && assignment?.status === 'complete') setTab('slides');
@@ -61,13 +62,25 @@ export default function AssignmentDetail() {
     if (tab !== 'slides' || slidesPreview) return undefined;
     let live = true;
     apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview`)
-      .then((r) => { if (live) setSlidesPreview({ html: r.html, count: r.slide_count }); })
+      .then((r) => { if (live) setSlidesPreview({ html: r.html, count: r.slide_count, illustrated: r.illustrated }); })
       .catch(() => { if (live) setSlidesPreview({ error: 'The slides could not be shown. Reload the page to try again.' }); });
     return () => { live = false; };
   }, [tab, slidesPreview, params.id]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
+  async function illustrateSlides() {
+    setIllustrating(true);
+    setNotice(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview`, { method: 'POST' });
+      setSlidesPreview({ html: r.html, count: r.slide_count, illustrated: r.illustrated });
+    } catch {
+      setNotice("Sunburst couldn't add artwork. Try again.");
+    } finally {
+      setIllustrating(false);
+    }
+  }
   const [refineText, setRefineText] = useState('');
   const [refining, setRefining] = useState(false);
   const [refineNote, setRefineNote] = useState(null);
@@ -109,20 +122,20 @@ export default function AssignmentDetail() {
   // Refine = patch the stored content JSON and re-render as a NEW version. The
   // backend runs the deterministic checks and the answer-key check; when it
   // cannot make the change cleanly it returns applied:false and nothing changes.
-  async function refine(message) {
+  async function refine(message, refreshFractionLayout = false) {
     const text = (message || '').trim();
     if (!text || refining) return;
     setRefining(true); setRefineNote(null);
     try {
       const r = await apiFetch(`/api/v1/assignments/${params.id}/refine`, {
         method: 'POST',
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, refresh_fraction_layout: refreshFractionLayout }),
       });
       if (r?.applied && r.assignment_id) {
         try {
           window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
         } catch { /* storage unavailable */ }
-        router.push(`/assignments/${r.assignment_id}`);
+        router.push(`/assignments/${r.assignment_id}${back.href === '/next-week' ? '?from=next-week' : ''}`);
       } else {
         setRefineNote(r?.note || 'That change could not be made cleanly, so the sheet is unchanged.');
       }
@@ -256,6 +269,16 @@ export default function AssignmentDetail() {
           </div>}
           {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
             <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
+          )}
+          {!showingSlides && assignment.can_refresh_fraction_layout && (
+            <button type="button" disabled={refining} onClick={() => refine('Refresh fraction layout', true)} className={btn}>
+              <Sparkles className="w-4 h-4" /> Refresh fraction layout
+            </button>
+          )}
+          {showingSlides && slidesPreview?.html && !slidesPreview.illustrated && (
+            <button type="button" disabled={illustrating} onClick={illustrateSlides} className={btn}>
+              <Sparkles className="w-4 h-4" /> {illustrating ? 'Adding artwork…' : 'Add Sunburst artwork'}
+            </button>
           )}
           {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
             <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}

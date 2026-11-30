@@ -210,6 +210,16 @@ def google_on(monkeypatch):
     monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider == "drive")
 
 
+def test_create_enqueues_worksheet_artwork_only_when_chosen(world):
+    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    choice = next(a for a in first["message"]["actions"] if a.get("illustrate_worksheet"))
+    turn(thread_id=first["thread_id"], action="make", template_id=choice["template_id"], illustrate_worksheet=True)
+    order = world["enqueued"][-1][1]
+    assert order["output_template_id"] == "worksheet" and order["illustrate_worksheet"] is True
+    turn(thread_id=first["thread_id"], action="make", template_id="worksheet")
+    assert "illustrate_worksheet" not in world["enqueued"][-1][1]
+
+
 def test_a_google_form_quiz_request_finds_a_quiz_and_remembers_google(world, google_on):
     out = turn(message="Google Form quiz on comparing fractions", class_id=CLASS_ID)
     msg = out["message"]

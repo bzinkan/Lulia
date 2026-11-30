@@ -48,6 +48,7 @@ class TurnRequest(BaseModel):
     activity_id: Optional[str] = None       # for use_shelf
     template_id: Optional[str] = None       # for make / refine
     question_count: Optional[int] = None
+    illustrate_worksheet: bool = False
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
     shaped_like: Optional[str] = None       # make: a sheet whose structure the fresh one should match (shelf copy without source)
     diagram_id: Optional[str] = None        # diagram_activity: the library drawing to label online
@@ -128,7 +129,7 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
-            google=req.google,
+            google=req.google, illustrate_worksheet=req.illustrate_worksheet,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
