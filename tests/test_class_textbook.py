@@ -141,6 +141,60 @@ def test_saving_readings_splits_hmh_codes_and_the_calendar_takes_them():
         _sql("DELETE FROM standards_frameworks WHERE framework_id = %s::uuid", framework)
 
 
+def test_what_the_calendar_needs_from_hmh_in_the_next_four_weeks():
+    """Phase 107: the bookmark opens only the modules and lessons the calendar's next four weeks use."""
+    from datetime import date
+    today = date(2026, 11, 30)
+    lesson = lambda title, day, **extra: {"title": title, "planned_date": day, "target_standards": [], **extra}  # noqa: E731
+    units = [
+        {"name": "Module 5: Volume", "lessons": [lesson("L3 · Volume review", "2026-11-10")]},              # taught already
+        {"name": "Module 6: Understand +,- fractions", "lessons": [lesson("L1 · Represent sums", "2026-11-30"),
+                                                                     lesson("L2 · Different-sized parts", "2026-12-01"),
+                                                                     lesson("Quiz", "2026-12-02", kind="assessment")]},
+        {"name": "Module 7", "lessons": [lesson("L1", "2026-12-08")]},
+        {"name": "Fractions review", "lessons": [lesson("Games day", "2026-12-04")]},
+        {"name": "Module 9", "lessons": [lesson("L1", "2027-02-01")]},                                     # too far ahead
+    ]
+    need = ct.needs_for(units, [], today)
+    assert need["modules"] == [6, 7] and need["refs"] == [] and need["window"] == 4 and need["unnamed"] == 1
+    rows = [{**_row(6, 1, "Represent Fraction Sums and Differences", read=True), "lesson_ref": "A" * 32, "program_id": "IM_NL20_G5"},
+            {**_row(6, 2, "Represent Addition with Different-Sized Parts"), "lesson_ref": "B" * 32, "program_id": "IM_NL20_G5"},
+            {**_row(6, 4, "Rewrite Fractions with a Common Denominator"), "lesson_ref": "C" * 32, "program_id": "IM_NL20_G5"}]
+    rows = [{**row, "standards_read_at": row["standards_read_at"] or None} for row in rows]
+    need = ct.needs_for(units, rows, today)
+    assert need["modules"] == [7]                                         # Module 6 is read; Module 7 is not yet
+    assert need["refs"] == [{"ref": "B" * 32, "program_id": "IM_NL20_G5"}]  # only the one the calendar uses, unread
+    assert need["matched"] == 2
+    undated = [{"name": "Module 1", "lessons": [lesson("L1", None, status="completed")]},
+               {"name": "Module 2", "lessons": [lesson("L1", None)]}, {"name": "Module 3", "lessons": [lesson("L1", None)]},
+               {"name": "Module 4", "lessons": [lesson("L1", None)]}]
+    for unit in undated:
+        unit["lessons"][0].pop("planned_date")
+    assert ct.needs_for(undated, [], today)["modules"] == [2, 3]           # no dates: the next two units not taught
+
+
+def test_needs_are_listed_for_the_teachers_own_classes_with_a_calendar():
+    from datetime import date, timedelta
+
+    from psycopg2.extras import Json
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher, other = _register("textbook-needs"), _register("textbook-needs-other")
+    with_calendar, without = _new_class(teacher), _new_class(teacher)
+    soon = (date.today() + timedelta(days=2)).isoformat()
+    _sql("INSERT INTO class_pacing_maps (class_id, revision, map_data) VALUES (%s::uuid, 1, %s)", with_calendar, Json({
+        "program": "Calendar", "edition": "2026", "units": [{"id": str(uuid.uuid4()), "name": "Module 6: Fractions", "lessons": [
+            {"id": str(uuid.uuid4()), "title": "L1 · Sums", "objective": "L1", "periods": 1, "target_standards": [], "review_standards": [],
+             "hmh_url": None, "kind": "lesson", "archived": False, "planned_date": soon}]}]}))
+    mine = TestClient(app, headers=_auth(teacher)).get("/api/v1/textbook/needs").json()
+    assert [c["class_id"] for c in mine["classes"]] == [with_calendar] and without not in str(mine)
+    assert mine["classes"][0]["modules"] == [6] and mine["classes"][0]["program"] is None
+    assert TestClient(app, headers=_auth(other)).get("/api/v1/textbook/needs").json()["classes"] == []
+
+
 def test_the_planner_and_the_board_use_the_textbooks_title_and_i_can():
     from src.lms_agents.tools import day_shape, pacing_week
     ref = {"date": "2026-12-01", "unit_name": "Module 3", "title": "L2 · Dividing", "objective": "L2", "kind": "lesson",

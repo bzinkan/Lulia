@@ -196,6 +196,82 @@ def list_lessons(class_id: str, teacher_id: str) -> dict:
         return {"lessons": [_public(row) for row in rows], "pacing": pacing_summary(cur, class_id, rows)}
 
 
+WINDOW_BEFORE, WINDOW_AFTER = 3, 28      # days around today whose calendar lessons Lulia reads HMH for
+MAX_STANDARDS_READS = 40                  # lesson pages the bookmark opens in one click
+
+
+def _dates(lesson: dict) -> list[str]:
+    dates = [d for d in lesson.get("planned_dates") or [] if isinstance(d, str)]
+    return dates or ([lesson["planned_date"]] if isinstance(lesson.get("planned_date"), str) else [])
+
+
+def window_lessons(units: list[dict], today) -> list[tuple[dict, dict]]:
+    """The calendar lessons HMH is read for: those dated from a few days ago to four weeks ahead, else the
+    lessons of the first two units with a lesson not taught yet (a calendar with no dates)."""
+    from datetime import timedelta
+    start, end = (today - timedelta(days=WINDOW_BEFORE)).isoformat(), (today + timedelta(days=WINDOW_AFTER)).isoformat()
+    live = [(unit, lesson) for unit in units or [] for lesson in unit.get("lessons") or []
+            if not lesson.get("archived") and lesson.get("kind") != "assessment"]
+    dated = [(unit, lesson) for unit, lesson in live if any(start <= day <= end for day in _dates(lesson))]
+    if dated or any(_dates(lesson) for _, lesson in live):
+        return dated
+    open_units = [unit for unit in units or [] if any(
+        not lesson.get("archived") and lesson.get("status") not in ("completed", "skipped") for lesson in unit.get("lessons") or [])][:2]
+    return [(unit, lesson) for unit, lesson in live if any(unit is chosen for chosen in open_units)]
+
+
+def needs_for(units: list[dict], rows: list[dict], today) -> dict:
+    """What the class's calendar needs from HMH next: modules whose lessons Lulia has not read (by the number in
+    the calendar's unit name), and textbook lessons the calendar uses whose standards are not read yet."""
+    window = window_lessons(units, today)
+    known_units = {row["unit_number"] for row in rows if row["unit_number"] is not None}
+    modules: set[int] = set()
+    refs: list[dict] = []
+    unnamed = unmatched = matched = 0
+    for unit, lesson in window:
+        row = _match(unit.get("name") or "", lesson.get("title") or "", rows)
+        if row:
+            matched += 1
+            if row["standards_read_at"] is None and all(r["ref"] != row["lesson_ref"] for r in refs):
+                refs.append({"ref": row["lesson_ref"], "program_id": row["program_id"]})
+            continue
+        number = unit_number(unit.get("name") or "")
+        if number is None:
+            unnamed += 1
+        elif number in known_units:
+            unmatched += 1          # the module is read, but this lesson names none of its lessons
+        else:
+            modules.add(number)
+    return {"modules": sorted(modules), "refs": refs[:MAX_STANDARDS_READS], "window": len(window),
+            "matched": matched, "unnamed": unnamed, "unmatched": unmatched}
+
+
+def teacher_needs(teacher_id: str, today=None) -> dict:
+    """For each of the teacher's classes with a calendar: its HMH program so far and what its calendar needs."""
+    from datetime import date
+
+    from src.lms_agents.tools.class_pacing import _cursor, _load
+    today = today or date.today()
+    out = []
+    with _cursor() as cur:
+        cur.execute("""SELECT c.class_id, c.name, c.grade_level, c.subject FROM classes c
+                         JOIN class_pacing_maps m ON m.class_id = c.class_id
+                        WHERE c.teacher_id = %s::uuid ORDER BY c.name""", (teacher_id,))
+        for cls in cur.fetchall():
+            class_id = str(cls["class_id"])
+            rows = rows_for(cur, class_id)
+            need = needs_for(_load(cur, class_id).get("units") or [], rows, today)
+            if not need["window"]:
+                continue
+            programs = {}
+            for row in rows:
+                programs[(row["program_id"], row["program_name"])] = programs.get((row["program_id"], row["program_name"]), 0) + 1
+            program = max(programs, key=programs.get) if programs else None
+            out.append({"class_id": class_id, "name": cls["name"], "grade_level": cls["grade_level"], "subject": cls["subject"],
+                        "program": {"id": program[0], "name": program[1]} if program else None, **need})
+    return {"classes": out, "window_days": WINDOW_AFTER}
+
+
 def _split_codes(cur, info: dict, codes: list[str]) -> tuple[list[str], list[str], list[str]]:
     """HMH's codes as the class's catalog writes them: the class's grade, others to review, unknown left out."""
     from src.lms_agents.tools.class_pacing import _standards

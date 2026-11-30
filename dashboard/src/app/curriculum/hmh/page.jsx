@@ -13,7 +13,8 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { useClassContext } from '@/components/ClassContext';
 import { LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import {
-  HMH_DISCOVER_URL, HMH_ORIGIN, READING, READY, classMemoryKey, classesForProgram, lessonPlace, readHmh,
+  DO, DONE, FINISHED, HELLO, HMH_ORIGIN, READING, READY, STOPPED, classMemoryKey, classesForProgram,
+  lessonPlace, programForClass, readHmh, tileLabels,
 } from '@/lib/hmhContents.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -73,17 +74,14 @@ function Setup() {
           </li>
         )}
         <li>
-          Open HMH Ed the way you usually do (through Clever), then{' '}
-          <a href={HMH_DISCOVER_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-extrabold"
-            style={{ color: 'var(--coral)' }}>
-            Discover <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-          . Choose your program and a module (in Science, a discipline), and click <b>{LULIA_BOOKMARK_NAME}</b>: Lulia gets its
-          lessons.
+          Open HMH Ed the way you usually do (through Clever). On any HMH page, even its home page, click{' '}
+          <b>{LULIA_BOOKMARK_NAME}</b>. Lulia opens the modules and lessons your calendars use in
+          the next four weeks, right there in HMH, and reads each lesson&apos;s <b>I Can</b> and <b>Ohio standards</b>. Leave the
+          HMH tab open while it works; click its note to stop it.
         </li>
         <li>
-          For a lesson&apos;s <b>I Can</b> and its <b>Ohio standards</b>, open the lesson in HMH and click <b>{LULIA_BOOKMARK_NAME}</b> again.
-          Lulia reads only titles, numbers, links, the I Can line and standard codes, never HMH&apos;s lessons or student pages.
+          Lulia only opens Discover and lesson pages and only presses buttons that show things. It reads titles, numbers,
+          links, the I Can line and standard codes, never HMH&apos;s lessons, student pages, classes or Reports.
         </li>
       </ol>
       {ready && (
@@ -180,18 +178,116 @@ function AddFromHmh() {
     setClassId((current) => current || (asked && owned.includes(asked) ? asked : activeClassId) || null);
   }, [params, classes, activeClassId]);
 
-  // The bookmark opened this window: say ready to HMH's page, which then hands over its reading, once.
+  // Phase 107: the bookmark does the clicking in HMH. Lulia asks it for one step at a time (open a program, a module, a
+  // lesson) and keeps what each step reads; what to read is what each class's calendar needs in the next four weeks.
+  const [drive, setDrive] = useState(null);          // { running, lines, summary }
+  const hmhOrigin = useRef(null);
+  const pending = useRef(new Map());
+  const askSeq = useRef(0);
+  const driving = useRef(false);
+  const stopped = useRef(false);
+  const classesRef = useRef(classes);
+  classesRef.current = classes;
+  const classIdRef = useRef(classId);
+  classIdRef.current = classId;
+
+  function ask(cmd, args, say, ms = 90000) {
+    return new Promise((resolve) => {
+      const id = ++askSeq.current;
+      const timer = setTimeout(() => { pending.current.delete(id); resolve({ error: 'timeout' }); }, ms);
+      pending.current.set(id, (result) => { clearTimeout(timer); resolve(result || { error: 'empty' }); });
+      try {
+        window.opener.postMessage({ type: DO, id, cmd, args, say }, hmhOrigin.current);
+      } catch {
+        clearTimeout(timer); pending.current.delete(id); resolve({ error: 'gone' });
+      }
+    });
+  }
+
+  function tellHmh(say) {
+    try { window.opener?.postMessage({ type: FINISHED, say }, hmhOrigin.current); } catch { /* the HMH tab went away */ }
+  }
+
+  async function saveTo(toClass, clean) {
+    const result = await apiFetch(`/api/v1/textbook/classes/${toClass}/hmh`, { method: 'PUT', body: JSON.stringify({ reading: clean }) });
+    try { window.localStorage.setItem(classMemoryKey(clean.program.id), toClass); } catch { /* private mode */ }
+    if (toClass === classIdRef.current) setData({ lessons: result.lessons, pacing: result.pacing });
+    return result;
+  }
+
+  async function runDrive() {
+    if (driving.current) return;
+    driving.current = true; stopped.current = false;
+    const lines = [];
+    const line = (text) => { lines.push(text); setDrive({ running: true, lines: [...lines] }); };
+    const finish = (summary) => { setDrive({ running: false, lines: [...lines], summary }); tellHmh(summary); driving.current = false; };
+    setDrive({ running: true, lines: [] });
+    try {
+      const needs = await apiFetch('/api/v1/textbook/needs');
+      const work = (needs.classes || []).filter((c) => c.modules.length || c.refs.length);
+      if (!work.length) {
+        finish((needs.classes || []).length
+          ? 'Your calendars already have their HMH lessons and standards for the next four weeks.'
+          : 'None of your classes has a lesson calendar yet, so there is nothing to look up. Add your calendar on Curriculum.');
+        return;
+      }
+      const listed = await ask('programs', {}, 'Lulia is looking at your HMH programs…');
+      if (listed.error) { finish('Lulia could not open HMH Discover. Wait for HMH to finish loading, then click 🟧 Lulia again.'); return; }
+      for (const cls of work) {
+        if (stopped.current) break;
+        const programs = listed.programs || [];
+        const name = cls.program?.name && programs.includes(cls.program.name) ? cls.program.name : programForClass(cls, programs) || cls.program?.name;
+        if (!name) { line(`${cls.name}: none of your HMH programs is for grade ${cls.grade_level} ${cls.subject}.`); continue; }
+        let lists = 0;
+        let standards = 0;
+        if (cls.modules.length) {
+          const opened = await ask('program', { name }, `Opening ${name} for ${cls.name}…`);
+          if (opened.error) { line(`${cls.name}: Lulia could not find ${name} in your HMH.`); continue; }
+          for (const label of tileLabels(opened.tiles, cls.modules)) {
+            if (stopped.current) break;
+            const got = await ask('tile', { label }, `Reading ${label} of ${name}…`);
+            const clean = got.reading && readHmh(got.reading);
+            if (clean) { await saveTo(cls.class_id, clean); lists += clean.lessons.length; } else line(`${cls.name}: ${name} shows no ${label}.`);
+          }
+        }
+        const fresh = ((await apiFetch('/api/v1/textbook/needs')).classes || []).find((c) => c.class_id === cls.class_id);
+        const refs = fresh?.refs || [];
+        for (let i = 0; i < refs.length && !stopped.current; i += 1) {
+          const got = await ask('lesson', { program: refs[i].program_id, ref: refs[i].ref },
+            `Reading lesson ${i + 1} of ${refs.length} for ${cls.name}…`, 45000);
+          const clean = got.reading && readHmh(got.reading);
+          if (clean) { await saveTo(cls.class_id, clean); standards += 1; }
+        }
+        const left = (fresh?.unnamed || 0) + (fresh?.unmatched || 0);
+        line(`${cls.name}: ${lists ? `${lists} lessons listed from ${name}, ` : ''}${standards} lesson${standards === 1 ? '' : 's'} with standards and I Can.`
+          + (left ? ` ${left} calendar lesson${left === 1 ? '' : 's'} could not be matched to an HMH lesson.` : ''));
+      }
+      finish(stopped.current ? 'Stopped. Lulia kept everything it had read.' : 'Done. Lulia has what your calendars need from HMH for the next four weeks.');
+    } catch (e) {
+      finish(`Lulia stopped: ${plain(e)}`);
+    }
+  }
+
+  // The bookmark opened this window: say ready to HMH's page. A bookmark from before Phase 107 then hands over one
+  // reading; a newer one says hello (with the page it was on, if Lulia can read it) and waits for Lulia's steps.
   useEffect(() => {
     try { window.name = 'lulia-hmh'; } catch { /* ignore */ }
     function hear(e) {
-      if (!HMH_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== READING) return;
-      const clean = readHmh(e.data.reading);
-      if (clean) { setReading(clean); setError(''); setSaid(''); } else setError('What came from HMH was not a page Lulia can read.');
+      if (!HMH_ORIGIN.test(e.origin) || e.source !== window.opener || !e.data) return;
+      if (e.data.type === DONE) { const done = pending.current.get(e.data.id); pending.current.delete(e.data.id); done?.(e.data.result); return; }
+      if (e.data.type === STOPPED) { stopped.current = true; return; }
+      if (e.data.type !== READING && e.data.type !== HELLO) return;
+      hmhOrigin.current = e.origin;
+      if (e.data.reading) {
+        const clean = readHmh(e.data.reading);
+        if (clean) { setReading(clean); setError(''); setSaid(''); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
+      }
+      if (e.data.type === HELLO) runDrive();
     }
     window.addEventListener('message', hear);
     if (window.opener) window.opener.postMessage({ type: READY }, '*');
     return () => window.removeEventListener('message', hear);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!classId) return;
@@ -250,6 +346,25 @@ function AddFromHmh() {
         Your HMH lessons in Lulia: each lesson&apos;s HMH link, its I Can and the Ohio standards HMH gives it, on the matching day
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
+
+      {drive && (
+        <div className="rounded-2xl p-4 space-y-1.5" style={card} role="status" aria-live="polite" aria-label="Reading HMH">
+          <p className="flex items-center gap-2 text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
+            {drive.running
+              ? <span className="inline-flex w-4 h-4 shrink-0 overflow-hidden"><Loader2 className="w-4 h-4 animate-spin" /></span>
+              : <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--sage)' }} />}
+            {drive.running ? 'Lulia is reading HMH for your calendars. Leave your HMH tab open; this takes a few seconds a lesson.' : drive.summary}
+          </p>
+          {drive.lines.map((text, i) => <p key={i} className="text-[13px] pl-6" style={{ color: 'var(--text-mid)' }}>{text}</p>)}
+          {drive.running && (
+            <button type="button" onClick={() => { stopped.current = true; }}
+              className="ml-6 mt-1 px-3 py-1 rounded-xl text-[12.5px] font-extrabold"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+              Stop
+            </button>
+          )}
+        </div>
+      )}
 
       {reading && !target && (
         <div className="rounded-2xl p-4 space-y-2" style={card}>
