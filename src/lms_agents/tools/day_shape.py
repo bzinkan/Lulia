@@ -10,17 +10,21 @@ every planned day has:
 - one or two learning objectives written as "I can ..." for the board,
 - partner work, group work or stations on some days when the teacher asks for them,
 - and, for Next Week, materials decided by code from the teacher's choices: a
+  warm-up sheet every day that reviews the lesson before it (Phase 117), a
   worksheet once per lesson (a pacing lesson over two days shares one, which the
   teacher can assign due over those days; a day of an unpaced week is its own
-  lesson), an exit ticket every lesson day, a quiz instead on a test day. Slides are
-  made after approval from a finished sheet.
+  lesson), an exit ticket every lesson day, a quiz instead on a test day. What the
+  teacher adds or drops by message stays added or dropped (``week_materials``). A teacher
+  guide (Phase 119) for every day the teacher teaches, which no student sees.
+  Slides are made after approval from a finished sheet.
 """
 from __future__ import annotations
 
 import re
 from copy import deepcopy
 
-from src.lms_agents.tools import sheet_counts
+from src.lms_agents.tools import sheet_counts, week_materials
+from src.lms_agents.tools.teacher_guide import needs_guide
 
 GROUPINGS = {"partner": "partner work", "group": "small-group work", "stations": "stations"}
 WARM_UP = re.compile(r"warm|bell ?ringer|do ?now|starter|entry|opener", re.I)
@@ -34,8 +38,9 @@ def warm_up_minutes(period: int) -> int:
 
 
 def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson: bool = False,
-                   counts: dict | None = None) -> str:
-    """The day's shape, for the planner."""
+                   counts: dict | None = None, warm_up: bool = False, lesson_before: str = "", guide: bool = False) -> str:
+    """The day's shape, for the planner. With ``warm_up``, every day has a warm-up sheet; with ``guide``, the teacher
+    gets a guide to each day's direct instruction."""
     warm = warm_up_minutes(period)
     blocks = max(1, round((period - warm) / 25))
     lines = [
@@ -63,6 +68,19 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
             "write is replaced by these. Give the phase that uses a sheet enough minutes for it, and never describe a "
             "worksheet as having no question set."
         )
+        if warm_up:
+            lines.append(
+                f"- WARM-UP SHEET: every day has its own printed warm-up sheet of "
+                f"{sheet_counts.count_for('warm_up', counts)} questions that reviews the lesson before that day, never the "
+                "day's new skill. Write the Warm-up phase around it: what those questions review and how the class goes "
+                "over them. Do not give the Warm-up phase other papers or cut-outs."
+                + (f" The first day's warm-up reviews: {lesson_before}." if lesson_before else "")
+            )
+        if guide:
+            lines.append(
+                "- TEACHER GUIDE: the teacher gets a printed guide and board pictures for the part of the day they teach. Name "
+                "that phase \"Direct Instruction\" and say in it the one example to model and the numbers or text it uses."
+            )
         lines.append(
             "- MATERIALS: give a worksheet on the first day of a lesson (a lesson over several days shares it), an "
             "exit ticket to close every lesson day, and a quiz instead of the exit ticket on a test day. When "
@@ -126,12 +144,7 @@ def _with_warm_up(procedures: list, period: int) -> list:
     return [warm_up] + phases
 
 
-def _order(template: str, codes: list[str], count: int) -> dict:
-    return {
-        "output_template_id": template, "variant": template, "question_count": count, "standards_ids": list(codes),
-        "difficulty_distribution": {"easy": 3, "medium": 4, "hard": 3} if count >= 8 else {"easy": 1, "medium": 2, "hard": 1},
-        "config": {"question_count": count, "include_answer_key": True}, "accommodations": [], "confirmed": False,
-    }
+_order = week_materials.order
 
 
 def _template(order: dict) -> str:
@@ -162,11 +175,15 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
     the worksheet, with questions of their own. How many questions a sheet has is code's
     too (Phase 109): the planner once wrote 2 for a worksheet, and it was made with 2."""
     want_sheet, want_check = "worksheet" in include, "quiz_test" in include
-    want_slides = "student_slides" in include
+    want_slides, want_warm_up = "student_slides" in include, "warm_up" in include
+    want_guide = "teacher_guide" in include
     seen_lessons: set[str] = set()
-    out = []
+    out: list[dict] = []
+    before = None
     for day in days:
         day = dict(day)
+        review = week_materials.review_for(day, before)
+        before = day
         orders = [dict(o) for o in day.get("work_orders") or [] if isinstance(o, dict)]
         codes = [str(c) for c in day.get("standards") or [] if c]
         paced = day.get("pacing_lesson") or {}
@@ -179,6 +196,11 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
         covered = hmh_covers(paced)
         if covered:
             day["hmh_covers"] = sorted(covered)
+        if want_warm_up:        # a test day opens with its warm-up too
+            warm = [o for o in orders if _template(o) == "warm_up"]
+            settled.append(warm[0] if warm else _order("warm_up", review["standards"], 4))
+        if want_guide and not test_day and needs_guide(day):
+            settled.append(_order("teacher_guide", codes, 0))
         if want_sheet and first_day and not test_day and "worksheet" not in covered:
             sheets = [o for o in orders if _template(o) in WORKSHEETS]
             settled.append(sheets[0] if sheets else _order("worksheet", codes, 10))
@@ -189,13 +211,18 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
             kind = "quiz_test" if test_day else "exit_ticket"
             same = [o for o in orders if _template(o) == kind]
             settled.append(same[0] if same else _order(kind, codes, 10 if test_day else 4))
-        day["work_orders"] = [sheet_counts.settle(order, counts) for order in settled]
+        day["work_orders"] = week_materials.with_asked(day, settled, codes, counts, review)
+        if any(_template(o) == "warm_up" for o in day["work_orders"]):
+            day["warm_up_review"] = review
         out.append(day)
     if want_sheet and days and not any(_template(o) in WORKSHEETS for d in out for o in d["work_orders"]) \
+            and not any("worksheet" in ((d.get("asked_materials") or {}).get("drop") or []) for d in out) \
             and not any("worksheet" in (d.get("hmh_covers") or []) for d in out):
         first = out[0]
         sheet = _order("worksheet", [str(c) for c in first.get("standards") or [] if c], 10)
-        first["work_orders"] = [sheet_counts.settle(sheet, counts)] + first["work_orders"]
+        before_it = [o for o in first["work_orders"] if _template(o) in ("warm_up", "teacher_guide")]
+        rest = [o for o in first["work_orders"] if _template(o) not in ("warm_up", "teacher_guide")]
+        first["work_orders"] = before_it + [sheet_counts.settle(sheet, counts)] + rest
     return out
 
 

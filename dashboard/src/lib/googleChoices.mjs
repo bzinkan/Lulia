@@ -18,11 +18,13 @@ const NOT_SHEETS = new Set(['label_diagram', 'interactive']);
 /**
  * The Google buttons for one material. A sheet becomes a Google Form, a Google Doc or
  * (through its teaching slides) Google Slides; a deck becomes Google Slides; student
- * slides go to Google Slides as they are. An online activity has no Google copy.
+ * slides go to Google Slides as they are, and so do a teacher guide's board pictures. An online activity has no Google copy.
  */
 export function googleChoicesFor(templateId) {
   const template = String(templateId || 'worksheet');
   if (NOT_SHEETS.has(template)) return [];
+  // A teacher guide's board pictures (Phase 119); the guide itself stays a page to print.
+  if (template === 'teacher_guide') return [{ kind: 'slides', label: 'Google Slides' }];
   if (template === 'slide_deck') return [{ kind: 'slides', label: 'Google Slides' }];
   if (template === 'student_slides') return [{ kind: 'student_slides', label: 'Google Slides' }];
   return [

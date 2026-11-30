@@ -766,6 +766,7 @@ def _render_area_model(v: dict) -> str:
     """
     Area model for multiplication. e.g. (20 + 3) × (10 + 4).
     Required: row_parts (list[int]), col_parts (list[int]).
+    Optional: products (int) prints only that many of the products, in reading order.
     """
     row_parts = v.get("row_parts") or []
     col_parts = v.get("col_parts") or []
@@ -784,6 +785,8 @@ def _render_area_model(v: dict) -> str:
     height = grid_h + label_pad
 
     pieces = []
+    products = v.get("products")
+    left = products if isinstance(products, int) and not isinstance(products, bool) and products >= 0 else len(row_parts) * len(col_parts)
     # Column labels
     cursor_x = label_pad
     for cp in col_parts:
@@ -811,10 +814,12 @@ def _render_area_model(v: dict) -> str:
                 f'width="{cell_w:.1f}" height="{cell_h:.1f}" '
                 f'fill="{PRIMARY_LIGHTEST}" stroke="{TEXT}" stroke-width="2"/>'
             )
-            pieces.append(
-                f'<text x="{cursor_x + cell_w / 2:.1f}" y="{cursor_y + cell_h / 2 + 5:.1f}" '
-                f'text-anchor="middle" font-size="14" fill="{TEXT}">{product}</text>'
-            )
+            if left > 0:
+                pieces.append(
+                    f'<text x="{cursor_x + cell_w / 2:.1f}" y="{cursor_y + cell_h / 2 + 5:.1f}" '
+                    f'text-anchor="middle" font-size="14" fill="{TEXT}">{product}</text>'
+                )
+            left -= 1
             cursor_x += cell_w
         cursor_y += cell_h
 

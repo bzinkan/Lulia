@@ -344,7 +344,7 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
       ) : (
         <label className="flex items-center gap-2 mt-3 text-[13px]" style={{ color: 'var(--text-dark)' }}>
           <input type="checkbox" checked={exitTickets} onChange={(e) => setExitTickets(e.target.checked)} />
-          Exit tickets count toward the grade
+          Exit tickets and warm-ups count toward the grade
         </label>
       )}
       <label className="flex items-center gap-2 mt-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>

@@ -69,6 +69,7 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     # the event sends stay on the loop because the client's send is async.
     async def _prepare_and_dispatch():
         from src.lms_agents.crews.planning_crew import prepare_plan_materials
+        from src.lms_agents.tools.teacher_guide import event_name
         prep = await asyncio.to_thread(prepare_plan_materials, plan_id, sync_to_classroom)
         materials = prep.get("materials", [])
         for m in materials:
@@ -77,7 +78,7 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
             # Deterministic id → Inngest dedupes if this step ever re-runs.
             await inngest_client.send(
                 inngest.Event(
-                    name="assignment/generation.requested",
+                    name=event_name(m["work_order"]),
                     data={
                         "assignment_id": m["assignment_id"],
                         "work_order": m["work_order"],

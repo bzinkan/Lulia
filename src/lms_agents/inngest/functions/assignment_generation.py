@@ -38,6 +38,29 @@ def _usage(wo: dict, aid: str):
         browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
     )
 
+def charge_for(wo: dict, aid: str) -> dict:
+    """Reserve a material's credits (gated by CREDITS_ENFORCED, default off)."""
+    from src.lms_agents.tools.credit_manager import (
+        credits_enforced, charge_credits, estimate_cost,
+    )
+    # A teacher is never charged for a draft they did not ask for.
+    if not credits_enforced() or wo.get("prepared"):
+        return {"enforced": False, "charged": False}
+    teacher_id = wo.get("teacher_id")
+    cost = estimate_cost(
+        wo.get("output_template_id", "worksheet"),
+        len(wo.get("accommodation_versions") or []),
+    )
+    if not teacher_id or cost <= 0:
+        return {"enforced": True, "charged": False, "cost": cost}
+    res = charge_credits(
+        teacher_id, cost, reference_type="assignment", reference_id=aid,
+        description=f"Assignment generation ({wo.get('output_template_id', 'worksheet')})",
+    )
+    return {"enforced": True, "charged": bool(res.get("success")),
+            "cost": cost, "error": res.get("error")}
+
+
 # Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
 
 
@@ -52,7 +75,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
         # inngest/function.failed embeds the original trigger as data.event.
         # Older direct invocations already supply the generation payload.
         trigger = data["event"]
-        if not isinstance(trigger, dict) or trigger.get("name") != "assignment/generation.requested":
+        if not isinstance(trigger, dict) or trigger.get("name") not in ("assignment/generation.requested", "guide/generation.requested"):
             return
         data = trigger.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("work_order"), dict):
@@ -105,25 +128,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # before doing any LLM work. Refunded by _on_assignment_failure on failure.
     @in_thread
     def _charge():
-        from src.lms_agents.tools.credit_manager import (
-            credits_enforced, charge_credits, estimate_cost,
-        )
-        # A teacher is never charged for a draft they did not ask for.
-        if not credits_enforced() or wo.get("prepared"):
-            return {"enforced": False, "charged": False}
-        teacher_id = wo.get("teacher_id")
-        cost = estimate_cost(
-            wo.get("output_template_id", "worksheet"),
-            len(wo.get("accommodation_versions") or []),
-        )
-        if not teacher_id or cost <= 0:
-            return {"enforced": True, "charged": False, "cost": cost}
-        res = charge_credits(
-            teacher_id, cost, reference_type="assignment", reference_id=aid,
-            description=f"Assignment generation ({wo.get('output_template_id', 'worksheet')})",
-        )
-        return {"enforced": True, "charged": bool(res.get("success")),
-                "cost": cost, "error": res.get("error")}
+        return charge_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
     if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:

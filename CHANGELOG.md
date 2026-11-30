@@ -1,5 +1,52 @@
 # Changelog
 
+## Phase 119 — A teacher guide for direct instruction, with pictures for the board (2026-11-30)
+
+Brian: "When Lulia makes its plans and has a 'teacher direct instructions' and requires no worksheet for the student, I still want a work sheet teacher guide and visual/pictures (from Sunburst) that helps the teacher." He approved a mockup made from his own Monday lesson.
+
+- **Teacher guide in Pack setup**, saved for the class. Every day with a Direct Instruction part gets one, written from that day's plan: 3 to 5 steps whose minutes add up to the plan's, each with what to say, write and ask and what to listen for; the mistake to expect; the answers to the guided practice; moves for a student who is stuck or ready; words; a quick check; and a page of fraction strips when the lesson uses them. A test day has none.
+- **Pictures for the board.** Sunburst paints a scene, a bare square and that same square with one thing in it; code places and counts the squares, so 5 of 8 is 5 of 8. Bars, number lines, area models, tables, charts and the labelled science drawings are drawn by code as on sheets. Reading, science and social studies may also have up to two painted scenes, never anything that has to be exact.
+- **Show on the board** (Next Week, Calendar and the guide's page) opens the day's objectives and then steps through the pictures with the arrow keys or a clicker. Board pictures also save to Google Slides and download as PowerPoint, with what to say and ask as notes.
+- **What is checked.** Code works every number sentence it can read (`tools/equation_check.py`), holds a picture's parts to the numbers beside it and takes out what stays wrong after one fix. Claude checks the rest; what it still doubts is read once more and then printed on the guide as "Check before you teach".
+- **Changed by message**, in the pack's box or on the guide's page ("use a bookshelf instead of a garden"): a new version in two or three minutes, the sections not asked about word for word, and pictures drawn again only when their subject changed.
+- **For the teacher only:** no student copy, scan code, grade, Word file or Classroom draft.
+
+Measured on the dev models (GPT-6.1 Terra writes, Claude Sonnet checks): about 2 cents and 35 seconds before pictures, about 5 cents a picture, so roughly 5 to 20 cents and one to three minutes a guide. The checker as first written caught 0 of 18 damaged guides, because Claude refused the prompt and the empty reply read as "nothing wrong"; now 18 of 18 with 11 of 12 sound ones passed, and after the second reading 17 of 18 with 12 of 12. Run end to end in the app with the job runner: an approval, two guides, the board, and a change by message. Not checked: real Google Slides, a projector, the live site.
+
+Also: `area_model` takes `products`, so a picture can show only the areas found so far.
+
+Tests: `tests/test_teacher_guide.py` (87), `dashboard/tests/boardPictures.test.mjs` (4).
+
+## Phase 118 — Tell Lulia what to change in a built pack (2026-11-30)
+
+Brian, with a pack built: "before there was a dialogue box at the bottom after Lulia generated my pack for any changes to the pack. I am not seeing it." The box belonged to the preview and had closed once a pack was built since Phase 62.
+
+- **A box under the pack** (`POST /next-week/{plan}/pack/change`, `tools/pack_changes.py`). "Make Tuesday's worksheet easier", "add a warm-up with 4 questions on Wednesday", "drop Friday's exit ticket", "redo Monday's worksheet", "make all the exit tickets 3 questions". One call reads the message into changes from a closed list; code holds them to the days and kinds of sheet it names, carries them out and writes the reply.
+- **An edit is a refine** (a new version, answers checked), several at once on threads. **An added sheet** takes its place in the day and goes to the job runner. **A sheet taken out** goes with its versions, unless it was printed, downloaded, sent, saved, shared or graded.
+- **Undo** puts the pack back, up to five changes, and refuses when a sheet it made has been used or the pack changed another way.
+- **The lessons stay as approved;** asking about one says so. Student names are hidden from the model. Two messages never change one pack at once.
+- The preview's box and this one are one component (`ChangeBox.jsx`). A pack card names its day and kind of sheet in plain words ("WEDNESDAY · WARM-UP") in place of "wed · exit_ticket · generate_fallback".
+
+Checked in a running app on the dev models with a job runner: an edit and a removal in one message (about 35 seconds), a warm-up added by message and made (about a minute), and both undone. Ten messages read by the real model, before and after the fixes that came of it. Not checked: the live site.
+
+Tests: `tests/test_pack_changes.py` (10).
+
+## Phase 117 — A warm-up sheet, and messages that keep their word (2026-11-30)
+
+Brian: "I dont see my warm-up generated in the 'pack.' I asked it to be a 4 question work sheet." A day could have a worksheet, student slides and an exit ticket or quiz; code took out anything else, while Lulia's own reply said the change was made.
+
+- **Warm-up in Pack setup**, 4 questions by default (2 to 6): a half page, two to a sheet of paper, every day. It reviews the lesson before (the day before in the week; on the first day, the lesson before it in the pacing map, else the earlier skills that day's lesson builds on) and is written from the plan's own Warm-up step, so the paper matches the plan. The planner is told about it and no longer gives the warm-up other papers.
+- **Messages about sheets** (`tools/week_materials.py`). A sheet asked for by message is kept on its day through every later change, one taken out stays out, and a count goes on the sheet it was asked for: "a 4 question warm-up worksheet" can no longer put 4 questions on the worksheet. "Every day" means every day beside a named one.
+- **Code says what changed about the sheets**, or that they stayed as they were. Lulia's reply no longer reports on them.
+- **A day changed by message keeps all its sheets**; only the first two used to survive the model's answer.
+- **What Next Week makes is kept on the class.**
+- **Fixed:** the sheet editor (Phase 112) let an exit ticket go past the 5 questions its page prints, and the rest were silently left off. It stops at what the page holds.
+- In the gradebook a warm-up sits with exit tickets ("Exit tickets and warm-ups"), which do not count unless the teacher says so.
+
+A real warm-up on the dev models: 44 seconds, about 3 cents, checker 100. Its fourth question could be read two ways and the checker did not mind; the writer is now told to give each problem one meaning.
+
+Tests: `tests/test_warm_up.py` (23).
+
 ## Phase 116 — The newest bookmark, in Settings (2026-11-30)
 
 Brian found no easy way to update the 🟧 Lulia bookmark after a fix: the setup screens hide once a class has data.

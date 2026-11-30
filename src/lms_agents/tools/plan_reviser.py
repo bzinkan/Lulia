@@ -19,7 +19,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import sheet_counts
+from src.lms_agents.tools import sheet_counts, week_materials
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -31,6 +31,7 @@ MAX_CHAT = 40
 MAX_MODEL_TOKENS = 8192
 TEMPLATES = ("worksheet", "morning_work", "homework_packet", "quiz_test", "exit_ticket", "slides", "interactive")
 TROUBLE = "I couldn't make that change. Try saying it another way."
+NO_SHEETS_CHANGED = "The sheets stay as they were."
 DAY_WORDS = {
     "mon": r"mon(?:day)?s?",
     "tue": r"tue(?:s|sday)?s?",
@@ -109,7 +110,7 @@ def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = Fal
     if not isinstance(raw, list) or not raw:
         return copy.deepcopy(original)
     orders = []
-    for index, item in enumerate(raw[:2]):
+    for index, item in enumerate(raw[:6]):
         if not isinstance(item, dict):
             continue
         base = copy.deepcopy(original[index]) if index < len(original) else {
@@ -234,13 +235,15 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
 
 
 def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowed_days: set[str],
-             focus: dict, hidden_note: str) -> tuple[str, str]:
+             focus: dict, hidden_note: str, sheets_any_day: bool = False) -> tuple[str, str]:
     grade, subject = data.get("grade_level"), data.get("subject")
     standards = "\n".join(
         f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus.get("standards") or []
     ) or "(the teacher chose no specific standards)"
     which = (
-        "Change only these days: " + ", ".join(DAY_NAMES[d] for d in sorted(allowed_days, key=list(DAY_NAMES).index))
+        ("Change the lessons of only these days: " if sheets_any_day else "Change only these days: ")
+        + ", ".join(DAY_NAMES[d] for d in sorted(allowed_days, key=list(DAY_NAMES).index))
+        + (". Their request about sheets is for every day they mean." if sheets_any_day else "")
         if allowed_days else "The request is about the week, so change only the days it really affects."
     )
     system = (
@@ -267,27 +270,31 @@ THE TEACHER SAYS:
 
 {which}
 
-Material formats you may use: {', '.join(TEMPLATES)}.
+Each day's sheets are its work_orders. Code makes and counts them, so never change them inside "days": list a sheet
+to add, drop, recount or reformat under "materials", only when the teacher asks for it. The kinds of sheet are
+warm_up (a short review sheet for the Warm-up), teacher_guide (the teacher's own page for direct instruction, with board
+pictures), worksheet, student_slides, exit_ticket and quiz_test. A worksheet's format can be worksheet, morning_work or homework_packet. A "warm-up worksheet" is a warm_up, not a worksheet.
 {pacing_rule}
 If the request needs a different unit or standard, change nothing and say they can choose it under "What are we covering?".
 If it is only a question, answer it and change nothing.
 
 Return a JSON object:
 {{
-  "reply": "one or two plain sentences telling the teacher what you changed",
+  "reply": "one or two plain sentences about what you changed in the lessons; say nothing about sheets, code reports those; empty when only sheets change",
+  "materials": [{{"day": "wed", "kind": "warm_up", "do": "add or drop or count or format", "questions": 4, "format": "only for do=format"}}],
   "days": [
     {{
       "day": "wed",
       "title": "specific lesson title",
       "topic": "plain words, at most 10, naming what this day's material is about",
       "standards": ["code"],
-      "procedures": [{{"phase": "Bell Ringer", "duration_minutes": 5, "description": "what happens", "standards_addressed": ["code"]}}],
-      "work_orders": [{{"output_template_id": "worksheet", "question_count": 10, "config": {{}}}}]
+      "procedures": [{{"phase": "Bell Ringer", "duration_minutes": 5, "description": "what happens", "standards_addressed": ["code"]}}]
     }}
   ]
 }}
 
-Put only days you changed in "days", each one complete. Respond with ONLY the JSON object."""
+Put only days whose lesson you changed in "days", each one complete. When the teacher asks only about sheets, "days"
+is empty and the lessons stay exactly as they are. Respond with ONLY the JSON object."""
     return system, user
 
 
@@ -347,6 +354,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
     system, user = _prompts(
         data, roster.hide_all(_model_view(days, focus.get("pacing_instruction"))), roster.hide(message), allowed_days,
         roster.hide_all(model_focus), roster.hide(focus.get("note") or ""),
+        sheets_any_day=bool(allowed_days) and not week_materials.days_meant(message, allowed_days),
     )
     try:
         model = client or get_client(api_key=llm_api_key())
@@ -371,8 +379,18 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         _save(plan_id, teacher_id, revision, updates)
         return _result(plan_id, {**data, **updates}, False, TROUBLE, [])
 
-    new_days, changed = apply_changes(days, reply_data.get("days"), focus, allowed_days,
+    changes = reply_data.get("days")
+    if "materials" in reply_data and isinstance(changes, list):
+        # Sheets come under "materials" alone: a day's own list once put a warm-up's 4 questions on the worksheet.
+        changes = [{k: v for k, v in c.items() if k != "work_orders"} if isinstance(c, dict) else c for c in changes]
+    new_days, changed = apply_changes(days, changes, focus, allowed_days,
                                       count_asked=sheet_counts.asks_about_count(message))
+    asked = week_materials.clean_changes(reply_data.get("materials"), message, days,
+                                         week_materials.days_meant(message, allowed_days))
+    if asked:
+        new_days = week_materials.apply(new_days, asked)
+        changed = [key for key in (_day_key(d.get("day")) for d in days)
+                   if key in changed or key in {c["day"] for c in asked}]
     if changed and isinstance(data.get("day_shape"), dict):
         # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
         from src.lms_agents.tools import day_shape
@@ -381,7 +399,18 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
                                         by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
-    reply = roster.restore(clean_note(reply_data.get("reply"))[:500])
+    # A day the request left exactly as it was did not change, whatever was asked of it.
+    was = {_day_key(d.get("day")): d for d in days}
+    changed = [key for key in changed
+               if any(_day_key(d.get("day")) == key and _comparable(d) != _comparable(was[key]) for d in new_days)]
+    about_lessons = roster.restore(clean_note(reply_data.get("reply"))[:500])
+    if changes and not changed:
+        about_lessons = TROUBLE        # it said what it would change, and code kept the week as it was
+    sheets = week_materials.described(days, new_days)
+    question = message.rstrip().endswith("?") and not asked and not changes
+    if not sheets and not question and (asked or week_materials.about_sheets(message)) and not (changed and not asked):
+        sheets = NO_SHEETS_CHANGED
+    reply = " ".join(part for part in (about_lessons, sheets) if part)
     if not reply:
         reply = ("I updated " + ", ".join(DAY_NAMES.get(d, d) for d in changed) + ".") if changed else "Nothing changed."
     chat.append({"role": "lulia", "text": reply, "changed_days": changed})

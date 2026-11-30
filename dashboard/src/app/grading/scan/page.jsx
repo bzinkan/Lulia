@@ -13,7 +13,7 @@ import PrintDialog from '@/components/PrintDialog';
 // The code says which sheet, class and student each page is, so nothing is typed
 // and the class open in the app has no say in where a paper lands.
 
-const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket'];
+const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket', 'warm_up'];
 
 const card = {
   background: 'var(--warm-card)',

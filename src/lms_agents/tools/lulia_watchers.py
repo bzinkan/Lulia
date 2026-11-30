@@ -34,7 +34,7 @@ MISTAKE_DAYS = 21
 MISSING_DAYS = 7
 STALE_AFTER = timedelta(minutes=5)
 NOTE_LINES = 5
-SHEET_TEMPLATES_NOT = ("slide_deck", "label_diagram")
+SHEET_TEMPLATES_NOT = ("slide_deck", "label_diagram", "teacher_guide")
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +334,7 @@ def _tomorrow_items(conn, cur, teacher_id: str, classes: list[dict], today: date
         cid, lesson_title = lesson["class_id"], lesson["title"]
         cls = by_class[cid]
         rows = sheets.get(cid, [])
+        rows = [r for r in rows if r["output_template_id"] != "teacher_guide"]     # the teacher's own, not the class's
         printable = [r for r in rows if r["output_template_id"] not in SHEET_TEMPLATES_NOT]
         base = {"kind": "tomorrow", "key": f"tomorrow:{cid}:{day.isoformat()}", "class_id": cid,
                 "title": f"{cls['name']}, {word}"}

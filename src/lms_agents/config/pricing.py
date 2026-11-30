@@ -21,7 +21,7 @@ LAUNCH_TIERS = ["free", "pro"]
 PLANNING_TIERS = LAUNCH_TIERS  # Backward-compatible old name.
 
 CREDIT_COSTS = {
-    "worksheet": 1, "task_cards": 1, "exit_ticket": 1, "quiz_test": 2, "flashcards": 1,
+    "worksheet": 1, "task_cards": 1, "exit_ticket": 1, "warm_up": 1, "teacher_guide": 2, "quiz_test": 2, "flashcards": 1,
     "bingo": 1, "morning_work": 1, "study_guide": 2, "reading_comprehension": 2, "graphic_organizer": 1,
     "vocab_cards": 1, "anchor_chart": 1, "homework_packet": 3, "sub_plans": 2, "parent_newsletter": 1,
     "lab_activity": 2, "lab_report": 1,

@@ -2,13 +2,13 @@
 // the page and its tests read the same rules.
 
 export const CATEGORY_LABELS = {
-  test: 'Tests', quiz: 'Quizzes', classwork: 'Classwork', homework: 'Homework', exit_ticket: 'Exit tickets',
+  test: 'Tests', quiz: 'Quizzes', classwork: 'Classwork', homework: 'Homework', exit_ticket: 'Exit tickets and warm-ups',
 };
 export const CATEGORY_ORDER = ['test', 'quiz', 'classwork', 'homework', 'exit_ticket'];
 
 const TYPE = {
   test: ['Test', '#8C5A82'], quiz: ['Quiz', '#4E8C96'], classwork: ['Sheet', '#6BA08A'],
-  homework: ['Homework', '#C07A3E'], exit_ticket: ['Exit ticket', '#C9A03A'],
+  homework: ['Homework', '#C07A3E'], exit_ticket: ['Exit ticket or warm-up', '#C9A03A'],
 };
 
 /** [label, colour] for a column's small type chip. */

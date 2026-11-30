@@ -237,12 +237,12 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false 
 }
 
 /** The whole lesson for a day, as the approved plan wrote it. */
-export function LessonModal({ date, lesson, onClose, className }) {
+export function LessonModal({ date, lesson, onClose, className, guideId = null }) {
   const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
   const [board, setBoard] = useState(false);
   if (board) {
     return <BoardView day={{ title: lesson.title, date, learning_objectives: lesson.learning_objectives,
-      procedures: lesson.procedures }} className={className} onClose={() => setBoard(false)} />;
+      procedures: lesson.procedures }} className={className} guideId={guideId} onClose={() => setBoard(false)} />;
   }
   return (
     <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>

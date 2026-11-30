@@ -25,8 +25,9 @@ log = logging.getLogger(__name__)
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 LAYOUT = 1          # raise when the layout changes, so cached files are built again
 NOT_SHEETS = {"slide_deck": "A slide deck has a PowerPoint instead of a Word file.",
-              "label_diagram": "This is an online activity, so it has no Word file."}
-KICKERS = {"worksheet": "Worksheet", "exit_ticket": "Exit Ticket", "quiz_test": "Quiz", "task_cards": "Task Cards",
+              "label_diagram": "This is an online activity, so it has no Word file.",
+              "teacher_guide": "A teacher guide prints as a PDF, and its board pictures have a PowerPoint."}
+KICKERS = {"worksheet": "Worksheet", "exit_ticket": "Exit Ticket", "warm_up": "Warm-up", "quiz_test": "Quiz", "task_cards": "Task Cards",
            "homework_packet": "Homework Packet", "study_guide": "Study Guide",
            "reading_comprehension": "Reading"}
 SIZES = {"k2": 16, "g35": 13}          # body type size by grade band; 12 otherwise

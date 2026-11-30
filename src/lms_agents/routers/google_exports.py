@@ -168,14 +168,17 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
         aid = str(req.assignment_id)
         row = _assignment(conn, aid, teacher_id)
         deck = row.get("output_template_id") == "slide_deck"
+        guide = row.get("output_template_id") == "teacher_guide"
+        if guide and req.kind != "slides":
+            raise _unavailable("A teacher guide saves its board pictures to Google Slides.")
         if req.kind == "student_slides":
             return await _save_student_slides(conn, teacher_id, aid, row, deck, again=req.again)
         variant = "student" if req.kind == "form" else req.variant
         if req.kind == "slides":
             from src.lms_agents.tools.assignment_pptx import slides_export_variant
-            if not deck:
+            if not deck and not guide:
                 raise _unavailable("Only a slide deck becomes Google Slides. Make slides from this sheet first.")
-            variant = slides_export_variant(row, req.variant)
+            variant = "board" if guide else slides_export_variant(row, req.variant)
         if req.kind in ("doc", "form") and deck:
             raise _unavailable("A slide deck goes to Google Slides." if req.kind == "doc"
                                else "Make the Form from the sheet the slides came from.")
@@ -208,9 +211,13 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
                 raise _unavailable(str(exc)) from None
             name = title + (" - Answer Key" if variant == "teacher" else "")
         else:
-            from src.lms_agents.tools.assignment_pptx import pptx_bytes
-            data = await asyncio.to_thread(pptx_bytes, aid, row, req.variant, "editable")
-            name = title + (" - Teacher" if req.variant == "teacher" else "")
+            from src.lms_agents.tools.assignment_pptx import PptxUnavailable, pptx_bytes
+            try:
+                data = await asyncio.to_thread(pptx_bytes, aid, row, req.variant, "editable")
+            except PptxUnavailable as exc:
+                raise _unavailable(str(exc)) from None
+            name = (title.replace("Teacher guide", "Board pictures", 1) if guide
+                    else title + (" - Teacher" if req.variant == "teacher" else ""))
         result = await exports.upload_office_file(teacher_id, req.kind, name, data, assignment_id=aid, variant=variant,
                                                   version=row.get("version"))
         record_event("drive_save", assignment_id=aid, teacher_id=teacher_id, made=req.kind, variant=variant)

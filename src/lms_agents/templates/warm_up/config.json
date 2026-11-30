@@ -1,0 +1,8 @@
+{
+  "template_id": "warm_up",
+  "name": "Warm-up",
+  "description": "Half-page review for the first minutes of class, 2 per sheet, 2-6 short questions",
+  "default_question_count": 4,
+  "max_questions": 6,
+  "print_layout": "half_page"
+}

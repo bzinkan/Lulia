@@ -445,6 +445,28 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
     return out.getvalue(), len(outline)
 
 
+def _board_pictures(assignment_id: str, row: dict, *, download_name: str | None, force: bool) -> dict[str, Any]:
+    """A teacher guide's board pictures as a PowerPoint (Phase 119): one picture a slide, with what to say as notes."""
+    from src.lms_agents.tools import storage
+    from src.lms_agents.tools.teacher_guide_pages import board_pptx
+
+    content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
+    if not content.get("guide"):
+        raise PptxUnavailable("This guide has no board pictures yet.")
+    version = row.get("version") or 1
+    key = pptx_key(assignment_id, version, "teacher").replace("teacher.pptx", "board.pptx")
+    bucket, slide_count = bucket_name(), None
+    cached = (not force) and storage.exists(bucket, key)
+    if not cached:
+        try:
+            data, slide_count = board_pptx(content, str(row.get("title") or "Board pictures"))
+        except ValueError as exc:
+            raise PptxUnavailable(str(exc)) from None
+        storage.put_bytes(bucket, key, data, content_type=PPTX_MIME)
+    return {"key": key, "url": storage.presigned_get(bucket, key, download_name=download_name), "cached": cached,
+            "variant": "teacher", "version": version, "slide_count": slide_count}
+
+
 def ensure_pptx(
     assignment_id: str,
     row: dict,
@@ -459,6 +481,8 @@ def ensure_pptx(
     from src.lms_agents.tools import storage
 
     variant = normalize_variant(variant)
+    if (row.get("output_template_id") or "") == "teacher_guide":
+        return _board_pictures(assignment_id, row, download_name=download_name, force=force)
     if (row.get("output_template_id") or "") != DECK_TEMPLATE:
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
     editable = style == "editable"

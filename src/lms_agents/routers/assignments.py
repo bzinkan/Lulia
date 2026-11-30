@@ -605,7 +605,16 @@ async def revise_assignment(
     if source["status"] != "complete":
         return JSONResponse({"error": "Only completed assignments can be revised."}, status_code=400)
 
-    work_order = build_revision_work_order(dict(source), action, req.notes)
+    from src.lms_agents.tools import teacher_guide
+    if teacher_guide.is_guide(source):
+        notes = (req.notes or "").strip()[:600]
+        change = notes or ("" if action == "regenerate" else REVISION_ACTIONS[action])
+        try:
+            work_order = teacher_guide.again(_sheet_source(conn, assignment_id) or {}, change=change)
+        except teacher_guide.GuideProblem as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+    else:
+        work_order = build_revision_work_order(dict(source), action, req.notes)
     new_assignment_id = create_pending_assignment(work_order)
     plan_replaced = False
 
@@ -623,7 +632,7 @@ async def revise_assignment(
         from src.lms_agents.inngest.client import inngest_client
         await inngest_client.send(
             inngest.Event(
-                name="assignment/generation.requested",
+                name=teacher_guide.event_name(work_order),
                 data={"assignment_id": new_assignment_id, "work_order": work_order, "skip_format": False},
                 id=f"revision-{assignment_id}-{action}-{new_assignment_id}",
             )
@@ -1013,6 +1022,33 @@ async def assignment_student_slides_preview(
             "illustrated": bool(slide_artwork.encoded_art(row.get("content_json")))}
 
 
+@router.get("/{assignment_id}/board")
+def assignment_board(
+    assignment_id: UUID,
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A teacher guide's board pictures (Phase 119) as one page, one picture above another, for the page to step
+    through. Owner only. No model call."""
+    from src.lms_agents.tools.teacher_guide import is_guide
+    from src.lms_agents.tools.teacher_guide_pages import H, W, board_document, board_slides
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("SELECT teacher_id, title, status, output_template_id, content_json FROM assignments WHERE assignment_id = %s",
+                (str(assignment_id),))
+    row = cur.fetchone()
+    cur.close()
+    if not row:
+        return JSONResponse({"error": "Assignment not found"}, status_code=404)
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
+    if not is_guide(row) or not content.get("guide"):
+        return JSONResponse({"error": "This material has no board pictures.", "status": row.get("status")}, status_code=409)
+    slides = board_slides(content)
+    return {"assignment_id": str(assignment_id), "title": row["title"], "width": W, "height": H, "count": len(slides),
+            "notes": [s["notes"] for s in slides], "html": board_document(content)}
+
+
 @router.get("/{assignment_id}/pptx")
 async def assignment_pptx(
     assignment_id: UUID,
@@ -1050,6 +1086,8 @@ async def assignment_pptx(
     if download:
         safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
         download_name = f"{safe_title} - {'Teacher' if variant == 'teacher' else 'Student'}.pptx"
+        if row["output_template_id"] == "teacher_guide":
+            download_name = f"{safe_title.replace('Teacher guide', 'Board pictures', 1)}.pptx"
     style = style if style in ("editable", "pictures") else "editable"
     try:
         info = await asyncio.to_thread(
@@ -1136,7 +1174,7 @@ async def assignment_pdf(
     the assignment's visibility."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, visibility, status, title, version, file_paths "
+        "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id "
         "FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
@@ -1155,6 +1193,8 @@ async def assignment_pdf(
     if download:
         safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
         download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
+        if row["output_template_id"] == "teacher_guide":
+            download_name = f"{safe_title}.pdf"
     try:
         info = await asyncio.to_thread(
             ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
