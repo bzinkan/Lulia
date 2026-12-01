@@ -34,6 +34,7 @@ import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
 import WeekFiles from '@/components/exports/WeekFiles';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
+import ClassroomBatchButton from '@/components/integrations/ClassroomBatchButton';
 import {
   NOTE_LIMIT, acceptPlanningNote, appendPlanningNote, currentPlanningNote, finishPlanningNote,
   peekPlanningNote, planningNoteCapacity, rememberPlanningNote,
@@ -1420,18 +1421,21 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Generated pack
               </h2>
             </div>
-            {(() => {
-              const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
-                && SLIDE_SOURCES.has(item.template) && !['exit_ticket', 'warm_up'].includes(item.template) && !slides[item.assignment_id]?.deckId);
-              return sheets.length > 1 ? (
-                <button type="button" onClick={() => makeAllSlides(sheets)}
-                  disabled={sheets.some(item => slides[item.assignment_id]?.busy)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
-                  style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
-                  <BookOpen className="w-3.5 h-3.5" /> Make slides for every worksheet
-                </button>
-              ) : null;
-            })()}
+            <div className="flex flex-wrap items-center gap-2">
+              <ClassroomBatchButton items={generatedAssignments} classroom={classroom} labelFor={templateLabel} />
+              {(() => {
+                const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
+                  && SLIDE_SOURCES.has(item.template) && !['exit_ticket', 'warm_up'].includes(item.template) && !slides[item.assignment_id]?.deckId);
+                return sheets.length > 1 ? (
+                  <button type="button" onClick={() => makeAllSlides(sheets)}
+                    disabled={sheets.some(item => slides[item.assignment_id]?.busy)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
+                    style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                    <BookOpen className="w-3.5 h-3.5" /> Make slides for every worksheet
+                  </button>
+                ) : null;
+              })()}
+            </div>
           </div>
           {generatedAssignments.length === 0 ? (
             <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>

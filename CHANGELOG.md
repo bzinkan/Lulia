@@ -12,6 +12,19 @@ Brian's plan said "Students complete the HMH print Problem of the Day", and he a
 
 No migration, no new bookmark. A five-day week of three lessons is 19 sheets. Checked end to end with a stand-in planner (HMH lessons saved, the choice, the preview, the rows a build starts) and in a browser on that stack. Not checked: a sheet written by a real model (no keys on this computer), so how the reteach and challenge sheets read, and whether the checker passes a challenge sheet, are open. Tests: `tests/test_textbook_sheets.py` (27), `dashboard/tests/hmhMatch.test.mjs`.
 
+## Phase 125 — Send several to Classroom (2026-12-01)
+
+Brian, looking at four student slides in a built pack: "If i have several Google Classroom assignments can we make it so i can put them in my Google Classroom at once?"
+
+- **Send several to Classroom** is over the Generated pack on Next Week, when two or more finished materials could go. One window lists them by day with their titles; the teacher ticks the ones to send and chooses the course once. Student slides start ticked; in a pack with none, everything ready does. Titles, and the attachment where there is a choice, can be changed.
+- **Each one is its own private draft**, made one after another through the route a single one uses (`POST /classroom/drafts/{id}`), so nothing about drafts changed: never published, never made twice for one version. One that fails stays ticked to send again and the rest carry on; a problem every one would meet, such as a lost connection, stops the rest. Stop after this one stops between two.
+- **What is already there shows** as In Classroom with a link, for the course chosen, so a class with two sections can send the same week to each (the Slides file is made once).
+- **A draft Google never confirmed** opens the single draft's window to check it, as before.
+- `GET /integrations/google/classroom/drafts?assignment_id=…` (`draft_choices`) is the one new read: each material's attachments and drafts, and the courses all of them may go to. It sends nothing to Google.
+- Connecting Google, allowing drafts and linking a course happen in the window, and coming back from Google reopens it with the same ticks.
+
+No migration and no model calls. Not done: due dates, and the same button on a class folder. Checked in a browser on the real API with a stand-in for Google, on a desktop and a phone size; not in a real Classroom. Tests: `tests/test_classroom_batch.py` (6), `dashboard/tests/classroomBatch.test.mjs` (6).
+
 ## Phase 124 — Tabs on Curriculum: My Plan, HMH, a state's standards and the teacher's own (2026-11-30)
 
 Brian: "if i want more than one curriculum here can it be done? like a tab between HMH, Ohio Standards, standards I upload?" The bookmark's lessons were saved, but Curriculum read another table and showed none of them. After the first two tabs he asked for what they could not do yet: marking a standard from any tab, planning from HMH with no calendar, and the other two tabs.
