@@ -180,12 +180,12 @@ def test_a_text_sheet_is_ready_with_lulias_doubt_marked(room):
     assert r.status_code == 200, r.text
     sheet = r.json()
     assert sheet["title"] == "Adding Practice" and sheet["pages"] == 1 and sheet["key_from"] == "lulia"
-    assert sheet["name_from"] == "text" and sheet["ready"] is True and sheet["preview"].startswith("data:image/png;base64,")
+    assert sheet["name_from"] == "text" and sheet["ready"] is True and sheet["previews"][0].startswith("data:image/jpeg;base64,")
     q2 = next(q for q in sheet["questions"] if q["number"] == 2)
     assert q2["check"] == {"issue": "9 + 2 is 11.", "suggested": "11"} and sheet["to_check"] == 1
     fixed = [{**q, "answer": "11"} if q["number"] == 2 else q for q in sheet["questions"]]
     saved = httpx.put(f"{BASE}/{room['text']}", headers=_auth(room["a"]), timeout=30,
-                      json={"questions": fixed, "name_box": sheet["name_box"]}).json()
+                      json={"questions": fixed, "name_boxes": sheet["name_boxes"]}).json()
     assert saved["to_check"] == 0 and next(q for q in saved["questions"] if q["number"] == 2)["answer"] == "11"
 
 

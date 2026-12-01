@@ -103,7 +103,8 @@ export default function PrintDialog({
   const className = useMemo(() => classes.find((c) => c.class_id === classId)?.name || '', [classes, classId]);
   const size = noList ? Number(count) || 0 : roster?.length || 0;
   const countOk = !noList || !canCode || (Number.isInteger(Number(count)) && Number(count) >= 1 && Number(count) <= 99);
-  const ready = !!classId && roster !== null && countOk && !busy;
+  const finishFirst = !!options?.finish_first;   // a teacher's own sheet still to be checked (Phase 128)
+  const ready = !!classId && roster !== null && countOk && !busy && !finishFirst;
 
   async function submit() {
     setBusy(true); setError(null);
@@ -213,7 +214,8 @@ export default function PrintDialog({
 
             {!canCode ? (
               <p className="flex items-start gap-2 text-[13px] rounded-xl px-3 py-2.5" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>
-                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> {options.reason}
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>{options.reason}{finishFirst && <> <Link href={`/assignments/${assignmentId}`} className="font-bold underline">Open the sheet</Link></>}</span>
               </p>
             ) : (
               <>

@@ -199,17 +199,61 @@ def read_class_number(page) -> int | None:
     return digits[0] * 10 + digits[1]
 
 
-def blank_private(page, name_rect: list[float] | None, page_no: int, dpi: int = DPI):
-    """White out what could name the student: the strip, and the Name line on page 1."""
+def blank_private(page, names, page_no: int, dpi: int = DPI):
+    """White out what could name the student: the strip, and every Name line on the page.
+    ``names`` is ``{"1": [rect, ...], "2": ...}`` in stamped-page points, or page 1's one rect."""
     from PIL import ImageDraw
     scale = dpi / 72.0
     out = page.copy()
     draw = ImageDraw.Draw(out)
     draw.rectangle([0, 0, out.width, round(sc.STRIP * scale)], fill=255)
-    if page_no == 1 and name_rect and len(name_rect) == 4:
-        x0, y0, x1, y1 = (v * scale for v in name_rect)
-        draw.rectangle([x0 - 6, y0 - 6, x1 + 6, y1 + 6], fill=255)
+    if isinstance(names, dict):
+        rects = names.get(str(page_no)) or []
+    else:
+        rects = [names] if names and page_no == 1 else []
+    for rect in rects:
+        if len(rect) == 4:
+            x0, y0, x1, y1 = (v * scale for v in rect)
+            draw.rectangle([x0 - 6, y0 - 6, x1 + 6, y1 + 6], fill=255)
     return out
+
+
+def cover(stored: bytes, names, page_no: int) -> bytes:
+    """A page stored by an earlier scan, covered again before it is read: that scan may have
+    covered only page 1 (Phase 128)."""
+    from PIL import Image
+    return jpeg(blank_private(Image.open(io.BytesIO(stored)).convert("L"), names, page_no))
+
+
+HELD_NAMES = ("Lulia does not know every place a name is written on this sheet, so this page was not read. "
+              "Open the sheet, show Lulia each place, then scan it again.")
+HELD_CHECK = ("Lulia could not check where names are written on this sheet, so this page was not read. "
+              "Scan it again in a few minutes.")
+
+
+def held_note(info: dict, known: dict[str, Any]) -> str:
+    return HELD_NAMES if known.get(info.get("assignment_id"), (False, None))[0] else HELD_CHECK
+
+
+def names_to_cover(conn, info: dict, known: dict[str, Any]) -> dict | None:
+    """Where the names are on a copy, for every page; None when nobody can say, and the copy is
+    held. ``known`` keeps what was found for the rest of the stack."""
+    from src.lms_agents.tools.own_sheets import names_on_scan
+
+    aid, meta = info["assignment_id"], info.get("meta") or {}
+    printed = meta.get("name_rects")
+    if not isinstance(printed, dict):
+        printed = {"1": [meta["name_rect"]]} if meta.get("name_rect") else {}
+    if aid not in known:
+        known[aid] = names_on_scan(conn, aid)
+    own, now = known[aid]
+    if own:                                              # the teacher's latest word, beside what it printed with
+        return None if now is None else {p: [*printed.get(p, []), *now.get(p, [])] for p in {*printed, *now}}
+    if isinstance(meta.get("name_rects"), dict) or info.get("pages") == 1:
+        return printed
+    if f"made {aid}" not in known:                       # printed before every page was looked at
+        known[f"made {aid}"] = sc.names_of_stored_sheet(conn, aid)
+    return known[f"made {aid}"]
 
 
 def ink_share(img) -> float:
@@ -356,6 +400,15 @@ def _title(conn, assignment_id: str) -> str:
     row = cur.fetchone()
     cur.close()
     return ((row[0] if row else None) or "another sheet")[:80]
+
+
+def _look_at_own_sheets(conn, codes: dict[str, dict], teacher_id: str) -> bool:
+    """Sheets the teacher uploaded before Phase 128, looked at before any page of them is read."""
+    from src.lms_agents.tools.own_sheets import ensure_looked
+    changed = False
+    for assignment_id in sorted({i["assignment_id"] for i in codes.values() if i["teacher_id"] == teacher_id}):
+        changed = ensure_looked(conn, assignment_id) or changed
+    return changed
 
 
 def _insert_page(conn, batch_id: str, seq: int, **f) -> None:
@@ -539,6 +592,8 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     conn.commit()
 
     codes = sc.lookup_codes(conn, [p["code"] for p in read])
+    if _look_at_own_sheets(conn, codes, batch["teacher_id"]):      # copies printed sideways are marked now
+        codes = sc.lookup_codes(conn, [p["code"] for p in read])
     known: list[dict] = []
     for p in read:
         info = codes.get(p["code"])
@@ -547,6 +602,15 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
             counts["unknown_code"] += 1
             _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
                          status="unknown_code", note="This code is not one of your sheets.")
+            continue
+        # Printed sideways before Phase 128, so nobody can say where its Name line is. It is held:
+        # never kept as a picture, never sent to a model.
+        if (info.get("meta") or {}).get("turned"):
+            counts["unknown_code"] += 1
+            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
+                         assignment_id=info["assignment_id"], status="unknown_code",
+                         note=f"This copy of {_title(conn, info['assignment_id'])} was printed sideways, so Lulia cannot "
+                              "tell where the name is. It was not read. Print the sheet again and scan the new copies.")
             continue
         # The teacher said which sheet this stack is: a page of another sheet is held, not graded.
         if batch.get("assignment_id") and info["assignment_id"] != batch["assignment_id"]:
@@ -575,18 +639,27 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     only_class = _only_class(conn, batch["teacher_id"])
     cur = conn.cursor(cursor_factory=RealDictCursor)
     tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": []}
+    sheet_names: dict[str, Any] = {}
     for n, copy in enumerate(copies, 1):
         _beat(conn, batch_id)
         info = codes[copy["code"]]
+        names = names_to_cover(conn, info, sheet_names)
+        if names is None:                               # decision 10: nothing of it is kept or read
+            for i in sorted(copy["pages"]):
+                p = copy["pages"][i]
+                counts["unknown_code"] += 1
+                _insert_page(conn, batch_id, p["seq"], code=copy["code"], page=i, pages=p["pages"],
+                             assignment_id=copy["assignment_id"], status="unknown_code", note=held_note(info, sheet_names))
+            conn.commit()
+            continue
         # The class comes from the code. A batch class is only there if someone chose
         # it for this stack; the class open in the app is never used.
         class_id = info.get("class_id") or batch.get("class_id") or only_class
-        name_rect = (info.get("meta") or {}).get("name_rect")
         # sheets: page number -> (cleaned image, storage key, the scanned page or None when borrowed)
         sheets: dict[int, tuple[bytes, str, dict | None]] = {}
         for i in sorted(copy["pages"]):
             p = copy["pages"][i]
-            clean = jpeg(blank_private(p["upright"], name_rect, p["page"]))
+            clean = jpeg(blank_private(p["upright"], names, p["page"]))
             key = f"scan-batches/{batch_id}/copy{n:03d}/p{p['page']}.jpg"
             storage.put_bytes(bucket, key, clean, content_type="image/jpeg")
             sheets[i] = (clean, key, p)
@@ -599,14 +672,14 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
                              storage_key=key)
             conn.commit()
             continue
-        _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally)
+        _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, names)
     cur.close()
     return {**counts, "copies": len(copies), "submissions": tally["submissions"], "needs_review": int(tally["review"]),
             "replaced": tally["replaced"], "duplicate_files": duplicate_files}
 
 
 def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info: dict, class_id: str | None,
-                sheets: dict, counts: dict, tally: dict) -> None:
+                sheets: dict, counts: dict, tally: dict, names: dict) -> None:
     """Match one copy to its student, grade it once and store its pages."""
     from src.lms_agents.crews.grading_crew import grade_scan_pages
 
@@ -650,7 +723,7 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
                 storage.get_to_fileobj(bucket, key, buf)
             except Exception:  # noqa: BLE001 - a page that cannot be fetched stays missing
                 continue
-            sheets[i] = (buf.getvalue(), key, None)
+            sheets[i] = (cover(buf.getvalue(), names, i), key, None)
             borrowed.append(i)
         if borrowed:
             missing = [i for i in missing if i not in borrowed]
@@ -711,6 +784,13 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
         )
         rows = [dict(r) for r in cur.fetchall()]
         info = sc.lookup_codes(conn, [code]).get(code) or {}
+        found: dict[str, Any] = {}
+        names = names_to_cover(conn, info, found) if info else None
+        if names is None:
+            cur.execute("UPDATE scan_pages SET status = 'unknown_code', note = %s WHERE batch_id = %s::uuid AND code = %s "
+                        "AND status = 'needs_class'", (held_note(info, found), batch_id, code))
+            conn.commit()
+            rows = []
         groups: dict[str, list[dict]] = {}
         for row in rows:
             groups.setdefault(row["storage_key"].rsplit("/", 1)[0], []).append(row)
@@ -728,11 +808,11 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
                 storage.get_to_fileobj(bucket, row["storage_key"], buf)
                 page = {"seq": row["seq"], "page": row["page_number"], "pages": row["page_count"]}
                 pages[row["page_number"]] = page
-                sheets[row["page_number"]] = (buf.getvalue(), row["storage_key"], page)
+                sheets[row["page_number"]] = (cover(buf.getvalue(), names, row["page_number"]), row["storage_key"], page)
             first = next((r for r in group if r["page_number"] == 1), group[0])
             copy = {"code": code, "assignment_id": first["assignment_id"], "student_id": None,
                     "class_number": first["class_number"], "pages": pages}
-            _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally)
+            _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, names)
         summary = dict((batch or {}).get("summary") or {})
         summary["needs_class"] = max(0, int(summary.get("needs_class") or 0) - len(groups))
         for field, value in (("matched", counts["matched"]), ("submissions", tally["submissions"]),

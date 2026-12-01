@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Send, Loader2, Plus, FileText } from 'lucide-react';
+import Link from 'next/link';
+import { Send, Loader2, Plus, FileText, Upload } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
@@ -13,6 +14,8 @@ import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
 import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
+import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
+import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { CREATE_GOOGLE_CHOICES } from '@/lib/googleChoices.mjs';
 
@@ -70,6 +73,9 @@ export default function CreatePage() {
   const [googleFor, setGoogleFor] = useState(null);
   const [driveOn, setDriveOn] = useState(false);
   const [googleRun, setGoogleRun] = useState(null);
+  // Phase 128: a worksheet the teacher already has. It is kept as their own, never as this thread's sheet.
+  const [bringing, setBringing] = useState(false);
+  const [brought, setBrought] = useState(null);
   const listRef = useRef(null);
   const initialized = useRef(false);
   const selection = useRef(0);
@@ -90,7 +96,7 @@ export default function CreatePage() {
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
-    setError(null); setGoogleFor(null); setGoogleRun(null);
+    setError(null); setGoogleFor(null); setGoogleRun(null); setBrought(null);
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -132,6 +138,11 @@ export default function CreatePage() {
     if (initialized.current) return;
     initialized.current = true;
     const query = new URLSearchParams(window.location.search);
+    if (query.get('upload')) {
+      window.history.replaceState(window.history.state, '', '/create');
+      setBringing(true);
+      return;
+    }
     const browserThread = query.get('thread');
     if (browserThread && /^[a-f\d-]{36}$/i.test(browserThread)) {
       window.history.replaceState(window.history.state, '', '/create');
@@ -252,6 +263,7 @@ export default function CreatePage() {
         setArtifactId(r.message.artifact_id);
         setSheetOpen(true);
       }
+      if (r.message?.kind === 'own_sheet') setBringing(true);
       if (r.message?.kind === 'save_class' && r.class_id) {
         await refreshClasses?.();
         if (token !== selection.current) return;
@@ -297,6 +309,7 @@ export default function CreatePage() {
         illustrate_worksheet: action.illustrate_worksheet || undefined });
     }
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
+    if (action.type === 'own_sheet') { setBringing(true); return undefined; }
     // A Google button in the thread: open that material and press its Google button.
     if (action.type === 'google' && action.assignment_id) {
       setArtifactId(action.assignment_id);
@@ -431,6 +444,12 @@ export default function CreatePage() {
             )}
           </div>
 
+          {brought && !bringing && (
+            <p role="status" className="cw-brought"><FileText size={16} aria-hidden="true" />
+              <span><strong>{brought.title}</strong> is uploaded. {keptIn(brought, classes)}{' '}
+                <Link href={`/assignments/${brought.assignment_id}`} className="cw-link">Open the sheet</Link></span>
+            </p>
+          )}
           <form onSubmit={submit} className="cw-composer">
             <textarea ref={composer} aria-label={fresh ? 'Lesson topic' : 'Follow-up message'} value={input}
               onChange={e => setInput(e.target.value)} disabled={busy}
@@ -459,6 +478,12 @@ export default function CreatePage() {
           </div>}
           {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
             <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
+          </div>}
+          {fresh && <div className="cw-starters cw-own"><strong>Already have a worksheet?</strong>
+            <div>
+              <button type="button" disabled={busy} onClick={() => setBringing(true)}><Upload size={13} aria-hidden="true" /> Upload my own worksheet</button>
+              <span>It keeps its look, and Lulia grades it when you scan the stack.</span>
+            </div>
           </div>}
         </section>
         <aside className="cw-side" aria-label="Threads and worksheet">
@@ -495,6 +520,11 @@ export default function CreatePage() {
           </section>
         </aside>
       </div>
+
+      {bringing && (
+        <OwnSheetUpload classId={(threadId ? threadClassId : activeClassId) || ''} chooseClass
+          onClose={() => setBringing(false)} onDone={setBrought} />
+      )}
 
       {printingCard && (
         <PrintDialog

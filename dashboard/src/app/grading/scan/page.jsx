@@ -7,13 +7,14 @@ import {
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
+import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 
 // Lulia Scan stage 1: print sheets with a scan code, scan the stack on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
 // The code says which sheet, class and student each page is, so nothing is typed
 // and the class open in the app has no say in where a paper lands.
 
-const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket', 'warm_up'];
+const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket', 'warm_up', 'own_sheet'];
 
 const card = {
   background: 'var(--warm-card)',
@@ -41,9 +42,10 @@ function PrintCard({ classId, onSheets }) {
   const [items, setItems] = useState(null);
   const [assignmentId, setAssignmentId] = useState('');
   const [printing, setPrinting] = useState(false);
+  const [uploading, setUploading] = useState(false);   // a worksheet Lulia did not make (Phase 128)
   const [error, setError] = useState(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     apiFetch('/api/v1/assignments/mine?limit=200')
       .then((d) => {
         const list = (d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id));
@@ -52,6 +54,7 @@ function PrintCard({ classId, onSheets }) {
       })
       .catch((e) => setError(message(e)));
   }, [onSheets]);
+  useEffect(() => { load(); }, [load]);
 
   const chosen = (items || []).find((a) => a.assignment_id === assignmentId);
 
@@ -74,7 +77,17 @@ function PrintCard({ classId, onSheets }) {
           <Printer className="w-4 h-4" /> Print…
         </button>
       </div>
+      <p className="text-sm mt-3 flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
+        Have a worksheet Lulia did not make?
+        <button type="button" onClick={() => setUploading(true)} className="inline-flex items-center gap-1.5 font-bold" style={{ color: 'var(--coral)' }}>
+          <Upload className="w-4 h-4" /> Upload my own worksheet
+        </button>
+      </p>
       {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
+      {uploading && (
+        <OwnSheetUpload classId={classId} chooseClass onClose={() => setUploading(false)}
+          onDone={(sheet) => { setAssignmentId(sheet.assignment_id); load(); }} />
+      )}
       {printing && chosen && (
         <PrintDialog assignmentId={chosen.assignment_id} title={chosen.title} defaultClassId={chosen.class_id || classId} onClose={() => setPrinting(false)} />
       )}

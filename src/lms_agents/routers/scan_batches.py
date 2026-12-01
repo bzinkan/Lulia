@@ -203,6 +203,7 @@ async def coded_pdf(
     assert_owner_or_403(teacher_id, row["teacher_id"])
     if class_id:
         _assert_class_owner(conn, str(class_id), teacher_id)
+    row = await _upright_sheet(conn, str(assignment_id), teacher_id)
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
     name = None
     if download:
@@ -251,13 +252,25 @@ def _sheet_for_print(conn, assignment_id: str, teacher_id: str) -> dict:
     return dict(row)
 
 
+async def _upright_sheet(conn, assignment_id: str, teacher_id: str) -> dict:
+    """The sheet to print, with a teacher's own sheet looked at first (Phase 128)."""
+    row = _sheet_for_print(conn, assignment_id, teacher_id)
+    if row.get("output_template_id") == "own_sheet":
+        from src.lms_agents.tools.own_sheets import ensure_looked
+        if await asyncio.to_thread(ensure_looked, conn, assignment_id):
+            row = _sheet_for_print(conn, assignment_id, teacher_id)
+    return row
+
+
 @router.get("/assignments/{assignment_id}/print-options")
 async def print_options(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """What the Print dialog needs to know before it asks anything."""
-    row = _sheet_for_print(conn, str(assignment_id), teacher_id)
+    row = await _upright_sheet(conn, str(assignment_id), teacher_id)
     reason = sheet_codes.print_block(row)
     return {"assignment_id": str(assignment_id), "title": row.get("title"), "class_id": row.get("class_id"),
-            "can_code": reason is None, "reason": reason}
+            "can_code": reason is None, "reason": reason,
+            # A teacher's own sheet never prints without codes, so the dialog sends them to finish it.
+            "finish_first": reason is not None and row.get("output_template_id") == "own_sheet"}
 
 
 def _plain_copy(row: dict, assignment_id: str, name: Optional[str]) -> Optional[str]:
@@ -277,7 +290,7 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
     stack files itself when it is scanned. An unfiled sheet is filed in the class. A
     sheet that cannot carry a code prints plain, and the answer says why."""
     aid, class_id = str(assignment_id), str(body.class_id)
-    row = _sheet_for_print(conn, aid, teacher_id)
+    row = await _upright_sheet(conn, aid, teacher_id)
     _assert_class_owner(conn, class_id, teacher_id)
     from src.lms_agents.tools.assignment_events import record as record_event
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable

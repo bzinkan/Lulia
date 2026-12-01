@@ -32,12 +32,15 @@ def get_db():
         conn.close()
 
 
-def _row(cur, assignment_id: str, teacher_id: str) -> dict:
+def _row(conn, cur, assignment_id: str, teacher_id: str) -> dict:
     cur.execute(f"SELECT {COLUMNS} FROM assignments WHERE assignment_id = %s::uuid", (assignment_id,))
     row = cur.fetchone()
     if not row or row["output_template_id"] != own_sheets.TEMPLATE:
         raise HTTPException(status_code=404, detail="Sheet not found")
     assert_owner_or_403(teacher_id, row["teacher_id"])
+    if own_sheets.ensure_looked(conn, assignment_id):
+        cur.execute(f"SELECT {COLUMNS} FROM assignments WHERE assignment_id = %s::uuid", (assignment_id,))
+        row = cur.fetchone()
     return dict(row)
 
 
@@ -84,7 +87,7 @@ def upload_sheet(
         raise HTTPException(status_code=422, detail=str(exc)) from None
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        return own_sheets.view(_row(cur, aid, str(teacher_id)))
+        return own_sheets.view(_row(conn, cur, aid, str(teacher_id)))
     finally:
         cur.close()
 
@@ -93,7 +96,7 @@ def upload_sheet(
 def get_sheet(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        return own_sheets.view(_row(cur, str(assignment_id), str(teacher_id)))
+        return own_sheets.view(_row(conn, cur, str(assignment_id), str(teacher_id)))
     finally:
         cur.close()
 
@@ -108,25 +111,32 @@ class QuestionIn(BaseModel):
     uses_picture: bool = False
 
 
+class NameBox(BaseModel):
+    page: int = Field(..., ge=1, le=own_sheets.MAX_PAGES)
+    box: list[float] = Field(..., min_length=4, max_length=4)     # [left, top, right, bottom] as fractions of the page
+
+
 class SheetEdit(BaseModel):
     title: Optional[str] = Field(None, max_length=200)
     questions: Optional[list[QuestionIn]] = Field(None, max_length=own_sheets.MAX_QUESTIONS)
-    name_box: Any = None          # [left, top, right, bottom] fractions of page 1, or "none"
+    name_boxes: Optional[list[NameBox]] = Field(None, max_length=own_sheets.MAX_BOXES)   # every one, on every page
+    name_box: Any = None          # page 1's alone, or "none" (a page still open from before Phase 128)
 
 
 @router.put("/{assignment_id}")
 def save_sheet(assignment_id: UUID, body: SheetEdit, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """The teacher's checked key, title and name box. A moved name box makes a new version,
-    so a class set printed after it blanks the new box."""
+    """The teacher's checked key, title and name boxes. A moved name box makes a new version,
+    so a class set printed after it blanks the new one."""
     aid = str(assignment_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        row = _row(cur, aid, str(teacher_id))
+        row = _row(conn, cur, aid, str(teacher_id))
         try:
             edits = own_sheets.apply_edits(
                 row, title=body.title,
                 questions=[q.model_dump() for q in body.questions] if body.questions is not None else None,
-                name_box=body.name_box)
+                name_box=body.name_box,
+                names=[n.model_dump() for n in body.name_boxes] if body.name_boxes is not None else None)
         except own_sheets.OwnSheetError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         cur.execute(
@@ -137,7 +147,7 @@ def save_sheet(assignment_id: UUID, body: SheetEdit, teacher_id: str = Depends(r
              1 if edits["new_version"] else 0, aid),
         )
         conn.commit()
-        return own_sheets.view(_row(cur, aid, str(teacher_id)))
+        return own_sheets.view(_row(conn, cur, aid, str(teacher_id)))
     except Exception:
         conn.rollback()
         raise

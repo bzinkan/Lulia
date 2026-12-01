@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boxFromDrag, editRows, needsLook, nextNumber, pointIn, problem, questionsForSave } from '../src/lib/ownSheets.mjs';
+import { addBox, boxFromDrag, editRows, keptIn, namesForSave, needsLook, nextNumber, pointIn, problem, questionsForSave } from '../src/lib/ownSheets.mjs';
 
 test('a drag makes a box on the page, whichever way it went, and a slip makes none', () => {
   assert.deepEqual(boxFromDrag({ x: 0.6, y: 0.1 }, { x: 0.05, y: 0.02 }), [0.05, 0.02, 0.6, 0.1]);
@@ -29,4 +29,30 @@ test('the key goes back as numbers, with the teacher told what is wrong', () => 
 test('a refused request says why in the teacher\'s words', () => {
   assert.equal(problem(new Error('Upload 422: {"detail":"A sheet can have up to 10 pages."}'), 'x'), 'A sheet can have up to 10 pages.');
   assert.equal(problem(new Error('API 500: oops'), 'Try again.'), 'Try again.');
+});
+
+test('an uploaded sheet says where it is kept', () => {
+  const classes = [{ class_id: 'c1', name: '6th Grade Mathematics' }];
+  assert.equal(keptIn({ class_id: 'c1' }, classes), 'Kept in 6th Grade Mathematics, under Materials.');
+  assert.match(keptIn({ class_id: null }, classes), /in no class yet/);
+  assert.match(keptIn({ class_id: 'gone' }, null), /in no class yet/);
+});
+
+test('a drawn box takes the place of one it touches on its own page', () => {
+  const guess = [{ page: 1, box: [0.1, 0.05, 0.5, 0.1] }, { page: 2, box: [0.1, 0.05, 0.5, 0.1] }];
+  const drawn = addBox(guess, 1, [0.08, 0.04, 0.6, 0.12]);
+  assert.deepEqual(drawn, [{ page: 1, box: [0.08, 0.04, 0.6, 0.12] }, { page: 2, box: [0.1, 0.05, 0.5, 0.1] }]);
+  assert.deepEqual(addBox(drawn, 1, [0.1, 0.5, 0.5, 0.6]).map((b) => [b.page, b.box[1]]), [[1, 0.04], [1, 0.5], [2, 0.05]]);
+  assert.equal(addBox(null, 3, [0.1, 0.1, 0.4, 0.2]).length, 1);
+});
+
+test('a sheet of several pages is settled only once the teacher has looked at them all', () => {
+  const boxes = [{ page: 1, box: [0.1, 0.05, 0.5, 0.1] }];
+  assert.deepEqual(namesForSave({ boxes, pages: 4, settled: false, checked: false }), { wait: true });
+  assert.deepEqual(namesForSave({ boxes, noName: true, pages: 4, settled: false, checked: false }), { wait: true });
+  assert.deepEqual(namesForSave({ boxes, pages: 4, settled: false, checked: true }), { names: boxes });
+  assert.deepEqual(namesForSave({ boxes, pages: 4, settled: true, checked: false }), { names: boxes });
+  assert.deepEqual(namesForSave({ boxes, pages: 1, settled: false, checked: false }), { names: boxes });
+  assert.deepEqual(namesForSave({ boxes: [], noName: true, pages: 4, settled: false, checked: true }), { names: [] });
+  assert.match(namesForSave({ boxes: [], pages: 4, settled: false, checked: true }).error, /Draw a box/);
 });

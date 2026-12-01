@@ -53,6 +53,8 @@ TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
 # happens in the browser, on the teacher's tap: it may have to ask Google for permission.
 GOOGLE_TARGETS = {"form": "Google Form quiz", "slides": "Google Slides", "doc": "Google Doc"}
 GOOGLE_BUTTONS = {"form": "Make the Google Form", "slides": "Save to Google Slides", "doc": "Save to Google Docs"}
+# The button that opens the upload window on the page (Phase 128).
+OWN_SHEET_ACTION = {"type": "own_sheet", "label": "Upload my own worksheet", "primary": True}
 _GOOGLE_RE = re.compile(r"\bgoogle\s*(forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
 _GOOGLE_STRIP_RE = re.compile(
     r"\b(?:(?:as|in|into|to|for|on)\s+)?(?:an?\s+)?google\s*(?:forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
@@ -234,6 +236,30 @@ def looks_like_label_online(text: str) -> bool:
     ("a worksheet labeling the parts of a plant" stays a sheet)."""
     t = text or ""
     return bool(_LABEL_RE.search(t) and _ONLINE_RE.search(t)) and template_from_text(t) is None
+
+
+# The teacher has a worksheet already and wants Lulia to grade it (Phase 128): "upload my worksheet",
+# "can I use my own quiz", "grade a worksheet I made". A sheet to be made like theirs is not this.
+_OWN_NOUN = (r"(?:work\s?sheets?|sheets?|quiz(?:zes)?|tests?|hand\s?outs?|packets?|exit tickets?|study guides?|"
+             r"task cards?|assignments?|papers?|pdfs?)")
+_OWN_WORDS = r"(?:(?!(?:make|create|generate|build|write|about|on)\b)[\w'’-]+\s+){0,4}"
+_UPLOAD_RE = re.compile(
+    r"\bupload(?:ing)?\s+(?:(?:my|our|an?|the|this|that|these|some|one of my)\s+" + _OWN_WORDS + r"|(?:own\s+)?)" + _OWN_NOUN + r"\b"
+    r"|\b(?:use|using|bring|grade|grading|scan|scanning|print|add|turn|have|got)\b[^.?!]{0,30}?\b(?:my|our) own\s+"
+    + _OWN_WORDS + _OWN_NOUN + r"\b"
+    r"|\b(?:grade|grading|scan|scanning|use|print)\b[^.?!]{0,30}?\b" + _OWN_NOUN
+    + r"\s+(?:that\s+)?i(?:'ve|’ve)?\s+(?:already\s+)?(?:have|made|wrote|bought|got|use)\b",
+    re.IGNORECASE)
+_NOT_UPLOAD_RE = re.compile(
+    r"\b(?:like|similar|based on|same as|match(?:es|ing)?)\b"          # a sheet shaped like theirs
+    r"|\bupload(?:ing)?\b[^.?!]*\bto (?:my |the |our )?(?:google|classroom|drive|canvas|schoology)\b",  # going out
+    re.IGNORECASE)
+
+
+def looks_like_own_sheet(text: str) -> bool:
+    """The teacher wants to bring a worksheet they already have, not to have one made."""
+    t = text or ""
+    return bool(_UPLOAD_RE.search(t)) and not _NOT_UPLOAD_RE.search(t)
 
 
 def strip_request_words(text: str) -> str:
@@ -742,6 +768,18 @@ async def run_turn(
             return _finish(conn, thread, ctx, reply, artifacts)
         elif not message:
             raise CreateError("Say what you are teaching, or pick an action.")
+        elif not google_said and looks_like_own_sheet(message):
+            # No grade, subject or model call: the page opens the upload window, and the sheet is
+            # kept as the teacher's own (tools/own_sheets), never as a sheet of this thread.
+            reply = _message(
+                "lulia",
+                "Upload a blank copy, as a PDF or photos of the pages, and its answer key if you have one. It keeps "
+                "its own look. I read the questions, write the key for you to check, and add the code that lets a "
+                "scanned stack be graded.",
+                kind="own_sheet", actions=[dict(OWN_SHEET_ACTION)],
+            )
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
         elif looks_like_label_online(message):
             decided = "diagram_activity"   # no grade or subject needed: the drawing is the content
         elif ctx.get("pending") == "grade_subject":
