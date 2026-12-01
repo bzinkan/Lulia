@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import {
   ArrowRight, BookOpen, CalendarDays, CheckCircle, FileText, Loader2,
   ImagePlus, Languages, ListPlus, RefreshCw, Scissors, ShieldCheck, Sparkles, Sun,
-  Presentation, ScanLine, Upload, Wand2, X,
+  Presentation, Upload, Wand2, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -15,7 +15,6 @@ import { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import PacingSchedule from '@/components/PacingSchedule';
 import { useAuth } from '@/components/AuthContext';
-import ShareReportPanel from '@/components/report-share/ShareReportPanel';
 import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
@@ -34,10 +33,9 @@ import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
 import WeekFiles from '@/components/exports/WeekFiles';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
-import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import {
   NOTE_LIMIT, acceptPlanningNote, appendPlanningNote, currentPlanningNote, finishPlanningNote,
-  peekPlanningNote, planningNoteCapacity, queuePlanningNote, rememberPlanningNote,
+  peekPlanningNote, planningNoteCapacity, rememberPlanningNote,
 } from '@/lib/integrationHandoff.mjs';
 
 // What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day;
@@ -181,12 +179,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [approving, setApproving] = useState(false);
   const [artifactBusy, setArtifactBusy] = useState({});
   const [error, setError] = useState(null);
-  const [showReportShare, setShowReportShare] = useState(false);
   const [evidenceNotice, setEvidenceNotice] = useState('');
-  const reportConfig = useReportShareConfig();
   const browser = useBrowserTask();
   const classroom = useClassroomDraftAvailability();
-  const canShare = reportConfig.approvedProviders.length > 0 || reportConfig.allowSynthetic;
 
   // What the week covers
   const [focus, setFocus] = useState(null);
@@ -439,7 +434,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       return false;
     }
     editPlanningNote(combined);
-    setShowReportShare(false);
     resetPreview();
     setEvidenceNotice('Planning evidence added. Review your note before building the preview.');
     return true;
@@ -448,15 +442,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   function editPlanningNote(value) {
     rememberPlanningNote(teacherId, activeClassId, value);
     setNote(value);
-  }
-
-  function stagePlanningEvidence(summary) {
-    if (planningBusy || !queuePlanningNote(teacherId, activeClassId, summary)) return false;
-    setPendingEvidence(summary);
-    setSelectedEvidence(summary);
-    setEvidenceNotice('');
-    setShowReportShare(false);
-    return true;
   }
 
   function resolvePendingEvidence(discard) {
@@ -819,12 +804,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canShare && (
-            <button type="button" disabled={planningBusy} onClick={() => setShowReportShare(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-bold text-stone-800 disabled:opacity-50">
-              <ScanLine className="h-4 w-4" aria-hidden /> Share a Report
-            </button>
-          )}
           <Link href="/library"
             className="action-secondary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             <Upload className="w-4 h-4" /> Add materials
@@ -851,11 +830,6 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
       )}
 
-      {showReportShare && canShare && (
-        <ShareReportPanel classId={activeClassId} className={activeClass?.name} planningNote={note} {...reportConfig}
-          onUseBrowserEvidence={browser ? fact => { setShowReportShare(false); return browser.task.evidence(fact); } : undefined}
-          onClose={() => setShowReportShare(false)} onAddToNextWeek={applyPlanningEvidence} onStageForNextWeek={stagePlanningEvidence} />
-      )}
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
       {pendingEvidence && (
         <section className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-4" aria-label="Pending planning evidence">

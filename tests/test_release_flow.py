@@ -136,7 +136,7 @@ def test_a_failed_migration_changes_no_service():
 
 def test_release_applies_report_switches_and_preserves_other_live_configuration():
     config = json.loads(deploy.REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
-    assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES", "LULIA_REPORT_SHARE_SURFACES",
+    assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES",
                            "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
                            "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"}
     assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"

@@ -1,5 +1,16 @@
 # Changelog
 
+## Phase 123 — Share a Report removed (2026-11-30)
+
+Brian: "can you remove this feature...i will not be needing it". Share a Report was the button on Dashboard and Next Week that read a shared IXL, Quill or BrainPOP tab or window.
+
+- **Gone:** the dialog, the tab and window capture, the on-device reader (Tesseract, its two packages, the build step and its Content-Security-Policy header), the report layouts, the skill matching and grade drafts only it used, the fictional sample, and its section of the privacy page.
+- **Settings gone:** `LULIA_REPORT_SHARE_SURFACES` and `LULIA_REPORT_SHARE_SYNTHETIC`, `report_share_surfaces` and `report_share_synthetic` in `/api/v1/config`, `report_share_synthetic` in `/auth/me`, BrainPOP as a source, the `grades` mode, and `state_if_missing` on the curriculum catalog.
+- **Kept:** IXL class growth reports, Quill and IXL files, student practice, the bookmark, the planning note Google suggestions use, and Lulia for Chrome. `LULIA_REPORT_SHARE_PROVIDERS`, `_MODES` and `_EXTENSION_IDS` still switch those, so their names stay. The IXL class growth reports link keeps its place on Dashboard.
+- **The extension is unchanged.** A developer copy can still open a fictional report page, which now opens nothing in Lulia.
+
+Nothing was stored by Share a Report, so there is no migration.
+
 ## Phase 121 — What is saved stays, and stays shown (2026-11-30)
 
 Brian: "do the things that bookmark puts in curriculum save properly? sometimes i see it and sometimes I dont." They saved. These made them look lost, or lost them.

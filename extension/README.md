@@ -45,14 +45,14 @@ To check a growth plan, select the class and review a later export for the learn
 1. Set `LULIA_REPORT_SHARE_EXTENSION_IDS=amkphjjhladbnifgbibnckafibhohaln` and `LULIA_BROWSER_ASSISTANT_ENABLED=1` for the local API. Restart the API.
 2. In Chrome open **Extensions**, enable **Developer mode**, and load this folder as an unpacked extension. Pin Lulia to the toolbar.
 3. Sign in to the local dashboard on localhost and select a class. For first-time local pairing, open the localhost dashboard before choosing **Load my classes** in the extension. The store package connects only to the production web app.
-4. Click Lulia on a teaching resource to open the side panel. A development copy also accepts a locally served fictional report such as `extension/fixtures/ixl-score-grid.html`. Open its report review by choosing **Open fictional report for review**.
+4. Click Lulia on a teaching resource to open the side panel.
 
 ## Verification and packaging
 
 Run the Node suites from the repository root:
 
 ```
-node --test extension/tests/*.test.mjs dashboard/tests/extensionReading.test.mjs
+node --test extension/tests/*.test.mjs
 ```
 
 With Playwright installed and a Chrome build supporting `Extensions.triggerAction`, run `node extension/scripts/smoke-browser.mjs`. Set `CHROME_BINARY` if Playwright should use an existing Chrome executable. The test uses a fresh profile, a local dashboard harness, a local teaching site, and two class tabs. It exercises the native toolbar action and the packaged side-panel document. Set the process's temporary folder to the designated development output directory.

@@ -86,32 +86,20 @@ def material_source() -> str:
 
 
 def report_share_providers() -> list[str]:
-    """Providers individually enabled after approving live report use."""
+    """Report sources a teacher may bring results from."""
     configured = set(os.environ.get("LULIA_REPORT_SHARE_PROVIDERS", "").lower().split(","))
     configured = {value.strip() for value in configured}
-    return [provider for provider in ("ixl", "quill", "brainpop") if provider in configured]
+    return [provider for provider in ("ixl", "quill") if provider in configured]
 
 
 def report_share_modes() -> dict[str, list[str]]:
-    """Allow only explicitly validated outputs for approved providers."""
+    """What each enabled source's results may be used for."""
     configured = set(os.environ.get("LULIA_REPORT_SHARE_MODES", "").lower().split(","))
     configured = {value.strip() for value in configured}
     return {
-        provider: [mode for mode in ("lessons", "growth", "grades") if f"{provider}:{mode}" in configured]
+        provider: [mode for mode in ("lessons", "growth") if f"{provider}:{mode}" in configured]
         for provider in report_share_providers()
     }
-
-
-def report_share_surfaces() -> list[str]:
-    """Each entry identifies a tested desktop browser, platform, and capture surface."""
-    configured = os.environ.get("LULIA_REPORT_SHARE_SURFACES", "").lower().split(",")
-    valid = {
-        f"{browser}:{platform}:{surface}"
-        for browser in ("chrome", "edge", "firefox", "safari")
-        for platform in (("macos",) if browser == "safari" else ("windows", "macos", "chromeos", "linux"))
-        for surface in ("browser", "window")
-    }
-    return sorted({value.strip() for value in configured} & valid)
 
 
 def _browser_mode() -> str:
@@ -133,24 +121,16 @@ def browser_assistant_enabled(teacher_id=None, *, cur=None) -> bool:
 
 def browser_report_providers() -> list[str]:
     """Reviewed class facts may enter browser tasks only for enabled lesson providers."""
-    return [p for p, modes in report_share_modes().items() if p in ("ixl", "quill") and "lessons" in modes]
+    return [p for p, modes in report_share_modes().items() if "lessons" in modes]
 
 
 def report_share_extension_ids(*, pilot_teacher=False) -> list[str]:
-    """Chrome extension IDs of Lulia for Chrome that Share a Report may ask for a
-    reading. Empty (the default) leaves screen sharing as the only way in."""
+    """Chrome extension IDs of Lulia for Chrome that a dashboard may connect to."""
     if _browser_mode() == "pilot" and not pilot_teacher:
         return []
     configured = os.environ.get("LULIA_REPORT_SHARE_EXTENSION_IDS", "").lower().split(",")
     ids = [value.strip() for value in configured]
     return list(dict.fromkeys(value for value in ids if re.fullmatch(r"[a-p]{32}", value)))
-
-
-def report_share_synthetic() -> bool:
-    """Enable the fictional report sample independently of provider access."""
-    return os.environ.get("LULIA_REPORT_SHARE_SYNTHETIC", "").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
 
 
 def generation_enabled() -> bool:

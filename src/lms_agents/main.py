@@ -159,16 +159,14 @@ async def public_config():
     frontend rebuild. See config.feature_flags."""
     from src.lms_agents.config.feature_flags import (
         billing_enabled, browser_assistant_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
-        report_share_providers, report_share_surfaces, report_share_synthetic,
+        report_share_providers,
     )
     return {
         "product_mode": product_mode(),
         "material_source": material_source(),
         "billing_enabled": billing_enabled(),
         "report_share_providers": report_share_providers(),
-        "report_share_synthetic": report_share_synthetic(),
         "report_share_modes": report_share_modes(),
-        "report_share_surfaces": report_share_surfaces(),
         "report_share_extension_ids": report_share_extension_ids(),
         "browser_assistant_enabled": browser_assistant_enabled(),
     }

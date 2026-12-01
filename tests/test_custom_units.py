@@ -119,20 +119,6 @@ def test_the_catalog_puts_the_class_grade_first_and_flags_a_borrowed_one(room):
     assert next(s for s in catalog["standards"] if s["code"] == room["fractions"])["tier"] == "state"
 
 
-def test_review_state_only_fills_a_missing_profile_state(room):
-    def read(params):
-        response = httpx.get(_url(room, "/catalog"), params=params, headers=_auth(room["teacher"]), timeout=15)
-        response.raise_for_status()
-        return response.json()
-
-    profile_state = read({"state_if_missing": "AL"})["state_code"]
-    assert profile_state != "AL"
-    _sql("UPDATE teachers SET state_code = NULL WHERE teacher_id = %s::uuid", room["teacher_id"])
-    selected = read({"state_if_missing": profile_state})
-    assert any(s["code"] == room["fractions"] and s["tier"] == "state" for s in selected["standards"])
-    assert read({})["state_code"] is None
-
-
 def test_custom_wording_is_only_resolved_for_the_owner(room):
     state = _sql("SELECT state_code FROM teachers WHERE teacher_id = %s::uuid", room["teacher_id"])[0][0]
     framework = str(uuid.uuid4())
