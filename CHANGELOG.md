@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 124 — Tabs on Curriculum: My Plan, HMH, a state's standards and the teacher's own (2026-11-30)
+
+Brian: "if i want more than one curriculum here can it be done? like a tab between HMH, Ohio Standards, standards I upload?" The bookmark's lessons were saved, but Curriculum read another table and showed none of them. After the first two tabs he asked for what they could not do yet: marking a standard from any tab, planning from HMH with no calendar, and the other two tabs.
+
+- **My Plan** is the page as it was: the pacing map and the class's units, the one plan Next Week follows. It stays in the page while another tab is open, so a pacing map being edited is not lost.
+- **HMH** lists everything saved from HMH (`GET /textbook/classes/{id}/shelf`, `tools/textbook_shelf.py`): program, discipline, unit and lesson, each with its link, I Can, standards, student book pages, pieces and days. It opens on the unit the plan is on and can be searched. Lessons known only from the student book's contents are in it too.
+- **Plan from these lessons** (`PUT /textbook/classes/{id}/plan`, `tools/textbook_plan.py`): a class with no lesson calendar chooses HMH lessons, in the book's order, and they become My Plan, each with its HMH lesson as the teacher's own match. Next Week offers the next ones not taught. The teacher can edit it; choosing again keeps what was taught and changed. A class with a calendar of its own is refused, and a Drive calendar chosen later takes its place.
+- **Ohio Standards** (the teacher's state, or any other state Lulia has loaded; `tools/standards_shelf.py`): the state's real standards by its own topics, each with its taught mark, HMH lessons, sheets and units. Looking at another state changes nothing else.
+- **My Standards**: each uploaded file with its own list, for the class or all of it, with upload, remove and bring back (`PATCH /standards/frameworks/{id}`; nothing is deleted).
+- **A standard is marked as taught from any tab, with or without units** (`class_standards._known`: the class's units, its HMH lessons, or its subject's state, national and own lists). One tap marks the units' own spelling too. Any code opens the same panel, and Make a sheet works from it.
+- **A standards file is read to its end.** One call saw its first 12,000 characters and the rest was lost without a word. It is read in overlapping parts, up to 120,000 characters, each standard kept once with its fullest wording; a part that cannot be read is read again in halves, and the teacher is told what is missing. The route no longer runs on the event loop, and is limited to 10 a minute.
+- **A receipt after each bookmark run**, with a link to the tab. It shows only on the class the run was for. Coming back from the bookmark's window reads the tab again.
+
+No migration and no new bookmark; the only model calls are the upload's. Production has Ohio and national standards loaded, so its state list has Ohio only until another state is seeded. Not done: the teacher's own standards in My Plan's units, and a calendar lesson matched to them. Checked in a browser against a stand-in API with a pretend HMH tab, on a desktop and a phone size; not on the live site, real HMH pages or a real upload through a model. Tests: `tests/test_textbook_shelf.py` (5), `tests/test_curriculum_tabs.py` (14), `dashboard/tests/hmhShelf.test.mjs` (7), `standardsShelf.test.mjs` (5).
+
 ## Phase 123 — Share a Report removed (2026-11-30)
 
 Brian: "can you remove this feature...i will not be needing it". Share a Report was the button on Dashboard and Next Week that read a shared IXL, Quill or BrainPOP tab or window.

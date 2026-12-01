@@ -14,7 +14,7 @@ from src.lms_agents.tools.class_pacing import (
     MAX_UNITS,
     PacingProblem,
     load_pacing,
-    made_from_drive,
+    made_from,
     preview_import,
     save_pacing,
     save_progress,
@@ -67,14 +67,22 @@ def _pilot_teacher(teacher_id: str = Depends(require_teacher)) -> str:
 
 
 def _reader(class_id: UUID, teacher_id: str = Depends(require_teacher)) -> str:
-    """A teacher with the switch, or one whose class has a map made from their own Drive file. Only the switch edits."""
-    if not is_feature_enabled(teacher_id, FEATURE_KEY) and not made_from_drive(str(class_id), teacher_id):
+    """A teacher with the switch, or one whose class has a map made from their own Drive file or HMH lessons."""
+    if not is_feature_enabled(teacher_id, FEATURE_KEY) and not made_from(str(class_id), teacher_id):
+        raise HTTPException(404, "Class pacing is unavailable.")
+    return teacher_id
+
+
+def _editor(class_id: UUID, teacher_id: str = Depends(require_teacher)) -> str:
+    """The switch edits any map; a plan made from HMH lessons has no file behind it, so its teacher edits it here. A map
+    from Drive is changed in Drive."""
+    if not is_feature_enabled(teacher_id, FEATURE_KEY) and made_from(str(class_id), teacher_id) != "hmh":
         raise HTTPException(404, "Class pacing is unavailable.")
     return teacher_id
 
 
 def _shown(pacing_map: dict, teacher_id: str) -> dict:
-    return {**pacing_map, "editable": is_feature_enabled(teacher_id, FEATURE_KEY)}
+    return {**pacing_map, "editable": bool(pacing_map.get("textbook_source")) or is_feature_enabled(teacher_id, FEATURE_KEY)}
 
 
 def _result(operation, *args):
@@ -90,7 +98,7 @@ def get_map(class_id: UUID, teacher_id: str = Depends(_reader)):
 
 
 @router.put("")
-def put_map(class_id: UUID, draft: MapInput, teacher_id: str = Depends(_pilot_teacher)):
+def put_map(class_id: UUID, draft: MapInput, teacher_id: str = Depends(_editor)):
     return _shown(_result(save_pacing, str(class_id), teacher_id, draft.model_dump(mode="json")), teacher_id)
 
 

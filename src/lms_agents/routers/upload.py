@@ -5,12 +5,13 @@ import logging
 import os
 import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 from uuid import uuid4
 
 import anthropic
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, Form, Query, UploadFile, File
+from fastapi import APIRouter, Depends, Form, Query, Request, UploadFile, File
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -21,6 +22,8 @@ from src.lms_agents.tools.knowledge_ingestion import ingest_file, ingest_url
 from src.lms_agents.tools.curriculum_importer import import_curriculum
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 from src.lms_agents.tools.grade_levels import grade_label
+from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.standards_match import standards_subject
 
 log = logging.getLogger(__name__)
@@ -110,7 +113,81 @@ def _extract_text_from_file(content: bytes, filename: str, max_chars: int = 1500
     return ""
 
 
-def _haiku_extract_standards(text: str, filename: str) -> dict:
+# A standards document is read in parts (Phase 124): one call saw only its first 12,000 characters, so a longer file lost
+# the rest without a word. Parts overlap, because a standard can straddle two.
+STANDARDS_MAX_CHARS = 120_000
+STANDARDS_PART = 8_000
+STANDARDS_OVERLAP = 400
+
+
+def standards_parts(text: str) -> list[str]:
+    """The document in pieces small enough to list every standard of, each ending at a line where there is one."""
+    parts, start = [], 0
+    while start < len(text):
+        end = min(len(text), start + STANDARDS_PART)
+        if end < len(text):
+            line = text.rfind("\n", start + STANDARDS_PART // 2, end)
+            end = line if line > 0 else end
+        parts.append(text[start:end])
+        if end >= len(text):
+            break
+        start = max(end - STANDARDS_OVERLAP, start + 1)
+    return [part for part in parts if part.strip()]
+
+
+def merge_standards(readings: list[dict]) -> dict:
+    """The parts' readings as one document: each code once for a grade and subject, with its fullest wording."""
+    framework: dict = {}
+    subjects: list[str] = []
+    kept: dict[tuple, dict] = {}
+    for reading in readings:
+        fw = reading.get("framework") if isinstance(reading.get("framework"), dict) else {}
+        for field in ("name", "authority"):
+            if fw.get(field) and not framework.get(field):
+                framework[field] = fw[field]
+        subjects += [s for s in (fw.get("subjects") if isinstance(fw.get("subjects"), list) else []) if isinstance(s, str) and s not in subjects]
+        for standard in reading.get("standards") if isinstance(reading.get("standards"), list) else []:
+            if not isinstance(standard, dict) or not standard.get("code") or not standard.get("description"):
+                continue
+            key = tuple(" ".join(str(standard.get(f) or "").split()).casefold() for f in ("code", "grade", "subject"))
+            if key not in kept or len(str(standard["description"])) > len(str(kept[key]["description"])):
+                kept[key] = {**kept.get(key, {}), **standard}
+    return {"framework": {**framework, "subjects": subjects}, "standards": list(kept.values())}
+
+
+def read_standards(text: str, filename: str, teacher_id: str) -> dict:
+    """Every standard in the document, part by part. `failed` counts the parts that could not be read; when none could,
+    the first one's reason is raised."""
+    parts = standards_parts(text)
+
+    def read(index: int) -> tuple[list[dict], Optional[Exception]]:
+        with usage_context(agent="standards_upload", teacher_id=teacher_id):
+            where = f"part {index + 1} of {len(parts)}" if len(parts) > 1 else ""
+            try:
+                return [_haiku_extract_standards(parts[index], filename, where)], None
+            except Exception as whole:  # noqa: BLE001 - a reply cut off by its length is read again in halves
+                log.warning(f"[Standards] {filename} {where or 'document'} failed: {whole}")
+                half = parts[index].rfind("\n", 0, len(parts[index]) // 2 + 200)
+                if len(parts[index]) < 1_500 or half < 200:
+                    return [], whole
+                out, problem = [], None
+                for piece in (parts[index][:half], parts[index][half:]):
+                    try:
+                        out.append(_haiku_extract_standards(piece, filename, where))
+                    except Exception as again:  # noqa: BLE001
+                        problem = again
+                return out, problem
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(read, range(len(parts))))
+    merged = merge_standards([reading for readings, _ in results for reading in readings])
+    problems = [problem for _, problem in results if problem]
+    if problems and not merged["standards"]:
+        raise problems[0]
+    return {**merged, "parts": len(parts), "failed": len(problems)}
+
+
+def _haiku_extract_standards(text: str, filename: str, where: str = "") -> dict:
     """
     Use Claude Haiku to extract structured standards from unstructured text.
 
@@ -132,10 +209,10 @@ def _haiku_extract_standards(text: str, filename: str) -> dict:
 
     user = f"""Extract all educational standards from this document into structured JSON.
 
-Document: {filename}
+Document: {filename}{f" ({where})" if where else ""}
 
 --- DOCUMENT TEXT ---
-{text[:12000]}
+{text}
 --- END DOCUMENT TEXT ---
 
 Return a JSON object with this exact structure:
@@ -188,7 +265,9 @@ Rules:
 
 
 @router.post("/standards")
-async def upload_standards(
+@limiter.limit("10/minute")
+def upload_standards(
+    request: Request,
     file: UploadFile = File(...),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
@@ -214,9 +293,10 @@ async def upload_standards(
       ]
     }
     """
-    content = await file.read()
+    content = file.file.read()
     filename = file.filename or "standards"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    truncated, parts, failed = False, 1, 0
 
     if ext not in STANDARDS_EXTENSIONS:
         return JSONResponse(
@@ -243,15 +323,17 @@ async def upload_standards(
         # ── Path 2: PDF/DOCX/TXT → Haiku extraction ──
         log.info(f"[Standards] Extracting standards from {ext.upper()}: {filename}")
 
-        text = _extract_text_from_file(content, filename)
+        text = _extract_text_from_file(content, filename, STANDARDS_MAX_CHARS + 1)
         if not text or len(text.strip()) < 50:
             return JSONResponse(
                 {"error": "Could not extract readable text from this file. The file may be scanned/image-only or corrupted."},
                 status_code=400,
             )
+        truncated, text = len(text) > STANDARDS_MAX_CHARS, text[:STANDARDS_MAX_CHARS]
 
         try:
-            data = _haiku_extract_standards(text, filename)
+            data = read_standards(text, filename, teacher_id)
+            parts, failed = data["parts"], data["failed"]
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except Exception as e:
@@ -314,6 +396,9 @@ async def upload_standards(
         "priority": 1,
         "standards_loaded": loaded,
         "extraction_method": extraction_method,
+        "parts": parts,
+        "parts_failed": failed,
+        "truncated": truncated,
     }
 
 

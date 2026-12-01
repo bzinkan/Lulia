@@ -11,7 +11,8 @@ from uuid import UUID
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 import psycopg2
 import psycopg2.extras
 import os
@@ -55,6 +56,21 @@ async def list_frameworks(
     rows = cur.fetchall()
     cur.close()
     return {"frameworks": [dict(r) for r in rows]}
+
+
+class FrameworkChange(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    active: Optional[bool] = None
+
+
+@router.patch("/standards/frameworks/{framework_id}")
+def change_own_framework(framework_id: UUID, body: FrameworkChange, teacher_id: str = Depends(require_teacher)):
+    """Rename, remove or bring back standards the teacher uploaded. Nothing is deleted."""
+    from src.lms_agents.tools.standards_shelf import change_framework
+    try:
+        return change_framework(teacher_id, str(framework_id), name=body.name, active=body.active)
+    except LookupError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
 
 
 @router.get("/standards")

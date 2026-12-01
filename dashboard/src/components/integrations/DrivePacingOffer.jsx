@@ -66,7 +66,7 @@ export default function DrivePacingOffer({ offer, disabled = false, onUsed }) {
                 ? (offer.why === 'details'
                   ? <>Lulia has clearer unit and lesson names for “{offer.name}” ({what}). Your lesson choices stay as they are until you update.</>
                   : <>Your pacing guide “{offer.name}” changed in Drive ({what}).</>)
-                : <>Plan from your pacing guide “{offer.name}” ({what}). {offer.dated ? 'Each week opens on the lessons it dates for that week, and you can change any day.' : 'Each week opens on the next lessons you have not taught.'}</>}
+                : <>Plan from your pacing guide “{offer.name}” ({what}). {offer.dated ? 'Each week opens on the lessons it dates for that week, and you can change any day.' : 'Each week opens on the next lessons you have not taught.'}{offer.replaces === 'hmh' && ' It takes the place of the HMH lessons in My Plan.'}</>}
             </p>
           </div>
           <button type="button" className="action-primary rounded-xl px-3 py-2 font-bold disabled:opacity-50" disabled={busy || disabled} onClick={use}>

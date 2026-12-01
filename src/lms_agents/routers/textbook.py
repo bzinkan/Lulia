@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_fit import MisfitProblem
 from src.lms_agents.tools.class_pacing import PacingProblem
-from src.lms_agents.tools import textbook_match
+from src.lms_agents.tools import textbook_match, textbook_plan, textbook_shelf
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_book, save_reading, teacher_needs
 
@@ -46,6 +46,23 @@ def textbook_needs(teacher_id: str = Depends(require_teacher)):
 def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The class's textbook lessons, and how many of its pacing lessons name one."""
     return _answer(list_lessons, str(class_id), teacher_id)
+
+
+@router.get("/classes/{class_id}/shelf")
+def class_shelf(class_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """Everything saved from HMH for the class, in order, for the HMH tab of Curriculum (Phase 124). No model call."""
+    return _answer(textbook_shelf.shelf, str(class_id), teacher_id)
+
+
+class PlanIn(BaseModel):
+    keys: list[str] = Field(..., max_length=textbook_plan.MAX_PLANNED)
+    periods: int = Field(default=1, ge=1, le=textbook_plan.MAX_PERIODS)      # days for a lesson not in the plan yet
+
+
+@router.put("/classes/{class_id}/plan")
+def plan_from_textbook(class_id: UUID, body: PlanIn, teacher_id: str = Depends(require_teacher)):
+    """Make the chosen HMH lessons the class's plan, for a class with no lesson calendar (Phase 124). No model call."""
+    return _answer(textbook_plan.use_lessons, str(class_id), teacher_id, body.keys, body.periods)
 
 
 class ChoiceIn(BaseModel):
