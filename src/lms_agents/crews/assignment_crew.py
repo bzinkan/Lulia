@@ -35,7 +35,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import picture_library
+from src.lms_agents.tools import picture_library, textbook_sheets
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
@@ -1637,6 +1637,7 @@ def run_content_agent(
         # The step of the planned lesson this sheet is for (Phase 117), so the paper matches what the plan says.
         step_block = ("\nWHERE THIS SHEET IS USED: the lesson plan says: \"" + str(work_order["lesson_step"])[:600]
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
+    step_block += textbook_sheets.writer_block(work_order)
     browser_brief = ""
     if work_order.get("browser_material"):
         browser_brief = (

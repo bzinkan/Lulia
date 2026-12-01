@@ -21,6 +21,7 @@ from src.lms_agents.tools import (
     lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, textbook_match, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
+from src.lms_agents.tools.class_textbook import HMH_USES
 from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
@@ -71,6 +72,9 @@ class QuestionCounts(BaseModel):
     exit_ticket: int | None = Field(default=None, ge=sheet_counts.BOUNDS["exit_ticket"][0], le=sheet_counts.BOUNDS["exit_ticket"][1])
     quiz_test: int | None = Field(default=None, ge=sheet_counts.BOUNDS["quiz_test"][0], le=sheet_counts.BOUNDS["quiz_test"][1])
     student_slides: int | None = Field(default=None, ge=sheet_counts.BOUNDS["student_slides"][0], le=sheet_counts.BOUNDS["student_slides"][1])
+    reteach: int | None = Field(default=None, ge=sheet_counts.BOUNDS["reteach"][0], le=sheet_counts.BOUNDS["reteach"][1])
+    challenge: int | None = Field(default=None, ge=sheet_counts.BOUNDS["challenge"][0], le=sheet_counts.BOUNDS["challenge"][1])
+    fluency: int | None = Field(default=None, ge=sheet_counts.BOUNDS["fluency"][0], le=sheet_counts.BOUNDS["fluency"][1])
 
 
 class ClassSettingsRequest(BaseModel):
@@ -79,7 +83,8 @@ class ClassSettingsRequest(BaseModel):
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
     print_look: PrintLook | None = None
-    hmh_use: Literal["print", "online", "both"] | None = None    # Phase 108: which HMH pieces Lulia suggests
+    # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
+    hmh_use: Literal["print", "online", "both", "lulia"] | None = None
     question_counts: QuestionCounts | None = None                 # Phase 109: how many questions each sheet has
     materials: list[Literal["warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides"]] | None = Field(
         default=None, min_length=1, max_length=5)                  # Phase 117: what Next Week makes for this class
@@ -284,7 +289,7 @@ def _class_settings(cls: dict) -> dict:
         "period_length_minutes": int(cls.get("period_length_minutes") or 50),
         "grouping": [g for g in prefs.get("week_grouping") or [] if g in ("partner", "group", "stations")],
         "print_look": prefs.get("print_look") if prefs.get("print_look") in _print_looks() else "retro_earth",
-        "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in ("print", "online", "both") else "print",
+        "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in HMH_USES else "print",
         "question_counts": sheet_counts.clean_counts(prefs.get("question_counts"), cls.get("grade_level"), cls.get("subject")),
         "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],

@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react';
+import { ownWords } from '../lib/hmhMatch.mjs';
 
 const edHost = /^https:\/\/(?:www\.)?hmhco\.com/i;
 const edLesson = /^\/ui\/#\/(?:discover\/[A-Za-z0-9_-]+|allResources\/[A-Za-z0-9_-]+\/pCID\/[A-Fa-f0-9]{32})$/;
@@ -26,6 +27,7 @@ export default function PacingLessonReference({ lesson }) {
     .filter(Boolean).join(' › ');
   const url = lessonUrl(lesson.hmh_url);
   const parts = textbookParts(lesson);
+  const own = ownWords(lesson.hmh_own);
 
   return (
     <div className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
@@ -44,6 +46,11 @@ export default function PacingLessonReference({ lesson }) {
           {parts.map((part, i) => (
             <span key={part.key}>{i ? ' · ' : ''}{part.text}{part.note && <span style={{ color: 'var(--text-light)' }}> ({part.note})</span>}</span>
           ))}
+        </p>
+      )}
+      {own && (
+        <p className="mt-1" aria-label="Made by Lulia">
+          <b style={{ color: 'var(--text-dark)' }}>Lulia makes for this lesson:</b> {own}, in place of HMH&apos;s.
         </p>
       )}
     </div>
