@@ -2,7 +2,7 @@
 Scan & Grade Crew — processes submissions and grades them.
 
 Chain: Intake → Read → Rules → Judge (only what the rules cannot prove) → Store
-Supports: scanned copies, digital quiz, manual entry
+Supports: scanned copies, typed copies (student slides), digital quiz, manual entry
 
 Every answer is stored with a reason for the teacher and who decided it
 (``rules``, ``model``, ``none`` when nothing could, or ``teacher``). A graded paper
@@ -132,6 +132,27 @@ def _totals(grades_list: list[dict]) -> tuple[float, float, float]:
     return round(earned, 1), round(possible, 1), round(earned / max(possible, 1) * 100, 1)
 
 
+def _store_without_key(assignment_id: str, key_items: list[dict], *, student_id: str | None, student_name: str | None,
+                       method: str, file_url: str | None, responses: dict, class_id: str | None) -> dict:
+    """A sheet with no answer key: every question waits for the teacher, and no model is called."""
+    grades_list = [{
+        "question_number": item["question_number"],
+        "student_response": str(responses.get(str(item["question_number"])) or ""),
+        "correct_answer": "", "points_earned": 0.0, "points_possible": item["points"],
+        "feedback": NO_KEY_REASON, "reason": NO_KEY_REASON, "decided_by": "none",
+        "ai_points": 0.0, "read_confidence": None, "needs_review": True,
+    } for item in key_items]
+    submission_id = _store_submission(assignment_id, student_id, student_name, method, file_url,
+                                      responses, {}, [], "needs_review",
+                                      {"reader": None, "judge": None, "no_key": True}, class_id)
+    _store_grades(submission_id, grades_list)
+    earned, possible, percentage = _totals(grades_list)
+    return {"submission_id": submission_id, "student_name": student_name, "status": "needs_review",
+            "total_earned": earned, "total_possible": possible, "percentage": percentage,
+            "grades": grades_list, "flagged_questions": [g["question_number"] for g in grades_list],
+            "ocr_confidence": {}, "no_key": True}
+
+
 def grade_scan_pages(
     assignment_id: str,
     pages: list[bytes],
@@ -161,21 +182,8 @@ def grade_scan_pages(
     class_id = class_id or _class_of(student_id, assignment)
     key_items = grading_key(assignment)
     if not key_is_usable(key_items):
-        grades_list = [{
-            "question_number": item["question_number"], "student_response": "",
-            "correct_answer": "", "points_earned": 0.0, "points_possible": item["points"],
-            "feedback": NO_KEY_REASON, "reason": NO_KEY_REASON, "decided_by": "none",
-            "ai_points": 0.0, "read_confidence": None, "needs_review": True,
-        } for item in key_items]
-        submission_id = _store_submission(assignment_id, student_id, student_name, method, file_url,
-                                          {}, {}, [], "needs_review", {"reader": None, "judge": None, "no_key": True},
-                                          class_id)
-        _store_grades(submission_id, grades_list)
-        earned, possible, percentage = _totals(grades_list)
-        return {"submission_id": submission_id, "student_name": student_name, "status": "needs_review",
-                "total_earned": earned, "total_possible": possible, "percentage": percentage,
-                "grades": grades_list, "flagged_questions": [g["question_number"] for g in grades_list],
-                "ocr_confidence": {}, "no_key": True}
+        return _store_without_key(assignment_id, key_items, student_id=student_id, student_name=student_name,
+                                  method=method, file_url=file_url, responses={}, class_id=class_id)
 
     usage = {"teacher_id": assignment.get("teacher_id"), "work_order_id": f"GRADE-{assignment_id}"}
 
@@ -224,6 +232,68 @@ def grade_scan_pages(
         "flagged_questions": flagged,
         "ocr_confidence": confidence,
     }
+
+
+TYPED_METHOD = "classroom_slides"
+
+
+def grade_typed_copy(
+    assignment_id: str,
+    responses: dict[int, str],
+    *,
+    notes: dict[int, list[str]] | None = None,
+    work: dict[int, list[str]] | None = None,
+    student_id: str | None = None,
+    student_name: str | None = None,
+    class_id: str | None = None,
+    roster=None,
+    force_review: bool = False,
+    method: str = TYPED_METHOD,
+) -> dict:
+    """Grade ONE student's typed copy (student slides turned in on Google Classroom, Phase 126).
+
+    ``responses`` are what code found in the answer boxes, so there is no reading to doubt and
+    no reader is called. ``notes`` say what the teacher should know about a question, and a
+    question with one is always flagged. ``work`` is what was typed in the steps: shown to the
+    teacher, never marked. ``roster`` hides every name on the teacher's class lists before the
+    judge is asked, in the answer, the question and the key alike (decision 10).
+    """
+    assignment = _get_assignment(assignment_id)
+    if not assignment:
+        return {"error": "Assignment not found"}
+    class_id = class_id or _class_of(student_id, assignment)
+    key_items = grading_key(assignment)
+    stored = {str(number): text for number, text in responses.items()}
+    if work:
+        stored["work"] = {str(number): lines for number, lines in work.items()}
+    if not key_is_usable(key_items):
+        return _store_without_key(assignment_id, key_items, student_id=student_id, student_name=student_name,
+                                  method=method, file_url=None, responses=stored, class_id=class_id)
+
+    usage = {"teacher_id": assignment.get("teacher_id"), "work_order_id": f"GRADE-{assignment_id}"}
+    # A student on the class list is already a token; anyone else's own name is taken out by the judge call.
+    label = None if roster is not None and student_id else student_name
+    with usage_context(agent="grade_judge", **usage):
+        grades_list = _grade_responses(responses, key_items, student_name=label, roster=roster)
+    for g in grades_list:
+        told = (notes or {}).get(g["question_number"])
+        if not told:
+            continue
+        said = " ".join(told)
+        # A blank's own words are about a scanned page; what code saw on the slide says more.
+        g["reason"] = said if not g["student_response"] else f"{g['reason']} {said}".strip()
+        g["feedback"], g["needs_review"] = g["reason"], True
+
+    flagged = [g["question_number"] for g in grades_list if g.get("needs_review")]
+    status = "needs_review" if (flagged or force_review) else "graded"
+    grader = {"reader": None,
+              "judge": _resolved_model(judge_model()) if any(g.get("decided_by") == "model" for g in grades_list) else None}
+    submission_id = _store_submission(assignment_id, student_id, student_name, method, None, stored, None, flagged,
+                                      status, grader, class_id)
+    _store_grades(submission_id, grades_list)
+    earned, possible, percentage = _totals(grades_list)
+    return {"submission_id": submission_id, "student_name": student_name, "status": status, "total_earned": earned,
+            "total_possible": possible, "percentage": percentage, "grades": grades_list, "flagged_questions": flagged}
 
 
 def grade_digital_submission(
@@ -342,10 +412,13 @@ def _grade_responses(
     confidence: dict | None = None,
     *,
     student_name: str | None = None,
+    roster=None,
 ) -> list[dict]:
     """Grade each answer. The rules decide what they can prove; everything else goes
     to one judge call for the whole copy. An answer nothing could decide scores 0
-    and is flagged, so it can never pass for a clean mark."""
+    and is flagged, so it can never pass for a clean mark. With a ``roster``, every
+    name on it is hidden from the judge the same way in the question, the key and the
+    answer, so a key that is a name still matches."""
     decided: list[tuple[dict, object, float | None, dict]] = []
     for_judge: list[dict] = []
     for item in key_items:
@@ -365,6 +438,8 @@ def _grade_responses(
                 "student_answer": tidy(read),
             })
 
+    if roster is not None:
+        for_judge = [roster.hide_all(item) for item in for_judge]
     judged = judge_answers(for_judge, student_label=student_name) if for_judge else {}
 
     grades = []
@@ -376,7 +451,8 @@ def _grade_responses(
             got = judged.get(number)
             if got:
                 share, decided_by = got["share"], "model"
-                reason = " ".join(part for part in (got["reason"], reason) if part)
+                said = roster.restore(got["reason"]) if roster is not None else got["reason"]
+                reason = " ".join(part for part in (said, reason) if part)
                 review = review or not got["sure"] or share == 0.5
             else:
                 share, decided_by, review = 0.0, "none", True

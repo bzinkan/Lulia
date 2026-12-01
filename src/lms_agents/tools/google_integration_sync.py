@@ -274,6 +274,7 @@ class GoogleAPI:
     def __init__(self, token: str):
         self.token = token
         self.check_current = None
+        self.max_bytes = MAX_SOURCE_BYTES
 
     async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
         if self.check_current is not None and not await self.check_current():
@@ -292,7 +293,7 @@ class GoogleAPI:
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
-                        if len(body) > MAX_SOURCE_BYTES:
+                        if len(body) > self.max_bytes:
                             raise SyncError("too_large", "This Google source is too large to read.")
                     # Iteration has already decoded any content encoding. Set only
                     # the media type so httpx recalculates the decoded length.
@@ -1701,32 +1702,35 @@ def _has_student_slides(assignment: dict) -> bool:
     ))
 
 
-def draft_attachments(teacher_id, assignment_id):
-    from src.lms_agents.tools.assignment_pdf import html_for
-    from src.lms_agents.config.feature_flags import browser_assistant_enabled
-    from src.lms_agents.tools.classroom_publication import student_question_text
+def _classroom_for_drafts(cur, teacher_id):
+    """The teacher's Classroom connection, and whether Drive is the same Google account."""
     from src.lms_agents.tools.google_connections import provider_enabled
 
-    if not provider_enabled("classroom"):
-        raise SyncError("disabled", "Google Classroom is unavailable.", 404)
-    with transaction() as cur:
-        assignment = _load_material(cur, teacher_id, assignment_id)
-        classroom = connection_state(cur, teacher_id, "classroom")
-        cur.execute(
-            """SELECT google_subject FROM google_integration_connections
-               WHERE teacher_id=%s AND provider='drive' AND status='connected'""",
-            (teacher_id,),
-        )
-        drive = cur.fetchone()
-        cur.execute(
-            """SELECT external_id AS id,name,url,class_id FROM google_integration_sources
-               WHERE teacher_id=%s AND provider='classroom' AND (%s::uuid IS NULL OR class_id=%s)
-               ORDER BY name""",
-            (teacher_id, assignment["class_id"], assignment["class_id"]),
-        )
-        courses = list(map(dict, cur.fetchall()))
+    classroom = connection_state(cur, teacher_id, "classroom")
+    cur.execute(
+        """SELECT google_subject FROM google_integration_connections
+           WHERE teacher_id=%s AND provider='drive' AND status='connected'""",
+        (teacher_id,),
+    )
+    drive = cur.fetchone()
+    return classroom, bool(provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"])
+
+
+def _draft_courses(cur, teacher_id, class_id):
+    cur.execute(
+        """SELECT external_id AS id,name,url,class_id FROM google_integration_sources
+           WHERE teacher_id=%s AND provider='classroom' AND (%s::uuid IS NULL OR class_id=%s)
+           ORDER BY name""",
+        (teacher_id, class_id, class_id),
+    )
+    return list(map(dict, cur.fetchall()))
+
+
+def _student_attachments(assignment, same_drive, question_text):
+    from src.lms_agents.tools.assignment_pdf import html_for
+    from src.lms_agents.tools.classroom_publication import student_question_text
+
     attachments = []
-    same_drive = provider_enabled("drive") and drive and drive["google_subject"] == classroom["google_subject"]
     if same_drive and _has_student_slides(assignment):
         attachments.append({"type": "slides", "label": "Google Slides · A copy for each student"})
     if link := _student_link(assignment):
@@ -1734,13 +1738,75 @@ def draft_attachments(teacher_id, assignment_id):
         attachments.append({"type": "link", "label": label, "url": link})
     if same_drive and html_for(assignment, "student").strip():
         attachments.append({"type": "pdf", "label": "Private student PDF"})
-    if browser_assistant_enabled(teacher_id) and student_question_text(assignment):
+    if question_text and student_question_text(assignment):
         attachments.append({"type": "student_text", "label": "Student questions in Classroom instructions"})
+    return attachments
+
+
+def draft_attachments(teacher_id, assignment_id):
+    from src.lms_agents.config.feature_flags import browser_assistant_enabled
+    from src.lms_agents.tools.google_connections import provider_enabled
+
+    if not provider_enabled("classroom"):
+        raise SyncError("disabled", "Google Classroom is unavailable.", 404)
+    with transaction() as cur:
+        assignment = _load_material(cur, teacher_id, assignment_id)
+        _, same_drive = _classroom_for_drafts(cur, teacher_id)
+        courses = _draft_courses(cur, teacher_id, assignment["class_id"])
     return {
-        "attachments": attachments, "version": assignment["version"],
+        "attachments": _student_attachments(assignment, same_drive, browser_assistant_enabled(teacher_id)),
+        "version": assignment["version"],
         "courses": courses, "course_ids": list(dict.fromkeys(course["id"] for course in courses)),
         # The class a course gets linked to from the draft window.
         "class_id": str(assignment["class_id"]) if assignment.get("class_id") else None,
+    }
+
+
+def draft_choices(teacher_id, assignment_ids):
+    """Several materials at once (Phase 125): what each can attach, and what Classroom already
+    has of this version. Nothing is sent here; each draft is still made by `create_draft`."""
+    from src.lms_agents.config.feature_flags import browser_assistant_enabled
+    from src.lms_agents.tools.google_connections import provider_enabled
+
+    if not provider_enabled("classroom"):
+        raise SyncError("disabled", "Google Classroom is unavailable.", 404)
+    question_text = browser_assistant_enabled(teacher_id)
+    materials, class_ids, courses = [], set(), None
+    with transaction() as cur:
+        classroom, same_drive = _classroom_for_drafts(cur, teacher_id)
+        cur.execute(
+            """SELECT assignment_id,version,course_id,status,url FROM google_classroom_draft_receipts
+               WHERE teacher_id=%s AND google_subject=%s AND assignment_id=ANY(%s::uuid[])""",
+            (teacher_id, classroom["google_subject"], list(assignment_ids)),
+        )
+        receipts = {}
+        for row in cur.fetchall():
+            receipts.setdefault((str(row["assignment_id"]), row["version"]), []).append(
+                {"course_id": row["course_id"], "status": row["status"], "url": row["url"]})
+        for assignment_id in dict.fromkeys(map(str, assignment_ids)):
+            try:
+                assignment = _load_material(cur, teacher_id, assignment_id)
+            except SyncError as exc:
+                materials.append({"assignment_id": assignment_id, "attachments": [], "drafts": [],
+                                  "problem": str(exc)})
+                continue
+            class_id = assignment["class_id"]
+            if class_id not in class_ids:
+                class_ids.add(class_id)
+                linked = _draft_courses(cur, teacher_id, class_id)
+                ids = {course["id"] for course in linked}
+                # A course every one of them may go to.
+                courses = linked if courses is None else [c for c in courses if c["id"] in ids]
+            materials.append({
+                "assignment_id": assignment_id, "title": assignment["title"], "version": assignment["version"],
+                "attachments": _student_attachments(assignment, same_drive, question_text),
+                "drafts": receipts.get((assignment_id, assignment["version"]), []), "problem": None,
+            })
+    only_class = next(iter(class_ids)) if len(class_ids) == 1 else None
+    return {
+        "materials": materials, "drive_ready": same_drive,
+        "courses": list({course["id"]: course for course in courses or []}.values()),
+        "class_id": str(only_class) if only_class else None,
     }
 
 
@@ -1867,6 +1933,20 @@ async def _upload_private_pdf(api: GoogleAPI, title: str, content: bytes) -> str
     return result["id"]
 
 
+def _slides_points(assignment) -> int | None:
+    """What a set of student slides is worth, from its key. A teaching deck has no answers to mark."""
+    from src.lms_agents.tools.answer_rules import grading_key, key_is_usable
+
+    if assignment.get("output_template_id") == "slide_deck":
+        return None
+    try:
+        items = grading_key(assignment)
+        return max(1, round(sum(item["points"] for item in items))) if key_is_usable(items) else None
+    except Exception as exc:  # noqa: BLE001 - a draft without points is still a draft
+        log.warning(f"[google] no points for a slides draft: {exc}")
+        return None
+
+
 async def _classroom_slides(teacher_id, assignment_id, assignment, drive):
     from src.lms_agents.tools import google_exports, slide_artwork, student_slides
     from src.lms_agents.tools.assignment_pptx import PptxUnavailable, pptx_bytes, slides_export_variant
@@ -1964,6 +2044,9 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             elif attachment == "slides":
                 slides_id = await _classroom_slides(teacher_id, assignment_id, assignment, drive)
                 payload = coursework_payload(title, file_id=slides_id, make_student_copy=True)
+                # Points, so a score Lulia drafts from the turned-in slides can go back (Phase 126).
+                if points := await asyncio.to_thread(_slides_points, assignment):
+                    payload["maxPoints"] = points
             set_due_time(payload, due_at)
             marker = text_receipt(payload["description"]) if attachment == "student_text" else payload["materials"][0]
             await asyncio.to_thread(_record_draft_material, key, attempt_id, marker)

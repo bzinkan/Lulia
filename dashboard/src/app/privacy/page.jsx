@@ -40,6 +40,12 @@ export default function PrivacyPage() {
         <p>Lulia stores planning details such as lesson headings, dates, standards and pacing rows for your review. You decide which suggestions to add to Next Week and which pacing changes to apply. You can remove a source or disconnect Drive in Settings.</p>
       </LegalSection>
 
+      <LegalSection title="When you grade work from Google Classroom">
+        <p>Lulia reads student work from Google Classroom only when you open Grade from Classroom, and only for assignments made from Lulia&apos;s student slides. It sees who is in the course and who turned the assignment in, and it opens the copies you choose in Google&apos;s file chooser.</p>
+        <p>Lulia reads the answers typed on those slides and does not read the cover, where students type a name. Most answers are checked by code. An answer that needs judgment is sent to an AI service with the names on your class lists replaced by tokens. Lulia keeps the answers and the grade with the paper you review, and a link to the copy. It does not keep the copy or the student&apos;s Google account ID.</p>
+        <p>Scores go to Google Classroom only when you send them, as draft grades that students see after you return the work.</p>
+      </LegalSection>
+
       <LegalSection title="Lulia for Chrome">
         <p>Lulia for Chrome keeps the connection to your selected class in Chrome session storage. Lulia records the task type, outcome and provider usage to show you task costs and credits.</p>
         <p>Our use and transfer of data obtained through Lulia for Chrome complies with the <a className="underline" href="https://developer.chrome.com/docs/webstore/program-policies/limited-use" target="_blank" rel="noreferrer">Chrome Web Store User Data Policy’s Limited Use requirements</a>.</p>

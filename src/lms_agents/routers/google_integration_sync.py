@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from src.lms_agents.tools import google_integration_sync as sync
@@ -161,6 +161,14 @@ async def reteach(recommendation_id: UUID, teacher_id: Teacher):
 async def dismiss_recommendation(recommendation_id: UUID, teacher_id: Teacher):
     with service_errors():
         await asyncio.to_thread(sync.dismiss_recommendation, teacher_id, str(recommendation_id))
+
+
+@router.get("/classroom/drafts")
+async def draft_choices(teacher_id: Teacher,
+                        assignment_id: Annotated[list[UUID], Query(min_length=1, max_length=60)]):
+    """What several materials can send to Classroom, and which are already there. Sends nothing."""
+    with service_errors():
+        return await asyncio.to_thread(sync.draft_choices, teacher_id, [str(item) for item in assignment_id])
 
 
 @router.get("/classroom/drafts/{assignment_id}")

@@ -9,8 +9,8 @@ from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.crews.grading_crew import grade_digital_submission, grade_manual_submission
-from src.lms_agents.tools import grade_review, lulia_watchers, storage
+from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
+from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, storage
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.gradebook import short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
@@ -290,7 +290,7 @@ async def review_submission(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
-                  s.class_id::text, s.approved_at, s.submission_method, s.grader, a.title AS assignment_title,
+                  s.class_id::text, s.approved_at, s.submission_method, s.grader, s.ocr_responses, a.title AS assignment_title,
                   a.questions, a.answer_key, a.content_json, a.key_corrections, c.name AS class_name
            FROM submissions s
            JOIN assignments a ON a.assignment_id = s.assignment_id
@@ -308,6 +308,13 @@ async def review_submission(
         (str(submission_id),),
     )
     questions = [{**dict(r), "question_text": text_of.get(r["question_number"], "")} for r in cur.fetchall()]
+    # Student slides from Google Classroom: what was typed in the steps, and the student's own copy.
+    classroom = None
+    if sub["submission_method"] == TYPED_METHOD:
+        work = (sub.get("ocr_responses") or {}).get("work")
+        for q in questions:
+            q["work"] = (work or {}).get(str(q["question_number"])) or []
+        classroom = classroom_work.paper_of(cur, str(submission_id)) or {"url": None, "note": None}
     cur.execute("SELECT DISTINCT page_number, storage_key FROM scan_pages WHERE submission_id = %s::uuid "
                 "AND storage_key IS NOT NULL ORDER BY page_number", (str(submission_id),))
     bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")
@@ -326,10 +333,11 @@ async def review_submission(
     cur.close()
     earned = sum(float(q["points_earned"] or 0) for q in questions)
     possible = sum(float(q["points_possible"] or 0) for q in questions)
-    for field in ("questions", "answer_key", "content_json", "key_corrections"):
+    for field in ("questions", "answer_key", "content_json", "key_corrections", "ocr_responses"):
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
-            "pages": pages, "grades": questions, "blockers": paper_blockers, "trouble": trouble, "earned": round(earned, 2),
+            "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
+            "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue)}
 

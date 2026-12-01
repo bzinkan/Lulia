@@ -25,6 +25,12 @@ Link active Classroom courses to Lulia classes with **Link your courses**: every
 
 Test with pilot coursework and synthetic scores before broadening the Google rollout. Confirm that revoking one connection removes its cached sources and stops future checks while the other connection continues.
 
+## Grading student slides turned in on Classroom
+
+**Grades → Grade from Classroom** (Phase 126) needs both connections with the same Google account and the class-list permission. It finds assignments whose attachment is a Slides file Lulia made, with a copy for each student. Google lets Lulia open a student's copy only after the teacher selects it, so the page opens Google's chooser on exactly the turned-in copies. Each copy is read and graded on its own request, three at a time, and leaving the page only leaves the rest for later. Approved scores go back as draft grades (`courseWork.studentSubmissions.patch`, `draftGrade` only), which Google allows only for assignments the same Google project created.
+
+Check these with pilot students before relying on it: that a chosen copy opens, that a copy's `userId` is the one in the course's student list, and that a real exported copy reads the same as the file it came from.
+
 ## On the live site
 
 Both clients live in the Google Cloud project `lulia-connections-515800` (school-pilot.net account), next to the sign-in project `lulia-lesson-lab`. Terraform switches on both connections and creates the token encryption key. Provision the OAuth clients in Parameter Store with `python infra/scripts/set_google_connections.py --drive <file> --classroom <file>`.

@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  AlertTriangle, ArrowLeft, Check, CheckCircle, KeyRound, Loader2, Pencil, RotateCcw, X,
+  AlertTriangle, ArrowLeft, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 
 function errorText(err) {
   const text = String(err?.message || err || '');
@@ -43,7 +44,7 @@ function StatePill({ state }) {
   return <span className="text-[12px] font-bold rounded-full px-2.5 py-1" style={{ background: cfg.bg, color: cfg.color }}>{cfg.label}</span>;
 }
 
-function Question({ grade, assignmentId, onChanged, setError }) {
+function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
   const [editingRead, setEditingRead] = useState(false);
   const [read, setRead] = useState(grade.student_response || '');
   const [fixingKey, setFixingKey] = useState(false);
@@ -106,7 +107,7 @@ function Question({ grade, assignmentId, onChanged, setError }) {
             {grade.question_number}. {grade.question_text || 'Question'}
           </p>
           <div className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 mt-2 text-[13px]">
-            <span style={{ color: 'var(--text-light)' }}>Lulia read</span>
+            <span style={{ color: 'var(--text-light)' }}>{typed ? 'Typed' : 'Lulia read'}</span>
             {editingRead ? (
               <span className="flex flex-wrap items-center gap-1.5">
                 <input aria-label={`What the student wrote for question ${grade.question_number}`} value={read} onChange={(e) => setRead(e.target.value)} className="rounded-lg px-2 py-0.5 text-[13px] outline-none min-w-0" style={field} />
@@ -118,6 +119,14 @@ function Question({ grade, assignmentId, onChanged, setError }) {
                 <b className="break-words" style={{ color: 'var(--text-dark)' }}>{grade.student_response || <em className="font-normal" style={{ color: 'var(--text-light)' }}>nothing</em>}</b>
                 <button type="button" aria-label={`Correct what Lulia read for question ${grade.question_number}`} title="Lulia misread this" onClick={() => setEditingRead(true)} style={{ color: 'var(--text-light)' }}><Pencil className="w-3 h-3" /></button>
               </span>
+            )}
+            {grade.work?.length > 0 && (
+              <>
+                <span style={{ color: 'var(--text-light)' }}>Steps</span>
+                <ol className="list-decimal ml-4 break-words" style={{ color: 'var(--text-mid)' }}>
+                  {grade.work.map((line, i) => <li key={i}>{line}</li>)}
+                </ol>
+              </>
             )}
             <span style={{ color: 'var(--text-light)' }}>Key</span>
             {fixingKey ? (
@@ -270,8 +279,24 @@ export default function ReviewPaper() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <section aria-label="The scanned paper" className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
-          {(paper.pages || []).length === 0 && (
+        <section aria-label={paper.classroom ? 'The turned-in slides' : 'The scanned paper'} className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
+          {paper.classroom && (
+            <div className="p-5 text-[13.5px]" style={{ ...card, color: 'var(--text-mid)' }}>
+              <p className="font-bold mb-1" style={{ color: 'var(--text-dark)' }}>Student slides from Google Classroom</p>
+              <p>Lulia read what was typed in the answer boxes. The student&apos;s copy stays in Google and may have changed since.</p>
+              {paper.classroom.note && (
+                <p className="mt-2 flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} aria-hidden /> {paper.classroom.note}
+                </p>
+              )}
+              {allowedGoogleUrl(paper.classroom.url) && (
+                <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 mt-3 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--coral)' }}>
+                  Open the slides <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                </a>
+              )}
+            </div>
+          )}
+          {!paper.classroom && (paper.pages || []).length === 0 && (
             <div className="p-8 text-center text-[13px]" style={{ ...card, color: 'var(--text-light)' }}>No scanned page for this paper.</div>
           )}
           {(paper.pages || []).map((p) => (
@@ -281,7 +306,7 @@ export default function ReviewPaper() {
         </section>
         <section aria-label="Questions and marks" className="space-y-2.5">
           {(paper.grades || []).map((g) => (
-            <Question key={g.grade_id} grade={g} assignmentId={paper.assignment_id} onChanged={load} setError={setError} />
+            <Question key={g.grade_id} grade={g} assignmentId={paper.assignment_id} typed={Boolean(paper.classroom)} onChanged={load} setError={setError} />
           ))}
         </section>
       </div>

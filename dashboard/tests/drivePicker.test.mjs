@@ -15,6 +15,7 @@ function installPicker(t, event) {
     setParent(value) { this.settings.parent = value; return this; }
     setEnableDrives(value) { this.settings.sharedDrives = value; return this; }
     setMode(value) { this.settings.mode = value; return this; }
+    setFileIds(value) { this.settings.fileIds = value; return this; }
   }
   class PickerBuilder {
     setDeveloperKey(value) { settings.developerKey = value; return this; }
@@ -88,6 +89,27 @@ test('a folder linked earlier opens for its files, in one tab, under a heading t
   assert.equal(view.mode, 'list');
   assert.equal(settings.title, 'Select the files in Unit 3 for Lulia');
   assert.deepEqual(settings.features, ['multiselect']);
+});
+
+test('turned-in copies open by themselves, so the teacher selects exactly those', async t => {
+  const settings = installPicker(t, { action: 'picked', docs: [{ id: 'copy-1' }, { id: 'copy-2' }] });
+  const ids = await integrations.pickGoogleFiles(['copy-1', 'copy-2'], 'Select every copy');
+  assert.deepEqual(ids, ['copy-1', 'copy-2']);
+  assert.equal(settings.added.length, 1);
+  const [view] = settings.added;
+  assert.equal(view.fileIds, 'copy-1,copy-2');
+  // Google does not allow these beside a list of files.
+  assert.equal(view.parent, undefined);
+  assert.equal(view.sharedDrives, undefined);
+  assert.equal(view.mode, 'list');
+  assert.equal(settings.title, 'Select every copy');
+  assert.deepEqual(settings.features, ['multiselect']);
+});
+
+test('with nothing to choose, Google is not opened', async t => {
+  const settings = installPicker(t, { action: 'cancel' });
+  assert.deepEqual(await integrations.pickGoogleFiles([], 'Select every copy'), []);
+  assert.equal(settings.views.length, 0);
 });
 
 test('a Google Picker error rejects instead of leaving the chooser busy', async t => {

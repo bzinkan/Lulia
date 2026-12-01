@@ -15,6 +15,34 @@ Brian asked how to bring his own worksheet into Lulia to grade it: "should there
 
 No migration. Checked with Brian's own four-page file from the copier, in a browser with a made-up sheet and a stand-in reader, and with the fix taken out to see the tests fail. The real reader has not been tried with the new question about Name lines (no key on the machine); its answer is only a guess the teacher confirms. Not covered: a name written anywhere but a marked place. Not done: his file's question numbers start over on each page, which is really four worksheets in one file. Tests: `tests/test_names_every_page.py`, `tests/test_turned_pages.py`, `tests/test_create_own_sheet.py`, `dashboard/tests/ownSheets.test.mjs`.
 
+## Phase 126 — Student slides turned in on Classroom, graded (2026-12-01)
+
+Brian asked how Lulia grades his Google Classroom assignments. It could not: it sent work there and read back only counts of returned grades. Asked which to build first, he chose student slides.
+
+- **Grade from Classroom** is on Grades. It lists the class's Classroom assignments that give each student a copy of Slides Lulia made, whether sent from Lulia or posted by the teacher, with how many turned it in.
+- **Google opens a copy only when the teacher chooses it.** With the `drive.file` permission a student's copy stays closed to Lulia until then, so the page opens Google's chooser on exactly the turned-in copies (`setFileIds`): select all, press Select. No new Google permission is asked for, beyond seeing class lists.
+- **Code reads what was typed** (`tools/slide_answers.py`, no model): each copy is compared with the file the class was given, a question is found by its label, and the answer is what is left in the box once its own words are gone. Slides added, moved, copied or deleted are handled. Typing outside the box, a blank, a deleted slide or a picture in place of an answer is flagged, never a silent zero. On math slides only the final answer is marked; the steps are shown.
+- **The grader that marks scans marks it** (`grading_crew.grade_typed_copy`): the rules first, then one judge call a copy for what they cannot prove. Every paper is a draft in Review, with the typed answer, the steps and a link to the copy.
+- **Whose copy it is**: Classroom names are matched to the class list by code (the school gradebook's pairing). No match waits for the teacher and is remembered; a first-and-last-name match is kept but flagged.
+- **Turned in again**: unchanged work is not graded twice, new work replaces a draft, and an approved or hand-corrected paper is kept.
+- **Send scores to Classroom**: approved scores go back as draft grades, so students see nothing until the teacher returns the work. A grade typed in Classroom is never changed. Google allows it only for assignments sent from Lulia, and the assignment needs points: new student-slides drafts now carry the points of their key.
+- **Names**: the cover slide, where a student types a name, is never read. Every name on the class lists is hidden before the judge call, in the answer, the question and the key alike, so a key that is a name still matches. Lulia does not keep a copy, or Google's id for a student (`classroom_papers`, alembic 0055).
+
+Checked in a browser on the real API with a stand-in for Google and made-up students. Not checked in a real Classroom: that Google lets Lulia open a copy chosen this way, and how a real Google export comes back. Not done: Google Forms, grading work that was typed but not turned in. Tests: `tests/test_classroom_work.py` (52), `dashboard/tests/classroomGrading.test.mjs` (7).
+
+## Phase 125 — Send several to Classroom (2026-12-01)
+
+Brian, looking at four student slides in a built pack: "If i have several Google Classroom assignments can we make it so i can put them in my Google Classroom at once?"
+
+- **Send several to Classroom** is over the Generated pack on Next Week, when two or more finished materials could go. One window lists them by day with their titles; the teacher ticks the ones to send and chooses the course once. Student slides start ticked; in a pack with none, everything ready does. Titles, and the attachment where there is a choice, can be changed.
+- **Each one is its own private draft**, made one after another through the route a single one uses (`POST /classroom/drafts/{id}`), so nothing about drafts changed: never published, never made twice for one version. One that fails stays ticked to send again and the rest carry on; a problem every one would meet, such as a lost connection, stops the rest. Stop after this one stops between two.
+- **What is already there shows** as In Classroom with a link, for the course chosen, so a class with two sections can send the same week to each (the Slides file is made once).
+- **A draft Google never confirmed** opens the single draft's window to check it, as before.
+- `GET /integrations/google/classroom/drafts?assignment_id=…` (`draft_choices`) is the one new read: each material's attachments and drafts, and the courses all of them may go to. It sends nothing to Google.
+- Connecting Google, allowing drafts and linking a course happen in the window, and coming back from Google reopens it with the same ticks.
+
+No migration and no model calls. Not done: due dates, and the same button on a class folder. Checked in a browser on the real API with a stand-in for Google, on a desktop and a phone size; not in a real Classroom. Tests: `tests/test_classroom_batch.py` (6), `dashboard/tests/classroomBatch.test.mjs` (6).
+
 ## Phase 124 — Tabs on Curriculum: My Plan, HMH, a state's standards and the teacher's own (2026-11-30)
 
 Brian: "if i want more than one curriculum here can it be done? like a tab between HMH, Ohio Standards, standards I upload?" The bookmark's lessons were saved, but Curriculum read another table and showed none of them. After the first two tabs he asked for what they could not do yet: marking a standard from any tab, planning from HMH with no calendar, and the other two tabs.

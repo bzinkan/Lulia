@@ -200,6 +200,25 @@ export async function pickGoogleDriveItems(parentId, heading) {
     return docs;
   };
   const title = heading || (insideFolder ? 'Select the files in this folder' : 'Choose planning files');
+  // setEnableDrives cannot be combined with setParent: inside a linked folder there is one tab.
+  return openPicker(picker, config, title, insideFolder ? [view(false)] : [view(false), view(true)]);
+}
+
+// Exactly these files, for the teacher to select (Phase 126): with drive.file Google lets Lulia open
+// a student's copy only after the teacher chooses it. A file the teacher cannot see is left out.
+export async function pickGoogleFiles(fileIds, heading) {
+  if (!fileIds?.length) return [];
+  const [picker, config] = await Promise.all([
+    loadPicker(),
+    googleRequest('/drive/picker-token', { method: 'POST' }),
+  ]);
+  const docs = new picker.DocsView(picker.ViewId.DOCS);
+  docs.setFileIds(fileIds.join(','));
+  if (picker.DocsViewMode) docs.setMode(picker.DocsViewMode.LIST);
+  return openPicker(picker, config, heading, [docs]);
+}
+
+function openPicker(picker, config, title, views) {
   return new Promise((resolve, reject) => {
     const builder = new picker.PickerBuilder()
       .setTitle(title)
@@ -207,7 +226,6 @@ export async function pickGoogleDriveItems(parentId, heading) {
       .setDeveloperKey(config.developer_key)
       .setOAuthToken(config.access_token)
       .setOrigin(window.location.origin)
-      .addView(view(false))
       .enableFeature(picker.Feature.MULTISELECT_ENABLED)
       .setCallback((event) => {
         const action = event[picker.Response.ACTION];
@@ -218,8 +236,7 @@ export async function pickGoogleDriveItems(parentId, heading) {
           resolve(docs.map(doc => doc[picker.Document.ID]).filter(Boolean));
         }
       });
-    // setEnableDrives cannot be combined with setParent: inside a linked folder there is one tab.
-    if (!insideFolder) builder.addView(view(true));
+    for (const view of views) builder.addView(view);
     builder.build().setVisible(true);
   });
 }
