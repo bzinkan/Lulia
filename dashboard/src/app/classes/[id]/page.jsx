@@ -6,6 +6,7 @@ import {
   ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Upload, Users,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { fromClassFolder } from '@/lib/materialView.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
@@ -83,7 +84,7 @@ function Week({ classId }) {
                     const [letter, colour] = materialKind(m.output_template_id, m.delivery);
                     return (
                       <li key={m.assignment_id}>
-                        <Link href={`/assignments/${m.assignment_id}`} className="flex items-center gap-1.5 text-[12px] hover:underline" style={{ color: 'var(--text-mid)' }}>
+                        <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'week')}`} className="flex items-center gap-1.5 text-[12px] hover:underline" style={{ color: 'var(--text-mid)' }}>
                           <span aria-hidden="true" className="w-4 h-4 rounded flex items-center justify-center text-[9px] font-extrabold text-white shrink-0" style={{ background: colour }}>{letter}</span>
                           <span className="truncate">{m.title}</span>
                         </Link>
@@ -132,7 +133,7 @@ function Materials({ classId }) {
               <li key={m.assignment_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5" style={index ? { borderTop: '1px solid var(--border)' } : undefined}>
                 <span aria-hidden="true" className="w-8 h-8 rounded-lg flex items-center justify-center text-[13px] font-extrabold text-white shrink-0" style={{ background: colour }}>{letter}</span>
                 <div className="flex-1 min-w-[200px]">
-                  <Link href={`/assignments/${m.assignment_id}`} className="text-[14px] font-semibold hover:underline" style={{ color: 'var(--text-dark)' }}>{m.title}</Link>
+                  <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'materials')}`} className="text-[14px] font-semibold hover:underline" style={{ color: 'var(--text-dark)' }}>{m.title}</Link>
                   <div className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
                     {label}{m.version > 1 ? ` · version ${m.version}` : ''} · {new Date(m.created_at).toLocaleDateString()}
                     {m.printed ? ' · printed for this class' : ''}
@@ -225,13 +226,21 @@ function Folder({id}) {
   const config = useReportShareConfig();
   const reportFolders = enabledReportFolders(config);
   const reportsEnabled = reportFolders.length > 0;
-  const [tab, setTab] = useState('week');
+  const [tab, setTabState] = useState(TABS.some((t) => t.id === wanted) ? wanted : 'week');
+  // The address keeps the tab, so a sheet's back link, a reload and another class's folder open on the same one.
+  const setTab = useCallback((next) => {
+    setTabState(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', next);
+    for (const name of ['receipt', 'provider', 'report', 'import']) url.searchParams.delete(name);
+    window.history.replaceState(null, '', url);
+  }, []);
   const [folder, setFolder] = useState(null);
   const [error, setError] = useState(null);
   const followed = useRef(false);
 
   useEffect(() => {
-    if (TABS.some((t) => t.id === wanted)) setTab(wanted);
+    if (TABS.some((t) => t.id === wanted)) setTabState(wanted);
   }, [wanted,receipt]);
 
   useEffect(() => {

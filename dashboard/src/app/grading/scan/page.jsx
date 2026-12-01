@@ -45,18 +45,21 @@ function PrintCard({ classId, onSheets }) {
   const [uploading, setUploading] = useState(false);   // a worksheet Lulia did not make (Phase 128)
   const [error, setError] = useState(null);
 
+  // The open class's sheets, and any in no class. A sheet just uploaded here stays listed whichever class it went to.
+  const [brought, setBrought] = useState(null);
   const load = useCallback(() => {
-    apiFetch('/api/v1/assignments/mine?limit=200')
+    apiFetch(`/api/v1/assignments/mine?limit=200&class_id=${encodeURIComponent(classId)}`)
       .then((d) => {
         const list = (d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id));
         setItems(list);
         onSheets?.(list);
       })
       .catch((e) => setError(message(e)));
-  }, [onSheets]);
+  }, [classId, onSheets]);
   useEffect(() => { load(); }, [load]);
 
-  const chosen = (items || []).find((a) => a.assignment_id === assignmentId);
+  const listed = (items || []).some((a) => a.assignment_id === brought?.assignment_id) || !brought ? (items || []) : [brought, ...(items || [])];
+  const chosen = listed.find((a) => a.assignment_id === assignmentId);
 
   return (
     <div style={card} className="p-5">
@@ -70,8 +73,8 @@ function PrintCard({ classId, onSheets }) {
           className="flex-1 min-w-0 rounded-xl px-3 py-2 text-sm outline-none"
           style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
         >
-          <option value="">{items === null ? 'Loading your sheets…' : items.length ? 'Choose a sheet' : 'No sheets yet. Make one on Create.'}</option>
-          {(items || []).map((a) => <option key={a.assignment_id} value={a.assignment_id}>{a.title}</option>)}
+          <option value="">{items === null ? 'Loading your sheets…' : listed.length ? 'Choose a sheet' : 'No sheets in this class yet. Make one on Create.'}</option>
+          {listed.map((a) => <option key={a.assignment_id} value={a.assignment_id}>{a.title}</option>)}
         </select>
         <button className={primaryAction} disabled={!assignmentId} onClick={() => setPrinting(true)}>
           <Printer className="w-4 h-4" /> Print…
@@ -86,7 +89,7 @@ function PrintCard({ classId, onSheets }) {
       {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
       {uploading && (
         <OwnSheetUpload classId={classId} chooseClass onClose={() => setUploading(false)}
-          onDone={(sheet) => { setAssignmentId(sheet.assignment_id); load(); }} />
+          onDone={(sheet) => { setBrought(sheet); setAssignmentId(sheet.assignment_id); load(); }} />
       )}
       {printing && chosen && (
         <PrintDialog assignmentId={chosen.assignment_id} title={chosen.title} defaultClassId={chosen.class_id || classId} onClose={() => setPrinting(false)} />
@@ -382,7 +385,7 @@ export default function ScanPage() {
             className="w-full rounded-xl px-3 py-2 text-sm outline-none mt-1"
             style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
           >
-            <option value="">Any of my sheets (the codes decide)</option>
+            <option value="">Any of my sheets, from any class (the codes decide)</option>
             {sheets.map((a) => <option key={a.assignment_id} value={a.assignment_id}>Only: {a.title}</option>)}
           </select>
           {stackSheet && <span className="text-xs block mt-1" style={{ color: 'var(--text-light)' }}>A page from any other sheet will be held and not graded.</span>}

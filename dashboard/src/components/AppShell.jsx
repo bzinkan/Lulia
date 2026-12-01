@@ -1,22 +1,40 @@
 'use client';
-import { createContext, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { createContext, Fragment, Suspense, useEffect, useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useClassContext } from './ClassContext';
 import { isStandaloneRoute, isClassOptionalRoute } from '@/lib/routeModes';
+import { keepsItsPlace } from '@/lib/classRoutes.mjs';
 import ClassTabBar from './ClassTabBar';
 import ClassFormModal from './ClassFormModal';
 import Image from 'next/image';
-import { Plus } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 
 export const ClassMenuActions = createContext(null);
 
+const ENTER_AT_MOST = 8000;   // a page that never came is shown rather than waited for
+
+/** The class being entered has its page once the router is at its address. */
+function Arrival({ to, onArrive }) {
+  const pathname = usePathname() || '';
+  const search = useSearchParams().toString();
+  const here = search ? `${pathname}?${search}` : pathname;
+  useEffect(() => { if (to && to === here) onArrive(); }, [to, here, onArrive]);
+  return null;
+}
+
 function AppShellInner({ children }) {
-  const { classes, activeClassId, loading, createClass, updateClass, archiveClass } = useClassContext();
+  const { classes, activeClass, loading, createClass, updateClass, archiveClass, entering, arrived, visit } = useClassContext();
   const pathname = usePathname() || '';
   const classOptional = isClassOptionalRoute(pathname);
   const [showModal, setShowModal] = useState(false);
   const [editClass, setEditClass] = useState(null);
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(null);
+
+  useEffect(() => {
+    if (!entering) return undefined;
+    const timer = setTimeout(arrived, ENTER_AT_MOST);
+    return () => clearTimeout(timer);
+  }, [entering, arrived]);
 
   function handleEditClick(classId, action) {
     if (action === 'archive') {
@@ -38,6 +56,8 @@ function AppShellInner({ children }) {
 
   return (
     <>
+      <Suspense fallback={null}><Arrival to={entering} onArrive={arrived} /></Suspense>
+
       {/* Class Tab Bar */}
       {!loading && classes.length > 0 && pathname !== '/create' && (
         <ClassTabBar
@@ -75,7 +95,15 @@ function AppShellInner({ children }) {
         add: () => { setEditClass(null); setShowModal(true); },
         edit: handleEditClick,
       }}>
-        <div className={pathname === '/create' ? 'p-3 sm:p-6' : 'p-6'}>{children}</div>
+        {/* A class clicked open starts its page again (the key), and while its address is still coming the page of the
+            class before is already gone, so nothing of it can be read, saved or pressed (Phase 129). */}
+        <div className={pathname === '/create' ? 'p-3 sm:p-6' : 'p-6'}>
+          {entering ? (
+            <p role="status" className="py-16 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
+              <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Opening {activeClass?.name || 'your class'}…
+            </p>
+          ) : <Fragment key={keepsItsPlace(pathname) ? 'stays' : visit}>{children}</Fragment>}
+        </div>
       </ClassMenuActions.Provider>
 
       {/* Create/Edit modal */}

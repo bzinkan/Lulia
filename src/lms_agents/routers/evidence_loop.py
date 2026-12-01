@@ -1,6 +1,7 @@
 """Evidence Loop and Reteach routes."""
 from __future__ import annotations
 
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,10 +34,14 @@ def _ensure_class_owner(class_id: str, teacher_id: str) -> None:
 @router.post("/assignments/{assignment_id}/analyze")
 async def analyze_assignment_endpoint(
     assignment_id: UUID,
+    class_id: Optional[UUID] = None,
     teacher_id: str = Depends(require_teacher),
 ):
+    if class_id:
+        _ensure_class_owner(str(class_id), teacher_id)
     try:
-        return serialize_recommendation(analyze_assignment_misconceptions(str(assignment_id), teacher_id))
+        return serialize_recommendation(
+            analyze_assignment_misconceptions(str(assignment_id), teacher_id, str(class_id) if class_id else None))
     except ValueError as e:
         status = 404 if "not found" in str(e).lower() else 400
         raise HTTPException(status_code=status, detail=str(e))

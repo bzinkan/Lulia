@@ -2,10 +2,24 @@
 import { useState, useRef, useEffect } from 'react';
 import { GraduationCap, Plus, ChevronDown } from 'lucide-react';
 import { useClassContext } from './ClassContext';
+import { useLulia } from './lulia/LuliaContext';
 import { getSubjectIcon } from '@/lib/subjectIcons';
 
+/** Something is waiting in a class that is not open: a dot on its tab, never its words on this class's pages. */
+function WaitingDot({ count }) {
+  if (!count) return null;
+  const said = `${count} ${count === 1 ? 'thing is' : 'things are'} waiting`;
+  return (
+    <span title={said} style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--coral)', flexShrink: 0 }}>
+      <span className="sr-only">, {said}</span>
+    </span>
+  );
+}
+
 export default function ClassTabBar({ onCreateClick, onEditClick }) {
-  const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
+  const { classes, activeClassId, enterClass, loading } = useClassContext();
+  const lulia = useLulia();
+  const waitingIn = (id) => (id === activeClassId ? 0 : lulia?.today?.elsewhere?.find((e) => e.class_id === id)?.count || 0);
   const [contextMenu, setContextMenu] = useState(null); // { classId, x, y }
   const [mobileOpen, setMobileOpen] = useState(false);
   const scrollRef = useRef(null);
@@ -52,7 +66,7 @@ export default function ClassTabBar({ onCreateClick, onEditClick }) {
                 key={cls.class_id}
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => setActiveClassId(cls.class_id)}
+                onClick={() => enterClass(cls.class_id)}
                 onContextMenu={e => handleContextMenu(e, cls.class_id)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 6,
@@ -74,6 +88,7 @@ export default function ClassTabBar({ onCreateClick, onEditClick }) {
                   background: isActive ? 'var(--cream)' : 'var(--border)',
                   color: isActive ? 'var(--coral)' : 'var(--text-light)',
                 }}>{cls.grade_level}</span>
+                <WaitingDot count={waitingIn(cls.class_id)} />
               </button>
             );
           })}
@@ -128,7 +143,7 @@ export default function ClassTabBar({ onCreateClick, onEditClick }) {
               const Icon = getSubjectIcon(cls.subject);
               const isActive = cls.class_id === activeClassId;
               return (
-                <button key={cls.class_id} onClick={() => { setActiveClassId(cls.class_id); setMobileOpen(false); }}
+                <button key={cls.class_id} onClick={() => { setMobileOpen(false); enterClass(cls.class_id); }}
                   style={{
                     width: '100%', display: 'flex', alignItems: 'center', gap: 8,
                     padding: '10px 14px', border: 'none', borderBottom: '1px solid var(--border)',
@@ -138,6 +153,7 @@ export default function ClassTabBar({ onCreateClick, onEditClick }) {
                   }}>
                   <Icon style={{ width: 15, height: 15, color: isActive ? 'var(--coral)' : 'var(--text-light)' }} />
                   {cls.name}
+                  <WaitingDot count={waitingIn(cls.class_id)} />
                   <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, background: isActive ? 'var(--coral)' : 'var(--border)', color: isActive ? 'white' : 'var(--text-light)', fontWeight: 600, marginLeft: 'auto' }}>
                     {cls.grade_level}
                   </span>

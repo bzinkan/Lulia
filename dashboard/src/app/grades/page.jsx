@@ -62,7 +62,7 @@ function GradesInner() {
     setViewState(next);
     const url = new URL(window.location.href);
     if (next === 'gradebook') url.searchParams.set('view', 'gradebook'); else url.searchParams.delete('view');
-    window.history.replaceState(window.history.state, '', url);
+    window.history.replaceState(null, '', url);      // null so the router knows this address too
   }
 
   async function approveReady() {

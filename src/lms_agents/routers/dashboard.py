@@ -218,13 +218,17 @@ async def dashboard_home(
     else:
         total_students = 0
 
+    # A class's Dashboard counts that class only (Phase 129). Without a class it is the teacher's whole account.
+    in_class = " AND class_id = %s::uuid" if cid else ""
+    only = (cid,) if cid else ()
+
     # assignments in the last 7 days (inclusive of today)
     cur.execute(
-        """SELECT COUNT(*) AS n
+        f"""SELECT COUNT(*) AS n
            FROM assignments
            WHERE teacher_id = %s::uuid
-             AND created_at >= %s""",
-        (tid, now - timedelta(days=7)),
+             AND created_at >= %s{in_class}""",
+        (tid, now - timedelta(days=7), *only),
     )
     row = cur.fetchone()
     assignments_week = int(row["n"]) if row and row["n"] is not None else 0
@@ -314,8 +318,9 @@ async def dashboard_home(
                FROM submissions sub
                JOIN assignments a ON sub.assignment_id = a.assignment_id
                WHERE a.teacher_id = %s::uuid
+                 AND COALESCE(sub.class_id, a.class_id) = ANY(%s::uuid[])
                  AND sub.approved_at IS NULL""",
-            (tid,),
+            (tid, class_ids),
         )
         row = cur.fetchone()
         pending_grading_count = int(row["n"]) if row and row["n"] is not None else 0
@@ -338,16 +343,17 @@ async def dashboard_home(
                       AVG(sm.mastery_percentage)::float AS avg_pct,
                       COUNT(DISTINCT sm.student_id) AS n_students
                FROM classes c
-               LEFT JOIN submissions sub
-                 ON sub.assignment_id IN (
-                   SELECT assignment_id FROM assignments
-                   WHERE class_id = c.class_id
-                 )
+               -- the class a paper carries: one sheet can be printed for two classes (decision 39)
+               LEFT JOIN (
+                 SELECT DISTINCT COALESCE(s.class_id, a.class_id) AS class_id, s.student_id
+                 FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                 WHERE COALESCE(s.class_id, a.class_id) = ANY(%s::uuid[]) AND s.student_id IS NOT NULL
+               ) sub ON sub.class_id = c.class_id
                LEFT JOIN student_mastery sm ON sm.student_id = sub.student_id
                WHERE c.class_id = ANY(%s::uuid[])
                GROUP BY c.subject
                ORDER BY c.subject""",
-            (class_ids,),
+            (class_ids, class_ids),
         )
         for i, row in enumerate(cur.fetchall()):
             subj = row["subject"] or "Other"
@@ -390,17 +396,17 @@ async def dashboard_home(
 
     # Assignments generated (one event per assignment).
     cur.execute(
-        """SELECT (created_at AT TIME ZONE 'UTC')::date AS d, COUNT(*) AS n
+        f"""SELECT (created_at AT TIME ZONE 'UTC')::date AS d, COUNT(*) AS n
            FROM assignments
-           WHERE teacher_id = %s::uuid AND created_at >= %s
+           WHERE teacher_id = %s::uuid AND created_at >= %s{in_class}
            GROUP BY 1""",
-        (tid, start),
+        (tid, start, *only),
     )
     for row in cur.fetchall():
         if row["d"] in buckets:
             buckets[row["d"]] += int(row["n"])
 
-    # Game sessions created. `game_sessions_v2` is the current live-games
+    # Game sessions created, on the whole-account view: a game has no class. `game_sessions_v2` is the current live-games
     # table (teacher_id + created_at); the older `game_sessions` shell uses
     # host_teacher_id + started_at. Prefer v2; fall back defensively if the
     # migration order has diverged in some env.
@@ -408,9 +414,9 @@ async def dashboard_home(
         cur.execute(
             """SELECT (created_at AT TIME ZONE 'UTC')::date AS d, COUNT(*) AS n
                FROM game_sessions_v2
-               WHERE teacher_id = %s::uuid AND created_at >= %s
+               WHERE teacher_id = %s::uuid AND created_at >= %s AND %s
                GROUP BY 1""",
-            (tid, start),
+            (tid, start, not cid),
         )
         for row in cur.fetchall():
             if row["d"] in buckets:
@@ -435,13 +441,13 @@ async def dashboard_home(
     activity: list[dict] = []
 
     cur.execute(
-        """SELECT created_at AS ts, 'assignment_generated' AS kind,
+        f"""SELECT created_at AS ts, 'assignment_generated' AS kind,
                   assignment_id AS ref_id, title AS text
            FROM assignments
-           WHERE teacher_id = %s::uuid
+           WHERE teacher_id = %s::uuid{in_class}
            ORDER BY created_at DESC
            LIMIT 10""",
-        (tid,),
+        (tid, *only),
     )
     for row in cur.fetchall():
         icon, accent = _kind_to_icon(row["kind"])
@@ -457,14 +463,14 @@ async def dashboard_home(
 
     try:
         cur.execute(
-            """SELECT approved_at AS ts, 'plan_approved' AS kind, plan_id AS ref_id
+            f"""SELECT approved_at AS ts, 'plan_approved' AS kind, plan_id AS ref_id
                FROM lesson_plans
                WHERE teacher_id = %s::uuid
                  AND status IN ('approved', 'complete')
-                 AND approved_at IS NOT NULL
+                 AND approved_at IS NOT NULL{in_class}
                ORDER BY approved_at DESC
                LIMIT 5""",
-            (tid,),
+            (tid, *only),
         )
         for row in cur.fetchall():
             icon, accent = _kind_to_icon(row["kind"])

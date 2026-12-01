@@ -116,8 +116,9 @@ def shared_mistakes(rows: list[dict], *, min_papers: int = MIN_PAPERS, min_same:
     return sorted(out, key=lambda m: (-m["count"], m["question_number"]))
 
 
-def build_note(now: datetime, school_today: bool, lessons: list[dict], items: list[dict]) -> dict:
-    """The morning note: a greeting and up to five true lines, written by code."""
+def build_note(now: datetime, school_today: bool, lessons: list[dict], items: list[dict],
+               class_name: Optional[str] = None) -> dict:
+    """The morning note: a greeting and up to five true lines, written by code. `class_name` when it is one class's."""
     part = "morning" if now.hour < 12 else "afternoon" if now.hour < 17 else "evening"
     headline = f"Good {part}. " + ("Here is your day." if school_today else "No school today.")
     lines = [f"{l['class_name']} has {l['title']} today." for l in lessons[:2]] if school_today else []
@@ -127,7 +128,7 @@ def build_note(now: datetime, school_today: bool, lessons: list[dict], items: li
         if item.get("note_line"):
             lines.append(item["note_line"])
     return {"day": now.strftime("%A"), "headline": headline,
-            "lines": lines or ["Nothing is waiting for you."]}
+            "lines": lines or [f"Nothing is waiting in {class_name}." if class_name else "Nothing is waiting for you."]}
 
 
 def _day_word(when: date) -> str:
@@ -548,8 +549,12 @@ def teacher_settings(cur, teacher_id: str) -> dict:
     return dict(cur.fetchone() or {})
 
 
-def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[datetime] = None) -> dict:
-    """The morning note and the list. Never raises for a watcher's sake."""
+def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[datetime] = None,
+               class_id: Optional[str] = None) -> dict:
+    """The morning note and the list. Never raises for a watcher's sake.
+
+    With `class_id` both are that class's (Phase 129): an environment shows its own class, and what waits in the others is
+    only how many (`elsewhere`), for their tabs. `mistakes` is every class's, for the drafts Lulia may prepare."""
     from src.lms_agents.config.feature_flags import browser_assistant_enabled, browser_report_providers
 
     teacher_id = str(teacher_id)
@@ -585,9 +590,19 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         items = [item_view(r) for r in rows if r["status"] == "open"]
         later = [item_view(r) for r in rows if r["status"] == "snoozed"]
         classes = _classes(cur, teacher_id)
+        mistakes = [i for i in items if i["kind"] == "mistake"]
+        elsewhere, class_name = [], None
+        if class_id:
+            waiting = Counter(i["class_id"] for i in items)
+            elsewhere = [{"class_id": c["class_id"], "count": waiting[c["class_id"]]} for c in classes
+                         if c["class_id"] != class_id and waiting[c["class_id"]]]
+            items = [i for i in items if i["class_id"] in (class_id, None)]
+            later = [i for i in later if i["class_id"] in (class_id, None)]
+            classes = [c for c in classes if c["class_id"] == class_id]
+            class_name = classes[0]["name"] if classes else None
         school_today = bool(get_school_days(teacher_id, today, today)[0]["is_school_day"])
         lessons = lessons_on(cur, teacher_id, classes, today) if school_today else []
-        return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items),
-                "items": items, "later": later}
+        return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items, class_name),
+                "items": items, "later": later, "elsewhere": elsewhere, "mistakes": mistakes}
     finally:
         cur.close()

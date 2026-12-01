@@ -64,7 +64,7 @@ export default function ContentLibrary() {
   const [analyzingDna, setAnalyzingDna] = useState(false);
   const fileRefs = useRef({});
 
-  useEffect(() => { loadSources(); }, []);
+  useEffect(() => { loadSources(); }, [activeClassId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (activeClassId) loadDna(); }, [activeClassId]);
 
   async function loadSources() {
@@ -72,8 +72,9 @@ export default function ContentLibrary() {
       const data = await apiFetch('/api/v1/knowledge/sources');
       // Only show sources the teacher explicitly uploaded through the UI
       // Exclude system-ingested content (openstax, oer_textbook, teacher_reference, teacher_archive, loc)
+      // and what was uploaded for another class. One with no class is used in every class.
       const teacherUploaded = (data.sources || []).filter(
-        s => ['materials', 'curriculum'].includes(s.upload_lane)
+        s => ['materials', 'curriculum'].includes(s.upload_lane) && (!s.class_id || s.class_id === activeClassId)
       );
       setSources(teacherUploaded);
     } catch (e) {
@@ -224,7 +225,7 @@ export default function ContentLibrary() {
       {reportFolders.length > 0 && <details className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-4"
         onToggle={e => setShowReports(e.currentTarget.open)}>
         <summary className="cursor-pointer font-serif text-xl">Imported reports</summary>
-        {showReports && <div className="mt-3"><ImportedReports key={teacherId} folders={reportFolders}/></div>}
+        {showReports && <div className="mt-3"><ImportedReports key={activeClassId} classId={activeClassId} className={activeClass?.name} folders={reportFolders}/></div>}
       </details>}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
         {UPLOAD_TYPES.map(type => {

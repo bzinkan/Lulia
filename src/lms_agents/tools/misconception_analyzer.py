@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import Optional
 from uuid import uuid4
 
 from src.lms_agents.tools.reteach_generator import build_reteach_artifacts
 
 
-def analyze_assignment_misconceptions(assignment_id: str, teacher_id: str) -> dict:
-    assignment = _fetch_assignment(assignment_id, teacher_id)
+def analyze_assignment_misconceptions(assignment_id: str, teacher_id: str, class_id: Optional[str] = None) -> dict:
+    """What one class's papers of a sheet say. A sheet can be printed for two classes, so the class is the one the teacher
+    is looking at (`class_id`), else the sheet's own; the other class's papers are never read (decision 39)."""
+    assignment = _fetch_assignment(assignment_id, teacher_id, class_id)
     if not assignment:
         raise ValueError("Assignment not found")
     if not assignment.get("class_id"):
@@ -17,7 +20,7 @@ def analyze_assignment_misconceptions(assignment_id: str, teacher_id: str) -> di
         # would otherwise fail deep inside the write with "None"::uuid.
         raise ValueError("Assignment is not attached to a class; reteach analysis needs a class")
 
-    rows = _fetch_low_scoring_grades(assignment_id)
+    rows = _fetch_low_scoring_grades(assignment_id, str(assignment["class_id"]))
     grouped: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         label = _label_for(row, assignment)
@@ -83,7 +86,7 @@ def serialize_recommendation(row: dict) -> dict:
     }
 
 
-def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
+def _fetch_assignment(assignment_id: str, teacher_id: str, class_id: Optional[str] = None) -> dict | None:
     from psycopg2.extras import RealDictCursor
     from src.lms_agents.tools.db import get_connection
 
@@ -91,13 +94,13 @@ def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute(
-            """SELECT a.assignment_id, a.teacher_id, a.class_id, a.title,
+            """SELECT a.assignment_id, a.teacher_id, c.class_id, a.title,
                       a.output_template_id, a.standards_ids, a.questions,
                       c.subject, c.grade_level
                FROM assignments a
-               LEFT JOIN classes c ON c.class_id = a.class_id
+               LEFT JOIN classes c ON c.class_id = COALESCE(%s::uuid, a.class_id) AND c.teacher_id = a.teacher_id
                WHERE a.assignment_id = %s::uuid AND a.teacher_id = %s::uuid""",
-            (assignment_id, teacher_id),
+            (class_id, assignment_id, teacher_id),
         )
         row = cur.fetchone()
         cur.close()
@@ -106,7 +109,7 @@ def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
         conn.close()
 
 
-def _fetch_low_scoring_grades(assignment_id: str) -> list[dict]:
+def _fetch_low_scoring_grades(assignment_id: str, class_id: Optional[str] = None) -> list[dict]:
     from psycopg2.extras import RealDictCursor
     from src.lms_agents.tools.db import get_connection
 
@@ -119,11 +122,13 @@ def _fetch_low_scoring_grades(assignment_id: str) -> list[dict]:
                       g.points_possible, g.feedback, s.student_id, s.student_name
                FROM grades g
                JOIN submissions s ON s.submission_id = g.submission_id
+               JOIN assignments a ON a.assignment_id = s.assignment_id
                WHERE s.assignment_id = %s::uuid
+                 AND (%s::uuid IS NULL OR COALESCE(s.class_id, a.class_id) = %s::uuid)
                  AND s.approved_at IS NOT NULL
                  AND COALESCE(g.points_earned, 0) < COALESCE(g.points_possible, 1) * 0.7
                ORDER BY g.question_number ASC, s.created_at ASC""",
-            (assignment_id,),
+            (assignment_id, class_id, class_id),
         )
         rows = [dict(r) for r in cur.fetchall()]
         cur.close()
@@ -217,8 +222,8 @@ def _replace_events(assignment: dict, grouped: dict[str, list[dict]]) -> None:
     try:
         cur = conn.cursor()
         cur.execute(
-            "DELETE FROM misconception_events WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid",
-            (str(assignment["assignment_id"]), str(assignment["teacher_id"])),
+            "DELETE FROM misconception_events WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid AND class_id = %s::uuid",
+            (str(assignment["assignment_id"]), str(assignment["teacher_id"]), str(assignment["class_id"])),
         )
         for label, items in grouped.items():
             for item in items:

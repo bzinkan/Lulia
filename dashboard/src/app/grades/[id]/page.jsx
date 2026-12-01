@@ -1,11 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   AlertTriangle, ArrowLeft, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 
 function errorText(err) {
@@ -181,6 +182,9 @@ export default function ReviewPaper() {
   const [roster, setRoster] = useState([]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
+  useItemClass(paper?.class_id);          // a paper is reviewed in its own class
+  const onPage = useRef(true);
+  useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
 
   const load = useCallback(async () => {
     const d = await apiFetch(`/api/v1/submissions/${id}/review`);
@@ -203,6 +207,7 @@ export default function ReviewPaper() {
     setBusy(name); setError(null);
     try {
       await apiFetch(path, { method: 'POST' });
+      if (!onPage.current) return;        // the teacher went to another class meanwhile
       if (then) then(); else await load();
     } catch (e) {
       setError(errorText(e));

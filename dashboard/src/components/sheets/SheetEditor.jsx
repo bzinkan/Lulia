@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Loader2, Minus, Pencil, Plus, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { apiError } from '@/components/calendar/calendarShared';
+import { useLeaveGuard } from '@/components/ClassContext';
 import {
   addRow, bringBack, caution, countOf, dirty, moveRow, numbersOf, oneFewer, payload, problem, removeRow, startRows, writeItMyself,
 } from '@/lib/sheetEdit.mjs';
@@ -65,6 +66,8 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [isDirty]);
+
+  useLeaveGuard(isDirty, () => window.confirm('Leave this sheet without saving your changes?'));
 
   const set = (key, patch) => { setError(null); setRows((all) => all.map((row) => (row.key === key ? { ...row, ...patch } : row))); };
   const add = (kind) => {

@@ -5,6 +5,7 @@ import { Loader2, Send, Sparkles, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import ItemCard, { Primary, Quiet } from './ItemCard';
 import { problemText, useLulia } from './LuliaContext';
+import { useClassContext } from '@/components/ClassContext';
 import { LaterList, waitingLine } from './LuliaToday';
 import BrowserTaskView from './BrowserTaskView';
 import { useBrowserTask } from './BrowserTaskContext';
@@ -144,6 +145,7 @@ function PrepareSwitch({ settings }) {
 export default function LuliaPanel() {
   const pathname = usePathname() || '';
   const lulia = useLulia();
+  const { activeClass } = useClassContext();
   const [open, setOpen] = useState(false);
   const browser = useBrowserTask();
   const [usingSite,setUsingSite] = useState(false);
@@ -230,7 +232,7 @@ export default function LuliaPanel() {
         )}
         {!besideList && items.map((item) => <ItemCard key={item.item_id} item={item} compact />)}
         {lulia.today && items.length === 0 && (
-          <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>You are caught up. Lulia will speak up when something changes.</p>
+          <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>You are caught up{activeClass ? ` in ${activeClass.name}` : ''}. Lulia will speak up when something changes.</p>
         )}
         {!besideList && <LaterList items={lulia.today?.later} />}
         {!usingSite && browser?.practiceData?.remember && browser.practiceData.insights?.length > 0 &&

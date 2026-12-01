@@ -3,13 +3,16 @@
 // school day shows the lesson from the approved Next Week plan, the materials
 // made for it, the day type, and the teacher's own notes, reminders, meetings
 // and events. The Month toggle shows the same days small; a day opens its week.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Upload, Plus, CalendarX } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { googleRequest, loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
+import { fromCalendar } from '@/lib/materialView.mjs';
+import { weekNamed } from '@/lib/schoolWeek.mjs';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
 import {
@@ -87,10 +90,10 @@ function LessonCard({ lesson, onOpen }) {
   );
 }
 
-function MaterialRow({ m }) {
+function MaterialRow({ m, week }) {
   const [letter, color, label] = materialKind(m.output_template_id, m.delivery);
   return (
-    <Link href={`/assignments/${m.assignment_id}`} title={`${label}: ${m.title || ''}`}
+    <Link href={`/assignments/${m.assignment_id}${fromCalendar(week)}`} title={`${label}: ${m.title || ''}`}
       className="cal-row flex items-center gap-2 rounded-[10px] px-2 py-1.5 mb-1.5"
       style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
       <span className="w-[22px] h-[22px] rounded-[7px] flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0"
@@ -169,7 +172,7 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
           <div className={LABEL} style={{ color: 'var(--text-light)' }}>Materials</div>
           {day.materials.length === 0
             ? <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>Nothing made for this day.</p>
-            : day.materials.map(m => <MaterialRow key={m.assignment_id} m={m} />)}
+            : day.materials.map(m => <MaterialRow key={m.assignment_id} m={m} week={iso(mondayOf(d))} />)}
         </div>
       )}
 
@@ -238,13 +241,22 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
   );
 }
 
+// The week that stands for a month in the address: the one with its 15th, which is always inside it.
+const midMonth = d => mondayOf(new Date(d.getFullYear(), d.getMonth(), 15));
+
 export default function CalendarPage() {
+  return <Suspense fallback={null}><TeacherCalendar /></Suspense>;
+}
+
+function TeacherCalendar() {
   const { activeClassId, classes, teacherId } = useClassContext();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
-  const [view, setView] = useState('week');
-  const [monday, setMonday] = useState(() => currentSchoolWeek());   // week view anchor
-  const [month, setMonth] = useState(() => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), 1); });
+  // The address keeps the week and the view, so a sheet's back link and another class's Calendar open on the same days.
+  const params = useSearchParams();
+  const [view, setView] = useState(() => (params.get('view') === 'month' ? 'month' : 'week'));
+  const [monday, setMonday] = useState(() => weekNamed(params.get('week')) || currentSchoolWeek());   // week view anchor
+  const [month, setMonth] = useState(() => { const t = weekNamed(params.get('week')) || new Date(); return new Date(t.getFullYear(), t.getMonth(), 1); });
   const [days, setDays] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -277,6 +289,15 @@ export default function CalendarPage() {
   }, [teacherId, activeClassId, startIso, endIso]);
 
   useEffect(() => { load(); }, [load]);
+
+  const shownIso = iso(view === 'week' ? monday : midMonth(month));
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (view === 'month') url.searchParams.set('view', 'month'); else url.searchParams.delete('view');
+    if (shownIso === iso(view === 'week' ? currentSchoolWeek() : midMonth(new Date()))) url.searchParams.delete('week');
+    else url.searchParams.set('week', shownIso);
+    if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+  }, [view, shownIso]);
 
   // Days off Lulia read from a school calendar in Drive, offered here where they go (Phase 79).
   const [driveCalendars, setDriveCalendars] = useState([]);

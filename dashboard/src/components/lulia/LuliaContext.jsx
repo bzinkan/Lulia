@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { useClassContext } from '@/components/ClassContext';
 import { connectAndReturn, copyClassLists, takeResume } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 
@@ -26,29 +27,38 @@ export function problemText(err) {
 
 /**
  * The morning note and the list, shared by the Dashboard and the Lulia panel so they
- * can never disagree. Read again on every page change, every few seconds while a
- * sheet is being made, and once more shortly after a shared mistake first appears
- * (its one-line explanation is written after the page has answered).
+ * can never disagree. They are the open class's; what waits in the teacher's other
+ * classes is a count on their tabs (`elsewhere`). Read again on every page change, every
+ * few seconds while a sheet is being made, and once more shortly after a shared mistake
+ * first appears (its one-line explanation is written after the page has answered).
  */
 export function LuliaProvider({ enabled = true, children }) {
   const pathname = usePathname() || '';
-  const [today, setToday] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const { activeClassId } = useClassContext();
+  // An answer is kept with the class it is for: another class's list is never shown, not even for a moment.
+  const [kept, setKept] = useState({ classId: null, today: null, failed: false });
+  const openClass = useRef(activeClassId);
+  openClass.current = activeClassId;
+  const mine = kept.classId === (activeClassId || null);
+  const today = mine ? kept.today : null;
+  const failed = mine && kept.failed;
   const labelled = useRef(new Set());
 
   const refresh = useCallback(async () => {
     if (!enabled) return null;
+    const classId = activeClassId || null;
+    const still = () => classId === (openClass.current || null);
     try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-      const data = await apiFetch(`/api/v1/lulia/today?tz=${encodeURIComponent(tz)}`);
-      setToday(data);
-      setFailed(false);
+      const params = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '' });
+      if (classId) params.set('class_id', classId);
+      const data = await apiFetch(`/api/v1/lulia/today?${params}`);
+      if (still()) setKept({ classId, today: data, failed: false });
       return data;
     } catch {
-      setFailed(true);
+      if (still()) setKept((now) => ({ classId, today: now.classId === classId ? now.today : null, failed: true }));
       return null;
     }
-  }, [enabled]);
+  }, [enabled, activeClassId]);
 
   useEffect(() => { refresh(); }, [refresh, pathname]);
 

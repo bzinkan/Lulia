@@ -52,7 +52,7 @@ function ClassroomStep({material, dueDate, dueTime, requestedCourse, requireCour
 export default function BrowserTaskView() {
   const {task,state,open,ready,className,classId,providers,growthProviders,linkError,extensionUpdateRequired,importProvider,closeImport,
     practiceData,practiceError,refreshPractice,showProviderSteps,clearProviderSteps,requestedSiteResult} = useBrowserTask();
-  const {classes,setActiveClassId} = useClassContext();
+  const {classes,enterClass} = useClassContext();
   const [message,setMessage] = useState('');
   const [importing,setImporting] = useState(false);
   const [practicePanel,setPracticePanel] = useState('');
@@ -71,7 +71,7 @@ export default function BrowserTaskView() {
   return <section className="space-y-3 text-sm" aria-label="Browser task">
     <label className="block font-semibold" htmlFor="browser-task-class">Class for this task</label>
     <select id="browser-task-class" className="w-full rounded-lg border border-[var(--border)] p-2"
-      disabled={busy} value={classId} onChange={event => setActiveClassId(event.target.value)}>
+      disabled={busy} value={classId} onChange={event => enterClass(event.target.value)}>
       {classes.map(c => <option key={c.class_id} value={c.class_id}>{[c.name,gradeLabel(c.grade_level)].filter(Boolean).join(' · ')}</option>)}
     </select>
     {state.messages.length === 0 && <p>Ask Lulia to find a teaching resource, use class results, or prepare an assignment.</p>}

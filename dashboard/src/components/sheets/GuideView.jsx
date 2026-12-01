@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, FileDown, Loader2, Presentation, Printer, RefreshCw } from 'lucide-react';
@@ -22,6 +22,8 @@ export default function GuideView({ assignment, back, onReload }) {
   const [notice, setNotice] = useState('');
   const [board, setBoard] = useState(false);
   const [chat, setChat] = useState([]);
+  const onPage = useRef(true);
+  useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
   const id = assignment.assignment_id;
   const making = assignment.status === 'generating';
   const failed = assignment.status === 'failed';
@@ -65,7 +67,8 @@ export default function GuideView({ assignment, back, onReload }) {
       const r = await apiFetch(`/api/v1/assignments/${id}/revise`, {
         method: 'POST', body: JSON.stringify({ action: 'regenerate', notes: notes || null }),
       });
-      router.push(`/assignments/${r.assignment_id}${back.search}`);
+      // Not when the teacher went to another class or page meanwhile.
+      if (onPage.current) router.push(`/assignments/${r.assignment_id}${back.search}`);
       return true;
     } catch (e) {
       const said = errorText(e, 'Lulia could not start that. Try again.');
