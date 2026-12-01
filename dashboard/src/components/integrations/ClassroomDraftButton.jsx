@@ -56,12 +56,31 @@ export default function ClassroomDraftButton({ assignmentId, title, classroom, p
   );
 }
 
-function DraftReview({ assignmentId, initialTitle, classroom, publication, onClose }) {
+/** Links one of the teacher's active Classroom courses to the Lulia class; null while they load. */
+export function LinkCourse({ courses, busy, onLink }) {
+  const [pick, setPick] = useState('');
+  return (
+    <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
+      <p>Link a Classroom course to this Lulia class.</p>
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="Classroom course for this class" className="rounded-lg border border-stone-300 bg-white p-2 text-sm"
+          value={pick} onChange={(event) => setPick(event.target.value)} disabled={busy || !courses}>
+          <option value="">{!courses ? 'Loading your courses…' : courses.length ? 'Choose a course' : 'No active courses'}</option>
+          {(courses || []).map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
+        </select>
+        <button type="button" className={button} disabled={busy || !pick} onClick={() => onLink(pick)}>Use this course</button>
+      </div>
+    </div>
+  );
+}
+
+/** One material's draft. `initialCourse` and `uncertain` open it on a draft Google never confirmed. */
+export function DraftReview({ assignmentId, initialTitle, classroom, publication, initialCourse = null, uncertain = false, onClose }) {
   const dialog = useRef(null);
   const [courses, setCourses] = useState([]);
   const [attachments, setAttachments] = useState([]);
   const [version, setVersion] = useState(null);
-  const [selectedCourse, setCourse] = useState(null);
+  const [selectedCourse, setCourse] = useState(initialCourse);
   const [attachment, setAttachment] = useState('');
   const [title, setTitle] = useState((initialTitle || 'Material').slice(0, 200));
   const [loading, setLoading] = useState(true);
@@ -71,13 +90,12 @@ function DraftReview({ assignmentId, initialTitle, classroom, publication, onClo
   const [preview, setPreview] = useState(null);
   const [due, setDue] = useState(publication?.dueDate ? publication.dueDate + 'T' + (publication.dueTime || '23:59') : '');
   const [loadPreview, setLoadPreview] = useState(0);
-  const [needsRecovery, setNeedsRecovery] = useState(false);
+  const [needsRecovery, setNeedsRecovery] = useState(uncertain);
   const [checkedCourse, setCheckedCourse] = useState(false);
   const [foundLink, setFoundLink] = useState('');
   const [notice, setNotice] = useState('');
   const [classId, setClassId] = useState(null);
   const [activeCourses, setActiveCourses] = useState(null);
-  const [pick, setPick] = useState('');
   const prepared = useRef(false);
   const path = '/classroom/drafts/' + encodeURIComponent(assignmentId);
   const wantsPublication = Boolean(publication);
@@ -130,7 +148,7 @@ function DraftReview({ assignmentId, initialTitle, classroom, publication, onClo
     return () => controller.abort();
   }, [loading, courses.length, classId, activeCourses, requireChoice]);
 
-  async function linkCourse() {
+  async function linkCourse(pick) {
     if (!pick || !classId || busy) return;
     setBusy(true);
     setError(null);
@@ -282,17 +300,7 @@ function DraftReview({ assignmentId, initialTitle, classroom, publication, onClo
               </select>
             </label>
             {!loading && offerLink && (classId ? (
-              <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
-                <p>Link a Classroom course to this Lulia class.</p>
-                <div className="flex flex-wrap gap-2">
-                  <select aria-label="Classroom course for this class" className="rounded-lg border border-stone-300 bg-white p-2 text-sm"
-                    value={pick} onChange={(event) => setPick(event.target.value)} disabled={busy || !activeCourses}>
-                    <option value="">{!activeCourses ? 'Loading your courses…' : activeCourses.length ? 'Choose a course' : 'No active courses'}</option>
-                    {(activeCourses || []).map((item) => <option key={item.id} value={item.id}>{item.name}{item.section ? ` — ${item.section}` : ''}</option>)}
-                  </select>
-                  <button type="button" className={button} disabled={busy || !pick} onClick={linkCourse}>Use this course</button>
-                </div>
-              </div>
+              <LinkCourse courses={activeCourses} busy={busy} onLink={linkCourse} />
             ) : (
               <p className="text-sm">This material is not in a class yet. Print it for a class first, then send it to that class&apos;s Classroom course.</p>
             ))}
