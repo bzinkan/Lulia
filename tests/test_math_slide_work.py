@@ -2,7 +2,7 @@ import io
 import pytest
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
-from pptx.util import Inches
+
 
 from src.lms_agents.tools import assignment_pptx, slide_html_builder, student_slides
 
@@ -40,28 +40,36 @@ def test_math_google_slides_have_editable_steps_and_a_separate_final_answer(temp
     assert any("common denominator" in text for text in editable_text(slides[0]))
     assert any("measurements" in text for text in editable_text(slides[1]))
     for slide in slides:
-        fields = [shape for shape in slide.shapes if shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and shape.has_text_frame and shape.text]
-        steps = [shape for shape in fields if shape.text == "Type here."]
-        answer = [shape for shape in fields if shape.text == "Type your final answer."]
-        assert len(steps) == 3 and len(answer) == 1
-        assert steps[1].height >= Inches(0.9)
-        for earlier, later in zip(steps, steps[1:] + answer):
-            assert earlier.top + earlier.height <= later.top
+        fields = [shape for shape in slide.shapes if shape.name.startswith("math-")]
+        assert all(shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and shape.has_text_frame and not shape.text for shape in fields)
+        assert {name.name for name in fields} >= {"math-step1", "math-step3"}
+        work = next(shape for shape in fields if shape.name == "math-step3")
+        answer = [shape for shape in fields if shape.name.startswith("math-answer")]
+        assert answer and all(shape.top >= work.top + work.height for shape in answer)
         assert "Final answer" in editable_text(slide)
         assert all("SECRET" not in text for text in editable_text(slide))
+
+
+def both_fraction_fields_are_blank(html):
+    import re
+
+    return all(re.search(rf'data-field="math-answer-{part}"[^>]*></div>', html)
+               for part in ("numerator", "denominator"))
 
 
 def test_student_previews_show_the_steps_and_refresh_old_cached_math_files():
     row = row_for()
     html, _ = student_slides.student_slides_html(row)
-    assert html.count("Show your work") == html.count("Final answer") == 2
+    assert html.count(">Show your work</div>") == html.count(">Final answer</div>") == 2
     assert "common denominator" in html and "measurements" in html and "SECRET" not in html
-    assert student_slides.drive_variant(row) == "chromebook-s4"
-    assert student_slides.slides_key("assignment", row) == "assignments/assignment/v1/student-slides.s4.pptx"
+    assert student_slides.drive_variant(row) == "chromebook-s6"
+    assert student_slides.slides_key("assignment", row) == "assignments/assignment/v1/student-slides.s6.pptx"
+    assert both_fraction_fields_are_blank(html) and "Type your final answer." not in html
 
     slides = slide_html_builder.deck_slides(row["content_json"], row["work_order"])
     questions = [slide["body"] for slide in slides if slide["kind"] == "practice"]
     assert "common denominator" in questions[0] and "measurements" in questions[1]
+    assert both_fraction_fields_are_blank(questions[0])
     assert all("Show your work" in html and "Final answer" in html and "SECRET" not in html for html in questions)
 
 
@@ -77,7 +85,7 @@ def test_non_math_and_teacher_key_keep_their_response_layout():
 
 
 
-@pytest.mark.parametrize("template,expected_variant", [("worksheet", "classroom-s4"), ("slide_deck", "classroom-deck-m")])
+@pytest.mark.parametrize("template,expected_variant", [("worksheet", "classroom-s6"), ("slide_deck", "classroom-deck-2")])
 def test_classroom_draft_uploads_native_slides_with_editable_math_steps(monkeypatch, template, expected_variant):
     import asyncio
     from types import SimpleNamespace
@@ -125,8 +133,11 @@ def test_classroom_draft_uploads_native_slides_with_editable_math_steps(monkeypa
     assert b'application/vnd.google-apps.presentation' in body
     pptx, _, _ = body[body.index(b"PK\x03\x04"):].rpartition(b"\r\n--")
     slides = Presentation(io.BytesIO(pptx)).slides
-    practice = [editable_text(slide) for slide in slides if "Show your work" in editable_text(slide)]
-    assert len(practice) == 2 and all("Type your final answer." in slide for slide in practice)
+    practice = [slide for slide in slides if "Show your work" in editable_text(slide)]
+    assert len(practice) == 2
+    assert any(shape.name == "math-answer-numerator" and shape.has_text_frame for shape in practice[0].shapes)
+    assert all(not shape.text for slide in practice for shape in slide.shapes if shape.name.startswith("math-"))
+    assert all("SECRET" not in text for slide in slides for text in editable_text(slide))
     assert classroom_request["json"]["materials"] == [{
         "driveFile": {"driveFile": {"id": "native-slides"}, "shareMode": "STUDENT_COPY"},
     }]
@@ -170,7 +181,7 @@ def test_long_multiline_question_leaves_the_last_choice_visible():
 
 def test_existing_math_deck_preview_uses_current_layout_without_changing_saved_html():
     row = row_for("slide_deck")
-    original = "<div>Your answer</div>"
+    original = '<div class="math-work">Type your answer.</div>'
     refreshed = slide_html_builder.current_student_deck_preview(row, original)
     assert refreshed.count("Show your work") == 2
     assert "Final answer" in refreshed and "SECRET" not in refreshed
@@ -178,3 +189,22 @@ def test_existing_math_deck_preview_uses_current_layout_without_changing_saved_h
     assert slide_html_builder.current_student_deck_preview(row, refreshed) == refreshed
     other_subject = row_for("slide_deck", "Science")
     assert slide_html_builder.current_student_deck_preview(other_subject, original) == original
+
+
+@pytest.mark.parametrize("template", ["worksheet", "slide_deck"])
+def test_fraction_work_fields_start_blank_and_are_native_shapes(template):
+    row = row_for(template)
+    row["content_json"]["questions"][0]["question_text"] = "Find 2/3 + 3/8. Write your answer as a mixed number."
+    build = student_slides.build_student_slides_bytes if template == "worksheet" else assignment_pptx.build_editable_pptx_bytes
+    original = Presentation(io.BytesIO(build(row, pictures=False)[0]))
+    slides = [slide for slide in original.slides if "Show your work" in editable_text(slide)]
+    fractions, geometry = [
+        {shape.name: shape for shape in slide.shapes if shape.has_text_frame and shape.name.startswith("math-")}
+        for slide in slides
+    ]
+    assert fractions["math-answer-numerator"].top < fractions["math-answer-denominator"].top
+    assert fractions["math-answer-whole"].left < fractions["math-answer-numerator"].left
+    assert len([name for name in fractions if name.startswith("math-step2-")]) == 4
+    assert "math-answer" in geometry
+    assert all(shape.text == "" for fields in (fractions, geometry) for shape in fields.values())
+    assert all("SECRET" not in text for slide in original.slides for text in editable_text(slide))

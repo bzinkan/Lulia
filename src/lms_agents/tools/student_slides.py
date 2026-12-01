@@ -113,7 +113,7 @@ def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
     content = row.get("content_json") or {}
-    return layout + 2 if practice.uses_math_work(content, row.get("work_order") or {}) else layout
+    return layout + practice.MATH_STUDENT_LAYOUT_OFFSET if practice.uses_math_work(content, row.get("work_order") or {}) else layout
 
 
 def drive_variant(row: dict) -> str:
@@ -122,7 +122,7 @@ def drive_variant(row: dict) -> str:
     return variant + "-a" if encoded_art(row.get("content_json")) else variant
 
 
-def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[bytes, int]:
+def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math: str | None = None) -> tuple[bytes, int]:
     """(pptx bytes, slide count) of a sheet as a typing activity. SYNC: call via a thread."""
     from pptx import Presentation
     from pptx.util import Inches
@@ -136,7 +136,7 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
     if not questions:
         raise StudentSlidesUnavailable("This sheet has no questions to put on slides.")
     order = row.get("work_order") or {}
-    math_work = practice.uses_math_work(row["content_json"], order)
+    math_work = legacy_math != "single" and practice.uses_math_work(row["content_json"], order)
     grade = order.get("grade_level") or ""
     drawn = {}
     if pictures:
@@ -189,7 +189,8 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
         if math_work:
             text_w = practice.math_prompt_width(width, text, picture is not None)
-            question_height = practice.QUESTION_BOTTOM - 0.9
+            layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
+            question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
         else:
             text_w = width * (0.55 if picture else 1.0)
@@ -199,7 +200,7 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True) -> tuple[byt
         if picture:
             _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height)
         if math_work:
-            add_math_work(slide, practice.math_steps(text, parts["title"], grade=grade))
+            add_math_work(slide, layout, legacy=legacy_math == "steps")
         else:
             _answer_box(slide, 0.6, 4.5, width, 2.4)
 
@@ -240,25 +241,6 @@ def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
     return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
 
 
-def _html_math_work(prompts: tuple[str, str, str]) -> str:
-    x, response_x = practice.WORK_MARGIN, practice.RESPONSE_LEFT
-    label_w, response_w = response_x - x - 0.18, SLIDE_W - response_x - x
-    middle = "justify-content:center"
-    content = _html_box(x, practice.WORK_TOP, label_w, 0.36,
-                        _html_text([(practice.WORK_HEADING, 19, True, TEAL)]))
-    for n, (prompt, (y, height)) in enumerate(zip(prompts, practice.STEP_FIELDS), 1):
-        content += _html_box(x, y, label_w, height, _html_text([(f"{n}. {prompt}", 16, False, INK)]),
-                             style=middle)
-        content += _html_box(response_x, y, response_w, height, _html_text([(practice.STEP_PLACEHOLDER, 17, False, GREY)]),
-                             "ss-answer ss-step", style="justify-content:flex-start;padding-top:.65cqw")
-    y, height = practice.ANSWER_FIELD
-    content += _html_box(x, y, label_w, height, _html_text([(practice.FINAL_ANSWER, 18, True, TEAL)]),
-                         style=middle)
-    content += _html_box(response_x, y, response_w, height,
-                         _html_text([(practice.ANSWER_PLACEHOLDER, 17, False, GREY)]), "ss-answer")
-    return content
-
-
 def student_slides_html(row: dict) -> tuple[str, int]:
     """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
     preview on the material's page (Phase 105): the same parts in the same places, drawings
@@ -268,6 +250,7 @@ def student_slides_html(row: dict) -> tuple[str, int]:
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools import template_renderer as tr
     from src.lms_agents.tools.assignment_docx import _work_order
+    from src.lms_agents.tools.slide_html_builder import MATH_WORK_CSS, math_work_html
     from src.lms_agents.tools.visual_images import sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
@@ -333,9 +316,10 @@ def student_slides_html(row: dict) -> tuple[str, int]:
         text = q.get("text") or ""
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(drawing))
-            question_height = practice.QUESTION_BOTTOM - 0.9
+            layout = practice.math_work_layout(text, parts["title"], grade=grade)
+            question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
-            response = _html_math_work(practice.math_steps(text, parts["title"], grade=grade))
+            response = math_work_html(layout)
         else:
             text_w = width * (0.55 if drawing else 1.0)
             size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
@@ -358,7 +342,7 @@ def student_slides_html(row: dict) -> tuple[str, int]:
     )
     page = (
         '<!DOCTYPE html><html><head><meta charset="utf-8">' + css + SCREEN_CSS
-        + "<style>html,body{margin:0!important;padding:0!important;background:#EFE9E1!important;}"
+        + "<style>" + MATH_WORK_CSS + "html,body{margin:0!important;padding:0!important;background:#EFE9E1!important;}"
         ".ss-deck{display:flex;flex-direction:column;gap:18px;padding:18px;max-width:960px;margin:0 auto;}"
         ".ss-slide{position:relative;aspect-ratio:16/9;background:#fff;border-radius:10px;overflow:hidden;"
         "box-shadow:0 2px 10px rgba(60,40,20,.15);container-type:inline-size;font-family:Arial,Helvetica,sans-serif;}"

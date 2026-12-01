@@ -51,7 +51,7 @@ def test_the_slides_preview_shows_the_same_slides_with_no_answers():
     assert count == 5 and html.count('class="ss-slide"') == 5          # cover, the reading, two questions, done
     assert "Type your name." in html and "Answer each question." in html
     assert "Mapping the park" in html and "1. The park map uses a grid." in html
-    assert "In which quadrant is the point (-4, 2)?" in html and html.count("Type your final answer.") == 2
+    assert "In which quadrant is the point (-4, 2)?" in html and html.count('data-field="math-answer"') == 2
     assert "Question 2" in html and "turn it in" in html and "5 / 5" in html
     assert "Quadrant II" not in html and "8 units" not in html
 

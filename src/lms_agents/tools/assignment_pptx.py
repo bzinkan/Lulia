@@ -54,7 +54,7 @@ def slides_export_variant(row: dict, variant: str) -> str:
     """Use a fresh cached file for student decks that now include math work space."""
     content = row.get("content_json")
     if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
-        return f"{variant}-m"
+        return variant + practice.MATH_DRIVE_SUFFIX
     return variant
 
 
@@ -98,7 +98,7 @@ def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
 # ---------------------------------------------------------------------------
 STYLES = ("editable", "pictures")
 EDITABLE_LAYOUT = 1        # raise when the layout changes, so cached files are built again
-SLIDE_W, SLIDE_H = 13.333, 7.5
+SLIDE_W, SLIDE_H = practice.SLIDE_W, practice.SLIDE_H
 TEAL, INK, GREY, CORAL, PAPER = "2F6F78", "2B2622", "6B625B", "C4553F", "F4EEE4"
 
 
@@ -249,11 +249,12 @@ def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
     return shape
 
 
-def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, size: int = 20, top: bool = False):
-    """A bordered box with a line of grey text the student replaces by typing."""
+def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, size: int = 20,
+                top: bool = False, name: str = "", centered: bool = False):
+    """A bordered native text shape the student can type in."""
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
-    from pptx.enum.text import MSO_ANCHOR
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     from pptx.util import Inches, Pt
 
     box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
@@ -268,27 +269,47 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
         frame.vertical_anchor = MSO_ANCHOR.TOP
     frame.margin_left = frame.margin_right = Inches(0.15)
     p = frame.paragraphs[0]
-    run = p.add_run()
-    run.text = prompt
-    run.font.size = Pt(size)
-    run.font.name = "Arial"
-    run.font.color.rgb = RGBColor.from_string("9C948C")
+    if name:
+        box.name = name
+        frame.margin_top = frame.margin_bottom = Inches(0.035)
+    if centered:
+        frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p.alignment = PP_ALIGN.CENTER
+    p.font.size = Pt(size)
+    p.font.name = "Arial"
+    p.font.color.rgb = RGBColor.from_string(INK)
+    if prompt:
+        run = p.add_run()
+        run.text = prompt
+        run.font.color.rgb = RGBColor.from_string("9C948C")
     return box
 
 
-def add_math_work(slide, prompts: tuple[str, str, str]) -> None:
-    """Place instructions beside independently editable, bordered response shapes."""
-    margin, response_left = practice.WORK_MARGIN, practice.RESPONSE_LEFT
-    label_width = response_left - margin - 0.18
-    response_width = SLIDE_W - response_left - margin
-    _textbox(slide, margin, practice.WORK_TOP, label_width, 0.36,
-             [(practice.WORK_HEADING, 19, True, TEAL)])
-    for n, (prompt, (y, height)) in enumerate(zip(prompts, practice.STEP_FIELDS), 1):
-        _textbox(slide, margin, y, label_width, height, [(f"{n}. {prompt}", 16, False, INK)], anchor="middle")
-        _answer_box(slide, response_left, y, response_width, height, practice.STEP_PLACEHOLDER, size=17, top=True)
-    y, height = practice.ANSWER_FIELD
-    _textbox(slide, margin, y, label_width, height, [(practice.FINAL_ANSWER, 18, True, TEAL)], anchor="middle")
-    _answer_box(slide, response_left, y, response_width, height, practice.ANSWER_PLACEHOLDER, size=17)
+def add_math_work(slide, layout: practice.MathWork, *, legacy: bool = False) -> None:
+    """Place instructions and fraction bars beside independently editable shapes."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+
+    margin, label_width = practice.WORK_MARGIN, practice.LABEL_WIDTH
+    _textbox(slide, margin, layout.heading_top, label_width, 0.38, [(practice.WORK_HEADING, 19, True, TEAL)])
+    for row in layout.rows:
+        final = row.label == practice.FINAL_ANSWER
+        _textbox(slide, margin, row.y, label_width, row.height,
+                 [(row.label, 18 if final else 16, final, TEAL if final else INK)], anchor="middle")
+        for part in row.parts:
+            rect = (part.x, part.y, part.width, part.height)
+            if part.symbol is None:
+                prompt = (practice.ANSWER_PLACEHOLDER if final else practice.STEP_PLACEHOLDER) if legacy else ""
+                _answer_box(slide, *rect, prompt, size=17, top=not final, name="" if legacy else part.name,
+                            centered=part.width <= practice.FRACTION_WIDTH)
+            elif part.symbol:
+                _textbox(slide, *rect, [(part.symbol, 20, True, INK)], align="center", anchor="middle")
+            else:
+                bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *(Inches(v) for v in rect))
+                bar.fill.solid()
+                bar.fill.fore_color.rgb = RGBColor.from_string(INK)
+                bar.line.fill.background()
 
 
 def _place_picture(slide, picture, x, y, w, h) -> None:
@@ -373,11 +394,11 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
 
         if show_work:
             text_w = practice.math_prompt_width(width, s["text"], picture is not None)
-            question_height = practice.QUESTION_BOTTOM - top
+            layout = practice.math_work_layout(s["text"], content.get("title") or "", grade=work_order["grade_level"])
+            question_height = layout.question_bottom - top
             size = practice.math_prompt_size(s["text"], text_w, question_height)
             _textbox(slide, margin, top, text_w, question_height, [(s["text"], size, False, INK)])
-            add_math_work(slide, practice.math_steps(s["text"], content.get("title") or "",
-                                                    grade=work_order["grade_level"]))
+            add_math_work(slide, layout)
         elif kind == "title":
             title_width = 6.8 if cover_art else width
             sizes = ((40, 42), (80, 34), (999, 28)) if cover_art else ((40, 54), (80, 44), (999, 36))
@@ -435,7 +456,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
                     _textbox(slide, margin + col * width / 2, top, width / 2 - 0.2, SLIDE_H - top - 0.4,
                              [(f"{n}.  {a}", size, False, INK) for n, a in chunk])
         if picture is not None:
-            bottom = practice.QUESTION_BOTTOM if show_work else SLIDE_H - 0.4
+            bottom = layout.question_bottom if show_work else SLIDE_H - 0.4
             _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
         if teacher and s["notes"]:
             slide.notes_slide.notes_text_frame.text = s["notes"]
@@ -489,7 +510,7 @@ def ensure_pptx(
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
     if slides_export_variant(row, variant) != variant:
-        key = key.removesuffix(".pptx") + ".math.pptx"
+        key = key.removesuffix(".pptx") + ".math2.pptx"
     if editable:
         key = key[: -len(".pptx")] + f".edit{EDITABLE_LAYOUT}.pptx"
     bucket = bucket_name()

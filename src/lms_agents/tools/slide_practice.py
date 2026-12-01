@@ -2,19 +2,28 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from textwrap import wrap
 
 WORK_HEADING = "Show your work"
 FINAL_ANSWER = "Final answer"
 STEP_PLACEHOLDER = "Type here."
 ANSWER_PLACEHOLDER = "Type your final answer."
-MATH_DIRECTIONS = "Fill in each step. Type your final answer in the last box."
+MATH_DIRECTIONS = "Fill in each step. Put your result in the Final answer section."
+SLIDE_W, SLIDE_H = 13.333, 7.5
+MATH_LAYOUT_MARKER = 'data-math-work="2"'
+MATH_DRIVE_SUFFIX = "-2"
+MATH_STUDENT_LAYOUT_OFFSET = 4
 QUESTION_BOTTOM = 3.18
+FRACTION_QUESTION_BOTTOM = 2.62
 WORK_TOP = 3.32
 WORK_MARGIN = 0.6
 RESPONSE_LEFT = 5.0
 STEP_FIELDS = ((3.72, 0.63), (4.47, 1.02), (5.61, 0.63))
 ANSWER_FIELD = (6.36, 0.62)
+RESPONSE_WIDTH = SLIDE_W - RESPONSE_LEFT - WORK_MARGIN
+LABEL_WIDTH = RESPONSE_LEFT - WORK_MARGIN - 0.18
+FRACTION_WIDTH = 1.18
 
 _MATH_STANDARD = re.compile(
     r"^CCSS\.MATH\b|^(?:K|\d{1,2})\.(?:CC|OA|NBT|NF|MD|G|RP|NS|EE|SP|F)\.|^(?:A|F|G|N|S)-[A-Z]+[.\d]",
@@ -43,6 +52,117 @@ _OPERATION = re.compile(
     r"\b(?:add(?:ing|ition)?|subtract(?:ing|ion)?|multiply|multiplying|multiplication|divide|"
     r"dividing|division|sum|product|quotient|difference)\b|\d\s*[+×÷−]\s*\d", re.I,
 )
+
+
+@dataclass(frozen=True)
+class ResponsePart:
+    """Position of an editable input, operator or fraction bar in slide inches."""
+    name: str
+    x: float
+    y: float
+    width: float
+    height: float
+    symbol: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkRow:
+    label: str
+    y: float
+    height: float
+    parts: tuple[ResponsePart, ...]
+
+
+@dataclass(frozen=True)
+class MathWork:
+    question_bottom: float
+    heading_top: float
+    rows: tuple[WorkRow, ...]
+
+
+def _fraction(x: float, y: float, name: str) -> tuple[ResponsePart, ...]:
+    return (
+        ResponsePart(name + "-numerator", x, y, FRACTION_WIDTH, 0.41),
+        ResponsePart("", x, y + 0.455, FRACTION_WIDTH, 0.035, ""),
+        ResponsePart(name + "-denominator", x, y + 0.535, FRACTION_WIDTH, 0.41),
+    )
+
+
+def _fraction_operations(question: str) -> list[str]:
+    return [name for name, pattern in (
+        ("Add", _ADD), ("Subtract", _SUBTRACT), ("Multiply", _MULTIPLY), ("Divide", _DIVIDE),
+    ) if pattern.search(question)]
+
+
+def math_work_layout(question: str, topic: str = "", *, grade: str = "", structured: bool = True) -> MathWork:
+    from src.lms_agents.tools.answer_rules import forms_asked
+
+    prompts = math_steps(question, topic, grade=grade)
+    denominators = _DENOMINATOR.findall(question)
+    operations = _fraction_operations(question)
+    forms = forms_asked(question)
+    fraction_task = (
+        structured and len(denominators) == 2 and len(operations) == 1
+        and not _COMPARE.search(question)
+        and not re.search(r"\b\d+\s+\d+\s*[/⁄]\s*\d+", question)
+        and not re.search(r"\b(?:decimal|percent|estimate|round|select|choices?)\w*\b", question, re.I)
+    )
+    if not fraction_task:
+        steps = tuple(
+            WorkRow(f"{n}. {prompt}", y, height, (ResponsePart(f"math-step{n}", RESPONSE_LEFT, y, RESPONSE_WIDTH, height),))
+            for n, (prompt, (y, height)) in enumerate(zip(prompts, STEP_FIELDS), 1)
+        )
+        y, height = ANSWER_FIELD
+        return MathWork(QUESTION_BOTTOM, WORK_TOP, steps + (
+            WorkRow(FINAL_ANSWER, y, height, (ResponsePart("math-answer", RESPONSE_LEFT, y, RESPONSE_WIDTH, height),)),
+        ))
+
+    operation = operations[0]
+    x = RESPONSE_LEFT
+    y1, y2, y3, final_y = 3.2, 3.84, 4.91, 6.03
+    if operation in ("Add", "Subtract"):
+        same = denominators[0] == denominators[1]
+        first = "Write the shared denominator." if same else "Find a common denominator."
+        second = "Copy both fractions." if same else "Rewrite both fractions with that denominator."
+        third = f"{operation} the numerators. Keep the denominator."
+        op = "+" if operation == "Add" else "−"
+        first_width = FRACTION_WIDTH
+    else:
+        first, second, third = (
+            ("Write what you need to find.", "Write the fractions you are multiplying.",
+             "Multiply the numerators and the denominators.")
+            if operation == "Multiply" else
+            ("Write the division expression.", "Rewrite as multiplication by the reciprocal.",
+             "Multiply the numerators and the denominators.")
+        )
+        op = "×"
+        first_width = RESPONSE_WIDTH
+
+    whole = "math-answer-whole"
+    if "mixed" in forms:
+        final = (ResponsePart(whole, x, final_y + 0.26, FRACTION_WIDTH, 0.42),
+                 *_fraction(x + 1.39, final_y, "math-answer"))
+    else:
+        final = (
+            *_fraction(x, final_y, "math-answer"),
+            ResponsePart("", x + 1.25, final_y + 0.26, 0.63, 0.42, "or"),
+            ResponsePart(whole, x + 1.96, final_y + 0.26, FRACTION_WIDTH, 0.42),
+            ResponsePart("", x + 3.2, final_y + 0.26, 2.3, 0.42, "whole number"),
+        )
+    return MathWork(FRACTION_QUESTION_BOTTOM, 2.77, (
+        WorkRow(f"1. {first}", y1, 0.52, (ResponsePart("math-step1", x, y1, first_width, 0.52),)),
+        WorkRow(f"2. {second}", y2, 0.945, (
+            *_fraction(x, y2, "math-step2-left"),
+            ResponsePart("", x + 1.23, y2 + 0.26, 0.54, 0.42, op),
+            *_fraction(x + 1.82, y2, "math-step2-right"),
+        )),
+        WorkRow(f"3. {third}", y3, 0.945, (
+            ResponsePart("math-step3", x, y3, RESPONSE_WIDTH - 1.88, 0.945),
+            ResponsePart("", x + RESPONSE_WIDTH - 1.80, y3 + 0.26, 0.54, 0.42, "="),
+            *_fraction(x + RESPONSE_WIDTH - FRACTION_WIDTH, y3, "math-step3-result"),
+        )),
+        WorkRow(FINAL_ANSWER, final_y, 0.945, final),
+    ))
 
 
 def uses_math_work(content: dict, work_order: dict) -> bool:
@@ -100,9 +220,7 @@ def math_steps(question: str, topic: str = "", *, grade: str = "") -> tuple[str,
         return ("Write the values you need to compare.", "Show how you compared them.",
                 "Record what your comparison tells you.")
     if _FRACTION.search(question):
-        operations = [name for name, pattern in (
-            ("Add", _ADD), ("Subtract", _SUBTRACT), ("Multiply", _MULTIPLY), ("Divide", _DIVIDE),
-        ) if pattern.search(question)]
+        operations = _fraction_operations(question)
         if operations in (["Add"], ["Subtract"]):
             denominators = _DENOMINATOR.findall(question)
             shared = len(denominators) > 1 and len(set(denominators)) == 1

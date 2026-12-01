@@ -72,7 +72,7 @@ def _context(teacher_id: str, class_id: str) -> dict:
             if row["class_id"] == class_id:
                 courses[row["external_id"]] = row["name"]
         cur.execute(
-            """SELECT x.google_file_id, a.assignment_id::text AS assignment_id, a.title, a.class_id::text AS class_id
+            """SELECT x.google_file_id, x.variant, a.assignment_id::text AS assignment_id, a.title, a.class_id::text AS class_id
                  FROM google_exports x
                  JOIN assignments a ON a.assignment_id = x.assignment_id AND a.teacher_id = x.teacher_id
                 WHERE x.teacher_id=%s AND x.kind='slides' AND x.variant ~ %s
@@ -428,7 +428,13 @@ async def _questions(drive, sheet: dict, row: dict, work: dict, files: dict) -> 
             given = await _file_bytes(drive, found) if found else None
         except SyncError as exc:
             log.info(f"[classroom_work] the class's own slides were not readable: {exc.code}")
-    questions = await asyncio.to_thread(slide_answers.questions_for, row, given)
+    variant = str(files.get(given_id, {}).get("variant") or "")
+    legacy_math = None
+    if re.fullmatch(r"(?:chromebook|classroom)-s[34](?:-a)?", variant):
+        legacy_math = "steps"
+    elif re.fullmatch(r"(?:chromebook|classroom)(?:-s[12])?(?:-a)?", variant):
+        legacy_math = "single"
+    questions = await asyncio.to_thread(slide_answers.questions_for, row, given, legacy_math=legacy_math)
     if not questions:
         raise SyncError("no_questions", "Lulia could not find the questions on these slides.", 422)
     if len(_TEMPLATES) > 50:
