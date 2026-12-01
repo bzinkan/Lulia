@@ -1,0 +1,676 @@
+"""Student slides turned in on Google Classroom: what was typed, whose it is, the draft grade, the score sent back (Phase 126)."""
+from __future__ import annotations
+
+import io
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from psycopg2.extras import Json
+
+pytest.importorskip("pptx")
+
+from pptx import Presentation  # noqa: E402
+from pptx.util import Emu, Inches  # noqa: E402
+
+from src.lms_agents.crews import grading_crew  # noqa: E402
+from src.lms_agents.tools import classroom_work as work  # noqa: E402
+from src.lms_agents.tools import google_integration_sync as sync  # noqa: E402
+from src.lms_agents.tools import slide_answers as sa  # noqa: E402
+from src.lms_agents.tools.google_connections import GoogleConnectionError  # noqa: E402
+from src.lms_agents.tools.student_slides import build_student_slides_bytes  # noqa: E402
+
+BASE = "/api/v1/integrations/google/classroom/work"
+
+SCIENCE = {
+    "title": "Plant cells",
+    "questions": [
+        {"question_number": 1, "question_text": "Which part of a plant cell makes food from sunlight?", "standard_code": "5.LS.1"},
+        {"question_number": 2, "question_text": "How many cells are shown in the drawing of the leaf?", "standard_code": "5.LS.1"},
+        {"question_number": 3, "question_text": "Who looked at cork through a microscope first?", "standard_code": "5.LS.1"},
+    ],
+}
+SCIENCE_KEY = {"answer_key": [
+    {"question_number": 1, "correct_answer": "chloroplast", "points": 2},
+    {"question_number": 2, "correct_answer": "12", "points": 1},
+    {"question_number": 3, "correct_answer": "Robert Hooke", "points": 1},
+]}
+MATH = {
+    "title": "Adding fractions",
+    "questions": [
+        {"question_number": 1, "question_text": "Add 1/4 + 2/4.", "standard_code": "4.NF.3"},
+        {"question_number": 2, "question_text": "What is 3/8 + 4/8?", "standard_code": "4.NF.3"},
+    ],
+}
+MATH_KEY = {"answer_key": [{"question_number": 1, "correct_answer": "3/4", "points": 1},
+                           {"question_number": 2, "correct_answer": "7/8", "points": 1}]}
+
+
+def _row(content=SCIENCE, subject="Science", key=SCIENCE_KEY):
+    return {"output_template_id": "worksheet", "content_json": content, "answer_key": key, "title": content["title"],
+            "work_order": {"subject": subject, "grade_level": "5", "delivery": "student_slides"}, "version": 1}
+
+
+def _given(row):
+    return build_student_slides_bytes(row, pictures=False)[0]
+
+
+def _slide(prs, number):
+    return next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text.strip() == f"Question {number}" for sh in s.shapes))
+
+
+def _boxes(slide):
+    return [sh for sh in slide.shapes if sh.has_text_frame and sa._prompt_kind(sh.text_frame.text)]
+
+
+def _copy(row, answers=None, *, steps=None, change=None, name="Ava Stone"):
+    """A student's copy: the class's file with boxes typed over, then ``change(presentation)``."""
+    prs = Presentation(io.BytesIO(_given(row)))
+    for shape in prs.slides[0].shapes:
+        if shape.has_text_frame and shape.text_frame.text == "Type your name.":
+            shape.text_frame.text = name
+    for number, lines in (steps or {}).items():
+        boxes = [b for b in _boxes(_slide(prs, number)) if sa._prompt_kind(b.text_frame.text) == sa.STEP]
+        for box, line in zip(boxes, lines):
+            box.text_frame.text = line
+    for number, text in (answers or {}).items():
+        box = next(b for b in _boxes(_slide(prs, number)) if sa._prompt_kind(b.text_frame.text) == sa.ANSWER)
+        box.text_frame.text = text
+    if change:
+        change(prs)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+def _read(row, data):
+    return sa.read_answers(data, sa.questions_for(row, _given(row)))
+
+
+# ---------------------------------------------------------------------------
+# Reading what was typed
+# ---------------------------------------------------------------------------
+def test_typed_answers_are_read_and_the_name_is_not():
+    read = _read(_row(), _copy(_row(), {1: "Chloroplast", 2: " 12 ", 3: "Robert\vHooke"}))
+    assert read.answers == {1: "Chloroplast", 2: "12", 3: "Robert Hooke"}
+    assert read.notes == {} and read.found == 3
+    assert "Ava" not in str(read)
+
+
+def test_an_untouched_box_is_blank_and_says_so():
+    read = _read(_row(), _copy(_row(), {1: "chloroplast"}))
+    assert read.answers == {1: "chloroplast", 2: "", 3: ""}
+    assert read.notes == {2: [sa.NOTHING], 3: [sa.NOTHING]}
+
+
+@pytest.mark.parametrize("left, want, flagged", [
+    ("Type your answer here.45", "45", False),
+    ("45 Type your answer here.", "45", False),
+    ("type your answer here", "", False),
+    ("Type your answer 45", "45", True),
+    ("The chloroplast your answer here.", "The chloroplast", True),
+    ("You can find it here", "You can find it here", False),
+    ("", "", False),
+])
+def test_the_boxs_own_words_are_not_an_answer(left, want, flagged):
+    assert sa.typed(left, sa.ANSWER_PROMPT) == (want, flagged)
+
+
+def test_the_steps_are_shown_and_only_the_final_answer_is_the_answer():
+    row = _row(MATH, "Math", MATH_KEY)
+    read = _read(row, _copy(row, {1: "3/4"}, steps={1: ["4", "1 and 2", "1+2=3"], 2: ["8", "", ""]}))
+    assert read.answers == {1: "3/4", 2: ""}
+    assert read.work == {1: ["4", "1 and 2", "1+2=3"], 2: ["8"]}
+    assert read.notes == {2: [sa.STEPS_ONLY]}
+
+
+def test_slides_that_were_added_moved_or_copied_still_line_up():
+    def shuffle(prs):
+        ids = prs.slides._sldIdLst
+        slides = list(ids)
+        ids.remove(slides[1])                       # question 1 goes to the end
+        ids.append(slides[1])
+        extra = prs.slides.add_slide(prs.slide_layouts[6])
+        extra.shapes.add_textbox(0, 0, Inches(3), Inches(1)).text_frame.text = "my notes about cells"
+    read = _read(_row(), _copy(_row(), {1: "chloroplast", 2: "12", 3: "Hooke"}, change=shuffle))
+    assert read.answers == {1: "chloroplast", 2: "12", 3: "Hooke"} and read.notes == {}
+
+
+def test_a_deleted_slide_is_blank_and_flagged():
+    def drop(prs):
+        ids = prs.slides._sldIdLst
+        ids.remove(list(ids)[2])
+    read = _read(_row(), _copy(_row(), {1: "chloroplast", 2: "12", 3: "Hooke"}, change=drop))
+    assert read.answers == {1: "chloroplast", 2: "", 3: "Hooke"} and read.notes == {2: [sa.NO_SLIDE]}
+
+
+def test_typing_outside_the_box_is_found_and_flagged():
+    def own_box(prs):
+        slide = _slide(prs, 2)
+        slide.shapes.add_textbox(Inches(8), Inches(3.5), Inches(2), Inches(0.6)).text_frame.text = "12 cells"
+    read = _read(_row(), _copy(_row(), {1: "chloroplast", 3: "Hooke"}, change=own_box))
+    assert read.answers[2] == "12 cells" and read.notes == {2: [sa.OUTSIDE]}
+
+
+def test_an_answer_typed_after_the_question_is_found_and_flagged():
+    def after(prs):
+        slide = _slide(prs, 2)
+        line = next(s for s in slide.shapes if s.has_text_frame and s.text_frame.text.startswith("How many cells"))
+        line.text_frame.text = line.text_frame.text + " TWELVE"
+    read = _read(_row(), _copy(_row(), {1: "chloroplast"}, change=after))
+    assert read.answers[2] == "TWELVE" and sa.OUTSIDE in read.notes[2]
+
+
+def test_more_typing_beside_an_answer_is_flagged_not_mixed_in():
+    def note(prs):
+        _slide(prs, 1).shapes.add_textbox(Inches(8), Inches(3.5), Inches(2), Inches(0.6)).text_frame.text = "or mitochondria"
+    read = _read(_row(), _copy(_row(), {1: "chloroplast"}, change=note))
+    assert read.answers[1] == "chloroplast" and read.notes[1] == [sa.MORE_TYPING]
+
+
+def test_the_box_deleted_and_typed_over():
+    def replace(prs):
+        slide = _slide(prs, 1)
+        box = _boxes(slide)[0]
+        x, y = box.left, box.top
+        box._element.getparent().remove(box._element)
+        slide.shapes.add_textbox(x + Inches(1), y + Inches(0.5), Inches(3), Inches(0.5)).text_frame.text = "chloroplast"
+    read = _read(_row(), _copy(_row(), change=replace))
+    assert read.answers[1] == "chloroplast" and read.notes[1] == [sa.OUTSIDE]
+
+
+def test_a_picture_of_the_answer_is_left_for_the_teacher():
+    from PIL import Image
+
+    png = io.BytesIO()
+    Image.new("RGB", (40, 40), "red").save(png, "PNG")
+
+    def picture(prs):
+        _slide(prs, 1).shapes.add_picture(io.BytesIO(png.getvalue()), Inches(1), Inches(5))
+    read = _read(_row(), _copy(_row(), {2: "12"}, change=picture))
+    assert read.answers[1] == "" and read.notes[1] == [sa.PICTURE_ONLY]
+
+
+def test_google_may_rename_shapes_resize_the_page_and_nudge_boxes():
+    def googled(prs):
+        for n, slide in enumerate(prs.slides):
+            for m, shape in enumerate(slide.shapes):
+                shape.name = f"Google Shape;{n * 40 + m};p{n}"
+                if shape.left is not None:
+                    shape.left, shape.top = Emu(int(shape.left * 0.75) + 3000), Emu(int(shape.top * 0.75) - 2000)
+                    shape.width, shape.height = Emu(int(shape.width * 0.75)), Emu(int(shape.height * 0.75) + 4000)
+        prs.slide_width, prs.slide_height = Emu(int(prs.slide_width * 0.75)), Emu(int(prs.slide_height * 0.75))
+    row = _row(MATH, "Math", MATH_KEY)
+    read = _read(row, _copy(row, {1: "3/4", 2: "7/8"}, steps={1: ["4", "1, 2", "3"]}, change=googled))
+    assert read.answers == {1: "3/4", 2: "7/8"} and read.work[1] == ["4", "1, 2", "3"] and read.notes == {}
+
+
+def test_grouped_shapes_are_read():
+    def group(prs):
+        slide = _slide(prs, 1)
+        grouped = slide.shapes.add_group_shape([_s for _s in slide.shapes if _s.has_text_frame and _s.text_frame.text == "chloroplast"])
+        grouped.left = grouped.left + Inches(0.1)
+    read = _read(_row(), _copy(_row(), {1: "chloroplast"}, change=group))
+    assert read.answers[1] == "chloroplast" and 1 not in read.notes
+
+
+def test_another_file_is_never_read_as_the_slides():
+    other = Presentation()
+    other.slides.add_slide(other.slide_layouts[6]).shapes.add_textbox(0, 0, Inches(3), Inches(1)).text_frame.text = "My essay"
+    out = io.BytesIO()
+    other.save(out)
+    for data in (out.getvalue(), b"not a file"):
+        with pytest.raises(sa.UnreadableSlides):
+            _read(_row(), data)
+
+
+def test_without_the_class_file_the_same_slides_are_built_again():
+    row = _row()
+    data = _copy(row, {1: "chloroplast", 2: "12", 3: "Hooke"})
+    for given in (None, b"gone", _given(_row(MATH, "Math", MATH_KEY))):
+        assert sa.read_answers(data, sa.questions_for(row, given)).answers == {1: "chloroplast", 2: "12", 3: "Hooke"}
+
+
+# ---------------------------------------------------------------------------
+# A stand-in Google
+# ---------------------------------------------------------------------------
+class FakeGoogle:
+    """One course, one assignment, some turned-in copies. Records what Lulia asked for."""
+
+    def __init__(self, row, students, *, material=None, share="STUDENT_COPY", points=4, from_lulia=True):
+        self.row, self.students, self.points, self.from_lulia = row, students, points, from_lulia
+        self.material, self.share = material, share
+        self.open = {s["file"] for s in students if s.get("file") and s.get("open", True)} | {material}
+        self.patched, self.exported = [], []
+        self.max_bytes = None
+        self.check_current = None
+
+    def submission(self, s):
+        out = {"id": s["id"], "userId": s["user"], "state": s.get("state", "TURNED_IN"), "late": s.get("late", False)}
+        if s.get("file"):
+            out["assignmentSubmission"] = {"attachments": [{"driveFile": {
+                "id": s["file"], "alternateLink": f"https://docs.google.com/presentation/d/{s['file']}/edit"}}]}
+        for key in ("draftGrade", "assignedGrade"):
+            if s.get(key) is not None:
+                out[key] = s[key]
+        return out
+
+    def coursework(self):
+        out = {"id": "work1", "title": "Plant cells slides", "state": "PUBLISHED", "creationTime": "2026-12-01T10:00:00Z",
+               "alternateLink": "https://classroom.google.com/c/1/a/2", "associatedWithDeveloper": self.from_lulia,
+               "materials": [{"driveFile": {"driveFile": {"id": self.material}, "shareMode": self.share}}]}
+        if self.points:
+            out["maxPoints"] = self.points
+        return out
+
+    async def pages(self, url, key, params):
+        if key == "courseWork":
+            return [self.coursework(), {"id": "other", "title": "Book report", "materials": []}]
+        if key == "students":
+            assert "profile(name(fullName))" in params["fields"]
+            return [{"userId": s["user"], "profile": {"name": {"fullName": s["name"]}}} for s in self.students]
+        assert key == "studentSubmissions"
+        assert "title" not in params["fields"]           # a copy's title carries the student's name
+        return [self.submission(s) for s in self.students]
+
+    async def json(self, method, url, params=None, json=None):
+        if method == "PATCH":
+            self.patched.append((url.rsplit("/", 1)[1], params, json))
+            return {}
+        if url.startswith(sync.DRIVE):
+            file_id = url.rsplit("/", 1)[1]
+            if file_id not in self.open:
+                raise sync.SyncError("not_found", "This Google item is unavailable.", 404)
+            student = next((s for s in self.students if s.get("file") == file_id), {})
+            return {"id": file_id, "mimeType": student.get("mime", work.SLIDES), "modifiedTime": student.get("modified", "t1")}
+        if "studentSubmissions/" in url:
+            return self.submission(next(s for s in self.students if s["id"] == url.rsplit("/", 1)[1]))
+        return self.coursework()
+
+    async def request(self, method, url, params=None, timeout=None):
+        file_id = url.split("/files/")[1].split("/")[0]
+        self.exported.append(file_id)
+        student = next((s for s in self.students if s.get("file") == file_id), None)
+        content = _given(self.row) if student is None else student["data"]
+
+        class Response:
+            pass
+        Response.content = content
+        return Response
+
+
+def _sql(*args):
+    from tests.test_print_for_class import _sql as run
+    return run(*args)
+
+
+@pytest.fixture
+def room(monkeypatch):
+    from src.lms_agents.main import app
+    from src.lms_agents.tools import google_connections
+    from tests.test_print_for_class import _roster
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("classroom-work")
+    class_id = _new_class(teacher)
+    kids = _roster(teacher, class_id, [(1, "Ava Stone"), (2, "Ben Cole"), (3, "Cy Reed")])
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider in ("classroom", "drive"))
+    for provider in ("classroom", "drive"):
+        _sql("""INSERT INTO google_integration_connections
+                (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision)
+                VALUES (%s,%s,'subject','teacher@example.test','fixture','{}',gen_random_uuid())""", teacher["teacher_id"], provider)
+    course = f"course{uuid.uuid4().hex[:8]}"
+    _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+            VALUES (gen_random_uuid(),%s,'classroom',%s,%s,'5th Science','https://classroom.google.com/c/1')""",
+         teacher["teacher_id"], class_id, course)
+    work._TEMPLATES.clear()
+    return {"teacher": teacher, "class_id": class_id, "kids": kids, "course": course, "monkeypatch": monkeypatch,
+            "client": TestClient(app, headers=_auth(teacher)), "app": app}
+
+
+def _post_slides(room, students, *, row=None, variant="classroom", **kw):
+    """A sheet whose student slides were posted to the course, and the stand-in Google it is read from."""
+    row = row or _row()
+    aid = _sql("""INSERT INTO assignments (class_id,teacher_id,title,output_template_id,output_format,status,work_order,
+                                           content_json,questions,answer_key,version)
+                  VALUES (%s,%s,%s,'worksheet','html','complete',%s,%s,%s,%s,1) RETURNING assignment_id::text""",
+               room["class_id"], room["teacher"]["teacher_id"], row["title"], Json(row["work_order"]), Json(row["content_json"]),
+               Json(row["content_json"]["questions"]), Json(row["answer_key"]))[0][0]
+    material = f"file{uuid.uuid4().hex[:12]}"
+    _sql("""INSERT INTO google_exports (teacher_id,assignment_id,kind,variant,version,google_subject,google_file_id,url)
+            VALUES (%s,%s,'slides',%s,1,'subject',%s,'https://docs.google.com/presentation/d/x')""",
+         room["teacher"]["teacher_id"], aid, variant, material)
+    google = FakeGoogle(row, students, material=material, **kw)
+    needs = []
+
+    async def api_for(_teacher, provider, **options):
+        needs.append((provider, {k: v for k, v in options.items() if k != "expected_revision" and v}))
+        if options.get("require_roster") and room.get("no_roster"):
+            raise GoogleConnectionError("roster_required", "no")
+        return google
+
+    room["monkeypatch"].setattr(work, "api_for", api_for)
+    google.needs, google.assignment_id = needs, aid
+    return google
+
+
+def _kid(n, name, data=None, **kw):
+    return {"id": f"sub{n}", "user": f"user{n}", "name": name, "file": f"copy{n}xx", "data": data, **kw}
+
+
+def _full(row=None, **over):
+    return _copy(row or _row(), {1: "chloroplast", 2: "12", 3: "Robert Hooke", **over})
+
+
+def _detail(room):
+    r = room["client"].get(f"{BASE}/{room['course']}/work1", params={"class_id": room["class_id"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _grade(room, sub):
+    return room["client"].post(f"{BASE}/{room['course']}/work1/papers/{sub}/grade", json={"class_id": room["class_id"]})
+
+
+def _papers(room):
+    return {p["id"]: p for p in _detail(room)["papers"]}
+
+
+def _review(room, sid):
+    return room["client"].get(f"/api/v1/submissions/{sid}/review").json()
+
+
+@pytest.fixture(autouse=True)
+def no_judge(monkeypatch):
+    asked = []
+    monkeypatch.setattr(grading_crew, "judge_answers", lambda items, **kw: asked.append((items, kw)) or {})
+    return asked
+
+
+# ---------------------------------------------------------------------------
+# Finding the work
+# ---------------------------------------------------------------------------
+def test_only_assignments_made_from_our_slides_are_listed(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone"), _kid(2, "Ben Cole", state="CREATED"), _kid(3, "Cy Reed", state="RETURNED")])
+    r = room["client"].get(BASE, params={"class_id": room["class_id"]})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["drive_ready"] and data["linked"] and len(data["work"]) == 1
+    item = data["work"][0]
+    assert (item["coursework_id"], item["total"], item["turned_in"], item["graded"]) == ("work1", 3, 2, 0)
+    assert item["assignment_id"] == google.assignment_id
+    assert google.exported == []                       # nothing is opened to list it
+
+
+@pytest.mark.parametrize("kw", [{"share": "VIEW"}, {"variant": "classroom-deck"}, {"variant": "student"}])
+def test_a_shared_copy_or_a_teaching_deck_is_not_gradable(room, kw):
+    _post_slides(room, [_kid(1, "Ava Stone")], **kw)
+    assert room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"] == []
+
+
+def test_slides_saved_to_drive_and_posted_by_hand_are_found(room):
+    _post_slides(room, [_kid(1, "Ava Stone")], variant="chromebook-s3-a", from_lulia=False)
+    assert len(room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]) == 1
+
+
+def test_a_homeroom_course_shows_a_sheet_in_its_own_class_only(room):
+    from tests.test_scan_batches import _new_class
+    _post_slides(room, [_kid(1, "Ava Stone")])
+    other = _new_class(room["teacher"])
+    _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+            VALUES (gen_random_uuid(),%s,'classroom',%s,%s,'Homeroom','https://classroom.google.com/c/1')""",
+         room["teacher"]["teacher_id"], other, room["course"])
+    assert room["client"].get(BASE, params={"class_id": other}).json()["work"] == []
+    assert len(room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]) == 1
+
+
+def test_another_teacher_sees_nothing(room):
+    from tests.test_scan_batches import _auth, _register
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    stranger = TestClient(room["app"], headers=_auth(_register("classroom-work-b")))
+    assert stranger.get(BASE, params={"class_id": room["class_id"]}).status_code == 404
+    assert stranger.get(f"{BASE}/{room['course']}/work1", params={"class_id": room["class_id"]}).status_code == 404
+    r = stranger.post(f"{BASE}/{room['course']}/work1/papers/sub1/grade", json={"class_id": room["class_id"]})
+    assert r.status_code == 404
+
+
+def test_an_unlinked_course_and_foreign_work_are_refused(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    r = room["client"].get(f"{BASE}/elsewhere/work1", params={"class_id": room["class_id"]})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "unlinked_course"
+    google.material = "someoneelses"
+    assert _grade(room, "sub1").json()["detail"]["code"] == "not_ours"
+
+
+def test_class_lists_are_asked_for_before_a_name_is_read(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    room["no_roster"] = True
+    r = room["client"].get(f"{BASE}/{room['course']}/work1", params={"class_id": room["class_id"]})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "classroom_roster_required"
+
+
+def test_drive_must_be_the_same_google_account(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    _sql("UPDATE google_integration_connections SET google_subject='someone' WHERE teacher_id=%s AND provider='drive'",
+         room["teacher"]["teacher_id"])
+    assert _grade(room, "sub1").json()["detail"]["code"] == "drive_required"
+
+
+def test_the_page_says_what_each_student_needs(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", open=False), _kid(3, "Cy Reed", state="CREATED"),
+                        _kid(4, "Dee Fox", file=None)])
+    papers = _papers(room)
+    assert [papers[k]["status"] for k in ("sub1", "sub2", "sub3", "sub4")] == ["ready", "needs_file", "not_turned_in", "no_slides"]
+    assert papers["sub2"]["file_ids"] == ["copy2xx"] and papers["sub1"]["file_ids"] == []
+    assert papers["sub1"]["student_id"] == room["kids"][1] and papers["sub4"]["student_id"] is None
+    assert _grade(room, "sub2").json()["detail"]["code"] == "needs_file"
+    assert _grade(room, "sub3").json()["detail"]["code"] == "not_turned_in"
+    assert _grade(room, "sub4").json()["detail"]["code"] == "no_slides"
+
+
+# ---------------------------------------------------------------------------
+# Grading
+# ---------------------------------------------------------------------------
+def test_a_turned_in_copy_becomes_a_draft_for_its_student(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    r = _grade(room, "sub1")
+    assert r.status_code == 200, r.text
+    paper = r.json()["paper"]
+    assert (paper["review_state"], paper["earned"], paper["possible"]) == ("ready", 4, 4)
+    review = _review(room, paper["submission_id"])
+    assert review["student_id"] == room["kids"][1] and review["class_id"] == room["class_id"]
+    assert review["submission_method"] == "classroom_slides" and review["pages"] == []
+    assert review["classroom"]["url"].endswith("/copy1xx/edit") and review["classroom"]["note"] is None
+    assert [g["student_response"] for g in review["grades"]] == ["chloroplast", "12", "Robert Hooke"]
+    assert "ocr_responses" not in review
+    assert _sql("SELECT COUNT(*) FROM student_mastery WHERE submission_id=%s::uuid", paper["submission_id"])[0][0] == 0
+    assert _papers(room)["sub1"]["status"] == "graded"
+
+
+def test_a_blank_and_typing_outside_the_box_go_to_the_teacher(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _copy(_row(), {1: "chloroplast", 3: "Robert Hooke"}))])
+    paper = _grade(room, "sub1").json()["paper"]
+    assert paper["review_state"] == "needs_you"
+    blank = _review(room, paper["submission_id"])["grades"][1]
+    assert blank["needs_review"] and blank["reason"] == sa.NOTHING and float(blank["points_earned"]) == 0
+
+
+def test_math_steps_are_shown_beside_the_answer(room):
+    row = _row(MATH, "Math", MATH_KEY)
+    _post_slides(room, [_kid(1, "Ava Stone", _copy(row, {1: "3/4", 2: "7/8"}, steps={1: ["4", "1 2", "1+2"]}))], row=row)
+    review = _review(room, _grade(room, "sub1").json()["paper"]["submission_id"])
+    assert review["review_state"] == "ready" and review["percentage"] == 100
+    assert review["grades"][0]["work"] == ["4", "1 2", "1+2"] and review["grades"][1]["work"] == []
+
+
+def test_no_name_reaches_the_judge_and_a_name_in_the_key_still_matches(room, no_judge):
+    key = {"answer_key": [{"question_number": 1, "correct_answer": "Ben explains it because the plant needs light.", "points": 1}]}
+    content = {"title": "Reading", "questions": [{"question_number": 1, "question_text": "What does Ben say about plants?"}]}
+    row = _row(content, "ELA", key)
+    _post_slides(room, [_kid(1, "Ava Stone", _copy(row, {1: "Ben told Ava Stone and Zed Quill that plants need light"})),
+                        _kid(2, "Zed Quill", _copy(row, {1: "Zed Quill thinks light helps the plant"}))], row=row)
+    assert _grade(room, "sub1").status_code == 200 and _grade(room, "sub2").status_code == 200
+    (first, _), (second, second_kw) = no_judge
+    for hidden in ("Ben", "Ava", "Stone"):
+        assert hidden not in str(first)
+    assert first[0]["student_answer"].split()[0] == first[0]["key"].split()[0]        # the same token on both sides
+    assert second_kw["student_label"] == "Zed Quill"                                  # not on the list: the judge call takes it out
+
+
+def test_a_student_not_on_the_list_waits_for_the_teacher_and_is_remembered(room):
+    google = _post_slides(room, [_kid(1, "Avery S.", _full())])
+    first = _grade(room, "sub1").json()
+    assert first["student_id"] is None and first["paper"]["review_state"] == "needs_you"
+    sid = first["paper"]["submission_id"]
+    assert "Say whose paper this is." in _review(room, sid)["blockers"]
+    r = room["client"].put(f"/api/v1/submissions/{sid}/student", json={"student_id": room["kids"][3]})
+    assert r.status_code == 200, r.text
+    # The next work from the same Google account goes straight to that student.
+    later = _post_slides(room, [_kid(1, "Avery S.", _full())])
+    assert later is not google
+    assert _papers(room)["sub1"]["student_id"] == room["kids"][3]
+
+
+def test_a_close_name_is_paired_but_checked(room):
+    _post_slides(room, [_kid(1, "Ava Marie Stone", _full())])
+    done = _grade(room, "sub1").json()
+    assert done["student_id"] == room["kids"][1]
+    assert done["paper"]["note"] == work.NOT_SURE_WHO and done["paper"]["review_state"] == "needs_you"
+
+
+def test_unchanged_work_is_not_graded_twice(room, no_judge):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    first = _grade(room, "sub1").json()
+    google.students[0]["modified"] = "t2"                   # Google touched the file; the student typed nothing new
+    assert _papers(room)["sub1"]["status"] == "changed"
+    again = _grade(room, "sub1").json()
+    assert again["status"] == "unchanged" and again["paper"]["submission_id"] == first["paper"]["submission_id"]
+    assert _papers(room)["sub1"]["status"] == "graded"
+
+
+def test_new_work_replaces_a_draft_and_never_an_approved_paper(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _copy(_row(), {1: "nucleus", 2: "12", 3: "Robert Hooke"}))])
+    first = _grade(room, "sub1").json()["paper"]["submission_id"]
+    google.students[0].update(data=_full(), modified="t2")
+    second = _grade(room, "sub1").json()["paper"]
+    assert second["submission_id"] != first and second["earned"] == 4
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id=%s::uuid", first)[0][0] == 0
+    assert room["client"].post(f"/api/v1/submissions/{second['submission_id']}/approve").status_code == 200
+    google.students[0].update(data=_copy(_row(), {1: "nucleus", 2: "9", 3: "Hooke"}), modified="t3")
+    third = _grade(room, "sub1").json()["paper"]
+    assert third["note"] == work.KEPT_BOTH and third["review_state"] == "needs_you"
+    assert _sql("SELECT approved_at IS NOT NULL FROM submissions WHERE submission_id=%s::uuid", second["submission_id"])[0][0]
+    assert any("approved paper" in b for b in _review(room, third["submission_id"])["blockers"])
+
+
+def test_a_hand_corrected_draft_is_kept(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _copy(_row(), {1: "nucleus", 2: "12", 3: "Robert Hooke"}))])
+    first = _grade(room, "sub1").json()["paper"]["submission_id"]
+    grade_id = _review(room, first)["grades"][0]["grade_id"]
+    assert room["client"].patch(f"/api/v1/grades/{grade_id}", json={"points_earned": 1}).status_code == 200
+    google.students[0].update(data=_full(), modified="t2")
+    assert _grade(room, "sub1").json()["paper"]["note"] == work.KEPT_BOTH
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id=%s::uuid", first)[0][0] == 1
+
+
+def test_two_windows_do_not_grade_one_copy_twice(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    _grade(room, "sub1")
+    _sql("UPDATE classroom_papers SET grading_until = NOW() + interval '1 minute' WHERE course_id=%s", room["course"])
+    r = _grade(room, "sub1")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "already_grading"
+
+
+def test_a_failure_lets_go_of_the_copy_and_stores_nothing(room, monkeypatch):
+    other = Presentation()
+    other.slides.add_slide(other.slide_layouts[6])
+    out = io.BytesIO()
+    other.save(out)
+    google = _post_slides(room, [_kid(1, "Ava Stone", out.getvalue())])
+    assert _grade(room, "sub1").json()["detail"]["code"] == "not_the_slides"
+    row = _sql("SELECT submission_id, grading_until FROM classroom_papers WHERE course_id=%s", room["course"])[0]
+    assert row == (None, None)
+    google.students[0]["data"] = _full()
+    assert _grade(room, "sub1").status_code == 200
+
+
+def test_a_powerpoint_a_student_uploaded_is_read_too(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full(), mime=work.PPTX)])
+    assert _grade(room, "sub1").json()["paper"]["earned"] == 4
+
+
+def test_a_sheet_with_no_key_calls_no_model(room, no_judge):
+    row = _row(key={})
+    _post_slides(room, [_kid(1, "Ava Stone", _full())], row=row)
+    paper = _grade(room, "sub1").json()["paper"]
+    assert paper["review_state"] == "needs_you" and no_judge == []
+    assert _review(room, paper["submission_id"])["grades"][0]["student_response"] == "chloroplast"
+
+
+def test_what_is_kept_holds_no_google_id_and_no_answers(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    _grade(room, "sub1")
+    row = _sql("SELECT row_to_json(p)::text FROM classroom_papers p WHERE course_id=%s", room["course"])[0][0]
+    for private in ("user1", "Ava", "chloroplast", "Hooke"):
+        assert private not in row
+
+
+# ---------------------------------------------------------------------------
+# Scores back to Classroom
+# ---------------------------------------------------------------------------
+def _send(room):
+    return room["client"].post(f"{BASE}/{room['course']}/work1/scores", json={"class_id": room["class_id"]})
+
+
+def _approve(room, sub):
+    sid = _grade(room, sub).json()["paper"]["submission_id"]
+    r = room["client"].post(f"/api/v1/submissions/{sid}/approve")
+    assert r.status_code == 200, r.text
+    return sid
+
+
+def test_only_approved_scores_go_back_and_as_drafts(room):
+    half = _copy(_row(), {1: "chloroplast", 2: "9", 3: "9"})
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", half)], points=10)
+    assert _send(room).json()["detail"]["code"] == "nothing_approved"
+    _approve(room, "sub1")
+    _grade(room, "sub2")
+    r = _send(room)
+    assert r.status_code == 200, r.text
+    assert r.json()["sent"] == 1 and r.json()["kept"] == []
+    assert google.patched == [("sub1", {"updateMask": "draftGrade"}, {"draftGrade": 10.0})]
+    assert ("classroom", {"require_write": True, "require_roster": True}) in google.needs
+    assert _papers(room)["sub1"]["paper"]["sent"] == 10
+
+
+def test_a_grade_the_teacher_typed_in_classroom_is_left_alone(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full(), draftGrade=3), _kid(2, "Ben Cole", _full(), assignedGrade=4)])
+    _approve(room, "sub1")
+    _approve(room, "sub2")
+    out = _send(room).json()
+    assert out["sent"] == 0 and out["same"] == 1 and "already has 3" in out["kept"][0]["why"]
+    assert google.patched == []
+
+
+def test_a_score_lulia_sent_can_be_sent_again_after_a_change(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full())])
+    sid = _approve(room, "sub1")
+    assert _send(room).json()["sent"] == 1
+    google.students[0]["draftGrade"] = 4
+    grade_id = _review(room, sid)["grades"][0]["grade_id"]
+    assert room["client"].patch(f"/api/v1/grades/{grade_id}", json={"points_earned": 1}).status_code == 200
+    assert _send(room).json()["sent"] == 1 and google.patched[-1][2] == {"draftGrade": 3.0}
+
+
+@pytest.mark.parametrize("kw, code", [({"points": None}, "no_points"), ({"from_lulia": False}, "not_from_lulia")])
+def test_scores_need_points_and_an_assignment_sent_from_lulia(room, kw, code):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full())], **kw)
+    _approve(room, "sub1")
+    assert _send(room).json()["detail"]["code"] == code
+    assert google.patched == []
+
+
+def test_new_student_slides_drafts_carry_the_points_of_their_key():
+    assert sync._slides_points(_row()) == 4
+    assert sync._slides_points({**_row(), "output_template_id": "slide_deck"}) is None
+    assert sync._slides_points(_row(key={})) is None

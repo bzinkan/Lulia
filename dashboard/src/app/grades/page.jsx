@@ -2,13 +2,15 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle, AlertTriangle, Camera, Clock, Loader2 } from 'lucide-react';
+import { CheckCircle, AlertTriangle, Camera, Clock, Inbox, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import Gradebook from '@/components/gradebook/Gradebook';
 
 // A grade is a draft until the teacher approves it. Review is where drafts are checked
 // and approved; the Gradebook (Phase 89) shows every student against every sheet.
+const METHODS = { scan_batch: 'Scan', classroom_slides: 'Classroom', digital: 'Online', manual: 'Typed in' };
 const TABS = [
   { id: 'review', label: 'Needs you', status: 'needs_you' },
   { id: 'ready', label: 'Ready to approve', status: 'ready' },
@@ -29,6 +31,11 @@ function GradesInner() {
   const [loading, setLoading] = useState(true);
   const [approving, setApproving] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [classroom, setClassroom] = useState(false);
+
+  useEffect(() => {
+    loadGoogleProviders().then((p) => setClassroom(Boolean(p.classroom?.enabled && p.drive?.enabled)));
+  }, []);
 
   useEffect(() => { load(); }, [tab, activeClassId]);
 
@@ -75,17 +82,26 @@ function GradesInner() {
   return (
     <div className={view === 'gradebook' ? 'max-w-[1400px] mx-auto' : 'max-w-[1100px] mx-auto'}>
       {/* Header */}
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>Grades</h1>
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
             Lulia drafts every grade. Nothing counts until you approve it.
           </p>
         </div>
-        <Link href="/grading/scan"
-          className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
-          <Camera className="w-4 h-4" /> Scan &amp; Grade
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          {classroom && (
+            <Link href="/grades/classroom"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+              <Inbox className="w-4 h-4" /> Grade from Classroom
+            </Link>
+          )}
+          <Link href="/grading/scan"
+            className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
+            <Camera className="w-4 h-4" /> Scan &amp; Grade
+          </Link>
+        </div>
       </div>
 
       {/* Review | Gradebook */}
@@ -203,7 +219,7 @@ function GradesInner() {
                     {s.assignment_title || '—'}
                   </td>
                   <td className="px-4 py-3 text-[11px] uppercase font-semibold" style={{ color: 'var(--text-light)' }}>
-                    {s.submission_method || s.item_type || '—'}
+                    {METHODS[s.submission_method] || s.submission_method || s.item_type || '—'}
                   </td>
                   <td className="px-4 py-3">
                     <StatusPill state={s.review_state} />
