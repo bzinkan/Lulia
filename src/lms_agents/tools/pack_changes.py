@@ -115,7 +115,9 @@ Return:
 
 - "edit" is for changing what is on a sheet (easier, shorter, a number of questions, other numbers, a word bank).
 - "add" makes a sheet the day does not have. Kinds: warm_up (a short review sheet for the Warm-up), teacher_guide (the
-  teacher's own page for direct instruction, with board pictures), worksheet, student_slides, exit_ticket, quiz_test.
+  teacher's own page for direct instruction, with board pictures), worksheet, reteach (a step-by-step sheet for students
+  who need another way in), challenge (a harder sheet on the same skill), fluency (quick practice), student_slides,
+  exit_ticket, quiz_test.
   A "warm-up worksheet" is a warm_up.
 - "remake" only when they want a different one from scratch. "remove" only when they ask to take it out.
 - Turning a sheet into another kind ("make the exit ticket a quiz") is an "edit" of that sheet, not an "add".

@@ -15,6 +15,18 @@ Brian asked how to bring his own worksheet into Lulia to grade it: "should there
 
 No migration. Checked with Brian's own four-page file from the copier, in a browser with a made-up sheet and a stand-in reader, and with the fix taken out to see the tests fail. The real reader has not been tried with the new question about Name lines (no key on the machine); its answer is only a guess the teacher confirms. Not covered: a name written anywhere but a marked place. Not done: his file's question numbers start over on each page, which is really four worksheets in one file. Tests: `tests/test_names_every_page.py`, `tests/test_turned_pages.py`, `tests/test_create_own_sheet.py`, `dashboard/tests/ownSheets.test.mjs`.
 
+## Phase 127 — Lulia makes its own sheets in place of HMH's (2026-12-01)
+
+Brian's plan said "Students complete the HMH print Problem of the Day", and he asked whether Lulia could provide HMH's worksheets. It cannot: the files are HMH's, behind his sign-in. He then asked for Lulia to read what HMH has and make the worksheets itself.
+
+- **A fourth way a class uses HMH: Lulia makes its own** (`hmh_use` = `lulia`, beside Print, Online and Both, which keep their meaning). It is on Next Week under Lessons by day (HMH worksheets for this class) and on Add from HMH, kept on the class.
+- **What HMH lists for a lesson decides what Lulia makes** (`tools/textbook_sheets.py`, no model call). Problem of the Day: a warm-up. Practice and homework pages, or student book pages: a worksheet. Reteach, Challenge and Fluency: a sheet of each. Exit Ticket or Quick Check: an exit ticket. The teacher's own pieces call for none, and a test day keeps its quiz. A warm-up and an exit ticket come every day; the rest once an HMH lesson, also when one calendar lesson holds two. Pack setup's ticks still add to it.
+- **The plan is written around Lulia's sheets.** The planner is told each day's sheets and who uses them, and no longer the HMH pieces or page numbers, so the steps name Lulia's sheets. Student book pages still show to the teacher.
+- **Reteach, challenge and fluency sheets** are kinds of their own in a week and worksheets underneath, so they print with codes, scan, grade, edit and refine like one. Each has a job for the writer, a split of easy and hard that adds up to its count, and a count of its own in Pack setup. Any teacher can add one by message ("add a reteach sheet on Tuesday"), in a preview or a built pack. A sheet made again keeps its job.
+- **Every problem is Lulia's.** The sheets are made from the lesson's title, its I Can, its standards and which pieces it has. HMH's problems, pages and wording are still never read, stored or sent (decision 56), and the writer is told to copy nothing from any published program.
+
+No migration, no new bookmark. A five-day week of three lessons is 19 sheets. Checked end to end with a stand-in planner (HMH lessons saved, the choice, the preview, the rows a build starts) and in a browser on that stack. Not checked: a sheet written by a real model (no keys on this computer), so how the reteach and challenge sheets read, and whether the checker passes a challenge sheet, are open. Tests: `tests/test_textbook_sheets.py` (27), `dashboard/tests/hmhMatch.test.mjs`.
+
 ## Phase 126 — Student slides turned in on Classroom, graded (2026-12-01)
 
 Brian asked how Lulia grades his Google Classroom assignments. It could not: it sent work there and read back only counts of returned grades. Asked which to build first, he chose student slides.

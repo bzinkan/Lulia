@@ -122,6 +122,7 @@ const USE_NOTE = {
   print: 'Next Week suggests student book pages and HMH’s printable pieces, and makes no sheet for a part they cover.',
   online: 'Next Week suggests HMH’s online lessons, and makes no sheet for a part they cover.',
   both: 'Next Week suggests printed pages and HMH’s online lessons side by side, and makes no sheet for a part they cover.',
+  lulia: 'Next Week makes Lulia’s own sheet for each piece HMH has for a lesson: warm-up, worksheet, reteach, challenge and exit ticket. Lulia works from the lesson’s title, I Can and standards, and writes every problem itself.',
 };
 
 /** How this class uses HMH (Phase 108): what Lulia suggests each day. Kept on the class, like its class length. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blanks, byUnit, choicesToSave, datesLabel, hmhName, keepPicks, lessonOnDay, livePicks, partsForDay, readPicks, settled, toReview } from '../src/lib/hmhMatch.mjs';
+import { blanks, byUnit, choicesToSave, datesLabel, hmhName, keepPicks, lessonOnDay, livePicks, ownKinds, ownWords, partsForDay, readPicks, settled, toReview } from '../src/lib/hmhMatch.mjs';
 
 const matches = {
   lessons: [
@@ -70,4 +70,16 @@ test('a kept choice that means nothing any more is left out, and broken storage 
   }
   assert.deepEqual(readPicks({ getItem: () => { throw new Error('blocked'); } }, 'math'), {});
   keepPicks({ setItem: () => { throw new Error('blocked'); } }, 'math', { c: [] });
+});
+
+test('the sheets Lulia makes in place of the textbook are named in the order of a lesson', () => {
+  assert.deepEqual(ownKinds(['exit_ticket', 'warm_up', 'warm_up', 'poster']), ['warm_up', 'exit_ticket']);
+  assert.equal(ownWords(['exit_ticket', 'reteach', 'warm_up']), 'a warm-up, a reteach sheet and an exit ticket');
+  assert.equal(ownWords(['exit_ticket']), 'an exit ticket');
+  assert.equal(ownWords(undefined), '');
+  const part = { book_pages: null, hmh_pieces: [], hmh_url: null };
+  const lesson = { hmh_own: ['warm_up', 'worksheet', 'challenge'], textbook: { parts: [
+    { ...part, hmh_own: ['warm_up', 'worksheet'] }, { ...part, hmh_own: ['worksheet', 'challenge'] }] } };
+  assert.deepEqual(lessonOnDay(lesson, 2, 2).hmh_own, ['worksheet', 'challenge']);
+  assert.deepEqual(lessonOnDay({ textbook: { parts: [part, part] } }, 1, 2).hmh_own, [], 'a week kept before this choice');
 });
