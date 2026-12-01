@@ -239,7 +239,11 @@ function AddFromHmh() {
     if (askedClass.current || classesLoading) return;
     askedClass.current = true;
     const asked = params.get('class');
-    if (asked && asked !== activeClassId && (classes || []).some((c) => c.class_id === asked)) setActiveClassId(asked);
+    if (!asked) return;
+    if (asked !== activeClassId && (classes || []).some((c) => c.class_id === asked)) setActiveClassId(asked);
+    const url = new URL(window.location.href);            // a reload opens the class the teacher went to since
+    url.searchParams.delete('class');
+    window.history.replaceState(null, '', url);
   }, [params, classes, classesLoading, activeClassId, setActiveClassId]);
 
   const [programs, setPrograms] = useState([]);

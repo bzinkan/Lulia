@@ -1,6 +1,9 @@
 'use client';
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { classAddress, keepsItsPlace } from '@/lib/classRoutes.mjs';
+import { isClassOptionalRoute, isClassScopedRoute } from '@/lib/routeModes';
 import { useAuth } from './AuthContext';
 
 const STORAGE_KEY = 'lulia_active_class_id';
@@ -13,7 +16,30 @@ export function useClassContext() {
   return ctx;
 }
 
+/**
+ * A page about one thing of a class (a sheet, a paper) opens in that class: the tab bar, the menu and Lulia's list are
+ * that class's. It moves once, when the page learns whose it is; after that the teacher's click decides.
+ */
+export function useItemClass(classId) {
+  const { classes, loading, activeClassId, setActiveClassId } = useClassContext();
+  const followed = useRef(null);
+  useEffect(() => {
+    if (loading || !classId || followed.current === classId) return;
+    followed.current = classId;
+    if (classId !== activeClassId && classes.some((c) => c.class_id === classId)) setActiveClassId(classId);
+  }, [loading, classId, classes, activeClassId, setActiveClassId]);
+}
+
+/** Work a click on another class would lose: `ask` runs first and returns whether to go. */
+export function useLeaveGuard(active, ask) {
+  const { guardLeaving } = useClassContext();
+  const latest = useRef(ask);
+  latest.current = ask;
+  useEffect(() => (active ? guardLeaving(() => latest.current()) : undefined), [active, guardLeaving]);
+}
+
 export function ClassProvider({ children }) {
+  const router = useRouter();
   // Real teacher identity from /me (replaces the old hardcoded dev TEACHER_ID).
   const { teacher } = useAuth();
   const teacherId = teacher?.teacher_id || null;
@@ -36,14 +62,53 @@ export function ClassProvider({ children }) {
     }
   }, [teacherId]);
 
-  // Set active class and persist to localStorage
+  // Set active class and persist to localStorage. This moves the class and leaves the page where it is: it is for a page
+  // that belongs to a class and says so. The teacher's own click on a class is enterClass.
+  const activeId = useRef(null);
+  activeId.current = activeClassId;
   const setActiveClassId = useCallback((id) => {
+    activeId.current = id;
     setActiveClassIdState(id);
     if (typeof window !== 'undefined') {
       if (id) localStorage.setItem(STORAGE_KEY, id);
       else localStorage.removeItem(STORAGE_KEY);
     }
   }, []);
+
+  // Entering a class (Phase 129): the class, its page and everything on it change together. `entering` is the address
+  // being opened; until it is there nothing of the class before is drawn. `visit` is a new number for every class entered,
+  // so a page that stays at the same address starts again instead of carrying the class before in its state.
+  const [entering, setEntering] = useState(null);
+  const [visit, setVisit] = useState(0);
+  const guards = useRef(new Set());
+
+  const guardLeaving = useCallback((ask) => {
+    guards.current.add(ask);
+    return () => { guards.current.delete(ask); };
+  }, []);
+
+  const arrived = useCallback(() => setEntering(null), []);
+
+  const enterClass = useCallback((id, { ask: asks = true } = {}) => {
+    if (!id) return false;
+    const { pathname, search } = window.location;
+    const here = pathname + search;
+    const inClasses = isClassScopedRoute(pathname) || isClassOptionalRoute(pathname);
+    const to = inClasses ? classAddress(pathname, search, id) : here;
+    const same = id === activeId.current;
+    if (same && to === here) return true;
+    if (asks) for (const ask of guards.current) if (!ask()) return false;
+    setActiveClassId(id);
+    if (to === here) {
+      if (inClasses && !keepsItsPlace(pathname)) setVisit((n) => n + 1);
+      return true;
+    }
+    setVisit((n) => n + 1);
+    setEntering(to);
+    if (to.split('?')[0] === pathname) router.replace(to);
+    else router.push(to);
+    return true;
+  }, [router, setActiveClassId]);
 
   // Load classes once the teacher identity is known; restore active from localStorage.
   useEffect(() => {
@@ -68,10 +133,10 @@ export function ClassProvider({ children }) {
       method: 'POST',
       body: JSON.stringify({ ...payload, teacher_id: teacherId }),
     });
-    const updated = await refreshClasses();
-    if (res.class_id) setActiveClassId(res.class_id);
+    await refreshClasses();
+    if (res.class_id) enterClass(res.class_id);
     return res;
-  }, [teacherId, refreshClasses, setActiveClassId]);
+  }, [teacherId, refreshClasses, enterClass]);
 
   const updateClass = useCallback(async (classId, payload) => {
     const res = await apiFetch(`/api/v1/classes/${classId}`, {
@@ -85,13 +150,13 @@ export function ClassProvider({ children }) {
   const archiveClass = useCallback(async (classId) => {
     await apiFetch(`/api/v1/classes/${classId}/archive`, { method: 'POST' });
     const updated = await refreshClasses();
-    // If we archived the active class, switch to first available
+    // If we archived the active class, open the first that is left
     if (classId === activeClassId && updated.length > 0) {
-      setActiveClassId(updated[0].class_id);
+      enterClass(updated[0].class_id, { ask: false });
     } else if (updated.length === 0) {
       setActiveClassId(null);
     }
-  }, [activeClassId, refreshClasses, setActiveClassId]);
+  }, [activeClassId, refreshClasses, setActiveClassId, enterClass]);
 
   const unarchiveClass = useCallback(async (classId) => {
     await apiFetch(`/api/v1/classes/${classId}/unarchive`, { method: 'POST' });
@@ -104,6 +169,11 @@ export function ClassProvider({ children }) {
       activeClassId,
       activeClass,
       setActiveClassId,
+      enterClass,
+      entering,
+      arrived,
+      visit,
+      guardLeaving,
       refreshClasses,
       createClass,
       updateClass,

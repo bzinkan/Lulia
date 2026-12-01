@@ -1,5 +1,23 @@
 # Changelog
 
+## Phase 129 — A click on a class enters that class, whole (2026-12-01)
+
+Brian had a 5 Mathematics sheet open, clicked 5th Grade Science, and the math sheet stayed under the science tab: "when i click on a different class environment it should take me to entirely to that class environment. no leakage." A tab only moved a highlight and a remembered class; each page was left to notice, and many did not.
+
+- **A click on a class goes to that class.** From Curriculum, Next Week, Calendar, Grades, Reteach, Library or the Dashboard it opens the same page for the new class, on the same week, tab or view. From a sheet it goes where the sheet was opened from (Next Week, the Calendar, a class folder), else to the class's Dashboard; from a paper to Grades; from one Classroom assignment or a stack to its list; from Classes to that class's folder. A filter, a standard or a report named for the class before is dropped (`dashboard/src/lib/classRoutes.mjs`). Making or archiving a class goes the same way.
+- **Nothing of the old class is drawn meanwhile.** The page starts again for every class entered, and until the new address is there the old page is already gone. This also ends a set of races: a slow answer for the class before could fill Grades, Reteach, the Calendar or Curriculum, and Grades could still approve the old class's ready papers under the new tab.
+- **A sheet and a paper open in their own class.** The tab, the menu and Lulia's list follow. A sheet opened from a class folder stays in that folder's class, because one sheet can be printed for two, and has a link back to the folder. The browser's Back returns to the sheet and its class.
+- **Lulia's note and list are the open class's** (`/lulia/today?class_id=`). What waits in another class is a dot on its tab, with how many on hover.
+- **The Dashboard counts one class.** Sheets this week, papers waiting, the week's chart and Recent Activity counted every class. Mastery follows the paper's class, not the sheet's.
+- **Library, Scan and Reteach.** Library left out nothing uploaded for another class; Scan listed every class's sheets (and discarded ones); Reteach's Analyze read every class's papers of a shared sheet and filed the result under the sheet's class.
+- **Add from IXL** filled a class of its own, whatever tab was open. It now fills the open class, and choosing a class on the page opens it.
+- **Nothing is lost or pulled back.** Unsaved changes on a sheet or a class list ask before leaving. A refine, an edit or a guide that finishes after the teacher went to another class no longer opens itself.
+- **The Calendar's address keeps its week and view**, so Back from a sheet and another class's Calendar show the same days.
+
+Left as they were, on purpose: Classes lists every class, the ask box answers about any class the teacher names, a scanned stack shows every class in it, day types and the teacher's own calendar items show on every class, and Add from HMH still says in one line when it is reading for another class.
+
+No migration. Checked in a browser on a clean stack with made-up classes: every frame of the click from the math sheet, the seven pages with math's answers held back 2.5 seconds, Back, the folder, a paper, unsaved changes, a refine left running, and the phone menu. Not checked: the HMH and IXL bookmarks against the real sites (their pages are not restarted and keep the handshake they had). Tests: `tests/test_class_environments.py` (10), `dashboard/tests/classRoutes.test.mjs`, `dashboard/tests/materialView.test.mjs`.
+
 ## Phase 128 — Upload my own worksheet on Create and Scan, upright pages, and names covered on every page (2026-12-01)
 
 Brian asked how to bring his own worksheet into Lulia to grade it: "should there be an 'upload work sheet' here in Create?" The upload was only in a class folder's Materials. He then uploaded one from the school copier, and it printed sideways and cut off; its pages each had a Name line, and Lulia covered only page 1's before the reader saw a scan.

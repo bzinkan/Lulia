@@ -6,6 +6,7 @@ import { apiError } from '@/components/calendar/calendarShared';
 import { classListSummary, connectAndReturn, copyClassLists, googleRequest, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import { useLulia } from '@/components/lulia/LuliaContext';
+import { useLeaveGuard } from '@/components/ClassContext';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 16, boxShadow: '0 4px 16px var(--shadow)' };
 const heading = { fontFamily: "'DM Serif Display', serif", color: 'var(--text-dark)' };
@@ -32,6 +33,7 @@ export default function ClassListEditor({ classId, onSaved }) {
   const [copying, setCopying] = useState(false);
   const [notice, setNotice] = useState('');
   const lulia = useLulia();
+  useLeaveGuard(dirty, () => window.confirm('Leave this class list without saving your changes?'));
 
   function loadRows() {
     return apiFetch(`/api/v1/classes/${classId}/students`)

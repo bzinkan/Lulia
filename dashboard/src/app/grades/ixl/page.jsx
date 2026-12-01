@@ -155,8 +155,11 @@ function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
 
 function AddFromIxl() {
   const params = useSearchParams();
-  const { classes, activeClassId, teacherId, createClass, updateClass } = useClassContext();
-  const [classId, setClassId] = useState(null);
+  const { classes, activeClassId, setActiveClassId, loading: classesLoading, teacherId, createClass, updateClass } = useClassContext();
+  // The class this page fills is the class open in Lulia, so the tab bar and the page never name two classes (Phase 129).
+  // Choosing one here opens it, and a class tab is another way to choose.
+  const classId = activeClassId || null;
+  const setClassId = setActiveClassId;
   const [grid, setGrid] = useState(null);
   const [error, setError] = useState('');
   const [setup, setSetup] = useState(null);
@@ -179,13 +182,22 @@ function AddFromIxl() {
   const [making, setMaking] = useState(false);
   // Each roster request is numbered: an answer that arrives after a newer request (a class switch, a list just saved) is dropped.
   const rosterSeq = useRef(0);
+  const openClass = useRef(classId);
+  openClass.current = classId;
   const [view, setView] = useState(null);
 
+  // A link may name the class to open with; after that the tab decides.
+  const askedClass = useRef(false);
   useEffect(() => {
+    if (askedClass.current || classesLoading) return;
+    askedClass.current = true;
     const asked = params.get('class');
-    const owned = (classes || []).map((c) => c.class_id);
-    setClassId((current) => current || (asked && owned.includes(asked) ? asked : activeClassId) || null);
-  }, [params, classes, activeClassId]);
+    if (!asked) return;
+    if (asked !== activeClassId && (classes || []).some((c) => c.class_id === asked)) setActiveClassId(asked);
+    const url = new URL(window.location.href);            // a reload opens the class the teacher went to since
+    url.searchParams.delete('class');
+    window.history.replaceState(null, '', url);
+  }, [params, classes, classesLoading, activeClassId, setActiveClassId]);
 
   // The bookmark opened this window: say ready to IXL's page, which then hands over its reading, once.
   useEffect(() => {
@@ -202,24 +214,30 @@ function AddFromIxl() {
   }, []);
 
   useEffect(() => {
-    if (!classId) return;
-    setSetup(null); setRoster([]); setResult(null);
-    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { setSetup(d); setRule(d.rule); }).catch((e) => setError(e.message));
+    if (!classId) return undefined;
+    let current = true;
+    setSetup(null); setRule(null); setRoster([]); setResult(null); setError('');
+    apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { if (current) { setSetup(d); setRule(d.rule); } })
+      .catch((e) => { if (current) setError(e.message); });
     const seq = ++rosterSeq.current;
     apiFetch(`/api/v1/classes/${classId}/students`)
       .then((d) => { if (seq === rosterSeq.current) setRoster((d.students || []).filter((s) => s.class_number >= 0)); })
       .catch(() => { if (seq === rosterSeq.current) setRoster([]); });
     try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
+    return () => { current = false; };
   }, [classId]);
 
   // For the dates IXL's grid covers: the IXL practice planned in Next Week (a tag), and the unit the class was on
   // (Next Week's chosen standards for those weeks, else the pacing's units, else the current unit) for This unit.
   useEffect(() => {
     setPlanned([]); setUnit(null);
-    if (!classId || !grid) return;
+    if (!classId || !grid) return undefined;
+    let current = true;
     const dates = grid.start && grid.end ? `?start=${grid.start}&end=${grid.end}` : '';
     apiFetch(`/api/v1/gradebook/classes/${classId}/ixl${dates}`)
-      .then((d) => { setPlanned(d.planned || []); setUnit(d.unit || null); }).catch(() => { setPlanned([]); setUnit(null); });
+      .then((d) => { if (current) { setPlanned(d.planned || []); setUnit(d.unit || null); } })
+      .catch(() => { if (current) { setPlanned([]); setUnit(null); } });
+    return () => { current = false; };
   }, [classId, grid]);
 
   // A reading goes to the class that matches its grade and subject: math scores to the math class, science to the
@@ -289,6 +307,7 @@ function AddFromIxl() {
     try {
       const students = grid.students.map((s, i) => ({ class_number: i + 1, display_name: s.name }));
       const d = await apiFetch(`/api/v1/classes/${classId}/students`, { method: 'PUT', body: JSON.stringify({ students }) });
+      if (openClass.current !== classId) return;
       rosterSeq.current += 1;
       setRoster((d.students || []).filter((s) => s.class_number >= 0));
     } catch (e) { setError(e.message); } finally { setAdding(false); }
@@ -298,7 +317,8 @@ function AddFromIxl() {
     setBusy(true); setError('');
     try {
       const body = ixlPayload(grid, chosen, matched.matches, rule, anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`);
-      setResult(await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) }));
+      const filled = await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) });
+      if (openClass.current === classId) setResult(filled);
       const done = [...new Set([...doneIds, classId])];
       setDoneIds(done);
       try { window.sessionStorage.setItem(`lulia.ixl.done.${gridGrade(grid)}`, JSON.stringify(done)); } catch { /* private mode */ }

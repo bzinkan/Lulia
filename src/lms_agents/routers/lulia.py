@@ -40,19 +40,20 @@ def _settings(cur, teacher_id: str) -> dict:
 def today(
     background: BackgroundTasks,
     tz: Optional[str] = Query(None, max_length=64),
+    class_id: Optional[UUID] = Query(None),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """The note and the list. A plain route, so the watchers never block other requests."""
+    """The note and the list, of the class that is open. A plain route, so the watchers never block other requests."""
     teacher_id = str(teacher_id)
-    view = lulia_watchers.today_view(conn, teacher_id, tz)
+    view = lulia_watchers.today_view(conn, teacher_id, tz, class_id=str(class_id) if class_id else None)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         view["settings"] = _settings(cur, teacher_id)
         conn.rollback()
     finally:
         cur.close()
-    mistakes = [i for i in view["items"] if i["kind"] == "mistake"]
+    mistakes = view.pop("mistakes")
     if mistakes:
         background.add_task(lulia_drafts.name_open_mistakes, teacher_id)
         if view["settings"]["prepare_drafts"] and any(not i["draft"] for i in mistakes):

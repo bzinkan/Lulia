@@ -2,7 +2,8 @@
 
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useAuth } from '@/components/AuthContext';
-import { useCallback, useEffect, useState } from 'react';
+import { useItemClass } from '@/components/ClassContext';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -84,6 +85,11 @@ export default function AssignmentDetail() {
       setIllustrating(false);
     }
   }
+  // A sheet opens in its own class. One opened from a class folder stays in that class: it may be printed for two.
+  useItemClass(assignment && (back.classId || assignment.class_id));
+  // A new version that is ready after the teacher went to another class or page must not pull them back to it.
+  const onPage = useRef(true);
+  useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
   const [refineText, setRefineText] = useState('');
   const [refining, setRefining] = useState(false);
   const [refineNote, setRefineNote] = useState(null);
@@ -153,6 +159,7 @@ export default function AssignmentDetail() {
 
   // A new version of this sheet opens where the teacher was, with what changed at the top.
   function openVersion(r) {
+    if (!onPage.current) return;
     try {
       window.sessionStorage.setItem(REFINE_NOTICE_KEY(r.assignment_id), `v${r.version}: ${r.summary}`);
     } catch { /* storage unavailable */ }
@@ -263,7 +270,7 @@ export default function AssignmentDetail() {
             {assignment.source_assignment_id && (
               <>
                 <span>·</span>
-                <Link href={`/assignments/${assignment.source_assignment_id}`} className="text-indigo-600 hover:text-indigo-700">
+                <Link href={`/assignments/${assignment.source_assignment_id}${back.search}`} className="text-indigo-600 hover:text-indigo-700">
                   {assignment.version > 1 ? 'Refined from the previous version' : 'Based on another sheet'}
                 </Link>
               </>

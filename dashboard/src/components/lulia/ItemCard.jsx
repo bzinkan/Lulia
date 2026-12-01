@@ -69,7 +69,7 @@ function DraftPreview({ assignmentId, title, onClose }) {
 export default function ItemCard({ item, compact = false }) {
   const router = useRouter();
   const lulia = useLulia();
-  const { classes } = useClassContext();
+  const { classes, activeClassId, setActiveClassId } = useClassContext();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [printing, setPrinting] = useState(null);
@@ -93,7 +93,11 @@ export default function ItemCard({ item, compact = false }) {
 
   function primary() {
     if (action.type === 'copy_class_list') attempt(() => lulia.copyClassList(action.class_id));
-    else if (action.type === 'link') router.push(action.href);
+    else if (action.type === 'link') {
+      // With no class open the list is every class's: the link opens in the item's own class.
+      if (item.class_id !== activeClassId && classes.some((c) => c.class_id === item.class_id)) setActiveClassId(item.class_id);
+      router.push(action.href);
+    }
     else if (action.type === 'print') setPrinting({ id: action.assignment_id, title: action.sheet_title, finish: false });
     else attempt(() => lulia.run(item.item_id));
   }

@@ -444,13 +444,16 @@ async def community_library(
 async def my_assignments(
     output_template_id: Optional[str] = None,
     status: Optional[str] = None,
+    class_id: Optional[UUID] = None,
     limit: int = 100,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """List the caller's OWN assignments (powers a 'My Library / My Uploads' view).
-    Filter by output_template_id (e.g. 'uploaded_resource') or status. Declared
-    before /{assignment_id} so the literal 'mine' path wins over the UUID route."""
+    Filter by output_template_id (e.g. 'uploaded_resource') or status. With class_id:
+    the finished sheets filed in that class or printed for it, and those in no class
+    yet (Phase 129). Declared before /{assignment_id} so the literal 'mine' path wins
+    over the UUID route."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     wheres = ["teacher_id = %s::uuid"]
     params: list = [teacher_id]
@@ -458,6 +461,12 @@ async def my_assignments(
         wheres.append("output_template_id = %s"); params.append(output_template_id)
     if status:
         wheres.append("status = %s"); params.append(status)
+    if class_id:
+        coded = "SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = assignments.assignment_id AND sc.class_id"
+        wheres.append("status IN ('complete', 'ready')")
+        wheres.append(f"(class_id = %s::uuid OR EXISTS ({coded} = %s::uuid) "
+                      f"OR (class_id IS NULL AND NOT EXISTS ({coded} IS NOT NULL)))")
+        params.extend([str(class_id), str(class_id)])
     cur.execute(
         f"""SELECT assignment_id, title, output_template_id, status, visibility,
                    class_id, created_at, use_count

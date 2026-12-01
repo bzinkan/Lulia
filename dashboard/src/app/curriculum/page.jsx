@@ -56,7 +56,7 @@ function Curriculum() {
     setTabState(next);
     const url = new URL(window.location.href);
     if (next === 'plan') url.searchParams.delete('tab'); else url.searchParams.set('tab', next);
-    window.history.replaceState(window.history.state, '', url);
+    window.history.replaceState(null, '', url);      // null so the router knows this address too
   }
 
   // What the bookmark saved for this class, for the HMH tab and its count.

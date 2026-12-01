@@ -87,7 +87,7 @@ export default function ReteachPage() {
     setAnalyzingId(assignmentId);
     setError(null);
     try {
-      await apiFetch(`/api/v1/evidence-loop/assignments/${assignmentId}/analyze`, { method: 'POST' });
+      await apiFetch(`/api/v1/evidence-loop/assignments/${assignmentId}/analyze?class_id=${encodeURIComponent(activeClassId)}`, { method: 'POST' });
       await load();
     } catch (e) {
       setError(e.message);
