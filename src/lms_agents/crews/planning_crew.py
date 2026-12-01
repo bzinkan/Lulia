@@ -275,6 +275,8 @@ def run_planner(
                 lesson_before = pacing_week.lesson_before_words(
                     focus.pop("lesson_before", None), roster.hide, drive_text=bool(roster.students))
                 lesson_before = week_focus.scrub_students(lesson_before)
+                last_week = week_focus.scrub_students(pacing_week.last_week_words(
+                    focus.pop("last_week", None), roster.hide, drive_text=bool(roster.students)))
                 pacing_prompt = (
                     "TEACHER'S PACING MAP. Use the assigned lesson on each date and its own objective and "
                     "target standards. Review standards are prerequisites only. Use the period number and "
@@ -285,8 +287,11 @@ def run_planner(
                     "textbook pages and pieces: build the day around them and name them in the phase where students "
                     "use them (for example independent practice on the student book pages, the warm-up on Problem of "
                     "the Day), and do not plan another worksheet or exit ticket that repeats one. "
+                    + (pacing_week.COMING_RULE if any("comes_later" in d for d in instruction.values()) else "")
+                    + (pacing_week.CARRIED_RULE if any("carried_over" in d for d in instruction.values()) else "")
                     + (textbook_sheets.PLANNER_RULE if any("lulia_sheets" in d for d in instruction.values()) else "") + "\n"
                     + json.dumps(instruction, ensure_ascii=False)
+                    + pacing_week.last_week_section(last_week)
                     + (f"\nTeacher's note (within the scheduled lessons): {hidden_note}" if hidden_note else "")
                 )
         finally:
@@ -1043,6 +1048,8 @@ def _build_plan_work_orders(
                 work_order["standards_origin"] = "matched" if work_order["standards_ids"] and (
                     lesson_from in ("lulia", "unit") or borrowed) else "pacing"
                 work_order["_assigned_date"] = dp["date"]
+                if dp.get("comes_later"):
+                    work_order["later_lessons"] = [str(title)[:160] for title in dp["comes_later"]][:pacing_week.MAX_COMING]
             if template == "warm_up":
                 # It reviews the lesson before, in the step the plan wrote for it (Phase 117).
                 review = dp.get("warm_up_review") or {}

@@ -502,6 +502,12 @@ def _build_user_prompt(
         "field for a sheet inside that boundary. Do not ask for anything outside it.\n"
     ) if topic else "\nThe work order names no Topic: set topic_scope.topic to null and leave its lists empty.\n"
 
+    if later := [str(title) for title in work_order.get("later_lessons") or [] if str(title).strip()]:
+        topic_rule += (
+            "NOT TAUGHT YET: this class reaches these lessons later: " + "; ".join(later) + ". Put each skill of theirs "
+            "that the Topic does not itself name under topic_scope.excludes, and require nothing that needs it.\n"
+        )
+
     kb_section = ""
     if kb_chunks:
         kb_section = "\n\nTEACHER CURRICULUM CHUNKS (from RAG KB — ground your brief in this source):\n"

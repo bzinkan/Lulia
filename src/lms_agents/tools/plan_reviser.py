@@ -253,7 +253,8 @@ def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowe
         "they appear in the teacher's words; never invent a student's name."
     )
     pacing_rule = (
-        'Keep the date, assigned lesson, and its standards. Use What are we covering? to change the schedule.'
+        'Keep the date, assigned lesson, and its standards. Use What are we covering? to change the schedule. '
+        "An assigned lesson's comes_later names skills the class has not reached: bring none in unless the teacher asks."
         if focus.get("paced") else ""
     )
     user = f"""THIS WEEK COVERS:
