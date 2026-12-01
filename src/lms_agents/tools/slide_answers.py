@@ -31,6 +31,8 @@ MORE_TYPING = "There is more typing on this slide, outside the answer box."
 NO_SLIDE = "This question's slide is not in the student's copy."
 TWO_SLIDES = "The student's copy has this slide more than once."
 PROMPT_LEFT = "Some of the box's own words may still be in this answer."
+FRACTION_PARTIAL = "The final fraction is missing its numerator or denominator."
+TWO_FINAL_ANSWERS = "The fraction and whole-number boxes both contain a final answer."
 
 MAX_ANSWER = 2000
 _LABEL = re.compile(r"^question(?:\s+(\S+))?$")
@@ -67,12 +69,18 @@ class Shape:
 
 
 @dataclass
+class Response:
+    boxes: tuple[Shape, ...]
+    symbol: str = ""
+
+
+@dataclass
 class Question:
     number: int
     label: str
     prompt: str                                  # the question's own words
-    answer: Shape
-    steps: list[Shape]
+    answer: Response
+    steps: list[Response]
     static: list[Shape]
     pictures: int
     drawings: int
@@ -173,6 +181,31 @@ def question_numbers(row: dict) -> list[int]:
     return out
 
 
+def _responses_from_layout(slide: list[Shape], question: str) -> list[Response]:
+    """Find the original input boxes by layout if Drive replaced their shape names."""
+    for layout in (practice.math_work_layout(question), practice.math_work_layout(question, structured=False)):
+        picked: set[int] = set()
+        responses = []
+        for row in layout.rows:
+            inputs = []
+            for part in row.parts:
+                if part.symbol is not None:
+                    continue
+                expected = Shape(part.name, "", part.x / practice.SLIDE_W, part.y / practice.SLIDE_H,
+                                 part.width / practice.SLIDE_W, part.height / practice.SLIDE_H, "text")
+                found = _pick(expected, slide, picked, set())
+                if found is None or slide[found].text:
+                    break
+                picked.add(found)
+                inputs.append(slide[found])
+            if len(inputs) != sum(p.symbol is None for p in row.parts):
+                break
+            responses.append(Response(tuple(inputs), next((p.symbol for p in row.parts if p.symbol), "")))
+        if len(responses) == len(layout.rows):
+            return responses
+    return []
+
+
 def template_questions(data: bytes, numbers: list[int], *, from_file: bool = True) -> list[Question]:
     """The question slides of the file the class was given. Empty when it is not that file."""
     slides = [(slide, label) for slide in read_deck(data) if (label := _label_of(slide)) is not None]
@@ -181,19 +214,29 @@ def template_questions(data: bytes, numbers: list[int], *, from_file: bool = Tru
     questions = []
     for (slide, label), number in zip(slides, numbers):
         boxes = [(shape, _prompt_kind(shape.text)) for shape in slide if shape.kind == "text"]
-        answer = next((shape for shape, kind in boxes if kind == ANSWER), None)
-        if answer is None:
-            return []
+        legacy_answer = next((shape for shape, kind in boxes if kind == ANSWER), None)
         static = [shape for shape, kind in boxes if kind is None and shape.text]
-        prompt = max((s.text for s in static if not _LABEL.match(_norm(s.text))), key=len, default="")
+        prompt = max((shape.text for shape in static if not _LABEL.match(_norm(shape.text))
+                      and shape.y < practice.FRACTION_QUESTION_BOTTOM / practice.SLIDE_H),
+                     key=len, default="")
+        if legacy_answer is not None:
+            answer = Response((legacy_answer,))
+            steps = [Response((shape,)) for shape, kind in boxes if kind == STEP]
+        else:
+            if not any(_norm(shape.text) == _norm(practice.FINAL_ANSWER) for shape in static):
+                return []
+            responses = _responses_from_layout(slide, prompt)
+            if not responses:
+                return []
+            *steps, answer = responses
         questions.append(Question(
-            number, label, prompt, answer, [shape for shape, kind in boxes if kind == STEP], static,
+            number, label, prompt, answer, steps, static,
             sum(shape.kind == "picture" for shape in slide), sum(shape.kind == "drawing" for shape in slide), from_file,
         ))
     return questions
 
 
-def questions_for(row: dict, given: Optional[bytes]) -> list[Question]:
+def questions_for(row: dict, given: Optional[bytes], *, legacy_math: str | None = None) -> list[Question]:
     """What to look for on each slide: from the file the class was given when there is one,
     else from the same slides built again here."""
     numbers = question_numbers(row)
@@ -205,7 +248,7 @@ def questions_for(row: dict, given: Optional[bytes]) -> list[Question]:
             pass
     from src.lms_agents.tools.student_slides import build_student_slides_bytes
 
-    built, _ = build_student_slides_bytes(row, pictures=False)
+    built, _ = build_student_slides_bytes(row, pictures=False, legacy_math=legacy_math)
     return template_questions(built, numbers, from_file=False)
 
 
@@ -243,6 +286,8 @@ def _pick(box: Shape, shapes: list[Shape], taken: set[int], own: set[str]) -> Op
 
 def typed(text: str, prompt: str) -> tuple[str, bool]:
     """(what the student typed in a box, whether some of the box's own words may still be in it)."""
+    if not prompt:
+        return _tidy(text), False
     if _norm(text).rstrip(".") == _norm(prompt).rstrip("."):
         return "", False
     words = prompt.rstrip(".").split()
@@ -299,24 +344,66 @@ def _slide_for(question: Question, slides: list[list[Shape]]) -> tuple[Optional[
     return best, True
 
 
+def _fraction_text(top: str, bottom: str) -> str:
+    if not top and not bottom:
+        return ""
+    if "/" in top and not bottom:
+        return top
+    return f"{top}/{bottom}"
+
+
 def _read_slide(question: Question, slide: list[Shape], out: Answers) -> str:
     """The answer on one slide. What the teacher should know about it goes in ``out``."""
     number = question.number
     taken: set[int] = set()
-    places: list[Optional[int]] = []
     own = {_norm(line.text) for line in question.static}
-    for box in [question.answer, *question.steps]:
-        found = _pick(box, slide, taken, own)
-        if found is not None:
-            taken.add(found)
-        places.append(found)
 
-    answer, prompt_left = "", False
-    if places[0] is not None:
-        answer, prompt_left = typed(slide[places[0]].text, question.answer.text)
+    def read_fields(response: Response) -> tuple[list[str], bool]:
+        values = []
+        prompt_left = False
+        for box in response.boxes:
+            found = _pick(box, slide, taken, own)
+            if found is None:
+                values.append("")
+            else:
+                taken.add(found)
+                value, left = typed(slide[found].text, box.text)
+                values.append(value)
+                prompt_left |= left
+        return values, prompt_left
+
+    answer_values, prompt_left = read_fields(question.answer)
+    partial = ""
+    if len(answer_values) == 1:
+        answer = answer_values[0]
+    else:
+        if question.answer.symbol == "or":
+            top, bottom, integer = answer_values
+        else:
+            integer, top, bottom = answer_values
+        fraction = _fraction_text(top, bottom)
+        answer = _tidy(" ".join(value for value in (integer, fraction) if value))
+        if question.answer.symbol == "or" and integer and fraction:
+            partial, answer = _tidy(f"{fraction} or {integer}"), ""
+            out.note(number, TWO_FINAL_ANSWERS)
+        elif fraction and not (top and (bottom or "/" in top)):
+            partial, answer = answer, ""
+            out.note(number, FRACTION_PARTIAL)
+
     work = []
-    for box, place in zip(question.steps, places[1:]):
-        work.append(typed(slide[place].text, box.text)[0] if place is not None else "")
+    for response in question.steps:
+        values, _ = read_fields(response)
+        if len(values) == 4:
+            left = _fraction_text(*values[:2])
+            right = _fraction_text(*values[2:])
+            work.append(f"{left} {response.symbol} {right}" if left and right else left or right)
+        elif len(values) == 3:
+            result = _fraction_text(*values[1:])
+            work.append(f"{values[0]} = {result}" if values[0] and result else values[0] or result)
+        else:
+            work.extend(values)
+    if partial:
+        work.append(f"Final answer: {partial}")
 
     loose: list[tuple[Shape, str]] = []
     for index, shape in enumerate(slide):
@@ -328,17 +415,17 @@ def _read_slide(question: Question, slide: list[Shape], out: Answers) -> str:
         if extra:
             loose.append((shape, extra))
     # Beside numbered steps only typing on the final answer's box can be the answer.
-    near = [text for shape, text in loose if not question.steps or _inside(shape, question.answer)]
+    near = [text for shape, text in loose if not question.steps or any(_inside(shape, box) for box in question.answer.boxes)]
 
     if answer:
         if prompt_left:
             out.note(number, PROMPT_LEFT)
         if near:
             out.note(number, MORE_TYPING)
-    elif near:
+    elif near and not partial:
         answer = _tidy(" ".join(near))
         out.note(number, OUTSIDE)
-    else:
+    elif not partial:
         pictures = sum(shape.kind == "picture" for shape in slide)
         drawings = sum(shape.kind == "drawing" for shape in slide)
         drew = question.from_file and (pictures > question.pictures or drawings > question.drawings)

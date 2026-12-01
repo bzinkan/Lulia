@@ -17,7 +17,7 @@ import re
 
 from src.lms_agents.tools.template_renderer import THEMES
 from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
-from src.lms_agents.tools import sheet_looks as looks
+from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -180,17 +180,12 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
     .answerbox{{margin-top:34px;min-height:150px;border:4px dashed var(--t-primary-lighter);border-radius:24px;background:var(--t-bg-tint);
       padding:22px 30px;font-size:{chip + 6}px;font-weight:800;color:var(--t-primary-dark);text-transform:uppercase;letter-spacing:.1em;}}
-    .math-question{{height:350px;margin-top:24px;min-height:0;}}
+    .math-question{{margin-top:24px;min-height:0;}}
     .math-question .body{{height:100%;margin-top:0;gap:40px;}}
     .math-question .qcol{{justify-content:flex-start;}}
     .math-question .prompt{{white-space:pre-wrap;line-height:1.2;}}
     .math-question .vcol{{max-height:100%;}}
-    .math-work{{font-size:30px;color:var(--t-text);display:grid;gap:14px;}}
-    .math-heading,.math-final span{{font-weight:800;color:var(--t-primary-dark);}}
-    .math-step{{display:grid;grid-template-columns:32% 1fr;gap:20px;align-items:center;min-height:84px;}}
-    .math-step:nth-child(3){{min-height:138px;}}
-    .math-step div{{height:100%;padding:10px 18px;border:3px solid var(--t-primary);
-      border-radius:14px;background:var(--t-bg);color:var(--t-text-light);}}
+
     .answerbox.teacher{{border-style:solid;border-color:var(--t-primary);text-transform:none;letter-spacing:0;font-size:{bullet}px;color:var(--t-primary-darkest);}}
     .answerbox.teacher .lab{{display:block;font-size:{chip}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:8px;}}
     .key-grid{{display:grid;grid-template-columns:1fr 1fr;gap:18px 60px;margin-top:30px;}}
@@ -205,7 +200,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     """
     # A deck wears the look of its grade; the look's fonts must open the stylesheet.
     worn = look_band or band
-    return looks.slide_fonts(worn, theme) + base + looks.slide_css(worn, theme)
+    return looks.slide_fonts(worn, theme) + base + MATH_WORK_CSS + looks.slide_css(worn, theme)
 
 
 def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
@@ -364,22 +359,51 @@ def _chip(label: str, meta: str) -> str:
     return f'<div class="chip"><span class="q">{_esc(label)}</span>' + (f' &nbsp; {_esc(meta)}' if meta else "") + "</div>"
 
 
-def _math_practice_body(label: str, meta: str, question: str, visual: str, topic: str, grade: str) -> str:
-    from src.lms_agents.tools import slide_practice as practice
+MATH_WORK_CSS = """
+.math-work{position:absolute;inset:0;container-type:inline-size;pointer-events:none;color:#2B2622}
+.math-work-item{position:absolute;box-sizing:border-box;display:flex;align-items:center;
+  line-height:1.18;font:400 1.67cqw/1.18 Arial,Helvetica,sans-serif}
+.math-work-title{color:#2F6F78;font-size:1.9cqw;font-weight:700}
+.math-work-input{border:.2cqw solid #2F6F78;border-radius:.48cqw;background:#fff}
+.math-work-symbol{justify-content:center;font-size:2.07cqw;font-weight:700}
+.math-work-bar{background:#2B2622}
+"""
 
-    # The themed preview uses a 1920x1080 canvas in place of the 13.33x7.5 PPTX.
+
+def math_work_html(layout: practice.MathWork) -> str:
+    """Mirror the export's geometry and keep the preview response areas blank."""
+    def item(x, y, width, height, css, text="", field=""):
+        position = (f'left:{x / practice.SLIDE_W:.5%};top:{y / practice.SLIDE_H:.5%};'
+                    f'width:{width / practice.SLIDE_W:.5%};height:{height / practice.SLIDE_H:.5%}')
+        meta = f' data-field="{field}" aria-label="{field.removeprefix("math-").replace("-", " ")}"' if field else ""
+        return f'<div class="math-work-item {css}" style="{position}"{meta}>{_esc(text)}</div>'
+
+    margin, label_width = practice.WORK_MARGIN, practice.LABEL_WIDTH
+    html = [item(margin, layout.heading_top, label_width, 0.38, "math-work-title", practice.WORK_HEADING)]
+    for row in layout.rows:
+        css = "math-work-title" if row.label == practice.FINAL_ANSWER else "math-work-label"
+        html.append(item(margin, row.y, label_width, row.height, css, row.label))
+        for part in row.parts:
+            if part.symbol is None:
+                css = "math-work-input"
+            else:
+                css = "math-work-symbol" if part.symbol else "math-work-bar"
+            html.append(item(part.x, part.y, part.width, part.height, css, part.symbol or "", part.name))
+    return f'<div class="math-work" {practice.MATH_LAYOUT_MARKER}>' + "".join(html) + "</div>"
+
+
+def _math_practice_body(label: str, meta: str, question: str, visual: str, topic: str, grade: str) -> str:
+    layout = practice.math_work_layout(question, topic, grade=grade)
     width = 5.5 if visual else 11.5
-    height = 1.2 if _is_wide_diagram(visual) else 2.42
-    size = practice.math_prompt_size(question, width, height) * 2
+    height = layout.question_bottom - 1.03
+    prompt_height = height * 0.56 if _is_wide_diagram(visual) else height
+    size = practice.math_prompt_size(question, width, prompt_height) * 2
     prompt = f'<div class="prompt" style="font-size:{size}px">{_esc(question)}</div>'
     question_html = _body(prompt, visual) if visual else prompt
-    rows = "".join(
-        f'<div class="math-step"><span>{n}. {_esc(step)}</span><div>{practice.STEP_PLACEHOLDER}</div></div>'
-        for n, step in enumerate(practice.math_steps(question, topic, grade=grade), 1)
-    )
-    answer = f'<div class="math-step math-final"><span>{practice.FINAL_ANSWER}</span><div>{practice.ANSWER_PLACEHOLDER}</div></div>'
-    return (f'<div class="wrap">{_chip(label, meta)}<div class="math-question">{question_html}</div>'
-            f'<div class="math-work"><div class="math-heading">{practice.WORK_HEADING}</div>{rows}{answer}</div></div>')
+    pixels = round(height * SLIDE_H / practice.SLIDE_H)
+    return (f'<div class="wrap">{_chip(label, meta)}'
+            f'<div class="math-question" style="height:{pixels}px">{question_html}</div>'
+            + math_work_html(layout) + "</div>")
 
 
 def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
@@ -560,8 +584,7 @@ def current_student_deck_preview(row: dict, stored_html: str) -> str:
     from src.lms_agents.tools.assignment_pptx import deck_work_order, slides_export_variant
     from src.lms_agents.tools.template_renderer import render_template
 
-    if ('class="math-work"' in stored_html or
-            slides_export_variant(row, "student") == "student"):
+    if practice.MATH_LAYOUT_MARKER in stored_html or slides_export_variant(row, "student") == "student":
         return stored_html
     content = row.get("content_json")
     deck = content.get("deck")

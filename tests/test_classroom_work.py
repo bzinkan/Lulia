@@ -46,13 +46,14 @@ MATH_KEY = {"answer_key": [{"question_number": 1, "correct_answer": "3/4", "poin
                            {"question_number": 2, "correct_answer": "7/8", "points": 1}]}
 
 
-def _row(content=SCIENCE, subject="Science", key=SCIENCE_KEY):
+def _row(content=SCIENCE, subject="Science", key=SCIENCE_KEY, *, legacy_math=None):
     return {"output_template_id": "worksheet", "content_json": content, "answer_key": key, "title": content["title"],
-            "work_order": {"subject": subject, "grade_level": "5", "delivery": "student_slides"}, "version": 1}
+            "work_order": {"subject": subject, "grade_level": "5", "delivery": "student_slides"}, "version": 1,
+            "legacy_math": legacy_math}
 
 
 def _given(row):
-    return build_student_slides_bytes(row, pictures=False)[0]
+    return build_student_slides_bytes(row, pictures=False, legacy_math=row.get("legacy_math"))[0]
 
 
 def _slide(prs, number):
@@ -117,7 +118,7 @@ def test_the_boxs_own_words_are_not_an_answer(left, want, flagged):
 
 
 def test_the_steps_are_shown_and_only_the_final_answer_is_the_answer():
-    row = _row(MATH, "Math", MATH_KEY)
+    row = _row(MATH, "Math", MATH_KEY, legacy_math="steps")
     read = _read(row, _copy(row, {1: "3/4"}, steps={1: ["4", "1 and 2", "1+2=3"], 2: ["8", "", ""]}))
     assert read.answers == {1: "3/4", 2: ""}
     assert read.work == {1: ["4", "1 and 2", "1+2=3"], 2: ["8"]}
@@ -200,7 +201,7 @@ def test_google_may_rename_shapes_resize_the_page_and_nudge_boxes():
                     shape.left, shape.top = Emu(int(shape.left * 0.75) + 3000), Emu(int(shape.top * 0.75) - 2000)
                     shape.width, shape.height = Emu(int(shape.width * 0.75)), Emu(int(shape.height * 0.75) + 4000)
         prs.slide_width, prs.slide_height = Emu(int(prs.slide_width * 0.75)), Emu(int(prs.slide_height * 0.75))
-    row = _row(MATH, "Math", MATH_KEY)
+    row = _row(MATH, "Math", MATH_KEY, legacy_math="steps")
     read = _read(row, _copy(row, {1: "3/4", 2: "7/8"}, steps={1: ["4", "1, 2", "3"]}, change=googled))
     assert read.answers == {1: "3/4", 2: "7/8"} and read.work[1] == ["4", "1, 2", "3"] and read.notes == {}
 
@@ -227,7 +228,7 @@ def test_another_file_is_never_read_as_the_slides():
 def test_without_the_class_file_the_same_slides_are_built_again():
     row = _row()
     data = _copy(row, {1: "chloroplast", 2: "12", 3: "Hooke"})
-    for given in (None, b"gone", _given(_row(MATH, "Math", MATH_KEY))):
+    for given in (None, b"gone", _given(_row(MATH, "Math", MATH_KEY, legacy_math="steps"))):
         assert sa.read_answers(data, sa.questions_for(row, given)).answers == {1: "chloroplast", 2: "12", 3: "Hooke"}
 
 
@@ -496,7 +497,7 @@ def test_a_blank_and_typing_outside_the_box_go_to_the_teacher(room):
 
 
 def test_math_steps_are_shown_beside_the_answer(room):
-    row = _row(MATH, "Math", MATH_KEY)
+    row = _row(MATH, "Math", MATH_KEY, legacy_math="steps")
     _post_slides(room, [_kid(1, "Ava Stone", _copy(row, {1: "3/4", 2: "7/8"}, steps={1: ["4", "1 2", "1+2"]}))], row=row)
     review = _review(room, _grade(room, "sub1").json()["paper"]["submission_id"])
     assert review["review_state"] == "ready" and review["percentage"] == 100
@@ -674,3 +675,54 @@ def test_new_student_slides_drafts_carry_the_points_of_their_key():
     assert sync._slides_points(_row()) == 4
     assert sync._slides_points({**_row(), "output_template_id": "slide_deck"}) is None
     assert sync._slides_points(_row(key={})) is None
+
+
+@pytest.mark.parametrize(("mixed", "expected"), [(False, "25/24"), (True, "1 1/24")])
+def test_new_fraction_fields_read_as_exact_answers_after_shapes_are_renamed(mixed, expected):
+    prompt = "1. Find 2/3 + 3/8." + (" Write your answer as a mixed number." if mixed else "")
+    row = _row({"title": "Adding fractions", "questions": [{"question_number": 1, "question_text": prompt}]}, "Math", MATH_KEY)
+    values = {
+        "math-step1": "24", "math-step2-left-numerator": "16", "math-step2-left-denominator": "24",
+        "math-step2-right-numerator": "9", "math-step2-right-denominator": "24",
+        "math-step3": "16 + 9", "math-step3-result-numerator": "25", "math-step3-result-denominator": "24",
+        "math-answer-numerator": "1" if mixed else "25", "math-answer-denominator": "24",
+    }
+    if mixed:
+        values["math-answer-whole"] = "1"
+
+    def renamed(data, *, filled=False):
+        prs = Presentation(io.BytesIO(data))
+        for slide in prs.slides:
+            for n, shape in enumerate(slide.shapes):
+                if filled and shape.name in values:
+                    shape.text_frame.text = values[shape.name]
+                shape.name = f"Google Shape {n}"
+        out = io.BytesIO()
+        prs.save(out)
+        return out.getvalue()
+
+    given = _given(row)
+    questions = sa.questions_for(row, renamed(given))
+    assert len(questions) == 1 and questions[0].from_file
+    read = sa.read_answers(renamed(given, filled=True), questions)
+    assert read.answers == {1: expected}
+    assert read.work == {1: ["24", "16/24 + 9/24", "16 + 9 = 25/24"]}
+    assert read.notes == {}
+    if not mixed:
+        values["math-answer-whole"] = "1"
+        double = sa.read_answers(renamed(given, filled=True), questions)
+        assert double.answers == {1: ""} and double.notes == {1: [sa.TWO_FINAL_ANSWERS]}
+        values.pop("math-answer-whole")
+    values.pop("math-answer-denominator")
+    partial = sa.read_answers(renamed(given, filled=True), questions)
+    assert partial.answers == {1: ""} and partial.notes == {1: [sa.FRACTION_PARTIAL]}
+    values.pop("math-answer-numerator")
+    values["math-answer-whole"] = "1"
+    whole_only = sa.read_answers(renamed(given, filled=True), questions)
+    assert whole_only.answers == {1: "1"} and whole_only.notes == {}
+
+@pytest.mark.parametrize("legacy", ["single", "steps"])
+def test_old_math_copies_can_be_read_when_the_original_file_is_unavailable(legacy):
+    row = _row(MATH, "Math", MATH_KEY, legacy_math=legacy)
+    answers = sa.read_answers(_copy(row, {1: "3/4"}), sa.questions_for(row, None, legacy_math=legacy))
+    assert answers.answers == {1: "3/4", 2: ""}
