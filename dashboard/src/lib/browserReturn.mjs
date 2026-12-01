@@ -3,11 +3,10 @@ const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export function rememberBrowserReturn(search, store = window.sessionStorage) {
   const query = new URLSearchParams(search);
-  const mode = query.get('browser') === '1' ? 'browser' : query.get('report') === 'extension' ? 'report' : null;
-  if (mode) {
+  if (query.get('browser') === '1') {
     const classId = query.get('class'), coaching = query.get('coaching');
-    const item = {mode,at:Date.now()};
-    if (mode === 'browser' && uuid.test(classId) && uuid.test(coaching)) Object.assign(item,{classId,coaching});
+    const item = {mode:'browser',at:Date.now()};
+    if (uuid.test(classId) && uuid.test(coaching)) Object.assign(item,{classId,coaching});
     try { store.setItem(KEY, JSON.stringify(item)); } catch {}
   }
 }
@@ -24,7 +23,6 @@ export function dashboardReturn(fallback = '/dashboard', store = window.sessionS
         }
         return '/dashboard?' + query;
       }
-      if (item.mode === 'report') return '/dashboard?report=extension';
     }
   } catch {}
   return fallback;
