@@ -274,6 +274,7 @@ class GoogleAPI:
     def __init__(self, token: str):
         self.token = token
         self.check_current = None
+        self.max_bytes = MAX_SOURCE_BYTES
 
     async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
         if self.check_current is not None and not await self.check_current():
@@ -292,7 +293,7 @@ class GoogleAPI:
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
-                        if len(body) > MAX_SOURCE_BYTES:
+                        if len(body) > self.max_bytes:
                             raise SyncError("too_large", "This Google source is too large to read.")
                     # Iteration has already decoded any content encoding. Set only
                     # the media type so httpx recalculates the decoded length.
@@ -1932,6 +1933,20 @@ async def _upload_private_pdf(api: GoogleAPI, title: str, content: bytes) -> str
     return result["id"]
 
 
+def _slides_points(assignment) -> int | None:
+    """What a set of student slides is worth, from its key. A teaching deck has no answers to mark."""
+    from src.lms_agents.tools.answer_rules import grading_key, key_is_usable
+
+    if assignment.get("output_template_id") == "slide_deck":
+        return None
+    try:
+        items = grading_key(assignment)
+        return max(1, round(sum(item["points"] for item in items))) if key_is_usable(items) else None
+    except Exception as exc:  # noqa: BLE001 - a draft without points is still a draft
+        log.warning(f"[google] no points for a slides draft: {exc}")
+        return None
+
+
 async def _classroom_slides(teacher_id, assignment_id, assignment, drive):
     from src.lms_agents.tools import google_exports, slide_artwork, student_slides
     from src.lms_agents.tools.assignment_pptx import PptxUnavailable, pptx_bytes, slides_export_variant
@@ -2029,6 +2044,9 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             elif attachment == "slides":
                 slides_id = await _classroom_slides(teacher_id, assignment_id, assignment, drive)
                 payload = coursework_payload(title, file_id=slides_id, make_student_copy=True)
+                # Points, so a score Lulia drafts from the turned-in slides can go back (Phase 126).
+                if points := await asyncio.to_thread(_slides_points, assignment):
+                    payload["maxPoints"] = points
             set_due_time(payload, due_at)
             marker = text_receipt(payload["description"]) if attachment == "student_text" else payload["materials"][0]
             await asyncio.to_thread(_record_draft_material, key, attempt_id, marker)

@@ -208,7 +208,7 @@ from src.lms_agents.routers import (
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
-    gradebook, school_gradebook, own_sheets, textbook,
+    gradebook, school_gradebook, own_sheets, textbook, classroom_work,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -228,6 +228,7 @@ app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(classroom.router, prefix="/api/v1")
 app.include_router(google_connections.router, prefix="/api/v1")
 app.include_router(google_integration_sync.router, prefix="/api/v1")
+app.include_router(classroom_work.router, prefix="/api/v1")  # Grade student slides turned in on Classroom (Phase 126)
 app.include_router(browser_coaching.router, prefix="/api/v1")
 app.include_router(google_exports.router, prefix="/api/v1")  # Word, Excel and Google files
 app.include_router(calendar.router, prefix="/api/v1")
