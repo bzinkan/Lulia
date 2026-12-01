@@ -1,7 +1,7 @@
 // A first-party dashboard tab is the authority for a Chrome side panel. Each port is scoped
 // to the current authenticated teacher/class and reconnects after the extension worker sleeps.
 export function connectBrowserBridge({extensionIds, teacherId, classId, className, gradeLevel, onCommand, onResource, onStop,
-  onReady, onImport, onGrowthReport, onQuillReport, onReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect, onTeacherSiteRequest,
+  onReady, onImport, onGrowthReport, onQuillReport, onReading, onSitePractice, onSiteObservation, onSiteOutcome, onSiteDisconnect, onTeacherSiteRequest,
   onOpenTaskResult,onOpenVideoReview,onRetryWorksheet,onCreateVideoSlides,onChooseVideo,onRetryVideoMaterial,onSourceSafetyStop,onExtensionUpdateRequired,
   onSiteProgress,onSiteReviewedPassage,onOpenSiteResult,onOpenTeachingResults}, runtime = globalThis.chrome?.runtime) {
   const ports = new Map();
@@ -125,10 +125,7 @@ export function connectBrowserBridge({extensionIds, teacherId, classId, classNam
         onGrowthReport?.(msg.reportId);
       else if (msg.type==='openQuillReport' && !onReading && msg.reportId && msg.reportId===snapshot.quillReportId)
         onQuillReport?.(msg.reportId);
-      else if ((msg.type === 'openReport' || msg.type === 'openImport') && !onReading) {
-        if (onReport) onReport();
-        else globalThis.location.assign('/dashboard?report=extension');
-      } else if (['searched','practicePrepared','providerStepsShown','siteWorkStarted','siteActionAccepted'].includes(msg.type)) settle(id + ':' + msg.id, msg.ok === true);
+      else if (['searched','practicePrepared','providerStepsShown','siteWorkStarted','siteActionAccepted'].includes(msg.type)) settle(id + ':' + msg.id, msg.ok === true);
     });
     port.onDisconnect.addListener(() => {
       void runtime.lastError;

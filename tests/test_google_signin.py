@@ -671,23 +671,8 @@ def test_production_needs_https_sign_in_sites_once_google_is_on():
     assert "SIGNIN_ORIGINS" not in problems and "API_URL" not in problems
 
 
-def test_report_sample_available_only_to_verified_google_owner(client, google_on, people):
-    owner = sign_in(identity(ADMIN, hd='pilot-school.example'))
-    assert owner.status == 'ok'
-    teacher_email = people('report-pilot')
-    teacher_id = make_password_teacher(teacher_email)
-    for account_id, address, expected in (
-        (owner.teacher_id, ADMIN, True),
-        (teacher_id, teacher_email, False),
-    ):
-        headers = {'Authorization': f'Bearer {make_token(account_id, address)}'}
-        response = client.get('/api/v1/auth/me', headers=headers)
-        assert response.status_code == 200
-        assert response.json().get('report_share_synthetic', False) is expected
-
-
 def test_report_pilot_flags_are_explicit_and_do_not_grant_api_access(client, monkeypatch):
-    for name in ('PROVIDERS', 'MODES', 'SURFACES', 'SYNTHETIC', 'EXTENSION_IDS'):
+    for name in ('PROVIDERS', 'MODES', 'EXTENSION_IDS'):
         monkeypatch.delenv(f'LULIA_REPORT_SHARE_{name}', raising=False)
 
     def report_config():
@@ -695,20 +680,14 @@ def test_report_pilot_flags_are_explicit_and_do_not_grant_api_access(client, mon
         assert response.status_code == 200
         return {k: v for k, v in response.json().items() if k.startswith('report_share_')}
 
-    closed = dict(report_share_providers=[], report_share_modes={},
-                  report_share_surfaces=[], report_share_synthetic=False, report_share_extension_ids=[])
+    closed = dict(report_share_providers=[], report_share_modes={}, report_share_extension_ids=[])
     assert report_config() == closed
-    monkeypatch.setenv('LULIA_REPORT_SHARE_SYNTHETIC', '1')
-    assert report_config() == {**closed, 'report_share_synthetic': True}
 
-    monkeypatch.setenv('LULIA_REPORT_SHARE_PROVIDERS', 'quill,unknown')
-    monkeypatch.setenv('LULIA_REPORT_SHARE_MODES', 'ixl:grades,quill:lessons,quill:invalid')
-    monkeypatch.setenv('LULIA_REPORT_SHARE_SURFACES',
-                       'chrome:windows:browser,chrome:windows:monitor,safari:windows:window')
+    monkeypatch.setenv('LULIA_REPORT_SHARE_PROVIDERS', 'quill,brainpop,unknown')
+    monkeypatch.setenv('LULIA_REPORT_SHARE_MODES', 'ixl:lessons,quill:lessons,quill:grades,brainpop:lessons')
     monkeypatch.setenv('LULIA_REPORT_SHARE_EXTENSION_IDS',
                        'AMKPHJJHLADBNIFGBIBNCKAFIBHOHALN, short, amkphjjhladbnifgbibnckafibhohaln,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz')
     assert report_config() == dict(report_share_providers=['quill'], report_share_modes={'quill': ['lessons']},
-                                   report_share_surfaces=['chrome:windows:browser'], report_share_synthetic=True,
                                    report_share_extension_ids=['amkphjjhladbnifgbibnckafibhohaln'])
     monkeypatch.setenv('DEV_AUTH_BYPASS', '0')
     response = client.get('/api/v1/standards/match', params={'topic': 'Equivalent fractions'})

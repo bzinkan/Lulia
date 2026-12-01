@@ -2,7 +2,6 @@
   "LULIA_BROWSER_ASSISTANT_ENABLED": "pilot",
   "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256": "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d",
   "LULIA_REPORT_SHARE_EXTENSION_IDS": "amkphjjhladbnifgbibnckafibhohaln,ominpomcgmabbpckaacdjjjmdoommpmf",
-  "LULIA_REPORT_SHARE_PROVIDERS": "ixl,quill,brainpop",
-  "LULIA_REPORT_SHARE_MODES": "ixl:lessons,ixl:growth,ixl:grades,quill:lessons,quill:growth,quill:grades,brainpop:lessons,brainpop:growth,brainpop:grades",
-  "LULIA_REPORT_SHARE_SURFACES": "chrome:windows:browser,edge:windows:browser"
+  "LULIA_REPORT_SHARE_PROVIDERS": "ixl,quill",
+  "LULIA_REPORT_SHARE_MODES": "ixl:lessons,ixl:growth,quill:lessons,quill:growth"
 }

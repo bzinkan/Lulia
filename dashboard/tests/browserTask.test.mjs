@@ -583,7 +583,10 @@ test('sign-in returns to the browser task only once and ignores an external retu
   assert.equal(dashboardReturn('/dashboard',store),'/dashboard?browser=1');
   assert.equal(dashboardReturn('/dashboard',store),'/dashboard');
   rememberBrowserReturn('?report=extension',store);
-  values.set('lulia.browser.signin',JSON.stringify({mode:'report',at:Date.now()-600001}));
+  assert.equal(values.size,0);
+  values.set('lulia.browser.signin',JSON.stringify({mode:'report',at:Date.now()}));
+  assert.equal(dashboardReturn('/dashboard',store),'/dashboard');
+  values.set('lulia.browser.signin',JSON.stringify({mode:'browser',at:Date.now()-600001}));
   assert.equal(dashboardReturn('/dashboard',store),'/dashboard');
 });
 
