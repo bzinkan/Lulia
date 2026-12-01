@@ -1,4 +1,4 @@
-// A teacher's own worksheet (Phase 103): the name box drawn on page 1 and the key the teacher
+// A teacher's own worksheet (Phase 103): the name boxes drawn on its pages and the key the teacher
 // checks, as plain functions so the rules are tested without a page.
 
 export const MIN_BOX = 0.02;
@@ -14,6 +14,22 @@ export function boxFromDrag(a, b) {
   const y1 = clamp(Math.max(a.y, b.y));
   if (x1 - x0 < MIN_BOX || y1 - y0 < MIN_BOX) return null;
   return [round(x0), round(y0), round(x1), round(y1)];
+}
+
+const overlap = (a, b) => Math.min(a[2], b[2]) > Math.max(a[0], b[0]) && Math.min(a[3], b[3]) > Math.max(a[1], b[1]);
+
+/** A box drawn on a page (Phase 128): it takes the place of any box it touches there. */
+export function addBox(boxes, page, box) {
+  return [...(boxes || []).filter((b) => b.page !== page || !overlap(b.box, box)), { page, box }]
+    .sort((a, b) => a.page - b.page || a.box[1] - b.box[1]);
+}
+
+/** The boxes to save as every place a name is written, or what the teacher still has to do. */
+export function namesForSave({ boxes, noName, pages, settled, checked }) {
+  if (pages > 1 && !settled && !checked) return { wait: true };           // the key can be saved without them
+  if (noName) return { names: [] };
+  if (!boxes?.length) return { error: 'Draw a box on the page around where students write their name, or tick "No place for a name".' };
+  return { names: boxes.map(({ page, box }) => ({ page, box })) };
 }
 
 /** A point of a pointer event over an element, as fractions of that element. */
@@ -71,6 +87,12 @@ export function questionsForSave(rows) {
 /** The next question number after the ones on the sheet. */
 export function nextNumber(rows) {
   return rows.reduce((n, r) => Math.max(n, Number(r.number) || 0), 0) + 1;
+}
+
+/** Where an uploaded sheet is now, so closing the window never loses it. */
+export function keptIn(sheet, classes) {
+  const cls = (classes || []).find((c) => c.class_id === sheet?.class_id);
+  return cls ? `Kept in ${cls.name}, under Materials.` : 'Kept under Classes, with the sheets that are in no class yet.';
 }
 
 /** A teacher-readable message from a failed request. */

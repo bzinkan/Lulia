@@ -158,6 +158,34 @@ def _latin(text: str) -> str:
     return (text or "").encode("latin-1", "replace").decode("latin-1")
 
 
+def upright(src_pdf: bytes) -> bytes:
+    """The same pages with no turn left in them (Phase 128). A scanner often stores a page
+    sideways with a /Rotate mark that turns it when shown. ``show_pdf_page`` and a text search
+    ignore that mark, so a turned page would print sideways and cut off, with its name box in
+    the wrong place. A PDF with no turned page comes back as it is."""
+    import fitz
+    src = fitz.open(stream=src_pdf, filetype="pdf")
+    try:
+        if not any(page.rotation for page in src):
+            return src_pdf
+        out = fitz.open()
+        for i in range(len(src)):
+            page = src[i]
+            turn = page.rotation
+            if not turn:
+                out.insert_pdf(src, from_page=i, to_page=i)
+                continue
+            width, height = page.rect.width, page.rect.height       # as it is shown
+            page.set_rotation(0)
+            new = out.new_page(width=width, height=height)
+            new.show_pdf_page(new.rect, src, i, rotate=-turn % 360)
+        data = out.tobytes(garbage=3, deflate=True)
+        out.close()
+        return data
+    finally:
+        src.close()
+
+
 def placement(src_page) -> tuple[float, float, float]:
     """``(x, y, scale)`` of a source page on the stamped page: fitted inside the space under
     the strip and centred, as ``show_pdf_page`` places it. A Letter page sits at ``SCALE``
@@ -194,18 +222,98 @@ def name_line_on(src_page):
     if not names:
         return None
     hit = min(names, key=lambda r: (r.y0, r.x0))
-    right = min(hit.x0 + 300.0, src_page.rect.width - 20.0)
-    for d in src_page.search_for("Date"):
-        if abs(d.y0 - hit.y0) < 6 and d.x0 > hit.x1:
-            right = min(right, d.x0 - 4.0)
+    dates = [d.x0 for d in src_page.search_for("Date") if abs(d.y0 - hit.y0) < 6 and d.x0 > hit.x1]
+    return _written_box(src_page, hit, dates, src_page.get_drawings())
+
+
+def _written_box(src_page, hit, stops: list[float], drawings: list[dict]):
+    """The box a name is written in beside (or under) its label, up to the next label on the line."""
+    import fitz
+    right = min([hit.x0 + 300.0, src_page.rect.width - 20.0, *(x - 4.0 for x in stops)])
     bottom = hit.y1 + 9
     # A look may draw the write-on rule under the label instead of beside it; the
     # name is then written between the two, so the box reaches past that rule.
-    for drawing in src_page.get_drawings():
+    for drawing in drawings:
         r = drawing["rect"]
         if r.height < 3 and r.width > 40 and hit.y1 - 2 < r.y0 < hit.y1 + 32 and r.x1 > hit.x0 and r.x0 < right:
             bottom = max(bottom, r.y1 + 8)
     return fitz.Rect(hit.x0 - 3, hit.y0 - 12, right, bottom)
+
+
+# What stands beside a Name label on its line. Anything else after "Name" is a sentence.
+_BESIDE_NAME = {"date", "period", "class", "hour", "block", "teacher", "score", "grade", "section", "room",
+                "homeroom", "group", "number", "no", "#", ""}
+
+
+def name_lines_on(src_page, *, labels: bool = False) -> list:
+    """Every Name line on a page, from its text, in the page's own points (Phase 128).
+
+    A sheet Lulia made prints "Name ... Date" wherever a page has one (a packet's nights, the
+    recording sheet of task cards), and only that pair counts: "Name ____" under a picture is an
+    answer. ``labels`` is for a teacher's own sheet, whose boxes the teacher sees: there any label
+    counts ("Name:", "Partner's name ____"), and a sentence that starts "Name the ..." does not."""
+    import fitz
+
+    def plain(text: str) -> str:
+        return text.strip(" :_.\u2026-()").replace("\u2019", "'").lower()
+
+    words = [(fitz.Rect(w[:4]), w[4]) for w in src_page.get_text("words")]
+    hits = [(r, t) for r, t in words if plain(t) in ("name", "names", "name(s", "name/s")]
+    if not hits:
+        return []
+    drawings = src_page.get_drawings()
+    out = []
+    for hit, text in hits:
+        middle = (hit.y0 + hit.y1) / 2
+        beside = sorted(((r, t) for r, t in words if r.x0 > hit.x0 and r.x0 >= hit.x1 - 1
+                         and abs((r.y0 + r.y1) / 2 - middle) < 6), key=lambda x: x[0].x0)
+        stops = [r.x0 for r, t in beside if plain(t) in _BESIDE_NAME - {""}]
+        if not labels:
+            wanted = any(plain(t) == "date" for _, t in beside)
+        elif ":" in text or "_" in text:
+            wanted = True
+        elif beside:
+            wanted = plain(beside[0][1]) in _BESIDE_NAME
+        else:                                   # nothing after it: a label when a line to write on is there
+            wanted = any(d["rect"].height < 3 and d["rect"].width > 40 and d["rect"].x1 > hit.x1
+                         and hit.y0 < d["rect"].y0 < hit.y1 + 32 for d in drawings)
+        if wanted:
+            out.append(_written_box(src_page, hit, stops, drawings))
+    return out
+
+
+def find_name_rects(src) -> dict[str, list[list[float]]]:
+    """Every Name line of a sheet Lulia made, by page number, in STAMPED-page points."""
+    out: dict[str, list[list[float]]] = {}
+    for i in range(len(src)):
+        page = src[i]
+        rects = [find_name_rect(page)] if i == 0 else []
+        rects += [to_stamped(page, box) for box in name_lines_on(page)]
+        kept: list[list[float]] = []
+        for r in rects:
+            if r is not None and not any(_overlap(r, k) for k in kept):
+                kept.append(r)
+        if kept:
+            out[str(i + 1)] = kept
+    return out
+
+
+def _overlap(a, b) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
+def stamped_boxes(src, boxes: list[dict]) -> dict[str, list[list[float]]]:
+    """Boxes given as fractions of their pages (``{"page", "box"}``), in STAMPED-page points."""
+    import fitz
+    out: dict[str, list[list[float]]] = {}
+    for item in boxes:
+        number, box = int(item["page"]), item["box"]
+        if 1 <= number <= len(src):
+            page = src[number - 1]
+            r = page.rect
+            out.setdefault(str(number), []).append(to_stamped(page, fitz.Rect(
+                r.x0 + box[0] * r.width, r.y0 + box[1] * r.height, r.x0 + box[2] * r.width, r.y0 + box[3] * r.height)))
+    return out
 
 
 def _stamp_page(page, *, code: str, page_no: int, pages: int, title: str,
@@ -241,27 +349,28 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     A copy is ``{"code": str, "label": str | None}``; no label means a master copy
     with the bubble grid on its first page (``"spare": True`` says so in the strip). ``duplex`` pads a copy with an odd
     number of pages so the next student never starts on the back of this one.
-    ``name_box`` is the teacher's own word on where page 1's Name line is (an own sheet,
-    Phase 103): ``[left, top, right, bottom]`` as fractions of the page, or ``"none"`` for a
-    sheet with no place for a name. Without it the Name line is found in the page's text.
-    Returns ``(pdf_bytes, {"pages": n, "name_rect": [...] | None})``.
+    ``name_box`` is the teacher's own word on where names are written (an own sheet, Phase 103):
+    a list of ``{"page": n, "box": [left, top, right, bottom]}`` as fractions of each page, one
+    such box for page 1, or ``"none"`` for a sheet with no place for a name. Without it the Name
+    lines are found in the text of every page. Returns ``(pdf_bytes, {"pages": n, "name_rects":
+    {"1": [[...]], ...}, "name_rect": page 1's first one or None})``.
     """
     import fitz
-    src = fitz.open(stream=src_pdf, filetype="pdf")
+    src = fitz.open(stream=upright(src_pdf), filetype="pdf")
     n = len(src)
     if n == 0:
         raise CodesUnavailable("This assignment has no pages to print.")
     if n > 99:
         raise CodesUnavailable("This assignment is too long for scan codes.")
-    if name_box == "none":
-        name_rect = None
-    elif name_box:
-        first = src[0].rect
-        name_rect = to_stamped(src[0], fitz.Rect(first.x0 + name_box[0] * first.width, first.y0 + name_box[1] * first.height,
-                                                 first.x0 + name_box[2] * first.width, first.y0 + name_box[3] * first.height))
+    if name_box is None:
+        name_rects = find_name_rects(src)
+    elif name_box == "none":
+        name_rects = {}
     else:
-        name_rect = find_name_rect(src[0])
-    if name_rect is None and name_box != "none" and not src[0].get_text().strip():
+        one = bool(name_box) and not isinstance(name_box[0], dict)
+        name_rects = stamped_boxes(src, [{"page": 1, "box": name_box}] if one else name_box)
+    name_rect = (name_rects.get("1") or [None])[0]
+    if name_rect is None and name_box is None and not src[0].get_text().strip():
         # A page that is only a picture may have a Name line nobody can locate, and
         # a scan of it would reach the reader with the child's name on it.
         src.close()
@@ -279,7 +388,7 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     data = out.tobytes(garbage=3, deflate=True)
     out.close()
     src.close()
-    return data, {"pages": n, "name_rect": name_rect}
+    return data, {"pages": n, "name_rect": name_rect, "name_rects": name_rects}
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +489,35 @@ def _has_student_page(row: dict) -> bool:
                 or own_meta(row).get("pdf_key"))
 
 
+def names_of_stored_sheet(conn, assignment_id: str) -> dict[str, list[list[float]]] | None:
+    """Where names are written on a sheet Lulia made whose copies were printed before every page
+    was looked at (Phase 128), found on its page again and kept on its codes. None: nobody can say."""
+    from psycopg2.extras import Json, RealDictCursor
+    import fitz
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT title, version, file_paths, output_template_id, content_json, work_order "
+                    "FROM assignments WHERE assignment_id = %s::uuid", (str(assignment_id),))
+        row = cur.fetchone()
+        if not row:
+            return None
+        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "")), filetype="pdf")
+        rects = find_name_rects(src)
+        src.close()
+        cur.execute("UPDATE sheet_codes SET meta = COALESCE(meta, '{}'::jsonb) || %s "
+                    "WHERE assignment_id = %s::uuid AND meta->'name_rects' IS NULL",
+                    (Json({"name_rects": rects}), str(assignment_id)))
+        conn.commit()
+        return rects
+    except Exception as exc:  # noqa: BLE001 - the copy is held, never read on a guess
+        conn.rollback()
+        log.warning(f"[sheet_codes] names of {assignment_id} could not be found: {exc}")
+        return None
+    finally:
+        cur.close()
+
+
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
                      class_id: str | None = None, kind: str | None = None, duplex: bool = False,
                      spares: int = 0, download_name: str | None = None, force: bool = False) -> dict[str, Any]:
@@ -437,15 +575,16 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     cached = (not force) and storage.exists(bucket, key)
     pages = None
     if not cached:
-        from src.lms_agents.tools.own_sheets import name_box_for_print
+        from src.lms_agents.tools.own_sheets import name_boxes, own_meta
         pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex,
-                              name_box=name_box_for_print(row) if template == "own_sheet" else None)
+                              name_box=name_boxes(own_meta(row)) if template == "own_sheet" else None)
         storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json
         cur = conn.cursor()
         cur.execute("UPDATE sheet_codes SET pages = %s, meta = meta || %s WHERE code = ANY(%s)",
-                    (pages, Json({"name_rect": meta["name_rect"]}), [c["code"] for c in copies]))
+                    (pages, Json({"name_rect": meta["name_rect"], "name_rects": meta["name_rects"]}),
+                     [c["code"] for c in copies]))
         conn.commit()
         cur.close()
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")

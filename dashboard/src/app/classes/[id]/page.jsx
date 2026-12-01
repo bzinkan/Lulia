@@ -3,7 +3,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Users,
+  ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Upload, Users,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -119,7 +119,7 @@ function Materials({ classId }) {
         ))}
         <button type="button" onClick={() => setBringing(true)} className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold"
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
-          <FileText className="w-3.5 h-3.5" /> Bring your own sheet
+          <Upload className="w-3.5 h-3.5" /> Upload my own worksheet
         </button>
         <Link href="/create" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }}>Make something new &rsaquo;</Link>
       </div>
@@ -157,7 +157,7 @@ function Materials({ classId }) {
         <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={classId}
           onClose={() => { setPrinting(null); load(); }} />
       )}
-      {bringing && <OwnSheetUpload classId={classId} onClose={() => { setBringing(false); load(); }} onDone={load} />}
+      {bringing && <OwnSheetUpload classId={classId} onClose={() => { setBringing(false); load(); }} onDone={() => load()} />}
     </div>
   );
 }

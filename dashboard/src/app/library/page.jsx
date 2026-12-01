@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { Loader2, CheckCircle, AlertTriangle, X, RefreshCw, Pencil, Save } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -31,7 +32,7 @@ const UPLOAD_TYPES = [
   {
     id: 'materials',
     label: 'Upload Materials',
-    desc: 'Worksheets, textbooks, lesson plans',
+    desc: 'Textbooks, lesson plans and sheets for Lulia to learn from',
     icon: 'document.png',
     endpoint: '/api/v1/upload/materials',
     accept: '.pdf,.docx,.txt',
@@ -278,6 +279,11 @@ export default function ContentLibrary() {
           );
         })}
       </div>
+
+      <p className="text-[13px] -mt-5 mb-8" style={{ color: 'var(--text-mid)' }}>
+        Want a worksheet of your own graded?{' '}
+        <Link href="/create?upload=1" className="font-bold" style={{ color: 'var(--coral)' }}>Upload my own worksheet</Link>
+      </p>
 
       {activeClassId && (
         <ClassroomDnaPanel

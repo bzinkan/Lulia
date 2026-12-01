@@ -1,10 +1,10 @@
 'use client';
-// Check a teacher's own worksheet before it prints with codes (Phase 103): the box where students
-// write their name (whited out before a scan reaches the AI) and the key Lulia wrote or read.
+// Check a teacher's own worksheet before it prints with codes (Phase 103): every box where a name is
+// written, on every page (whited out before a scan reaches the AI), and the key Lulia wrote or read.
 import { useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Plus, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { boxFromDrag, editRows, needsLook, nextNumber, pointIn, problem, questionsForSave } from '@/lib/ownSheets.mjs';
+import { addBox, boxFromDrag, editRows, namesForSave, needsLook, nextNumber, pointIn, problem, questionsForSave } from '@/lib/ownSheets.mjs';
 
 const input = 'px-2 py-1 rounded-lg text-[12.5px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -12,11 +12,16 @@ const pill = 'px-3 py-1.5 rounded-xl text-[12px] font-extrabold';
 const quiet = { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' };
 const KIND_WORDS = { choice: 'Pick one', short: 'Short answer', open: 'Open answer', matching: 'Matching', drawing: 'Drawing', other: 'Other' };
 
-function NameBox({ preview, box, onBox }) {
+const boxStyle = (b) => ({
+  left: `${b[0] * 100}%`, top: `${b[1] * 100}%`, width: `${(b[2] - b[0]) * 100}%`, height: `${(b[3] - b[1]) * 100}%`,
+  background: 'rgba(216,108,82,0.18)', border: '2px solid var(--coral)',
+});
+
+/** One page of the sheet with its name boxes: drag to add one, or tap its x to take it off. */
+function NamePage({ preview, page, boxes, onBox, onRemove }) {
   const area = useRef(null);
   const [start, setStart] = useState(null);
   const [drag, setDrag] = useState(null);
-  const shown = drag || (Array.isArray(box) ? box : null);
   const at = (e) => pointIn(area.current.getBoundingClientRect(), e.clientX, e.clientY);
   return (
     <div ref={area} className="relative select-none touch-none rounded-lg overflow-hidden cursor-crosshair"
@@ -25,18 +30,19 @@ function NameBox({ preview, box, onBox }) {
       onPointerMove={(e) => { if (start) setDrag(boxFromDrag(start, at(e)) || null); }}
       onPointerUp={(e) => { if (start) { const b = boxFromDrag(start, at(e)); if (b) onBox(b); } setStart(null); setDrag(null); }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={preview} alt="Page 1 of the worksheet" className="block w-full" draggable={false} />
-      {shown && (
-        <div aria-label="Name box" className="absolute pointer-events-none" style={{
-          left: `${shown[0] * 100}%`, top: `${shown[1] * 100}%`, width: `${(shown[2] - shown[0]) * 100}%`,
-          height: `${(shown[3] - shown[1]) * 100}%`, background: 'rgba(216,108,82,0.18)', border: '2px solid var(--coral)',
-        }}>
-          <span className={`absolute left-0 whitespace-nowrap text-[9.5px] font-extrabold px-1.5 rounded ${shown[1] < 0.06 ? 'top-full mt-0.5' : '-top-[18px]'}`}
+      <img src={preview} alt={`Page ${page} of the worksheet`} className="block w-full" draggable={false} />
+      {boxes.map(({ box }) => (
+        <div key={box.join()} aria-label={`Name box on page ${page}`} className="absolute pointer-events-none" style={boxStyle(box)}>
+          <span className={`absolute left-0 whitespace-nowrap text-[9.5px] font-extrabold px-1.5 rounded ${box[1] < 0.06 ? 'top-full mt-0.5' : '-top-[18px]'}`}
             style={{ background: 'var(--coral)', color: 'white' }}>
             Name: hidden from the AI
           </span>
+          <button type="button" aria-label={`Remove this name box on page ${page}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => onRemove(box)}
+            className="absolute -right-[9px] -top-[9px] w-[18px] h-[18px] rounded-full flex items-center justify-center pointer-events-auto cursor-pointer"
+            style={{ background: 'var(--coral)', color: 'white' }}><X className="w-3 h-3" /></button>
         </div>
-      )}
+      ))}
+      {drag && <div className="absolute pointer-events-none" style={boxStyle(drag)} />}
     </div>
   );
 }
@@ -44,29 +50,35 @@ function NameBox({ preview, box, onBox }) {
 export default function OwnSheetEditor({ sheet, onSaved }) {
   const [title, setTitle] = useState(sheet.title || '');
   const [rows, setRows] = useState(() => editRows(sheet.questions));
-  const [box, setBox] = useState(sheet.name_box ?? null);
-  const [noName, setNoName] = useState(sheet.name_box === 'none');
+  const [boxes, setBoxes] = useState(sheet.name_boxes || []);
+  const [noName, setNoName] = useState(!!sheet.names_settled && !sheet.name_boxes?.length);
+  const [checked, setChecked] = useState(false);   // "I looked at every page"
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
   const [drawn, setDrawn] = useState(false);
-  const guessed = sheet.name_from === 'reader' && !noName && !drawn;
+  const guessed = !sheet.names_settled && !noName && !drawn;
+  const pages = sheet.pages || 1;
+  const previews = sheet.previews || [];
+  const mustCheck = pages > 1 && !sheet.names_settled;
   const look = rows.filter(needsLook).length;
 
   const set = (key, patch) => { setSaved(false); setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
 
+  const changeBoxes = (change) => { setSaved(false); setDrawn(true); setNoName(false); setBoxes((all) => change(noName ? [] : all)); };
+
   async function save() {
     const { questions, error: wrong } = questionsForSave(rows);
     if (wrong) { setError(wrong); return; }
-    const nameBox = noName ? 'none' : box;
-    if (!nameBox) { setError('Draw a box on the page around where students write their name, or tick "No place for a name".'); return; }
+    const { names, error: noBox, wait } = namesForSave({ boxes, noName, pages, settled: sheet.names_settled, checked });
+    if (noBox) { setError(noBox); return; }
     setSaving(true); setError(null);
     try {
       const next = await apiFetch(`/api/v1/own-sheets/${sheet.assignment_id}`, {
-        method: 'PUT', body: JSON.stringify({ title, questions, name_box: nameBox }),
+        method: 'PUT', body: JSON.stringify(wait ? { title, questions } : { title, questions, name_boxes: names }),
       });
       setRows(editRows(next.questions));
-      setBox(next.name_box);
+      if (!wait) { setBoxes(next.name_boxes); setDrawn(false); }
       setSaved(true);
       onSaved?.(next);
     } catch (e) { setError(problem(e, 'The sheet could not be saved. Try again.')); }
@@ -79,16 +91,34 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
         <h4 className="text-[11px] font-extrabold uppercase tracking-wider mb-1" style={{ color: 'var(--text-light)' }}>Where students write their name</h4>
         <p className="text-[12px] mb-2" style={{ color: 'var(--text-mid)' }}>
           {noName ? 'Students write no name on this sheet. A class set prints each name in the code strip.'
-            : !Array.isArray(box) ? 'Lulia could not find where students write their name. Drag a box over it on the page, then save.'
-              : guessed ? 'Lulia guessed this spot. Drag a box over the Name line to fix it, then save.'
-                : 'Lulia whites this out before the AI reads a scanned copy. Drag a new box to move it.'}
+            : !boxes.length ? `Lulia could not find where students write their name. Drag a box over it${pages > 1 ? ' on each page that has one' : ' on the page'}, then save.`
+              : guessed ? `Lulia covers these on the copy the AI reads; you still see every name. It guessed ${boxes.length === 1 ? 'this spot' : 'these spots'}. ${pages > 1 ? `Look at all ${pages} pages: drag a box over every place a name is written` : 'Drag a box over the Name line to fix it'}, then save.`
+                : 'You still see every name. Lulia only whites these out on the copy the AI reads. Drag to add a box, or tap its x to remove it.'}
         </p>
-        {sheet.preview
-          ? <NameBox preview={sheet.preview} box={noName ? null : box} onBox={(b) => { setSaved(false); setDrawn(true); setBox(b); setNoName(false); }} />
-          : <p className="text-[12px]" style={{ color: 'var(--red)' }}>The page could not be shown. Upload the sheet again.</p>}
+        {previews.length === 0 && <p className="text-[12px]" style={{ color: 'var(--red)' }}>The pages could not be shown. Upload the sheet again.</p>}
+        <div className="grid gap-3">
+          {previews.map((preview, i) => (
+            <figure key={i}>
+              {pages > 1 && (
+                <figcaption className="text-[11.5px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
+                  Page {i + 1} of {pages}{noName ? '' : ` · ${boxes.filter((b) => b.page === i + 1).length || 'no'} name ${boxes.filter((b) => b.page === i + 1).length === 1 ? 'box' : 'boxes'}`}
+                </figcaption>
+              )}
+              <NamePage preview={preview} page={i + 1} boxes={noName ? [] : boxes.filter((b) => b.page === i + 1)}
+                onBox={(b) => changeBoxes((all) => addBox(all, i + 1, b))}
+                onRemove={(b) => changeBoxes((all) => all.filter((x) => x.page !== i + 1 || x.box !== b))} />
+            </figure>
+          ))}
+        </div>
+        {mustCheck && (
+          <label className="flex items-start gap-2 mt-2 text-[12.5px] font-bold rounded-lg px-2.5 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
+            <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => { setSaved(false); setChecked(e.target.checked); }} />
+            I looked at all {pages} pages. Every place a name is written has a box.
+          </label>
+        )}
         <label className="flex items-center gap-2 mt-2 text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
           <input type="checkbox" checked={noName} onChange={(e) => { setSaved(false); setNoName(e.target.checked); }} />
-          No place for a name on this sheet
+          No place for a name {pages > 1 ? 'on any page' : 'on this sheet'}
         </label>
         <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>
           {sheet.pages} {sheet.pages === 1 ? 'page' : 'pages'}. It prints a little smaller, with Lulia&rsquo;s code at the top.
@@ -154,7 +184,9 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
           <button type="button" disabled={saving} onClick={save} className="action-primary px-4 py-2 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5">
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}Save the key
           </button>
-          {saved && <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Saved.</span>}
+          {saved && <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+            {mustCheck && !checked ? 'Saved. Tick "I looked at all the pages" and save again before you print.' : 'Saved.'}
+          </span>}
         </div>
       </section>
     </div>
