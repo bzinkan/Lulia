@@ -11,6 +11,21 @@ Brian: "can you remove this feature...i will not be needing it". Share a Report 
 
 Nothing was stored by Share a Report, so there is no migration.
 
+## Phase 122 — Word and Excel files from Google Drive (2026-11-30)
+
+On 2026-11-25 Brian opened the Drive chooser twice and picked nothing. Many teachers keep pacing guides and lesson plans as Word or Excel files uploaded to Drive, and the chooser hid them because Lulia could not read them.
+
+- **Choose from Google Drive** shows Word (.docx) and Excel (.xlsx) files beside Google Docs, Google Sheets, CSVs and PDFs, and a folder linked before Phase 72 lists them too. The help text under the button names them. Old .doc and .xls files stay hidden.
+- **Drive cannot export an uploaded file**, so Lulia downloads it (shared drives included, 8 MB at most as before) and reads it in `tools/office_reader.py`, with no model. Everything after that is what a Google Doc or Sheet already gets: Next Week suggestions, the Curriculum pacing draft, Use my pacing guide, a unit guide, a month-grid planner, days off, and passages kept for the class's sheets with names hidden.
+- **Word** gives the text a Doc gives: headings (from any style based on one), paragraphs, lists and tables. Words in a template's form fields are read and its unfilled prompts are not; tracked deletions and the table of contents are left out; an equation's fraction reads 1/2. A title row across a table, such as a month's name, is the line above it, and on a month grid a break merged across days is each of those days.
+- **Excel** gives the CSV a Sheet gives, from the first sheet that is not hidden. A date reads as the sheet shows it: Excel stores the year a date was typed in behind "1/11", so a year the sheet does not show is left out and the school year decides. A formula gives the value Excel last saved.
+- **A file Lulia cannot read** (a password, no text, or one that unpacks past 60 MB) is marked "Last check incomplete" and keeps its last good reading.
+- No model call is added. A Word or Excel file that is a school calendar but not a month grid goes to the calendar reader a Doc already goes to (Phase 74).
+
+Also read without a problem: the 1,593 Word files of Lulia's worksheet library. Not checked: a file made in Microsoft Word or Excel by a teacher, and real Google Drive.
+
+Tests: `tests/test_drive_office_files.py` (41), `dashboard/tests/drivePicker.test.mjs`.
+
 ## Phase 121 — What is saved stays, and stays shown (2026-11-30)
 
 Brian: "do the things that bookmark puts in curriculum save properly? sometimes i see it and sometimes I dont." They saved. These made them look lost, or lost them.

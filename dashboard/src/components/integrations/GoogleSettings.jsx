@@ -533,7 +533,7 @@ export default function GoogleSettings() {
                         </div>
                         <p className="text-xs text-gray-600">Open any folder, or a shared drive on its own tab, and select as many files as you like: click each one, or click the first and Shift+click the last.</p>
                         <p className="text-xs text-gray-600">Lulia reads only the files you select, so the rest of your Drive stays private.</p>
-                        <p className="text-xs text-gray-600">Lulia can read Google Docs, the first tab of a Google Sheet, CSVs, and PDFs with selectable text.</p>
+                        <p className="text-xs text-gray-600">Lulia can read Google Docs, Word files (.docx), the first tab of a Google Sheet or an Excel file (.xlsx), CSVs, and PDFs with selectable text.</p>
                       </div>
                     )}
                     {id === 'drive' && (
