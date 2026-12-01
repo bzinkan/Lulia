@@ -13,6 +13,7 @@ import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import HmhMatches from '@/components/HmhMatches';
 import { useClassContext } from '@/components/ClassContext';
 import { misfit } from '@/lib/classFit.mjs';
+import { receiptText } from '@/lib/hmhShelf.mjs';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
 import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
 import {
@@ -172,7 +173,7 @@ function Saved({ data, onOpened }) {
         {data.pacing.lessons
           ? <><b style={{ color: 'var(--text-dark)' }}>{data.pacing.matched} of your {data.pacing.lessons} calendar lessons</b> {data.pacing.matched === 1 ? 'carries its' : 'carry their'} HMH lesson.
             {' '}Next Week uses their standards and I Can wherever your calendar has none of its own.</>
-          : <>This class has no lesson calendar yet, so Next Week cannot use these lessons yet. Add your pacing calendar on Curriculum.</>}
+          : <>This class has no lesson calendar. <Link href="/curriculum?tab=hmh" className="font-bold underline underline-offset-2">Choose the lessons you will teach on Curriculum</Link>, and Next Week plans from them.</>}
         {data.pacing.lessons > 0 && !data.pacing.matched && (
           <> None matches by its number or HMH&apos;s own title. Match your calendar to HMH above.</>
         )}
@@ -301,9 +302,12 @@ function AddFromHmh() {
     const lines = [];
     const cls = (classesRef.current || []).find((c) => c.class_id === classIdRef.current);
     const whose = { classId: cls?.class_id || null, className: cls?.name || '' };
+    // What this run saved, for the receipt at its end (Phase 123): each lesson once, however often HMH showed it.
+    const tally = { listed: new Set(), read: new Set(), standards: new Set(), skipped: 0 };
+    const receipt = () => receiptText(whose.className, { listed: tally.listed.size, read: tally.read.size, standards: tally.standards.size, skipped: tally.skipped });
     const show = (extra) => setDrive({ ...whose, running: true, lines: [...lines], ...extra });
     const line = (said) => { lines.push(said); show(); };
-    const finish = (summary, refused = false) => { pick.current = null; if (classIdRef.current) loadMatches(classIdRef.current); setDrive({ ...whose, running: false, lines: [...lines], summary, refused }); tellHmh(summary); driving.current = false; };
+    const finish = (summary, refused = false) => { pick.current = null; if (classIdRef.current) loadMatches(classIdRef.current); setDrive({ ...whose, running: false, lines: [...lines], summary, refused, receipt: receipt() }); tellHmh(summary); driving.current = false; };
     show();
     try {
       if (!cls) { finish('Open a class in Lulia, then click 🟧 Lulia in HMH again.'); return; }
@@ -338,8 +342,9 @@ function AddFromHmh() {
           if (!clean && (got.error === 'timeout' || got.error === 'gone')) return false;
           if (!clean) { line(`${name} lists no lessons for ${label}.`); continue; }
           const wrong = wrongPage(clean, { program: name });
-          if (wrong) { line(`${wrong}. Nothing from that page was saved.`); continue; }
+          if (wrong) { tally.skipped += 1; line(`${wrong}. Nothing from that page was saved.`); continue; }
           await saveTo(cls.class_id, clean);
+          clean.lessons.forEach((l) => tally.listed.add(l.ref));
           lists += clean.lessons.length;
           if (!read.includes(label)) read.push(label);
           try { window.localStorage.setItem(readTilesKey(cls.class_id, name), JSON.stringify(read)); } catch { /* private mode */ }
@@ -366,8 +371,14 @@ function AddFromHmh() {
           // HMH can still be showing the lesson before: look once more, and never save one lesson's standards as another's.
           if (wrongPage(clean, asked)) { got = await step(); clean = got.reading && readHmh(got.reading); }
           const wrong = wrongPage(clean, asked);
-          if (wrong) { line(`${wrong}. Nothing from that page was saved.`); continue; }
-          if (clean) { await saveTo(cls.class_id, clean); done += 1; } else if (got.error === 'timeout' || got.error === 'gone') return { done, lost: true };
+          if (wrong) { tally.skipped += 1; line(`${wrong}. Nothing from that page was saved.`); continue; }
+          if (clean) {
+            const kept = (await saveTo(cls.class_id, clean)).lesson;
+            tally.read.add(items[i].ref);
+            if (kept && (kept.target_standards.length || kept.review_standards.length)) tally.standards.add(items[i].ref);
+            done += 1;
+          } else if (got.error === 'timeout' || got.error === 'gone') return { done, lost: true };
+          else tally.skipped += 1;
         }
         return { done, lost: false };
       };
@@ -609,7 +620,7 @@ function AddFromHmh() {
   const away = Boolean(drive?.classId && drive.classId !== classId);
   return (
     <div className="max-w-3xl mx-auto space-y-5">
-      <Link href="/curriculum" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
+      <Link href="/curriculum?tab=hmh" className="inline-flex items-center gap-1 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
         <ArrowLeft className="w-4 h-4" /> Curriculum
       </Link>
       <div className="flex items-center gap-2.5">
@@ -657,6 +668,12 @@ function AddFromHmh() {
             </div>
           )}
           {drive.lines.map((text, i) => <p key={i} className="text-[13px] pl-6" style={{ color: 'var(--text-mid)' }}>{text}</p>)}
+          {!drive.running && drive.receipt && (
+            <p className="ml-6 mt-1 rounded-xl px-3 py-2 text-[13.5px]" style={{ background: '#E6F0EC', color: 'var(--text-dark)' }}>
+              {drive.receipt}{' '}
+              <Link href="/curriculum?tab=hmh" className="font-extrabold underline underline-offset-2">See them on Curriculum</Link>
+            </p>
+          )}
           {drive.running && (
             <button type="button" onClick={() => (drive.units || drive.review ? pick.current?.(null) : stopDrive())}
               className="ml-6 mt-1 px-3 py-1 rounded-xl text-[12.5px] font-extrabold"

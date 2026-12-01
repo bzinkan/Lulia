@@ -767,8 +767,8 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
     version = _pacing_version(row["version"], guide_version if guide else None, bool(row["data"].get("planner")))
     current = load_pacing(class_id)
     drive = current.get("drive_source") or {}
-    if not current["revision"] or (drive and drive.get("id") != row["id"]):
-        status = "new"
+    if not current["revision"] or current.get("textbook_source") or (drive and drive.get("id") != row["id"]):
+        status = "new"           # a plan made from HMH lessons gives way to the teacher's own calendar (Phase 123)
     elif drive.get("id") == row["id"]:
         status = "in_use" if drive.get("version") == version else "changed"
     else:
@@ -778,6 +778,7 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
     offer = {
         "source_id": row["id"], "name": row["name"], "lessons": len(lessons),
         "dated": any(lesson.get("planned_date") for lesson in lessons), "status": status,
+        **({"replaces": "hmh"} if current.get("textbook_source") else {}),
     }
     if status == "changed" and (drive.get("version") or "").split("|")[0] == (row["version"] or ""):
         offer["why"] = "details"   # the file is the same; its unit names or lesson names are newer
@@ -798,7 +799,7 @@ def use_drive_pacing(teacher_id: str, source_id: str) -> dict:
     preview = pacing_preview(teacher_id, source_id)
     class_id = str(preview["class_id"])
     current = class_pacing.load_pacing(class_id, teacher_id)
-    if current["revision"] and not current.get("drive_source"):
+    if current["revision"] and not current.get("drive_source") and not current.get("textbook_source"):
         raise SyncError("pacing_exists", "This class already has a pacing map. Review the Drive sheet on Curriculum.", 409)
     lessons = [lesson for unit in preview["preview"]["units"] for lesson in unit["lessons"]]
     target, review = class_pacing.known_codes(

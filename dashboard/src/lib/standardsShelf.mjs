@@ -1,0 +1,49 @@
+// What the standards tabs of Curriculum show (Phase 123): a state's list, and the teacher's uploads.
+
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "13 standards · 4 taught · 9 with HMH lessons · 6 with sheets". Nothing is said about a zero but what is taught. */
+export function totalsLine(totals) {
+  if (!totals?.standards) return '';
+  return [count(totals.standards, 'standard'), `${totals.taught} taught`,
+    totals.with_hmh && `${totals.with_hmh} with HMH lessons`,
+    totals.with_sheets && `${totals.with_sheets} with sheets`].filter(Boolean).join(' · ');
+}
+
+/** What the class has on one standard: "2 HMH lessons · 1 sheet · In My Plan: Module 6". */
+export function coverLine(standard) {
+  return [standard.hmh?.length && count(standard.hmh.length, 'HMH lesson'),
+    standard.sheets && count(standard.sheets, 'sheet'),
+    standard.plan?.length && `In My Plan: ${standard.plan.slice(0, 2).join(', ')}${standard.plan.length > 2 ? ` and ${standard.plan.length - 2} more` : ''}`]
+    .filter(Boolean).join(' · ');
+}
+
+/** The units and standards that hold every word typed, and only the ones not taught when asked. */
+export function searchStandards(units, query, { onlyOpen = false } = {}) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length && !onlyOpen) return units || [];
+  return (units || []).map((unit) => ({
+    ...unit,
+    standards: unit.standards.filter((s) => (!onlyOpen || !s.taught) && words.every((word) =>
+      [unit.name, unit.strand, s.code, s.description, ...(s.hmh || []).map((h) => h.title)].filter(Boolean).join(' ').toLowerCase().includes(word))),
+  })).filter((unit) => unit.standards.length);
+}
+
+/** How many of a unit's standards are taught. */
+export const unitProgress = (unit) => ({ total: unit.standards.length, taught: unit.standards.filter((s) => s.taught).length });
+
+/** What an upload did, for the teacher: how many it read, and what it could not. */
+export function uploadText(result) {
+  if (!result) return '';
+  const parts = [`${count(result.standards_loaded || 0, 'standard')} added from ${result.name || 'your file'}.`];
+  if (result.parts_failed) parts.push(`${result.parts_failed} of the file’s ${count(result.parts, 'part')} could not be read, so some standards may be missing. Upload it again to retry.`);
+  if (result.truncated) parts.push('The file is longer than Lulia reads at once, so its last pages were left out. Upload them as a second file.');
+  return parts.join(' ');
+}
+
+/** The state a class's tab shows: the one picked on this computer while Lulia still has it, else the teacher's own. */
+export function stateFor(picked, home, states) {
+  return picked && (!states?.length || states.includes(picked)) ? picked : home || null;
+}
+
+export const stateKey = (classId) => `lulia.curriculum.state.${classId}`;

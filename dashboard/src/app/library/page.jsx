@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { Loader2, CheckCircle, AlertTriangle, X, RefreshCw, Pencil, Save } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import { uploadText } from '@/lib/standardsShelf.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
@@ -358,9 +359,7 @@ export default function ContentLibrary() {
             <span className="font-bold text-[14px]">Upload successful</span>
           </div>
           <p className="text-[13px] mt-1" style={{ color: 'var(--green-text, #16A34A)' }}>
-            {uploadResult.standards_loaded ? `${uploadResult.standards_loaded} standards loaded` : ''}
-            {uploadResult.standards_loaded && uploadResult.extraction_method === 'haiku_extraction' ? ' (auto-extracted from document)' : ''}
-            {uploadResult.standards_loaded && uploadResult.name ? ` — ${uploadResult.name}` : ''}
+            {uploadResult.standards_loaded ? `${uploadText(uploadResult)} See them on Curriculum, under My Standards.` : ''}
             {uploadResult.chunk_count ? `${uploadResult.chunk_count} chunks created` : ''}
             {uploadResult.calendar_entries ? `, ${uploadResult.calendar_entries} calendar entries` : ''}
           </p>

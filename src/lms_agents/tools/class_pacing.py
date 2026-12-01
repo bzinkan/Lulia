@@ -373,18 +373,18 @@ def load_pacing(class_id: str, teacher_id: str | None = None) -> dict:
         return _load(cur, class_id)
 
 
-def made_from_drive(class_id: str, teacher_id: str) -> bool:
-    """True when this teacher's class has a pacing map Lulia made from their own Drive file. Next Week always plans from
-    one (Phase 74), so Curriculum shows it whether or not the class_pacing switch is on."""
+def made_from(class_id: str, teacher_id: str) -> str | None:
+    """"drive" or "hmh" when this teacher's class has a pacing map made from their own Drive file or HMH lessons (Phase
+    123). Next Week always plans from one, so Curriculum shows it whether or not the class_pacing switch is on."""
     with _cursor() as cur:
         cur.execute(
-            """SELECT m.map_data ? 'drive_source' AS drive
+            """SELECT CASE WHEN m.map_data ? 'textbook_source' THEN 'hmh' WHEN m.map_data ? 'drive_source' THEN 'drive' END AS made
                  FROM class_pacing_maps m JOIN classes c ON c.class_id = m.class_id
                 WHERE m.class_id = %s::uuid AND c.teacher_id = %s::uuid""",
             (class_id, teacher_id),
         )
         row = cur.fetchone()
-        return bool(row and row["drive"])
+        return row["made"] if row else None
 
 
 def _standard_key(value: str, state: str | None, subject: str) -> str:
@@ -531,7 +531,8 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
         info = _class_info(cur, class_id, teacher_id, lock=True)
         current = _load_stored(cur, class_id)
         _check_revision(current, draft["revision"])
-        typed = draft.get("drive_source") is None
+        book = draft.get("textbook_source")
+        typed = draft.get("drive_source") is None and book is None
         _leave_filled_values_out(cur, class_id, teacher_id, units, current["units"], typed=typed)
         units = reconcile_units(units, current["units"], keep_dates=typed)
         # What the teacher chose for a lesson is kept by its words, so it moves with a lesson they reworded.
@@ -554,6 +555,8 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
             drive = current.get("drive_source")   # edited on Curriculum: still the teacher's Drive sheet
         if isinstance(drive, dict) and isinstance(drive.get("id"), str) and isinstance(drive.get("version"), str):
             map_data["drive_source"] = {"id": drive["id"], "version": drive["version"][:120]}
+        elif book or (typed and current.get("textbook_source")):      # edited on Curriculum: still planned from HMH
+            map_data["textbook_source"] = {"publisher": str((book or current["textbook_source"]).get("publisher") or "")[:40]}
         return _write(cur, class_id, draft["revision"], map_data)
 
 

@@ -23,7 +23,7 @@ from src.lms_agents.tools.class_intelligence import (
     get_standards_coverage,
     override_position,
 )
-from src.lms_agents.tools.class_standards import set_standard_taught, standards_for_class
+from src.lms_agents.tools.class_standards import set_standard_taught, standard_detail, standards_for_class
 from src.lms_agents.tools.curriculum_generator import generate_curriculum_from_standards, units_for_class
 from src.lms_agents.tools.custom_units import (
     MAX_NAME_CHARS,
@@ -41,6 +41,7 @@ from src.lms_agents.tools.custom_units import (
     update_unit,
 )
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.standards_shelf import own_shelf, state_shelf
 
 log = logging.getLogger(__name__)
 
@@ -272,6 +273,37 @@ def curriculum_standards_endpoint(class_id: str):
         return standards_for_class(class_id)
     except Exception as e:
         log.error(f"[ClassIntel API] Curriculum standards failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load these standards. Try again."}, status_code=500)
+
+
+@router.get("/curriculum/standard")
+def curriculum_standard_endpoint(class_id: str, code: str = Query(..., min_length=1, max_length=120)):
+    """One standard this class can use, for the panel any Curriculum tab opens."""
+    try:
+        detail = standard_detail(class_id, code.strip())
+    except Exception as e:
+        log.error(f"[ClassIntel API] One standard failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load this standard. Try again."}, status_code=500)
+    return detail or JSONResponse({"error": "That standard is not one of this class's."}, status_code=404)
+
+
+@router.get("/curriculum/state-standards")
+def curriculum_state_standards_endpoint(class_id: str, state_code: Optional[str] = Query(None, pattern="^[A-Za-z]{2}$")):
+    """A state's own standards for this class, with what covers each. No model call."""
+    try:
+        return state_shelf(class_id, state_code)
+    except Exception as e:
+        log.error(f"[ClassIntel API] State standards failed: {e}")
+        return JSONResponse({"error": "Lulia couldn't load these standards. Try again."}, status_code=500)
+
+
+@router.get("/curriculum/own-standards")
+def curriculum_own_standards_endpoint(class_id: str, everything: bool = False):
+    """The standards this class's teacher uploaded, with what covers each. No model call."""
+    try:
+        return own_shelf(class_id, everything=everything)
+    except Exception as e:
+        log.error(f"[ClassIntel API] Own standards failed: {e}")
         return JSONResponse({"error": "Lulia couldn't load these standards. Try again."}, status_code=500)
 
 

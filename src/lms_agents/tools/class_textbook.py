@@ -229,7 +229,7 @@ def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None =
 
 _COLUMNS = """lesson_ref, program_id, program_name, unit_label, unit_name, unit_number, lesson_label, lesson_number,
               title, hmh_url, i_can, target_standards, review_standards, unknown_standards, standards_read_at, pieces,
-              group_name, created_at"""
+              group_name, created_at, updated_at"""
 
 
 def pages_for(cur, class_id: str) -> list[dict]:
@@ -237,7 +237,7 @@ def pages_for(cur, class_id: str) -> list[dict]:
     cur.execute("SELECT to_regclass('public.class_textbook_pages') IS NOT NULL AS present")
     if not cur.fetchone()["present"]:
         return []
-    cur.execute("""SELECT book_id, book_title, unit_number, unit_name, lesson_number, title, first_page, last_page
+    cur.execute("""SELECT book_id, book_title, unit_number, unit_name, lesson_number, title, first_page, last_page, updated_at
                      FROM class_textbook_pages WHERE class_id = %s::uuid ORDER BY unit_number, lesson_number""", (class_id,))
     rows = [dict(row) for row in cur.fetchall()]
     return _of_this_subject(cur, class_id, rows, "book_title")

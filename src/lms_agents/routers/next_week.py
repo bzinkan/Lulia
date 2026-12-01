@@ -221,9 +221,9 @@ def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> 
     pacing_map = load_pacing(class_id)
     if not pacing_map or not pacing_map["revision"]:
         return None
-    # A map the teacher made from their own Drive pacing sheet is always used (Phase 74);
+    # A map the teacher made from their own Drive pacing sheet (Phase 74) or HMH lessons (Phase 123) is always used;
     # other maps stay behind the class_pacing switch.
-    if not pacing_map.get("drive_source") and not is_feature_enabled(teacher_id, "class_pacing"):
+    if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source")) and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
     result = pacing_week.pacing_options(pacing_map, [
