@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, week_focus
+from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, textbook_sheets, week_focus, week_materials
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
@@ -284,7 +284,8 @@ def run_planner(
                     "formative exit ticket is appropriate. When a day lists from_textbook, students use those "
                     "textbook pages and pieces: build the day around them and name them in the phase where students "
                     "use them (for example independent practice on the student book pages, the warm-up on Problem of "
-                    "the Day), and do not plan another worksheet or exit ticket that repeats one.\n"
+                    "the Day), and do not plan another worksheet or exit ticket that repeats one. "
+                    + (textbook_sheets.PLANNER_RULE if any("lulia_sheets" in d for d in instruction.values()) else "") + "\n"
                     + json.dumps(instruction, ensure_ascii=False)
                     + (f"\nTeacher's note (within the scheduled lessons): {hidden_note}" if hidden_note else "")
                 )
@@ -351,6 +352,9 @@ def run_planner(
     except Exception as e:
         log.warning(f"Analytics feedback failed: {e}")
 
+    own_kinds = textbook_sheets.union(
+        textbook_sheets.of_lesson(ref) for ref in (focus.get("pacing_days") or {}).values()
+        if ref.get("kind") != "assessment") if paced and materials_by_lesson else []
     # Material types — teacher chooses what to generate
     if material_types:
         # Map frontend IDs to template IDs
@@ -369,7 +373,8 @@ def run_planner(
         for mt in material_types:
             available_templates.extend(material_to_templates.get(mt, [mt]))
         # Deduplicate
-        available_templates = list(dict.fromkeys(available_templates))
+        # Lulia's own sheets in place of the textbook's, for the lessons of this week that have them (Phase 127).
+        available_templates = list(dict.fromkeys(available_templates + own_kinds))
         log.info(f"[Planner] Teacher-selected templates: {available_templates}")
     else:
         # Default: subject-aware templates
@@ -484,7 +489,7 @@ CURRICULUM CALENDAR:{calendar_context}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in (material_types or []), lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in [*(material_types or []), *own_kinds], lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -1016,7 +1021,8 @@ def _build_plan_work_orders(
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
-                "question_count": sheet_counts.for_order(wo, effective_template, counts, plan_grade, plan_subject),
+                "question_count": sheet_counts.for_order(
+                    wo, template if template in textbook_sheets.JOBS else effective_template, counts, plan_grade, plan_subject),
                 "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
                 "has_kb_coverage": True,
                 "variant": variant,
@@ -1046,6 +1052,8 @@ def _build_plan_work_orders(
                              if isinstance(p, dict) and str(p.get("phase") or "").lower().startswith("warm")), "")
                 if step:
                     work_order["lesson_step"] = step[:600]
+            # A sheet with a job of its own, or one in place of a textbook's piece (Phase 127).
+            textbook_sheets.mark(work_order, week_materials.kind_of(wo), dp.get("pacing_lesson"))
             if template == "teacher_guide":
                 # Written from the day's own plan, for the teacher (Phase 119).
                 work_order["lesson"] = lesson_of(dp)
@@ -1059,7 +1067,8 @@ def _build_plan_work_orders(
             illustrate = day in illustrated_days and template == "worksheet" and effective_template == "worksheet"
             if illustrate:
                 work_order["illustrate_worksheet"] = True
-            fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide") or bool(wo_config.get("teacher_changed"))
+            fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide", *textbook_sheets.JOBS) \
+                or bool(wo_config.get("teacher_changed"))
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 

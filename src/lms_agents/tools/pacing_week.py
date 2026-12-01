@@ -3,6 +3,8 @@
 from copy import deepcopy
 from datetime import date
 
+from src.lms_agents.tools import textbook_sheets
+
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
 
 
@@ -106,7 +108,7 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             "period_number": period, "estimated_periods": lesson["periods"],
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
-                "i_can", "textbook", "book_pages", "hmh_pieces", "standards_from",
+                "i_can", "textbook", "book_pages", "hmh_pieces", "hmh_own", "standards_from",
             )},
             **({"source": "google_drive"} if lesson.get("source") == "google_drive" else {}),
         }
@@ -129,7 +131,7 @@ def _textbook_day(ref: dict) -> None:
     both = merged(today)
     if ref.get("hmh_url") in {p["hmh_url"] for p in parts}:       # the teacher's own link stays
         ref["hmh_url"] = both["hmh_url"]
-    ref["book_pages"], ref["hmh_pieces"] = both["book_pages"], both["hmh_pieces"]
+    ref["book_pages"], ref["hmh_pieces"], ref["hmh_own"] = both["book_pages"], both["hmh_pieces"], both["hmh_own"]
     if both["i_can"]:
         ref["i_can"] = both["i_can"]
     book.update(title=both["title"], label=" + ".join(p["label"] for p in today), unit=today[0]["unit"])
@@ -137,7 +139,10 @@ def _textbook_day(ref: dict) -> None:
 
 def textbook_lines(ref: dict) -> list[str]:
     """What the textbook gives this lesson, in the class's way of using HMH (Phase 108): the student book's pages and
-    the HMH pieces by their own names. The publisher's words, so they need no class list to be sent."""
+    the HMH pieces by their own names. The publisher's words, so they need no class list to be sent. None for a class
+    that has Lulia make its own (Phase 127)."""
+    if textbook_sheets.of_lesson(ref):
+        return []
     lines = [f"Student book pp. {ref['book_pages']}"] if ref.get("book_pages") else []
     for piece in ref.get("hmh_pieces") or []:
         if isinstance(piece, dict) and piece.get("title"):
@@ -178,6 +183,7 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
             "target_standards": ref.get("target_standards") or [],
             "review_standards": ref.get("review_standards") or [],
             **({"from_textbook": textbook_lines(ref)} if textbook_lines(ref) else {}),
+            **({"lulia_sheets": textbook_sheets.planner_lines(ref)} if textbook_sheets.of_lesson(ref) else {}),
         }
         for day, ref in refs.items()
     }

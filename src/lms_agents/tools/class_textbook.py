@@ -131,12 +131,12 @@ def _match(unit_name: str, title: str, rows: list[dict]) -> dict | None:
 
 # Phase 108: a lesson's HMH pieces, by HMH's own label. Brian prints (student book pages, PDFs); another teacher may
 # have students work in HMH online. Lulia reads every piece and suggests the ones that fit how the class uses HMH
-# (`hmh_use`: print, online or both, kept on the class). Pieces for the teacher (plans, guides, answer keys,
+# (`hmh_use`: print, online, both, or lulia when Lulia makes its own, kept on the class). Pieces for the teacher (plans, guides, answer keys,
 # small-group lessons) are never suggested as student work.
 PRINT_COMPONENTS = {"Practice and Homework Journal", "Student Edition", "Exit Ticket", "Problem of the Day",
                     "Differentiation: Reteach", "Differentiation: Challenge", "Differentiation: Fluency", "Are You Ready?"}
 ONLINE_COMPONENTS = {"Interactive Lesson", "Student eBook", "Quick Check"}
-HMH_USES = ("print", "online", "both")
+HMH_USES = ("print", "online", "both", "lulia")     # "lulia": Lulia makes its own sheets (Phase 127, textbook_sheets)
 MAX_PIECES = 40
 
 
@@ -163,7 +163,8 @@ def clean_pieces(values: Any) -> list[dict]:
 
 
 def pieces_for(pieces: list[dict], use: str) -> list[dict]:
-    """The pieces Lulia suggests for a class that uses HMH this way, each with its kind."""
+    """The pieces Lulia suggests for a class that uses HMH this way, each with its kind. A class that has Lulia make
+    its own is shown the printable ones, which is what Lulia's stand in place of."""
     wanted = {"print": {"print"}, "online": {"online"}, "both": {"print", "online"}}.get(use, {"print"})
     seen, out = set(), []
     for piece in pieces or []:
@@ -202,6 +203,10 @@ def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None =
                 lesson["book_pages"] = both["book_pages"]
             else:
                 lesson.pop("book_pages", None)
+            if both["hmh_own"]:
+                lesson["hmh_own"] = both["hmh_own"]
+            else:
+                lesson.pop("hmh_own", None)
             if not found or source == "page":      # a numbered lesson whose HMH page is not read yet has its pages only
                 lesson.pop("hmh_pieces", None)
                 continue

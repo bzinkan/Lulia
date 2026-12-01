@@ -132,6 +132,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         ) or source.get("title") or "",
         **({"delivery": source["work_order"]["delivery"]}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
+        # A sheet made again keeps its job, and stays Lulia's own (Phase 127).
+        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook")
+           if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         "revision_action": action,
         "revision_notes": notes or "",
         "revision_instructions": REVISION_ACTIONS[action],

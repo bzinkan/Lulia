@@ -11,20 +11,27 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import sheet_counts
+from src.lms_agents.tools import sheet_counts, textbook_sheets
 
-KINDS = ("warm_up", "teacher_guide", "worksheet", "student_slides", "exit_ticket", "quiz_test")     # in the order of a lesson
+# In the order of a lesson. A reteach, a challenge and a fluency sheet are built as worksheets (Phase 127).
+KINDS = ("warm_up", "teacher_guide", "worksheet", "reteach", "challenge", "fluency", "student_slides", "exit_ticket",
+         "quiz_test")
 LABELS = {"warm_up": "warm-up", "teacher_guide": "teacher guide", "worksheet": "worksheet", "student_slides": "student slides",
+          **{kind: job["label"] for kind, job in textbook_sheets.JOBS.items()},
           "exit_ticket": "exit ticket", "quiz_test": "quiz"}
 DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday"}
 # Formats a worksheet may be written in; they stand where the worksheet stands.
 WORKSHEETS = {"worksheet", "morning_work", "homework_packet"}
 
 # "Warm-up worksheet" is a warm-up and "worksheet teacher guide" a guide, so their words are read first and taken out.
+_PAGE = r"\s+(?:work\s?)?(?:sheets?|pages?)"
 _WORDS = (
     ("teacher_guide", r"(?:(?:work\s?)?sheets?\s+)?(?:teacher|teaching)(?:'s|’s)?[\s-]+(?:guides?|notes?|sheets?|pages?)(?:\s+(?:work\s?)?sheets?)?"
                       r"|direct[\s-]instruction\s+(?:guides?|sheets?|pages?)|(?<!study )guides?"),
     ("warm_up", r"warm[\s-]?ups?(?:\s+(?:work\s?)?sheets?)?|bell[\s-]?ringers?|do[\s-]?nows?"),
+    ("reteach", rf"re-?teach(?:ing)?{_PAGE}|(?<=\ba )re-?teach(?! of\b)"),
+    ("challenge", rf"(?:challenge|enrichment){_PAGE}|challenge\s+problems?"),
+    ("fluency", rf"fluency{_PAGE}"),
     ("exit_ticket", r"exit\s+(?:tickets?|slips?)"),
     ("student_slides", r"(?:student|chromebook)\s+slides?|chromebook\s+activit\w+|slides?"),
     ("quiz_test", r"quiz(?:zes)?|tests?"),
@@ -69,7 +76,9 @@ def order(template: str, codes: list[str], count: int) -> dict:
     if template == "teacher_guide":         # for the teacher: no questions, nothing to answer (Phase 119)
         return {"output_template_id": template, "variant": template, "question_count": 0, "standards_ids": list(codes),
                 "difficulty_distribution": {}, "config": {"question_count": 0}, "accommodations": [], "confirmed": False}
-    if template == "warm_up":       # review a student does alone in a few minutes
+    if template in textbook_sheets.JOBS:
+        split = textbook_sheets.split(template, count)
+    elif template == "warm_up":       # review a student does alone in a few minutes
         split = {"easy": (count + 1) // 2, "medium": count // 2, "hard": 0}
     else:
         split = {"easy": 3, "medium": 4, "hard": 3} if count >= 8 else {"easy": 1, "medium": 2, "hard": 1}

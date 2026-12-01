@@ -486,7 +486,7 @@ export function parseBookContents(pages) {
   return out;
 }
 
-export const HMH_USE_LABELS = { print: 'Print', online: 'Online', both: 'Both' };
+export const HMH_USE_LABELS = { print: 'Print', online: 'Online', both: 'Both', lulia: 'Lulia makes its own' };
 
 /** The class the teacher chose for a program whose name does not say (a level, another grade), on this computer. */
 export const chosenKey = (programId) => `lulia.hmh.chosen.${programId}`;

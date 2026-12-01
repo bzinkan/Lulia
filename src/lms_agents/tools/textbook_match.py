@@ -25,6 +25,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from src.lms_agents.tools import textbook_sheets
 from src.lms_agents.tools.class_textbook import _match, lesson_number, page_range, pieces_for, unit_number
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.lesson_standards import lesson_key, names_no_skill
@@ -266,11 +267,13 @@ def follow_rewording(cur, class_id: str, changes: list[tuple[str, str, str, str]
 def part(candidate: dict, use: str) -> dict:
     """One HMH lesson as a day uses it."""
     row, page = candidate["row"], candidate["page"]
+    pieces = (row.get("pieces") if row else None) or []
+    own = textbook_sheets.kinds_for(pieces, page) if use == textbook_sheets.USE else []
     return {"title": candidate["title"], "label": candidate["lesson_label"], "unit": candidate["unit_name"],
             "unit_label": candidate["unit_label"], "program": row["program_name"] if row else (page or {}).get("book_title"),
             "hmh_url": row["hmh_url"] if row else None, "i_can": row["i_can"] if row else None,
             "book_pages": page_range(page["first_page"], page["last_page"]) if page else None,
-            "hmh_pieces": pieces_for((row.get("pieces") if row else None) or [], use),
+            "hmh_pieces": [] if own else pieces_for(pieces, use), "hmh_own": own,
             "standards_read": bool(row and row["standards_read_at"] is not None)}
 
 
@@ -284,6 +287,7 @@ def merged(parts: list[dict]) -> dict:
                 seen.add(mark)
                 pieces.append(piece)
     return {"book_pages": ", ".join(p["book_pages"] for p in parts if p["book_pages"]) or None, "hmh_pieces": pieces,
+            "hmh_own": textbook_sheets.union(p.get("hmh_own") for p in parts),
             "hmh_url": next((p["hmh_url"] for p in parts if p["hmh_url"]), None),
             "i_can": " ".join(dict.fromkeys(p["i_can"] for p in parts if p["i_can"])) or None,
             "title": "; ".join(p["title"] for p in parts)}

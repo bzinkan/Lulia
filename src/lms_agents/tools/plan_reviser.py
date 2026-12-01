@@ -273,7 +273,8 @@ THE TEACHER SAYS:
 Each day's sheets are its work_orders. Code makes and counts them, so never change them inside "days": list a sheet
 to add, drop, recount or reformat under "materials", only when the teacher asks for it. The kinds of sheet are
 warm_up (a short review sheet for the Warm-up), teacher_guide (the teacher's own page for direct instruction, with board
-pictures), worksheet, student_slides, exit_ticket and quiz_test. A worksheet's format can be worksheet, morning_work or homework_packet. A "warm-up worksheet" is a warm_up, not a worksheet.
+pictures), worksheet, reteach (a step-by-step sheet for students who need another way in), challenge (a harder sheet on the
+same skill), fluency (quick practice), student_slides, exit_ticket and quiz_test. A worksheet's format can be worksheet, morning_work or homework_packet. A "warm-up worksheet" is a warm_up, not a worksheet.
 {pacing_rule}
 If the request needs a different unit or standard, change nothing and say they can choose it under "What are we covering?".
 If it is only a question, answer it and change nothing.

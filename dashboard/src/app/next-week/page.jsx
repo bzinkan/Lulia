@@ -14,6 +14,7 @@ import QualityScorecard from '@/components/QualityScorecard';
 import { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import PacingSchedule from '@/components/PacingSchedule';
+import { ownKinds } from '@/lib/hmhMatch.mjs';
 import { useAuth } from '@/components/AuthContext';
 import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
@@ -61,6 +62,13 @@ const PRINT_LOOKS = [
   { id: 'ink_saver', label: 'Ink saver', hint: 'Black and white, for the copier.' },
 ];
 const SLIDE_SOURCES = new Set(['worksheet', 'warm_up', 'morning_work', 'homework_packet', 'quiz_test', 'exit_ticket']);
+// Who prints the textbook's pieces (Phase 127): the teacher from HMH, or Lulia its own.
+const HMH_USE_HINTS = {
+  print: 'Students use HMH’s printed pages. Lulia makes no sheet HMH already has.',
+  online: 'Students work in HMH online. Lulia makes no sheet HMH already has.',
+  both: 'Students use HMH’s printed and online pieces. Lulia makes no sheet HMH already has.',
+  lulia: 'Lulia makes its own warm-up, worksheet, reteach, challenge and exit ticket wherever HMH has one for the lesson. Nothing to find or print in HMH.',
+};
 
 const ARTIFACT_ACTIONS = [
   { id: 'regenerate', label: 'Regenerate', icon: RefreshCw },
@@ -81,13 +89,17 @@ const TEMPLATE_LABELS = {
   exit_ticket: 'Exit ticket',
   warm_up: 'Warm-up',
   teacher_guide: 'Teacher guide',
+  reteach: 'Reteach sheet',
+  challenge: 'Challenge sheet',
+  fluency: 'Fluency sheet',
   slides: 'Slides',
   student_slides: 'Student slides',
   interactive: 'Interactive',
 };
 
 // How many questions each material has (Phase 109), kept on the class and set by code, never by the planner.
-const COUNT_LABELS = { warm_up: 'Warm-up', worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides' };
+const COUNT_LABELS = { warm_up: 'Warm-up', worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides',
+  reteach: 'Reteach sheet', challenge: 'Challenge sheet', fluency: 'Fluency sheet' };
 const COUNTS_FOR = { warm_up: ['warm_up'], worksheet: ['worksheet'], quiz_test: ['exit_ticket', 'quiz_test'], student_slides: ['student_slides'] };
 
 function orderLabel(order) {
@@ -201,6 +213,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [grouping, setGrouping] = useState([]);
   const [printLook, setPrintLook] = useState('retro_earth');
   const [counts, setCounts] = useState(null);
+  const [hmhUse, setHmhUse] = useState('print');
+  const [hmhNote, setHmhNote] = useState('');
   const [countChoices, setCountChoices] = useState({});
   // Standards for calendar lessons that name none (Phase 109)
   const [findingStandards, setFindingStandards] = useState(false);
@@ -260,6 +274,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     const request = new AbortController();
     setFocus(null);
     setLessonChoices({});
+    setHmhNote('');
     const params = new URLSearchParams({ class_id: activeClassId, week_start: weekDate });
     apiFetch(`/api/v1/next-week/focus?${params}`, { signal: request.signal }).then(data => {
       if (request.signal.aborted) return;
@@ -269,6 +284,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setGrouping(data.class_settings.grouping || []);
         setPrintLook(data.class_settings.print_look || 'retro_earth');
         setCounts(data.class_settings.question_counts || null);
+        setHmhUse(data.class_settings.hmh_use || 'print');
         setCountChoices(data.class_settings.question_choices || {});
         // What Next Week makes for this class (Phase 117). A week that reopened keeps its own.
         const kept = (data.class_settings.materials || []).filter(id => MATERIALS.some(m => m.id === id));
@@ -382,6 +398,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const planningBusy = busy || revising || approving;
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
+  // The textbook's own lessons this week, and the sheets Lulia makes in their place (Phase 127).
+  const weekLessons = usePacing ? pacingSlots.map(slot => pacing.lessons.find(l => l.id === slot.lesson_id)).filter(Boolean) : [];
+  const hasTextbook = weekLessons.some(l => l.textbook || l.book_pages || l.hmh_own?.length);
+  const ownThisWeek = ownKinds(weekLessons.filter(l => l.kind !== 'assessment').flatMap(l => l.hmh_own || []));
+  const countIds = [...new Set([...MATERIALS.filter(m => include.includes(m.id)).flatMap(m => COUNTS_FOR[m.id] || []), ...ownThisWeek])];
   const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
   const knownStandards = withWording(pacing?.standards, (plan?.focus || plan?.plan_data?.focus)?.standards);
 
@@ -597,6 +618,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
     if (change.print_look) setPrintLook(change.print_look);
+    if (change.hmh_use) setHmhUse(change.hmh_use);
     if (change.question_counts) setCounts(prev => ({ ...prev, ...change.question_counts }));
     try {
       const saved = await apiFetch('/api/v1/next-week/class-settings', {
@@ -607,6 +629,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       setGrouping(saved.grouping || []);
       setPrintLook(saved.print_look || 'retro_earth');
       setCounts(saved.question_counts || null);
+      setHmhUse(saved.hmh_use || 'print');
+      if (change.hmh_use) await reloadLessons();
       if (change.question_counts && canRevise && !revising) {
         // A preview already built takes the new counts with no new preview (Phase 109).
         applyRevision(await apiFetch(`/api/v1/next-week/${plan.plan_id}/question-counts`, { method: 'PUT' }));
@@ -614,6 +638,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     } catch (e) {
       setError(plainError(e));
     }
+  }
+
+  // Who makes the textbook's pieces changed (Phase 127): the lessons say it at once, and the teacher's choices stay.
+  async function reloadLessons() {
+    const params = new URLSearchParams({ class_id: activeClassId, week_start: weekDate });
+    const data = await apiFetch(`/api/v1/next-week/focus?${params}`);
+    if (!classIsOpen.current) return;
+    setFocus(prev => (prev?.pacing && data.pacing ? { ...prev, pacing: data.pacing } : prev));
+    setHmhNote(canRevise ? 'Build the preview again and it will follow this.' : '');
   }
 
   // Slides from a finished sheet of the approved week (Phase 84): the same deck Create makes.
@@ -884,6 +917,21 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy}
                   findingStandards={findingStandards} onEditStandards={setEditingLesson} />
                 {standardsNote && <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{standardsNote}</p>}
+                {hasTextbook && (
+                  <label className="block mt-3 rounded-xl px-3 py-2.5 text-[12.5px] font-bold" style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+                    HMH worksheets for this class
+                    <select value={hmhUse} disabled={planningBusy} onChange={e => saveClassSettings({ hmh_use: e.target.value })}
+                      className="mt-1 w-full rounded-lg px-2.5 py-1.5 text-[13px] font-normal"
+                      style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                      <option value="print">I print HMH&apos;s</option>
+                      <option value="online">Students use HMH online</option>
+                      <option value="both">Both: printed and online</option>
+                      <option value="lulia">Lulia makes its own</option>
+                    </select>
+                    <span className="block mt-1 font-normal text-[12px]" style={{ color: 'var(--text-mid)' }}>{HMH_USE_HINTS[hmhUse] || HMH_USE_HINTS.print} Saved for this class.</span>
+                    {hmhNote && <span role="status" className="block mt-1 text-[12px]" style={{ color: 'var(--coral)' }}>{hmhNote}</span>}
+                  </label>
+                )}
                 {pacing.hmh_open > 0 && (
                   <p className="mt-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
                     {pacing.hmh_open} of these lessons {pacing.hmh_open === 1 ? 'has' : 'have'} no HMH lesson yet.{' '}
@@ -1065,11 +1113,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
-          {counts && include.some(id => (COUNTS_FOR[id] || []).length) && (
+          {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
               <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
               <div className="grid grid-cols-2 gap-3 mt-1.5">
-                {MATERIALS.filter(m => include.includes(m.id)).flatMap(m => COUNTS_FOR[m.id] || []).map(id => (
+                {countIds.map(id => (
                   <label key={id} className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
                     {COUNT_LABELS[id]}
                     <select value={counts[id] || ''} onChange={e => saveClassSettings({ question_counts: { [id]: Number(e.target.value) } })}

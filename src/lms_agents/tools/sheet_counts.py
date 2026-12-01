@@ -11,13 +11,18 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from src.lms_agents.tools import textbook_sheets
+
 # What each material has when the class has not chosen: (kindergarten to 2nd grade, 3rd grade and up).
-DEFAULTS = {"warm_up": (3, 4), "worksheet": (8, 10), "exit_ticket": (3, 4), "quiz_test": (8, 10), "student_slides": (6, 8)}
-BOUNDS = {"warm_up": (2, 6), "worksheet": (4, 24), "exit_ticket": (2, 5), "quiz_test": (5, 24), "student_slides": (4, 16)}
+DEFAULTS = {"warm_up": (3, 4), "worksheet": (8, 10), "exit_ticket": (3, 4), "quiz_test": (8, 10), "student_slides": (6, 8),
+            **textbook_sheets.JOB_DEFAULTS}
+BOUNDS = {"warm_up": (2, 6), "worksheet": (4, 24), "exit_ticket": (2, 5), "quiz_test": (5, 24), "student_slides": (4, 16),
+          **textbook_sheets.JOB_BOUNDS}
 CHOICES = {
     "warm_up": (2, 3, 4, 5, 6),
     "worksheet": (4, 5, 6, 8, 10, 12, 15, 16, 20, 24), "exit_ticket": (2, 3, 4, 5),
     "quiz_test": (5, 6, 8, 10, 12, 15, 16, 20, 24), "student_slides": (4, 6, 8, 10, 12, 16),
+    **textbook_sheets.JOB_CHOICES,
 }
 # Formats the planner may use for a worksheet that are longer or shorter by design.
 FORMATS = {"homework_packet": 20, "morning_work": 6}

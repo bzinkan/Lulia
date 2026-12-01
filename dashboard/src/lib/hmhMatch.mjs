@@ -86,11 +86,26 @@ export function partsForDay(parts, period, periods) {
   return list.slice(Math.floor((day * count) / days), Math.floor(((day + 1) * count) / days));
 }
 
+/** The sheets Lulia makes in place of the textbook's, in the order of a lesson (textbook_sheets.ORDER, Phase 127). */
+const OWN_ORDER = ['warm_up', 'worksheet', 'reteach', 'challenge', 'fluency', 'exit_ticket'];
+const OWN_NAMES = { warm_up: 'warm-up', worksheet: 'worksheet', reteach: 'reteach sheet', challenge: 'challenge sheet',
+  fluency: 'fluency sheet', exit_ticket: 'exit ticket' };
+
+export function ownKinds(kinds) {
+  return OWN_ORDER.filter((kind) => (kinds || []).includes(kind));
+}
+
+/** "a warm-up, a worksheet and an exit ticket". Empty when Lulia makes none. */
+export function ownWords(kinds) {
+  const names = ownKinds(kinds).map((kind) => `${/^[aeiou]/.test(OWN_NAMES[kind]) ? 'an' : 'a'} ${OWN_NAMES[kind]}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '';
+}
+
 /** A lesson as one of its days shows it: that day's pages, pieces and link. */
 export function lessonOnDay(lesson, period, periods) {
   const parts = lesson?.textbook?.parts;
   const today = partsForDay(parts, period, periods);
   if (!parts || parts.length < 2 || today.length === parts.length) return lesson;
   return { ...lesson, book_pages: today.map((p) => p.book_pages).filter(Boolean).join(', ') || null,
-    hmh_pieces: today.flatMap((p) => p.hmh_pieces || []), hmh_url: today.find((p) => p.hmh_url)?.hmh_url || lesson.hmh_url };
+    hmh_pieces: today.flatMap((p) => p.hmh_pieces || []), hmh_own: ownKinds(today.flatMap((p) => p.hmh_own || [])), hmh_url: today.find((p) => p.hmh_url)?.hmh_url || lesson.hmh_url };
 }

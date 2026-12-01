@@ -15,7 +15,9 @@ every planned day has:
   teacher can assign due over those days; a day of an unpaced week is its own
   lesson), an exit ticket every lesson day, a quiz instead on a test day. What the
   teacher adds or drops by message stays added or dropped (``week_materials``). A teacher
-  guide (Phase 119) for every day the teacher teaches, which no student sees.
+  guide (Phase 119) for every day the teacher teaches, which no student sees. In a
+  class that has Lulia make its own sheets in place of the textbook's, a sheet for
+  each piece the textbook has for the lesson (Phase 127, ``textbook_sheets``).
   Slides are made after approval from a finished sheet.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 
-from src.lms_agents.tools import sheet_counts, week_materials
+from src.lms_agents.tools import sheet_counts, textbook_sheets, week_materials
 from src.lms_agents.tools.teacher_guide import needs_guide
 
 GROUPINGS = {"partner": "partner work", "group": "small-group work", "stations": "stations"}
@@ -157,7 +159,10 @@ PRACTICE_PIECES = {"Practice and Homework Journal", "Student Edition"}
 def hmh_covers(paced: dict) -> set[str]:
     """What the textbook gives a lesson in the way the class uses HMH (Phase 108; Brian: "use HMH's" rather than a
     second sheet): student book pages or a practice piece cover the worksheet, an HMH Exit Ticket covers the exit
-    ticket. Lulia makes no sheet for a covered part; it still makes slides and quizzes when asked."""
+    ticket. Lulia makes no sheet for a covered part; it still makes slides and quizzes when asked. Nothing is covered
+    in a class that has Lulia make its own (Phase 127)."""
+    if textbook_sheets.of_lesson(paced):
+        return set()
     pieces = [p for p in (paced or {}).get("hmh_pieces") or [] if isinstance(p, dict)]
     components = {p.get("component") for p in pieces}
     covered = set()
@@ -178,6 +183,7 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
     want_slides, want_warm_up = "student_slides" in include, "warm_up" in include
     want_guide = "teacher_guide" in include
     seen_lessons: set[str] = set()
+    seen_own: set[tuple] = set()
     out: list[dict] = []
     before = None
     for day in days:
@@ -194,20 +200,32 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
         if lesson:
             seen_lessons.add(lesson)
         covered = hmh_covers(paced)
+        day.pop("hmh_covers", None)
         if covered:
             day["hmh_covers"] = sorted(covered)
-        if want_warm_up:        # a test day opens with its warm-up too
+        # What the textbook has for this lesson, made by Lulia, whether or not Pack setup asks for it (Phase 127).
+        own = set() if test_day else set(textbook_sheets.of_lesson(paced))
+        # A calendar lesson of several HMH lessons has each one's sheets, on its first day.
+        own_lesson = (lesson, str((paced.get("textbook") or {}).get("label") or ""))
+        own_first = own_lesson not in seen_own
+        if own:
+            seen_own.add(own_lesson)
+        if want_warm_up or "warm_up" in own:        # a test day opens with its warm-up too
             warm = [o for o in orders if _template(o) == "warm_up"]
             settled.append(warm[0] if warm else _order("warm_up", review["standards"], 4))
         if want_guide and not test_day and needs_guide(day):
             settled.append(_order("teacher_guide", codes, 0))
-        if want_sheet and first_day and not test_day and "worksheet" not in covered:
+        if not test_day and "worksheet" not in covered and ((want_sheet and first_day) or ("worksheet" in own and own_first)):
             sheets = [o for o in orders if _template(o) in WORKSHEETS]
             settled.append(sheets[0] if sheets else _order("worksheet", codes, 10))
+        for job in textbook_sheets.JOBS:
+            if job in own and own_first:
+                same = [o for o in orders if _template(o) == job]
+                settled.append(same[0] if same else _order(job, codes, sheet_counts.count_for(job, counts)))
         if want_slides and first_day and not test_day:
             slides = [o for o in orders if _template(o) == "student_slides"]
             settled.append(slides[0] if slides else _order("student_slides", codes, 8))
-        if want_check and not (not test_day and "exit_ticket" in covered):
+        if (want_check or "exit_ticket" in own) and not (not test_day and "exit_ticket" in covered):
             kind = "quiz_test" if test_day else "exit_ticket"
             same = [o for o in orders if _template(o) == kind]
             settled.append(same[0] if same else _order(kind, codes, 10 if test_day else 4))
