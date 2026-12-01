@@ -12,6 +12,21 @@ Brian's plan said "Students complete the HMH print Problem of the Day", and he a
 
 No migration, no new bookmark. A five-day week of three lessons is 19 sheets. Checked end to end with a stand-in planner (HMH lessons saved, the choice, the preview, the rows a build starts) and in a browser on that stack. Not checked: a sheet written by a real model (no keys on this computer), so how the reteach and challenge sheets read, and whether the checker passes a challenge sheet, are open. Tests: `tests/test_textbook_sheets.py` (27), `dashboard/tests/hmhMatch.test.mjs`.
 
+## Phase 126 — Student slides turned in on Classroom, graded (2026-12-01)
+
+Brian asked how Lulia grades his Google Classroom assignments. It could not: it sent work there and read back only counts of returned grades. Asked which to build first, he chose student slides.
+
+- **Grade from Classroom** is on Grades. It lists the class's Classroom assignments that give each student a copy of Slides Lulia made, whether sent from Lulia or posted by the teacher, with how many turned it in.
+- **Google opens a copy only when the teacher chooses it.** With the `drive.file` permission a student's copy stays closed to Lulia until then, so the page opens Google's chooser on exactly the turned-in copies (`setFileIds`): select all, press Select. No new Google permission is asked for, beyond seeing class lists.
+- **Code reads what was typed** (`tools/slide_answers.py`, no model): each copy is compared with the file the class was given, a question is found by its label, and the answer is what is left in the box once its own words are gone. Slides added, moved, copied or deleted are handled. Typing outside the box, a blank, a deleted slide or a picture in place of an answer is flagged, never a silent zero. On math slides only the final answer is marked; the steps are shown.
+- **The grader that marks scans marks it** (`grading_crew.grade_typed_copy`): the rules first, then one judge call a copy for what they cannot prove. Every paper is a draft in Review, with the typed answer, the steps and a link to the copy.
+- **Whose copy it is**: Classroom names are matched to the class list by code (the school gradebook's pairing). No match waits for the teacher and is remembered; a first-and-last-name match is kept but flagged.
+- **Turned in again**: unchanged work is not graded twice, new work replaces a draft, and an approved or hand-corrected paper is kept.
+- **Send scores to Classroom**: approved scores go back as draft grades, so students see nothing until the teacher returns the work. A grade typed in Classroom is never changed. Google allows it only for assignments sent from Lulia, and the assignment needs points: new student-slides drafts now carry the points of their key.
+- **Names**: the cover slide, where a student types a name, is never read. Every name on the class lists is hidden before the judge call, in the answer, the question and the key alike, so a key that is a name still matches. Lulia does not keep a copy, or Google's id for a student (`classroom_papers`, alembic 0055).
+
+Checked in a browser on the real API with a stand-in for Google and made-up students. Not checked in a real Classroom: that Google lets Lulia open a copy chosen this way, and how a real Google export comes back. Not done: Google Forms, grading work that was typed but not turned in. Tests: `tests/test_classroom_work.py` (52), `dashboard/tests/classroomGrading.test.mjs` (7).
+
 ## Phase 125 — Send several to Classroom (2026-12-01)
 
 Brian, looking at four student slides in a built pack: "If i have several Google Classroom assignments can we make it so i can put them in my Google Classroom at once?"

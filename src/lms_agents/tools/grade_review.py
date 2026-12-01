@@ -16,6 +16,8 @@ from psycopg2.extras import Json
 
 from src.lms_agents.tools.answer_rules import grading_key, has_key, score_answer, tidy
 
+# A student's own copy of a sheet, scanned or turned in on Google Classroom: one of them counts.
+PAPER_METHODS = ("scan_batch", "classroom_slides")
 CREDIT_LINE = 0.7               # a question counts as correct for mastery at this share of its points
 
 
@@ -116,11 +118,11 @@ def blockers(cur, paper: dict) -> list[str]:
     open_marks = row["n"] if isinstance(row, dict) else row[0]
     if open_marks:
         reasons.append(f"{open_marks} answer{'' if open_marks == 1 else 's'} still need{'s' if open_marks == 1 else ''} your mark.")
-    if paper.get("student_id") and paper.get("submission_method") == "scan_batch":
+    if paper.get("student_id") and paper.get("submission_method") in PAPER_METHODS:
         cur.execute(
             "SELECT 1 FROM submissions WHERE assignment_id = %s::uuid AND student_id = %s::uuid "
-            "AND submission_method = 'scan_batch' AND approved_at IS NOT NULL AND submission_id <> %s::uuid LIMIT 1",
-            (paper["assignment_id"], paper["student_id"], paper["submission_id"]),
+            "AND submission_method = ANY(%s) AND approved_at IS NOT NULL AND submission_id <> %s::uuid LIMIT 1",
+            (paper["assignment_id"], paper["student_id"], list(PAPER_METHODS), paper["submission_id"]),
         )
         if cur.fetchone():
             reasons.append("This student already has an approved paper for this sheet. Reopen that one first.")
