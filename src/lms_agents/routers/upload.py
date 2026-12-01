@@ -113,7 +113,7 @@ def _extract_text_from_file(content: bytes, filename: str, max_chars: int = 1500
     return ""
 
 
-# A standards document is read in parts (Phase 123): one call saw only its first 12,000 characters, so a longer file lost
+# A standards document is read in parts (Phase 124): one call saw only its first 12,000 characters, so a longer file lost
 # the rest without a word. Parts overlap, because a standard can straddle two.
 STANDARDS_MAX_CHARS = 120_000
 STANDARDS_PART = 8_000

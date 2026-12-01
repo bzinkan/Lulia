@@ -302,7 +302,7 @@ function AddFromHmh() {
     const lines = [];
     const cls = (classesRef.current || []).find((c) => c.class_id === classIdRef.current);
     const whose = { classId: cls?.class_id || null, className: cls?.name || '' };
-    // What this run saved, for the receipt at its end (Phase 123): each lesson once, however often HMH showed it.
+    // What this run saved, for the receipt at its end (Phase 124): each lesson once, however often HMH showed it.
     const tally = { listed: new Set(), read: new Set(), standards: new Set(), skipped: 0 };
     const receipt = () => receiptText(whose.className, { listed: tally.listed.size, read: tally.read.size, standards: tally.standards.size, skipped: tally.skipped });
     const show = (extra) => setDrive({ ...whose, running: true, lines: [...lines], ...extra });

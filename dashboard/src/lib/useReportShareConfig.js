@@ -3,9 +3,13 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from './api';
 import { useAuth } from '@/components/AuthContext';
-import { extensionIds } from '@/components/report-share/extensionReading.mjs';
 
-const disabled = { approvedProviders: [], approvedReportModes: {}, approvedSurfaces: [], extensionIds: [], allowSynthetic: false, browserAssistantEnabled: false };
+const EXTENSION_ID = /^[a-p]{32}$/;
+const disabled = { approvedProviders: [], approvedReportModes: {}, extensionIds: [], browserAssistantEnabled: false };
+
+function extensionIds(list) {
+  return Array.isArray(list) ? [...new Set(list.filter((id) => typeof id === 'string' && EXTENSION_ID.test(id)))] : [];
+}
 
 export function useReportShareConfig() {
   const [config, setConfig] = useState({...disabled, loading:true});
@@ -19,10 +23,8 @@ export function useReportShareConfig() {
           loading:false,
           approvedProviders: response.report_share_providers ?? [],
           approvedReportModes: response.report_share_modes ?? {},
-          approvedSurfaces: response.report_share_surfaces ?? [],
           extensionIds: extensionIds(response.report_share_extension_ids),
           browserAssistantEnabled: response.browser_assistant_enabled === true,
-          allowSynthetic: response.report_share_synthetic === true,
         });
       }
     }).catch(() => { if (!controller.signal.aborted) setConfig({...disabled, loading:false}); });
@@ -34,6 +36,5 @@ export function useReportShareConfig() {
     ...config,
     browserAssistantEnabled: entitled || config.browserAssistantEnabled,
     extensionIds: entitled ? extensionIds(teacher.browser_assistant_extension_ids) : config.extensionIds,
-    allowSynthetic: config.allowSynthetic || teacher?.report_share_synthetic === true,
   };
 }

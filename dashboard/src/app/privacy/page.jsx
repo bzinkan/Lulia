@@ -40,13 +40,6 @@ export default function PrivacyPage() {
         <p>Lulia stores planning details such as lesson headings, dates, standards and pacing rows for your review. You decide which suggestions to add to Next Week and which pacing changes to apply. You can remove a source or disconnect Drive in Settings.</p>
       </LegalSection>
 
-      <LegalSection title="When you share a report tab or window">
-        <p>If report sharing is available to you, you choose a tab or window and start the reader. The reader examines visible text as you scroll. It runs in your browser. Lulia does not upload or save the pictures, names, individual scores, or draft growth plans it reads. It does not capture audio.</p>
-        <p>You can stop sharing in the browser or in Lulia. Sharing also ends when you close the review, change classes, or reach the session limit. Stopping the stream lets you finish reviewing the results on your device. Closing the review discards the rows and your edits.</p>
-        <p>If you request a standards search, Lulia looks up the instructional topic or code you review, with your class grade, subject and state. If you add a lesson suggestion to Next Week, the class-level recommendation you choose becomes part of your planning note. Individual student rows stay in the review.</p>
-        <p>If you choose Copy or Print, the reviewed draft goes to your clipboard or the printer or PDF destination you select. Your device, clipboard sync settings and print service determine where those copies are kept.</p>
-      </LegalSection>
-
       <LegalSection title="Lulia for Chrome">
         <p>Lulia for Chrome keeps the connection to your selected class in Chrome session storage. Lulia records the task type, outcome and provider usage to show you task costs and credits.</p>
         <p>Our use and transfer of data obtained through Lulia for Chrome complies with the <a className="underline" href="https://developer.chrome.com/docs/webstore/program-policies/limited-use" target="_blank" rel="noreferrer">Chrome Web Store User Data Policy’s Limited Use requirements</a>.</p>

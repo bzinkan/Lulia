@@ -50,7 +50,7 @@ def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
 
 @router.get("/classes/{class_id}/shelf")
 def class_shelf(class_id: UUID, teacher_id: str = Depends(require_teacher)):
-    """Everything saved from HMH for the class, in order, for the HMH tab of Curriculum (Phase 123). No model call."""
+    """Everything saved from HMH for the class, in order, for the HMH tab of Curriculum (Phase 124). No model call."""
     return _answer(textbook_shelf.shelf, str(class_id), teacher_id)
 
 
@@ -61,7 +61,7 @@ class PlanIn(BaseModel):
 
 @router.put("/classes/{class_id}/plan")
 def plan_from_textbook(class_id: UUID, body: PlanIn, teacher_id: str = Depends(require_teacher)):
-    """Make the chosen HMH lessons the class's plan, for a class with no lesson calendar (Phase 123). No model call."""
+    """Make the chosen HMH lessons the class's plan, for a class with no lesson calendar (Phase 124). No model call."""
     return _answer(textbook_plan.use_lessons, str(class_id), teacher_id, body.keys, body.periods)
 
 

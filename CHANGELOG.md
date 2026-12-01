@@ -1,6 +1,6 @@
 # Changelog
 
-## Phase 123 — Tabs on Curriculum: My Plan, HMH, a state's standards and the teacher's own (2026-11-30)
+## Phase 124 — Tabs on Curriculum: My Plan, HMH, a state's standards and the teacher's own (2026-11-30)
 
 Brian: "if i want more than one curriculum here can it be done? like a tab between HMH, Ohio Standards, standards I upload?" The bookmark's lessons were saved, but Curriculum read another table and showed none of them. After the first two tabs he asked for what they could not do yet: marking a standard from any tab, planning from HMH with no calendar, and the other two tabs.
 
@@ -14,6 +14,17 @@ Brian: "if i want more than one curriculum here can it be done? like a tab betwe
 - **A receipt after each bookmark run**, with a link to the tab. It shows only on the class the run was for. Coming back from the bookmark's window reads the tab again.
 
 No migration and no new bookmark; the only model calls are the upload's. Production has Ohio and national standards loaded, so its state list has Ohio only until another state is seeded. Not done: the teacher's own standards in My Plan's units, and a calendar lesson matched to them. Checked in a browser against a stand-in API with a pretend HMH tab, on a desktop and a phone size; not on the live site, real HMH pages or a real upload through a model. Tests: `tests/test_textbook_shelf.py` (5), `tests/test_curriculum_tabs.py` (14), `dashboard/tests/hmhShelf.test.mjs` (7), `standardsShelf.test.mjs` (5).
+
+## Phase 123 — Share a Report removed (2026-11-30)
+
+Brian: "can you remove this feature...i will not be needing it". Share a Report was the button on Dashboard and Next Week that read a shared IXL, Quill or BrainPOP tab or window.
+
+- **Gone:** the dialog, the tab and window capture, the on-device reader (Tesseract, its two packages, the build step and its Content-Security-Policy header), the report layouts, the skill matching and grade drafts only it used, the fictional sample, and its section of the privacy page.
+- **Settings gone:** `LULIA_REPORT_SHARE_SURFACES` and `LULIA_REPORT_SHARE_SYNTHETIC`, `report_share_surfaces` and `report_share_synthetic` in `/api/v1/config`, `report_share_synthetic` in `/auth/me`, BrainPOP as a source, the `grades` mode, and `state_if_missing` on the curriculum catalog.
+- **Kept:** IXL class growth reports, Quill and IXL files, student practice, the bookmark, the planning note Google suggestions use, and Lulia for Chrome. `LULIA_REPORT_SHARE_PROVIDERS`, `_MODES` and `_EXTENSION_IDS` still switch those, so their names stay. The IXL class growth reports link keeps its place on Dashboard.
+- **The extension is unchanged.** A developer copy can still open a fictional report page, which now opens nothing in Lulia.
+
+Nothing was stored by Share a Report, so there is no migration.
 
 ## Phase 121 — What is saved stays, and stays shown (2026-11-30)
 

@@ -1,5 +1,5 @@
 'use client';
-// Choose the HMH lessons a class plans from when it has no lesson calendar (Phase 123). They become My Plan, in the book's
+// Choose the HMH lessons a class plans from when it has no lesson calendar (Phase 124). They become My Plan, in the book's
 // order; Next Week offers the next ones not taught.
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';

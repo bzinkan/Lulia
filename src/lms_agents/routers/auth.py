@@ -27,7 +27,7 @@ from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import (
     google_signin_configured, password_signin_enabled, signin_origins,
 )
-from src.lms_agents.tools.signup_access import can_administer, may_create_account, verified_super_admin
+from src.lms_agents.tools.signup_access import can_administer, may_create_account
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -68,7 +68,6 @@ class MeResponse(BaseModel):
     state_code: str | None = None
     onboarding_complete: bool | None = None
     is_super_admin: bool = False
-    report_share_synthetic: bool = False
     browser_assistant_enabled: bool = False
     browser_assistant_extension_ids: list[str] = Field(default_factory=list)
     has_password: bool = False
@@ -288,9 +287,6 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
         state_code=row.get("state_code"),
         onboarding_complete=row.get("onboarding_complete"),
         is_super_admin=can_administer(row["email"], row.get("google_sub"), row.get("google_hd")),
-        report_share_synthetic=(
-            bool(row.get("google_sub")) and verified_super_admin(row["email"], row.get("google_hd"))
-        ),
         browser_assistant_enabled=entitled,
         browser_assistant_extension_ids=report_share_extension_ids(pilot_teacher=True) if entitled else [],
         has_password=bool(row.get("has_password")),

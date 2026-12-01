@@ -1,6 +1,6 @@
 """One standard of a class: its wording, its sheets, and whether it is taught.
 
-Any standard the class can use may be marked (Phase 123): one in its units, one its HMH lessons carry, or one of its
+Any standard the class can use may be marked (Phase 124): one in its units, one its HMH lessons carry, or one of its
 subject in a state's, the national or the teacher's own list. A sheet being made says nothing about what happened in the room, so only the teacher's
 tap marks a standard as taught. Progress and the class's position follow that mark.
 No model call and no student data.

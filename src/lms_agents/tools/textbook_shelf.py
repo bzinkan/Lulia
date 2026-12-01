@@ -1,4 +1,4 @@
-"""A class's HMH lessons in order, for the HMH tab of Curriculum (Phase 123).
+"""A class's HMH lessons in order, for the HMH tab of Curriculum (Phase 124).
 
 The bookmark saves a class's HMH lessons (`class_textbook`), but Curriculum showed none of them, and Add from HMH listed
 only the ones read on HMH's own pages, never those known from the student book's contents. This is the one list of both:

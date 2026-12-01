@@ -1,4 +1,4 @@
-"""Plan from HMH's own lessons when a class has no lesson calendar (Phase 123).
+"""Plan from HMH's own lessons when a class has no lesson calendar (Phase 124).
 
 Next Week plans from the class's pacing map, and a map came only from a Drive calendar or one the teacher typed, so a class
 without either could see its HMH lessons and not use them. Here the teacher picks the lessons, in the book's order, and they

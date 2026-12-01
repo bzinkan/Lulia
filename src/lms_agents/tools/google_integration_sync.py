@@ -768,7 +768,7 @@ def drive_pacing_offer(teacher_id: str, class_id: str, week_start: date | None =
     current = load_pacing(class_id)
     drive = current.get("drive_source") or {}
     if not current["revision"] or current.get("textbook_source") or (drive and drive.get("id") != row["id"]):
-        status = "new"           # a plan made from HMH lessons gives way to the teacher's own calendar (Phase 123)
+        status = "new"           # a plan made from HMH lessons gives way to the teacher's own calendar (Phase 124)
     elif drive.get("id") == row["id"]:
         status = "in_use" if drive.get("version") == version else "changed"
     else:

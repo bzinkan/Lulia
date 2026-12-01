@@ -1,4 +1,4 @@
-// What the HMH tab of Curriculum shows (Phase 123): the class's HMH lessons as GET /textbook/classes/{id}/shelf gives them.
+// What the HMH tab of Curriculum shows (Phase 124): the class's HMH lessons as GET /textbook/classes/{id}/shelf gives them.
 // Dates are plain days ("2026-12-01"), so they are read as they are written, never moved by a time zone.
 
 const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });

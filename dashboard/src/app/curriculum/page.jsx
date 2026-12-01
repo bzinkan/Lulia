@@ -38,7 +38,7 @@ function shortDate(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-// My Plan is the one plan Next Week follows; every other tab is something it can draw from (Phase 123).
+// My Plan is the one plan Next Week follows; every other tab is something it can draw from (Phase 124).
 const TABS = ['plan', 'hmh', 'state', 'own'];
 
 export default function CurriculumPage() {

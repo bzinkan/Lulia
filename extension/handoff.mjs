@@ -1,6 +1,4 @@
-// What Lulia for Chrome agrees with the Lulia page. The dashboard keeps its own
-// copy in dashboard/src/components/report-share/extensionReading.mjs, and
-// dashboard/tests/extensionReading.test.mjs checks that the two agree.
+// What Lulia for Chrome agrees with the Lulia page.
 
 export const READING_KIND = 'lulia-report-reading';
 export const READING_VERSION = 1;
