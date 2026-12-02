@@ -127,7 +127,7 @@ def _active(units: list[dict]) -> list[tuple[dict, dict]]:
 def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], bool],
             lengths: Optional[list[dict]] = None) -> list[dict]:
     """The map's units as the teacher's answers leave them, then with the lengths the teacher gave lessons when planning
-    ahead (Phase 144, ``plan_ahead.apply_lengths``). The units given are not changed."""
+    ahead (Phase 145, ``plan_ahead.apply_lengths``). The units given are not changed."""
     units = deepcopy(units)
     pairs = _active(units)
     lessons = {lesson["id"]: lesson for _, lesson in pairs}

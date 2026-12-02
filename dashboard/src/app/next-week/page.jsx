@@ -530,7 +530,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
 
   // The lessons follow how last week went (Phase 131). A preview built before that stays, and says it is older.
   function recapSaved(moved, making = null) {
-    // A class planning ahead has this week made now, from these answers (Phase 144): the board shows it being made.
+    // A class planning ahead has this week made now, from these answers (Phase 145): the board shows it being made.
     if (making) setAheadRefresh(value => value + 1);
     if (!moved) return;
     setPlan(prev => (prev ? { ...prev, before_recap: true } : prev));
@@ -605,7 +605,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setChangedDays(result.changed_days || []);
   }
 
-  async function reviseWeek(message) {
+  async function reviseWeek(message, pictures) {
     if (!canRevise || planningBusy) return false;
     const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
     const reply = scheduleRequest(message, {
@@ -623,14 +623,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       } else {
         setScheduleFeedback({ proposal: reply, previousDates });
       }
-      return true;
+      // The dates are settled here, in the page. A picture sent with them was not used: it stays in the box.
+      return pictures?.length ? 'words' : true;
     }
     setScheduleFeedback(null);
     setRevising(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${plan.plan_id}/revise`, {
         method: 'POST',
-        body: JSON.stringify({ message }),
+        body: JSON.stringify(pictures?.length ? { message, pictures } : { message }),
       });
       applyRevision(result);
       return true;
@@ -1710,7 +1711,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           )}
           {pack && generatedAssignments.length > 0 && (
             <ChangeBox id="pack-change" title="Tell Lulia what to change in this pack" chat={pack.pack_chat || []} busy={packBusy} disabled={approving}
-              canUndo={Boolean(pack.can_undo_pack)} onUndo={() => changePack('undo')} onSend={message => changePack('change', { message })}
+              canUndo={Boolean(pack.can_undo_pack)} onUndo={() => changePack('undo')} onSend={(message, pictures) => changePack('change', pictures?.length ? { message, pictures } : { message })}
               busyText="Lulia is changing your pack. A few sheets can take a minute."
               placeholder={'Try "make Tuesday\u2019s worksheet easier" or "add a warm-up with 4 questions on Wednesday"'}
               hint={approving ? 'You can change the pack when every sheet is made.'

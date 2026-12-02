@@ -146,7 +146,7 @@ class RecapRequest(BaseModel):
 
 
 class PlanAheadRequest(BaseModel):
-    """How far ahead a class plans (Phase 144), and whether each week's sheets are made after the check-in before it."""
+    """How far ahead a class plans (Phase 145), and whether each week's sheets are made after the check-in before it."""
     class_id: UUID
     week_start: date
     weeks: int = Field(ge=1, le=plan_ahead.MAX_WEEKS)
@@ -214,6 +214,7 @@ class NextWeekApproveRequest(BaseModel):
 
 class NextWeekReviseRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS * 2)
+    pictures: list[UUID] | None = Field(default=None, max_length=4)     # pictures pasted with the message (Phase 144)
 
 
 def _class_for_teacher(class_id: str, teacher_id: str) -> dict:
@@ -350,7 +351,7 @@ def put_recap(req: RecapRequest, teacher_id: str = Depends(require_teacher)):
         [item.model_dump() for item in req.lessons], req.move_later, dry_run=req.dry_run)
     making = None
     if not req.dry_run:
-        # A class planning ahead has the next week's sheets made now, from the plan as this answer leaves it (Phase 144).
+        # A class planning ahead has the next week's sheets made now, from the plan as this answer leaves it (Phase 145).
         nxt = plan_ahead.after_check_in(str(req.class_id), teacher_id, req.week_start, date.today())
         if nxt is not None and _send_build(str(req.class_id), teacher_id, nxt, "check-in"):
             making = nxt.isoformat()
@@ -383,7 +384,7 @@ def _ahead_result(operation, *args, **kwargs):
 @router.get("/ahead")
 def get_ahead(class_id: UUID, week_start: date, weeks: int | None = Query(None, ge=1, le=plan_ahead.MAX_WEEKS),
               today: date | None = None, teacher_id: str = Depends(require_teacher)):
-    """The weeks ahead of a class, lesson by lesson and day by day (Phase 144). No model call."""
+    """The weeks ahead of a class, lesson by lesson and day by day (Phase 145). No model call."""
     return _ahead_result(plan_ahead.board, str(class_id), teacher_id, week_start, weeks, today or date.today())
 
 
@@ -421,7 +422,7 @@ def build_ahead_week(req: BuildWeekRequest, teacher_id: str = Depends(require_te
 @router.post("/lessons/suggest")
 @limiter.limit("10/minute")
 def suggest_ahead_lessons(request: Request, req: SuggestLessonsRequest, teacher_id: str = Depends(require_teacher)):
-    """Lulia's lessons and their days for a class with no calendar (Phase 144). Nothing is kept until the teacher saves."""
+    """Lulia's lessons and their days for a class with no calendar (Phase 145). Nothing is kept until the teacher saves."""
     _class_for_teacher(str(req.class_id), teacher_id)
     from src.lms_agents.tools.class_pacing import _cursor
     from src.lms_agents.tools.week_recap import school_day_check
@@ -731,7 +732,7 @@ def preview_next_week(
             if not refs:
                 return nothing_left
         if going_on := [ref["lesson_id"] for ref in refs.values() if int(ref.get("period_number") or 1) > 1]:
-            # A lesson that began in a week already built keeps that week's worksheet (Phase 144).
+            # A lesson that began in a week already built keeps that week's worksheet (Phase 145).
             from src.lms_agents.tools.class_pacing import _cursor
             with _cursor() as cur:
                 had = plan_ahead.sheets_made_before(cur, teacher_id, req.class_id, week_start, going_on)
@@ -966,7 +967,8 @@ async def change_built_pack(
     from src.lms_agents.tools.teacher_guide import event_name
     _plan_for_teacher(str(plan_id), teacher_id)
     try:
-        result = await asyncio.to_thread(pack_changes.change_pack, str(plan_id), teacher_id, req.message)
+        result = await asyncio.to_thread(pack_changes.change_pack, str(plan_id), teacher_id, req.message,
+                                         pictures=[str(p) for p in req.pictures or []])
     except pack_changes.PackProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     reply = result["reply"]
@@ -1005,7 +1007,7 @@ def revise_next_week(
     """The teacher says what to change in the preview. Nothing is built until they approve."""
     _plan_for_teacher(str(plan_id), teacher_id)
     try:
-        return revise_preview(str(plan_id), teacher_id, req.message)
+        return revise_preview(str(plan_id), teacher_id, req.message, pictures=[str(p) for p in req.pictures or []])
     except PlanProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
 

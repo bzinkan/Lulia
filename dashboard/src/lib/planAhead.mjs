@@ -1,4 +1,4 @@
-// Planning ahead (Phase 144). `board` is GET /next-week/ahead: the weeks ahead of a class, lesson by lesson and day by
+// Planning ahead (Phase 145). `board` is GET /next-week/ahead: the weeks ahead of a class, lesson by lesson and day by
 // day, worked out by code from the class's plan, its check-ins and the lengths the teacher gave lessons. Dates are plain
 // YYYY-MM-DD.
 

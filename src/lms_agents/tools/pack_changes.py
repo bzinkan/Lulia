@@ -19,7 +19,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews import planning_crew
-from src.lms_agents.tools import sheet_counts, teacher_guide, week_materials
+from src.lms_agents.tools import chat_pictures, sheet_counts, teacher_guide, week_materials
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
@@ -37,6 +37,7 @@ MAX_CHAT = 40
 MAX_ADDED = 15                  # sheets one pack may gain by message
 MAX_MODEL_TOKENS = 1500
 READY = ("complete", "partial", "failed")
+DAY_SHEET_KEYS = ("work_orders", "asked_materials", "asked_counts", "asked_pictures")      # what a change may alter on a day
 TROUBLE = "I couldn't tell what to change. Name the day and the sheet, for example \"make Tuesday's worksheet easier\"."
 LESSONS_STAY = ("I can change, add or take out this week's sheets here. The lessons stay as you approved them; "
                 "to change a lesson, start the week over from that day.")
@@ -94,7 +95,15 @@ _SYSTEM = (
 )
 
 
-def _prompt(days: list[dict], sheets: list[dict], message: str) -> str:
+def _prompt(days: list[dict], sheets: list[dict], message: str, picture_notes: dict | None = None) -> str:
+    # A picture pasted with the message (Phase 144), in words. Code hands it to the writer of each change that uses it.
+    shown = chat_pictures.for_prompt(
+        picture_notes,
+        "Use it to tell which change they mean. A sheet that should be like the picture is an \"edit\" when the day "
+        "has that sheet (its \"ask\" says what to make like the picture) and an \"add\" when it does not; code hands "
+        "the picture to the sheet's writer. Put \"picture\": true on each change that should follow the picture. "
+        "You never write the sheet.")
+    picture_block = f"\n{shown}\n" if shown else ""
     return f"""THE WEEK:
 {json.dumps(days, ensure_ascii=False)}
 
@@ -103,7 +112,7 @@ ITS SHEETS:
 
 THE TEACHER SAYS:
 {message}
-
+{picture_block}
 Return:
 {{"changes": [
    {{"do": "edit", "sheet": "S2", "ask": "the change to that one sheet, in the teacher's words"}},
@@ -126,7 +135,7 @@ Return:
   it is on) and not about a sheet: no changes, and "about_the_lesson": true."""
 
 
-def read_message(data: dict, message: str, teacher_id: str, *, client=None) -> dict:
+def read_message(data: dict, message: str, teacher_id: str, *, client=None, picture_notes: dict | None = None) -> dict:
     """The model's reading of a message. Student names never reach it."""
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -152,7 +161,8 @@ def read_message(data: dict, message: str, teacher_id: str, *, client=None) -> d
     with usage_context(agent="pack_change", teacher_id=str(teacher_id)):
         response = model.messages.create(
             model=planning_crew.SONNET, max_tokens=MAX_MODEL_TOKENS, system=_SYSTEM,
-            messages=[{"role": "user", "content": _prompt(roster.hide_all(days), roster.hide_all(sheets), roster.hide(message))}],
+            messages=[{"role": "user", "content": _prompt(roster.hide_all(days), roster.hide_all(sheets), roster.hide(message),
+                                                          picture_notes)}],
         )
     out = _extract_json(response_text(response)) or {}
     return {"changes": scrub_students(out.get("changes")), "answer": roster.restore(clean_note(out.get("answer"))[:500]),
@@ -178,7 +188,8 @@ def checked(raw: Any, data: dict, message: str) -> list[dict]:
             low, high = sheet_counts.BOUNDS.get(kind, (0, 0))
             count = sheet_counts.whole(item.get("questions"))
             change = {"do": "add", "day": day, "kind": kind, "about": clean_note(item.get("about"))[:200],
-                      "questions": min(max(count, low), high) if count and high else None}
+                      "questions": min(max(count, low), high) if count and high else None,
+                      **({"picture": True} if item.get("picture") is True else {})}
             key = ("add", day, kind)
         elif do in ("edit", "remove", "remake"):
             ref = str(item.get("sheet") or "")
@@ -190,7 +201,8 @@ def checked(raw: Any, data: dict, message: str) -> list[dict]:
                 continue
             if do == "remove" and not week_materials.asks_to_drop(message):
                 continue
-            change = {"do": do, "assignment_id": str(entry.get("assignment_id")), "entry": entry}
+            change = {"do": do, "assignment_id": str(entry.get("assignment_id")), "entry": entry,
+                      **({"picture": True} if item.get("picture") is True else {})}
             if do == "edit":
                 change["ask"] = clean_note(item.get("ask"))[:400]
                 if not change["ask"]:
@@ -207,6 +219,20 @@ def checked(raw: Any, data: dict, message: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # Carrying it out
 # ---------------------------------------------------------------------------
+def with_picture(changes: list[dict], picture_notes: dict | None) -> list[dict]:
+    """Each change with the picture it follows (Phase 144): the ones the reading marked, and when it marked none,
+    all of them, because a picture nobody used is worse than one used twice."""
+    if not picture_notes:
+        for change in changes:
+            change.pop("picture", None)
+        return changes
+    marked = [c for c in changes if c.get("picture")]
+    for change in changes:
+        follows = bool(picture_notes) and change["do"] != "remove" and (bool(change.get("picture")) or not marked)
+        change["picture"] = picture_notes if follows else None
+    return changes
+
+
 def _edit(teacher_id: str, change: dict) -> dict:
     """One sheet's edit, on a thread of its own. Never raises."""
     from src.lms_agents.routers.assignments import _sheet_source
@@ -217,7 +243,8 @@ def _edit(teacher_id: str, change: dict) -> dict:
         source = _sheet_source(conn, change["assignment_id"])
         if not source or str(source["teacher_id"]) != str(teacher_id):
             return {"applied": False, "note": "it could not be opened"}
-        return refine_assignment(source, teacher_id, change["ask"])
+        shown = {"picture_notes": change["picture"]} if isinstance(change.get("picture"), dict) else {}
+        return refine_assignment(source, teacher_id, change["ask"], **shown)
     except Exception as exc:  # noqa: BLE001 - one sheet's trouble never stops the others
         log.warning(f"[pack] edit of {change['assignment_id']} failed: {exc}")
         return {"applied": False, "note": str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "try again in a moment"}
@@ -251,7 +278,7 @@ def _save(cur, plan: dict, data: dict, status: str | None = None) -> None:
 
 def _snapshot(data: dict) -> dict:
     return {"progress": deepcopy(data.get("generation_progress") or {}),
-            "days": {_day(d.get("day")): {k: deepcopy(d[k]) for k in ("work_orders", "asked_materials", "asked_counts") if k in d}
+            "days": {_day(d.get("day")): {k: deepcopy(d[k]) for k in DAY_SHEET_KEYS if k in d}
                      for d in data.get("daily_plans") or [] if isinstance(d, dict)}}
 
 
@@ -335,6 +362,8 @@ def _add(plan: dict, data: dict, change: dict, events: list[dict], created: list
                   and week_materials.KINDS.index(week_materials.kind_of(o)) > rank), len(orders))
     orders.insert(index, order)
     _note_asked(day, kind, "add")
+    if change.get("picture"):       # built like the picture the teacher pasted: the work order carries it to the writer
+        day["asked_pictures"] = {**(day.get("asked_pictures") or {}), kind: change["picture"]}
     spot = sum(len(d.get("work_orders") or []) for d in days[:at] if isinstance(d, dict)) + index
     work_order = _built(plan, data)[spot]["work_order"]
     if change.get("about"):
@@ -374,6 +403,8 @@ def _remake(teacher_id: str, plan: dict, data: dict, change: dict, events: list[
     else:
         source.setdefault("questions", (source.get("content_json") or {}).get("questions"))
         work_order = build_revision_work_order(source, "regenerate")
+    if change.get("picture"):
+        work_order["picture_notes"] = change["picture"]
     aid = create_pending_assignment(work_order)
     _swap(data, change["assignment_id"], aid, "Revising...")
     created.append(aid)
@@ -392,12 +423,16 @@ def _swap(data: dict, old: str, new: str, title: str, status: str = "generating"
                     entry.update(status=status, title=title)
 
 
-def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None) -> dict:
-    """One message from the teacher about a built pack. Blocking: the route runs it on a worker thread and sends
-    the returned ``events``."""
+def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pictures: list | None = None) -> dict:
+    """One message from the teacher about a built pack, with any pictures pasted beside it (Phase 144). Blocking: the
+    route runs it on a worker thread and sends the returned ``events``."""
     message = clean_note(message)[:MAX_MESSAGE_CHARS]
     if not message:
-        raise PackProblem("Tell Lulia what to change.")
+        raise PackProblem("Tell Lulia what to change." if not pictures else "Say what to do with the picture.")
+    try:
+        picture_ids = chat_pictures.clean_ids(pictures)
+    except chat_pictures.PictureProblem as exc:
+        raise PackProblem(str(exc)) from exc
     if client is None and not llm_api_key():
         raise PackProblem("Lulia's AI isn't set up here.")
     conn = get_connection()
@@ -412,12 +447,21 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None) -> 
         conn.rollback()
         if not _entries(data):
             raise PackProblem("This pack has no sheets to change.")
+        seen = picture_notes = None
+        if picture_ids:
+            try:
+                seen = chat_pictures.together(chat_pictures.read(teacher_id, picture_ids, client=client))
+            except chat_pictures.PictureProblem as exc:
+                raise PackProblem(str(exc)) from exc
+            if not seen:
+                raise PackProblem(chat_pictures.UNREADABLE)
+            picture_notes = chat_pictures.notes(seen, chat_pictures.without_names(teacher_id, message))
         try:
-            read = read_message(data, message, teacher_id, client=client)
+            read = read_message(data, message, teacher_id, client=client, picture_notes=picture_notes)
         except Exception as exc:  # noqa: BLE001
             log.error(f"[pack] could not read the message: {exc}")
             raise PackProblem("Lulia couldn't read that just now. Try again in a moment.") from exc
-        changes = checked(read["changes"], data, message)
+        changes = with_picture(checked(read["changes"], data, message), picture_notes)
         # A guide's pictures take longer than a message may, so changing one is the job runner's (Phase 119).
         for change in changes:
             if change["do"] == "edit" and _kind(change["entry"]) == teacher_guide.TEMPLATE:
@@ -457,7 +501,10 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None) -> 
             record = {"id": uuid4().hex, "before": before, "after": _ids(data), "created": created, "retired": retired}
             data["pack_changes"] = [*(data.get("pack_changes") or []), record][-MAX_UNDO:]
         reply = " ".join(s if s.endswith((".", "!", "?")) else s + "." for s in said)
-        data["pack_chat"] = [*(data.get("pack_chat") or []), {"role": "teacher", "text": message},
+        if seen:
+            reply = f"{chat_pictures.line(seen)} {reply}".strip()   # what Lulia saw, so the teacher can tell it was read
+        data["pack_chat"] = [*(data.get("pack_chat") or []),
+                             {"role": "teacher", "text": message, **({"pictures": picture_ids} if picture_ids else {})},
                              {"role": "lulia", "text": reply}][-MAX_CHAT:]
         _save(cur, plan, data, "generating" if events else None)
         conn.commit()
@@ -503,7 +550,7 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
         for day in data.get("daily_plans") or []:
             kept = (record["before"].get("days") or {}).get(_day(day.get("day")))
             if kept is not None:
-                for key in ("work_orders", "asked_materials", "asked_counts"):
+                for key in DAY_SHEET_KEYS:
                     day.pop(key, None)
                 day.update(kept)
         data["pack_changes"] = history[:-1]

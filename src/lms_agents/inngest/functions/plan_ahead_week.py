@@ -1,4 +1,4 @@
-"""A week of a plan made by the job runner (Phase 144): its preview from the class's plan, then its pack.
+"""A week of a plan made by the job runner (Phase 145): its preview from the class's plan, then its pack.
 
 It runs after the teacher says how the week before went, or when they ask for a week of the plan to be made. Each part is
 its own step. What happened is kept on the class (``plan_ahead.record``) for the page to show.

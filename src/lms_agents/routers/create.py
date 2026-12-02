@@ -61,6 +61,7 @@ class TurnRequest(BaseModel):
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
+    pictures: Optional[List[UUID]] = Field(default=None, max_length=4)  # pictures pasted with the message (Phase 144)
 
 
 class SendRequest(BaseModel):
@@ -136,6 +137,7 @@ async def post_turn(
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
             lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
+            pictures=[str(p) for p in req.pictures or []],
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

@@ -1,6 +1,6 @@
 'use client';
 
-// Planning ahead (Phase 144): up to four weeks of lessons, each across its days, with − / + for a lesson's length.
+// Planning ahead (Phase 145): up to four weeks of lessons, each across its days, with − / + for a lesson's length.
 // Only lessons are planned ahead. A week's plan and sheets are made one week at a time, after the check-in for the
 // week before, so what is made follows what really happened.
 
@@ -433,7 +433,7 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
   );
 }
 
-/** A class with no calendar (Phase 144): Lulia suggests the lessons for the unit and standards chosen, and their days.
+/** A class with no calendar (Phase 145): Lulia suggests the lessons for the unit and standards chosen, and their days.
  * Nothing is kept until the teacher saves them as the class's plan. */
 export function LessonSuggestions({ classId, weekDate, unitId, codes, note, disabled = false, onSaved }) {
   const [weeks, setWeeks] = useState(2);

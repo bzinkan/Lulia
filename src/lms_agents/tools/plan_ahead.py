@@ -1,4 +1,4 @@
-"""Planning up to four weeks ahead, with lessons that take more than one day (Phase 144).
+"""Planning up to four weeks ahead, with lessons that take more than one day (Phase 145).
 
 Brian (2026-12-02): "I need to plan for more than a week. some lessons take longer." Next Week planned five days at a time,
 and a lesson's length was whatever its calendar said.

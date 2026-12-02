@@ -226,3 +226,49 @@ def described(before: list[dict], after: list[dict]) -> str:
     said += [f"Took the {LABELS.get(kind, kind)} off {_list(names)}." for kind, names in dropped.items()]
     said += [f"{_list(names)}: {phrase(kind, count, article=False)} now." for (kind, count), names in recounted.items()]
     return " ".join(said + reformatted)
+
+
+# ---------------------------------------------------------------------------
+# A picture the teacher pasted to show what a sheet should be like (Phase 144)
+# ---------------------------------------------------------------------------
+def picture_for(raw: Any, message: str, days: list[dict], allowed_days: set[str], *, fallback: bool = False) -> list[tuple[str, str]]:
+    """The sheets a pasted picture is for, as (day, kind), held to the message: the days it names, the kinds of sheet
+    it names, and only sheets those days have. ``raw`` is the model's list. With no list and ``fallback``, a message
+    that names its sheets decides by itself."""
+    kinds = named(message)
+    have = {str(d.get("day") or "").strip().lower()[:3]: _have(d) for d in days if isinstance(d, dict)}
+    listed = raw if isinstance(raw, list) else (
+        [{"day": day, "kind": kind} for day in have for kind in KINDS if kind in kinds] if fallback else [])
+    out: list[tuple[str, str]] = []
+    for item in listed:
+        if not isinstance(item, dict):
+            continue
+        day, kind = str(item.get("day") or "").strip().lower()[:3], item.get("kind")
+        if day not in have or (allowed_days and day not in allowed_days) or kind not in have[day] or (kinds and kind not in kinds):
+            continue
+        if (day, kind) not in out:
+            out.append((day, kind))
+    return out
+
+
+def with_pictures(days: list[dict], pairs: list[tuple[str, str]], picture_notes: dict) -> list[dict]:
+    """The days with the picture noted on the sheets it is for. The work order built from a day carries it to the
+    sheet's writer (``planning_crew._build_plan_work_orders``)."""
+    out = []
+    for day in days:
+        key = str(day.get("day") or "").strip().lower()[:3] if isinstance(day, dict) else ""
+        mine = [kind for d, kind in pairs if d == key]
+        if mine:
+            day = deepcopy(day)
+            day["asked_pictures"] = {**(day.get("asked_pictures") or {}), **{kind: picture_notes for kind in mine}}
+        out.append(day)
+    return out
+
+
+def described_pictures(pairs: list[tuple[str, str]]) -> str:
+    """"Wednesday: the worksheet will be built like your picture.\""""
+    by_kind: dict[str, list[str]] = {}
+    for day, kind in pairs:
+        by_kind.setdefault(kind, []).append(DAY_NAMES.get(day, day))
+    return " ".join(f"{_list(names)}: the {LABELS.get(kind, kind.replace('_', ' '))} will be built like your picture."
+                    for kind, names in by_kind.items())

@@ -1,4 +1,4 @@
-"""Planning ahead (Phase 144): up to four weeks of lessons, lessons that take more than one day, and each week's sheets
+"""Planning ahead (Phase 145): up to four weeks of lessons, lessons that take more than one day, and each week's sheets
 made after the check-in for the week before."""
 import json
 from copy import deepcopy

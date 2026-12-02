@@ -376,7 +376,7 @@ def load_pacing(class_id: str, teacher_id: str | None = None) -> dict:
 
 def made_from(class_id: str, teacher_id: str) -> str | None:
     """"drive", "hmh" or "lulia" when this teacher's class has a pacing map made from their own Drive file, HMH lessons
-    (Phase 123) or the lessons Lulia suggested (Phase 144). Next Week always plans from one, so Curriculum shows it
+    (Phase 123) or the lessons Lulia suggested (Phase 145). Next Week always plans from one, so Curriculum shows it
     whether or not the class_pacing switch is on."""
     with _cursor() as cur:
         cur.execute(
@@ -560,7 +560,7 @@ def save_pacing(class_id: str, teacher_id: str, draft: dict) -> dict:
             map_data["drive_source"] = {"id": drive["id"], "version": drive["version"][:120]}
         elif book or (typed and current.get("textbook_source")):      # edited on Curriculum: still planned from HMH
             map_data["textbook_source"] = {"publisher": str((book or current["textbook_source"]).get("publisher") or "")[:40]}
-        elif draft.get("lulia_source") or (typed and current.get("lulia_source")):   # Lulia's lessons (Phase 144)
+        elif draft.get("lulia_source") or (typed and current.get("lulia_source")):   # Lulia's lessons (Phase 145)
             map_data["lulia_source"] = {"made": True}
         return _write(cur, class_id, draft["revision"], map_data)
 

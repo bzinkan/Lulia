@@ -184,7 +184,7 @@ async def calendar_days(
             (str(class_id), teacher_id, list(PLAN_STATUSES), last, first - timedelta(days=366)),
         )
         lessons = lessons_by_date([dict(r) for r in cur.fetchall()], first, last)
-        # The lessons the class's plan puts on the days not built yet, from this week on (Phase 144). No model call.
+        # The lessons the class's plan puts on the days not built yet, from this week on (Phase 145). No model call.
         from src.lms_agents.tools.plan_ahead import planned_days
         planned = planned_days(str(class_id), teacher_id, first, last, date.today())
 
