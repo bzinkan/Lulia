@@ -18,7 +18,7 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import deck_check, deck_patch
+from src.lms_agents.tools import deck_check, deck_patch, grade_line, sheet_level
 
 log = logging.getLogger(__name__)
 
@@ -135,7 +135,7 @@ RULES
 
 
 def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings: dict[str, str], plans: list[dict],
-                 revision_notes: Optional[list[str]] = None) -> tuple[list[dict], str]:
+                 revision_notes: Optional[list[str]] = None, limits: str = "") -> tuple[list[dict], str]:
     from src.lms_agents.crews.assignment_crew import _CONTENT_STATIC_RULES
     from src.lms_agents.tools.assignment_refiner import _constraints_block
 
@@ -156,6 +156,8 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         + f"\n- {counts['questions']} practice questions"
         + ("\n- a closing exit question" if counts["closing"] else "\n- no closing (leave it out)"),
     ]
+    if limits.strip():      # the class's level and where its grade ends (Phase 132)
+        sections.append(limits.strip())
     if plans:
         sections.append(
             "THE TEACHER'S OWN LESSON PLANS FOR THIS CLASS. Where they fit the TOPIC, use their vocabulary, their examples and the "
@@ -239,11 +241,13 @@ def write(work_order: dict, *, client=None) -> dict:
     codes = [str(c) for c in order.get("standards_ids") or []]
     meanings = lookup_standard_descriptions(None, codes) if codes else {}
     plans = [] if plain else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
+    limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     client = client or crew._get_client()
     best: Optional[tuple[dict, list[str]]] = None
     notes: Optional[list[str]] = None
     for attempt in range(MAX_ATTEMPTS):
-        system, user = build_prompt(order, counts, constraints=constraints, meanings=meanings, plans=plans, revision_notes=notes)
+        system, user = build_prompt(order, counts, constraints=constraints, meanings=meanings, plans=plans, revision_notes=notes,
+                                    limits=limits)
         raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user, max_tokens=8000))
         content, errors = build_content(raw, work_order, counts)
         if not errors:

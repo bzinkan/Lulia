@@ -28,6 +28,13 @@ export const SHEET_STAGES = [
   { id: 'rendering', label: 'Laying out the sheet' },
 ];
 export function stagesFor(artifact) {
+  if (artifact?.output_template_id === 'teacher_guide') {
+    return [
+      { id: 'writing', label: 'Writing the guide' },
+      { id: 'checking', label: 'Checking every answer' },
+      { id: 'rendering', label: 'Drawing the pictures' },
+    ];
+  }
   if (artifact?.output_template_id === 'slide_deck') {
     return [
       { id: 'writing', label: 'Writing the slides' },

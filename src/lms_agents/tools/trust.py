@@ -36,8 +36,15 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     # Slides to teach from have a check of their own (Phase 130). One made before it carries the score of the sheet it
     # came from, which was never about the slides.
     slides = qa.get("deck_check") if isinstance(qa.get("deck_check"), dict) else None
+    guide = qa.get("guide") if isinstance(qa.get("guide"), dict) else None          # a teacher guide on Create (Phase 132)
     look_at = []
-    if slides is not None:
+    if guide is not None:
+        checked, score_int = bool(guide.get("checked")), None
+        look_at = [{"slide": None, "what": str(c)} for c in guide.get("check_these") or [] if c]
+        problems = len(look_at)
+        label = ("Guide not checked. Read it before class" if not checked
+                 else f"Guide checked · {problems} to look at" if problems else "Guide checked")
+    elif slides is not None:
         checked, score_int = bool(slides.get("checked")), None
         look_at = [c for c in slides.get("check_these") or [] if isinstance(c, dict) and c.get("what")]
         problems = len(look_at)

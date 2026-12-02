@@ -185,7 +185,7 @@ def _textbook_day(ref: dict) -> None:
     ref["book_pages"], ref["hmh_pieces"], ref["hmh_own"] = both["book_pages"], both["hmh_pieces"], both["hmh_own"]
     if both["i_can"]:
         ref["i_can"] = both["i_can"]
-    book.update(title=both["title"], label=" + ".join(p["label"] for p in today), unit=today[0]["unit"])
+    book.update(key=today[0].get("key"), title=both["title"], label=" + ".join(p["label"] for p in today), unit=today[0]["unit"])
 
 
 def textbook_lines(ref: dict) -> list[str]:

@@ -28,7 +28,7 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.lms_agents.tools import diagram_library, equation_check, slide_artwork
+from src.lms_agents.tools import diagram_library, equation_check, grade_line, sheet_level, slide_artwork
 from src.lms_agents.tools.visual_renderer import supported_visual_types
 
 log = logging.getLogger(__name__)
@@ -113,6 +113,18 @@ def lesson_of(day: dict) -> dict:
         "warm_up_reviews": str((day.get("warm_up_review") or {}).get("topic") or "")[:200],
         "sheets": sheets[:6],
     }
+
+
+def lesson_for_topic(topic: str, *, objective: str = "", standards: Any = (), minutes: int = 20) -> dict:
+    """What a guide is written from when it is asked for on its own, with no day's plan behind it (Phase 132)."""
+    goal = " ".join(str(objective or "").split())
+    return lesson_of({
+        "title": topic, "topic": topic, "objective": goal, "learning_objectives": [goal] if goal else [], "standards": list(standards or []),
+        "procedures": [
+            {"phase": "Direct Instruction", "duration_minutes": max(5, int(minutes or 20)),
+             "description": f"The teacher teaches {topic} to the whole class: what it is, one case worked through together, the mistake to expect."},
+            {"phase": "Guided Practice", "duration_minutes": 10, "description": "Students try a few with a partner while the teacher listens."}],
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +234,7 @@ THE DAY'S PLAN:
 {chr(10).join(parts) or '- no steps written'}
 WARM-UP REVIEWS: {lesson['warm_up_reviews'] or 'not set'}
 SHEETS STUDENTS GET: {', '.join(lesson['sheets']) or 'none'}
-YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes"""
+YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes{work_order.get('limits') or ''}"""
     if before:
         text += f"""
 
@@ -592,6 +604,7 @@ def write(work_order: dict, *, client=None) -> dict:
 
     shown = work_order["lesson"]        # what the page prints; what the model reads has no student's name in it
     work_order = _hidden(work_order)
+    work_order["limits"] = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     lesson, before = work_order["lesson"], work_order.get("guide_before")
     meanings = lookup_standard_descriptions(None, lesson["standards"]) if lesson["standards"] else {}
     change = _text(work_order.get("guide_change"), 600)

@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 from psycopg2.extras import RealDictCursor
 
-from src.lms_agents.tools import textbook_match
+from src.lms_agents.tools import textbook_match, textbook_standards
 from src.lms_agents.tools.class_intelligence import _extract_standard_codes
 from src.lms_agents.tools.curriculum_units import _natural_key, load_state_units
 from src.lms_agents.tools.db import get_connection
@@ -46,8 +46,9 @@ def coverage(cur, class_id: str, teacher_id: str, codes: list[str]) -> dict[str,
     for row in cur.fetchall():
         if entry := out.get(code_key(row["standard_code"])):
             entry.update(taught=True, taught_at=row["taught_at"].isoformat() if row["taught_at"] else None)
+    kept = textbook_standards.kept_for(cur, class_id)       # HMH's own codes, the teacher's pick or Lulia's match (Phase 132)
     for candidate in textbook_match.candidates(rows_for(cur, class_id), pages_for(cur, class_id)):
-        for code in (candidate["row"] or {}).get("target_standards") or []:
+        for code in (c["code"] for c in textbook_standards.of_lesson(candidate, kept)[0]):
             if entry := out.get(code_key(code)):
                 entry["hmh"].append({"key": candidate["key"], "unit": candidate["unit_label"], "label": candidate["lesson_label"],
                                      "title": candidate["title"]})

@@ -11,6 +11,7 @@ import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
 import { stagesFor } from '@/lib/materialView.mjs';
+import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
@@ -70,8 +71,12 @@ export const ACTIVITY_TEMPLATE = 'label_diagram';
 // Teaching slides are changed by message (Phase 130): Lulia sends back only the slides it changes.
 export const DECK_CHIPS = ['Make it shorter', 'Use simpler words', 'Add a slide with an example', 'Make the questions harder'];
 
+// A teacher guide is written again by its own job when it is changed (Phase 132).
+export const GUIDE_CHIPS = ['Make it shorter', 'Use simpler words', 'Use a different example'];
+
 // An online activity is drawn from the library and not edited at all.
 function chipsFor(templateId, assignment, delivery) {
+  if (templateId === 'teacher_guide') return GUIDE_CHIPS.map((text) => ({ text }));
   if (templateId === 'slide_deck') return DECK_CHIPS.filter((text) => assignment?.question_count !== 0 || !/questions/.test(text)).map((text) => ({ text }));
   if (templateId === ACTIVITY_TEMPLATE) return [];
   return CHIPS.filter((c) => (!c.template || (c.template !== templateId && c.template !== delivery)) && (!c.needs || assignment?.[c.needs]));
@@ -88,6 +93,7 @@ function artifactMeta(artifact) {
   }
   if (artifact.version > 1) bits.push(`v${artifact.version}`);
   if (artifact.look === 'ink_saver') bits.push('Ink saver');
+  if (artifact.level && artifact.level !== 'on_grade') bits.push(LEVELS.find((l) => l.id === artifact.level)?.label);
   if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
   else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
   if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
@@ -196,7 +202,7 @@ function StageStrip({ artifact }) {
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
   onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
-  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null,
+  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null, fileTarget = null,
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -212,7 +218,9 @@ export default function ArtifactPane({
   // Slides students fill in (Phase 85, on Create since Phase 130): a sheet that opens on its slides.
   const isStudentSlides = artifact?.delivery === 'student_slides';
   const showSlides = isStudentSlides && artifact?.status === 'complete';
-  useEffect(() => { setTab(isStudentSlides ? 'slides' : 'student'); }, [artifactId, isStudentSlides]);
+  // A teacher guide (Phase 119, on Create since Phase 132) is one page for the teacher: no student copy and no key.
+  const isGuide = artifact?.output_template_id === 'teacher_guide';
+  useEffect(() => { setTab(isStudentSlides ? 'slides' : isGuide ? 'teacher' : 'student'); }, [artifactId, isStudentSlides, isGuide]);
   useEffect(() => {
     if (!showSlides || tab !== 'slides' || slidesView?.id === artifactId) return undefined;
     let live = true;
@@ -292,10 +300,25 @@ export default function ArtifactPane({
   }
 
   const isDeck = artifact?.output_template_id === 'slide_deck';
+  const wanted = fileShownFirst(fileTarget, artifact);
   // Label the Diagram (Phase 49): a live page, not a sheet. No print, no key
   // tab, no edits; the student link is the thing to hand out.
   const isActivity = artifact?.output_template_id === ACTIVITY_TEMPLATE;
   const activityUrl = assignment?.file_paths?.activity_url || artifact?.activity_url || null;
+
+  // A guide's pictures for the board, as slides.
+  async function guidePictures() {
+    setBusy('pptx'); setNotice(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${artifact.assignment_id}/pptx?variant=teacher&download=1`);
+      if (r?.pptx_url) window.location.assign(r.pptx_url);
+      else setNotice('That file is not ready yet.');
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function copyStudentLink() {
     if (!activityUrl) return;
@@ -422,6 +445,21 @@ export default function ArtifactPane({
                 </a>
               )}
             </>
+          ) : isGuide ? (
+            <>
+              <button type="button" disabled={!!busy} onClick={() => openPdf('teacher')} className={btn} style={btnStyle}>
+                {busy === 'teacher' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />} Print
+              </button>
+              <button type="button" disabled={!!busy} onClick={() => openPdf('teacher', { download: true })} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
+                {busy === 'teacher-dl' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
+              </button>
+              <button type="button" disabled={!!busy} onClick={guidePictures} className={`${wanted === 'pptx' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pptx' ? { border: 'none' } : btnStyle}>
+                {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} Board pictures (PowerPoint)
+              </button>
+              <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
+                <ExternalLink className="w-3.5 h-3.5" /> Open and show on the board
+              </Link>
+            </>
           ) : (<>
           <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
             {isStudentSlides && (
@@ -436,11 +474,11 @@ export default function ArtifactPane({
             {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
             {busy === 'checking' ? 'Checking the key…' : 'Print'}
           </button>}
-          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
+          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
             {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
           </button>}
           <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
-            studentSlidesOnly={tab === 'slides'}
+            studentSlidesOnly={tab === 'slides'} wanted={wanted}
             label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : 'Export worksheet'} className={btn} style={btnStyle} />
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
@@ -452,7 +490,7 @@ export default function ArtifactPane({
           <GoogleButtons assignmentId={artifact.assignment_id}
             templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
             highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2"
-            onMakeSlides={!isDeck && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
+            onMakeSlides={!isDeck && !isGuide && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
         )}
       </div>
 
@@ -527,7 +565,7 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
-          {!isDeck && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
+          {!isDeck && !isGuide && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
           {assignment?.can_refresh_fraction_layout && onLook && (
             <button type="button" disabled={sending}
               onClick={() => onLook({ id: 'fraction_layout', label: 'Refresh fraction layout' })}

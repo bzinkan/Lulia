@@ -182,8 +182,24 @@ def page_range(first: int | None, last: int | None) -> str | None:
     return f"{first}–{last}" if last and last > first else str(first)
 
 
+def _standards_of(found: list[dict], kept_codes: dict) -> tuple[list[str], str | None]:
+    """The standards of a calendar lesson's HMH lessons, and where they came from: HMH's own codes, the teacher's pick on the
+    HMH tab, or Lulia's match (Phase 132). ([], None) when nobody has said; ([], "lulia") when the answer is none of them."""
+    from src.lms_agents.tools import textbook_standards
+    codes, said = [], set()
+    for candidate in found:
+        theirs, source = textbook_standards.of_lesson(candidate, kept_codes)
+        codes += [c["code"] for c in theirs if c["code"] not in codes]
+        if source:
+            said.add(source)
+    if not said:
+        return [], None
+    # The teacher's pick on the HMH tab is changed there, so a calendar day says it came with its textbook lesson.
+    return codes, "lulia" if said == {textbook_standards.LULIA} else "textbook"
+
+
 def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None = None, use: str = "print",
-                 links: dict | None = None) -> int:
+                 links: dict | None = None, kept_codes: dict | None = None) -> int:
     """Give each pacing lesson its textbook lesson, where it has none of its own: its HMH link, standards, I Can, the
     student book pages (Phase 108) and the HMH pieces that fit how the class uses HMH. The teacher's own match comes first
     (`links`, Phase 115), then the module and lesson the calendar names. Returns how many."""
@@ -215,16 +231,18 @@ def enrich_units(units: list[dict], rows: list[dict], pages: list[dict] | None =
             lesson["hmh_pieces"] = both["hmh_pieces"]
             if both["hmh_url"] and not lesson.get("hmh_url"):
                 lesson["hmh_url"] = both["hmh_url"]
-            target = list(dict.fromkeys(code for row in kept for code in row["target_standards"] or []))
+            target, said = _standards_of(found, kept_codes or {})
             if not lesson.get("target_standards") and target:
                 lesson["target_standards"] = target
-                lesson["standards_from"] = "textbook"
+                lesson["standards_from"] = said
+            elif not lesson.get("target_standards") and said:          # looked at, and no standard of the state's fits
+                lesson["standards_from"] = "no_standard"
             review = list(dict.fromkeys(code for row in kept for code in row["review_standards"] or []))
             if not lesson.get("review_standards") and review:
                 lesson["review_standards"] = [c for c in review if c not in (lesson.get("target_standards") or [])]
             if both["i_can"]:
                 lesson["i_can"] = both["i_can"]
-            lesson["textbook"] = {"publisher": PUBLISHER, "program": parts[0]["program"], "title": both["title"],
+            lesson["textbook"] = {"publisher": PUBLISHER, "key": parts[0]["key"], "program": parts[0]["program"], "title": both["title"],
                                   "label": " + ".join(p["label"] for p in parts), "unit": parts[0]["unit"], "from": source,
                                   "standards_read": all(p["standards_read"] for p in parts)}
             if len(parts) > 1:

@@ -19,6 +19,7 @@ import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { CREATE_GOOGLE_CHOICES } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
+import { LEVELS, levelOf, makeTurn } from '@/lib/makeChoices.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -53,6 +54,7 @@ export default function CreatePage() {
   const [driveOn, setDriveOn] = useState(false);
   const [googleRun, setGoogleRun] = useState(null);
   // Phase 128: a worksheet the teacher already has. It is kept as their own, never as this thread's sheet.
+  const [savingLevel, setSavingLevel] = useState(false);
   const [bringing, setBringing] = useState(false);
   const [brought, setBrought] = useState(null);
   const listRef = useRef(null);
@@ -129,8 +131,8 @@ export default function CreatePage() {
       openThread(browserThread);
       return;
     }
-    const standard = query.get('standard');
-    const classId = query.get('class');
+    // What to make from a standard or an HMH lesson, chosen on Curriculum (Phase 132).
+    const asked = makeTurn(window.location.search);
     // A link to one conversation, such as a reteach started from a Classroom results card.
     const linked = query.get('thread');
     if (linked && /^[0-9a-f-]{36}$/i.test(linked)) {
@@ -138,11 +140,11 @@ export default function CreatePage() {
       openThread(linked);
       return;
     }
-    if (standard && classId) {
+    if (asked) {
       window.history.replaceState(null, '', '/create');
       resetThread();
-      syncClass(classId);
-      sendTurn({ thread_id: null, class_id: classId, artifact_id: null, no_standards: false, action: 'from_standard', standard_code: standard });
+      syncClass(asked.class_id);
+      sendTurn({ ...asked, no_standards: false });
       return;
     }
     let last = null;
@@ -376,6 +378,20 @@ export default function CreatePage() {
   const viewing = !!artifactId && sheetOpen;
   const starters = classStarters(activeClass);
   const googleChoice = CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor) || null;
+  const level = levelOf(activeClass);
+
+  // How hard this class's work is, kept on the class for everything made next (Phase 132).
+  async function saveLevel(next) {
+    setSavingLevel(true); setError(null);
+    try {
+      await apiFetch('/api/v1/next-week/class-settings', { method: 'PUT', body: JSON.stringify({ class_id: activeClassId, level: next }) });
+      await refreshClasses?.();
+    } catch (e) {
+      setError(friendlyError(e, 'Lulia couldn’t save that level.'));
+    } finally {
+      setSavingLevel(false);
+    }
+  }
 
   function selectClass(value) {
     if (value === 'add') return classMenu?.add();
@@ -395,6 +411,11 @@ export default function CreatePage() {
           <option value="add">Add a class…</option>
           {scope === activeClassId && activeClass && <optgroup label="Current class"><option value="edit">Edit class details…</option><option value="archive">Archive class…</option></optgroup>}
         </select>
+        {scope !== 'none' && scope === activeClassId && activeClass && (
+          <select aria-label="Level for this class" title={LEVELS.find(l => l.id === level)?.hint} value={level} disabled={busy || savingLevel} onChange={e => saveLevel(e.target.value)}>
+            {LEVELS.map(l => <option key={l.id} value={l.id}>Level: {l.label.toLowerCase()}</option>)}
+          </select>
+        )}
         <button type="button" className="cw-button cw-new" disabled={busy}
           onClick={() => { resetThread(); requestAnimationFrame(() => composer.current?.focus()); }}><Plus size={15} /> New thread</button>
       </header>
@@ -481,7 +502,7 @@ export default function CreatePage() {
           <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : 'Worksheet'} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : 'Worksheet'} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'Nothing has been made in this thread yet.' : 'What you create appears here when it’s ready.'}</p>}
@@ -500,6 +521,7 @@ export default function CreatePage() {
               onLook={(look) => sendTurn({ message: look.id === 'fraction_layout' ? look.label : `${look.label} look`, action: 'look', look: look.id })}
               googleTarget={context.google || null}
               googleRun={googleRun}
+              fileTarget={context.file || null}
               onMakeSlidesForGoogle={makeSlidesForGoogle}
               onSend={onSend}
               onCheckStatus={() => setStatusRefresh(n => n + 1)}

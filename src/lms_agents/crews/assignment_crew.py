@@ -35,7 +35,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import picture_library, textbook_sheets
+from src.lms_agents.tools import grade_line, picture_library, sheet_level, textbook_sheets
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
@@ -986,6 +986,11 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
         "grade_level": grade,
         "standards_count": len(unique),
     }
+    # Where this grade ends, from the state's own list (Phase 132). A video worksheet is enrichment at its own grade.
+    if not (work_order.get("browser_material") or {}).get("video"):
+        line = grade_line.safe_build(grade=grade, subject=subject, state=teacher_state, standards=unique)
+        if line:
+            result["grade_line"] = line
     log.info(f"[Curriculum Agent] Found {len(unique)} standards ({standards_source})")
     return result
 
@@ -1638,6 +1643,7 @@ def run_content_agent(
         step_block = ("\nWHERE THIS SHEET IS USED: the lesson plan says: \"" + str(work_order["lesson_step"])[:600]
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
     step_block += textbook_sheets.writer_block(work_order)
+    step_block += sheet_level.writer_block(work_order)
     browser_brief = ""
     if work_order.get("browser_material"):
         browser_brief = (
@@ -1684,6 +1690,7 @@ DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {topic_block}{browser_brief}
 {standards_label}
 {standards_text}
+{grade_line.writer_block(curriculum_output.get("grade_line"))}
 {kb_context}
 {brief_section}
 {style_section}
@@ -1980,6 +1987,7 @@ def run_qa_agent(
     if pedagogy_brief and not (work_order.get("browser_material") or {}).get("video"):
         scope_text = format_brief_for_prompt(pedagogy_brief, audience="judge")
         scope_section = f"\n{scope_text}\n" if scope_text else ""
+    scope_section += grade_line.judge_block(curriculum_output.get("grade_line")) + sheet_level.judge_line(work_order)
     material = work_order.get("browser_material") or {}
     if material.get("video"):
         scope_section += (

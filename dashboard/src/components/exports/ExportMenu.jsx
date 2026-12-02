@@ -27,7 +27,7 @@ export function errorText(error, fallback = 'That did not work. Try again.') {
  * save asks Google for permission on the spot and finishes after coming back.
  */
 export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More',
-  studentSlidesOnly = false, initiallyOpen = false }) {
+  studentSlidesOnly = false, initiallyOpen = false, wanted = null }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
@@ -127,7 +127,18 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
       ...studentSlides,
     ];
 
+  // The file the teacher asked for when they chose what to make (Phase 132), in plain sight beside the menu.
+  const first = wanted === 'docx' && !isDeck && !studentSlidesOnly ? { label: 'Word file', run: () => download('docx') }
+    : wanted === 'pptx' && isDeck ? { label: 'PowerPoint', run: () => download('pptx', 'editable') }
+      : wanted === 'pptx' && studentSlidesOnly ? { label: 'PowerPoint', run: () => download('student_slides') } : null;
+
   return (
+    <>
+    {first && (
+      <button type="button" disabled={!!busy} onClick={first.run} className={`action-primary ${className}`} style={{ border: 'none' }}>
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} {first.label}
+      </button>
+    )}
     <div ref={ref} className="relative">
       <button type="button" disabled={!!busy} onClick={() => setOpen((o) => !o)} className={className} style={style}
         aria-haspopup="menu" aria-expanded={open}>
@@ -164,5 +175,6 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
         </div>
       )}
     </div>
+    </>
   );
 }

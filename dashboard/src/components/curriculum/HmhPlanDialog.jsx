@@ -4,14 +4,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { byProgram, unitName } from '@/lib/hmhShelf.mjs';
+import { byProgram, gradeName, sharedLabels, unitHeading, unitsIn, unmatched } from '@/lib/hmhShelf.mjs';
 
 function plain(error) {
   const text = String(error?.message || '').replace(/^API \d+: /, '');
   try { const body = JSON.parse(text); return body.error || 'Lulia couldn’t save that. Try again.'; } catch { return 'Lulia couldn’t save that. Try again.'; }
 }
 
-function UnitChoice({ unit, chosen, onChange, disabled }) {
+function UnitChoice({ unit, heading, chosen, onChange, disabled }) {
   const keys = unit.lessons.map((l) => l.key);
   const on = keys.filter((k) => chosen.has(k)).length;
   const box = useRef(null);
@@ -20,7 +20,7 @@ function UnitChoice({ unit, chosen, onChange, disabled }) {
     <li className="py-2" style={{ borderTop: '1px solid var(--border)' }}>
       <label className="flex items-start gap-2 text-[14px]">
         <input ref={box} type="checkbox" checked={on === keys.length} disabled={disabled} onChange={() => onChange(keys, on < keys.length)} className="mt-1" style={{ accentColor: 'var(--coral)' }} />
-        <span className="flex-1"><b style={{ color: 'var(--text-dark)' }}>{unitName(unit)}</b>{' '}
+        <span className="flex-1"><b style={{ color: 'var(--text-dark)' }}>{heading.title}</b>{' '}
           <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>{on ? `${on} of ${keys.length}` : keys.length} {keys.length === 1 ? 'lesson' : 'lessons'}</span></span>
       </label>
       <details className="ml-6 mt-1" open={on > 0 && on < keys.length}>
@@ -30,7 +30,9 @@ function UnitChoice({ unit, chosen, onChange, disabled }) {
             <li key={l.key}>
               <label className="flex items-start gap-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
                 <input type="checkbox" checked={chosen.has(l.key)} disabled={disabled} onChange={() => onChange([l.key], !chosen.has(l.key))} className="mt-0.5" style={{ accentColor: 'var(--coral)' }} />
-                <span>{[l.label, l.title].filter(Boolean).join(': ')}</span>
+                <span>{[l.label, l.title].filter(Boolean).join(': ')}
+                  {l.place === 'other' && <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: 'var(--amber-bg, #FEF3C7)' }}>{l.grades.map(gradeName).filter(Boolean).join(' and ') || 'another grade'}</span>}
+                </span>
               </label>
             </li>
           ))}
@@ -47,6 +49,8 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
   const [error, setError] = useState('');
   const title = useRef(null);
   const had = shelf.plan.keys.length;
+  const shared = sharedLabels(shelf.units);
+  const ownKeys = unitsIn(shelf.units, 'own').flatMap((u) => u.lessons.map((l) => l.key));
   useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
@@ -73,11 +77,16 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
           Choose the lessons {className || 'this class'} will be taught, starting with the next one. They become My Plan in the book’s order, and each
           week Next Week offers the next ones you have not taught, with their pages, I Can and standards.
         </p>
+        {!unmatched(shelf.fit) && ownKeys.length > 0 && (
+          <button type="button" disabled={busy} onClick={() => setChosen(new Set(ownKeys))} className="action-secondary self-start mb-3 px-3 py-1.5 rounded-xl text-[12.5px] font-bold">
+            Choose the {ownKeys.length} {gradeName(shelf.class_grade)} {ownKeys.length === 1 ? 'lesson' : 'lessons'}
+          </button>
+        )}
         <div className="overflow-y-auto flex-1 pr-1">
           {byProgram(shelf.units).map((program) => program.groups.map((group) => (
             <section key={`${program.name}|${group.name}`} className="mb-3">
               <h3 className="text-[13px] font-extrabold mb-1" style={{ color: 'var(--text-mid)' }}>{[program.name, group.name].filter(Boolean).join(' · ')}</h3>
-              <ul>{group.units.map((unit) => <UnitChoice key={unit.key} unit={unit} chosen={chosen} onChange={change} disabled={busy} />)}</ul>
+              <ul>{group.units.map((unit) => <UnitChoice key={unit.key} unit={unit} heading={unitHeading(unit, shared)} chosen={chosen} onChange={change} disabled={busy} />)}</ul>
             </section>
           )))}
         </div>

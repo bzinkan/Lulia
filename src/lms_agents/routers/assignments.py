@@ -19,6 +19,7 @@ from src.lms_agents.crews.assignment_crew import (
     create_pending_assignment,
     mark_assignment_failed,
 )
+from src.lms_agents.tools import sheet_level
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 log = logging.getLogger(__name__)
@@ -107,7 +108,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
     if action == "make_shorter":
         question_count = max(3, round(question_count * 0.6))
 
-    difficulty = {"easy": 3, "medium": 4, "hard": 3}
+    level = sheet_level.clean(source["work_order"].get("level")) if isinstance(source.get("work_order"), dict) else None
+    difficulty = sheet_level.split(level, 10)
     if action in {"make_easier", "add_ell_support"}:
         difficulty = {"easy": 6, "medium": 3, "hard": 1}
 
@@ -133,7 +135,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         **({"delivery": source["work_order"]["delivery"]}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
         # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
-        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "no_standards")
+        # The class's level and the textbook lesson it is for stay too (Phase 132).
+        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "no_standards",
+                                                      "level", "textbook_lesson")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),
