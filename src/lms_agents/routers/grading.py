@@ -11,7 +11,7 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
-from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, storage
+from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, storage
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.gradebook import short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
@@ -304,11 +304,17 @@ async def review_submission(
     text_of = {item["question_number"]: item["question"].get("question_text") or "" for item in items}
     cur.execute(
         """SELECT grade_id::text, question_number, student_response, correct_answer, points_earned, points_possible,
-                  ai_points, reason, decided_by, needs_review, teacher_override, read_confidence
+                  ai_points, reason, decided_by, needs_review, teacher_override, read_confidence,
+                  comment, comment_by, comment_basis
            FROM grades WHERE submission_id = %s::uuid ORDER BY question_number""",
         (str(submission_id),),
     )
     questions = [{**dict(r), "question_text": text_of.get(r["question_number"], "")} for r in cur.fetchall()]
+    for q in questions:                       # the comment the student will read, if it still fits the mark (Phase 137)
+        q.update(paper_comments.view(q))
+        q.pop("comment_basis", None)
+    comments_class = paper_comments.class_of_paper(cur, str(submission_id))
+    comments = {"on": paper_comments.comments_on(cur, comments_class), "class_id": comments_class}
     # Student slides from Google Classroom: what was typed in the steps, and the student's own copy.
     classroom = None
     if sub["submission_method"] == TYPED_METHOD:
@@ -346,6 +352,7 @@ async def review_submission(
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
             "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
+            "comments": comments,
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue), "open_questions": still,

@@ -539,7 +539,10 @@ CREATE TABLE grades (
     reason TEXT,                  -- why Lulia marked it this way; for the teacher only (alembic 0015)
     decided_by VARCHAR,           -- rules, model, none or teacher
     ai_points DECIMAL,            -- the score Lulia first gave, kept when the teacher changes it
-    read_confidence DECIMAL       -- how sure the reader was of this answer
+    read_confidence DECIMAL,      -- how sure the reader was of this answer
+    comment TEXT,                 -- for the student: the teacher's own, or Lulia's draft (alembic 0060)
+    comment_by VARCHAR,           -- lulia or teacher
+    comment_basis VARCHAR         -- the mark the comment was written for (paper_comments.basis)
 );
 CREATE INDEX idx_grades_submission ON grades(submission_id);
 
@@ -1443,6 +1446,7 @@ CREATE TABLE gradebook_settings (
     exit_tickets_count BOOLEAN NOT NULL DEFAULT false,
     missing_counts_zero BOOLEAN NOT NULL DEFAULT false,
     suggest_comments BOOLEAN NOT NULL DEFAULT true,
+    paper_comments BOOLEAN NOT NULL DEFAULT true,     -- comments for students on marked papers (alembic 0060)
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

@@ -9,6 +9,7 @@ import { apiFetch } from '@/lib/api';
 import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { markToSave } from '@/lib/reviewMarks.mjs';
+import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
 function errorText(err) {
   const text = String(err?.message || err || '');
@@ -71,7 +72,7 @@ function StatePill({ state }) {
   return <span className="text-[12px] font-bold rounded-full px-2.5 py-1" style={{ background: cfg.bg, color: cfg.color }}>{cfg.label}</span>;
 }
 
-function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
+function Question({ grade, assignmentId, typed = false, commentsOn = false, onChanged, setError }) {
   const [editingRead, setEditingRead] = useState(false);
   const [read, setRead] = useState(grade.student_response || '');
   const [fixingKey, setFixingKey] = useState(false);
@@ -194,6 +195,7 @@ function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
         </p>
       )}
       {note && <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--green-text)' }}>{note}</p>}
+      {commentsOn && <StudentComment grade={grade} onError={(m) => setError(errorText(m))} />}
     </article>
   );
 }
@@ -348,8 +350,9 @@ export default function ReviewPaper() {
           ))}
         </section>
         <section aria-label="Questions and marks" className="space-y-2.5">
+          <CommentsBar comments={paper.comments} submissionId={id} papers={paper.progress?.papers || 1} onDrafted={load} onError={(m) => setError(errorText(m))} />
           {(paper.grades || []).map((g) => (
-            <Question key={g.grade_id} grade={g} assignmentId={paper.assignment_id} typed={Boolean(paper.classroom)} onChanged={load} setError={setError} />
+            <Question key={g.grade_id} grade={g} assignmentId={paper.assignment_id} typed={Boolean(paper.classroom)} commentsOn={Boolean(paper.comments?.on)} onChanged={load} setError={setError} />
           ))}
         </section>
       </div>
