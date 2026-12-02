@@ -15,6 +15,32 @@ export function isStudentSlides(assignment) {
   return assignment?.work_order?.delivery === 'student_slides';
 }
 
+/** What a material on Create is called, and whether it is shown as slides. `artifact` is the thread's summary of it. */
+export function isSlides(artifact) {
+  return artifact?.output_template_id === 'slide_deck' || artifact?.delivery === 'student_slides';
+}
+
+/** The steps shown while a material is made. Slides have no brief and no answer key of their own to check. */
+export const SHEET_STAGES = [
+  { id: 'brief', label: 'Reading the standards' },
+  { id: 'writing', label: 'Writing the questions' },
+  { id: 'checking', label: 'Checking the answer key' },
+  { id: 'rendering', label: 'Laying out the sheet' },
+];
+export function stagesFor(artifact) {
+  if (artifact?.output_template_id === 'slide_deck') {
+    return [
+      { id: 'writing', label: 'Writing the slides' },
+      { id: 'checking', label: 'Checking every slide' },
+      { id: 'rendering', label: 'Laying out the slides' },
+    ];
+  }
+  if (artifact?.delivery === 'student_slides') {
+    return SHEET_STAGES.map((stage) => (stage.id === 'rendering' ? { ...stage, label: 'Laying out the slides' } : stage));
+  }
+  return SHEET_STAGES;
+}
+
 /** How Next Week links to a material, so its back link comes back to the same week. */
 export function fromNextWeek(week) {
   return `?from=next-week&week=${week}`;

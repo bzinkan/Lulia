@@ -33,6 +33,9 @@ const REFINE_CHIPS = [
   'Turn this into a homework packet',
 ];
 
+// Teaching slides change the same way (Phase 130): Lulia sends back only the slides it changes.
+const DECK_REFINE_CHIPS = ['Make it shorter', 'Use simpler words', 'Add a slide with an example', 'Make the questions harder'];
+
 const REFINE_NOTICE_KEY = (id) => `lulia.refine.notice.${id}`;
 
 /**
@@ -277,6 +280,16 @@ export default function AssignmentDetail() {
             )}
           </div>
           {topic && <p className="text-sm text-gray-600 mt-1">Topic: {topic}</p>}
+          {isDeck && assignment.status === 'complete' && assignment.trust?.label && (
+            <div className="text-sm text-gray-600 mt-1">
+              {assignment.trust.label}
+              {assignment.trust.check_these?.length > 0 && (
+                <ul className="list-disc pl-5 mt-1">
+                  {assignment.trust.check_these.map((c) => <li key={`${c.slide}-${c.what}`}>{c.slide ? `Slide ${c.slide}: ` : ''}{c.what}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
           <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
@@ -347,15 +360,15 @@ export default function AssignmentDetail() {
 
       {/* Refine by message (Phase 1). Each refine stores a new version; the
           original stays as it was, so nothing a teacher tries is destructive. */}
-      {!generating && !failed && assignment.content_json && !isDeck && !editing && (
+      {!generating && !failed && assignment.content_json && !editing && (
         <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm p-4">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span className="text-sm font-medium text-gray-800">Refine this sheet</span>
+            <span className="text-sm font-medium text-gray-800">{isDeck ? 'Change these slides' : 'Refine this sheet'}</span>
             <span className="text-xs text-gray-500">Say what to change. You get a new version; this one is kept.</span>
           </div>
           <div className="flex flex-wrap gap-2 mb-3">
-            {REFINE_CHIPS.map((chip) => (
+            {(isDeck ? DECK_REFINE_CHIPS.filter((chip) => questions.length || !/questions/.test(chip)) : REFINE_CHIPS).map((chip) => (
               <button
                 key={chip}
                 type="button"
@@ -375,7 +388,8 @@ export default function AssignmentDetail() {
               type="text"
               value={refineText}
               onChange={(e) => setRefineText(e.target.value)}
-              placeholder="e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions"
+              placeholder={isDeck ? 'e.g. make slide 4 simpler · add a slide on the heart · shorten it to 8 slides'
+                : 'e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions'}
               disabled={refining}
               className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
@@ -389,7 +403,10 @@ export default function AssignmentDetail() {
             </button>
           </form>
           {refining && (
-            <p className="mt-2 text-xs text-gray-500">Editing the stored questions and checking the changed answers. Usually a few seconds.</p>
+            <p className="mt-2 text-xs text-gray-500">
+              {isDeck ? 'Changing the slides and checking every one again. Usually under a minute.'
+                : 'Editing the stored questions and checking the changed answers. Usually a few seconds.'}
+            </p>
           )}
           {refineNote && (
             <p className="mt-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{refineNote}</p>

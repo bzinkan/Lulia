@@ -167,18 +167,19 @@ def test_a_standard_shows_its_wording_and_only_its_real_sheets(course):
     assert detail[course["second"]]["sheets"] == []
 
 
-def test_make_a_sheet_starts_on_that_standard_and_never_generates(course):
+def test_make_a_sheet_makes_one_on_that_standard(course):
+    """The button says make, so it makes (Phase 130). Nothing reaches a model here: the job cannot be queued."""
     response = httpx.post(
         f"{API}/api/v1/create/turns", headers=_auth(course["teacher"]), timeout=20,
         json={"class_id": course["class_id"], "action": "from_standard", "standard_code": course["first"]},
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["message"]["kind"] == "find"
-    assert [c["code"] for c in body["message"]["codes"]] == [course["first"]]
-    assert body["context"]["topic"] == "Add within 20"
-    assert not body["message"].get("artifact_id")
-    assert _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", course["teacher"]["teacher_id"]) == [(0,)]
+    assert body["message"]["kind"] == "make" and body["message"]["artifact_id"]
+    assert [c["code"] for c in body["context"]["codes"]] == [course["first"]] and body["context"]["topic"] == "Add within 20"
+    made = _sql("SELECT work_order->>'topic', work_order->'standards_ids' FROM assignments WHERE teacher_id = %s::uuid",
+                course["teacher"]["teacher_id"])
+    assert made == [("Add within 20", [course["first"]])]
 
 
 def test_make_a_sheet_refuses_a_standard_outside_the_class(course):

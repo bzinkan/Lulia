@@ -411,7 +411,7 @@ def test_subject_said_in_the_message_wins_in_a_classless_thread(world):
     assert world["threads"][tid]["context"]["subject"] == "Mathematics"
     out = turn(thread_id=tid, message="main idea and details, 4th grade ELA")
     ctx = world["threads"][tid]["context"]
-    assert ctx["subject"] == "English Language Arts" and ctx["grade"] == "4" and out["message"]["kind"] == "find"
+    assert ctx["subject"] == "English Language Arts" and ctx["grade"] == "4" and out["message"]["kind"] == "make"
     # with a class, the class is the truth
     with_class = turn(message="comparing fractions", class_id=CLASS_ID)
     turn(thread_id=with_class["thread_id"], message="main idea and details, 4th grade ELA")

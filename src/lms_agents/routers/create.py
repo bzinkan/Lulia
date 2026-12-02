@@ -37,7 +37,7 @@ def get_db():
 
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
-TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "diagram_activity", "look", "from_standard")
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard")
 
 
 class TurnRequest(BaseModel):
@@ -46,7 +46,7 @@ class TurnRequest(BaseModel):
     class_id: Optional[str] = None
     action: Optional[str] = None            # one of TURN_ACTIONS (buttons); None = read the message
     activity_id: Optional[str] = None       # for use_shelf
-    template_id: Optional[str] = None       # for make / refine
+    template_id: Optional[str] = None       # for make / refine; slide_deck or student_slides for slides (Phase 130)
     question_count: Optional[int] = None
     illustrate_worksheet: bool = False
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
@@ -55,6 +55,7 @@ class TurnRequest(BaseModel):
     parts: Optional[List[str]] = None       # diagram_activity: which of its parts (default: all)
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
+    no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
 
 
@@ -129,7 +130,7 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
-            google=req.google, illustrate_worksheet=req.illustrate_worksheet,
+            google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

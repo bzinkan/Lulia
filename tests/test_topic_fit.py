@@ -213,8 +213,8 @@ def test_create_repro_turn_says_no_ohio_standard_and_makes_without_codes(world, 
     out = turn(message="the water cycle, 5th grade science")
     msg = out["message"]
     note = "I found no Ohio 5th grade standard on water cycle, so the sheet carries no standard code."
-    assert msg["kind"] == "find" and msg["codes"] == []
-    assert msg["text"] == (f"Water cycle. {note} I can still make a fresh worksheet on it."
+    assert msg["kind"] == "make"
+    assert msg["text"] == ("Requested a worksheet on water cycle, 10 questions. No standard attached."
                            " Students can also label the water cycle drawing online.")   # Phase 49
     ctx = world["threads"][out["thread_id"]]["context"]
     assert ctx["grade"] == "5" and ctx["subject"] == "Science" and ctx["state_code"] == "OH"
@@ -222,11 +222,11 @@ def test_create_repro_turn_says_no_ohio_standard_and_makes_without_codes(world, 
     calls_after_find = len(scopes.calls)
 
     made = turn(thread_id=out["thread_id"], action="make", template_id="worksheet")
-    assert len(world["enqueued"]) == 1
+    assert len(world["enqueued"]) == 2
     _, payload = world["enqueued"][0]
     assert payload["topic"] == "water cycle" and payload["standards_ids"] == []
     assert payload["standards_origin"] == "matched" and payload["standards_note"] == note
-    assert note in made["message"]["text"]
+    assert "No standard attached." in made["message"]["text"]
     assert len(scopes.calls) == calls_after_find   # "none fits" stands; no second match
 
 

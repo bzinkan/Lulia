@@ -10,6 +10,7 @@ import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
+import { stagesFor } from '@/lib/materialView.mjs';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
@@ -47,13 +48,6 @@ function SheetFrame({ title, html }) {
     className="cw-print-preview block w-full bg-white border-0" />;
 }
 
-export const STAGES = [
-  { id: 'brief', label: 'Reading the standards' },
-  { id: 'writing', label: 'Writing the questions' },
-  { id: 'checking', label: 'Checking the answer key' },
-  { id: 'rendering', label: 'Laying out the sheet' },
-];
-
 // Suggestion chips under a finished sheet. Each is a plain refine message; a
 // chip that switches to a template is hidden while that template is on screen.
 const CHIPS = [
@@ -64,7 +58,8 @@ const CHIPS = [
   { text: 'Spanish version' },
   { text: 'Turn this into a homework packet', template: 'homework_packet' },
   { text: 'Study guide version', template: 'study_guide' },
-  { text: 'Make slides for this', action: 'slides', template: 'slide_deck' },
+  { text: 'Slides to teach this', action: 'slides', template: 'slide_deck' },
+  { text: 'Slides students fill in', action: 'student_slides', template: 'student_slides' },
   // Phase 49: only on a sheet whose diagram is a library drawing (GET /assignments/{id} says so).
   { text: 'Label it online', action: 'diagram_activity', needs: 'label_online' },
 ];
@@ -72,11 +67,14 @@ export const REFINE_CHIPS = CHIPS.map((c) => c.text);
 
 export const ACTIVITY_TEMPLATE = 'label_diagram';
 
-// A deck is not edited in place: change the sheet it came from, make slides
-// again. An online activity is drawn from the library and not edited at all.
-function chipsFor(templateId, assignment) {
-  if (templateId === 'slide_deck' || templateId === ACTIVITY_TEMPLATE) return [];
-  return CHIPS.filter((c) => (!c.template || c.template !== templateId) && (!c.needs || assignment?.[c.needs]));
+// Teaching slides are changed by message (Phase 130): Lulia sends back only the slides it changes.
+export const DECK_CHIPS = ['Make it shorter', 'Use simpler words', 'Add a slide with an example', 'Make the questions harder'];
+
+// An online activity is drawn from the library and not edited at all.
+function chipsFor(templateId, assignment, delivery) {
+  if (templateId === 'slide_deck') return DECK_CHIPS.filter((text) => assignment?.question_count !== 0 || !/questions/.test(text)).map((text) => ({ text }));
+  if (templateId === ACTIVITY_TEMPLATE) return [];
+  return CHIPS.filter((c) => (!c.template || (c.template !== templateId && c.template !== delivery)) && (!c.needs || assignment?.[c.needs]));
 }
 
 // What the pane says under the title: format, version, count, and for a
@@ -162,11 +160,12 @@ function LookChip({ artifact, disabled, onLook }) {
   );
 }
 
-function StageStrip({ stage }) {
-  const idx = Math.max(0, STAGES.findIndex((s) => s.id === stage));
+function StageStrip({ artifact }) {
+  const stages = stagesFor(artifact);
+  const idx = Math.max(0, stages.findIndex((s) => s.id === artifact?.stage));
   return (
     <ol className="flex flex-col gap-2 w-full max-w-sm">
-      {STAGES.map((s, i) => {
+      {stages.map((s, i) => {
         const done = i < idx;
         const now = i === idx;
         return (
@@ -207,6 +206,21 @@ export default function ArtifactPane({
   const [reportText, setReportText] = useState('');
   const [reportQ, setReportQ] = useState('');
   const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
+  const [slidesView, setSlidesView] = useState(null); // student slides as a page: { id, html } or { id, error }
+
+  const artifactId = artifact?.assignment_id || null;
+  // Slides students fill in (Phase 85, on Create since Phase 130): a sheet that opens on its slides.
+  const isStudentSlides = artifact?.delivery === 'student_slides';
+  const showSlides = isStudentSlides && artifact?.status === 'complete';
+  useEffect(() => { setTab(isStudentSlides ? 'slides' : 'student'); }, [artifactId, isStudentSlides]);
+  useEffect(() => {
+    if (!showSlides || tab !== 'slides' || slidesView?.id === artifactId) return undefined;
+    let live = true;
+    apiFetch(`/api/v1/assignments/${artifactId}/student-slides/preview`)
+      .then((r) => { if (live) setSlidesView({ id: artifactId, html: r.html, count: r.slide_count }); })
+      .catch(() => { if (live) setSlidesView({ id: artifactId, error: 'The slides could not be shown. Open them to try again.' }); });
+    return () => { live = false; };
+  }, [showSlides, tab, artifactId, slidesView?.id]);
 
   // Print (Phase 4): a sheet nobody has checked yet gets its answer key checked
   // first, then prints either way; the verdict shows on the trust line.
@@ -300,9 +314,9 @@ export default function ArtifactPane({
           <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3" style={{ background: 'var(--cream)' }}>
             <FileText className="w-7 h-7" style={{ color: 'var(--teal)' }} />
           </div>
-          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>Your sheet appears here</h3>
+          <h3 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>What you create appears here</h3>
           <p className="text-[13px] mt-1 max-w-xs" style={{ color: 'var(--text-mid)' }}>
-            Say what you are teaching. You get ready-made sheets first, or a fresh one with a checked answer key.
+            Say what you are teaching. What you create shows here, with a checked answer key.
           </p>
         </div>
       </section>
@@ -342,7 +356,7 @@ export default function ArtifactPane({
           <h3 className="font-serif text-[18px] text-center" style={{ color: 'var(--text-dark)' }}>
             Making your {artifact.template_label?.toLowerCase() || 'sheet'}
           </h3>
-          <StageStrip stage={artifact.stage} />
+          <StageStrip artifact={artifact} />
           <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>You can keep working in this conversation while Lulia prepares your material.</p>
         </div>
       </section>
@@ -361,7 +375,10 @@ export default function ArtifactPane({
     );
   }
 
-  const html = tab === 'teacher' ? (assignment?.answer_key_html || '') : (assignment?.student_html || '');
+  const slides = slidesView?.id === artifactId ? slidesView : null;
+  const html = tab === 'teacher' ? (assignment?.answer_key_html || '')
+    : tab === 'slides' ? (slides?.html || '') : (assignment?.student_html || '');
+  const lookAt = artifact.trust?.check_these || [];
   const toggle = (active) => `px-2.5 py-1.5 text-[12px] font-bold flex items-center gap-1 ${active ? 'text-white' : ''}`;
 
   return (
@@ -387,6 +404,11 @@ export default function ArtifactPane({
               {artifact.trust.label}
             </p>
           )}
+          {lookAt.length > 0 && (
+            <ul className="mt-1 text-[11.5px] list-disc pl-4" style={{ color: 'var(--text-mid)' }}>
+              {lookAt.map((c) => <li key={`${c.slide}-${c.what}`}>{c.slide ? `Slide ${c.slide}: ` : ''}{c.what}</li>)}
+            </ul>
+          )}
         </div>
         <div className="cw-artifact-actions mt-2 flex flex-wrap items-center gap-2">
           {isActivity ? (
@@ -402,20 +424,24 @@ export default function ArtifactPane({
             </>
           ) : (<>
           <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
-            <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>Student</button>
+            {isStudentSlides && (
+              <button type="button" onClick={() => setTab('slides')} className={toggle(tab === 'slides')} style={{ background: tab === 'slides' ? 'var(--teal)' : 'var(--cream)', color: tab === 'slides' ? 'white' : 'var(--text-dark)' }}>Slides</button>
+            )}
+            <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>{isStudentSlides ? 'As a sheet' : 'Student'}</button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
             </button>
           </div>
-          <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
+          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
             {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
             {busy === 'checking' ? 'Checking the key…' : 'Print'}
-          </button>
-          <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
+          </button>}
+          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={btn} style={btnStyle}>
             {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
-          </button>
-          <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab}
-            label={isDeck ? 'Export teaching slides' : 'Export worksheet'} className={btn} style={btnStyle} />
+          </button>}
+          <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+            studentSlidesOnly={tab === 'slides'}
+            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : 'Export worksheet'} className={btn} style={btnStyle} />
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </Link>
@@ -423,9 +449,10 @@ export default function ArtifactPane({
         </div>
         {/* A fixed shelf copy has no stored questions to send to Google. */}
         {!isActivity && artifact.editable !== false && (
-          <GoogleButtons assignmentId={artifact.assignment_id} templateId={artifact.output_template_id}
+          <GoogleButtons assignmentId={artifact.assignment_id}
+            templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
             highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2"
-            onMakeSlides={!isDeck && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
+            onMakeSlides={!isDeck && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
         )}
       </div>
 
@@ -454,6 +481,10 @@ export default function ArtifactPane({
           <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
           {html ? (
             <SheetFrame title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`} html={html} />
+          ) : tab === 'slides' ? (
+            <div className="h-full min-h-[320px] flex items-center justify-center gap-2 text-[13px] text-center px-6" style={{ color: 'var(--text-light)' }}>
+              {slides?.error || <><Loader2 className="w-4 h-4 animate-spin" /> Loading the slides…</>}
+            </div>
           ) : tab === 'student' && assignment?.file_paths?.asset_url ? (
             // A shelf copy keeps its designed HTML as a file, not inline (Phase 4).
             <iframe
@@ -480,15 +511,11 @@ export default function ArtifactPane({
       <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
-          {isDeck ? (
-            <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
-              To change these slides, change the sheet they came from and make slides again.
-            </span>
-          ) : isActivity ? (
+          {isActivity ? (
             <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
               Built from Lulia&apos;s drawing library; nothing is generated. For other parts, ask for a new one and list them.
             </span>
-          ) : chipsFor(artifact.output_template_id, assignment).map((chip) => (
+          ) : chipsFor(artifact.output_template_id, assignment, artifact.delivery).map((chip) => (
             <button
               key={chip.text}
               type="button"
@@ -536,7 +563,7 @@ export default function ArtifactPane({
               </button>
             </>
           ) : (
-            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this sheet under it.</span>
+            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this under it.</span>
           )}
           <button
             type="button"

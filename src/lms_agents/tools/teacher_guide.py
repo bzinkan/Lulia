@@ -764,7 +764,11 @@ def content_of(guide: dict, art: dict) -> dict:
 
 
 def event_name(work_order: dict | None) -> str:
-    """The job that makes a material: a guide has its own."""
+    """The job that makes a material: a guide has its own, and so do slides made straight from a topic (Phase 130)."""
+    from src.lms_agents.tools import topic_deck
+
+    if topic_deck.is_topic_deck(work_order):
+        return topic_deck.EVENT
     return EVENT if (work_order or {}).get("output_template_id") == TEMPLATE else "assignment/generation.requested"
 
 

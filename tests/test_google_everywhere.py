@@ -223,22 +223,24 @@ def test_create_enqueues_worksheet_artwork_only_when_chosen(world):
 def test_a_google_form_quiz_request_finds_a_quiz_and_remembers_google(world, google_on):
     out = turn(message="Google Form quiz on comparing fractions", class_id=CLASS_ID)
     msg = out["message"]
-    assert msg["kind"] == "find" and msg["actions"][0]["template_id"] == "quiz_test"
-    assert "tap Google Form above the sheet" in msg["text"] and world["enqueued"] == []
+    assert msg["kind"] == "make" and world["enqueued"][0][1]["output_template_id"] == "quiz_test"
+    assert "tap Google Form above the sheet" in msg["text"]
     ctx = world["threads"][out["thread_id"]]["context"]
     assert ctx["google"] == "form" and ctx["topic"] == "comparing fractions"
     made = turn(thread_id=out["thread_id"], action="make")
     assert made["message"]["kind"] == "make" and "tap Google Form" in made["message"]["text"]
-    assert world["enqueued"][0][1]["output_template_id"] == "quiz_test"
+    assert world["enqueued"][1][1]["output_template_id"] == "quiz_test"
 
 
 def test_the_page_choice_rides_along_and_a_named_format_still_wins(world, google_on):
     out = turn(message="exit ticket on comparing fractions", class_id=CLASS_ID, google="form")
-    assert out["message"]["actions"][0]["template_id"] == "exit_ticket"
+    assert world["enqueued"][0][1]["output_template_id"] == "exit_ticket"
     assert world["threads"][out["thread_id"]]["context"]["google"] == "form"
+    # Google Slides means slides, never a worksheet first (Phase 130): Lulia asks which kind
     slides = turn(message="comparing fractions", class_id=CLASS_ID, google="slides")
-    assert slides["message"]["actions"][0]["template_id"] == "worksheet"
-    assert "Google Slides" in slides["message"]["text"]
+    assert [a["template_id"] for a in slides["message"]["actions"]] == ["slide_deck", "student_slides"]
+    made = turn(thread_id=slides["thread_id"], action="make", template_id="slide_deck")
+    assert "tap Google Slides above them" in made["message"]["text"]
 
 
 def test_a_new_topic_without_google_leaves_the_google_choice_behind(world, google_on):
@@ -276,7 +278,9 @@ def test_google_slides_of_a_sheet_makes_the_slides_first(world, google_on, monke
         world["artifacts"][deck_id] = _artifact("complete", assignment_id=deck_id, output_template_id="slide_deck")
         return {"applied": True, "assignment_id": deck_id, "version": 2, "summary": "6 slides."}
     monkeypatch.setattr(deck_generator, "make_deck", _deck)
-    out = turn(thread_id=tid, message="google slides")
+    asked = turn(thread_id=tid, message="google slides")
+    assert asked["message"]["kind"] == "clarify" and [a["type"] for a in asked["message"]["actions"]] == ["slides", "student_slides"]
+    out = turn(thread_id=tid, message="make a google slides presentation of this")
     assert out["message"]["kind"] == "slides" and out["message"]["artifact_id"] == deck_id
     assert "Google Slides above them puts them in your Drive" in out["message"]["text"]
     on_deck = turn(thread_id=tid, message="make this a google doc")

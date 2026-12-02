@@ -172,7 +172,9 @@ def meta_from(work_order) -> dict:
         return getattr(work_order, key, None)
     if not work_order:
         return {}
-    return {"grade": get("grade_level"), "subject": get("subject"), "topic": get("topic") or get("original_prompt")}
+    subject = get("subject")
+    return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
+            "topic": get("topic") or get("original_prompt")}
 
 
 def look_for(meta: dict | None, theme) -> str | None:

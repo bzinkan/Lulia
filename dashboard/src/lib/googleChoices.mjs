@@ -6,11 +6,13 @@ export const GOOGLE_PLACES = {
   student_slides: 'Google Slides',
 };
 
-// The Create page's first screen: what the teacher is making it for.
+// The Create page's first screen: what the teacher is making it for. `google` is the save that waits for it, and
+// `template` the kind of slides made straight from the topic (Phase 130): no worksheet comes first.
 export const CREATE_GOOGLE_CHOICES = [
-  { id: 'form', label: 'Google Form quiz', hint: 'A quiz in Google Forms that marks itself' },
-  { id: 'slides', label: 'Google Slides', hint: 'Teaching slides from the sheet' },
-  { id: 'doc', label: 'Google Doc', hint: 'The sheet as a Doc you can edit' },
+  { id: 'form', google: 'form', label: 'Google Form quiz', hint: 'A quiz in Google Forms that marks itself' },
+  { id: 'slides_teach', google: 'slides', template: 'slide_deck', label: 'Google Slides to teach from', hint: 'Slides you show the class' },
+  { id: 'slides_students', google: 'slides', template: 'student_slides', label: 'Google Slides students fill in', hint: 'An assignment students type into' },
+  { id: 'doc', google: 'doc', label: 'Google Doc', hint: 'The sheet as a Doc you can edit' },
 ];
 
 const NOT_SHEETS = new Set(['label_diagram', 'interactive']);

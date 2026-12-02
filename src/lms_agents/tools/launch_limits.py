@@ -4,9 +4,10 @@ While billing is off (``LULIA_BILLING_ENABLED`` unset or 0) a teacher can make
 ``CREATE_DAILY_FRESH_CAP`` fresh sheets a day on Create (default 30) and build
 ``NEXT_WEEK_DAILY_PACK_CAP`` Next Week packs a day (default 10). A sheet is one
 sheet however many students it is printed for. Shelf copies, edits (refines,
-packets, study guides) and slide decks are unlimited: they cost cents or nothing.
-A fresh draft is an ``assignments`` row created today by the generation crew: no
-``source_assignment_id``, not part of a week's pack, not a shelf copy, not a deck,
+packets, study guides) and slides made from a sheet are unlimited: they cost cents or
+nothing. Slides made straight from a topic (Phase 130) cost what a sheet does and count.
+A fresh draft is an ``assignments`` row created today by a job: no
+``source_assignment_id``, not part of a week's pack, not a shelf copy, not a deck of a sheet,
 ``generating`` or ``complete`` (a failed draft is not charged). A pack counts as
 one pack, never against Create. Both counts reset at the server's midnight. Once
 billing is on this module stands aside; the tiers decide.
@@ -23,7 +24,7 @@ FRESH_DRAFTS_TODAY_SQL = (
     "WHERE teacher_id = %s::uuid AND created_at >= date_trunc('day', NOW()) "
     "AND source_assignment_id IS NULL AND plan_id IS NULL "
     "AND status IN ('generating', 'complete') AND prepared_at IS NULL "
-    "AND COALESCE(output_template_id, '') <> 'slide_deck' "
+    "AND (COALESCE(output_template_id, '') <> 'slide_deck' OR work_order->>'deck_from' = 'topic') "
     "AND COALESCE(file_paths->>'source', '') <> 'worksheet_library'"
 )
 # A week that was started over still counts: its sheets were made. Building the same plan
@@ -67,7 +68,7 @@ def pack_cap() -> int:
 def friendly_message(cap: int) -> str:
     return (
         f"You have made {cap} fresh sheets today, which is the free-launch limit. Next Week packs, shelf sheets, "
-        "edits, packets, study guides and slides don't count, and the count resets at midnight."
+        "edits, packets, study guides and slides made from a sheet don't count, and the count resets at midnight."
     )
 
 
