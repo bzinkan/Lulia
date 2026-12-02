@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayNames, daysBefore, firstDay, planStart, replacedText, replacing, weekDates, weekdaysBefore } from '../src/lib/startOver.mjs';
+import { dayInWeek, dayNames, daysBefore, daysFrom, firstDay, planStart, replacedText, replacing, weekDates, weekdaysBefore } from '../src/lib/startOver.mjs';
 
 const MON = '2026-11-30';
 const built = { built: true, days: [
@@ -39,4 +39,29 @@ test('a preview replaces from the day chosen, else from its own first day', () =
   assert.equal(planStart({ replace_from: '2026-12-01' }, days, MON), '2026-12-01');
   assert.equal(planStart({}, days, MON), '2026-12-02');
   assert.equal(planStart({}, [], MON), MON);
+});
+
+// Phase 137: the teaching days count from the week's first day, not from its Monday.
+test('three teaching days from Wednesday are Wednesday to Friday', () => {
+  const week = weekDates(MON);
+  assert.deepEqual(daysFrom(week, '2026-12-02', 3), { available: 3, count: 3, span: 5, days: ['2026-12-02', '2026-12-03', '2026-12-04'] });
+  assert.deepEqual(daysFrom(week, '2026-12-02', 5), { available: 3, count: 3, span: 5, days: ['2026-12-02', '2026-12-03', '2026-12-04'] });
+  assert.deepEqual(daysFrom(week, '2026-12-02', 2), { available: 3, count: 2, span: 4, days: ['2026-12-02', '2026-12-03'] });
+  assert.deepEqual(daysFrom(week, MON, 3), { available: 5, count: 3, span: 3, days: ['2026-11-30', '2026-12-01', '2026-12-02'] });
+  assert.deepEqual(daysFrom(week, '2026-12-04', 5).days, ['2026-12-04']);
+});
+
+test('a calendar with a day off counts school days from the first day', () => {
+  const calendar = ['2026-12-04', '2026-11-30', '2026-12-01', '2026-12-03'];      // no school on Wednesday
+  assert.deepEqual(daysFrom(calendar, '2026-12-02', 5), { available: 2, count: 2, span: 4, days: ['2026-12-03', '2026-12-04'] });
+  assert.deepEqual(daysFrom(calendar, '2026-12-01', 2), { available: 3, count: 2, span: 3, days: ['2026-12-01', '2026-12-03'] });
+  assert.deepEqual(daysFrom([], MON, 5), { available: 0, count: 0, span: 0, days: [] });
+  assert.deepEqual(daysFrom(['2026-11-30'], '2026-12-02', 5), { available: 0, count: 0, span: 1, days: [] });
+});
+
+test('a first day outside the week is its Monday', () => {
+  assert.equal(dayInWeek(MON, '2026-12-03'), '2026-12-03');
+  assert.equal(dayInWeek(MON, '2026-12-05'), MON);
+  assert.equal(dayInWeek(MON, '2026-11-27'), MON);
+  assert.equal(dayInWeek(MON, null), MON);
 });

@@ -22,6 +22,22 @@ export function firstDay(weekDate, today) {
   return weekDates(weekDate).includes(today) ? today : weekDate;
 }
 
+/** `first` when it is a weekday of the week that starts on `weekDate`, else that Monday. */
+export function dayInWeek(weekDate, first) {
+  return weekDates(weekDate).includes(first) ? first : weekDate;
+}
+
+/** The days a week plans from its first day (Phase 137). `dates` are the week's school days; `count` is how many
+ * the teacher asked for. `span` counts from the week's first school day to the last day planned: the days before
+ * the first one are sent too, so a lesson that began on them keeps its day number, and the server drops them. */
+export function daysFrom(dates, first, count) {
+  const sorted = [...dates].sort();
+  const before = sorted.filter((date) => date < first).length;
+  const available = sorted.length - before;
+  const n = Math.max(0, Math.min(count, available));
+  return { available, count: n, span: before + n, days: sorted.slice(before, before + n) };
+}
+
 /** The weekdays a week started over from `from` leaves alone. */
 export function weekdaysBefore(weekDate, from) {
   return weekDates(weekDate).filter((date) => date < from);

@@ -561,7 +561,8 @@ def preview_next_week(
         options = _pacing_options(req.class_id, teacher_id, week_start)
         if options is None:
             return JSONResponse({"error": "This class's pacing map is unavailable. Refresh your choices."}, status_code=409)
-        picked = {str(day.lesson_id) for day in req.pacing.days}
+        # The days before the first day are sent only to count a lesson's days (Phase 137): their standards are not needed.
+        picked = {str(day.lesson_id) for day in req.pacing.days if starts is None or day.date >= starts}
         if any(lesson["id"] in picked and lesson_standards.needs_match(lesson) for lesson in options["lessons"]):
             # The page asks when it opens; this catches a week built before that answer came back.
             lesson_standards.match_lessons(req.class_id, teacher_id, sorted(picked))
