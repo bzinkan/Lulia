@@ -18,7 +18,7 @@ from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_pla
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
-    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, textbook_match, week_replace,
+    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, textbook_match, week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
@@ -127,6 +127,21 @@ class KeepBuiltRequest(BaseModel):
     week_start: date
 
 
+class RecapAnswer(BaseModel):
+    lesson_id: str = Field(min_length=1, max_length=80)
+    outcome: Literal["done", "more", "not_taught", "drop"]
+    days: int = Field(default=1, ge=1, le=week_recap.MAX_MORE_DAYS)
+
+
+class RecapRequest(BaseModel):
+    """How a week went, a lesson at a time (Phase 131)."""
+    class_id: UUID
+    week_start: date
+    lessons: list[RecapAnswer] = Field(default_factory=list, max_length=20)
+    move_later: bool = True
+    dry_run: bool = False         # show what would move and keep nothing
+
+
 class MatchStandardsRequest(BaseModel):
     class_id: UUID
     lesson_ids: list[UUID] = Field(min_length=1, max_length=20)
@@ -231,6 +246,8 @@ def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> 
     if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source")) and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+    # The dates as the weeks before went, not only as the calendar has them (Phase 131).
+    pacing_map = week_recap.with_answers(pacing_map, teacher_id, class_id, week_start)
     result = pacing_week.pacing_options(pacing_map, [
         week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible
     ])
@@ -244,6 +261,37 @@ def _pacing_result(operation, *args):
         return operation(*args)
     except PacingProblem as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+def _recap_result(operation, *args, **kwargs):
+    try:
+        return _pacing_result(lambda: operation(*args, **kwargs))
+    except week_recap.RecapProblem as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/recap")
+def get_recap(class_id: UUID, week_start: date, today: date | None = None, teacher_id: str = Depends(require_teacher)):
+    """The week before ``week_start`` for the teacher to look back on (Phase 131). ``recap`` is null when there is
+    nothing to ask. No model call."""
+    _class_for_teacher(str(class_id), teacher_id)
+    if week_start.weekday() != 0:
+        raise HTTPException(status_code=400, detail="Choose the Monday of the week you want to plan.")
+    server = date.today()
+    # The teacher's own date, within a day of the server's: their Friday evening is the server's Saturday.
+    now = today if today and abs((today - server).days) <= 1 else server
+    return {"recap": _recap_result(week_recap.get, str(class_id), teacher_id, week_start, now)}
+
+
+@router.put("/recap")
+def put_recap(req: RecapRequest, teacher_id: str = Depends(require_teacher)):
+    """Keep how a week went, or show what that would move (``dry_run``). No model call."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    if req.week_start.weekday() != 0:
+        raise HTTPException(status_code=400, detail="Choose the Monday of the week you are looking back on.")
+    return {"recap": _recap_result(
+        week_recap.save, str(req.class_id), teacher_id, req.week_start,
+        [item.model_dump() for item in req.lessons], req.move_later, dry_run=req.dry_run)}
 
 
 @router.post("/lesson-standards/match")
@@ -538,6 +586,7 @@ def preview_next_week(
             "pacing_revision": options["revision"],
             "pacing_days": refs,
             "lesson_before": pacing_week.lesson_before(options, refs),
+            "last_week": week_recap.for_planner(req.class_id, teacher_id, week_start),
         }
         selected_days = list(refs)
     elif req.unit_id or req.standards or (req.note or "").strip():
@@ -643,6 +692,7 @@ def reopened_preview(row: dict) -> dict:
         "class_id": str(row["class_id"]),
         "chat": data.get("chat") or [],
         "can_undo": bool(undo),
+        **({"before_recap": True} if row.get("before_recap") else {}),      # the lessons moved after this was built
     }
 
 
@@ -663,7 +713,11 @@ async def latest_next_week(
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute(
-            """SELECT plan_id, class_id, status, duration_type, week_start_date, plan_data
+            """SELECT plan_id, class_id, status, duration_type, week_start_date, plan_data,
+                      status = 'suggested' AND EXISTS (
+                          SELECT 1 FROM class_week_recaps r WHERE r.class_id = lesson_plans.class_id
+                             AND r.week_start < lesson_plans.week_start_date
+                             AND r.moved_at::timestamp > lesson_plans.created_at) AS before_recap
                  FROM lesson_plans
                 WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND duration_type = 'week'
                   AND week_start_date IS NOT NULL AND status <> 'discarded'

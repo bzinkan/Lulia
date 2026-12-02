@@ -1,6 +1,7 @@
 import PacingLessonReference from './PacingLessonReference.jsx';
 import LessonStandards from './next-week/LessonStandards.jsx';
 import { lessonOnDay } from '../lib/hmhMatch.mjs';
+import { dayNumbers } from '../lib/weekRecap.mjs';
 
 const schoolDate = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
@@ -14,6 +15,8 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
     </option>
   ));
 
+  const numbers = dayNumbers(slots, lessonsById);
+
   if (!slots.length) {
     return <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>There are no teaching days on the calendar this week.</p>;
   }
@@ -23,9 +26,10 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
       <legend className="text-[12px] font-bold mb-2" style={{ color: 'var(--text-mid)' }}>Lessons by day</legend>
       {slots.map(slot => {
         const lesson = lessonsById.get(slot.lesson_id);
-        // A lesson the calendar gives several days says which of them this is (Phase 83).
-        const dates = lesson?.planned_dates || [];
-        const dayOf = dates.includes(slot.date) ? `Day ${dates.indexOf(slot.date) + 1} of ${dates.length}` : null;
+        // A lesson over several days says which of them this is (Phase 83), counted from the days it was really
+        // given (Phase 131).
+        const day = numbers[slot.date];
+        const dayOf = day && day.total > 1 ? `Day ${day.number} of ${day.total}` : null;
         return (
           <div key={slot.date} className="grid sm:grid-cols-[minmax(74px,auto)_1fr] gap-2 rounded-xl p-2.5"
             style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
@@ -41,8 +45,8 @@ export default function PacingSchedule({ pacing, slots, onLessonChange, disabled
               </select>
               {lesson && (
                 <div className="mt-1.5 space-y-1">
-                  {dayOf && <p className="text-[12px] font-bold" style={{ color: 'var(--coral)' }}>{dayOf}</p>}
-                  <PacingLessonReference lesson={dayOf ? lessonOnDay(lesson, dates.indexOf(slot.date) + 1, dates.length) : lesson} />
+                  {dayOf && <p className="text-[12px] font-bold" style={{ color: 'var(--coral)' }}>{dayOf}{day.extra ? ', an extra day' : ''}</p>}
+                  <PacingLessonReference lesson={dayOf ? lessonOnDay(lesson, day.number, day.total) : lesson} />
                   {lesson.objective && <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>}
                   <LessonStandards codes={lesson.target_standards} from={lesson.standards_from} known={pacing.standards}
                     finding={findingStandards && lesson.needs_standards} disabled={disabled}

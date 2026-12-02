@@ -22,9 +22,11 @@ import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
 import ChangeBox from '@/components/next-week/ChangeBox';
+import WeekRecap from '@/components/next-week/WeekRecap';
 import { dayNames, daysBefore, planStart, replacing, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
+import { weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
@@ -172,15 +174,26 @@ function NextWeek() {
   const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
+  const [visit, setVisit] = useState(0);
+  const shownWeek = useRef(weekStart);
 
   useEffect(() => {
+    // A link to another week while the page is open ("Plan next week" in Lulia's list) goes to that week.
+    const named = weekNamed(params.get('week'));
+    if (named && shownWeek.current === weekStart && iso(named) !== iso(weekStart)) {
+      cameBackTo.current = shownWeek.current = named;
+      setWeekStart(named);
+      setVisit(n => n + 1);
+      return;
+    }
+    shownWeek.current = weekStart;
     const url = new URL(window.location.href);
     if (iso(weekStart) === iso(planningWeek())) url.searchParams.delete('week');
     else url.searchParams.set('week', iso(weekStart));
     if (url.href !== window.location.href) window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   }, [weekStart, params]);
 
-  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
+  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
     weekStart={weekStart} setWeekStart={setWeekStart} cameBackTo={cameBackTo} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
 }
 
@@ -374,10 +387,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const usePacing = Boolean(pacing && preferPacing);
   const availableDayCount = usePacing ? pacing.days.length : 5;
   const selectedDayCount = Math.min(days, availableDayCount);
-  const pacingSlots = usePacing ? pacing.days.slice(0, selectedDayCount).map(slot => ({
-    date: slot.date,
-    lesson_id: Object.hasOwn(lessonChoices, slot.date) ? lessonChoices[slot.date] : slot.lesson_id,
-  })) : [];
+  const pacingSlots = usePacing ? weekSlots(pacing, selectedDayCount, lessonChoices, plan) : [];
   const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
   const openLessons = usePacing ? lessonsToMatch(pacing, selectedPacingSlots) : [];
   const openLessonsKey = openLessons.join(',');
@@ -490,9 +500,18 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setChangedSheets([]);
   }
 
+  // The other days keep what they show: a reopened week's lessons come from its plan, which this clears.
   function changePacedLesson(date, lessonId) {
-    setLessonChoices(prev => ({ ...prev, [date]: lessonId }));
+    setLessonChoices({ ...Object.fromEntries(pacingSlots.map(slot => [slot.date, slot.lesson_id])), [date]: lessonId });
     resetPreview();
+  }
+
+  // The lessons follow how last week went (Phase 131). A preview built before that stays, and says it is older.
+  function recapSaved(moved) {
+    if (!moved) return;
+    setPlan(prev => (prev ? { ...prev, before_recap: true } : prev));
+    setFocus(null);
+    setFocusRefresh(value => value + 1);
   }
 
   function changeFocusMode() {
@@ -864,6 +883,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
       )}
 
+      {!pack && built && built.week === weekDate && !built.built && (
+        <WeekRecap classId={activeClassId} weekDate={weekDate} disabled={planningBusy} onSaved={recapSaved} />
+      )}
+
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
       {pendingEvidence && (
         <section className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-4" aria-label="Pending planning evidence">
@@ -1191,7 +1214,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Preview
               </h2>
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-                {pack ? 'This is the week you built.' : 'Review the week, then approve to build materials.'}
+                {pack ? 'This is the week you built.' : plan?.before_recap
+                  ? 'You answered how last week went after this was built. Build the preview again and it will follow the new dates.'
+                  : 'Review the week, then approve to build materials.'}
                 {keptDays.length > 0 && ` ${dayNames(keptDays)} ${keptDays.length === 1 ? 'keeps' : 'keep'} what you built before; see your Calendar.`}
               </p>
             </div>

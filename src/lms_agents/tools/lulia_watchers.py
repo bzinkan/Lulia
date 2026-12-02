@@ -389,7 +389,8 @@ def _next_week_items(cur, teacher_id: str, classes: list[dict], today: date) -> 
                 "class_id": cls["class_id"], "title": cls["name"],
                 "body": f"Next week is not planned yet ({monday.strftime('%b')} {monday.day}).",
                 "note_line": f"{cls['name']} has no plan for next week.",
-                "action": {"type": "link", "label": "Plan next week", "href": "/next-week"},
+                # It names the week: before Friday afternoon Next Week opens on the one under way.
+                "action": {"type": "link", "label": "Plan next week", "href": f"/next-week?week={monday.isoformat()}"},
                 "facts": {"monday": monday.isoformat()},
             })
     return out

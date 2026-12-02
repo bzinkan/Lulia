@@ -84,9 +84,9 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
                 "that phase \"Direct Instruction\" and say in it the one example to model and the numbers or text it uses."
             )
         lines.append(
-            "- MATERIALS: give a worksheet on the first day of a lesson (a lesson over several days shares it), an "
+            "- MATERIALS: give a worksheet on a lesson's first day this week (its other days this week share it), an "
             "exit ticket to close every lesson day, and a quiz instead of the exit ticket on a test day. When "
-            "student_slides is available, the first day of a lesson also gets one: a separate Chromebook activity "
+            "student_slides is available, that same day also gets one: a separate Chromebook activity "
             "students type answers into, with questions of its own. Do not plan teaching slides."
         )
     return "\n".join(lines) + "\n"

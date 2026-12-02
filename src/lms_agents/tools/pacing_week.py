@@ -1,9 +1,11 @@
 """Choose dates and bind each generated day to its teacher-selected pacing lesson."""
 
+import re
+from collections import Counter
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 
-from src.lms_agents.tools import textbook_sheets
+from src.lms_agents.tools import textbook_sheets, week_recap
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri")
 
@@ -71,6 +73,10 @@ def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
             pending_slots.extend([lesson["id"]] * min(remaining, len(eligible_dates)))
             if len(pending_slots) >= len(eligible_dates):
                 break
+    if eligible_dates:
+        monday = _monday(min(eligible_dates))
+        for lesson in lessons:
+            lesson["days_before"] = week_recap.days_before(lesson, monday)
     return {
         "revision": pacing_map["revision"],
         "program": pacing_map["program"],
@@ -83,14 +89,19 @@ def pacing_options(pacing_map: dict, eligible_dates: list[date]) -> dict:
     }
 
 
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
 def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
     if revision != options["revision"]:
         raise PacingConflict("The pacing map changed. Review the new week before building a preview.")
     lessons = {lesson["id"]: lesson for lesson in options["lessons"]}
-    counters = {lesson_id: lesson.get("periods_taught", 0) for lesson_id, lesson in lessons.items()}
     eligible = {item["date"] for item in options["days"]}
     picked: dict[str, dict] = {}
-    for slot in sorted(slots, key=lambda item: item["date"]):
+    slots = sorted(slots, key=lambda item: item["date"])
+    chosen, counters = Counter(slot["lesson_id"] for slot in slots), {}
+    for slot in slots:
         day = slot["date"]
         lesson = lessons.get(slot["lesson_id"])
         if day not in eligible:
@@ -99,13 +110,16 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
             raise PacingConflict("A lesson is no longer available. Review your choices before building a preview.")
         if day in picked:
             raise ValueError("Choose one lesson for each school day.")
-        counters[lesson["id"]] += 1
-        dates = lesson.get("planned_dates") or []
-        # A lesson the calendar dates on this very day is on its own day of the lesson (Phase 83).
-        period = dates.index(day) + 1 if day in dates else counters[lesson["id"]]
+        # A day's number counts the lesson's days before this week and the ones chosen this week, never its place on
+        # the calendar: a lesson picked again on Monday once came back as day 1, and one that lost its Monday to it
+        # began on day 2 (Phase 131).
+        before = lesson.get("days_before", lesson.get("periods_taught", 0))
+        counters[lesson["id"]] = counters.get(lesson["id"], before) + 1
+        period = counters[lesson["id"]]
         picked[day] = {
             "date": day, "lesson_id": lesson["id"], "program": options["program"], "edition": options["edition"],
-            "period_number": period, "estimated_periods": lesson["periods"],
+            "period_number": period, "estimated_periods": max(lesson["periods"], before + chosen[lesson["id"]]),
+            **({"carried_over": True} if period > lesson.get("base_periods", lesson["periods"]) else {}),
             **{key: deepcopy(lesson.get(key)) for key in (
                 "unit_name", "title", "objective", "hmh_url", "kind", "target_standards", "review_standards",
                 "i_can", "textbook", "book_pages", "hmh_pieces", "hmh_own", "standards_from",
@@ -115,7 +129,44 @@ def resolve_pacing(options: dict, revision: int, slots: list[dict]) -> dict:
         _textbook_day(picked[day])
     if not picked:
         raise ValueError("Choose at least one day and lesson.")
+    for day, ref in picked.items():
+        if later := _coming(options["lessons"], ref["lesson_id"], day, {d: r["lesson_id"] for d, r in picked.items()}):
+            ref["comes_later"] = later
     return {WEEKDAYS[date.fromisoformat(day).weekday()]: ref for day, ref in picked.items()}
+
+
+MAX_COMING = 5
+_NO_NEW_SKILL = re.compile(r"\b(?:review|test|quiz|games?|project|catch[- ]?up)\b", re.I)
+
+
+def _letters(text) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _coming(lessons: list[dict], lesson_id: str, day: str, chosen: dict[str, str]) -> list[dict]:
+    """The next lessons a class has not reached on a day (Phase 131): the ones chosen later in the week, then the ones
+    dated after it, or the ones that follow in a map with no dates. Review and test days name no skill of their own."""
+    reached = {owner for when, owner in chosen.items() if when <= day}
+    by_id = {lesson["id"]: lesson for lesson in lessons}
+    after = [by_id[owner] for when, owner in sorted(chosen.items()) if when > day]
+    dated = sorted((dates[0], index) for index, lesson in enumerate(lessons) if (dates := week_recap.lesson_dates(lesson)))
+    if dated:
+        after += [lessons[index] for when, index in dated if when > day]
+    else:
+        at = next((index for index, lesson in enumerate(lessons) if lesson["id"] == lesson_id), len(lessons))
+        after += [lesson for lesson in lessons[at + 1:] if lesson.get("status") == "pending"]
+    out, seen = [], set()
+    today = _letters((by_id.get(lesson_id) or {}).get("title"))
+    for lesson in after:
+        title = str(lesson.get("title") or "")
+        if lesson["id"] in reached or lesson["id"] in seen or _letters(title) == today or lesson.get("left_out") or lesson.get("kind") == "assessment" \
+                or _NO_NEW_SKILL.search(title) or week_recap.is_event(title):
+            continue
+        seen.add(lesson["id"])
+        out.append({"title": title, "textbook": (lesson.get("textbook") or {}).get("title"), "source": lesson.get("source")})
+        if len(out) == MAX_COMING:
+            break
+    return out
 
 
 def _textbook_day(ref: dict) -> None:
@@ -170,6 +221,13 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
         value = (ref.get("textbook") or {}).get("title") if key == "title" else ref.get("i_can")
         return hide(" ".join(str(value).split())[:300]) if value else fallback
 
+    def coming(ref):
+        """The names of lessons still to come. A Drive lesson's own words only when names can be hidden."""
+        titles = [hide(" ".join(str(item["textbook"]).split())[:160]) if item.get("textbook")
+                  else "" if item.get("source") == "google_drive" and not drive_text else hide(item.get("title") or "")
+                  for item in ref.get("comes_later") or []]
+        return list(dict.fromkeys(title for title in titles if title))
+
     return {
         day: {
             "date": ref["date"],
@@ -182,6 +240,8 @@ def pacing_model_days(refs: dict, hide, *, drive_text: bool = False) -> dict:
             "estimated_periods": ref["estimated_periods"],
             "target_standards": ref.get("target_standards") or [],
             "review_standards": ref.get("review_standards") or [],
+            **({"carried_over": True} if ref.get("carried_over") else {}),
+            **({"comes_later": later} if (later := coming(ref)) else {}),
             **({"from_textbook": textbook_lines(ref)} if textbook_lines(ref) else {}),
             **({"lulia_sheets": textbook_sheets.planner_lines(ref)} if textbook_sheets.of_lesson(ref) else {}),
         }
@@ -203,6 +263,8 @@ def lesson_before(options: dict, refs: dict) -> dict | None:
         at -= 1
     if at < 0:
         return None
+    while at > 0 and lessons[at].get("left_out"):       # nobody was taught it, so no warm-up reviews it
+        at -= 1
     lesson = lessons[at]
     return {"date": first["date"], "period_number": 1, "estimated_periods": lesson.get("periods") or 1,
             **{key: deepcopy(lesson.get(key)) for key in (
@@ -223,6 +285,41 @@ def lesson_before_words(ref: dict | None, hide, *, drive_text: bool = False) -> 
     return {"topic": shown["title"], "standards": standards}
 
 
+COMING_RULE = (
+    "comes_later names lessons this class has not reached on that day. Do not teach, preview, model or ask for those "
+    "skills on that day, in the lesson, its sheets or its exit ticket. The later days of a lesson that takes several go "
+    "deeper into its own skill with new numbers, models or situations, never on to a lesson listed in comes_later. ")
+CARRIED_RULE = (
+    "A day marked carried_over is an extra day the teacher asked for because the class did not finish that lesson. Do "
+    "not start the lesson again: find what students still miss, model it another way with new numbers, and give more "
+    "practice on the same skill. Its sheets are new ones made for that day: never send students back to a sheet from "
+    "the week before. ")
+
+
+def last_week_section(week: dict | None) -> str:
+    text = ""
+    if lines := (week or {}).get("lines"):
+        text += ("\nHOW LAST WEEK WENT (the teacher's answers, and class averages of graded work):\n"
+                 + "\n".join(f"- {line}" for line in lines)
+                 + "\nUse it to choose what the warm-ups review and what to model again. Keep to the lessons above.")
+    if titles := (week or {}).get("titles"):
+        text += ("\nLAST WEEK'S LESSONS WERE CALLED: " + "; ".join(titles)
+                 + ". Use other situations and settings this week.")
+    return text
+
+
+def last_week_words(week: dict | None, hide, *, drive_text: bool = False) -> dict:
+    """The week before, for the planner (Phase 131): a line a lesson with what the teacher answered and the class's
+    averages, and what its days were called. Under the same rule for a Drive lesson's words. Never a student."""
+    lines = []
+    for row in (week or {}).get("lessons") or []:
+        title = (row.get("textbook") or {}).get("title") or row.get("title") or ""
+        if row.get("source") == "google_drive" and not drive_text and not (row.get("textbook") or {}).get("title"):
+            title = "A lesson"
+        lines.append(f"{hide(title)}: {row['how']}." + (f" {row['results']}." if row.get("results") else ""))
+    return {"lines": lines, "titles": [hide(title) for title in (week or {}).get("titles") or []]}
+
+
 def bind_pacing_day(day: dict, ref: dict, instructional: dict) -> dict:
     """Fix the model's day, citations, and material scope to the saved lesson."""
     day = deepcopy(day)
@@ -232,8 +329,12 @@ def bind_pacing_day(day: dict, ref: dict, instructional: dict) -> dict:
         "topic": instructional["title"],
         "objective": instructional["objective"],
         "standards": list(codes),
-        "pacing_lesson": deepcopy(ref),
+        "pacing_lesson": {key: deepcopy(value) for key, value in ref.items() if key != "comes_later"},
     })
+    # Skills the class has not reached yet, for the day's sheets to keep off (Phase 131).
+    day.pop("comes_later", None)
+    if instructional.get("comes_later"):
+        day["comes_later"] = list(instructional["comes_later"])
     for phase in day.get("procedures") or []:
         proposed = phase.get("standards_addressed") or []
         phase["standards_addressed"] = [code for code in codes if code in proposed] or list(codes)

@@ -1,5 +1,24 @@
 # Changelog
 
+## Phase 131 — How did this week go? (2026-12-01)
+
+Brian, in his first week of real use: "this all kind of links together... After this week is up how does Next Week work?" Read and run on his own calendar, each week started on the calendar's dates as if the one before had gone to plan. A lesson picked again on Monday was planned as day 1 of 2, the lesson it pushed out began on day 2 with day 1 never taught, and nothing after it moved. The planner was told the week's lessons and the one before, never the ones after, so his December 4 was "Regrouping to Subtract" while his calendar has "Borrowing from the whole" on the 11th.
+
+- **How did this week go?** When Next Week opens on a week not built yet, it lists the lessons of the week before with their days and, beside each, its graded sheets as class averages (approved papers only). One tap a lesson: Finished, Needs another day (one to five), Didn't get to it, Leave it out. A lesson with days still to come is On track or Finished early. "Everything went as planned" is one button. Nothing is required, nothing is built, and no model is called.
+- **The later lessons move.** A lesson that needs another day takes the next school day and pushes the rest one day each. Days off are passed over, an empty school day takes up the move, and a dated event (a party, MAP testing, MASS) stays. The new dates show before they are kept, and the teacher can leave the later lessons where they are and fit it in.
+- **Only Lulia's dates move.** The answers are kept by class and week (`class_week_recaps`, alembic 0057) and the weeks after are worked out from the calendar and the answers each time (`tools/week_recap.py`). The pacing map's dates and the Google calendar are never rewritten, Change takes an answer back, a Drive update keeps the answers, and a day the teacher has since added in Drive is not added twice. Curriculum's pacing list shows the lesson's progress.
+- **Suggested answers** come from code: a snow day is a day still owed, and a calendar lesson the built week left out was not taught.
+- **A day's number counts real days.** Day 3 of 3 is the lesson's days before the week plus the ones chosen in it, on the page and in the plan, with or without answers (`resolve_pacing`, `dayNumbers`). An extra day says so, and the planner re-teaches it another way instead of starting it again.
+- **The planner sees what comes after.** Each day names the lessons the class has not reached (`comes_later`): none may be taught, previewed or asked for, and a lesson's second day goes deeper into its own skill. A day's sheets get the same list, so their briefs rule those skills out. Review, test and event days name no skill. The planner is also told how last week went, and what its days were called, so it uses other situations. A Drive lesson's words go only where a class list can hide names, as before.
+- **A reopened week keeps its lessons.** The day dropdowns went back to the calendar; they show what the week was planned with, so Start this week over starts from that. A preview built before the answers says it is older.
+- **Plan next week, from Thursday.** The reminder opened the week under way until Friday at 3. It names its week now, and a link to another week works while the page is open.
+
+Not changed: a week planned from a unit or standards has no dated lessons, so nothing is asked. Standards are marked taught by the teacher's tap alone (decision 46). A two-day lesson still gets its worksheet on the first day only.
+
+Measured on the dev models with a made-up Ohio class and the wording of Brian's calendar: the week of November 30 planned three times each way. Before, all three taught mixed numbers on Wednesday and regrouping on Friday; after, none did. With Subtracting fractions given another day, December 7 was planned as day 3 of 3 with new problems and its own new worksheet, and the sheets' briefs ruled out mixed numbers and borrowing. Run in a browser at desktop and phone width: answering, the dates shown first, Change, Cancel, leaving the later lessons, an older preview, a reload, and a link to another week. Not checked: the live site, Brian's own class, and a real Drive update after answers.
+
+Tests: `tests/test_week_recap.py` (29), `dashboard/tests/weekRecap.test.mjs` (6).
+
 ## Phase 129 — A click on a class enters that class, whole (2026-12-01)
 
 Brian had a 5 Mathematics sheet open, clicked 5th Grade Science, and the math sheet stayed under the science tab: "when i click on a different class environment it should take me to entirely to that class environment. no leakage." A tab only moved a highlight and a remembered class; each page was left to notice, and many did not.
