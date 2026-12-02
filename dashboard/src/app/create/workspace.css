@@ -39,7 +39,10 @@
 .cw-starters > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .cw-starters button { border: 1px solid var(--border); color: var(--text-mid); background: var(--cream); border-radius: 99px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
 .cw-starters button:hover, .cw-button:not(:disabled):hover, .cw-thread-row:hover { background: #f1e8da; }
-.cw-google button.cw-on, .cw-google button.cw-on:hover { background: var(--coral); border-color: var(--coral); color: white; }
+.cw-none { margin-left: auto; flex: none; border: 1px solid var(--border); color: var(--text-mid); background: var(--cream); border-radius: 99px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
+.cw-none + .cw-submit { margin-left: 0; flex: none; }
+.cw-none:hover { background: #f1e8da; }
+.cw-none.cw-on, .cw-none.cw-on:hover, .cw-google button.cw-on, .cw-google button.cw-on:hover { background: var(--coral); border-color: var(--coral); color: white; }
 .cw-own { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
 .cw-own > div { align-items: center; gap: 6px 10px; }
 .cw-own button { display: inline-flex; align-items: center; gap: 6px; }
@@ -93,8 +96,10 @@
   .cw-layout, .cw-viewing { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 639px) {
-  .cw-toolbar { padding: 9px 10px; gap: 6px; }
-  .cw-toolbar select { max-width: 43%; }
+  .cw-toolbar { padding: 9px 10px; gap: 6px; flex-wrap: wrap; }
+  .cw-toolbar select { max-width: 46%; }
+  .cw-toolbar label { flex-basis: 100%; }
+  .cw-new { margin-left: 0; }
   .cw-button { padding: 7px 8px; }
   .cw-new { font-size: 12px; }
   .cw-layout { padding: 9px; }

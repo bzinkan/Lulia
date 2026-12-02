@@ -1405,6 +1405,31 @@ CREATE TABLE IF NOT EXISTS class_lesson_textbook (
     PRIMARY KEY (class_id, lesson_key)
 );
 
+-- How a class's week went, a lesson at a time (Phase 131, alembic 0057): the teacher's answers, and whether the later
+-- lessons moved. The weeks after are worked out from the calendar and these; the pacing map's dates are never rewritten.
+CREATE TABLE IF NOT EXISTS class_week_recaps (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    week_start DATE NOT NULL,
+    answers JSONB NOT NULL DEFAULT '[]'::jsonb,
+    move_later BOOLEAN NOT NULL DEFAULT TRUE,
+    moved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, week_start)
+);
+
+-- Which of the state's standards each HMH lesson teaches (Phase 132, alembic 0058): Lulia's match or the teacher's choice.
+CREATE TABLE IF NOT EXISTS class_textbook_standards (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    lesson_key TEXT NOT NULL,
+    codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source TEXT NOT NULL CHECK (source IN ('lulia', 'teacher')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, lesson_key)
+);
+
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;
 

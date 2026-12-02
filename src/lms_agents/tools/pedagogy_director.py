@@ -502,6 +502,12 @@ def _build_user_prompt(
         "field for a sheet inside that boundary. Do not ask for anything outside it.\n"
     ) if topic else "\nThe work order names no Topic: set topic_scope.topic to null and leave its lists empty.\n"
 
+    if later := [str(title) for title in work_order.get("later_lessons") or [] if str(title).strip()]:
+        topic_rule += (
+            "NOT TAUGHT YET: this class reaches these lessons later: " + "; ".join(later) + ". Put each skill of theirs "
+            "that the Topic does not itself name under topic_scope.excludes, and require nothing that needs it.\n"
+        )
+
     kb_section = ""
     if kb_chunks:
         kb_section = "\n\nTEACHER CURRICULUM CHUNKS (from RAG KB — ground your brief in this source):\n"
@@ -555,6 +561,9 @@ for review. The curriculum_context section of your brief should reflect this."""
     else:
         curriculum_section = "\n\nCURRICULUM POSITION: (no curriculum set for this class — generate from standards alone)\n"
 
+    from src.lms_agents.tools import grade_line, sheet_level
+    limits = grade_line.writer_block(curriculum_output.get("grade_line")) + sheet_level.writer_block(work_order)
+
     return f"""Generate a Pedagogy Brief for the following assignment request.
 
 WORK ORDER:
@@ -566,6 +575,7 @@ WORK ORDER:
 {topic_rule}
 {standards_label}
 {standards_text}
+{limits}
 {kb_section}
 {class_section}
 {curriculum_section}

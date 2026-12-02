@@ -32,6 +32,12 @@ LAYOUT = 1                 # raise when the layout changes, so cached files are 
 PASSAGE_CHARS = 900        # about what one slide holds at a readable size
 
 
+# Told to the writer after the Topic, so every question can be answered by typing. Never shown to a teacher
+# (dashboard/src/lib/materialView.mjs takes it off the topic line).
+WRITER_NOTE = ("(a Chromebook slides activity: students answer every question by typing a short answer; no drawing, "
+               "circling or matching)")
+
+
 class StudentSlidesUnavailable(RuntimeError):
     """The row has no stored questions to put on slides."""
 

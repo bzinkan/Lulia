@@ -206,10 +206,75 @@ def test_standards_subject_uses_the_table_vocabulary():
 
 
 # ---------------------------------------------------------------------------
-# 2. A topic turn returns codes and shelf cards without generating
+# 2. A topic is made right away; asking for ready-made sheets shows those (Phase 130)
 # ---------------------------------------------------------------------------
-def test_topic_turn_returns_codes_and_cards_without_generating(world):
+LOOK = "ready-made sheets on comparing fractions"
+
+
+def test_a_topic_is_made_right_away_with_the_ready_made_sheets_as_a_note(world):
     out = turn(message="comparing fractions", class_id=CLASS_ID)
+    msg = out["message"]
+    (new_id, order), = world["enqueued"]
+    assert msg["kind"] == "make" and msg["artifact_id"] == new_id and order["output_template_id"] == "worksheet"
+    assert msg["text"] == "Requested a worksheet on comparing fractions (4.NF.A.2, 4.NF.A.1), 10 questions."
+    assert [c["activity_id"] for c in msg["cards"]] == ["ws-1", "ws-2"]
+    offered = [a["template_id"] for a in msg["actions"]]
+    assert offered[:2] == ["slide_deck", "student_slides"] and "exit_ticket" in offered and not any(a.get("primary") for a in msg["actions"])
+    assert any(a.get("illustrate_worksheet") for a in msg["actions"])
+    # a ready-made one can still be used instead, and one made by a button carries no note
+    used = turn(thread_id=out["thread_id"], action="use_shelf", activity_id="ws-1")
+    assert used["message"]["kind"] == "use_shelf"
+    again = turn(thread_id=out["thread_id"], action="make", template_id="exit_ticket")
+    assert not again["message"].get("cards") and not again["message"].get("actions")
+
+
+def test_no_note_when_nothing_ready_made_matches(world):
+    world["cards"] = []
+    assert not turn(message="comparing fractions", class_id=CLASS_ID)["message"].get("cards")
+
+
+@pytest.mark.parametrize("message", [
+    "show me ready-made sheets on comparing fractions", "find a worksheet on comparing fractions", "premade worksheets on comparing fractions",
+    "what worksheets do you have on comparing fractions?", "comparing fractions from the library", "do you have any sheets on comparing fractions",
+])
+def test_asking_for_ready_made_sheets_makes_nothing(world, message):
+    out = turn(message=message, class_id=CLASS_ID)
+    assert out["message"]["kind"] == "find" and len(out["message"]["cards"]) == 2 and world["enqueued"] == []
+    assert world["threads"][out["thread_id"]]["context"]["topic"] == "comparing fractions"
+
+
+@pytest.mark.parametrize("message", ["find the main idea", "look for a pattern in a table", "show equivalent fractions", "find the area of a rectangle",
+                                     "fractions already in simplest form"])
+def test_a_skill_with_find_or_show_in_it_is_a_topic(world, message):
+    assert orch.looks_like_shelf(message) is False
+    assert turn(message=message, class_id=CLASS_ID)["message"]["kind"] == "make"
+
+
+def test_small_talk_and_a_message_nobody_could_read_make_nothing(world):
+    tid = turn(message=LOOK, class_id=CLASS_ID)["thread_id"]
+    for message in ("thanks!", "ok", "Looks great", "hello"):
+        out = turn(thread_id=tid, message=message)
+        assert out["message"]["kind"] == "info" and world["enqueued"] == [], message
+    world["intent"].append({"action": "none", "topic": None, "confidence": 0.9})
+    assert turn(thread_id=tid, message="my class loved the last one")["message"]["kind"] == "info"
+    # the reader failed: it hands the message back with no confidence, so Lulia shows buttons instead of spending a sheet
+    world["intent"].append({"action": "find", "topic": "asdf qwer", "confidence": 0.3})
+    assert turn(thread_id=tid, message="asdf qwer")["message"]["kind"] == "find" and world["enqueued"] == []
+
+
+def test_the_daily_limit_still_shows_what_is_ready_made(world, monkeypatch):
+    import src.lms_agents.routers.assignments as router
+    from src.lms_agents.tools.launch_limits import DailyCapReached
+
+    async def _capped(payload):
+        raise DailyCapReached(30, 30)
+    monkeypatch.setattr(router, "enqueue_generation", _capped)
+    msg = turn(message="comparing fractions", class_id=CLASS_ID)["message"]
+    assert "free-launch limit" in msg["text"] and msg["text"].endswith("2 ready-made sheets match.") and len(msg["cards"]) == 2
+
+
+def test_asking_for_ready_made_sheets_returns_codes_and_cards(world):
+    out = turn(message=LOOK, class_id=CLASS_ID)
     msg = out["message"]
     assert msg["kind"] == "find" and msg["codes"][0]["code"] == "4.NF.A.2"
     assert [c["activity_id"] for c in msg["cards"]] == ["ws-1", "ws-2"]
@@ -217,18 +282,17 @@ def test_topic_turn_returns_codes_and_cards_without_generating(world):
     assert "4.NF.A.2, 4.NF.A.1: comparing fractions." in msg["text"] and "2 ready-made sheets" in msg["text"]
     assert world["enqueued"] == []
     t = world["threads"][out["thread_id"]]
-    assert t["title"] == "comparing fractions" and t["class_id"] == CLASS_ID
+    assert t["title"] == LOOK and t["class_id"] == CLASS_ID
     assert t["context"]["grade"] == "4" and t["context"]["subject"] == "Mathematics" and t["context"]["state_code"] == "OH"
     assert t["context"]["topic"] == "comparing fractions" and [c["code"] for c in t["context"]["codes"]] == ["4.NF.A.2", "4.NF.A.1"]
     assert [m["role"] for m in t["messages"]] == ["teacher", "lulia"]
     assert out["artifact"] is None and out["class_id"] == CLASS_ID
 
 
-def test_format_in_the_message_sets_the_primary_make_action(world):
+def test_format_in_the_message_is_the_format_made(world):
     out = turn(message="make me an exit ticket on comparing fractions", class_id=CLASS_ID)
-    assert out["message"]["kind"] == "find"
-    assert out["message"]["actions"][0]["template_id"] == "exit_ticket"
-    assert out["message"]["actions"][0]["label"] == "Make a fresh exit ticket"
+    assert out["message"]["kind"] == "make" and world["enqueued"][0][1]["output_template_id"] == "exit_ticket"
+    assert "exit_ticket" not in [a["template_id"] for a in out["message"]["actions"]]
     assert world["threads"][out["thread_id"]]["context"]["template_id"] == "exit_ticket"
 
 
@@ -236,7 +300,7 @@ def test_format_in_the_message_sets_the_primary_make_action(world):
 # 3. "Make it" creates an assignment with the topic in its work order
 # ---------------------------------------------------------------------------
 def test_make_turn_enqueues_generation_with_topic_and_codes(world):
-    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    first = turn(message=LOOK, class_id=CLASS_ID)
     out = turn(thread_id=first["thread_id"], action="make", template_id="exit_ticket")
     assert len(world["enqueued"]) == 1
     new_id, payload = world["enqueued"][0]
@@ -253,19 +317,18 @@ def test_make_turn_enqueues_generation_with_topic_and_codes(world):
     assert t["artifact_ids"] == [new_id] and t["context"]["artifact_id"] == new_id
 
 
-def test_make_phrased_first_message_generates_right_away_when_the_shelf_is_empty(world):
+def test_a_request_in_so_many_words_is_made_whether_or_not_the_shelf_has_one(world):
     world["cards"] = []
     out = turn(message="make a worksheet on comparing fractions, 8 questions", class_id=CLASS_ID)
     assert out["message"]["kind"] == "make" and len(world["enqueued"]) == 1
     assert world["enqueued"][0][1]["question_count"] == 8
-    # with shelf cards the same message stops at the shelf
     world["cards"] = [_card(1)]
     out = turn(message="make a worksheet on comparing fractions", class_id=CLASS_ID)
-    assert out["message"]["kind"] == "find" and len(world["enqueued"]) == 1
+    assert out["message"]["kind"] == "make" and len(world["enqueued"]) == 2 and len(out["message"]["cards"]) == 1
 
 
 def test_typed_make_after_the_shelf_generates(world):
-    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    first = turn(message=LOOK, class_id=CLASS_ID)
     out = turn(thread_id=first["thread_id"], message="just make a fresh one")
     assert out["message"]["kind"] == "make" and len(world["enqueued"]) == 1
 
@@ -274,7 +337,7 @@ def test_typed_make_after_the_shelf_generates(world):
 # 4. An edit turn on a thread with an artifact calls refine
 # ---------------------------------------------------------------------------
 def test_edit_turn_calls_refine_and_appends_the_new_version(world):
-    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    first = turn(message=LOOK, class_id=CLASS_ID)
     tid = first["thread_id"]
     world["artifacts"][ARTIFACT_ID] = _artifact("complete")
     t = world["threads"][tid]
@@ -335,7 +398,7 @@ def test_edit_applies_to_the_sheet_on_screen_not_just_the_latest(world):
     assert world["refined"][-1][0] == latest
 
 
-def test_classless_first_turn_clarifies_then_finds_and_offers_a_class(world):
+def test_classless_first_turn_clarifies_then_makes_and_offers_a_class(world):
     out = turn(message="comparing fractions")
     msg = out["message"]
     assert msg["kind"] == "clarify" and msg["pending"] == "grade_subject" and "What grade and subject" in msg["text"]
@@ -344,7 +407,7 @@ def test_classless_first_turn_clarifies_then_finds_and_offers_a_class(world):
 
     out = turn(thread_id=tid, message="4th grade math")
     msg = out["message"]
-    assert msg["kind"] == "find" and msg["codes"]
+    assert msg["kind"] == "make" and world["enqueued"][0][1]["standards_ids"]
     ctx = world["threads"][tid]["context"]
     assert ctx["grade"] == "4" and ctx["subject"] == "Mathematics" and "pending" not in ctx and ctx["topic"] == "comparing fractions"
     save = [a for a in msg["actions"] if a["type"] == "save_class"]
@@ -358,7 +421,7 @@ def test_classless_first_turn_clarifies_then_finds_and_offers_a_class(world):
 
 def test_grade_in_the_first_message_skips_the_question(world):
     out = turn(message="2nd grade ELA: short vowel sounds")
-    assert out["message"]["kind"] == "find"
+    assert out["message"]["kind"] == "make"
     ctx = world["threads"][out["thread_id"]]["context"]
     assert ctx["grade"] == "2" and ctx["subject"] == "English Language Arts"
 

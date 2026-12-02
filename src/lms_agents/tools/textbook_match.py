@@ -270,6 +270,7 @@ def part(candidate: dict, use: str) -> dict:
     pieces = (row.get("pieces") if row else None) or []
     own = textbook_sheets.kinds_for(pieces, page) if use == textbook_sheets.USE else []
     return {"title": candidate["title"], "label": candidate["lesson_label"], "unit": candidate["unit_name"],
+            "key": (row or {}).get("lesson_ref") or candidate["key"],          # as a sheet made for it is kept (Phase 132)
             "unit_label": candidate["unit_label"], "program": row["program_name"] if row else (page or {}).get("book_title"),
             "hmh_url": row["hmh_url"] if row else None, "i_can": row["i_can"] if row else None,
             "book_pages": page_range(page["first_page"], page["last_page"]) if page else None,

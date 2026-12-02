@@ -117,20 +117,29 @@ def unit_catalog(class_id: str) -> dict:
     if not state:
         return {**base, "note": "Add your state to your profile so Lulia can find your standards."}
 
+    found = grade_catalog(state, grade, subject)
+    base["note"] = found["note"]
+    base["state_units"] = [
+        {
+            "name": unit["name"],
+            "codes": [s["code"] for s in unit["standards"]],
+            "in_class": _unit_key(unit["name"]) in existing,
+        }
+        for unit in found["units"]
+    ]
+    return {**base, "standards": found["standards"]}
+
+
+def grade_catalog(state: str, grade: str, subject: str) -> dict:
+    """A state's real standards for a grade and the grades beside it, the grade's own first, with no class needed:
+    {note, units (the grade's own), standards}. ``fallback`` is set when the state is not loaded and these are Common Core."""
     seen: set[str] = set()
     standards: list[dict] = []
+    own: dict = {"note": None, "units": [], "is_fallback": False}
     for index, nearby in enumerate(_nearby_grades(grade)):
         loaded = load_state_units(state, nearby, subject)
         if index == 0:
-            base["note"] = loaded["note"]
-            base["state_units"] = [
-                {
-                    "name": unit["name"],
-                    "codes": [s["code"] for s in unit["standards"]],
-                    "in_class": _unit_key(unit["name"]) in existing,
-                }
-                for unit in loaded["units"]
-            ]
+            own = loaded
         for unit in loaded["units"]:
             for standard in unit["standards"]:
                 if standard["code"] in seen:
@@ -146,7 +155,8 @@ def unit_catalog(class_id: str) -> dict:
                     "other_grade": not grade_fits(label, grade),
                 })
     standards.sort(key=lambda s: s["other_grade"])     # stable: the class's own grade comes first
-    return {**base, "standards": standards}
+    return {"note": own.get("note"), "units": own.get("units") or [], "fallback": bool(own.get("is_fallback")),
+            "standards": standards}
 
 
 def parse_unit_list(text: str) -> list[dict]:

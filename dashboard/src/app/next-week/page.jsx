@@ -22,11 +22,14 @@ import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
 import ChangeBox from '@/components/next-week/ChangeBox';
+import WeekRecap from '@/components/next-week/WeekRecap';
 import { dayNames, daysBefore, planStart, replacing, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
+import { weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
+import { LEVELS } from '@/lib/makeChoices.mjs';
 import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -172,15 +175,26 @@ function NextWeek() {
   const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
+  const [visit, setVisit] = useState(0);
+  const shownWeek = useRef(weekStart);
 
   useEffect(() => {
+    // A link to another week while the page is open ("Plan next week" in Lulia's list) goes to that week.
+    const named = weekNamed(params.get('week'));
+    if (named && shownWeek.current === weekStart && iso(named) !== iso(weekStart)) {
+      cameBackTo.current = shownWeek.current = named;
+      setWeekStart(named);
+      setVisit(n => n + 1);
+      return;
+    }
+    shownWeek.current = weekStart;
     const url = new URL(window.location.href);
     if (iso(weekStart) === iso(planningWeek())) url.searchParams.delete('week');
     else url.searchParams.set('week', iso(weekStart));
     if (url.href !== window.location.href) window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   }, [weekStart, params]);
 
-  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
+  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
     weekStart={weekStart} setWeekStart={setWeekStart} cameBackTo={cameBackTo} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
 }
 
@@ -213,6 +227,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [periodLength, setPeriodLength] = useState(null);
   const [grouping, setGrouping] = useState([]);
   const [printLook, setPrintLook] = useState('retro_earth');
+  const [level, setLevel] = useState('on_grade');
   const [counts, setCounts] = useState(null);
   const [hmhUse, setHmhUse] = useState('print');
   const [hmhNote, setHmhNote] = useState('');
@@ -284,6 +299,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setPeriodLength(data.class_settings.period_length_minutes);
         setGrouping(data.class_settings.grouping || []);
         setPrintLook(data.class_settings.print_look || 'retro_earth');
+        setLevel(data.class_settings.level || 'on_grade');
         setCounts(data.class_settings.question_counts || null);
         setHmhUse(data.class_settings.hmh_use || 'print');
         setCountChoices(data.class_settings.question_choices || {});
@@ -374,10 +390,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const usePacing = Boolean(pacing && preferPacing);
   const availableDayCount = usePacing ? pacing.days.length : 5;
   const selectedDayCount = Math.min(days, availableDayCount);
-  const pacingSlots = usePacing ? pacing.days.slice(0, selectedDayCount).map(slot => ({
-    date: slot.date,
-    lesson_id: Object.hasOwn(lessonChoices, slot.date) ? lessonChoices[slot.date] : slot.lesson_id,
-  })) : [];
+  const pacingSlots = usePacing ? weekSlots(pacing, selectedDayCount, lessonChoices, plan) : [];
   const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
   const openLessons = usePacing ? lessonsToMatch(pacing, selectedPacingSlots) : [];
   const openLessonsKey = openLessons.join(',');
@@ -490,9 +503,18 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     setChangedSheets([]);
   }
 
+  // The other days keep what they show: a reopened week's lessons come from its plan, which this clears.
   function changePacedLesson(date, lessonId) {
-    setLessonChoices(prev => ({ ...prev, [date]: lessonId }));
+    setLessonChoices({ ...Object.fromEntries(pacingSlots.map(slot => [slot.date, slot.lesson_id])), [date]: lessonId });
     resetPreview();
+  }
+
+  // The lessons follow how last week went (Phase 131). A preview built before that stays, and says it is older.
+  function recapSaved(moved) {
+    if (!moved) return;
+    setPlan(prev => (prev ? { ...prev, before_recap: true } : prev));
+    setFocus(null);
+    setFocusRefresh(value => value + 1);
   }
 
   function changeFocusMode() {
@@ -619,6 +641,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
     if (change.print_look) setPrintLook(change.print_look);
+    if (change.level) setLevel(change.level);
     if (change.hmh_use) setHmhUse(change.hmh_use);
     if (change.question_counts) setCounts(prev => ({ ...prev, ...change.question_counts }));
     try {
@@ -629,6 +652,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       setPeriodLength(saved.period_length_minutes);
       setGrouping(saved.grouping || []);
       setPrintLook(saved.print_look || 'retro_earth');
+      setLevel(saved.level || 'on_grade');
       setCounts(saved.question_counts || null);
       setHmhUse(saved.hmh_use || 'print');
       if (change.hmh_use) await reloadLessons();
@@ -862,6 +886,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       )}
       {weekBuilt && !busy && !approving && !pack && (
         <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
+      )}
+
+      {!pack && built && built.week === weekDate && !built.built && (
+        <WeekRecap classId={activeClassId} weekDate={weekDate} disabled={planningBusy} onSaved={recapSaved} />
       )}
 
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
@@ -1137,6 +1165,17 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             </fieldset>
           )}
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Level
+            <select value={level} disabled={planningBusy} onChange={e => saveClassSettings({ level: e.target.value })}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+            </select>
+            <span className="block mt-1 font-normal text-[11px]">
+              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class; the next preview you build is planned at it.
+            </span>
+          </label>
+          <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
@@ -1191,7 +1230,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 Preview
               </h2>
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-                {pack ? 'This is the week you built.' : 'Review the week, then approve to build materials.'}
+                {pack ? 'This is the week you built.' : plan?.before_recap
+                  ? 'You answered how last week went after this was built. Build the preview again and it will follow the new dates.'
+                  : 'Review the week, then approve to build materials.'}
                 {keptDays.length > 0 && ` ${dayNames(keptDays)} ${keptDays.length === 1 ? 'keeps' : 'keep'} what you built before; see your Calendar.`}
               </p>
             </div>

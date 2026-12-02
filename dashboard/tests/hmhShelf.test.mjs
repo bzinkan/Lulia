@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { byProgram, currentUnitKey, daysText, lastRead, receiptText, searchUnits, summaryLine, todayHere, unitName, unitTaught } from '../src/lib/hmhShelf.mjs';
+import {
+  byProgram, currentUnitKey, daysText, fitLine, gradeName, lastRead, lessonNote, receiptText, searchUnits, sharedLabels, standardsSaid, summaryLine,
+  todayHere, unitHeading, unitName, unitTaught, unitsIn, unmatched,
+} from '../src/lib/hmhShelf.mjs';
 
 const lesson = (title, extra = {}) => ({ key: title, label: 'Lesson 1', title, i_can: null, target_standards: [], review_standards: [], days: [], pieces: [], ...extra });
 const unit = (key, group, label, lessons, name = 'Cells') => ({ key, program: 'Into Science: Grades 6-8', group, label, name, lessons });
@@ -71,4 +74,52 @@ test('the receipt says what one click saved, and what it did not', () => {
   assert.equal(receiptText('5 Mathematics', { listed: 0, read: 1, standards: 1, skipped: 0 }), 'Saved to 5 Mathematics: 1 lesson read for I Can and standards.');
   assert.equal(receiptText('5 Mathematics', { skipped: 1 }), '5 Mathematics: 1 page not saved.', 'it does not say it saved');
   assert.deepEqual([receiptText('5 Mathematics', {}), receiptText('5 Mathematics', null)], ['', '']);
+});
+
+// ---- Phase 132: which lessons are this class's grade ----
+const fitted = [
+  unit('one', '', 'Unit 1', [lesson('Cells', { place: 'own', standards: [{ code: '6.LS.1', own: true, taught: true, description: 'Cells are the unit of life.' }] }),
+    lesson('Reproduction', { place: 'other', grades: ['8'], standards: [{ code: '8.LS.2', own: false, taught: true }] })], 'Life'),
+  unit('two', '', 'Unit 1', [lesson('Water Cycle', { place: 'other', grades: ['7'], standards: [{ code: '7.ESS.1', own: false }] })], 'Earth'),
+  unit('three', '', 'Unit 2', [lesson('Engineering', { place: 'none', standards: [] }), lesson('New')], 'Design'),
+];
+
+test('lessons are parted by whose grade they are, and a unit with none is out', () => {
+  const titles = (place) => unitsIn(fitted, place).map((u) => [u.key, u.lessons.map((l) => l.title)]);
+  assert.deepEqual(titles('own'), [['one', ['Cells']]]);
+  assert.deepEqual(titles('other'), [['one', ['Reproduction']], ['two', ['Water Cycle']]]);
+  assert.deepEqual([titles('none'), titles('open')], [[['three', ['Engineering']]], [['three', ['New']]]]);
+  assert.equal(fitted[0].lessons.length, 2, 'the list itself is not changed');
+  assert.deepEqual(unitTaught(unitsIn(fitted, 'own')[0]), { total: 1, taught: 1 });
+  assert.deepEqual(unitTaught(fitted[1]), { total: 0, taught: 0 }, 'another grade’s standard is not one of this class’s');
+});
+
+test('what fits is said plainly', () => {
+  assert.equal(fitLine({ own: 12, other: 48, none: 10, open: 0 }, '6', 'Ohio'), '12 are Ohio 6th grade · 48 are for other grades · 10 have no Ohio standard');
+  assert.equal(fitLine({ own: 1, other: 0, none: 1, open: 2 }, '5', 'Ohio'), '1 is Ohio 5th grade · 1 has no Ohio standard · 2 not matched yet');
+  assert.equal(fitLine({ own: 0, other: 0, none: 0, open: 70 }, '6', 'Ohio'), '');
+  assert.deepEqual([unmatched(null), unmatched({ own: 0, other: 0, none: 0, open: 3 }), unmatched({ own: 0, other: 1, none: 0, open: 0 })], [true, true, false]);
+  assert.deepEqual(['K', '1', '2', '3', '11', '12', '9-12', '', null].map(gradeName),
+    ['kindergarten', '1st grade', '2nd grade', '3rd grade', '11th grade', '12th grade', 'grades 9-12', '', '']);
+});
+
+test('three Unit 1s are told apart by name, and one alone keeps its number', () => {
+  const shared = sharedLabels(fitted);
+  assert.deepEqual(fitted.map((u) => unitHeading(u, shared)), [{ title: 'Life', under: 'Unit 1' }, { title: 'Earth', under: 'Unit 1' }, { title: 'Unit 2: Design', under: '' }]);
+  assert.deepEqual(unitHeading(units[0], sharedLabels(units)), { title: 'Unit 1: Cells', under: '' }, 'its discipline’s heading already tells it apart');
+});
+
+test('a lesson says whose standards it has and when it is another grade’s', () => {
+  const said = (standards_from, standards = [{}]) => standardsSaid({ standards_from, standards }, 'Ohio');
+  assert.deepEqual([said('hmh'), said('lulia'), said('teacher'), said('lulia', []), said(null, [])],
+    ['Ohio standards, from HMH', 'Ohio standards, matched by Lulia', 'Ohio standards you chose', 'No Ohio standard covers this lesson', 'Ohio standards']);
+  assert.equal(lessonNote({ place: 'other', grades: ['7', '8'], class_grade: '6' }, 'Ohio'),
+    'Ohio teaches this in 7th grade and 8th grade. Lulia will keep it at a 6th grade level.');
+  assert.equal(lessonNote({ place: 'own' }, 'Ohio'), '');
+  assert.match(lessonNote({ place: 'none' }, 'Ohio'), /carries no standard/);
+});
+
+test('search reads a standard’s own words', () => {
+  assert.deepEqual(searchUnits(fitted, 'unit of life').flatMap((u) => u.lessons.map((l) => l.title)), ['Cells']);
+  assert.deepEqual(searchUnits(fitted, '7.ess').flatMap((u) => u.lessons.map((l) => l.title)), ['Water Cycle']);
 });

@@ -14,8 +14,11 @@ test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer S
   assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'slides']);
 });
 
-test('the Create page offers a Form quiz, Slides and a Doc', () => {
-  assert.deepEqual(CREATE_GOOGLE_CHOICES.map((c) => c.id), ['form', 'slides', 'doc']);
+test('the Create page offers a Form quiz, both kinds of Slides and a Doc', () => {
+  assert.deepEqual(CREATE_GOOGLE_CHOICES.map((c) => c.google), ['form', 'slides', 'slides', 'doc']);
+  // Slides are made straight from the topic, so the choice names the kind (Phase 130).
+  assert.deepEqual(CREATE_GOOGLE_CHOICES.filter((c) => c.google === 'slides').map((c) => c.template), ['slide_deck', 'student_slides']);
+  assert.equal(CREATE_GOOGLE_CHOICES.find((c) => c.google === 'form').template, undefined);
 });
 
 test('a saved Form says how many questions mark themselves', () => {

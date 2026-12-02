@@ -7,14 +7,14 @@ request to HMH, no student data: titles, numbers, links, the I Can line and HMH'
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_fit import MisfitProblem
 from src.lms_agents.tools.class_pacing import PacingProblem
-from src.lms_agents.tools import textbook_match, textbook_plan, textbook_shelf
+from src.lms_agents.tools import textbook_match, textbook_plan, textbook_shelf, textbook_standards
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.class_textbook import TextbookProblem, list_lessons, save_book, save_reading, teacher_needs
 
@@ -52,6 +52,46 @@ def class_textbook(class_id: UUID, teacher_id: str = Depends(require_teacher)):
 def class_shelf(class_id: UUID, teacher_id: str = Depends(require_teacher)):
     """Everything saved from HMH for the class, in order, for the HMH tab of Curriculum (Phase 124). No model call."""
     return _answer(textbook_shelf.shelf, str(class_id), teacher_id)
+
+
+@router.post("/classes/{class_id}/standards/match")
+@limiter.limit("6/minute")
+def match_standards(request: Request, class_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """Find the state's standards for every HMH lesson of the class that has none (Phase 132): kept, and asked once."""
+    result = _answer(textbook_standards.match, str(class_id), teacher_id)
+    if isinstance(result, JSONResponse):
+        return result
+    return {**result, "shelf": textbook_shelf.shelf(str(class_id), teacher_id)}
+
+
+@router.get("/classes/{class_id}/standards/options")
+def standards_options(class_id: UUID, teacher_id: str = Depends(require_teacher)):
+    """The standards a teacher can choose for an HMH lesson: the class's grade first, then the other grades. No model call."""
+    return _answer(textbook_standards.options, str(class_id), teacher_id)
+
+
+@router.get("/classes/{class_id}/lesson")
+def textbook_lesson_detail(class_id: UUID, key: str = Query(..., min_length=1, max_length=200),
+                           teacher_id: str = Depends(require_teacher)):
+    """One HMH lesson: its standards with their wording and the sheets made for it. No model call."""
+    found = _answer(textbook_shelf.lesson_detail, str(class_id), teacher_id, key)
+    if found is None:
+        return JSONResponse({"error": "That HMH lesson is no longer in this class's list."}, status_code=404)
+    return found
+
+
+class LessonStandardsIn(BaseModel):
+    key: str = Field(..., min_length=1, max_length=200)
+    codes: list[str] | None = Field(default=None, max_length=textbook_standards.MAX_CHOSEN)   # [] is "none of them", None forgets
+
+
+@router.put("/classes/{class_id}/lesson/standards")
+def save_lesson_standards(class_id: UUID, body: LessonStandardsIn, teacher_id: str = Depends(require_teacher)):
+    """The teacher's own standards for an HMH lesson. Nothing replaces them."""
+    saved = _answer(textbook_standards.save_choice, str(class_id), teacher_id, body.key, body.codes)
+    if isinstance(saved, JSONResponse):
+        return saved
+    return _answer(textbook_shelf.lesson_detail, str(class_id), teacher_id, saved["key"])
 
 
 class PlanIn(BaseModel):

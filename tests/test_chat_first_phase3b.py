@@ -174,7 +174,7 @@ def test_make_deck_stores_a_new_version(stored, monkeypatch):
 
     assert out["applied"] and out["template"] == "slide_deck" and out["version"] == 2 and out["slide_count"] == 15
     assert out["kinds"] == {"title": 1, "objective": 1, "teach": 3, "worked": 1, "practice": 8, "closing": 1}
-    assert out["summary"].startswith("15 slides: the goal, 3 teach slides, a worked example and 8 practice slides, plus a closing question.")
+    assert out["summary"].startswith("15 slides: the goal, 3 teach slides, a worked example, 8 practice slides and a closing question.")
     assert out["title"] == "Comparing Fractions — Slides" and out["model"] == dg.DECK_MODEL
     call = fake.edit_calls()[0]
     assert call["system"][0]["cache_control"] == {"type": "ephemeral"} and "slide deck" in call["system"][1]["text"]
@@ -228,11 +228,12 @@ def test_slides_turn_makes_a_deck_from_the_sheet_on_screen(world, monkeypatch):
                 "summary": "15 slides: the goal, 3 teach slides, a worked example and 8 practice slides."}
 
     monkeypatch.setattr(dg, "make_deck", _make_deck)
-    first = turn(message="comparing fractions", class_id=CLASS_ID)
+    first = turn(message="ready-made sheets on comparing fractions", class_id=CLASS_ID)
     tid = first["thread_id"]
-    # no sheet yet: the typed request explains, nothing is made
+    # no sheet yet: Lulia asks which slides to make from the topic, and nothing is made (Phase 130)
     out = turn(thread_id=tid, action="slides")
-    assert out["message"]["kind"] == "info" and "built from a sheet" in out["message"]["text"] and made == []
+    assert out["message"]["kind"] == "clarify" and made == []
+    assert [a["template_id"] for a in out["message"]["actions"]] == ["slide_deck", "student_slides"]
     world["artifacts"][ARTIFACT_ID] = _artifact("complete")
     world["threads"][tid]["artifact_ids"].append(ARTIFACT_ID)
     world["threads"][tid]["context"]["artifact_id"] = ARTIFACT_ID
@@ -244,8 +245,10 @@ def test_slides_turn_makes_a_deck_from_the_sheet_on_screen(world, monkeypatch):
     # typed, on the deck itself: no second deck
     out = turn(thread_id=tid, message="turn this into a presentation")
     assert out["message"]["kind"] == "info" and "already a slide deck" in out["message"]["text"] and len(made) == 1
-    # typed, with the sheet selected: a deck
+    # typed, with the sheet selected: a deck when it says what the slides are for, and a question when it does not
     out = turn(thread_id=tid, message="make slides for this", artifact_id=ARTIFACT_ID)
+    assert out["message"]["kind"] == "clarify" and [a["type"] for a in out["message"]["actions"]] == ["slides", "student_slides"]
+    out = turn(thread_id=tid, message="make a presentation from this", artifact_id=ARTIFACT_ID)
     assert out["message"]["kind"] == "slides" and made == [ARTIFACT_ID, ARTIFACT_ID]
     assert world["refined"] == [] and world["enqueued"] == []
 
@@ -256,14 +259,16 @@ def test_slides_detection_and_artifact_summary():
     from src.lms_agents.routers import create as create_router
     assert "slides" in create_router.TURN_ACTIONS
     assert set(create_router.TURN_ACTIONS) == {"make", "use_shelf", "refine", "save_class", "slides",
+                                               "student_slides",     # Phase 130
                                                "diagram_activity",   # Phase 49
-                                               "look", "from_standard"}   # Phases 51 and 61
+                                               "look", "from_standard",   # Phases 51 and 61
+                                               "from_lesson"}        # Phase 132
     assert orch.looks_like_slides("make slides for this") and orch.looks_like_slides("PowerPoint version please")
     assert orch.looks_like_slides("turn this into a presentation") and not orch.looks_like_slides("make 2 and 5 easier")
     row = {"assignment_id": ASSIGNMENT_ID, "title": "t", "status": "complete", "output_template_id": "slide_deck",
            "version": 2, "questions": [1, 2], "file_paths": {}, "slide_count": "15"}
     summary = orch._artifact_summary(row)
-    assert summary["slide_count"] == 15 and summary["template_label"] == "Slide Deck" and summary["question_count"] == 2
+    assert summary["slide_count"] == 15 and summary["template_label"] == "Teaching slides" and summary["question_count"] == 2
     row["slide_count"] = None
     assert orch._artifact_summary(row)["slide_count"] is None
 

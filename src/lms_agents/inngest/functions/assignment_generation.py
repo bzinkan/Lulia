@@ -75,7 +75,8 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
         # inngest/function.failed embeds the original trigger as data.event.
         # Older direct invocations already supply the generation payload.
         trigger = data["event"]
-        if not isinstance(trigger, dict) or trigger.get("name") not in ("assignment/generation.requested", "guide/generation.requested"):
+        if not isinstance(trigger, dict) or trigger.get("name") not in (
+                "assignment/generation.requested", "guide/generation.requested", "slides/generation.requested"):
             return
         data = trigger.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("work_order"), dict):

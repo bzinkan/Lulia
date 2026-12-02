@@ -35,7 +35,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import picture_library, textbook_sheets
+from src.lms_agents.tools import grade_line, picture_library, sheet_level, textbook_sheets
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
@@ -986,6 +986,11 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
         "grade_level": grade,
         "standards_count": len(unique),
     }
+    # Where this grade ends, from the state's own list (Phase 132). A video worksheet is enrichment at its own grade.
+    if not (work_order.get("browser_material") or {}).get("video"):
+        line = grade_line.safe_build(grade=grade, subject=subject, state=teacher_state, standards=unique)
+        if line:
+            result["grade_line"] = line
     log.info(f"[Curriculum Agent] Found {len(unique)} standards ({standards_source})")
     return result
 
@@ -1449,7 +1454,7 @@ def run_content_agent(
     # The teacher's own lesson plans for this class, from their linked Google Drive
     # (Phase 77). They shape wording, vocabulary and examples; the Topic still decides
     # what the sheet is about (decision 29). Names were hidden before storage.
-    own_plans = [] if video_worksheet else search_teacher_plans(
+    own_plans = [] if video_worksheet or work_order.get("no_standards") else search_teacher_plans(
         topic or f"{subject} grade {grade} {' '.join(s['code'] for s in curriculum_output.get('standards', []))}",
         teacher_id, work_order.get("class_id"),
     )
@@ -1638,6 +1643,7 @@ def run_content_agent(
         step_block = ("\nWHERE THIS SHEET IS USED: the lesson plan says: \"" + str(work_order["lesson_step"])[:600]
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
     step_block += textbook_sheets.writer_block(work_order)
+    step_block += sheet_level.writer_block(work_order)
     browser_brief = ""
     if work_order.get("browser_material"):
         browser_brief = (
@@ -1684,6 +1690,7 @@ DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {topic_block}{browser_brief}
 {standards_label}
 {standards_text}
+{grade_line.writer_block(curriculum_output.get("grade_line"))}
 {kb_context}
 {brief_section}
 {style_section}
@@ -1980,6 +1987,7 @@ def run_qa_agent(
     if pedagogy_brief and not (work_order.get("browser_material") or {}).get("video"):
         scope_text = format_brief_for_prompt(pedagogy_brief, audience="judge")
         scope_section = f"\n{scope_text}\n" if scope_text else ""
+    scope_section += grade_line.judge_block(curriculum_output.get("grade_line")) + sheet_level.judge_line(work_order)
     material = work_order.get("browser_material") or {}
     if material.get("video"):
         scope_section += (
@@ -2409,7 +2417,7 @@ def run_format_agent(
 
 def _fetch_kb_chunks_for_brief(work_order: dict, curriculum_output: dict) -> list | None:
     """Pre-fetch RAG KB chunks so the Pedagogy Director can ground its brief."""
-    if not work_order.get("has_kb_coverage") or (work_order.get("browser_material") or {}).get("video"):
+    if not work_order.get("has_kb_coverage") or work_order.get("no_standards") or (work_order.get("browser_material") or {}).get("video"):
         return None
     try:
         subject = work_order.get("subject", "")
@@ -2427,7 +2435,7 @@ def _fetch_kb_chunks_for_brief(work_order: dict, curriculum_output: dict) -> lis
 def _fetch_class_intel_prompt(work_order: dict) -> str | None:
     """Fetch the class intelligence AI context prompt for brief grounding."""
     class_id = work_order.get("class_id")
-    if not class_id:
+    if not class_id or work_order.get("no_standards"):      # only the topic and the grade (Phase 130)
         return None
     try:
         from src.lms_agents.tools.class_intelligence import get_ai_context_prompt
@@ -2519,7 +2527,7 @@ def _fetch_textbook_grounding(work_order: dict, curriculum_output: dict) -> list
     should USE as its content source. Worksheet exemplars provide structural
     shape to match. This function returns the content source, not the shape.
     """
-    if (work_order.get("browser_material") or {}).get("video"):
+    if work_order.get("no_standards") or (work_order.get("browser_material") or {}).get("video"):
         return None
     try:
         from src.lms_agents.tools.reference_retrieval import find_reference_exemplars
@@ -2604,7 +2612,7 @@ def prepare_generation(work_order: dict) -> dict:
     try:
         from src.lms_agents.tools.class_intelligence import get_current_curriculum_context
         class_id = work_order.get("class_id")
-        if class_id:
+        if class_id and not work_order.get("no_standards"):
             curriculum_context = get_current_curriculum_context(class_id)
     except Exception as e:
         log.warning(f"[AssignmentCrew] Curriculum context lookup failed (non-fatal): {e}")
@@ -2766,7 +2774,8 @@ def record_made(work_order: dict, assignment_id: str, standard_codes: list[str],
         from src.lms_agents.tools.class_intelligence import (
             auto_extract_from_assignment, log_standards_batch, auto_advance_position,
         )
-        if class_id and assignment_id:
+        # Something made without standards says nothing about what the class is learning (Phase 130).
+        if class_id and assignment_id and not work_order.get("no_standards"):
             auto_extract_from_assignment(class_id, assignment_id)
         # Always-on standard activity logging: fires even without a curriculum.
         if standard_codes and (class_id or teacher_id):
@@ -2945,7 +2954,7 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
     try:
         from src.lms_agents.tools.class_intelligence import get_current_curriculum_context
         class_id = work_order.get("class_id")
-        if class_id:
+        if class_id and not work_order.get("no_standards"):
             curriculum_context = get_current_curriculum_context(class_id)
             if curriculum_context:
                 log.info(

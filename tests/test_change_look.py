@@ -167,7 +167,7 @@ def test_look_turn_changes_the_sheet_on_screen(world, monkeypatch):
     monkeypatch.setattr(refiner, "change_look", _change)
     monkeypatch.setattr(orch, "_load_assignment_row", lambda cur, tid, aid: _row(assignment_id=aid))
     monkeypatch.setattr(orch, "record_event", lambda *a, **k: True)
-    tid = turn(message="comparing fractions", class_id=CLASS_ID)["thread_id"]
+    tid = turn(message="ready-made sheets on comparing fractions", class_id=CLASS_ID)["thread_id"]
     world["artifacts"][ARTIFACT_ID] = _artifact("complete")
     world["threads"][tid]["artifact_ids"].append(ARTIFACT_ID)
     world["threads"][tid]["context"]["artifact_id"] = ARTIFACT_ID
@@ -188,7 +188,7 @@ def test_look_turn_changes_the_sheet_on_screen(world, monkeypatch):
 
 def test_look_turn_explains_instead_of_failing(world, monkeypatch):
     monkeypatch.setattr(orch, "_load_assignment_row", lambda cur, tid, aid: _row(assignment_id=aid, output_template_id="slide_deck"))
-    tid = turn(message="comparing fractions", class_id=CLASS_ID)["thread_id"]
+    tid = turn(message="ready-made sheets on comparing fractions", class_id=CLASS_ID)["thread_id"]
     with pytest.raises(orch.CreateError, match="no sheet"):
         turn(thread_id=tid, action="look", look="ink_saver")
     world["artifacts"][ARTIFACT_ID] = _artifact("generating", stage="writing")
