@@ -1,5 +1,15 @@
 # Changelog
 
+## Phase 138 — A week can start on any day (2026-12-01)
+
+Brian, planning on Tuesday evening: "I tried setting the Week Start to Wednesday but it doesn't let me... I set 3 day weeks, and it gave me Monday, Tuesday and Wednesday. Monday and Tuesday of this week are gone." The date box snapped every day to its week's Monday, and "3 days" always meant the first three days of the week.
+
+- **"Week start" is now "First day"**, and it keeps any weekday. A Saturday or Sunday means the Monday after it. The week itself still starts on its Monday, so the calendar, the sheets' dates and the stored plan are unchanged.
+- **Teaching days count from the first day.** From Wednesday the choices are 1 to 3 days, and 3 days are Wednesday, Thursday and Friday. A line under the boxes says which days: "Plans Wed, Dec 2 to Fri, Dec 4."
+- **The page opens on the first day still to plan:** today until 3 in the afternoon, then the next school day (the Friday-afternoon rule, every day of the week). A week that is not under way opens on its Monday, and a stored week opens on its own first day.
+- The preview is built the way starting a week over already was (Phase 111): the page sends the week's Monday and `replace_from` for the first day, and the server plans only the days from it. A paced week also sends the lessons of the days before the first day, so a lesson begun on Tuesday is still day 2 on Wednesday, and the server now looks up standards only for the days it plans. "Start this week over" offers the later of today and the page's first day.
+
+No migration and no model. Checked in a browser on a made-up grade 5 science class at 11 pm on a Tuesday: the page opened on Wednesday with Wednesday to Friday, Thursday gave Thursday and Friday, a Saturday moved to the next Monday, and Build preview sent the Monday with Wednesday as the first day. Tests: `dashboard/tests/schoolWeek.test.mjs` (3 more), `dashboard/tests/startOver.test.mjs` (3 more), `tests/test_start_over.py` (1 more), `tests/test_lesson_standards.py` (1 more).
 ## Phase 137 — Comments for students on marked papers, if the teacher wants them (2026-12-02)
 
 Brian looked at a plan for a comment under each wrong answer and a printed marked copy, and said: "I want the teacher to have the option of making a comment or not." This is the first half of that plan: comments on Review. Printing them is not built yet.

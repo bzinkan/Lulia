@@ -22,12 +22,33 @@ export function currentSchoolWeek(today = new Date()) {
   return mondayOf(dow === 6 ? addDays(today, 2) : dow === 0 ? addDays(today, 1) : today);
 }
 
-const FRIDAY_PLANNING_HOUR = 15;   // Friday's classes are over
+const CLASSES_OVER_HOUR = 15;   // the day's classes are over
 
 /** The week Next Week opens on: the coming one from Friday at 3 in the afternoon on, else this one. */
 export function planningWeek(now = new Date()) {
-  const fridayAfternoon = now.getDay() === 5 && now.getHours() >= FRIDAY_PLANNING_HOUR;
+  const fridayAfternoon = now.getDay() === 5 && now.getHours() >= CLASSES_OVER_HOUR;
   return fridayAfternoon ? mondayOf(addDays(now, 7)) : currentSchoolWeek(now);
+}
+
+/** A day picked as the first day to plan (Phase 138): a Saturday or Sunday means the Monday after it. */
+export function schoolDay(d) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const dow = x.getDay();
+  return dow === 6 ? addDays(x, 2) : dow === 0 ? addDays(x, 1) : x;
+}
+
+/** The first day still to plan: today while its classes are ahead, from 3 in the afternoon the next school day. */
+export function planningDay(now = new Date()) {
+  const week = planningWeek(now);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (iso(today) < iso(week)) return week;
+  return now.getHours() >= CLASSES_OVER_HOUR ? addDays(today, 1) : today;
+}
+
+/** The first day to plan in the week of `monday`: the day still to plan when it falls in that week, else Monday. */
+export function firstPlanningDay(monday, now = new Date()) {
+  const day = iso(planningDay(now));
+  return day > iso(monday) && day <= iso(addDays(monday, 4)) ? planningDay(now) : monday;
 }
 
 /** The Monday of the week an address names (?week=2026-11-23), or null when it names none. */
