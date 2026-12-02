@@ -158,6 +158,15 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
     ]
     if limits.strip():      # the class's level and where its grade ends (Phase 132)
         sections.append(limits.strip())
+    if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
+        from src.lms_agents.tools import chat_pictures
+        shown = chat_pictures.for_prompt(
+            work_order["picture_notes"],
+            "Teach what the picture shows, the way it shows it: its kind of example, its steps, its kind of practice "
+            "question. Write every slide fresh; never copy a sentence from it. The TOPIC is still the boundary, and "
+            "HOW MANY still sets the counts.", said=True)
+        if shown:
+            sections.append(shown)
     if plans:
         sections.append(
             "THE TEACHER'S OWN LESSON PLANS FOR THIS CLASS. Where they fit the TOPIC, use their vocabulary, their examples and the "

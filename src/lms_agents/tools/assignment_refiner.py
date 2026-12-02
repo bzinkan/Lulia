@@ -392,6 +392,7 @@ def build_prompt(
     constraints: dict,
     teacher_id: str | None = None,
     revision_notes: list[str] | None = None,
+    picture_notes: dict | None = None,
 ) -> tuple[list[dict], str]:
     """(system blocks, user message). The static schema block is cached across calls."""
     grade = str(work_order.get("grade_level") or "")
@@ -401,6 +402,16 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if picture_notes:
+        # A picture pasted with the request (Phase 144), in words. It is never part of the message: the message is
+        # what code reads for the questions named and the count asked for.
+        from src.lms_agents.tools import chat_pictures
+        shown = chat_pictures.for_prompt(
+            picture_notes,
+            "Use it to understand the request: what they point at with \"like this\". Change only what the request "
+            "names. What you write is written fresh, built the way the picture is built; never copy a sentence from it.")
+        if shown:
+            sections.append(shown)
     video_sources = ((work_order.get("browser_material") or {}).get("reference") or {}).get("sources")
     if video_sources:
         sections.append("VIDEO SOURCES: Ground each changed question and its answer in one passage or observation. "
@@ -791,6 +802,7 @@ def refine_assignment(
     profile_id: str | None = None,
     question_count: int | None = None,
     client=None,
+    picture_notes: dict | None = None,
 ) -> dict:
     """Patch the stored content of ``source`` per ``message`` and store the result
     as a new assignment row. Returns a dict with ``applied`` True and the new
@@ -838,7 +850,7 @@ def refine_assignment(
             used_model = model if attempt == 0 else ESCALATION_MODEL
             system_blocks, user = build_prompt(
                 content, intent, work_order, constraints=constraints, teacher_id=teacher_id,
-                revision_notes=notes or None,
+                revision_notes=notes or None, picture_notes=picture_notes,
             )
             try:
                 text = _call_claude(client, used_model, system_blocks, user, max_tokens=8192)

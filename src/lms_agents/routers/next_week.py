@@ -168,6 +168,7 @@ class NextWeekApproveRequest(BaseModel):
 
 class NextWeekReviseRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS * 2)
+    pictures: list[UUID] | None = Field(default=None, max_length=4)     # pictures pasted with the message (Phase 144)
 
 
 def _class_for_teacher(class_id: str, teacher_id: str) -> dict:
@@ -820,7 +821,8 @@ async def change_built_pack(
     from src.lms_agents.tools.teacher_guide import event_name
     _plan_for_teacher(str(plan_id), teacher_id)
     try:
-        result = await asyncio.to_thread(pack_changes.change_pack, str(plan_id), teacher_id, req.message)
+        result = await asyncio.to_thread(pack_changes.change_pack, str(plan_id), teacher_id, req.message,
+                                         pictures=[str(p) for p in req.pictures or []])
     except pack_changes.PackProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     reply = result["reply"]
@@ -859,7 +861,7 @@ def revise_next_week(
     """The teacher says what to change in the preview. Nothing is built until they approve."""
     _plan_for_teacher(str(plan_id), teacher_id)
     try:
-        return revise_preview(str(plan_id), teacher_id, req.message)
+        return revise_preview(str(plan_id), teacher_id, req.message, pictures=[str(p) for p in req.pictures or []])
     except PlanProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
 
