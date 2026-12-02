@@ -205,6 +205,8 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
             "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row),
             "assignment_id": (sheet or {}).get("assignment_id"), "own": sheet is None or bool(sheet.get("own")),
             "setup": _setup_state(sheet), "total": len(submissions),
+            # The file a setup opens first, so one chooser can hold the slides of several (Phase 146).
+            "file_id": (_theirs(row) or {}).get("id") if sheet is None else None,
             "turned_in": sum(s.get("state") in TURNED_IN for s in submissions),
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })

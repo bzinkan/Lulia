@@ -52,12 +52,14 @@ function Box({ box, value, onChange }) {
 }
 
 /** The whole setup for one Classroom assignment made from the teacher's own slides. */
-export default function OwnSlidesSetup({ path, classId, onSaved }) {
+export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '', onShown }) {
   const [state, setState] = useState(null);
   const [edits, setEdits] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const live = useRef(true);
+  const shown = useRef(onShown);
+  shown.current = onShown;
 
   const load = useCallback(async () => {
     const d = await googleRequest(`${path}/own?class_id=${encodeURIComponent(classId)}`);
@@ -67,7 +69,9 @@ export default function OwnSlidesSetup({ path, classId, onSaved }) {
 
   useEffect(() => {
     live.current = true;
-    load().catch((e) => { if (live.current) setError(integrationError(e).message); });
+    load()
+      .then(() => { if (live.current) requestAnimationFrame(() => shown.current?.()); })
+      .catch((e) => { if (live.current) setError(integrationError(e).message); });
     return () => { live.current = false; };
   }, [load]);
 
@@ -166,7 +170,7 @@ export default function OwnSlidesSetup({ path, classId, onSaved }) {
           <div className="flex flex-wrap items-center gap-3 mb-6">
             <button type="button" className={primary} disabled={!!busy || !!problem} onClick={save}>
               {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <KeyRound className="w-4 h-4" aria-hidden />}
-              {state.setup.checked ? 'Save the key' : 'Save the key and start grading'}
+              {saveLabel || (state.setup.checked ? 'Save the key' : 'Save the key and start grading')}
             </button>
             <span className="text-[12.5px]" style={{ color: problem ? 'var(--red)' : 'var(--text-mid)' }}>{problem || keySummary(boxes)}</span>
           </div>

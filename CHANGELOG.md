@@ -4,6 +4,17 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 146 — Grade several Classroom assignments at once (2026-12-02)
+
+Brian, looking at a list of his own morning work assignments, each waiting with "set up grading first": "can i have it so I can have lulia grade multiple google classroom work assignments or all of them at once?" Each one had to be opened, set up, keyed, chosen and graded on its own.
+
+- **Grade several** on Grade from Classroom: tick the assignments, or Select all with work turned in, and press Grade the N chosen (up to 40, the list's own limit). The chosen ones are in the address (`?several=course.work,…`), so opening one and coming back keeps the batch.
+- **The same steps as one assignment, in order.** Every slides file of the teacher's own not set up yet opens in one Google chooser, and Lulia finds the boxes and drafts a key for each, two at a time; assignments that give the same file share one setup. A file Lulia cannot read, or one with no boxes, is left out and says why, and leaves the address so it is not asked for again. Then each key is checked in turn ("Check each key: 2 of 5", Save the key, then the next, or Leave this one out); nothing is graded before its key is saved. Then every turned-in copy across them opens in one chooser (50 at a time when there are more), and one button grades every paper (`gradeEach` with a group: a failure that belongs to one assignment, such as one whose questions cannot be found, leaves only that one's papers and the rest go on; a lost connection still stops everything).
+- **A line for each assignment** says where it is: set up first, check the key, copies to choose, papers to grade, how many need the teacher, or why it stopped. Approve the N ready approves every unflagged paper of the batch at once; Review, sending scores and the key stay on each assignment's own page, reached by Open.
+- The list gives a not-set-up assignment its slides file (`file_id`), so the setup chooser needs no extra request per assignment.
+
+Every grade is still a draft until approved (decision 40), and the batch adds no server route. Checked in a browser against the real API with a stand-in Google: three assignments set up from one chooser (one left out as unreadable), two keys checked in turn, eight copies chosen at once with one left unselected, seven papers graded together and three approved. Not checked in a real Classroom yet. Tests: `dashboard/tests/classroomGrading.test.mjs` (12), `tests/test_own_slides.py`.
+
 ## Phase 145 — Plan up to four weeks ahead, with lessons that take longer (2026-12-02)
 
 Brian: "I need to plan for more than a week. some lessons take longer." Next Week planned five days at a time, and a lesson's length was whatever its calendar said. He approved a mockup first.
