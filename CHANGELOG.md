@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
+
 ## Phase 141 — Grade the teacher's own Classroom slides (2026-12-02)
 
 Brian asked how to grade his 5th grade morning work in Classroom. Grade from Classroom listed only slides Lulia made, and his morning work is his own: Google Slides with several light boxes a slide, each beside a line ("Factors of 12:", "My prediction:", "Explain:").

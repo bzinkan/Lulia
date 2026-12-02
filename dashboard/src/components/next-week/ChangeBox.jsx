@@ -8,7 +8,7 @@ import { Loader2, Send, Undo2 } from 'lucide-react';
  * `onSend(message)` answers true when it was taken, else the teacher's words go back in the box.
  */
 export default function ChangeBox({ id, title = 'Tell Lulia what to change', chat = [], busy = false, busyText, canUndo = false, onUndo, onSend,
-  placeholder, hint, disabled = false }) {
+  placeholder, hint, feedback, disabled = false }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState('');
   const list = useRef(null);
@@ -75,6 +75,7 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
           <Send className="w-4 h-4" /> Send
         </button>
       </form>
+      <div aria-live="polite">{feedback}</div>
       {hint && <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>{hint}</p>}
     </div>
   );
