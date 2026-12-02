@@ -173,7 +173,7 @@ function NextWeek() {
   const params = useSearchParams();
   const cameBackTo = useRef(weekNamed(params.get('week')));
   const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
-  // The first day the week plans (Phase 137): any weekday of it. In the week under way it is the day still to plan,
+  // The first day the week plans (Phase 138): any weekday of it. In the week under way it is the day still to plan,
   // so a teacher planning on Tuesday evening gets Wednesday to Friday. The week itself still starts on its Monday.
   const [firstDay, setFirstDay] = useState(() => iso(firstPlanningDay(weekStart)));
   const [days, setDays] = useState(5);
@@ -398,7 +398,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
   const pacing = focus?.pacing;
   const usePacing = Boolean(pacing && preferPacing);
-  // The teaching days count from the first day (Phase 137). A paced week also sends the lessons of the days before
+  // The teaching days count from the first day (Phase 138). A paced week also sends the lessons of the days before
   // it, so a lesson that began on Monday is still day 2 on Tuesday; the server plans only from the first day.
   const span = daysFrom(usePacing ? pacing.days.map(day => day.date) : weekDates(weekDate), startDate, days);
   const availableDayCount = span.available;
@@ -534,7 +534,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
   }
 
-  // The first day may be any weekday (Phase 137); a Saturday or Sunday means the Monday after it.
+  // The first day may be any weekday (Phase 138); a Saturday or Sunday means the Monday after it.
   function changeFirstDay(value) {
     if (!value) return;
     const day = schoolDay(fromInput(value));
@@ -759,7 +759,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (!activeClassId || !canPreview) return;
     setStartingOver(false);
     setBusy(true); setError(null); resetPreview();
-    // The day chosen when starting a built week over, else the week's first day when it is not Monday (Phase 137).
+    // The day chosen when starting a built week over, else the week's first day when it is not Monday (Phase 138).
     const starts = replaceFrom || (startDate > weekDate ? startDate : null);
     const keptKeys = new Set(starts ? plannedDays(weekdaysBefore(weekDate, starts)).map(day => day.key) : []);
     try {

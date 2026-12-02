@@ -42,7 +42,7 @@ test('the Calendar still opens on this week on Friday and on the next at the wee
   assert.equal(iso(mondayOf(at(29))), '2026-11-23');
 });
 
-// Phase 137: a teacher planning on Tuesday evening (1 December 2026) plans Wednesday to Friday.
+// Phase 138: a teacher planning on Tuesday evening (1 December 2026) plans Wednesday to Friday.
 test('the first day to plan is today until its classes are over, then the next school day', () => {
   const first = (day, hour) => iso(planningDay(new Date(2026, 11, day, hour)));
   assert.equal(first(1, 8), '2026-12-01', 'Tuesday morning');

@@ -30,7 +30,7 @@ export function planningWeek(now = new Date()) {
   return fridayAfternoon ? mondayOf(addDays(now, 7)) : currentSchoolWeek(now);
 }
 
-/** A day picked as the first day to plan (Phase 137): a Saturday or Sunday means the Monday after it. */
+/** A day picked as the first day to plan (Phase 138): a Saturday or Sunday means the Monday after it. */
 export function schoolDay(d) {
   const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const dow = x.getDay();

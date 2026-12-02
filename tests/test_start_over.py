@@ -297,7 +297,7 @@ def test_the_preview_covers_only_the_days_being_replaced(room, monkeypatch):
 
 
 def test_a_week_nobody_built_can_start_on_wednesday(room, monkeypatch):
-    """Phase 137: planning on Tuesday evening, the teacher starts next week on Wednesday. Three teaching days are
+    """Phase 138: planning on Tuesday evening, the teacher starts next week on Wednesday. Three teaching days are
     Wednesday to Friday, and with nothing built there is nothing to ask or replace."""
     from src.lms_agents.routers import next_week
     asked = {}

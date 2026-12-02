@@ -27,7 +27,7 @@ export function dayInWeek(weekDate, first) {
   return weekDates(weekDate).includes(first) ? first : weekDate;
 }
 
-/** The days a week plans from its first day (Phase 137). `dates` are the week's school days; `count` is how many
+/** The days a week plans from its first day (Phase 138). `dates` are the week's school days; `count` is how many
  * the teacher asked for. `span` counts from the week's first school day to the last day planned: the days before
  * the first one are sent too, so a lesson that began on them keeps its day number, and the server drops them. */
 export function daysFrom(dates, first, count) {

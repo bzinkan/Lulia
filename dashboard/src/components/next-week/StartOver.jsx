@@ -28,7 +28,7 @@ function Kept({ keep }) {
 }
 
 /** Asks first, says what will go and what stays, and lets the teacher leave the days already taught alone. It offers
- * the later of today and the page's first day (`start`, Phase 137). */
+ * the later of today and the page's first day (`start`, Phase 138). */
 export function StartOverDialog({ built, weekDate, start = null, onClose, onStart }) {
   const [from, setFrom] = useState(() => [firstDay(weekDate, todayIso()), start].filter(Boolean).sort().at(-1));
   const panel = useRef(null);

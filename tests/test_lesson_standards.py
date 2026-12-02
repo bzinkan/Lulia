@@ -351,7 +351,7 @@ def test_next_week_carries_the_standards_to_the_day_its_sheets_and_back(monkeypa
     assert date(2026, 11, 30).weekday() == 0
 
 def test_a_week_started_on_wednesday_asks_for_no_standards_before_it(monkeypatch):
-    """Phase 137: Tuesday's lesson is sent so Wednesday counts its days right, but only the days planned are matched."""
+    """Phase 138: Tuesday's lesson is sent so Wednesday counts its days right, but only the days planned are matched."""
     from fastapi.testclient import TestClient
     from src.lms_agents.main import app
     from src.lms_agents.routers import next_week

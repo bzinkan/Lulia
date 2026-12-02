@@ -7,7 +7,7 @@ const schoolDate = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
 });
 
-// `from` is the week's first day to plan (Phase 137): the days before it are counted, so a lesson keeps its day
+// `from` is the week's first day to plan (Phase 138): the days before it are counted, so a lesson keeps its day
 // number, but not shown.
 export default function PacingSchedule({ pacing, slots, from = null, onLessonChange, disabled, findingStandards = false, onEditStandards = null }) {
   const lessonsById = new Map(pacing.lessons.map(lesson => [lesson.id, lesson]));
