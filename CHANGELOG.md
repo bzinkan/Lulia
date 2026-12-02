@@ -1,5 +1,18 @@
 # Changelog
 
+## Phase 141 — Grade the teacher's own Classroom slides (2026-12-02)
+
+Brian asked how to grade his 5th grade morning work in Classroom. Grade from Classroom listed only slides Lulia made, and his morning work is his own: Google Slides with several light boxes a slide, each beside a line ("Factors of 12:", "My prediction:", "Explain:").
+
+- **Every slides assignment is listed.** Grade from Classroom now shows each assignment in the class's courses that gives every student a copy of Google Slides. The teacher's own say "set up grading first" until they are set up.
+- **Set up once** (`tools/own_slides.py`, `components/grading/OwnSlidesSetup.jsx`): the teacher chooses the file in Google's chooser (opened on just that file), and code finds every empty box a student can type in and the line beside or above it. A panel behind other words is not a box, and a box labelled Name is never read. One call drafts an answer for each box from the slides' own words, with the names on the class lists hidden. The teacher corrects the answers, ticks Sentence for an explained answer, sets points and unticks what is not graded. Nothing is graded until the key is saved.
+- **Read box by box**, with no model, against the file the class was given: a slide is found by its own words, so moved and deleted slides are handled. Typing after a box's line ("GCF: 6") or in a box the student added goes to the nearest box and is flagged. An empty box, or a picture in place of an answer, is flagged too. Then the same grader as Lulia's slides marks it, as a draft.
+- **A changed key** shows the copies graded before as "Key changed", and grading them again marks them with the new key. A key saved again unchanged leaves them as they are.
+- The setup is an `assignments` row with template `own_slides` and status `classroom`: papers, Review and a Gradebook column, but never a finished sheet in Materials, the Library or the Calendar. No migration.
+- Scores cannot go back to Classroom for slides the teacher posted: Google allows that only for assignments sent from Lulia. The page says so.
+
+Checked in a browser on the real API with a stand-in for Google, a made-up deck shaped like Brian's morning work and made-up students. Not checked in a real Classroom: how Google exports the teacher's own boxes, and that the chooser opens on the file the class was given. Tests: `tests/test_own_slides.py` (22), `dashboard/tests/classroomGrading.test.mjs`.
+
 ## Phase 140 — Create starts with what you are making (2026-12-02)
 
 Brian asked what a teacher who needs "a lesson for the day, a simple work sheet, random google slides" sees on Create. The first screen was a chat box with suggestions and a row of Google choices, so the quickest things took the most words. He looked at a mockup and said "Yes, build it".

@@ -85,3 +85,28 @@ test('what was sent to Classroom is said plainly', () => {
     '2 scores sent to Classroom as draft grades. Students see nothing until you return the work there. 1 score was already there.');
   assert.equal(scoresSummary({ sent: 0, same: 0, kept: [] }), 'No scores were sent.');
 });
+
+test('the teacher’s own slides say what they wait for, and a changed key can be graded again', async () => {
+  const { keyBoxes, keyProblem, keySummary, workLine } = await import('../src/lib/classroomGrading.mjs');
+  assert.equal(workLine({ setup: 'needed' }), 'Your own slides · set up grading first');
+  assert.equal(workLine({ setup: 'key' }), 'Check the key to start grading');
+  assert.equal(workLine({ setup: null, graded: 3, approved: 1 }), '3 graded, 1 approved');
+  assert.deepEqual(gradable([row('a', 'key_changed'), row('b', 'graded')]).map((r) => r.id), ['a']);
+  assert.equal(rowState(row('a', 'key_changed', { paper: paper('s', 'approved') })).text, 'Key changed');
+
+  const setup = { slides: [
+    { slide: 2, boxes: [{ number: 1, label: 'An apple falls', answer: 'gravity', kind: 'exact', points: 1, graded: true, alternatives: ['grav'] },
+      { number: 2, label: 'Explain:', answer: '', kind: 'open', points: 2, graded: true, alternatives: [] }] },
+    { slide: 3, boxes: [{ number: 3, label: 'GCF:', answer: '6', kind: 'exact', points: 1, graded: true, alternatives: [] }] },
+  ] };
+  let boxes = keyBoxes(setup);
+  assert.deepEqual(boxes.map((b) => [b.number, b.answer, b.points, b.graded]), [[1, 'gravity', 1, true], [2, '', 2, true], [3, '6', 1, true]]);
+  assert.deepEqual(boxes[0].alternatives, ['grav']);
+  assert.equal(keyProblem(boxes), 'Give box 2 an answer, or untick it.');
+  boxes = keyBoxes(setup, { 2: { answer: 'Gravity pulls both the same', points: '3' }, 3: { graded: false, points: '' } });
+  assert.equal(keyProblem(boxes), '');
+  assert.equal(boxes[1].points, 3);
+  assert.equal(boxes[2].points, 1);
+  assert.equal(keySummary(boxes), '2 boxes graded, 4 points.');
+  assert.equal(keyProblem(keyBoxes(setup, { 1: { graded: false }, 2: { graded: false }, 3: { graded: false } })), 'Grade at least one box.');
+});

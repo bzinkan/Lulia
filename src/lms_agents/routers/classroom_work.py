@@ -5,7 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.routers.google_integration_sync import Teacher, service_errors
 from src.lms_agents.tools import classroom_work
@@ -16,6 +16,20 @@ GoogleId = Annotated[str, Path(min_length=1, max_length=256, pattern=r"^[A-Za-z0
 
 class ForClass(BaseModel):
     class_id: UUID
+
+
+class BoxKey(BaseModel):
+    number: int = Field(ge=1, le=1000)
+    answer: str = Field(default="", max_length=500)
+    alternatives: list[str] = Field(default_factory=list, max_length=6)
+    points: float = Field(default=1, ge=0, le=100)
+    graded: bool = True
+    kind: str = Field(default="exact", pattern=r"^(exact|open)$")
+
+
+class OwnKey(BaseModel):
+    class_id: UUID
+    boxes: list[BoxKey] = Field(min_length=1, max_length=120)
 
 
 @router.get("")
@@ -29,6 +43,28 @@ async def list_work(teacher_id: Teacher, class_id: UUID = Query()):
 async def work_detail(course_id: GoogleId, coursework_id: GoogleId, teacher_id: Teacher, class_id: UUID = Query()):
     with service_errors():
         return await classroom_work.work_detail(teacher_id, str(class_id), course_id, coursework_id)
+
+
+@router.get("/{course_id}/{coursework_id}/own")
+async def own_setup(course_id: GoogleId, coursework_id: GoogleId, teacher_id: Teacher, class_id: UUID = Query()):
+    """The setup of the teacher's own slides: whether Lulia may open them, and the key."""
+    with service_errors():
+        return await classroom_work.own_setup(teacher_id, str(class_id), course_id, coursework_id)
+
+
+@router.post("/{course_id}/{coursework_id}/own")
+async def own_start(course_id: GoogleId, coursework_id: GoogleId, body: ForClass, teacher_id: Teacher):
+    """Read the teacher's slides once: the boxes students type in, and a draft key."""
+    with service_errors():
+        return await classroom_work.own_start(teacher_id, str(body.class_id), course_id, coursework_id)
+
+
+@router.put("/{course_id}/{coursework_id}/own")
+async def own_save(course_id: GoogleId, coursework_id: GoogleId, body: OwnKey, teacher_id: Teacher):
+    """The teacher's key for their own slides. Grading opens once it is saved."""
+    with service_errors():
+        return await classroom_work.own_save(teacher_id, str(body.class_id), course_id, coursework_id,
+                                             [box.model_dump() for box in body.boxes])
 
 
 @router.post("/{course_id}/{coursework_id}/papers/{submission}/grade")

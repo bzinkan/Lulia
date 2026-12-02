@@ -41,8 +41,9 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="When you grade work from Google Classroom">
-        <p>Lulia reads student work from Google Classroom only when you open Grade from Classroom, and only for assignments made from Lulia&apos;s student slides. It sees who is in the course and who turned the assignment in, and it opens the copies you choose in Google&apos;s file chooser.</p>
-        <p>Lulia reads the answers typed on those slides and does not read the cover, where students type a name. Most answers are checked by code. An answer that needs judgment is sent to an AI service with the names on your class lists replaced by tokens. Lulia keeps the answers and the grade with the paper you review, and a link to the copy. It does not keep the copy or the student&apos;s Google account ID.</p>
+        <p>Lulia reads student work from Google Classroom only when you open Grade from Classroom, and only for assignments that give each student a copy of Google Slides. It sees who is in the course and who turned the assignment in, and it opens the copies you choose in Google&apos;s file chooser.</p>
+        <p>For slides you made yourself, Lulia also opens the file you choose and drafts an answer for each box from the slides&apos; own words, with the names on your class lists replaced by tokens; you check that key before anything is graded.</p>
+        <p>Lulia reads the answers typed on those slides and does not read the cover, or any box for a name. Most answers are checked by code. An answer that needs judgment is sent to an AI service with the names on your class lists replaced by tokens. Lulia keeps the answers and the grade with the paper you review, and a link to the copy. It does not keep the copy or the student&apos;s Google account ID.</p>
         <p>Scores go to Google Classroom only when you send them, as draft grades that students see after you return the work.</p>
       </LegalSection>
 

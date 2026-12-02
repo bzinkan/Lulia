@@ -2,7 +2,9 @@
 
 Everything here runs on the teacher's tap. A Classroom assignment is one of ours when it
 gives every student a copy of a Slides file Lulia made (``google_exports``), whether it
-was sent from Lulia or posted by the teacher. Its turned-in copies are read through the
+was sent from Lulia or posted by the teacher. Slides the teacher made are graded too, once
+the teacher has set them up (``own_slides``): Lulia finds the boxes students type in and
+drafts a key, and the teacher checks it (Phase 141). Its turned-in copies are read through the
 Drive connection's ``drive.file`` permission, so Google lets Lulia open a copy only after
 the teacher selects it in Google's own chooser. ``slide_answers`` reads the typed answers
 with no model, the grader marks them, and every paper is a draft until it is approved
@@ -20,7 +22,7 @@ import time
 from typing import Any, Optional
 
 from src.lms_agents.tools import google_integration_sync as sync
-from src.lms_agents.tools import slide_answers
+from src.lms_agents.tools import own_slides, slide_answers
 from src.lms_agents.tools.google_integration_sync import CLASSROOM, DRIVE, SyncError, _q, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -35,11 +37,12 @@ LEASE_SECONDS = 180
 TURNED_IN = ("TURNED_IN", "RETURNED")
 
 WORK_FIELDS = ("id,title,alternateLink,state,creationTime,dueDate,maxPoints,associatedWithDeveloper,"
-               "materials(driveFile(driveFile(id),shareMode))")
+               "materials(driveFile(driveFile(id,title,alternateLink),shareMode))")
 SUBMISSION_FIELDS = ("id,userId,state,late,draftGrade,assignedGrade,"
                      "assignmentSubmission(attachments(driveFile(id,alternateLink)))")
 NOT_SURE_WHO = "Lulia matched this student by first and last name, so check it is the right one."
 KEPT_BOTH = "An earlier copy of this work was approved or corrected by hand, so both are kept."
+NOT_SET_UP = "Set up grading for these slides first: let Lulia open them and check the key."
 
 _TEMPLATES: dict[tuple[str, str], tuple[float, list]] = {}
 _TEMPLATE_SECONDS = 600
@@ -80,6 +83,17 @@ def _context(teacher_id: str, class_id: str) -> dict:
             (teacher_id, VARIANTS),
         )
         files = {row["google_file_id"]: dict(row) for row in cur.fetchall()}
+        # Slides the teacher made, set up for grading here (Phase 141).
+        cur.execute(
+            """SELECT content_json->'own_slides'->>'file_id' AS google_file_id, assignment_id::text AS assignment_id,
+                      title, class_id::text AS class_id,
+                      COALESCE((content_json->'own_slides'->>'checked')::boolean, false) AS checked
+                 FROM assignments WHERE teacher_id=%s AND output_template_id=%s AND status=%s""",
+            (teacher_id, own_slides.TEMPLATE, own_slides.STATUS),
+        )
+        for row in cur.fetchall():
+            if row["google_file_id"]:
+                files[row["google_file_id"]] = {**dict(row), "variant": "own", "own": True}
     return {"class_name": cls["name"], "revision": classroom["revision"], "same_drive": same_drive,
             "courses": courses, "linked": linked, "files": files}
 
@@ -97,6 +111,27 @@ def _ours(ctx: dict, class_id: str, course_id: str, work: dict) -> Optional[dict
             continue
         return sheet
     return None
+
+
+def _theirs(work: dict) -> Optional[dict]:
+    """The Slides file a teacher's own assignment gives every student a copy of: ``{id, title, url}``."""
+    for material in work.get("materials") or []:
+        drive = material.get("driveFile") or {}
+        file = drive.get("driveFile") or {}
+        link = str(file.get("alternateLink") or "")
+        if drive.get("shareMode") == "STUDENT_COPY" and "/presentation/" in link \
+                and re.fullmatch(r"[A-Za-z0-9_-]{5,256}", str(file.get("id") or "")):
+            return {"id": str(file["id"]), "title": " ".join(str(file.get("title") or "").split())[:200] or None,
+                    "url": link if link.startswith("https://docs.google.com/") else None}
+    return None
+
+
+def _setup_state(sheet: Optional[dict]) -> Optional[str]:
+    """What grading this assignment waits for: "needed" (the teacher's slides, never set up),
+    "key" (set up, key not checked yet) or None (ready)."""
+    if sheet is None:
+        return "needed"
+    return "key" if sheet.get("own") and not sheet.get("checked") else None
 
 
 def _classroom_url(value: Any, course_id: str) -> str:
@@ -133,14 +168,15 @@ async def _each(items: list, work, limit: int = 6) -> list:
 
 
 async def list_work(teacher_id: str, class_id: str) -> dict:
-    """The class's Classroom assignments made from Lulia's student slides, newest first, with counts."""
+    """The class's Classroom assignments that give each student a copy of Slides, newest first, with
+    counts: Lulia's student slides, and the teacher's own (which wait for a setup until it is done)."""
     ctx = await asyncio.to_thread(_context, teacher_id, class_id)
     out = {"class_name": ctx["class_name"], "drive_ready": ctx["same_drive"], "linked": bool(ctx["courses"]),
            "slides_made": bool(ctx["files"]), "work": []}
-    if not ctx["courses"] or not ctx["files"]:
+    if not ctx["courses"]:
         return out
     api = await _classroom(teacher_id, ctx)
-    found: list[tuple[str, dict, dict]] = []
+    found: list[tuple[str, dict, Optional[dict]]] = []
     for course_id in ctx["courses"]:
         rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/courseWork", "courseWork", {
             "courseWorkStates": "PUBLISHED", "pageSize": 100, "orderBy": "updateTime desc",
@@ -149,6 +185,8 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
         for row in rows:
             if sheet := _ours(ctx, class_id, course_id, row):
                 found.append((course_id, row, sheet))
+            elif _theirs(row) and not any(_ours(ctx, other, course_id, row) for other in ctx["linked"].get(course_id, ())):
+                found.append((course_id, row, None))
     found.sort(key=lambda item: str(item[1].get("creationTime") or ""), reverse=True)
     found = found[:MAX_LISTED]
 
@@ -163,9 +201,10 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
         done = graded.get((course_id, str(row["id"])), {})
         out["work"].append({
             "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": str(row["id"]),
-            "title": str(row.get("title") or sheet["title"] or "Student slides")[:300],
+            "title": str(row.get("title") or (sheet or {}).get("title") or "Student slides")[:300],
             "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row),
-            "assignment_id": sheet["assignment_id"], "total": len(submissions),
+            "assignment_id": (sheet or {}).get("assignment_id"), "own": sheet is None or bool(sheet.get("own")),
+            "setup": _setup_state(sheet), "total": len(submissions),
             "turned_in": sum(s.get("state") in TURNED_IN for s in submissions),
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })
@@ -191,8 +230,10 @@ def _submissions_url(course_id: str, coursework_id: str) -> str:
     return f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}/studentSubmissions"
 
 
-async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id: str, **needs) -> tuple:
-    """(context, Classroom api, the assignment, our sheet), or why it cannot be graded."""
+async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, setup: bool = False,
+                  **needs) -> tuple:
+    """(context, Classroom api, the assignment, our sheet), or why it cannot be graded. With ``setup``
+    the teacher's own slides are let through before they are set up, and the sheet may be None."""
     ctx = await asyncio.to_thread(_context, teacher_id, class_id)
     if course_id not in ctx["courses"]:
         raise SyncError("unlinked_course", "Link this Classroom course to the class first.", 409)
@@ -202,8 +243,10 @@ async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id:
     work = await api.json("GET", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}",
                           params={"fields": WORK_FIELDS})
     sheet = _ours(ctx, class_id, course_id, work)
-    if not sheet:
-        raise SyncError("not_ours", "This Classroom assignment was not made from Lulia's student slides.", 409)
+    if not sheet and not _theirs(work):
+        raise SyncError("not_ours", "This Classroom assignment does not give each student a copy of Google Slides.", 409)
+    if not setup and _setup_state(sheet):
+        raise SyncError("setup_needed", NOT_SET_UP, 409)
     return ctx, api, work, sheet
 
 
@@ -284,6 +327,7 @@ def _stored(teacher_id: str, course_id: str, coursework_id: str) -> dict[str, di
     with transaction() as cur:
         cur.execute(
             """SELECT p.google_submission_id, p.file_modified, p.note, p.sent_grade, p.submission_id::text AS submission_id,
+                      to_char(p.graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS graded_at,
                       s.status, s.approved_at, s.student_id::text AS student_id, s.student_name,
                       SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
                  FROM classroom_papers p
@@ -317,6 +361,10 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         asyncio.to_thread(_stored, teacher_id, course_id, coursework_id),
     )
     drive = await _drive(teacher_id)
+    key_saved = ""
+    if sheet.get("own"):
+        key_saved = str(own_slides.own_meta(await asyncio.to_thread(_sheet_row, sheet["assignment_id"])).get("key_saved")
+                        or "")
 
     async def row(submission: dict) -> dict:
         user_id = str(submission.get("userId") or "")
@@ -336,6 +384,8 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         if not any(opened):
             return {**out, "status": "needs_file", "file_ids": [copy["id"] for copy in copies]}
         newest = max(str(found.get("modifiedTime") or "") for found in opened if found)
+        if paper and key_saved and str(paper.get("graded_at") or "") < key_saved:
+            return {**out, "status": "key_changed"}
         if paper:
             return {**out, "status": "graded" if paper["file_modified"] == newest else "changed"}
         return {**out, "status": "ready"}
@@ -349,7 +399,7 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         "url": _classroom_url(work.get("alternateLink"), course_id), "due": _due(work),
         "assignment_id": sheet["assignment_id"], "class_name": ctx["class_name"], "papers": rows,
         "max_points": points if type(points) in (int, float) and points > 0 else None,
-        "from_lulia": work.get("associatedWithDeveloper") is True,
+        "from_lulia": work.get("associatedWithDeveloper") is True, "own": bool(sheet.get("own")),
     }
 
 
@@ -443,21 +493,26 @@ async def _questions(drive, sheet: dict, row: dict, work: dict, files: dict) -> 
     return questions
 
 
-def _fingerprint(read: slide_answers.Answers) -> str:
-    value = json.dumps([sorted(read.answers.items()), sorted(read.work.items()), sorted(read.notes.items())],
-                       ensure_ascii=False)
+def _fingerprint(read: slide_answers.Answers, key: Any = None) -> str:
+    """What was read, and for the teacher's own slides the key it was marked against, so a copy is
+    graded again when either changes."""
+    parts = [sorted(read.answers.items()), sorted(read.work.items()), sorted(read.notes.items())]
+    if key is None:          # unchanged for Lulia's slides, so their stored copies are not graded again
+        value = json.dumps(parts, ensure_ascii=False)
+    else:
+        value = json.dumps([*parts, key], ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(value.encode()).hexdigest()[:40]
 
 
 def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, read: slide_answers.Answers, *,
-                     match: Optional[dict], name: str, file: dict, modified: str) -> dict:
+                     match: Optional[dict], name: str, file: dict, modified: str, key: Any = None) -> dict:
     """Grade one copy and put it in the place of the student's earlier draft of it. SYNC: run it on a thread."""
     from src.lms_agents.crews.grading_crew import delete_submission, grade_typed_copy
     from src.lms_agents.tools import lulia_watchers
     from src.lms_agents.tools.roster_privacy import load_roster
 
     student_id = (match or {}).get("student_id")
-    print_hash = _fingerprint(read)
+    print_hash = _fingerprint(read, key)
     earlier = None
     if claim["submission_id"]:
         with transaction() as cur:
@@ -474,7 +529,7 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
                 if student_id and not earlier["student_id"]:
                     cur.execute("UPDATE submissions SET student_id=%s::uuid, student_name=%s WHERE submission_id=%s::uuid",
                                 (student_id, match["label"], claim["submission_id"]))
-                cur.execute("UPDATE classroom_papers SET file_modified=%s, file_url=%s, grading_until=NULL "
+                cur.execute("UPDATE classroom_papers SET file_modified=%s, file_url=%s, grading_until=NULL, graded_at=NOW() "
                             "WHERE paper_id=%s::uuid", (modified, file["url"], claim["paper_id"]))
                 return {"status": "unchanged", "submission_id": claim["submission_id"]}
     # A student the teacher already named keeps that name.
@@ -533,14 +588,24 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
     claim = await asyncio.to_thread(_claim, teacher_id, class_id, course_id, coursework_id, google_submission_id, sheet, user_id)
     try:
         row = await asyncio.to_thread(_sheet_row, sheet["assignment_id"])
-        questions = await _questions(drive, sheet, row, work, ctx["files"])
+        if sheet.get("own"):
+            from src.lms_agents.tools.answer_rules import grading_key
+
+            layout = own_slides.own_meta(row)
+            numbers = {item["question_number"] for item in grading_key(row)}
+            key = row.get("answer_key")
+            read_one = lambda data: own_slides.read_copy(data, layout, numbers)  # noqa: E731
+        else:
+            questions = await _questions(drive, sheet, row, work, ctx["files"])
+            key = None
+            read_one = lambda data: slide_answers.read_answers(data, questions)  # noqa: E731
         read, file = None, None
         for copy, found in opened:
             data = await _file_bytes(drive, found)
             if data is None:
                 continue
             try:
-                got = await asyncio.to_thread(slide_answers.read_answers, data, questions)
+                got = await asyncio.to_thread(read_one, data)
             except slide_answers.UnreadableSlides:
                 continue
             if read is None or got.found > read.found:
@@ -549,7 +614,7 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
             raise SyncError("not_the_slides", "What this student turned in does not have these question slides.", 422)
         done = await asyncio.to_thread(
             _grade_and_store, teacher_id, class_id, sheet, claim, read, match=match, name=people.get(user_id, ""),
-            file=file, modified=modified,
+            file=file, modified=modified, key=key,
         )
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
@@ -628,6 +693,111 @@ async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework
         sent.append(name)
     return {"sent": len(sent), "same": len(same), "kept": kept, "points": points,
             "url": _classroom_url(work.get("alternateLink"), course_id)}
+
+
+# ---------------------------------------------------------------------------
+# Setting up a teacher's own slides (Phase 141)
+# ---------------------------------------------------------------------------
+def _own_row(teacher_id: str, assignment_id: str) -> dict:
+    with transaction() as cur:
+        cur.execute("SELECT * FROM assignments WHERE assignment_id=%s::uuid AND teacher_id=%s AND output_template_id=%s",
+                    (assignment_id, teacher_id, own_slides.TEMPLATE))
+        row = cur.fetchone()
+    if not row:
+        raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+    return dict(row)
+
+
+async def own_setup(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
+    """Where the setup of a teacher's own slides stands: whether Lulia may open the file, and the key."""
+    _, _, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
+    if sheet is not None and not sheet.get("own"):
+        raise SyncError("not_own", "Lulia made these slides, so they need no setup.", 409)
+    file = _theirs(work) or {"id": sheet["google_file_id"], "title": None, "url": None}
+    opened = await _open_file(await _drive(teacher_id), file["id"]) is not None
+    out = {"title": str(work.get("title") or file.get("title") or "My slides")[:300], "file": file, "opened": opened,
+           "url": _classroom_url(work.get("alternateLink"), course_id), "setup": None}
+    if sheet is not None:
+        out["setup"] = own_slides.view(await asyncio.to_thread(_own_row, teacher_id, sheet["assignment_id"]))
+    return out
+
+
+def _store_setup(teacher_id: str, class_id: str, course_id: str, coursework_id: str, title: str, file_id: str,
+                 layout: dict, drafted: dict) -> str:
+    from src.lms_agents.tools import lulia_watchers
+
+    with transaction() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"own_slides:{teacher_id}:{file_id}",))
+        cur.execute("SELECT assignment_id::text AS assignment_id FROM assignments WHERE teacher_id=%s "
+                    "AND output_template_id=%s AND content_json->'own_slides'->>'file_id'=%s",
+                    (teacher_id, own_slides.TEMPLATE, file_id))
+        if row := cur.fetchone():
+            return row["assignment_id"]
+        aid = own_slides.create(cur, teacher_id=teacher_id, class_id=class_id, title=title, file_id=file_id,
+                                course_id=course_id, coursework_id=coursework_id, layout=layout, drafted=drafted)
+        lulia_watchers.touch(cur, teacher_id)
+        return aid
+
+
+def _draft(teacher_id: str, layout: dict) -> dict:
+    from src.lms_agents.tools.roster_privacy import load_roster
+
+    with transaction() as cur:
+        roster = load_roster(cur, teacher_id)
+    return own_slides.draft_key(layout, roster=roster, teacher_id=teacher_id)
+
+
+async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
+    """Read the teacher's slides once: find the boxes and draft a key, for the teacher to check."""
+    _, _, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
+    if sheet is not None:
+        return await own_setup(teacher_id, class_id, course_id, coursework_id)
+    file = _theirs(work)
+    drive = await _drive(teacher_id)
+    found = await _open_file(drive, file["id"])
+    if not found:
+        raise SyncError("needs_file", "Choose your slides in Google Drive so Lulia can open them.", 409)
+    data = await _file_bytes(drive, found)
+    if data is None:
+        raise SyncError("not_slides", "This file is not Google Slides.", 422)
+    try:
+        layout = own_slides.find_boxes(await asyncio.to_thread(slide_answers.read_deck, data))
+    except slide_answers.UnreadableSlides:
+        raise SyncError("not_slides", "Lulia could not open these slides.", 422) from None
+    if not layout["boxes"]:
+        raise SyncError("no_boxes", "Lulia found no empty boxes for students to type in on these slides.", 422)
+    drafted = await asyncio.to_thread(_draft, teacher_id, layout)
+    title = str(work.get("title") or file.get("title") or "My slides")
+    await asyncio.to_thread(_store_setup, teacher_id, class_id, course_id, coursework_id, title, file["id"], layout, drafted)
+    return await own_setup(teacher_id, class_id, course_id, coursework_id)
+
+
+def _save(teacher_id: str, assignment_id: str, edits: list[dict]) -> dict:
+    from datetime import datetime, timezone
+    from psycopg2.extras import Json
+
+    with transaction() as cur:
+        cur.execute("SELECT * FROM assignments WHERE assignment_id=%s::uuid AND teacher_id=%s AND output_template_id=%s "
+                    "FOR UPDATE", (assignment_id, teacher_id, own_slides.TEMPLATE))
+        row = cur.fetchone()
+        if not row:
+            raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+        try:
+            saved = own_slides.save_key(cur, dict(row), edits)
+        except own_slides.OwnSlidesError as exc:
+            raise SyncError("key_problem", str(exc), 422) from None
+        content = saved["content_json"]
+        content["own_slides"]["key_saved"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+        cur.execute("UPDATE assignments SET content_json=%s WHERE assignment_id=%s::uuid", (Json(content), assignment_id))
+        return own_slides.view({**saved, "content_json": content})
+
+
+async def own_save(teacher_id: str, class_id: str, course_id: str, coursework_id: str, edits: list[dict]) -> dict:
+    """The teacher's key, saved. Grading opens; papers graded before are marked again when graded next."""
+    _, _, _, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
+    if sheet is None or not sheet.get("own"):
+        raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+    return await asyncio.to_thread(_save, teacher_id, sheet["assignment_id"], edits)
 
 
 def paper_of(cur, submission_id: str) -> Optional[dict]:
