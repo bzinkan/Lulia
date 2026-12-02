@@ -124,8 +124,10 @@ def _active(units: list[dict]) -> list[tuple[dict, dict]]:
     return [(unit, lesson) for unit in units for lesson in unit.get("lessons") or [] if not lesson.get("archived")]
 
 
-def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], bool]) -> list[dict]:
-    """The map's units as the teacher's answers leave them. The units given are not changed."""
+def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], bool],
+            lengths: Optional[list[dict]] = None) -> list[dict]:
+    """The map's units as the teacher's answers leave them, then with the lengths the teacher gave lessons when planning
+    ahead (Phase 145, ``plan_ahead.apply_lengths``). The units given are not changed."""
     units = deepcopy(units)
     pairs = _active(units)
     lessons = {lesson["id"]: lesson for _, lesson in pairs}
@@ -143,6 +145,9 @@ def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], 
         _overlay_daily(lessons, recaps, lesson_of, school_day)
     else:
         _overlay_ordered(recaps, lesson_of, school_day, weekly=kind == "weekly")
+    if lengths:
+        from src.lms_agents.tools.plan_ahead import apply_lengths
+        apply_lengths(units, lengths, school_day)
     return units
 
 
@@ -372,10 +377,12 @@ def school_day_check(cur, teacher_id: str, class_id: str) -> Callable[[date], bo
 def with_answers(pacing_map: dict, teacher_id: str, class_id: str, week_start: date) -> dict:
     """The class's map as the weeks answered before ``week_start`` leave it."""
     from src.lms_agents.tools.class_pacing import _cursor
+    from src.lms_agents.tools.plan_ahead import lengths_for
     with _cursor() as cur:
         recaps = recaps_for(cur, class_id, week_start)
-        school_day = school_day_check(cur, teacher_id, class_id) if recaps else (lambda day: True)
-    return {**pacing_map, "units": overlay(pacing_map["units"], recaps, school_day)}
+        lengths = lengths_for(cur, class_id)
+        school_day = school_day_check(cur, teacher_id, class_id) if recaps or lengths else (lambda day: True)
+    return {**pacing_map, "units": overlay(pacing_map["units"], recaps, school_day, lengths)}
 
 
 def _built_days(cur, teacher_id: str, class_id: str, monday: date) -> Optional[dict[str, str]]:
@@ -453,10 +460,12 @@ def _week(cur, teacher_id: str, class_id: str, monday: date, stored: dict) -> di
     units = deepcopy(stored.get("units") or [])
     for _, lesson in _active(units):
         lesson["periods_taught"] = before.get(lesson["id"], lesson.get("periods_taught", 0))
-    units = overlay(units, earlier, school_day)
+    from src.lms_agents.tools.plan_ahead import lengths_for
+    lengths = lengths_for(cur, class_id)
+    units = overlay(units, earlier, school_day, lengths)
     lessons = week_lessons(units, monday, _built_days(cur, teacher_id, class_id, monday), school_day)
     return {"monday": monday, "lessons": lessons, "units": units, "earlier": earlier, "saved": saved,
-            "school_day": school_day}
+            "school_day": school_day, "lengths": lengths}
 
 
 def find_week(cur, teacher_id: str, class_id: str, week_start: date, today: date, stored: dict) -> Optional[dict]:
@@ -474,8 +483,9 @@ def find_week(cur, teacher_id: str, class_id: str, week_start: date, today: date
 def _effect(stored: dict, week: dict, answers: list[dict], move_later: bool) -> list[dict]:
     recap = {"week_start": week["monday"], "answers": answers, "move_later": move_later}
     units = stored.get("units") or []
-    return moves(overlay(units, week["earlier"], week["school_day"]),
-                 overlay(units, [*week["earlier"], recap], week["school_day"]), week["monday"] + timedelta(days=7))
+    lengths = week.get("lengths")
+    return moves(overlay(units, week["earlier"], week["school_day"], lengths),
+                 overlay(units, [*week["earlier"], recap], week["school_day"], lengths), week["monday"] + timedelta(days=7))
 
 
 def _payload(cur, teacher_id: str, class_id: str, week: dict, stored: dict, answers: list[dict], move_later: bool,
@@ -546,7 +556,7 @@ def save(class_id: str, teacher_id: str, monday: date, raw: list[dict], move_lat
             )
             recap = {"week_start": monday, "answers": answers, "move_later": move_later}
             shown = {lesson["id"]: lesson for _, lesson in _active(
-                overlay(stored["units"], [*week["earlier"], recap], week["school_day"]))}
+                overlay(stored["units"], [*week["earlier"], recap], week["school_day"], week.get("lengths")))}
             kind = map_kind(lessons.values())
             for answer in answers:
                 key = answer["lesson_id"]

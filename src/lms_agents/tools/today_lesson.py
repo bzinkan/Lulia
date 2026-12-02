@@ -48,7 +48,8 @@ def _pacing_map(teacher_id: str, class_id: str) -> Optional[dict]:
     pacing_map = load_pacing(class_id)
     if not pacing_map or not pacing_map.get("revision"):
         return None
-    if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source")) and not is_feature_enabled(teacher_id, "class_pacing"):
+    if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source") or pacing_map.get("lulia_source")) \
+            and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     return pacing_map
 

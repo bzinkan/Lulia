@@ -25,6 +25,7 @@ import ChangeBox from '@/components/next-week/ChangeBox';
 import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
 import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
+import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
 import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
@@ -214,6 +215,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [preferPacing, setPreferPacing] = useState(true);
   const [lessonChoices, setLessonChoices] = useState({});
   const [focusRefresh, setFocusRefresh] = useState(0);
+  const [aheadRefresh, setAheadRefresh] = useState(0);
   const [practiceLines, setPracticeLines] = useState([]);
   const [practiceSaving, setPracticeSaving] = useState(false);
   const [practiceNotice, setPracticeNotice] = useState('');
@@ -527,11 +529,38 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   // The lessons follow how last week went (Phase 131). A preview built before that stays, and says it is older.
-  function recapSaved(moved) {
+  function recapSaved(moved, making = null) {
+    // A class planning ahead has this week made now, from these answers (Phase 145): the board shows it being made.
+    if (making) setAheadRefresh(value => value + 1);
     if (!moved) return;
     setPlan(prev => (prev ? { ...prev, before_recap: true } : prev));
     setFocus(null);
     setFocusRefresh(value => value + 1);
+    setAheadRefresh(value => value + 1);
+  }
+
+  // A week chosen on the plan-ahead board opens here, on its first day still to plan.
+  function openAheadWeek(value) {
+    const next = mondayOf(fromInput(value));
+    if (iso(next) === weekDate) return;
+    const first = iso(firstPlanningDay(next));
+    resetPreview();
+    setFocus(null);
+    setFirstDay(first);
+    setWeekStart(next);
+    reopenWeek({ week_start: iso(next) }, first);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function aheadChanged(kind) {
+    if (kind === 'built') loadBuilt();
+    else setFocusRefresh(value => value + 1);       // a lesson's length moves this week's days too
+  }
+
+  function lessonsSaved() {
+    setPreferPacing(true);
+    setFocusRefresh(value => value + 1);
+    setAheadRefresh(value => value + 1);
   }
 
   function changeFocusMode() {
@@ -971,6 +1000,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         <WeekRecap classId={activeClassId} weekDate={weekDate} disabled={planningBusy} onSaved={recapSaved} />
       )}
 
+      {!pack && (
+        <PlanAhead classId={activeClassId} weekDate={weekDate} disabled={planningBusy} refreshKey={aheadRefresh}
+          onOpenWeek={openAheadWeek} onPlanChanged={aheadChanged} />
+      )}
+
       <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
       {pendingEvidence && (
         <section className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-4" aria-label="Pending planning evidence">
@@ -1120,6 +1154,10 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                     <p className="text-[12px] mt-2" style={{ color: 'var(--text-mid)' }}>Choose at least one standard.</p>
                   )}
                 </fieldset>
+              )}
+              {!pacing && chosenUnit && chosenUnit.standards.length > 0 && (
+                <LessonSuggestions classId={activeClassId} weekDate={weekDate} unitId={unitId} codes={pickedCodes} note={note}
+                  disabled={planningBusy} onSaved={lessonsSaved} />
               )}
             </div>}
 

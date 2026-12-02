@@ -74,15 +74,16 @@ def _reader(class_id: UUID, teacher_id: str = Depends(require_teacher)) -> str:
 
 
 def _editor(class_id: UUID, teacher_id: str = Depends(require_teacher)) -> str:
-    """The switch edits any map; a plan made from HMH lessons has no file behind it, so its teacher edits it here. A map
-    from Drive is changed in Drive."""
-    if not is_feature_enabled(teacher_id, FEATURE_KEY) and made_from(str(class_id), teacher_id) != "hmh":
+    """The switch edits any map; a plan made from HMH lessons or Lulia's has no file behind it, so its teacher edits it
+    here. A map from Drive is changed in Drive."""
+    if not is_feature_enabled(teacher_id, FEATURE_KEY) and made_from(str(class_id), teacher_id) not in ("hmh", "lulia"):
         raise HTTPException(404, "Class pacing is unavailable.")
     return teacher_id
 
 
 def _shown(pacing_map: dict, teacher_id: str) -> dict:
-    return {**pacing_map, "editable": bool(pacing_map.get("textbook_source")) or is_feature_enabled(teacher_id, FEATURE_KEY)}
+    return {**pacing_map, "editable": bool(pacing_map.get("textbook_source") or pacing_map.get("lulia_source"))
+            or is_feature_enabled(teacher_id, FEATURE_KEY)}
 
 
 def _result(operation, *args):

@@ -1422,6 +1422,18 @@ CREATE TABLE IF NOT EXISTS class_week_recaps (
     PRIMARY KEY (class_id, week_start)
 );
 
+-- Lessons given more or fewer days when planning ahead (Phase 145, alembic 0061): a change in days, never a date.
+CREATE TABLE IF NOT EXISTS class_lesson_days (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    lesson_id TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    change INTEGER NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, lesson_id)
+);
+
 -- Which of the state's standards each HMH lesson teaches (Phase 132, alembic 0058): Lulia's match or the teacher's choice.
 CREATE TABLE IF NOT EXISTS class_textbook_standards (
     class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,

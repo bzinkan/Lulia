@@ -196,7 +196,8 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
         test_day = paced.get("kind") == "assessment" or (not paced and any(_template(o) == "quiz_test" for o in orders))
         settled = []
         lesson = str(paced.get("lesson_id") or "")
-        first_day = not lesson or lesson not in seen_lessons
+        # A lesson that began in a week built before has its worksheet there (Phase 145: one worksheet a lesson).
+        first_day = not lesson or (lesson not in seen_lessons and not paced.get("sheet_made"))
         if lesson:
             seen_lessons.add(lesson)
         covered = hmh_covers(paced)
@@ -234,6 +235,7 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
             day["warm_up_review"] = review
         out.append(day)
     if want_sheet and days and not any(_template(o) in WORKSHEETS for d in out for o in d["work_orders"]) \
+            and not any((d.get("pacing_lesson") or {}).get("sheet_made") for d in out) \
             and not any("worksheet" in ((d.get("asked_materials") or {}).get("drop") or []) for d in out) \
             and not any("worksheet" in (d.get("hmh_covers") or []) for d in out):
         first = out[0]
