@@ -306,9 +306,14 @@ def test_a_lesson_can_be_made_into_every_kind_in_one_step(hmh):
         got = _make(template_id=kind)
         assert got["message"]["kind"] == "make", (kind, got["message"])
         (_, made), = hmh["enqueued"]
-        assert made["textbook_lesson"] == {"key": KEY, "title": "Animal Body Systems."}, kind
         assert made["standards_ids"] == ["6.LS.4"] and made["standards_origin"] == "matched" and made["level"] == "easier"
-        assert "Level: easier." in got["message"]["text"] and got["context"]["topic"] == "Animal Body Systems"
+        assert "Level: easier." in got["message"]["text"]
+        if kind == "warm_up":       # on what comes before the lesson (Phase 140), so not that HMH lesson's sheet
+            assert "textbook_lesson" not in made and made["question_count"] == 4
+            assert made["topic"] == got["context"]["topic"] == "Earlier skills students need before: Animal Body Systems"
+            continue
+        assert made["textbook_lesson"] == {"key": KEY, "title": "Animal Body Systems."}, kind
+        assert got["context"]["topic"] == "Animal Body Systems"
         assert made["topic"].startswith("Animal Body Systems. Learning objective: I can explain how body systems work together.")
         assert made["output_template_id"] == ("worksheet" if kind == "student_slides" else kind)
     assert _make()["message"]["kind"] == "make"

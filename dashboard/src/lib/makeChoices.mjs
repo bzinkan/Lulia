@@ -17,6 +17,7 @@ export function levelOf(cls) {
 export const MAKE_GROUPS = [
   { id: 'print', label: 'Print', items: [
     { id: 'worksheet', template: 'worksheet', label: 'Worksheet', hint: 'Practice with an answer key' },
+    { id: 'warm_up', template: 'warm_up', label: 'Warm-up', hint: 'A half page for the first minutes of class' },
     { id: 'exit_ticket', template: 'exit_ticket', label: 'Exit ticket', hint: 'A quick check at the end of class' },
     { id: 'quiz_test', template: 'quiz_test', label: 'Quiz', hint: 'Points and a score box' },
     { id: 'task_cards', template: 'task_cards', label: 'Task cards', hint: 'Cards to cut out, with a recording sheet' },
@@ -87,6 +88,46 @@ export function makeTurn(search) {
     ...(item ? { template_id: item.template } : {}),
     ...(fits?.google ? { google: fits.google } : fits ? { file: fits.id } : {}),
   };
+}
+
+// Create's first screen (Phase 140): Lesson for today, Worksheet, Slides and More. A worksheet is what a topic makes
+// unless the teacher's words name something else; Slides asks which kind; More holds every other item above.
+export const SLIDE_KINDS = [
+  { id: 'slide_deck', label: 'Slides to teach from', hint: 'You show them to the class' },
+  { id: 'student_slides', label: 'Slides students fill in', hint: 'An assignment they type into' },
+];
+const ON_FIRST_SCREEN = new Set(['worksheet', 'slide_deck', 'student_slides']);
+
+/** What More lists: everything else to make, Google's own only when Google Drive is on. */
+export function moreItems(driveOn) {
+  return groupsFor(driveOn).flatMap((group) => group.items).filter((item) => !ON_FIRST_SCREEN.has(item.id));
+}
+
+/**
+ * What a first-screen choice ({ kind: 'worksheet' | 'slides' | an item id, slides }) adds to the turn. A worksheet adds
+ * nothing, so "an exit ticket on area" typed under it is still an exit ticket. Slides add the kind chosen, and Google
+ * Slides when Drive is on; null while the teacher has not said which. Anything else adds its item's kind.
+ */
+export function choiceTurn(choice, driveOn) {
+  if (!choice || choice.kind === 'worksheet') return {};
+  if (choice.kind === 'slides') {
+    if (!SLIDE_KINDS.some((k) => k.id === choice.slides)) return null;
+    return { template_id: choice.slides, ...(driveOn ? { google: 'slides' } : {}) };
+  }
+  const item = itemFor(choice.kind);
+  if (!item || ON_FIRST_SCREEN.has(item.id)) return {};
+  const google = item.google ? filesFor(item, true)[0]?.google : null;
+  return { template_id: item.template, ...(google ? { google } : {}) };
+}
+
+/** The line under the topic box: what the topic will make. `day` names the day's lesson it is for. */
+export function choiceHint(choice, { noStandards = false, day = null } = {}) {
+  if (noStandards) return 'Just your topic, at your grade level';
+  if (choice?.kind === 'slides' && !SLIDE_KINDS.some((k) => k.id === choice.slides)) return 'Choose which slides first';
+  const name = choice?.kind === 'slides' ? SLIDE_KINDS.find((k) => k.id === choice.slides).label
+    : choice?.kind && choice.kind !== 'worksheet' && itemFor(choice.kind) ? itemFor(choice.kind).label : 'A worksheet';
+  if (day) return `${name} for ${day === 'today' ? 'today' : day}’s lesson, on your Calendar that day`;
+  return `${name}, under the standard that fits your topic`;
 }
 
 /** The file a teacher asked for, when this material has one: "pdf", "docx" or "pptx". */

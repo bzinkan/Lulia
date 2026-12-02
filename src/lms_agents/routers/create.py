@@ -10,7 +10,7 @@ model from the live annotation, and a postponed one turns the body into a
 query parameter.)
 """
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, List, Literal, Optional
 from uuid import UUID
 
@@ -38,7 +38,7 @@ def get_db():
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
 TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard",
-                "from_lesson")
+                "from_lesson", "from_day")
 
 
 class TurnRequest(BaseModel):
@@ -58,6 +58,7 @@ class TurnRequest(BaseModel):
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
     no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
     lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
+    day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
 
@@ -133,7 +134,7 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
-            lesson_key=req.lesson_key, file=req.file,
+            lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
         )
     except orch.CreateError as exc:
@@ -158,6 +159,22 @@ async def send_to_class(
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
         return JSONResponse({"error": str(exc)}, status_code=status)
+
+
+@router.get("/today")
+def today(class_id: UUID, start: Optional[date] = None, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The class's lesson for the Today card (Phase 140): on ``start``, the teacher's first day still to plan, else the
+    next school day that has one. ``lesson`` is null when the class has no plan or calendar for those days. No model
+    call. Plain ``def``: it reads the pacing map, which takes a moment (decision 47)."""
+    from src.lms_agents.tools import today_lesson
+    first = today_lesson.first_day(start, date.today())
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if not orch.load_class(cur, teacher_id, str(class_id)):
+            return JSONResponse({"error": "Class not found"}, status_code=404)
+        return {"lesson": today_lesson.next_lesson(cur, teacher_id, str(class_id), first), "start": first.isoformat()}
+    finally:
+        cur.close()
 
 
 @router.get("/stages")

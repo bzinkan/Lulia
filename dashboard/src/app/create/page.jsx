@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Send, Loader2, Plus, FileText, Upload } from 'lucide-react';
+import { Send, Loader2, Plus, FileText, Upload, CalendarCheck, Presentation, LayoutGrid, ChevronDown } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
@@ -17,9 +17,10 @@ import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
-import { CREATE_GOOGLE_CHOICES } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
-import { LEVELS, levelOf, makeTurn } from '@/lib/makeChoices.mjs';
+import { LEVELS, SLIDE_KINDS, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
+import { iso, planningDay } from '@/lib/schoolWeek.mjs';
+import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -46,9 +47,12 @@ export default function CreatePage() {
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
   const [printingCard, setPrintingCard] = useState(null); // a shelf card in the Print dialog
-  // Phase 90: what the first sheet is for in Google (a Form quiz, Slides or a Doc), and a
-  // Google button pressed from the thread, which the sheet pane carries out.
-  const [googleFor, setGoogleFor] = useState(null);
+  // Phase 140: what the first turn makes (a worksheet, slides of a kind, or one of More), and today's lesson for the
+  // class with the day it is for once the teacher puts it in the topic box. Google waits in the pane's Save to row.
+  const [choice, setChoice] = useState({ kind: 'worksheet' });
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [today, setToday] = useState(null);
+  const [usingDay, setUsingDay] = useState(null);
   // Made from the topic and the grade alone: no standard, subject or lesson plans (Phase 130). It stays with the thread.
   const [noStandards, setNoStandards] = useState(false);
   const [driveOn, setDriveOn] = useState(false);
@@ -77,7 +81,8 @@ export default function CreatePage() {
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
-    setError(null); setGoogleFor(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
+    setError(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
+    setChoice({ kind: 'worksheet' }); setMoreOpen(false); setUsingDay(null);
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -157,6 +162,18 @@ export default function CreatePage() {
     loadGoogleProviders().then((providers) => { if (live) setDriveOn(!!providers.drive?.enabled); });
     return () => { live = false; };
   }, []);
+
+  // Today's lesson for the class open, on the teacher's first day still to plan (Phase 140). An answer for a class
+  // the teacher has left is dropped: Create keeps its place across classes (decision 64).
+  useEffect(() => {
+    if (!activeClassId || threadId) return undefined;
+    let live = true;
+    const classId = activeClassId;
+    apiFetch(`/api/v1/create/today?class_id=${encodeURIComponent(classId)}&start=${iso(planningDay(new Date()))}`)
+      .then((r) => { if (live) setToday({ classId, lesson: r?.lesson || null }); })
+      .catch(() => { if (live) setToday({ classId, lesson: null }); });
+    return () => { live = false; };
+  }, [activeClassId, threadId]);
 
   // Keep the newest turn in view.
   useEffect(() => {
@@ -274,11 +291,25 @@ export default function CreatePage() {
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim();
-    if (!text || operationBusy.current || opening) return;
+    if (!text || operationBusy.current || opening || (fresh && !firstTurn)) return;
     setInput('');
-    const choice = fresh ? googleChoice : null;
-    setGoogleFor(null);
-    sendTurn(choice ? { message: text, google: choice.google, template_id: choice.template } : { message: text });
+    const onDay = fresh ? dayTurn(usingDay, text) : null;
+    setUsingDay(null);
+    // The first turn carries the choice; a day's lesson always names its kind, a worksheet included.
+    sendTurn(!fresh ? { message: text }
+      : onDay ? { message: text, template_id: 'worksheet', ...firstTurn, ...onDay } : { message: text, ...firstTurn });
+  }
+
+  function chooseKind(kind) {
+    setChoice((was) => (kind === 'slides' && was.kind === 'slides' ? was : { kind }));
+    setMoreOpen(false);
+  }
+
+  function putLessonInBox() {
+    if (!card) return;
+    setInput(today.lesson.title);
+    setUsingDay({ date: today.lesson.date, title: today.lesson.title, dayName: card.dayName });
+    requestAnimationFrame(() => composer.current?.focus());
   }
 
   // Google Slides pressed on a sheet: Lulia makes the slides, then the save runs on them.
@@ -377,8 +408,11 @@ export default function CreatePage() {
   const fresh = !threadId && !messages.length && !sending;
   const viewing = !!artifactId && sheetOpen;
   const starters = classStarters(activeClass);
-  const googleChoice = CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor) || null;
   const level = levelOf(activeClass);
+  const firstTurn = choiceTurn(choice, driveOn);
+  const moreItem = choice.kind !== 'worksheet' && choice.kind !== 'slides' ? itemFor(choice.kind) : null;
+  const card = fresh && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
+  const onDayNow = fresh ? dayTurn(usingDay, input) : null;
 
   // How hard this class's work is, kept on the class for everything made next (Phase 132).
   async function saveLevel(next) {
@@ -422,8 +456,51 @@ export default function CreatePage() {
 
       <div className={`cw-layout${viewing ? ' cw-viewing' : ''}`}>
         <section className="cw-panel cw-chat">
-          <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || 'What are you teaching?'}</h1>
-          {fresh && <p className="cw-intro">Start with a skill, a standard code, or what you said in class today.</p>}
+          <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || (fresh ? 'What are you making?' : 'What are you teaching?')}</h1>
+          {fresh && <p className="cw-intro">Pick one, or just type what you need. Lulia makes it right away.</p>}
+          {fresh && <div className="cw-kinds" role="group" aria-label="What to make">
+            <Link href="/next-week" className="cw-kind">
+              <CalendarCheck size={22} aria-hidden="true" /><strong>Lesson for today</strong>
+              <span>Plan the day and its sheets on Next Week</span>
+            </Link>
+            <button type="button" className="cw-kind" aria-pressed={choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
+              <FileText size={22} aria-hidden="true" /><strong>Worksheet</strong><span>A sheet to print, with its answer key</span>
+            </button>
+            <button type="button" className="cw-kind" aria-pressed={choice.kind === 'slides'} disabled={busy} onClick={() => chooseKind('slides')}>
+              <Presentation size={22} aria-hidden="true" /><strong>{driveOn ? 'Google Slides' : 'Slides'}</strong>
+              <span>To teach from, or for students to fill in</span>
+            </button>
+            <button type="button" className={`cw-kind${moreItem ? ' cw-on' : ''}`} aria-expanded={moreOpen} aria-controls="cw-more" disabled={busy}
+              onClick={() => setMoreOpen(open => !open)}>
+              <LayoutGrid size={22} aria-hidden="true" />
+              <strong>{moreItem ? moreItem.label : 'More'} <ChevronDown size={13} aria-hidden="true" /></strong>
+              <span>{moreItem ? `${moreItem.hint}. More to choose from` : 'Exit ticket, quiz, warm-up, packet and more'}</span>
+            </button>
+          </div>}
+          {fresh && moreOpen && <div id="cw-more" className="cw-more" role="group" aria-label="More to make">
+            {moreItems(driveOn).map(item => (
+              <button type="button" key={item.id} aria-pressed={choice.kind === item.id} disabled={busy}
+                onClick={() => { chooseKind(item.id); composer.current?.focus(); }}>
+                <strong>{item.label}</strong><span>{item.hint}</span>
+              </button>
+            ))}
+          </div>}
+          {fresh && choice.kind === 'slides' && <fieldset className="cw-slide-kinds">
+            <legend>Which slides?</legend>
+            <div>{SLIDE_KINDS.map(k => (
+              <label key={k.id}>
+                <input type="radio" name="cw-slides" value={k.id} checked={choice.slides === k.id} disabled={busy}
+                  onChange={() => setChoice({ kind: 'slides', slides: k.id })} />
+                <span><strong>{k.label}</strong><small>{k.hint}</small></span>
+              </label>
+            ))}</div>
+          </fieldset>}
+          {card && <section className="cw-today" aria-labelledby="cw-today-title">
+            <p className="cw-today-when">{card.heading}</p>
+            <h2 id="cw-today-title">{today.lesson.title}</h2>
+            <p className="cw-today-meta">{card.standards.map(code => <span key={code} className="cw-chip">{code}</span>)}{card.source}</p>
+            <button type="button" className="cw-today-use" disabled={busy} onClick={putLessonInBox}>{card.button}</button>
+          </section>}
           <div ref={listRef} className="cw-messages" hidden={fresh && !error}>
             {messages.map((m) => (
               <TurnMessage
@@ -459,35 +536,24 @@ export default function CreatePage() {
             </p>
           )}
           <form onSubmit={submit} className="cw-composer">
-            <textarea ref={composer} aria-label={fresh ? 'Lesson topic' : 'Follow-up message'} value={input}
+            {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
+            <textarea id="cw-topic" ref={composer} aria-label={fresh ? undefined : 'Follow-up message'} value={input}
               onChange={e => setInput(e.target.value)} disabled={busy}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh
-                ? (googleChoice ? `Topic for your ${googleChoice.label}, e.g. ${starters[0].toLowerCase()}`
-                  : `e.g. ${starters[0].toLowerCase()}`)
-                : 'Ask a follow-up or say what to change'} />
+              placeholder={fresh ? 'A topic, a standard code, or what you said in class' : 'Ask a follow-up or say what to change'} />
             <div className="cw-composer-foot">
-              {fresh && <span>{noStandards ? 'Just your topic, at your grade level'
-                : googleChoice ? googleChoice.hint : 'A worksheet, unless you name something else'}</span>}
+              {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null })}</span>}
               <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
                 title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
                 onClick={() => { setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
-              <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim()}>
+              <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim() || (fresh && !firstTurn)}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                 {fresh ? 'Create' : 'Send'}
               </button>
             </div>
           </form>
-          {fresh && driveOn && <div className="cw-starters cw-google" role="group" aria-label="Make it for Google">
-            <strong>Make it for Google</strong>
-            <div>{CREATE_GOOGLE_CHOICES.map(c => (
-              <button type="button" key={c.id} disabled={busy} aria-pressed={googleFor === c.id} title={c.hint}
-                className={googleFor === c.id ? 'cw-on' : ''}
-                onClick={() => { setGoogleFor(v => (v === c.id ? null : c.id)); composer.current?.focus(); }}>{c.label}</button>
-            ))}</div>
-          </div>}
           {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
             <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
           </div>}
@@ -505,7 +571,8 @@ export default function CreatePage() {
               <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : 'Worksheet'} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
-                </button> : <p>{threadId ? 'Nothing has been made in this thread yet.' : 'What you create appears here when it’s ready.'}</p>}
+                </button> : <p>{threadId ? 'Nothing has been made in this thread yet.'
+                  : `What you create appears here when it’s ready. Save it to ${driveOn ? 'Google, ' : ''}Word or PowerPoint from there.`}</p>}
               </div>
             </div>
             {statusError && <p role="status" className="cw-panel p-3 text-sm">{statusError}{' '}
