@@ -413,6 +413,21 @@ def _read_confidence(confidence: dict | None, number: int) -> float | None:
         return 0.0
 
 
+def judge_item(item: dict, read, verdict: dict) -> dict:
+    """What the judge is given for one answer the rules left (``item`` from ``grading_key``)."""
+    return {
+        "n": item["question_number"],
+        "question": item["question"].get("question_text") or "",
+        "key": item["correct_answer"],
+        "also_accept": item["acceptable_alternatives"],
+        "scoring_notes": item["scoring_notes"],
+        "points": item["points"],
+        "student_answer": tidy(read),
+        "asks": verdict.get("asks"),
+        "value": verdict.get("value"),
+    }
+
+
 def judged_mark(got: dict | None, verdict: dict) -> tuple[float, str, bool, str]:
     """``(share, decided_by, needs_review, reason)`` for an answer the rules left. The teacher is asked to look
     at part credit, at anything the judge was unsure of, at a read in doubt, and at every answer to a two-part
@@ -451,17 +466,7 @@ def _grade_responses(
         verdict = score_answer(item["question"], item, read, read_conf)
         decided.append((item, read, read_conf, verdict))
         if verdict["share"] is None:
-            for_judge.append({
-                "n": number,
-                "question": item["question"].get("question_text") or "",
-                "key": item["correct_answer"],
-                "also_accept": item["acceptable_alternatives"],
-                "scoring_notes": item["scoring_notes"],
-                "points": item["points"],
-                "student_answer": tidy(read),
-                "asks": verdict.get("asks"),
-                "value": verdict.get("value"),
-            })
+            for_judge.append(judge_item(item, read, verdict))
 
     if roster is not None:
         for_judge = [roster.hide_all(item) for item in for_judge]
@@ -527,7 +532,7 @@ def _marked_before(assignment_id: str, items: list[dict]) -> dict[int, list[dict
         conn.close()
 
 
-def judge_stack(pending: list[dict]) -> int:
+def judge_stack(pending: list[dict]) -> int:  # noqa: C901 - one pass: judge, store, settle each paper
     """Judge what the rules left on a stack of scanned copies, question by question across the class, and put
     the marks on the stored papers. ``pending`` is every copy's list from ``grade_scan_pages``. A paper the
     teacher has approved, or a mark they set meanwhile, is left alone. Returns the number of answers marked."""

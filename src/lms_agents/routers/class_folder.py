@@ -209,6 +209,19 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
     return {"class_id": cid, "items": rows}
 
 
+@router.get("/{class_id}/printable")
+async def printable(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The sheets that can be printed for this class, as lessons: each sheet once, at its newest version, with the day
+    it is for and what has happened to it here (Phase 135)."""
+    from src.lms_agents.tools import print_shelf
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class_or_404(cur, str(class_id), teacher_id)
+        return {"class_id": str(class_id), **print_shelf.for_class(cur, str(teacher_id), str(class_id))}
+    finally:
+        cur.close()
+
+
 @router.get("/{class_id}/scans")
 async def scans(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """Stacks that put papers in this class."""

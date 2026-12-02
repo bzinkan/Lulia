@@ -8,6 +8,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
+import { markToSave } from '@/lib/reviewMarks.mjs';
 
 function errorText(err) {
   const text = String(err?.message || err || '');
@@ -34,6 +35,31 @@ const smallBtn = {
   padding: '3px 8px', fontSize: 12, fontWeight: 700,
 };
 const field = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
+
+const OPEN_MARKS = /still needs? your mark/;
+
+/** What a key fix did, in one line. */
+function keyFixNote(r) {
+  const parts = [`${r.rescored} waiting ${r.rescored === 1 ? 'paper' : 'papers'} marked again`];
+  if (r.judged) parts.push(`${r.judged} of them by the AI judge`);
+  if (r.kept_your_marks) parts.push(`${r.kept_your_marks} with your own mark left alone`);
+  if (r.approved_waiting) parts.push(`${r.approved_waiting} approved (reopen to apply)`);
+  const left = r.still_yours ? ` ${r.still_yours} still ${r.still_yours === 1 ? 'needs' : 'need'} your mark.` : '';
+  return `Key fixed. ${parts.join(', ')}.${left}`;
+}
+
+/** How far through this sheet's papers for this class the teacher is. */
+function Progress({ reviewed, papers }) {
+  const share = Math.min(100, Math.round((reviewed / papers) * 100));
+  return (
+    <div className="flex items-center gap-2 mt-1.5" aria-label={`${reviewed} of ${papers} reviewed`}>
+      <div className="h-1.5 w-28 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
+        <div className="h-full rounded-full" style={{ width: `${share}%`, background: 'var(--sage)' }} />
+      </div>
+      <span className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>{reviewed} of {papers} reviewed</span>
+    </div>
+  );
+}
 
 function StatePill({ state }) {
   const map = {
@@ -74,10 +100,11 @@ function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
     setBusy(false);
   }
 
-  function savePoints(value) {
-    const n = Number(value);
-    if (value === '' || Number.isNaN(n)) { setPoints(String(Number(grade.points_earned ?? 0))); return; }
-    if (n !== Number(grade.points_earned)) save({ points_earned: n });
+  function savePoints(value, pressed = false) {
+    const n = markToSave(value, grade, { pressed });
+    if (n === null) { setPoints(String(Number(grade.points_earned ?? 0))); return; }
+    setPoints(String(n));
+    save({ points_earned: n });
   }
 
   async function fixKey() {
@@ -88,10 +115,7 @@ function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
         body: JSON.stringify({ question_number: grade.question_number, correct_answer: keyText.trim() }),
       });
       setFixingKey(false);
-      const parts = [`${r.rescored} waiting ${r.rescored === 1 ? 'paper' : 'papers'} marked again`];
-      if (r.kept_your_marks) parts.push(`${r.kept_your_marks} with your own mark left alone`);
-      if (r.approved_waiting) parts.push(`${r.approved_waiting} approved (reopen to apply)`);
-      setNote(`Key fixed. ${parts.join(', ')}.`);
+      setNote(keyFixNote(r));
       await onChanged();
     } catch (e) { setError(errorText(e)); }
     setBusy(false);
@@ -101,7 +125,7 @@ function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
   const changed = grade.ai_points !== null && Number(grade.ai_points) !== Number(grade.points_earned);
 
   return (
-    <article className="p-3.5" style={{ ...card, borderColor: flagged ? 'var(--mustard)' : 'var(--border)', borderWidth: flagged ? 1.5 : 1 }}>
+    <article id={`q-${grade.question_number}`} className="p-3.5 scroll-mt-4" style={{ ...card, borderColor: flagged ? 'var(--mustard)' : 'var(--border)', borderWidth: flagged ? 1.5 : 1 }}>
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-[13.5px] font-semibold" style={{ color: 'var(--text-dark)' }}>
@@ -155,8 +179,8 @@ function Question({ grade, assignmentId, typed = false, onChanged, setError }) {
             <span className="text-[13px]" style={{ color: 'var(--text-mid)' }}>/ {possible}</span>
           </div>
           <div className="flex justify-end gap-1 mt-1.5">
-            <button type="button" disabled={busy} style={smallBtn} onClick={() => { setPoints('0'); savePoints('0'); }}>None</button>
-            <button type="button" disabled={busy} style={smallBtn} onClick={() => { setPoints(String(possible)); savePoints(String(possible)); }}>Full</button>
+            <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints('0', true)}>None</button>
+            <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints(String(possible), true)}>Full</button>
           </div>
         </div>
       </div>
@@ -247,6 +271,7 @@ export default function ReviewPaper() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+          {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
         </div>
         <div className="text-right">
           <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{paper.percentage == null ? '–' : `${paper.percentage}%`}</div>
@@ -273,7 +298,20 @@ export default function ReviewPaper() {
       {error && <p className="text-[13px] mb-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
       {blocked && (
         <div className="mb-3 rounded-xl px-3.5 py-2.5 text-[13px]" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
-          <b>Before this can count:</b> {paper.blockers.join(' ')}
+          <b>Before this can count:</b> {paper.blockers.filter((b) => !OPEN_MARKS.test(b)).join(' ')}
+          {(paper.open_questions || []).length > 0 && (
+            <span>
+              {' '}{(paper.open_questions.length === 1 ? 'Question' : 'Questions')}{' '}
+              {paper.open_questions.map((n, i) => (
+                <span key={n}>
+                  {i > 0 && (i === paper.open_questions.length - 1 ? ' and ' : ', ')}
+                  <a href={`#q-${n}`} className="font-bold underline" style={{ color: 'var(--coral)' }}
+                    onClick={(e) => { e.preventDefault(); document.getElementById(`q-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{n}</a>
+                </span>
+              ))}
+              {paper.open_questions.length === 1 ? ' still needs' : ' still need'} your mark.
+            </span>
+          )}
           {needsStudent && roster.length > 0 && (
             <select aria-label="Whose paper is this?" defaultValue="" onChange={(e) => whose(e.target.value)} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field}>
               <option value="">Whose paper is this?</option>

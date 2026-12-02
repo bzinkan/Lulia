@@ -111,6 +111,26 @@ def _norm(text: Any) -> str:
     return re.sub(r"^(?:the|a|an)\s+", "", value)
 
 
+def key_numbers(key_text: Any) -> list[tuple[str, "Number"]]:
+    """The numbers a key gives as its answer, each with its own text: "8/12 of the book" is 8/12, and
+    "8/12 or 2/3" or "8/12 = 2/3" is both (Phase 136). A teacher fixing a key types it however it comes."""
+    whole = parse_number(key_text)
+    if whole is not None:
+        return [(tidy(key_text), whole)]
+    out = []
+    for part in re.split(r"\s+or\s+|\s*=\s*|;\s*|,\s+", tidy(key_text)):
+        part = part.strip()
+        number = parse_number(part)
+        if number is None:
+            lead, rest = _leading_number(part)
+            if lead is not None and re.fullmatch(r"(?:\s+[A-Za-z'’]+){1,5}", rest or ""):
+                number = lead
+        if number is None:
+            return []                        # one part is not a number: the key is a sentence, not a list of values
+        out.append((part, number))
+    return out
+
+
 def has_key(answer: Any) -> bool:
     """True when the key states an answer ("(open response)" is not one)."""
     norm = _norm(answer)
@@ -570,13 +590,15 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
             return _decided(1.0, f'Read "{read}". Chose {letter}, the key.')
         return _decided(0.0, f'Read "{read}". Chose {picked.upper()}; the key is {letter}.')
 
+    stated = key_numbers(key_text)                 # "8/12 or 2/3": the second is an answer the key accepts too
+    key_number = stated[0][1] if stated else None
+    alternatives = [*alternatives, *(text for text, _ in stated[1:])]
     got = parse_number(read)
     if got is not None:
         for alternative in alternatives:
             other = parse_number(alternative)
-            if other is not None and other.value == got.value and other.unit == got.unit:
+            if other is not None and other.value == got.value and other.unit == got.unit and _written_alike(other, got):
                 return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
-    key_number = parse_number(key_text)
     if got is not None and key_number is not None:
         return _compare_numbers(question_text, key_text, read, key_number, got)
     if got is None and _about_this(question_text, read):       # working with an answer in it: only a right one is settled here
