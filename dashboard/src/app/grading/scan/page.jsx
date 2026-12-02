@@ -8,14 +8,13 @@ import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import StackTray from '@/components/scan/StackTray';
+import SheetPicker from '@/components/scan/SheetPicker';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 
 // Lulia Scan stage 1: print sheets with a scan code, scan the stack on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
 // The code says which sheet, class and student each page is, so nothing is typed
 // and the class open in the app has no say in where a paper lands.
-
-const CODED_TEMPLATES = ['worksheet', 'quiz_test', 'homework_packet', 'study_guide', 'task_cards', 'exit_ticket', 'warm_up', 'own_sheet'];
 
 const card = {
   background: 'var(--warm-card)',
@@ -40,26 +39,10 @@ function message(err) {
 }
 
 function PrintCard({ classId }) {
-  const [items, setItems] = useState(null);
-  const [assignmentId, setAssignmentId] = useState('');
-  const [printing, setPrinting] = useState(false);
+  const [printing, setPrinting] = useState(null);
   const [uploading, setUploading] = useState(false);   // a worksheet Lulia did not make (Phase 128)
-  const [error, setError] = useState(null);
-
-  // The open class's sheets, and any in no class. A sheet just uploaded here stays listed whichever class it went to.
-  const [brought, setBrought] = useState(null);
-  const load = useCallback(() => {
-    apiFetch(`/api/v1/assignments/mine?limit=200&class_id=${encodeURIComponent(classId)}`)
-      .then((d) => {
-        const list = (d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id));
-        setItems(list);
-      })
-      .catch((e) => setError(message(e)));
-  }, [classId]);
-  useEffect(() => { load(); }, [load]);
-
-  const listed = (items || []).some((a) => a.assignment_id === brought?.assignment_id) || !brought ? (items || []) : [brought, ...(items || [])];
-  const chosen = listed.find((a) => a.assignment_id === assignmentId);
+  const [brought, setBrought] = useState(null);        // a sheet just uploaded, whichever class it went to
+  const [reload, setReload] = useState(0);
 
   return (
     <div style={card} className="p-5">
@@ -67,32 +50,20 @@ function PrintCard({ classId }) {
       <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
         Every page gets a small code that says which sheet and class it belongs to. You can also print from any sheet with its Print button.
       </p>
-      <div className="flex flex-col sm:flex-row gap-2">
-        <select
-          aria-label="Sheet to print" value={assignmentId} onChange={(e) => setAssignmentId(e.target.value)}
-          className="flex-1 min-w-0 rounded-xl px-3 py-2 text-sm outline-none"
-          style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
-        >
-          <option value="">{items === null ? 'Loading your sheets…' : listed.length ? 'Choose a sheet' : 'No sheets in this class yet. Make one on Create.'}</option>
-          {listed.map((a) => <option key={a.assignment_id} value={a.assignment_id}>{a.title}</option>)}
-        </select>
-        <button className={primaryAction} disabled={!assignmentId} onClick={() => setPrinting(true)}>
-          <Printer className="w-4 h-4" /> Print…
-        </button>
-      </div>
+      <SheetPicker classId={classId} onPrint={setPrinting} reload={reload} extra={brought} />
       <p className="text-sm mt-3 flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
         Have a worksheet Lulia did not make?
         <button type="button" onClick={() => setUploading(true)} className="inline-flex items-center gap-1.5 font-bold" style={{ color: 'var(--coral)' }}>
           <Upload className="w-4 h-4" /> Upload my own worksheet
         </button>
       </p>
-      {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
       {uploading && (
         <OwnSheetUpload classId={classId} chooseClass onClose={() => setUploading(false)}
-          onDone={(sheet) => { setBrought(sheet); setAssignmentId(sheet.assignment_id); load(); }} />
+          onDone={(sheet) => { setBrought(sheet); setReload((n) => n + 1); }} />
       )}
-      {printing && chosen && (
-        <PrintDialog assignmentId={chosen.assignment_id} title={chosen.title} defaultClassId={chosen.class_id || classId} onClose={() => setPrinting(false)} />
+      {printing && (
+        <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={printing.class_id || classId}
+          onClose={() => setPrinting(null)} onPrinted={() => setReload((n) => n + 1)} />
       )}
     </div>
   );

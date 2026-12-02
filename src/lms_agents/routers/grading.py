@@ -1,4 +1,5 @@
 """Grading routes — submissions, grades, review."""
+import asyncio
 import os
 from typing import Optional
 from uuid import UUID
@@ -323,6 +324,14 @@ async def review_submission(
     here = queue.index(sub["submission_id"]) if sub["submission_id"] in queue else -1
     after = [q for q in queue[here + 1:] + queue[:max(here, 0)] if q != sub["submission_id"]]
     paper_blockers = [] if sub.get("approved_at") else grade_review.blockers(cur, sub)
+    still = [] if sub.get("approved_at") else grade_review.open_questions(cur, sub["submission_id"])
+    # How far through this sheet's papers for this class the teacher is (Phase 136).
+    cur.execute(
+        """SELECT COUNT(*) AS papers, COUNT(*) FILTER (WHERE s.approved_at IS NOT NULL) AS reviewed
+           FROM submissions s WHERE s.assignment_id = %s::uuid AND s.class_id IS NOT DISTINCT FROM %s::uuid""",
+        (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
+    )
+    progress = dict(cur.fetchone())
     trouble = trouble_notes.paper_note(questions, items)      # for the teacher only (Phase 102)
     if trouble and trouble.get("focus"):
         try:
@@ -339,7 +348,8 @@ async def review_submission(
             "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
-            "next_id": after[0] if after else None, "waiting": len(queue)}
+            "next_id": after[0] if after else None, "waiting": len(queue), "open_questions": still,
+            "progress": {"reviewed": int(progress["reviewed"]), "papers": int(progress["papers"])}}
 
 
 @router.patch("/grades/{grade_id}")
@@ -349,7 +359,8 @@ async def change_grade(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """The teacher sets a mark, corrects what Lulia read, or both."""
+    """The teacher sets a mark, corrects what Lulia read, or both. A corrected reading the rules cannot mark goes to
+    the judge at once, marked the way the class's other answers to that question were (Phase 136)."""
     _assert_grade_owner(grade_id, teacher_id, conn)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -361,7 +372,19 @@ async def change_grade(
         raise HTTPException(status_code=422, detail=str(exc))
     finally:
         cur.close()
+    pending = out.pop("pending", None) or []
+    if pending:
+        out["judged"] = await _judge_after(pending)
     return out
+
+
+async def _judge_after(pending: list[dict]) -> int:
+    """Run the judge on what a teacher's change left for it. A judge that cannot be reached leaves it flagged."""
+    from src.lms_agents.crews.grading_crew import judge_stack
+    try:
+        return await asyncio.to_thread(judge_stack, pending)
+    except Exception:  # noqa: BLE001 - the answers stay flagged for the teacher
+        return 0
 
 
 def _approve_one(conn, submission_id: str, teacher_id: str) -> dict:
@@ -419,7 +442,8 @@ async def reopen_submission(submission_id: UUID, teacher_id: str = Depends(requi
 @router.post("/assignments/{assignment_id}/key-fix")
 async def fix_answer_key(assignment_id: UUID, body: KeyFix, teacher_id: str = Depends(require_teacher),
                          conn=Depends(get_db)):
-    """The key was wrong: use this answer and mark the waiting papers again, with no model."""
+    """The key was wrong: use this answer and mark the waiting papers again: the rules first, then the judge for what
+    they cannot settle, so a fixed key leaves nothing for the teacher to mark by hand (Phase 136)."""
     _assert_assignment_owner(str(assignment_id), teacher_id, conn)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -432,6 +456,17 @@ async def fix_answer_key(assignment_id: UUID, body: KeyFix, teacher_id: str = De
     except ValueError as exc:
         conn.rollback()
         raise HTTPException(status_code=422, detail=str(exc))
+    finally:
+        cur.close()
+    pending = out.pop("pending", None) or []
+    out["judged"] = await _judge_after(pending) if pending else 0
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""SELECT COUNT(*) AS n FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+                       WHERE s.assignment_id = %s::uuid AND s.approved_at IS NULL AND g.question_number = %s
+                         AND g.decided_by = 'none' AND NOT g.teacher_override""",
+                    (str(assignment_id), body.question_number))
+        out["still_yours"] = cur.fetchone()["n"]
     finally:
         cur.close()
     return out
