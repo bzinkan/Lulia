@@ -272,12 +272,12 @@ def test_a_request_to_label_online_is_read_without_a_model(text, wanted):
     assert orch.looks_like_label_online(text) is wanted
 
 
-def test_a_topic_that_names_a_drawing_offers_the_activity_and_makes_nothing(world, made):
+def test_a_topic_that_names_a_drawing_offers_the_activity_and_does_not_make_it(world, made):
     r = turn(message="parts of a plant cell", class_id=CLASS_ID)
     buttons = [a for a in r["message"]["actions"] if a["type"] == "diagram_activity"]
     assert buttons == [{"type": "diagram_activity", "diagram_id": "plant_cell", "label": "Label the plant cell online"}]
     assert "label the plant cell drawing online" in r["message"]["text"]
-    assert made == [] and world["enqueued"] == []
+    assert made == [] and len(world["enqueued"]) == 1         # the sheet is made right away (Phase 130), the activity is a button
 
 
 def test_a_topic_with_no_drawing_offers_no_activity(world, made):

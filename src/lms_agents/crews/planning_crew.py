@@ -33,6 +33,7 @@ from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, textbook_sheets, week_focus, week_materials
 from src.lms_agents.tools.roster_privacy import load_roster
+from src.lms_agents.tools.student_slides import WRITER_NOTE as STUDENT_SLIDES_NOTE
 
 log = logging.getLogger(__name__)
 
@@ -1068,9 +1069,7 @@ def _build_plan_work_orders(
             if template == "student_slides":
                 # A sheet of its own that the teacher gives as Chromebook slides (Phase 85).
                 work_order["delivery"] = "student_slides"
-                work_order["topic"] = (f"{work_order.get('topic') or dp.get('title') or ''} (a Chromebook slides "
-                                       "activity: students answer every question by typing a short answer; no drawing, "
-                                       "circling or matching)").strip()
+                work_order["topic"] = f"{work_order.get('topic') or dp.get('title') or ''} {STUDENT_SLIDES_NOTE}".strip()
             illustrate = day in illustrated_days and template == "worksheet" and effective_template == "worksheet"
             if illustrate:
                 work_order["illustrate_worksheet"] = True

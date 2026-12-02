@@ -25,6 +25,7 @@ test('only completed materials offer a saved copy from the preview strip', () =>
   }
   assert.equal(previewToggleText({status: 'complete'}, false), 'View saved sheet');
   assert.equal(previewToggleText({status: 'complete', output_template_id: 'slide_deck'}, false), 'View saved slides');
+  assert.equal(previewToggleText({status: 'complete', output_template_id: 'worksheet', delivery: 'student_slides'}, true), 'Hide slides');
 });
 
 test('saved creation turns keep class facts, standards, notes and scope while removing their obsolete estimate', () => {

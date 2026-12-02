@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backLink, fromCalendar, fromClassFolder, fromNextWeek, isStudentSlides, shownTopic } from '../src/lib/materialView.mjs';
+import {
+  backLink, fromCalendar, fromClassFolder, fromNextWeek, isSlides, isStudentSlides, shownTopic, SHEET_STAGES, stagesFor,
+} from '../src/lib/materialView.mjs';
 
 test("Lulia's instruction to the writer is not shown as the topic", () => {
   const topic = 'Fractions with unlike denominators. Learning objective: I can add fractions. (a Chromebook slides activity: '
@@ -45,4 +47,16 @@ test('a sheet opened from the Calendar or a class folder goes back there, and kn
   // A class or a tab that is not one is never passed on.
   assert.equal(backLink('?from=class&class=../../admin').href, '/calendar');
   assert.equal(backLink(`?from=class&class=${math}&tab=//example.test`).href, `/classes/${math}?tab=materials`);
+});
+
+test('slides say the steps slides have while they are made', () => {
+  assert.equal(isSlides({ output_template_id: 'slide_deck' }), true);
+  assert.equal(isSlides({ output_template_id: 'worksheet', delivery: 'student_slides' }), true);
+  assert.equal(isSlides({ output_template_id: 'worksheet' }), false);
+  assert.equal(isSlides(null), false);
+  // Teaching slides have no brief step, so their strip never waits on one that does not come.
+  assert.deepEqual(stagesFor({ output_template_id: 'slide_deck' }).map((s) => s.id), ['writing', 'checking', 'rendering']);
+  assert.deepEqual(stagesFor({ output_template_id: 'worksheet', delivery: 'student_slides' }).map((s) => s.id), SHEET_STAGES.map((s) => s.id));
+  assert.equal(stagesFor({ delivery: 'student_slides' }).at(-1).label, 'Laying out the slides');
+  assert.equal(stagesFor({ output_template_id: 'worksheet' }), SHEET_STAGES);
 });

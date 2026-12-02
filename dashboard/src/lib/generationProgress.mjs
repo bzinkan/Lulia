@@ -1,3 +1,5 @@
+import { isSlides } from './materialView.mjs';
+
 // Older assignment rows use a UTC timestamp without a zone suffix.
 export function generationDelayed(artifact, nowMs = Date.now()) {
   if (artifact?.status !== 'generating') return false;
@@ -10,7 +12,7 @@ export function generationDelayed(artifact, nowMs = Date.now()) {
 
 export function previewToggleText(artifact, open) {
   if (artifact?.status !== 'complete') return open ? 'Hide status' : 'View status';
-  const material = artifact.output_template_id === 'slide_deck' ? 'slides' : 'sheet';
+  const material = isSlides(artifact) ? 'slides' : 'sheet';
   return (open ? 'Hide ' : 'View saved ') + material;
 }
 

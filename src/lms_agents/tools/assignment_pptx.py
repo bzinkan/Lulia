@@ -122,13 +122,13 @@ def _plain_visual(visual):
 def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> list[dict]:
     """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
     import re
-    from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short
+    from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, shown_subject
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
     questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     grade = str(work_order.get("grade_level") or meta.get("grade") or "")
-    subject = str(work_order.get("subject") or meta.get("subject") or "")
+    subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
     for q in questions:
         c = _short(q.get("standard_code"))
@@ -175,7 +175,8 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
 
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
-        add("teach", title=t.get("title") or f"Teach {i}", chip=f"Teach {i} of {len(teach)} · {chip_meta}".strip(" ·"),
+        label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"
+        add("teach", title=t.get("title") or f"Teach {i}", chip=f"{label} · {chip_meta}".strip(" ·"),
             heading=str(t.get("title") or ""), bullets=[str(b) for b in (t.get("bullets") or []) if b],
             visual=_plain_visual(t.get("visual")), notes=t.get("notes") or "")
 

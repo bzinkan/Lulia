@@ -11,18 +11,25 @@ checks, then ``applied: False``. The result is stored as a NEW assignment row
 ``version`` + 1) whose rendered views are the student deck (16:9 pages) and the
 teacher notes pages; PDF comes from the shared assignment PDF path and PPTX from
 ``tools/assignment_pptx.py``. The plan is docs/CHAT_FIRST_PLAN.md, Phase 3b.
+
+Since Phase 130 the teaching slides are read before they are stored
+(``deck_check``), a deck can also be written from a topic (``topic_deck``), and a
+deck is changed by message (``change_deck``): the model sends back only the parts
+it changes and code keeps every other slide as it was (``deck_patch``).
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.crews.assignment_crew import SONNET, _CONTENT_STATIC_RULES, _call_claude, _extract_json
 from src.lms_agents.tools.assignment_refiner import _constraints_block, _work_order_from_row, pack_constraints
+from src.lms_agents.tools import deck_check, deck_patch
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS
 
@@ -145,9 +152,20 @@ def _check_visual(visual, where: str, errors: list[str]) -> dict | None:
     return visual
 
 
-def normalize_deck(raw, content: dict) -> tuple[dict, list[str]]:
+# A slide that says a little too much is still a slide: these never throw a deck away on their own.
+_SOFT = re.compile(r"must be at most \d+ words|is over \d+ words")
+
+
+def only_soft(errors: list[str]) -> bool:
+    return bool(errors) and all(_SOFT.search(e) for e in errors)
+
+
+def normalize_deck(raw, content: dict, *, teach_range: tuple[int, int] = (TEACH_MIN, TEACH_MAX),
+                   need_worked: bool = True, need_objective: bool = True) -> tuple[dict, list[str]]:
     """Deterministic checks (no LLM). Trims whitespace, lowercases visual types,
     drops empty bullets; reports what the prompt's rules do not allow."""
+    low, high = teach_range
+    wanted = f"{low}-{high}" if low != high else str(low)
     errors: list[str] = []
     if not isinstance(raw, dict):
         return {}, ["the response was not a JSON object"]
@@ -161,13 +179,14 @@ def normalize_deck(raw, content: dict) -> tuple[dict, list[str]]:
         errors.append(f"title must be at most {TITLE_WORDS} words (got {_words(title)})")
     objective = deck.get("objective") or ""
     if not objective:
-        errors.append("objective is required (an 'I can ...' statement)")
+        if need_objective:
+            errors.append("objective is required (an 'I can ...' statement)")
     elif _words(objective) > OBJECTIVE_SLACK:
         errors.append(f"objective must be at most {OBJECTIVE_WORDS} words (got {_words(objective)})")
 
     teach = deck.get("teach")
     if not isinstance(teach, list):
-        errors.append("teach must be a list of 3-5 slides")
+        errors.append(f"teach must be a list of {wanted} slides")
         teach = []
     clean_teach = []
     for i, t in enumerate(teach, 1):
@@ -196,14 +215,14 @@ def normalize_deck(raw, content: dict) -> tuple[dict, list[str]]:
         else:
             t.pop("visual", None)
         clean_teach.append(t)
-    if clean_teach and not (TEACH_MIN <= len(clean_teach) <= TEACH_MAX):
-        errors.append(f"the deck needs {TEACH_MIN}-{TEACH_MAX} teach slides (got {len(clean_teach)})")
-    elif not clean_teach:
-        errors.append(f"the deck needs {TEACH_MIN}-{TEACH_MAX} teach slides (got 0)")
+    if not (low <= len(clean_teach) <= high):
+        errors.append(f"the deck needs {wanted} teach slides (got {len(clean_teach)})")
     deck["teach"] = clean_teach
 
     we = deck.get("worked_example")
-    if not isinstance(we, dict) or not str(we.get("problem") or "").strip():
+    if not need_worked and not (isinstance(we, dict) and str(we.get("problem") or "").strip()):
+        deck.pop("worked_example", None)
+    elif not isinstance(we, dict) or not str(we.get("problem") or "").strip():
         errors.append("worked_example needs a problem, steps and an answer")
         deck["worked_example"] = {}
     else:
@@ -257,6 +276,48 @@ def _summary(slides: list[dict]) -> dict:
     return counts
 
 
+def rubric_for(questions: list[dict]) -> dict:
+    key = [{"question_number": q["question_number"], "correct_answer": q.get("answer", ""), "points": 1}
+           for q in questions if isinstance(q, dict)]
+    return {"answer_key": key, "total_points": len(key)}
+
+
+def views_for(content: dict, rubric: dict, theme: str) -> dict:
+    return {
+        "student_html": crew.render_python_view(DECK_TEMPLATE, content, rubric, theme, answer_key=False),
+        "answer_key_html": crew.render_python_view(DECK_TEMPLATE, content, rubric, theme, answer_key=True),
+        "renderer": "python",
+    }
+
+
+def report_of(report: dict, slides: list[dict], *, attempts: int = 1) -> dict:
+    """A deck's own ``qa_report``. It never carries the score of the sheet it came from: that was about the sheet."""
+    return {"approved": bool(report.get("checked")) and not report.get("check_these"), "deck_check": report,
+            "deck": {"model": DECK_MODEL, "slide_count": len(slides), "kinds": _summary(slides), "attempts": attempts}}
+
+
+def summary_of(counts: dict) -> str:
+    bits = (["the goal"] if counts.get("objective") else []) + [f"{counts.get('teach', 0)} teach slides"]
+    if counts.get("worked"):
+        bits.append("a worked example")
+    if counts.get("practice"):
+        bits.append(f"{counts['practice']} practice slide{'' if counts['practice'] == 1 else 's'}")
+    if counts.get("closing"):
+        bits.append("a closing question")
+    return (", ".join(bits[:-1]) + " and " if len(bits) > 1 else "") + bits[-1]
+
+
+def checked_words(report: dict) -> str:
+    """The sentence a reply ends with: what the check of these slides came to."""
+    if not report.get("checked"):
+        return "Lulia couldn't check these slides, so read them before class."
+    if report.get("check_these"):
+        n = len(report["check_these"])
+        return f"The check left {n} thing{'' if n == 1 else 's'} to look at: " + " ".join(
+            (f"Slide {c['slide']}: " if c.get("slide") else "") + c["what"].rstrip(". ") + "." for c in report["check_these"][:2])
+    return "Every slide was checked."
+
+
 def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     """Write the `deck` section for ``source`` and store the deck as a new
     assignment row. Returns ``applied`` True with the new ``assignment_id`` /
@@ -265,7 +326,7 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     if str(source.get("status") or "complete") != "complete":
         raise DeckUnavailable("Only a completed sheet can become slides.")
     if (source.get("output_template_id") or "") == DECK_TEMPLATE:
-        raise DeckUnavailable("That is already a slide deck. Change the sheet it came from, then make slides again.")
+        raise DeckUnavailable("That is already a slide deck. Say what to change on it.")
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise DeckUnavailable(
@@ -307,35 +368,41 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
                 "model": DECK_MODEL,
             }
 
+        from src.lms_agents.tools import slide_artwork
+
+        codes = []
+        for q in content.get("questions") or []:
+            if isinstance(q, dict) and q.get("standard_code") and str(q["standard_code"]) not in codes:
+                codes.append(str(q["standard_code"]))
+        new_content = deepcopy(content)
+        deck["meta"] = {"grade": grade, "subject": subject, "codes": codes, "model": DECK_MODEL,
+                        "source_assignment_id": source_id}
+        deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
+        new_content["deck"] = deck
+        # The cover picture and the check take about as long as each other, so they run side by side.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            art = pool.submit(slide_artwork.make_cover_art, teacher_id, deck["title"])
+            new_content, report = deck_check.checked(
+                work_order, new_content, deck_patch.rewriter(work_order, constraints, own_questions=False, client=client),
+                own_questions=False, client=client)
+            cover = art.result()
+        deck = new_content["deck"]
+        if cover:
+            new_content[slide_artwork.FIELD] = cover
+
+    from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
     from src.lms_agents.tools.slide_html_builder import deck_slides
 
-    codes = []
-    for q in content.get("questions") or []:
-        if isinstance(q, dict) and q.get("standard_code") and str(q["standard_code"]) not in codes:
-            codes.append(str(q["standard_code"]))
-    new_content = deepcopy(content)
-    deck["meta"] = {"grade": grade, "subject": subject, "codes": codes, "model": DECK_MODEL,
-                    "source_assignment_id": source_id}
-    deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
-    new_content["deck"] = deck
-    from src.lms_agents.tools import slide_artwork
-    if cover := slide_artwork.make_cover_art(teacher_id, deck["title"]):
-        new_content[slide_artwork.FIELD] = cover
-    from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
     work_order["design_theme"] = base_theme(work_order.get("design_theme") or "retro_earth")
     student = deck_slides(new_content, work_order, base_theme(source.get("design_theme") or "retro_earth"), teacher=False)
     deck["slide_count"] = len(student)
-    new_content["deck"] = deck
     new_content["title"] = f"{deck['title']} — Slides" if not deck["title"].lower().endswith("slides") else deck["title"]
 
     theme = base_theme(source.get("design_theme") or work_order.get("design_theme") or "retro_earth")
     rubric = deepcopy(source.get("answer_key")) if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
-    views = {
-        "student_html": crew.render_python_view(DECK_TEMPLATE, new_content, rubric, theme, answer_key=False),
-        "answer_key_html": crew.render_python_view(DECK_TEMPLATE, new_content, rubric, theme, answer_key=True),
-        "renderer": "python",
-    }
+    views = views_for(new_content, rubric, theme)
     new_work_order = dict(work_order)
+    new_work_order.pop("delivery", None)            # slides made from student slides are the teacher's
     new_work_order.update({
         "work_order_id": tag,
         "output_template_id": DECK_TEMPLATE,
@@ -344,17 +411,13 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         "deck_of": source_id,
     })
     counts = _summary(student)
-    qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
-    qa_report["deck"] = {"model": DECK_MODEL, "slide_count": len(student), "kinds": counts, "attempts": len(notes) and 2 or 1}
+    qa_report = report_of(report, student, attempts=2 if notes else 1)
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
-    summary = (
-        f"{len(student)} slides: the goal, {counts.get('teach', 0)} teach slides, a worked example and "
-        f"{counts.get('practice', 0)} practice slides" + (", plus a closing question" if counts.get("closing") else "")
-        + ". The teacher copy adds the answers and speaker notes."
-    )
+    summary = (f"{len(student)} slides: {summary_of(counts)}. The teacher copy adds the answers and speaker notes. "
+               f"{checked_words(report)}")
     log.info(f"[Deck] {source_id} -> {new_id} v{version + 1}: {summary}")
     return {
         "applied": True,
@@ -366,7 +429,99 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         "slide_count": len(student),
         "kinds": counts,
         "summary": summary,
+        "checked": report,
         "model": DECK_MODEL,
         "student_html": views["student_html"],
         "answer_key_html": views["answer_key_html"],
     }
+
+
+# ---------------------------------------------------------------------------
+# Change a deck by message
+# ---------------------------------------------------------------------------
+def hidden(teacher_id: str, text: str) -> str:
+    """The teacher's words with no student's name in them (decision 10)."""
+    from src.lms_agents.tools.google_integration_sync import transaction
+    from src.lms_agents.tools.roster_privacy import load_roster
+    from src.lms_agents.tools.week_focus import scrub_students
+
+    with transaction() as cur:
+        return scrub_students(load_roster(cur, teacher_id).hide(text))
+
+
+def change_deck(source: dict, teacher_id: str, message: str, *, client=None) -> dict:
+    """Change a deck as the teacher asks and store it as a new row (``version`` + 1). The slides the change does not
+    touch are kept word for word, and the whole deck is read again before it is stored. A deck made from a sheet keeps
+    the sheet's own practice questions."""
+    if str(source.get("status") or "complete") != "complete":
+        raise DeckUnavailable("Only finished slides can be changed.")
+    content = source.get("content_json")
+    if (source.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not isinstance(content.get("deck"), dict):
+        raise DeckUnavailable("These slides have nothing stored to change.")
+    work_order = _work_order_from_row(source)
+    if (work_order.get("browser_material") or {}).get("video"):
+        raise DeckUnavailable("Slides made from a video keep the video's own words. Make new ones to change them.")
+    message = str(message or "").strip()[:800]
+    if not message:
+        raise DeckUnavailable("Say what to change on the slides.")
+    own_questions = work_order.get("deck_from") == "topic"
+    source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
+    constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
+    client = client or crew._get_client()
+    tag = f"DECK-{source_id[:8]}-{uuid4().hex[:6]}"
+    only = deck_patch.held_to(message, deck_check.slide_parts(content, work_order))
+    may_drop = bool(deck_patch.TAKES_AWAY.search(message))
+
+    def unchanged(note: str) -> dict:
+        return {"applied": False, "assignment_id": source_id, "source_assignment_id": source_id, "version": version,
+                "template": DECK_TEMPLATE, "note": note}
+
+    ask = deck_patch.prompt(content, work_order, hidden(teacher_id, message), own_questions=own_questions)
+    errors: list[str] = []
+    with usage_context(agent="deck_change", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
+        for _ in range(MAX_ATTEMPTS):
+            user = ask + ("\n\nYOUR LAST REPLY FAILED THESE CHECKS. Fix them:\n" + "\n".join(f"- {e}" for e in errors) if errors else "")
+            try:
+                text = _call_claude(client, DECK_MODEL, deck_patch.system_blocks(constraints, work_order), user, max_tokens=4096)
+            except Exception as exc:  # noqa: BLE001
+                raise DeckFailed(f"the model call failed: {exc}") from exc
+            patch = _extract_json(text)
+            if patch == {}:
+                if not own_questions and re.search(r"\bquestions?\b|\bpractice\b", message, re.I):
+                    return unchanged("The practice slides are the sheet's own questions. Change the sheet, then make slides again.")
+                return unchanged("That isn't something I can change on these slides.")
+            new_content, errors = deck_patch.apply_patch(content, patch, own_questions=own_questions, may_drop=may_drop, only=only)
+            if not errors or only_soft(errors):
+                break
+        else:
+            return unchanged("I could not make that change cleanly, so the slides are as they were. " + " ".join(errors[:2]))
+        if new_content == content:
+            return unchanged("Nothing on the slides changed. Say which slide, and what it should say.")
+        new_content, report = deck_check.checked(work_order, new_content, None, own_questions=own_questions, client=client)
+
+    from src.lms_agents.tools.sheet_looks import base_theme
+    from src.lms_agents.tools.slide_html_builder import deck_slides
+
+    theme = base_theme(source.get("design_theme") or work_order.get("design_theme") or "retro_earth")
+    student = deck_slides(new_content, work_order, theme, teacher=False)
+    deck = new_content["deck"]
+    deck["slide_count"] = len(student)
+    if deck.get("title") and deck["title"] != content["deck"].get("title"):
+        new_content["title"] = deck["title"] if deck["title"].lower().endswith("slides") else f"{deck['title']} — Slides"
+    rubric = rubric_for(new_content.get("questions") or []) if own_questions else (
+        deepcopy(source.get("answer_key")) if isinstance(source.get("answer_key"), dict) else {"answer_key": []})
+    views = views_for(new_content, rubric, theme)
+    new_work_order = {**work_order, "work_order_id": tag, "output_template_id": DECK_TEMPLATE,
+                      "question_count": len(new_content.get("questions") or []), "source_assignment_id": source_id}
+    if source.get("assigned_date"):
+        new_work_order["_assigned_date"] = str(source["assigned_date"])
+    new_id = crew._store_assignment(
+        new_work_order, new_content, rubric, report_of(report, student), views,
+        version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
+    )
+    summary = f"{deck_patch.what_changed(content, new_content, work_order)} {checked_words(report)}"
+    log.info(f"[Deck] {source_id} -> {new_id} v{version + 1}: {summary}")
+    return {"applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
+            "template": DECK_TEMPLATE, "title": new_content["title"], "slide_count": len(student), "summary": summary,
+            "checked": report, "model": DECK_MODEL, "student_html": views["student_html"],
+            "answer_key_html": views["answer_key_html"]}

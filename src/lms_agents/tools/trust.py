@@ -33,7 +33,20 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     edit = qa.get("edit") if isinstance(qa.get("edit"), dict) else {}
     own_words = bool(edit.get("changed") or edit.get("added"))
     checked = bool(key) or (score_int is not None and not own_words) or source == DIAGRAM_SOURCE
-    if source == DIAGRAM_SOURCE:
+    # Slides to teach from have a check of their own (Phase 130). One made before it carries the score of the sheet it
+    # came from, which was never about the slides.
+    slides = qa.get("deck_check") if isinstance(qa.get("deck_check"), dict) else None
+    look_at = []
+    if slides is not None:
+        checked, score_int = bool(slides.get("checked")), None
+        look_at = [c for c in slides.get("check_these") or [] if isinstance(c, dict) and c.get("what")]
+        problems = len(look_at)
+        label = ("Slides not checked. Read them before class" if not checked
+                 else f"Slides checked · {problems} to look at" if problems else "Slides checked")
+    elif isinstance(qa.get("deck"), dict):
+        score_int = None
+        label = "Questions checked with the sheet · teaching slides not checked"
+    elif source == DIAGRAM_SOURCE:
         label = "Answers are the drawing's own labels"
     elif key:
         label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
@@ -53,6 +66,7 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
         "can_check": bool(has_content),
         "source": source,
         "label": label,
+        "check_these": [{"slide": c.get("slide"), "what": str(c["what"])[:300]} for c in look_at],
     }
 
 

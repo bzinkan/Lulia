@@ -132,9 +132,11 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         ) or source.get("title") or "",
         **({"delivery": source["work_order"]["delivery"]}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
-        # A sheet made again keeps its job, and stays Lulia's own (Phase 127).
-        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook")
+        # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
+        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "no_standards")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
+        **({"subject": "General", "standards_origin": "matched"}
+           if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),
         "revision_action": action,
         "revision_notes": notes or "",
         "revision_instructions": REVISION_ACTIONS[action],
@@ -242,9 +244,10 @@ async def enqueue_generation(payload: dict) -> str:
 async def dispatch_generation(assignment_id: str, payload: dict):
     import inngest
     from src.lms_agents.inngest.client import inngest_client
+    from src.lms_agents.tools.teacher_guide import event_name
     event_id = {"id": f"browser-material-{assignment_id}"} if "browser_material" in payload else {}
     await inngest_client.send(inngest.Event(
-        name="assignment/generation.requested",
+        name=event_name(payload),
         data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
         **event_id,
     ))
@@ -560,6 +563,8 @@ async def get_assignment(
         if fp.get("error"):
             d["error"] = fp["error"]
     qr = d.get("qa_report") or {}
+    from src.lms_agents.tools.trust import trust_summary
+    d["trust"] = trust_summary(qr, has_content=bool(d.get("content_json")), source=fp.get("source") if isinstance(fp, dict) else None)
     if isinstance(qr, dict):
         d["qa_score"] = qr.get("score", 0)
         d["qa_approved"] = qr.get("approved", False)
@@ -792,6 +797,15 @@ async def refine_assignment_endpoint(
         if req.refresh_fraction_layout:
             from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK
             result = await asyncio.to_thread(change_look, dict(source), str(teacher_id), REFRESH_LOOK)
+        elif source.get("output_template_id") == "slide_deck":      # slides change by message too (Phase 130)
+            from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, change_deck
+            try:
+                result = await asyncio.to_thread(change_deck, dict(source), str(teacher_id), req.message)
+            except DeckUnavailable as exc:
+                return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
+            except DeckFailed as exc:
+                log.error(f"[Assignments] slides could not be changed for {assignment_id}: {exc}")
+                return JSONResponse({"error": "Lulia couldn't make that change just now. Try again."}, status_code=502)
         else:
             result = await asyncio.to_thread(
                 refine_assignment, dict(source), str(teacher_id), req.message,

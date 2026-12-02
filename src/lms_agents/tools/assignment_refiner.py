@@ -800,7 +800,7 @@ def refine_assignment(
     if str(source.get("status") or "complete") != "complete":
         raise RefineUnavailable("Only a completed assignment can be refined.")
     if (source.get("output_template_id") or "") == "slide_deck":
-        raise RefineUnavailable("This is a slide deck. Change the sheet it came from, then make slides again.")
+        raise RefineUnavailable("These are slides. Say what to change on them.")
     if (source.get("output_template_id") or "") == "teacher_guide":      # changed by the job that writes it (Phase 119)
         raise RefineUnavailable("Open the teacher guide and say what to change there.")
     content = source.get("content_json")
@@ -998,6 +998,47 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         "summary": "Updated the fraction layout." if refresh else f"Same sheet in {label}.",
         "student_html": views["student_html"], "answer_key_html": views["answer_key_html"],
     }
+
+
+def as_student_slides(source: dict, teacher_id: str) -> dict:
+    """A finished sheet as slides students fill in (Phase 130): no model call. The stored content, key and checker's
+    report are copied to a NEW row (version + 1) whose ``delivery`` is student slides, so it opens, saves to Google and
+    goes to Classroom as the slides a planned week makes."""
+    from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_html
+
+    template_id = source.get("output_template_id") or "worksheet"
+    if str(source.get("status") or "complete") != "complete":
+        raise RefineUnavailable("Only a finished sheet can become slides students fill in.")
+    if template_id in ("slide_deck", "label_diagram", "teacher_guide", "own_sheet"):
+        raise RefineUnavailable("Slides students fill in are made from a sheet or a topic.")
+    content = source.get("content_json")
+    if not isinstance(content, dict) or not content.get("questions"):
+        raise RefineUnavailable("This sheet is a fixed copy with no stored questions, so it cannot become slides.")
+    work_order = _work_order_from_row(source)
+    if work_order.get("delivery") == "student_slides":
+        return {"applied": False, "assignment_id": str(source["assignment_id"]), "note": "These are already slides students fill in."}
+    try:
+        _, count = student_slides_html(source)
+    except StudentSlidesUnavailable as exc:
+        raise RefineUnavailable(str(exc)) from None
+    source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
+    rubric = source.get("answer_key") if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
+    look = source.get("design_theme") or "retro_earth"
+    views = render_views(template_id, content, rubric, look, work_order=work_order)
+    new_work_order = {**work_order, "work_order_id": f"SLIDES-{source_id[:8]}-{uuid4().hex[:6]}", "output_template_id": template_id,
+                      "design_theme": look, "source_assignment_id": source_id, "delivery": "student_slides"}
+    if source.get("assigned_date"):
+        new_work_order["_assigned_date"] = str(source["assigned_date"])
+    qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
+    corrections = source.get("key_corrections")
+    new_id = crew._store_assignment(
+        new_work_order, content, rubric, qa_report, views, version=version + 1, source_assignment_id=source_id,
+        pack_id=source.get("pack_id"), **({"key_corrections": corrections} if corrections else {}),
+    )
+    log.info(f"[StudentSlides] {source_id} -> {new_id} v{version + 1}")
+    return {"applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
+            "template": template_id, "title": content.get("title"), "slide_count": count,
+            "summary": f"{count} slides, one for each question, with a box to type in."}
 
 
 def _intent_public(intent: RefineIntent) -> dict:

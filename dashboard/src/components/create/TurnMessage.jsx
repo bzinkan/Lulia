@@ -1,6 +1,7 @@
 'use client';
 import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles, Upload } from 'lucide-react';
 import { generationDelayed, generationMessage } from '@/lib/generationProgress.mjs';
+import { isSlides } from '@/lib/materialView.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 
 const STATUS_ICON = {
@@ -9,6 +10,63 @@ const STATUS_ICON = {
   failed: <AlertCircle className="w-3.5 h-3.5" />,
   unavailable: <AlertCircle className="w-3.5 h-3.5" />,
 };
+
+/** The buttons a reply offers; the primary one first. */
+function Actions({ actions, busy, onAction }) {
+  const primary = actions.find((a) => a.primary);
+  const others = actions.filter((a) => !a.primary);
+  if (!actions.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {primary && (
+        <button
+          type="button"
+          disabled={!!busy}
+          onClick={() => onAction(primary)}
+          className="action-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
+        >
+          {primary.type === 'own_sheet' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />} {primary.label}
+        </button>
+      )}
+      {others.map((a) => (
+        <button
+          key={`${a.type}-${a.template_id || ''}-${a.label}`}
+          type="button"
+          disabled={!!busy}
+          onClick={() => onAction(a)}
+          className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
+          style={{
+            background: a.type === 'save_class' || a.type === 'diagram_activity' ? 'var(--warm-card)' : 'var(--cream)',
+            border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--border)'}`,
+            color: a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--text-mid)',
+          }}
+        >
+          {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Ready-made sheets, with Preview and Use. */
+function ShelfCards({ cards, busy, onPreview, onUse, onDownload, onPrint }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+      {cards.map((ws) => (
+        <WorksheetCard
+          key={ws.activity_id}
+          compact
+          worksheet={ws}
+          busy={!!busy}
+          onPreview={() => onPreview(ws)}
+          onUse={() => onUse(ws)}
+          onDownload={(w, format) => onDownload?.(w, format)}
+          onPrint={onPrint}
+        />
+      ))}
+    </div>
+  );
+}
 
 /**
  * One turn of the Create conversation. A teacher turn is a coral bubble; a
@@ -32,12 +90,14 @@ export default function TurnMessage({
 
   const artifact = message.artifact_id ? artifacts[message.artifact_id] : null;
   const delayed = generationDelayed(artifact);
-  const material = artifact?.output_template_id === 'slide_deck' ? 'Slides' : 'Worksheet';
+  const slides = isSlides(artifact);
+  const material = slides ? 'Slides' : 'Worksheet';
   const codes = message.codes || [];
   const cards = message.cards || [];
   const actions = message.actions || [];
-  const primary = actions.find((a) => a.primary);
-  const others = actions.filter((a) => !a.primary);
+  // A made sheet comes first; the ready-made sheets that match it and its other formats are notes under it (Phase 130).
+  const made = message.kind === 'make' && !!message.artifact_id;
+  const shelf = { cards, busy, onPreview, onUse, onDownload, onPrint };
 
   return (
     <div className="flex justify-start">
@@ -65,53 +125,8 @@ export default function TurnMessage({
           </div>
         )}
 
-        {cards.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-            {cards.map((ws) => (
-              <WorksheetCard
-                key={ws.activity_id}
-                compact
-                worksheet={ws}
-                busy={!!busy}
-                onPreview={() => onPreview(ws)}
-                onUse={() => onUse(ws)}
-                onDownload={(w, format) => onDownload?.(w, format)}
-                onPrint={onPrint}
-              />
-            ))}
-          </div>
-        )}
-
-        {actions.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {primary && (
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => onAction(primary)}
-                className="action-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
-              >
-                {primary.type === 'own_sheet' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />} {primary.label}
-              </button>
-            )}
-            {others.map((a) => (
-              <button
-                key={`${a.type}-${a.template_id || a.label}`}
-                type="button"
-                disabled={!!busy}
-                onClick={() => onAction(a)}
-                className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
-                style={{
-                  background: a.type === 'save_class' || a.type === 'diagram_activity' ? 'var(--warm-card)' : 'var(--cream)',
-                  border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--border)'}`,
-                  color: a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--text-mid)',
-                }}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {!made && cards.length > 0 && <ShelfCards {...shelf} />}
+        {!made && <Actions actions={actions} busy={busy} onAction={onAction} />}
 
         {message.artifact_id && (
           <button
@@ -129,7 +144,7 @@ export default function TurnMessage({
             </span>
             <span className="min-w-0">
               <span className="block text-[12.5px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>
-                {artifact?.status === 'unavailable' ? 'Material unavailable' : delayed ? material + ' is taking longer than usual' : artifact?.status === 'failed' ? material + ' could not be created' : (artifact?.title || 'Your sheet')}
+                {artifact?.status === 'unavailable' ? 'Material unavailable' : delayed ? `${material} ${slides ? 'are' : 'is'} taking longer than usual` : artifact?.status === 'failed' ? material + ' could not be created' : (artifact?.title || 'Your sheet')}
               </span>
               <span className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-light)' }}>
                 {delayed ? <AlertCircle className="w-3.5 h-3.5" /> : STATUS_ICON[artifact?.status] || null}
@@ -141,6 +156,21 @@ export default function TurnMessage({
               </span>
             </span>
           </button>
+        )}
+
+        {made && cards.length > 0 && (
+          <details className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+            <summary className="cursor-pointer font-bold">
+              {cards.length === 1 ? '1 ready-made sheet also matches' : `${cards.length} ready-made sheets also match`}
+            </summary>
+            <div className="mt-2"><ShelfCards {...shelf} /></div>
+          </details>
+        )}
+        {made && actions.length > 0 && (
+          <details className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+            <summary className="cursor-pointer font-bold">Make something else on this topic</summary>
+            <div className="mt-2"><Actions actions={actions} busy={busy} onAction={onAction} /></div>
+          </details>
         )}
       </div>
     </div>

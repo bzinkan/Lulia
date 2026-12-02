@@ -11,40 +11,17 @@ import { classStarters } from '@/components/create/classStarters';
 import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
-import ArtifactPane, { STAGES } from '@/components/create/ArtifactPane';
+import ArtifactPane from '@/components/create/ArtifactPane';
 import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { CREATE_GOOGLE_CHOICES } from '@/lib/googleChoices.mjs';
+import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
-// Mirrors tools/trust.trust_summary for the rows the page polls itself.
-function trustFrom(a) {
-  const qa = a.qa_report || {};
-  const key = qa.key_check;
-  const score = qa.score;
-  const hasScore = score !== null && score !== undefined;
-  const problems = key?.problems?.length || 0;
-  const source = a.file_paths?.source;
-  const drawn = source === 'diagram_library';   // a Label the Diagram activity
-  let label;
-  if (drawn) label = "Answers are the drawing's own labels";
-  else if (key) label = `Answer key checked${problems ? ` · ${problems} to look at` : ''}`;
-  else if (hasScore) label = `Quality ${Math.round(score)} · key checked by the judge`;
-  else if (source === 'worksheet_library') label = `From the Worksheet Library${a.content_json ? '' : ' · fixed copy'}`;
-  else label = 'Key not checked yet';
-  return {
-    qa_score: hasScore ? Math.round(score) : null,
-    key_checked: !!key || hasScore || drawn,
-    key_problems: problems,
-    can_check: !!a.content_json,
-    source,
-    label,
-  };
-}
 export default function CreatePage() {
   const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses } = useClassContext();
   const classMenu = useContext(ClassMenuActions);
@@ -71,6 +48,8 @@ export default function CreatePage() {
   // Phase 90: what the first sheet is for in Google (a Form quiz, Slides or a Doc), and a
   // Google button pressed from the thread, which the sheet pane carries out.
   const [googleFor, setGoogleFor] = useState(null);
+  // Made from the topic and the grade alone: no standard, subject or lesson plans (Phase 130). It stays with the thread.
+  const [noStandards, setNoStandards] = useState(false);
   const [driveOn, setDriveOn] = useState(false);
   const [googleRun, setGoogleRun] = useState(null);
   // Phase 128: a worksheet the teacher already has. It is kept as their own, never as this thread's sheet.
@@ -96,7 +75,7 @@ export default function CreatePage() {
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
-    setError(null); setGoogleFor(null); setGoogleRun(null); setBrought(null);
+    setError(null); setGoogleFor(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -112,6 +91,7 @@ export default function CreatePage() {
       if (!savedClass || classes.some(c => c.class_id === savedClass)) syncClass(savedClass);
       setThreadId(t.thread_id); setThreadTitle(t.title); setThreadClassId(savedClass);
       setMessages(t.messages || []); setContext(t.context || {}); setArtifacts(t.artifacts || {});
+      setNoStandards(!!t.context?.no_standards);
       const ids = t.artifact_ids || [];
       setArtifactId(t.context?.artifact_id || ids[ids.length - 1] || null);
       setAssignment(null); setSheetOpen(false); setInput('');
@@ -162,7 +142,7 @@ export default function CreatePage() {
       window.history.replaceState(null, '', '/create');
       resetThread();
       syncClass(classId);
-      sendTurn({ thread_id: null, class_id: classId, artifact_id: null, action: 'from_standard', standard_code: standard });
+      sendTurn({ thread_id: null, class_id: classId, artifact_id: null, no_standards: false, action: 'from_standard', standard_code: standard });
       return;
     }
     let last = null;
@@ -204,14 +184,16 @@ export default function CreatePage() {
             title: a.title, status: a.status, stage: a.stage,
             created_at: a.created_at || prev[artifactId]?.created_at,
             generation_started_at: a.generation_started_at || prev[artifactId]?.generation_started_at,
-            stage_label: STAGES.find((s) => s.id === a.stage)?.label || null,
+            stage_label: stagesFor({ output_template_id: a.output_template_id, delivery: a.work_order?.delivery })
+              .find((s) => s.id === a.stage)?.label || null,
             output_template_id: a.output_template_id,
+            delivery: a.work_order?.delivery || null,
             template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
             version: a.version, question_count: a.question_count, class_id: a.class_id, error: a.error,
             activity_url: a.file_paths?.activity_url || prev[artifactId]?.activity_url || null,
             slide_count: a.content_json?.deck?.slide_count || prev[artifactId]?.slide_count || null,
             editable: !!a.content_json,
-            trust: a.status === 'complete' ? trustFrom(a) : prev[artifactId]?.trust,
+            trust: a.status === 'complete' ? a.trust : prev[artifactId]?.trust,
           },
         }));
         if (a.status === 'complete') setAssignment(a);
@@ -251,12 +233,14 @@ export default function CreatePage() {
         body: JSON.stringify({
           thread_id: threadId, class_id: threadId ? null : activeClassId || null,
           artifact_id: artifactId || null,   // edits apply to the sheet on screen, not just the latest
+          no_standards: noStandards,
           ...body,
         }),
       });
       if (token !== selection.current) return;
       setThreadId(r.thread_id); setThreadTitle(r.title); setThreadClassId(r.class_id);
       setContext(r.context || {});
+      setNoStandards(!!r.context?.no_standards);      // said in the message, or turned off by a code the teacher typed
       setArtifacts((prev) => ({ ...prev, ...(r.artifacts || {}) }));
       setMessages((prev) => [...prev, r.message]);
       if (r.message?.artifact_id) {
@@ -290,9 +274,9 @@ export default function CreatePage() {
     const text = input.trim();
     if (!text || operationBusy.current || opening) return;
     setInput('');
-    const google = fresh ? googleFor : null;
+    const choice = fresh ? googleChoice : null;
     setGoogleFor(null);
-    sendTurn(google ? { message: text, google } : { message: text });
+    sendTurn(choice ? { message: text, google: choice.google, template_id: choice.template } : { message: text });
   }
 
   // Google Slides pressed on a sheet: Lulia makes the slides, then the save runs on them.
@@ -308,6 +292,8 @@ export default function CreatePage() {
       return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined,
         illustrate_worksheet: action.illustrate_worksheet || undefined });
     }
+    // Slides of the sheet on screen: to teach from (one model call), or for students to fill in (none).
+    if (action.type === 'slides' || action.type === 'student_slides') return sendTurn({ message: action.label, action: action.type });
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
     if (action.type === 'own_sheet') { setBringing(true); return undefined; }
     // A Google button in the thread: open that material and press its Google button.
@@ -389,6 +375,7 @@ export default function CreatePage() {
   const fresh = !threadId && !messages.length && !sending;
   const viewing = !!artifactId && sheetOpen;
   const starters = classStarters(activeClass);
+  const googleChoice = CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor) || null;
 
   function selectClass(value) {
     if (value === 'add') return classMenu?.add();
@@ -457,14 +444,18 @@ export default function CreatePage() {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
               placeholder={fresh
-                ? (googleFor ? `Topic for your ${CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor)?.label}, e.g. ${starters[0].toLowerCase()}`
+                ? (googleChoice ? `Topic for your ${googleChoice.label}, e.g. ${starters[0].toLowerCase()}`
                   : `e.g. ${starters[0].toLowerCase()}`)
                 : 'Ask a follow-up or say what to change'} />
             <div className="cw-composer-foot">
-              {fresh && <span>{googleFor ? `${CREATE_GOOGLE_CHOICES.find(c => c.id === googleFor)?.hint}. Ready-made sheets first` : 'Ready-made sheets first'}</span>}
+              {fresh && <span>{noStandards ? 'Just your topic, at your grade level'
+                : googleChoice ? googleChoice.hint : 'A worksheet, unless you name something else'}</span>}
+              <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
+                title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
+                onClick={() => { setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
               <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim()}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                {fresh ? 'Find a sheet' : 'Send'}
+                {fresh ? 'Create' : 'Send'}
               </button>
             </div>
           </form>
@@ -490,10 +481,10 @@ export default function CreatePage() {
           <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{currentArtifact?.output_template_id === 'slide_deck' ? 'Slide' : 'Worksheet'} {currentArtifact && currentArtifact.status !== 'complete' ? 'status' : 'preview'}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : 'Worksheet'} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
-                </button> : <p>{threadId ? 'This thread has no saved worksheet yet.' : 'Your sheet appears here when it’s ready.'}</p>}
+                </button> : <p>{threadId ? 'Nothing has been made in this thread yet.' : 'What you create appears here when it’s ready.'}</p>}
               </div>
             </div>
             {statusError && <p role="status" className="cw-panel p-3 text-sm">{statusError}{' '}

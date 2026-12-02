@@ -406,6 +406,12 @@ def _math_practice_body(label: str, meta: str, question: str, visual: str, topic
             + math_work_html(layout) + "</div>")
 
 
+def shown_subject(subject) -> str:
+    """A subject as a slide prints it. "General" is what code says when there is none."""
+    text = str(subject or "")
+    return "" if text.lower() == "general" else text
+
+
 def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """The slides of a deck, in order, each {kind, title, body, notes}. `body` is
     the inner HTML of a 1920x1080 .slide (after the accent bar).
@@ -418,7 +424,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
     questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     grade = str(work_order.get("grade_level") or meta.get("grade") or "")
-    subject = str(work_order.get("subject") or meta.get("subject") or "")
+    subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
     for q in questions:
         c = _short(q.get("standard_code"))
@@ -497,7 +503,8 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
         vcol = _visual_col(t.get("visual"))
         text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
-        body = (f'<div class="wrap">{_chip(f"Teach {i} of {len(teach)}", chip_meta)}'
+        label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"      # slides that are not a lesson (Phase 130)
+        body = (f'<div class="wrap">{_chip(label, chip_meta)}'
                 + (_body(text_col, vcol) if vcol
                    else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
                 + "</div>")
