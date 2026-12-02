@@ -2,9 +2,11 @@
 // and the tests share them. Every paper is asked for on its own: leaving the page only means the
 // rest wait, and what was already graded is never graded twice.
 
-/** The papers Lulia can grade now: turned in, opened, and not graded as they stand. */
+const GRADABLE = new Set(['ready', 'changed', 'key_changed']);
+
+/** The papers Lulia can grade now: turned in, opened, and not graded as they stand (or graded with an older key). */
 export function gradable(papers) {
-  return (papers || []).filter((p) => p.status === 'ready' || p.status === 'changed');
+  return (papers || []).filter((p) => GRADABLE.has(p.status));
 }
 
 /** The Drive files Google has not let Lulia open yet, for the chooser. */
@@ -43,6 +45,7 @@ export function rowState(row, result) {
   if (result?.state === 'grading') return { text: 'Grading…', tone: 'teal' };
   if (result?.state === 'failed') return { text: result.why, tone: 'red' };
   if (row.status === 'changed') return { text: 'Turned in again', tone: 'amber' };
+  if (row.status === 'key_changed') return { text: 'Key changed', tone: 'amber' };
   if (row.paper) return STATES[row.paper.review_state] || STATES.needs_you;
   return {
     ready: { text: 'Turned in', tone: 'teal' },
@@ -117,6 +120,48 @@ export function gradedSummary({ results, ended, left }) {
   if (failed) parts.push(`${plural(failed, 'paper was', 'papers were')} not graded.`);
   if (left) parts.push(ended ? `Lulia stopped before the other ${left}: ${ended.why}` : `${left} left to grade.`);
   return parts.join(' ') || 'Nothing to grade.';
+}
+
+/** A line under an assignment in the list: what it waits for, or how far grading has got. */
+export function workLine(item) {
+  if (item.setup === 'needed') return 'Your own slides · set up grading first';
+  if (item.setup === 'key') return 'Check the key to start grading';
+  if (!item.graded) return 'None graded yet';
+  return `${item.graded} graded${item.approved ? `, ${item.approved} approved` : ''}`;
+}
+
+/**
+ * Every box of an own-slides setup as the server takes it: what Lulia stored, with the teacher's
+ * changes on top. `setup` is the setup's view; `edits` is {box number: changed fields}.
+ */
+export function keyBoxes(setup, edits = {}) {
+  return (setup?.slides || []).flatMap((slide) => slide.boxes.map((box) => {
+    const changed = edits[box.number] || {};
+    const points = Number(changed.points ?? box.points);
+    return {
+      number: box.number,
+      answer: String(changed.answer ?? box.answer ?? ''),
+      kind: (changed.kind ?? box.kind) === 'open' ? 'open' : 'exact',
+      points: Number.isFinite(points) && points > 0 ? points : 1,
+      graded: changed.graded ?? box.graded ?? true,
+      alternatives: box.alternatives || [],
+    };
+  }));
+}
+
+/** Why the key cannot be saved yet, or ''. */
+export function keyProblem(boxes) {
+  const graded = boxes.filter((b) => b.graded);
+  if (!graded.length) return 'Grade at least one box.';
+  const empty = graded.find((b) => !b.answer.trim());
+  return empty ? `Give box ${empty.number} an answer, or untick it.` : '';
+}
+
+/** "9 boxes graded, 12 points" for the key. */
+export function keySummary(boxes) {
+  const graded = boxes.filter((b) => b.graded);
+  const points = graded.reduce((sum, b) => sum + b.points, 0);
+  return `${plural(graded.length, 'box', 'boxes')} graded, ${plural(points, 'point', 'points')}.`;
 }
 
 /** What happened when scores were sent to Classroom. */

@@ -4,6 +4,32 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 143 — Grade the teacher's own Classroom slides (2026-12-02)
+
+Brian asked how to grade his 5th grade morning work in Classroom. Grade from Classroom listed only slides Lulia made, and his morning work is his own: Google Slides with several light boxes a slide, each beside a line ("Factors of 12:", "My prediction:", "Explain:").
+
+- **Every slides assignment is listed.** Grade from Classroom now shows each assignment in the class's courses that gives every student a copy of Google Slides. The teacher's own say "set up grading first" until they are set up.
+- **Set up once** (`tools/own_slides.py`, `components/grading/OwnSlidesSetup.jsx`): the teacher chooses the file in Google's chooser (opened on just that file), and code finds every empty box a student can type in and the line beside or above it. A panel behind other words is not a box, and a box labelled Name is never read. One call drafts an answer for each box from the slides' own words, with the names on the class lists hidden. The teacher corrects the answers, ticks Sentence for an explained answer, sets points and unticks what is not graded. Nothing is graded until the key is saved.
+- **Read box by box**, with no model, against the file the class was given: a slide is found by its own words, so moved and deleted slides are handled. Typing after a box's line ("GCF: 6") or in a box the student added goes to the nearest box and is flagged. An empty box, or a picture in place of an answer, is flagged too. Then the same grader as Lulia's slides marks it, as a draft.
+- **A changed key** shows the copies graded before as "Key changed", and grading them again marks them with the new key. A key saved again unchanged leaves them as they are.
+- The setup is an `assignments` row with template `own_slides` and status `classroom`: papers, Review and a Gradebook column, but never a finished sheet in Materials, the Library or the Calendar. No migration.
+- Scores cannot go back to Classroom for slides the teacher posted: Google allows that only for assignments sent from Lulia. The page says so.
+
+Checked in a browser on the real API with a stand-in for Google, a made-up deck shaped like Brian's morning work and made-up students. Not checked in a real Classroom: how Google exports the teacher's own boxes, and that the chooser opens on the file the class was given. Tests: `tests/test_own_slides.py` (22), `dashboard/tests/classroomGrading.test.mjs`.
+
+## Phase 142 — The bookmark card names only the teacher's sites (2026-12-02)
+
+Brian noticed that Settings told every teacher the 🟧 Lulia bookmark is for "IXL scores, HMH lessons and student book pages, and filling OptionC", though most teachers use none of them. Lulia already knows which of them a teacher uses from what they have done, so nothing is asked.
+
+- **`GET /bookmark/sites`** (`routers/bookmark.py`, `tools/bookmark_sites.py`) answers `{ixl, hmh, optionc}` for the signed-in teacher with no model: IXL is on their practice sites (Next Week), they imported IXL scores, or a class has an IXL grading rule; HMH Ed is on their practice sites, or a class holds lessons or student book pages read from HMH; a class sends its grades to OptionC.
+- **The card names only those sites** (`bookmarkPurpose` in `dashboard/src/lib/luliaBookmark.mjs`): "One bookmark for IXL scores and filling OptionC." With none known it names all three, as before.
+- **A teacher who uses none of them sees one line**, "Use IXL, HMH Ed or OptionC? The 🟧 Lulia bookmark works with them.", with Get the bookmark to open the card (`bookmarkCard`). The whole card shows when the bookmark is on this computer's bar, when the teacher comes from an "Update it in Settings" link (`#bookmark`, which also scrolls to it), and when the sites cannot be read. Nothing shows until the answer arrives, so the card does not flash.
+- The bookmark itself, its version and the update notices are unchanged.
+
+No migration. Checked in a browser on a clean stack with two made-up teachers: one with no sites saw the line and opened the card; one with IXL and OptionC saw "IXL scores and filling OptionC"; an update link and a bookmark on the bar both showed the whole card.
+
+- Tests: `tests/test_bookmark_sites.py`, `dashboard/tests/luliaBookmark.test.mjs`.
+
 ## Phase 141 — A load that failed says so, in plain words (2026-12-02)
 
 Brian asked where Lulia is hard for teachers to use, then said "Yes, start batch 1": the trust and wording fixes from that list. A page whose data did not load looked like an empty one ("All caught up!", "Create your first class"), a failure showed server text ("API 500: Internal Server Error"), and two messages promised things Settings did not have.

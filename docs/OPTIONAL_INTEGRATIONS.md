@@ -29,6 +29,8 @@ Test with pilot coursework and synthetic scores before broadening the Google rol
 
 **Grades → Grade from Classroom** (Phase 126) needs both connections with the same Google account and the class-list permission. It finds assignments whose attachment is a Slides file Lulia made, with a copy for each student. Google lets Lulia open a student's copy only after the teacher selects it, so the page opens Google's chooser on exactly the turned-in copies. Each copy is read and graded on its own request, three at a time, and leaving the page only leaves the rest for later. Approved scores go back as draft grades (`courseWork.studentSubmissions.patch`, `draftGrade` only), which Google allows only for assignments the same Google project created.
 
+Slides the teacher made (Phase 143) are listed too, and set up once: the chooser opens on the file the class was given (the coursework's own attachment, often titled "[Template] ..."), Lulia finds the boxes and drafts a key, and the teacher saves it. Their scores cannot be sent back to Classroom, because Google allows it only for coursework the same Google project created.
+
 Check these with pilot students before relying on it: that a chosen copy opens, that a copy's `userId` is the one in the course's student list, and that a real exported copy reads the same as the file it came from.
 
 ## On the live site
