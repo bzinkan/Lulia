@@ -1,5 +1,18 @@
 # Changelog
 
+## Phase 137 — Comments for students on marked papers, if the teacher wants them (2026-12-02)
+
+Brian looked at a plan for a comment under each wrong answer and a printed marked copy, and said: "I want the teacher to have the option of making a comment or not." This is the first half of that plan: comments on Review. Printing them is not built yet.
+
+- **A box under each question for the student** (`components/grades/StudentComment.jsx`). It stays closed ("Comment for the student") until there is a comment or the teacher opens it. It saves as the teacher types (`PUT /grades/{id}/comment`), and an empty box is no comment. A label says whether it is Lulia's draft or the teacher's own; editing a draft makes it the teacher's.
+- **Draft comments, on the teacher's tap** (`POST /submissions/{id}/comments/draft`, `tools/paper_comments.py`). One call for the stack (the sheet's papers in this class) writes a comment, in a child's words for the class's grade, for every answer that lost points and has no comment yet. Answers that say the same thing and got the same mark share one comment. A box that has a comment is never written over, a blank answer or one still waiting for the teacher's mark gets none, and a draft that names anyone or talks about marking, the key or AI is dropped and left for the teacher.
+- **On or off for a class** (`gradebook_settings.paper_comments`, on by default): a "No comments" button on Review and a box in the gradebook's settings. Off hides every box and drafts nothing; turning it back on shows what was written.
+- **A comment belongs to its mark** (`comment_basis`: its points, what was read and the key). When the teacher changes the mark, corrects the reading or fixes the key, Lulia's draft is no longer shown and can be drafted again; the teacher's own stays, flagged "The mark changed after this was written", with an "It still fits" button.
+- **The teacher's reason stays the teacher's.** `grades.feedback` holds a copy of it, so comments are a column of their own and the reason is never shown to a student (decision 38).
+- **Privacy** (decision 10): the model gets the question, the key, the child's answer and the mark. The child's own name is taken out and any other name on the class lists becomes a token. The privacy page says so.
+
+Measured on Brian's real stack (his two scanned PDFs graded again on a throwaway database, students as numbers only, reader Terra, drafts on Luna): 66 answers lost points, 3 of them blank. Draft comments wrote 63 comments on 20 papers in 2 calls, 13 s, $0.002. Read one by one, none had wrong math. Three were worth rewording: two guessed the wrong mistake where a student had copied another question's work under the question, and one said "you repeated one way" to a student who showed one way. Handwritten answers rarely match word for word (63 answers made 59 groups), so the comments agree because one call writes a question's comments together. Checked on the page with a local test account: drafts show, typing saves as the teacher's, Full on a drafted question removes the draft, and No comments / Turn on work. Alembic 0060. Tests: `tests/test_paper_comments.py` (9), `dashboard/tests/studentComments.test.mjs` (3).
+
 ## Phase 136 — Reviewing a stack: how far through, which questions, and a fixed key that marks itself (2026-12-02)
 
 Brian, reviewing his first real stack: "make it so there's a small tracker so teacher knows how many papers they have graded out of the stack", "when a yellow banner says '1 answer still needs your mark' tell the teacher which numbers", and after fixing question 4's key, "have it auto fix the grade too without needing an 'answer still needs your mark' message."

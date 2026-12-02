@@ -82,6 +82,7 @@ class SettingsIn(BaseModel):
     exit_tickets_count: bool = False
     missing_counts_zero: bool = False
     suggest_comments: bool = True
+    paper_comments: bool = True
 
 
 @router.put("/classes/{class_id}/settings")
@@ -97,13 +98,14 @@ def save_settings(class_id: UUID, body: SettingsIn, teacher_id: str = Depends(re
         _class(cur, cid, teacher_id)
         cur.execute(
             """INSERT INTO gradebook_settings (class_id, teacher_id, weighted, weights, exit_tickets_count, missing_counts_zero,
-                                                 suggest_comments)
-               VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s)
+                                                 suggest_comments, paper_comments)
+               VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (class_id) DO UPDATE SET weighted = EXCLUDED.weighted, weights = EXCLUDED.weights,
                  exit_tickets_count = EXCLUDED.exit_tickets_count, missing_counts_zero = EXCLUDED.missing_counts_zero,
-                 suggest_comments = EXCLUDED.suggest_comments, updated_at = NOW()""",
+                 suggest_comments = EXCLUDED.suggest_comments,
+                 paper_comments = EXCLUDED.paper_comments, updated_at = NOW()""",
             (cid, teacher_id, settings["weighted"], Json(settings["weights"]), settings["exit_tickets_count"],
-             settings["missing_counts_zero"], settings["suggest_comments"]),
+             settings["missing_counts_zero"], settings["suggest_comments"], settings["paper_comments"]),
         )
         conn.commit()
     finally:

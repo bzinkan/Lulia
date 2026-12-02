@@ -293,6 +293,7 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
   const [exitTickets, setExitTickets] = useState(settings.exit_tickets_count);
   const [missingZero, setMissingZero] = useState(settings.missing_counts_zero);
   const [suggest, setSuggest] = useState(settings.suggest_comments !== false);
+  const [paperComments, setPaperComments] = useState(settings.paper_comments !== false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const total = CATEGORY_ORDER.reduce((n, c) => n + (Number(weights[c]) || 0), 0);
@@ -304,6 +305,7 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
         method: 'PUT',
         body: JSON.stringify({
           weighted, exit_tickets_count: exitTickets, missing_counts_zero: missingZero, suggest_comments: suggest,
+          paper_comments: paperComments,
           weights: Object.fromEntries(CATEGORY_ORDER.map((c) => [c, Number(weights[c]) || 0])),
         }),
       });
@@ -355,6 +357,12 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
         <input type="checkbox" className="mt-[3px]" checked={suggest} onChange={(e) => setSuggest(e.target.checked)} />
         <span>Lulia suggests a report comment for each student
           <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>You edit it before it is saved. The student&rsquo;s name never goes to the AI.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2 mt-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+        <input type="checkbox" className="mt-[3px]" checked={paperComments} onChange={(e) => setPaperComments(e.target.checked)} />
+        <span>Comments for students on marked papers
+          <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>A box under each question in Review. Lulia drafts them only when you press Draft comments.</span>
         </span>
       </label>
       <Problem text={error} />
