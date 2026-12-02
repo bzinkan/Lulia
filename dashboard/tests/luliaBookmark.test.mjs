@@ -5,7 +5,7 @@ import { FILL_SOURCE } from '../src/lib/schoolFill.mjs';
 import { IXL_READER_SOURCE } from '../src/lib/ixlGrid.mjs';
 import {
   BOOKMARK_CHANGES, BOOKMARK_VERSION_KEY, LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark,
-  luliaBookmarkHref, newSince, sawBookmark,
+  bookmarkCard, bookmarkPurpose, luliaBookmarkHref, newSince, sawBookmark,
 } from '../src/lib/luliaBookmark.mjs';
 
 const LULIA = 'https://lulialessonlab.com';
@@ -95,4 +95,27 @@ test('on IXL the bookmark reads; on a grades page it fills; elsewhere it says wh
 
   const elsewhere = run('www.example.org');
   assert.match(elsewhere.appended[0].said, /grades page first .* or your IXL Score Grid, then click Lulia again/);
+});
+
+test('the card names only the sites this teacher uses, and all of them when none is known', () => {
+  assert.equal(bookmarkPurpose({ ixl: true, hmh: false, optionc: false }), 'One bookmark for IXL scores.');
+  assert.equal(bookmarkPurpose({ ixl: true, hmh: false, optionc: true }), 'One bookmark for IXL scores and filling OptionC.');
+  assert.equal(bookmarkPurpose({ ixl: false, hmh: true, optionc: false }), 'One bookmark for HMH lessons and student book pages.');
+  const all = 'One bookmark for IXL scores, HMH lessons and student book pages, and filling OptionC.';
+  assert.equal(bookmarkPurpose({ ixl: true, hmh: true, optionc: true }), all);
+  for (const unknown of [null, false, undefined, { ixl: false, hmh: false, optionc: false }]) assert.equal(bookmarkPurpose(unknown), all);
+});
+
+test('a teacher who uses none of its sites gets one line; the card comes when it is wanted', () => {
+  const none = { ixl: false, hmh: false, optionc: false };
+  const notHere = { onBar: false, version: 0, old: false };
+  assert.equal(bookmarkCard({ sites: none, here: notHere }), 'line');
+  assert.equal(bookmarkCard({ sites: { ...none, optionc: true }, here: notHere }), 'card');
+  assert.equal(bookmarkCard({ sites: none, here: { onBar: true, version: 6, old: false } }), 'card');   // it is on this bar
+  assert.equal(bookmarkCard({ sites: none, here: notHere, opened: true }), 'card');                      // Get the bookmark
+  assert.equal(bookmarkCard({ sites: none, here: notHere, cameFor: true }), 'card');                     // an "update it" link
+  assert.equal(bookmarkCard({ sites: false, here: notHere }), 'card');                                   // sites unreadable
+  assert.equal(bookmarkCard({ sites: null, here: notHere }), 'wait');                                    // still reading
+  assert.equal(bookmarkCard({ sites: none, here: null }), 'wait');
+  assert.equal(bookmarkCard({ sites: null, here: null, cameFor: true }), 'card');
 });

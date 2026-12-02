@@ -1,5 +1,18 @@
 # Changelog
 
+## Phase 142 — The bookmark card names only the teacher's sites (2026-12-02)
+
+Brian noticed that Settings told every teacher the 🟧 Lulia bookmark is for "IXL scores, HMH lessons and student book pages, and filling OptionC", though most teachers use none of them. Lulia already knows which of them a teacher uses from what they have done, so nothing is asked.
+
+- **`GET /bookmark/sites`** (`routers/bookmark.py`, `tools/bookmark_sites.py`) answers `{ixl, hmh, optionc}` for the signed-in teacher with no model: IXL is on their practice sites (Next Week), they imported IXL scores, or a class has an IXL grading rule; HMH Ed is on their practice sites, or a class holds lessons or student book pages read from HMH; a class sends its grades to OptionC.
+- **The card names only those sites** (`bookmarkPurpose` in `dashboard/src/lib/luliaBookmark.mjs`): "One bookmark for IXL scores and filling OptionC." With none known it names all three, as before.
+- **A teacher who uses none of them sees one line**, "Use IXL, HMH Ed or OptionC? The 🟧 Lulia bookmark works with them.", with Get the bookmark to open the card (`bookmarkCard`). The whole card shows when the bookmark is on this computer's bar, when the teacher comes from an "Update it in Settings" link (`#bookmark`, which also scrolls to it), and when the sites cannot be read. Nothing shows until the answer arrives, so the card does not flash.
+- The bookmark itself, its version and the update notices are unchanged.
+
+No migration. Checked in a browser on a clean stack with two made-up teachers: one with no sites saw the line and opened the card; one with IXL and OptionC saw "IXL scores and filling OptionC"; an update link and a bookmark on the bar both showed the whole card.
+
+- Tests: `tests/test_bookmark_sites.py`, `dashboard/tests/luliaBookmark.test.mjs`.
+
 ## Phase 139 — Scores from any site's report file (2026-12-01)
 
 Brian wants scores from more of the sites his students use (i-Ready, Quizlet and others), not only IXL, and a way in that works for any of them. Almost every site lets a teacher download a report as CSV or Excel, so the gradebook now reads that file. There is no bookmark and no extension, and nothing changes when a site changes its pages.
