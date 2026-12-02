@@ -489,7 +489,7 @@ export default function ArtifactPane({
         {!isActivity && artifact.editable !== false && (
           <GoogleButtons assignmentId={artifact.assignment_id}
             templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
-            highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2"
+            highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2" label="Save to"
             onMakeSlides={!isDeck && !isGuide && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
         )}
       </div>

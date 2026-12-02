@@ -96,7 +96,7 @@ export default function GoogleButtons({
   if (!drive?.enabled || !assignmentId || !choices.length) return null;
 
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 ${className}`} aria-label="Save to Google">
+    <div role="group" className={`flex flex-wrap items-center gap-1.5 ${className}`} aria-label="Save to Google">
       <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>{label}</span>
       {choices.map((choice) => {
         const marked = highlight === choice.kind || (highlight === 'slides' && choice.kind === 'student_slides');

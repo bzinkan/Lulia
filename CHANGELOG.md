@@ -1,5 +1,19 @@
 # Changelog
 
+## Phase 140 — Create starts with what you are making (2026-12-02)
+
+Brian asked what a teacher who needs "a lesson for the day, a simple work sheet, random google slides" sees on Create. The first screen was a chat box with suggestions and a row of Google choices, so the quickest things took the most words. He looked at a mockup and said "Yes, build it".
+
+- **What are you making?** Create opens on four choices: Lesson for today, Worksheet, Slides and More. Worksheet is chosen at first and sends no kind, so a typed "exit ticket on fractions" still decides what is made. Slides asks which slides first (slides to teach from, or slides students fill in; Phase 130), and nothing is sent until one is chosen. More lists the rest of the Make window's items (`makeChoices.moreItems`): exit ticket, quiz, warm-up, task cards, packet, study guide, teacher guide, and a Google Form quiz when Google Drive is connected. The box under them is labelled Topic and says what will be made ("A worksheet, under the standard that fits your topic").
+- **The Today card** shows the open class's lesson today, or the next school day's with its date ("Tomorrow in 5th Grade Science · Thursday, Dec 3"), its standards, and where it came from (your Next Week plan, your calendar, your HMH lessons, your pacing guide). A class with no plan and no calendar gets no card. `GET /api/v1/create/today` (`tools/today_lesson.py`, no model) reads an approved Next Week plan first, as the Calendar shows it, else places the day from the pacing map the way Next Week does, with the weeks before as the teacher answered them.
+- **Use today's lesson** puts the lesson in the box; Make then makes the chosen kind on that lesson (the Create action `from_day`): its standards pinned, its HMH lesson kept, its "I can" given to the writer as the learning objective, and the sheet dated to that day, so it is on the Calendar and Scan's print list for that day. Changing the words in the box makes an ordinary sheet instead.
+- **What the writer is given** follows decision 10: an HMH lesson's title, a Next Week plan's own words, a Drive calendar's words only with a class list to hide names, and never words a name was found in. Otherwise the standards' wording is the topic, and with no standards Lulia asks the teacher to type it.
+- **Warm-up on Create.** A warm-up is a half page that reviews the lesson before (decision 60): made for a day, it is written on the previous lesson in the plan or calendar, else on the earlier skills the lesson builds on, never as the HMH lesson's own sheet. It takes the class's warm-up count from Pack setup (2 to 6 questions). "Bell ringer" and "do now" are read as a warm-up too.
+- **Google moved to where things are saved.** The "Make it for Google" row is gone from the first screen. A finished material has a Save to row (Google Doc, Slides, Sheets or Form, as before), and a typed "Google Form quiz on fractions" still makes a quiz and offers the Form first.
+- Every sheet Create makes with a day now gets `assignments.assigned_date` (`enqueue_generation` passes `_assigned_date` to `create_pending_assignment`); before, only Next Week's sheets were dated.
+
+Lesson for today opens Next Week for now; making a whole day's lesson on Create is the next step. No migration. Tests: `tests/test_today_lesson.py` (14), `dashboard/tests/todayCard.test.mjs` (3), `dashboard/tests/makeChoices.test.mjs` (2 more).
+
 ## Phase 139 — Scores from any site's report file (2026-12-01)
 
 Brian wants scores from more of the sites his students use (i-Ready, Quizlet and others), not only IXL, and a way in that works for any of them. Almost every site lets a teacher download a report as CSV or Excel, so the gradebook now reads that file. There is no bookmark and no extension, and nothing changes when a site changes its pages.

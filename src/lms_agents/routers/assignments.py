@@ -233,7 +233,8 @@ async def enqueue_generation(payload: dict) -> str:
     if payload.get("teacher_id") and not payload.get("prepared"):
         from src.lms_agents.tools.launch_limits import check_fresh_cap
         check_fresh_cap(str(payload["teacher_id"]))
-    assignment_id = create_pending_assignment(payload)
+    # A sheet made for a day's lesson (Create's Today card, Phase 140) is on that day from the start.
+    assignment_id = create_pending_assignment(payload, assigned_date=payload.get("_assigned_date"))
     try:
         await dispatch_generation(assignment_id, payload)
     except Exception as e:

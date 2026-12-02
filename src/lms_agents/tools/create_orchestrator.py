@@ -29,7 +29,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
-from src.lms_agents.tools import create_slides, sheet_level, topic_standards
+from src.lms_agents.tools import create_slides, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
@@ -45,14 +45,19 @@ SHELF_LIMIT = 3
 INTENT_MODEL = HAIKU
 
 # Formats a teacher can ask for from the chat (all render from one content JSON).
-MAKE_TEMPLATES = ("worksheet", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
+# A warm-up (Phase 140) is the half page Next Week makes (Phase 117): from a lesson it reviews the lesson before.
+MAKE_TEMPLATES = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
+WARM_UP = "warm_up"
 # What a "make" can name: a sheet, slides to teach from, slides students fill in, or a teacher guide (Phase 132).
 GUIDE = "teacher_guide"
 MAKE_KINDS = (*MAKE_TEMPLATES, *create_slides.KINDS, GUIDE)
+# What makes something for a standard, an HMH lesson or a day's lesson (Phases 61, 132, 140), the kind chosen on the page.
+FROM_ACTIONS = ("from_standard", "from_lesson", "from_day")
 # The file a teacher asked for, shown first once the material is ready. Google's are `GOOGLE_TARGETS`.
 FILE_TARGETS = ("pdf", "docx", "pptx")
 TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
     "exit_ticket": ("exit ticket", "exit tickets", "exit slip"),
+    "warm_up": ("warm-up", "warm up", "warmup", "bell ringer", "bellringer", "do now"),
     "quiz_test": ("quiz", "test"),
     "task_cards": ("task cards", "task card"),
     "homework_packet": ("homework packet", "packet"),
@@ -321,7 +326,7 @@ def strip_request_words(text: str) -> str:
 # ---------------------------------------------------------------------------
 _INTENT_SYSTEM = (
     "You route one message from a K-12 teacher in Lulia's Create chat, where every reply is a teaching "
-    "material (a worksheet, exit ticket, quiz, task cards, homework packet or study guide, or slides). Return JSON only."
+    "material (a worksheet, warm-up, exit ticket, quiz, task cards, homework packet or study guide, or slides). Return JSON only."
 )
 
 
@@ -783,6 +788,7 @@ async def run_turn(
     browser_material: dict | None = None,
     standard_code: str | None = None,
     lesson_key: str | None = None,
+    day: str | None = None,
     file: str | None = None,
     google: str | None = None,
     illustrate_worksheet: bool = False,
@@ -823,13 +829,13 @@ async def run_turn(
                 thread["title"] = _title_for(message)
         if template_id and template_id not in MAKE_KINDS:
             raise CreateError(f"Unknown template '{template_id}'")
-        if template_id in (*create_slides.KINDS, GUIDE) and action not in (None, "make", "from_standard", "from_lesson"):
+        if template_id in (*create_slides.KINDS, GUIDE) and action not in (None, "make", *FROM_ACTIONS):
             raise CreateError("Say what to change on the slides." if template_id != GUIDE else "Say what to change on the guide.")
         # The file asked for stays until another is, or a new topic is made into something else.
         if file in FILE_TARGETS:
             ctx["file"] = file
             ctx.pop("google", None)
-        elif google or action in ("from_standard", "from_lesson"):
+        elif google or action in FROM_ACTIONS:
             ctx.pop("file", None)
 
         # A Google Form quiz, Google Slides or a Google Doc (Phase 90): chosen on the page or
@@ -887,7 +893,7 @@ async def run_turn(
         new_slides_topic, slides_from_topic, shelf_asked = False, False, False
         answer = create_slides.answer(said) if pending_kind and not slides_kind else None
         if action in ("make", "use_shelf", "save_class", "refine", "slides", "student_slides", "diagram_activity", "look",
-                      "from_standard", "from_lesson"):
+                      *FROM_ACTIONS):
             decided = action
         elif google_only and current and (wanted_google != "slides" or deck_on_screen or _student_slides(current)):
             decided = "google"
@@ -1046,10 +1052,47 @@ async def run_turn(
             topic = topic_standards.topic_without(found["lesson"]["title"], []) or found["lesson"]["title"]
             pinned_codes, code_note = found["codes"], found["note"]
             ctx.pop("codes_note", None)
-            ctx["lesson"] = {**found["lesson"], "topic": topic}
+            ctx.pop("day", None)
             if not thread.get("title"):
                 thread["title"] = _title_for(topic)
+            if template_id == WARM_UP:
+                # A warm-up is on what comes before the lesson (decision 60), so it is not that HMH lesson's sheet.
+                topic = today_lesson.EARLIER.format(topic)
+                ctx.pop("lesson", None)
+            else:
+                ctx["lesson"] = {**found["lesson"], "topic": topic}
             decided, intent = "find", {"topic": topic, "template_id": template_id or "worksheet"}
+
+        # A day's lesson from the Today card (Phase 140): the plan's or calendar's lesson, its standards, and its day.
+        if decided == "from_day":
+            if not cls:
+                raise CreateError("Choose a class first.")
+            try:
+                on = date.fromisoformat(str(day or "")[:10])
+            except ValueError:
+                raise CreateError("Choose a day.")
+            kind = template_id or "worksheet"
+            found = today_lesson.for_create(cur, teacher_id, str(cls["class_id"]), on, warm_up=kind == WARM_UP)
+            if not found:
+                raise CreateError("That day has no lesson in this class's plan or calendar.")
+            pinned_codes = _codes_of(teacher_id, str(cls["class_id"]), found["codes"]) or None
+            topic = found["topic"] or _topic_of(pinned_codes)
+            ctx.pop("codes_note", None)
+            ctx.pop("lesson", None)
+            if not topic:
+                ctx.pop("day", None)
+                reply = _message("lulia", "This lesson's words come from your Google Drive calendar, and with no class list "
+                                          "to hide names I keep them away from the writer. Type the topic and I'll make it.",
+                                 kind="clarify")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            ctx["day"] = {"date": found["date"], "topic": topic, "class_id": str(cls["class_id"]),
+                          **{key: found[key] for key in ("objective", "step") if found.get(key)}}
+            if found.get("textbook") and kind != WARM_UP:
+                ctx["lesson"] = {**found["textbook"], "topic": topic}
+            if not thread.get("title"):
+                thread["title"] = _title_for(found["shown"]["title"])
+            decided, intent = "find", {"topic": topic, "template_id": kind}
 
         reply: dict
         # 3. Grade and subject are needed before standards mean anything; without standards the grade is enough.
@@ -1109,6 +1152,8 @@ async def run_turn(
             ctx["topic"] = topic
             if (ctx.get("lesson") or {}).get("topic") != topic:
                 ctx.pop("lesson", None)                 # another topic is not that HMH lesson any more
+            if (ctx.get("day") or {}).get("topic") != topic:
+                ctx.pop("day", None)                    # nor that day's lesson (Phase 140)
             if pinned_codes is not None:
                 _set_no_standards(ctx, False)
                 ctx.pop("codes_note", None)
@@ -1119,7 +1164,7 @@ async def run_turn(
             named = template_id or intent.get("template_id") or template_from_text(message)
             if not named and ctx.get("google") == "form":
                 named = "quiz_test"
-            if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in ("from_standard", "from_lesson"):
+            if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
                 named = ctx["template_id"]              # slides made before are not what the next topic is for
             ctx["template_id"] = named or "worksheet"
             if question_count or intent.get("question_count") or count_from_text(message):
@@ -1192,6 +1237,8 @@ async def run_turn(
             slides = tid if tid in create_slides.KINDS else None
             guide = tid == GUIDE
             lesson = ctx.get("lesson") if (ctx.get("lesson") or {}).get("topic") == topic else None
+            on_day = ctx.get("day") if (ctx.get("day") or {}).get("topic") == topic \
+                and ctx["day"].get("class_id") == thread.get("class_id") else None
             # A question count left over from a sheet says nothing about slides.
             asked_count = question_count or (intent.get("question_count") if intent else None) or count_from_text(message)
             kept_words = ctx.pop("slides_said", None) or ""
@@ -1203,6 +1250,10 @@ async def run_turn(
             elif guide:
                 count = 0
                 ctx["template_id"], ctx["topic"] = GUIDE, topic
+            elif tid == WARM_UP:
+                # The class's own count (Phase 109), never a count left over from a sheet: a warm-up is a half page.
+                count = _warm_up_count(asked_count, ctx, cls)
+                ctx["template_id"], ctx["topic"] = tid, topic
             else:
                 count = asked_count or ctx.get("question_count") \
                     or (get_template_config(tid) or {}).get("default_question_count") or 10
@@ -1246,6 +1297,13 @@ async def run_turn(
                 payload["textbook_lesson"] = {"key": lesson["key"], "title": lesson["title"]}
                 if lesson.get("i_can"):
                     payload["topic"] = f"{topic}. Learning objective: {lesson['i_can']}"
+            if on_day:
+                # On that day of the class's Calendar and Scan's list, as Next Week's sheets are (Phase 140).
+                payload["_assigned_date"] = on_day["date"]
+                if on_day.get("objective") and not (lesson or {}).get("i_can"):
+                    payload["topic"] = f"{topic}. Learning objective: {on_day['objective']}"
+                if tid == WARM_UP and on_day.get("step"):
+                    payload["lesson_step"] = on_day["step"]       # the plan's own Warm-up step (Phase 117)
             slide_total = None
             if guide:
                 from src.lms_agents.tools.teacher_guide import lesson_for_topic
@@ -1308,7 +1366,10 @@ async def run_turn(
             elif guide:
                 what, size = f"Requested a teacher guide on {topic}", "."
             else:
-                what, size = f"Requested a {_label(tid)} on {topic}", f", {int(count)} questions."
+                said_topic = topic[0].lower() + topic[1:] if topic.startswith("Earlier skills") else topic
+                what, size = f"Requested a {_label(tid)} on {said_topic}", f", {int(count)} questions."
+            if on_day:
+                size += f" It goes on your Calendar for {_day_words(on_day['date'])}."
             reply = _message(
                 "lulia",
                 what + (f" ({codes_line})" if codes_line else "") + size + (f" {code_note}" if code_note else "")
@@ -1614,6 +1675,35 @@ def _topic_of(codes: list[dict] | None) -> str:
     """A topic from the standard itself, when the teacher typed only its code."""
     from src.lms_agents.tools.class_standards import topic_from_wording
     return (topic_from_wording(codes[0].get("description")) or codes[0]["code"]) if codes else ""
+
+
+def _codes_of(teacher_id: str, class_id: str, codes: list[str]) -> list[dict]:
+    """A lesson's codes as Create pins them, with the class's state's own wording of each."""
+    if not codes:
+        return []
+    from src.lms_agents.tools.class_pacing import PacingProblem, pacing_standard_wordings
+    from src.lms_agents.tools.worksheet_library import normalize_standard_code
+    try:
+        wording = pacing_standard_wordings(class_id, teacher_id, codes, any_grade=True)
+    except PacingProblem:
+        wording = {}
+    return [{"code": code, "short": normalize_standard_code(code) or code, "description": wording.get(code) or "",
+             "standard_id": None} for code in codes]
+
+
+def _day_words(value: str) -> str:
+    """"2026-12-02" -> "Wednesday, Dec 2"."""
+    on = date.fromisoformat(value)
+    return f"{on:%A}, {on:%b} {on.day}"
+
+
+def _warm_up_count(asked: int | None, ctx: dict, cls: dict | None) -> int:
+    """A warm-up's question count: the one asked for, held to what a half page takes, else the class's own."""
+    from src.lms_agents.tools import sheet_counts
+    low, high = sheet_counts.BOUNDS[WARM_UP]
+    if asked:
+        return max(low, min(high, int(asked)))
+    return sheet_counts.clean_counts((cls or {}).get("question_counts"), ctx.get("grade"), ctx.get("subject"))[WARM_UP]
 
 
 def _slides_count(kind: str, ctx: dict, cls: dict | None) -> int:
