@@ -48,17 +48,23 @@ export function ClassProvider({ children }) {
   const [classes, setClasses] = useState([]);
   const [activeClassId, setActiveClassIdState] = useState(null);
   const [loading, setLoading] = useState(true);
+  // The list could not be read. That is not the same as having no classes, and no page may treat it as that (Phase 141):
+  // the chrome says so and offers to try again instead of welcoming a new teacher.
+  const [loadFailed, setLoadFailed] = useState(false);
 
+  // The classes as the server has them, or null when they could not be read; the list on screen stays as it was.
   const refreshClasses = useCallback(async () => {
     if (!teacherId) return [];
     try {
       const res = await apiFetch(`/api/v1/classes/?teacher_id=${teacherId}`);
       const active = (res.classes || []).filter(c => !c.archived_at);
       setClasses(active);
+      setLoadFailed(false);
       return active;
     } catch (e) {
       console.error('Failed to load classes:', e);
-      return [];
+      setLoadFailed(true);
+      return null;
     }
   }, [teacherId]);
 
@@ -110,20 +116,24 @@ export function ClassProvider({ children }) {
     return true;
   }, [router, setActiveClassId]);
 
-  // Load classes once the teacher identity is known; restore active from localStorage.
-  useEffect(() => {
+  // Load classes once the teacher identity is known; restore active from localStorage. A list that could not be read
+  // leaves the stored class alone, so trying again opens the class the teacher was in.
+  const loadClasses = useCallback(async () => {
     if (!teacherId) return;
-    (async () => {
-      const active = await refreshClasses();
+    setLoading(true);
+    const active = await refreshClasses();
+    if (active) {
       const stored = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
       if (stored && active.some(c => c.class_id === stored)) {
         setActiveClassIdState(stored);
       } else if (active.length > 0) {
         setActiveClassId(active[0].class_id);
       }
-      setLoading(false);
-    })();
-  }, [teacherId, refreshClasses]); // eslint-disable-line react-hooks/exhaustive-deps
+    }
+    setLoading(false);
+  }, [teacherId, refreshClasses, setActiveClassId]);
+
+  useEffect(() => { loadClasses(); }, [loadClasses]);
 
   const activeClass = classes.find(c => c.class_id === activeClassId) || null;
 
@@ -150,6 +160,7 @@ export function ClassProvider({ children }) {
   const archiveClass = useCallback(async (classId) => {
     await apiFetch(`/api/v1/classes/${classId}/archive`, { method: 'POST' });
     const updated = await refreshClasses();
+    if (!updated) return;      // archived, but the list could not be read again: leave the open class as it is
     // If we archived the active class, open the first that is left
     if (classId === activeClassId && updated.length > 0) {
       enterClass(updated[0].class_id, { ask: false });
@@ -175,6 +186,9 @@ export function ClassProvider({ children }) {
       visit,
       guardLeaving,
       refreshClasses,
+      // No class is on screen because the list could not be read; `loadClasses` tries again.
+      classesFailed: loadFailed && classes.length === 0,
+      loadClasses,
       createClass,
       updateClass,
       archiveClass,

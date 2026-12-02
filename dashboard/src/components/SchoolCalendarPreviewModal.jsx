@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { X, CheckCircle, Loader2, Trash2, Plus, AlertTriangle } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 
 const DAY_TYPES = [
   { id: 'holiday',                  label: 'Holiday' },
@@ -79,7 +80,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
       onSaved?.(result);
       onClose();
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e, "Lulia couldn't save those days. Try again in a moment."));
     } finally {
       setSaving(false);
     }

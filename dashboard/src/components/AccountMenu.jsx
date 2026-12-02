@@ -10,7 +10,7 @@ import { useAuth } from './AuthContext';
 // and the Sidebar footer (inside an environment), so settings/billing are never
 // stranded. variant controls which direction the menu opens.
 const LINKS = [
-  { label: 'All environments', href: '/environments', icon: 'environments.svg' },
+  { label: 'Switch class', href: '/environments', icon: 'environments.svg' },
   { label: 'Manage classes', href: '/classes', icon: 'classes.png' },
   { label: 'Accommodations', href: '/accommodations', icon: 'accommodations.svg' },
   { label: 'Billing', href: '/billing', icon: 'calculator.png' },

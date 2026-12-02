@@ -21,3 +21,10 @@ export function stateName(code) {
   if (!code) return '';
   return STATE_NAME[code.toUpperCase()] || code;
 }
+
+// "Ohio standards" for a teacher in Ohio, "your state's standards" when Lulia does not know the state. Pages used to
+// say Ohio to every teacher (Phase 141).
+export function standardsOf(code) {
+  const name = STATE_NAME[String(code || '').toUpperCase()];
+  return name ? `${name} standards` : "your state's standards";
+}

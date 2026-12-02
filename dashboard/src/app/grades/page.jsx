@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle, AlertTriangle, Camera, Clock, Inbox, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import Gradebook from '@/components/gradebook/Gradebook';
@@ -30,7 +31,8 @@ function GradesInner() {
   const [counts, setCounts] = useState({ review: 0, ready: 0, approved: 0 });
   const [loading, setLoading] = useState(true);
   const [approving, setApproving] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useState(null);      // { text, bad }
+  const [loadError, setLoadError] = useState(null);
   const [classroom, setClassroom] = useState(false);
 
   useEffect(() => {
@@ -40,7 +42,7 @@ function GradesInner() {
   useEffect(() => { load(); }, [tab, activeClassId]);
 
   async function load() {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     try {
       const t = TABS.find(x => x.id === tab);
       // Scope to the active environment (class). /grades is class-scoped, so
@@ -54,7 +56,12 @@ function GradesInner() {
         ready: items.filter(s => s.review_state === 'ready').length,
         approved: items.filter(s => s.review_state === 'approved').length,
       });
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      // A list that could not be read is not an empty list: never say there is nothing waiting (Phase 141).
+      console.error(e);
+      setSubmissions([]);
+      setLoadError(plainError(e, "Lulia couldn't load this class's papers. Nothing was changed."));
+    }
     finally { setLoading(false); }
   }
 
@@ -72,9 +79,9 @@ function GradesInner() {
     try {
       const r = await apiFetch('/api/v1/submissions/approve', { method: 'POST', body: JSON.stringify({ submission_ids: ids }) });
       const left = r.skipped?.length ? ` ${r.skipped.length} still need${r.skipped.length === 1 ? 's' : ''} you.` : '';
-      setNotice(`${r.approved.length} ${r.approved.length === 1 ? 'paper' : 'papers'} approved.${left}`);
+      setNotice({ text: `${r.approved.length} ${r.approved.length === 1 ? 'paper' : 'papers'} approved.${left}` });
       await load();
-    } catch (e) { setNotice(e.message); }
+    } catch (e) { setNotice({ bad: true, text: plainError(e, "Lulia couldn't approve those papers. They are as they were.") }); }
     setApproving(false);
   }
 
@@ -158,7 +165,7 @@ function GradesInner() {
           </button>
         </div>
       )}
-      {notice && <p className="text-[13px] mb-3 font-semibold" style={{ color: 'var(--green-text)' }}>{notice}</p>}
+      {notice && <p role={notice.bad ? 'alert' : 'status'} className="text-[13px] mb-3 font-semibold" style={{ color: notice.bad ? 'var(--red)' : 'var(--green-text)' }}>{notice.text}</p>}
 
       {/* Submissions */}
       {loading ? (
@@ -167,6 +174,14 @@ function GradesInner() {
             <div key={i} className="rounded-card animate-pulse"
               style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', height: 64 }} />
           ))}
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="rounded-card p-10 text-center"
+          style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+          <AlertTriangle className="w-10 h-10 mx-auto mb-3" style={{ color: 'var(--amber)' }} />
+          <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>These papers didn&apos;t load</h3>
+          <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>{loadError}</p>
+          <button type="button" onClick={load} className="action-primary px-4 py-2 rounded-xl text-[13px] font-bold">Try again</button>
         </div>
       ) : submissions.length === 0 ? (
         <div className="rounded-card p-12 text-center"

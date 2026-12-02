@@ -32,10 +32,10 @@ export default function EnvironmentsPage() {
     <div className="p-6 max-w-6xl mx-auto">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold" style={{ color: 'var(--text-dark)' }}>
-          {firstName ? `Welcome back, ${firstName}` : 'Your environments'}
+          {firstName ? `Welcome back, ${firstName}` : 'Your classes'}
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--text-mid)' }}>
-          Choose a grade/subject environment to work in. Each one keeps its own library, content, and community.
+          Choose a class to work in. Each class keeps its own curriculum, sheets and grades.
         </p>
       </div>
 
@@ -75,7 +75,7 @@ export default function EnvironmentsPage() {
             style={{ background: 'transparent', border: '2px dashed var(--border)', color: 'var(--text-mid)', cursor: 'pointer', minHeight: 160 }}
           >
             <Plus className="w-6 h-6" />
-            <span className="text-sm font-medium">New environment</span>
+            <span className="text-sm font-medium">New class</span>
           </button>
         </div>
       )}

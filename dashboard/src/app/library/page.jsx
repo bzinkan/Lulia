@@ -9,6 +9,7 @@ import { uploadText } from '@/lib/standardsShelf.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
+import { plainError } from '@/lib/plainError.mjs';
 
 const UPLOAD_TYPES = [
   {
@@ -60,6 +61,7 @@ export default function ContentLibrary() {
   const [pendingType, setPendingType] = useState(null);
   const [uploadResult, setUploadResult] = useState(null);
   const [error, setError] = useState(null);
+  const [sourcesFailed, setSourcesFailed] = useState(false);
   const [dna, setDna] = useState(null);
   const [analyzingDna, setAnalyzingDna] = useState(false);
   const fileRefs = useRef({});
@@ -68,6 +70,7 @@ export default function ContentLibrary() {
   useEffect(() => { if (activeClassId) loadDna(); }, [activeClassId]);
 
   async function loadSources() {
+    setSourcesFailed(false);
     try {
       const data = await apiFetch('/api/v1/knowledge/sources');
       // Only show sources the teacher explicitly uploaded through the UI
@@ -77,8 +80,9 @@ export default function ContentLibrary() {
         s => ['materials', 'curriculum'].includes(s.upload_lane) && (!s.class_id || s.class_id === activeClassId)
       );
       setSources(teacherUploaded);
-    } catch (e) {
-      console.error(e);
+    } catch {
+      // A list that did not load is not an empty one (Phase 141).
+      setSourcesFailed(true);
     } finally {
       setLoading(false);
     }
@@ -101,7 +105,7 @@ export default function ContentLibrary() {
       const data = await apiFetch(`/api/v1/classes/${activeClassId}/dna/analyze`, { method: 'POST' });
       setDna(data);
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setAnalyzingDna(false);
     }
@@ -197,7 +201,7 @@ export default function ContentLibrary() {
         analyzeDna();
       }
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setUploading(null);
     }
@@ -401,6 +405,12 @@ export default function ContentLibrary() {
               style={{ background: 'var(--border)' }}
             />
           ))}
+        </div>
+      ) : sourcesFailed ? (
+        <div role="alert" className="rounded-card text-center py-10 px-4" style={{ background: "var(--warm-card)", border: "1px solid var(--border)" }}>
+          <p className="text-[15px] font-bold" style={{ color: "var(--text-dark)" }}>Your uploads didn&apos;t load</p>
+          <p className="text-[13px] mt-1" style={{ color: "var(--text-mid)" }}>Everything you uploaded is still saved. Check your connection, then try again.</p>
+          <button type="button" onClick={() => { setLoading(true); loadSources(); }} className="mt-3 rounded-full px-4 py-2 text-[13px] font-bold action-primary">Try again</button>
         </div>
       ) : sources.length === 0 ? (
         <div

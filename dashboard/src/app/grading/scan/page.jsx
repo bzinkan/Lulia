@@ -5,6 +5,7 @@ import {
   AlertTriangle, CheckCircle, Loader2, Printer, ScanLine, Upload, Users,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import StackTray from '@/components/scan/StackTray';
@@ -27,15 +28,7 @@ const actionLayout = 'inline-flex items-center justify-center gap-1.5 rounded-xl
 const primaryAction = `action-primary ${actionLayout}`;
 
 function message(err) {
-  const text = String(err?.message || err || '');
-  const m = text.match(/\{.*\}$/s);
-  if (m) {
-    try {
-      const body = JSON.parse(m[0]);
-      return body.error || body.detail || text;
-    } catch { /* fall through */ }
-  }
-  return text;
+  return plainError(err, "Lulia couldn't do that. Try again in a moment.");
 }
 
 function PrintCard({ classId }) {
@@ -110,6 +103,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const total = batch.roster_size || copies.length;
   const [saving, setSaving] = useState(null);
   const [rosters, setRosters] = useState({});
+  const [problem, setProblem] = useState(null);     // an approve or a name that did not save says so (Phase 141)
 
   // "Whose paper is this?" lists that paper's own class.
   const classKey = useMemo(() => [...new Set(copies.filter((c) => !c.student_id && c.class_id).map((c) => c.class_id))].join(','), [copies]);
@@ -120,26 +114,30 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   }, [classKey]);
 
   async function approveClean() {
-    setApproving(true);
+    setApproving(true); setProblem(null);
     try {
       await apiFetch(`/api/v1/scan-batches/${batch.batch_id}/approve-clean`, { method: 'POST' });
       onAssigned();
-    } catch { /* the papers stay as they were */ }
+    } catch (e) {
+      setProblem(plainError(e, "Lulia couldn't approve those papers. They are as they were. Try again in a moment."));
+    }
     setApproving(false);
   }
 
   async function assign(submissionId, studentId) {
     if (!studentId) return;
-    setSaving(submissionId);
+    setSaving(submissionId); setProblem(null);
     try {
       await apiFetch(`/api/v1/submissions/${submissionId}/student`, { method: 'PUT', body: JSON.stringify({ student_id: studentId }) });
       onAssigned();
-    } catch { /* the row stays as it was */ }
+    } catch (e) {
+      setProblem(plainError(e, "Lulia couldn't save whose paper that is. Choose the student again in a moment."));
+    }
     setSaving(null);
   }
 
   if (batch.status === 'failed') {
-    return <p className="text-sm" style={{ color: 'var(--red)' }}>This stack could not be read: {s.error || 'unknown error'}. Nothing was graded.</p>;
+    return <p role="alert" className="text-sm" style={{ color: 'var(--red)' }}>Nothing in this stack was graded. {s.error || 'Lulia could not read this stack. Try it again.'}</p>;
   }
   return (
     <div className="space-y-4">
@@ -226,6 +224,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           );
         })}
       </div>
+      {problem && <p role="alert" className="text-sm font-semibold" style={{ color: 'var(--red)' }}>{problem}</p>}
       <div className="flex flex-wrap items-center gap-3">
         {clean.length > 0 && (
           <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>

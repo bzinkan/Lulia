@@ -10,6 +10,7 @@ import {
   ArrowLeft, Download, BookOpen, CheckCircle, AlertCircle, Printer, KeyRound, FileDown, Loader2, Pencil, Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import { backLink, isStudentSlides, shownTopic } from '@/lib/materialView.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
@@ -116,7 +117,7 @@ export default function AssignmentDetail() {
         const data = await apiFetch(`/api/v1/assignments/${params.id}`);
         setAssignment(data);
       } catch (e) {
-        setError(e.message);
+        setError(plainError(e, "Lulia couldn't open this sheet. Try again in a moment."));
       } finally {
         setLoading(false);
       }
@@ -154,7 +155,7 @@ export default function AssignmentDetail() {
         setRefineNote(r?.note || 'That change could not be made cleanly, so the sheet is unchanged.');
       }
     } catch (e) {
-      setRefineNote(e.message);
+      setRefineNote(plainError(e, "Lulia couldn't make that change, so the sheet is as it was. Try again in a moment."));
     } finally {
       setRefining(false);
     }
@@ -190,7 +191,7 @@ export default function AssignmentDetail() {
       if (r?.pdf_url) window.open(r.pdf_url, '_blank', 'noopener');
       else setNotice('The PDF is not available for this assignment yet.');
     } catch (e) {
-      setNotice(e.message);
+      setNotice(plainError(e, "Lulia couldn't get that PDF ready. Try again in a moment."));
     } finally {
       setBusy(null);
     }

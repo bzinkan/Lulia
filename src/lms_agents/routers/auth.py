@@ -28,6 +28,7 @@ from src.lms_agents.tools.runtime_config import (
     google_signin_configured, password_signin_enabled, signin_origins,
 )
 from src.lms_agents.tools.signup_access import can_administer, may_create_account
+from src.lms_agents.tools.standards_match import STATE_NAMES
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -72,6 +73,10 @@ class MeResponse(BaseModel):
     browser_assistant_extension_ids: list[str] = Field(default_factory=list)
     has_password: bool = False
     signs_in_with_google: bool = False
+
+
+class StateRequest(BaseModel):
+    state_code: str = Field(min_length=2, max_length=2)
 
 
 class ForgotRequest(BaseModel):
@@ -292,3 +297,33 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
         has_password=bool(row.get("has_password")),
         signs_in_with_google=bool(row.get("google_sub")),
     )
+
+
+@router.put("/me/state")
+async def set_state(req: StateRequest, teacher_id: str = Depends(require_teacher)):
+    """The teacher's state, changed in Settings (Phase 141).
+
+    It names the standards Lulia reaches for first from now on. Nothing already made is rewritten: units, taught
+    marks and sheets keep the standards they were made with. `standards_loaded` says whether Lulia has that
+    state's list, so the page can say when it will use national standards instead.
+    """
+    code = req.state_code.strip().upper()
+    if code not in STATE_NAMES:
+        raise HTTPException(status_code=400, detail="Choose a state from the list.")
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("UPDATE teachers SET state_code = %s WHERE teacher_id = %s::uuid", (code, teacher_id))
+        if cur.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Teacher not found")
+        cur.execute(
+            """SELECT EXISTS (SELECT 1 FROM standards_frameworks
+                               WHERE tier = 'state' AND state_code = %s AND is_active = true) AS loaded""",
+            (code,),
+        )
+        loaded = bool(cur.fetchone()["loaded"])
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return {"state_code": code, "standards_loaded": loaded}
