@@ -281,8 +281,11 @@ def test_a_lulia_sheet_printed_before_this_has_its_names_found_again(room, monke
     from src.lms_agents.tools.db import get_connection
     conn = get_connection()
     try:
-        assert si.names_to_cover(conn, info, {}) == meta["name_rects"]
-        assert si.names_to_cover(conn, {**info, "pages": 1}, {}) == {"1": [meta["name_rect"]]}   # one page: nothing to look for
+        tops = {p: [0, 0, sc.PAGE_W, y] for p, y in meta["tops"].items()}        # and the blank top of each page (Phase 133)
+        assert set(tops) == {"1", "2"}
+        assert si.names_to_cover(conn, info, {}) == {p: [*meta["name_rects"][p], tops[p]] for p in ("1", "2")}
+        one = si.names_to_cover(conn, {**info, "pages": 1}, {})                  # one page: no other Name line to look for
+        assert one["1"] == [meta["name_rect"], tops["1"]]
         monkeypatch.setattr(sc, "_source_pdf", lambda *a: (_ for _ in ()).throw(RuntimeError("no browser")))
         known: dict = {}
         assert si.names_to_cover(conn, info, known) is None                  # nobody can say: the copy is held

@@ -5,7 +5,7 @@ call is deterministic: no model sees a page until it has been straightened and
 the strip and the handwritten Name line have been painted white.
 
     file (PDF or image) -> one grey image a page
-      -> read the scan code (twice: whole page, then each corner enlarged)
+      -> read the scan code (whole page, then each corner enlarged, then rebuilt when part of it is missing)
       -> place the page from the code's corners, refine on the three corner marks
       -> redraw it upright at 150 dpi
       -> page 1 of a master copy: read the class-number bubbles
@@ -42,27 +42,51 @@ def scans_bucket() -> str:
 # ---------------------------------------------------------------------------
 # Files -> page images
 # ---------------------------------------------------------------------------
+class ScanFile:
+    """One uploaded PDF or image, a page at a time: a class set is too many pages to hold at once."""
+
+    def __init__(self, data: bytes, dpi: int = DPI):
+        self.data, self.dpi, self.doc = data, dpi, None
+        self.is_pdf = data[:5] == b"%PDF-"
+        if self.is_pdf:
+            import fitz
+            self.doc = fitz.open(stream=data, filetype="pdf")
+
+    def __len__(self) -> int:
+        return len(self.doc) if self.doc is not None else 1
+
+    def page(self, i: int):
+        """Page ``i`` as one grey PIL image."""
+        if self.doc is None:
+            return _picture(self.data)
+        import fitz
+        from PIL import Image
+        pix = self.doc[i].get_pixmap(dpi=self.dpi, colorspace=fitz.csGRAY)
+        return Image.frombytes("L", (pix.width, pix.height), pix.samples)
+
+    def close(self) -> None:
+        if self.doc is not None:
+            self.doc.close()
+
+
 def page_images(data: bytes, dpi: int = DPI) -> list:
     """One grey PIL image per page of an uploaded PDF or image."""
+    f = ScanFile(data, dpi)
+    try:
+        return [f.page(i) for i in range(len(f))]
+    finally:
+        f.close()
+
+
+def _picture(data: bytes):
     from PIL import Image, ImageOps
-    if data[:5] == b"%PDF-":
-        import fitz
-        doc = fitz.open(stream=data, filetype="pdf")
-        try:
-            out = []
-            for pg in doc:
-                pix = pg.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY)
-                out.append(Image.frombytes("L", (pix.width, pix.height), pix.samples))
-            return out
-        finally:
-            doc.close()
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
     img = img.convert("L")
     longest = max(img.size)
     if longest > 2600:                        # a phone photo: more pixels than the page needs
         f = 2600 / longest
         img = img.resize((round(img.width * f), round(img.height * f)), Image.LANCZOS)
-    return [img]
+    return img
 
 
 # ---------------------------------------------------------------------------
@@ -73,35 +97,211 @@ def _quad(result, scale: float = 1.0, dx: float = 0.0, dy: float = 0.0) -> list[
     return [(c.x / scale + dx, c.y / scale + dy) for c in (p.top_left, p.top_right, p.bottom_right, p.bottom_left)]
 
 
-def read_code(img) -> tuple[tuple[str, int, int], list[tuple[float, float]]] | None:
-    """``((code, page, pages), quad)`` or None. ``quad`` is the code's four corners
-    in image pixels, in the code's own order (top-left, top-right, bottom-right,
-    bottom-left), which is what tells us how the page lies."""
+def _barcodes(img):
     import zxingcpp
+    return zxingcpp.read_barcodes(img, formats=zxingcpp.BarcodeFormat.QRCode)
+
+
+def read_code(img) -> tuple[tuple[str, int, int], list[tuple[float, float]], tuple[float, float, float, float]] | None:
+    """``((code, page, pages), quad, rect)`` or None. ``quad`` is the code's four corners
+    in image pixels, in the code's own order (top-left, top-right, bottom-right,
+    bottom-left), which is what tells us how the page lies; ``rect`` is where on the
+    page that code was printed."""
     from PIL import Image, ImageFilter
-    for r in zxingcpp.read_barcodes(img):
+    for r in _barcodes(img):
         parsed = sc.parse_payload(r.text)
         if parsed:
-            return parsed, _quad(r)
-    # Second try: a faint or blurred copy reads once its corner is enlarged and smoothed.
+            return parsed, _quad(r), sc.qr_rect_of(r.text)
+    hit = rebuild_code(img)                                # a code with part of it missing
+    if hit:
+        return hit
+    # Last try: a faint or blurred copy reads once its corner is enlarged and smoothed.
     w, h = img.size
     cw, ch = int(w * 0.36), int(h * 0.36)
     for x0, y0 in ((w - cw, 0), (0, 0), (w - cw, h - ch), (0, h - ch)):
         crop = img.crop((x0, y0, x0 + cw, y0 + ch))
         big = crop.resize((cw * 3, ch * 3), Image.LANCZOS).filter(ImageFilter.MedianFilter(5))
-        for r in zxingcpp.read_barcodes(big):
+        for r in _barcodes(big):
             parsed = sc.parse_payload(r.text)
             if parsed:
-                return parsed, _quad(r, 3.0, x0, y0)
+                return parsed, _quad(r, 3.0, x0, y0), sc.qr_rect_of(r.text)
     return None
+
+
+# ---------------------------------------------------------------------------
+# A code with part of it missing (Phase 133)
+#
+# Every sheet printed before Phase 133 has its code's top row inside the 1/6 in a printer leaves
+# blank, and no barcode reader finds a code whose corner squares have no top. Each corner square's
+# 3x3 centre is further in, so the three centres place the grid; the parts of a code that are the
+# same on every code are painted back, and the code's own error correction makes up the rest.
+# ---------------------------------------------------------------------------
+_N = sc.QR_MODULES
+
+
+def _fixed_modules() -> np.ndarray:
+    """1 dark, 0 light, -1 for the modules that carry the message (QR version 1)."""
+    out = np.full((_N, _N), -1)
+    for row, col in ((0, 0), (0, _N - 7), (_N - 7, 0)):
+        for i in range(-1, 8):
+            for j in range(-1, 8):
+                y, x = row + i, col + j
+                if 0 <= y < _N and 0 <= x < _N:
+                    inside = 0 <= i <= 6 and 0 <= j <= 6
+                    out[y, x] = int(inside and (i in (0, 6) or j in (0, 6) or (2 <= i <= 4 and 2 <= j <= 4)))
+    for k in range(8, _N - 8):
+        out[6, k] = out[k, 6] = 1 - k % 2
+    out[_N - 8, 8] = 1
+    return out
+
+
+_FIXED = _fixed_modules()
+
+
+class _Boxes:
+    """Mean grey of many small boxes at once."""
+
+    def __init__(self, arr: np.ndarray):
+        self.h, self.w = arr.shape
+        self.cum = np.pad(arr.astype(np.float64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+
+    def mean(self, x, y, rx: float, ry: float | None = None):
+        ry = rx if ry is None else ry
+        x0 = np.clip(np.rint(x - rx).astype(int), 0, self.w - 1)
+        x1 = np.maximum(np.clip(np.rint(x + rx).astype(int) + 1, 1, self.w), x0 + 1)
+        y0 = np.clip(np.rint(y - ry).astype(int), 0, self.h - 1)
+        y1 = np.maximum(np.clip(np.rint(y + ry).astype(int) + 1, 1, self.h), y0 + 1)
+        c = self.cum
+        return (c[y1, x1] - c[y0, x1] - c[y1, x0] + c[y0, x0]) / ((x1 - x0) * (y1 - y0))
+
+
+def _corner_centres(arr: np.ndarray, boxes: _Boxes, m: float) -> list[tuple[float, float, float]]:
+    """Where the 3x3 centre of a corner square may be: dark, a light ring round it, and dark again
+    outside that on at least two sides. ``m`` is the module in pixels. ``(score, x, y)``, best first."""
+    edge = int(2.6 * m) + 1
+    inner = arr[edge:-edge, edge:-edge]
+    if inner.size == 0:
+        return []
+    ys, xs = np.nonzero(inner < 170)
+    if not len(ys):
+        return []
+    xs, ys = xs.astype(np.float64) + edge, ys.astype(np.float64) + edge
+    centre = boxes.mean(xs, ys, 1.1 * m)
+    ring = sum(boxes.mean(xs + dx * m, ys + dy * m, 0.35 * m)
+               for dx in (-2, 0, 2) for dy in (-2, 0, 2) if dx or dy) / 8
+    mid = (centre + ring) / 2
+    sides = sum(((boxes.mean(xs + dx * m, ys + dy * m, 0.35 * m if dx else m, m if dx else 0.35 * m) < mid)
+                 & (xs + dx * m > 0) & (xs + dx * m < boxes.w) & (ys + dy * m > 0) & (ys + dy * m < boxes.h)).astype(int)
+                for dx, dy in ((-3, 0), (3, 0), (0, -3), (0, 3)))
+    score = np.where((ring - centre > 70) & (sides >= 2), ring - centre + 12 * sides, 0.0)
+    out: list[tuple[float, float, float]] = []
+    while len(out) < 14:
+        best = int(score.argmax())
+        if score[best] <= 0:
+            break
+        near = (abs(xs - xs[best]) < 1.2 * m) & (abs(ys - ys[best]) < 1.2 * m)
+        top = near & (score >= score[best] * 0.94)
+        out.append((float(score[best]), float(xs[top].mean()), float(ys[top].mean())))
+        score[(abs(xs - xs[best]) < 3 * m) & (abs(ys - ys[best]) < 3 * m)] = 0
+    return out
+
+
+def _decode_grid(grey: np.ndarray, cut: float) -> tuple[tuple[str, int, int], str] | None:
+    from PIL import Image
+    bits = (grey < cut).astype(np.uint8)
+    bits[_FIXED >= 0] = _FIXED[_FIXED >= 0]
+    clean = np.pad(np.kron(1 - bits, np.ones((8, 8), np.uint8)), 32, constant_values=1) * 255
+    for r in _barcodes(Image.fromarray(clean.astype(np.uint8))):
+        parsed = sc.parse_payload(r.text)
+        if parsed:
+            return parsed, r.text
+    return None
+
+
+def _read_from_centres(boxes: _Boxes, tl, tr, bl):
+    """The code whose three corner squares are centred here, or None."""
+    a = _fit([(3.5, 3.5), (_N - 3.5, 3.5), (3.5, _N - 3.5)], [tl, tr, bl])
+    m = float(np.hypot(a[0, 0], a[1, 0]))
+    rows, cols = np.mgrid[0:_N, 0:_N] + 0.5
+    for dx, dy in ((0, 0), (0.3, 0), (-0.3, 0), (0, 0.3), (0, -0.3)):
+        x = a[0, 0] * (cols + dx) + a[0, 1] * (rows + dy) + a[0, 2]
+        y = a[1, 0] * (cols + dx) + a[1, 1] * (rows + dy) + a[1, 2]
+        grey = boxes.mean(x, y, 0.25 * m)
+        dark, light = np.median(grey[_FIXED == 1]), np.median(grey[_FIXED == 0])
+        if light - dark < 50:
+            continue
+        for share in (0.5, 0.38, 0.62):
+            hit = _decode_grid(grey, dark + (light - dark) * share)
+            if hit:
+                parsed, text = hit
+                quad = [_apply(a, p) for p in ((0, 0), (_N, 0), (_N, _N), (0, _N))]
+                return parsed, quad, sc.qr_rect_of(text)
+    return None
+
+
+def rebuild_code(img):
+    """Read a code that is not whole (its edge was never printed, or is torn or covered), in any
+    corner and whichever way up. The same answer as ``read_code``, or None."""
+    w, h = img.size
+    base = min(w, h) / sc.PAGE_W * (sc.QR_SIZE / (_N + 2 * sc.QR_BORDER))
+    if base < 1.8:                                         # too few pixels for a module to be told from its neighbour
+        return None
+    cw, ch = int(w * 0.30), int(h * 0.30)
+    for x0, y0 in ((w - cw, 0), (0, h - ch), (0, 0), (w - cw, h - ch)):
+        arr = np.asarray(img.crop((x0, y0, x0 + cw, y0 + ch)))
+        if float((arr < 150).mean()) < 0.006:
+            continue
+        boxes = _Boxes(arr)
+        for scale in (1.0, 0.94, 1.06, 0.88):
+            m = base * scale
+            found = _corner_centres(arr, boxes, m)
+            tries = []
+            for sa, *a in found:
+                for sb, *b in found:
+                    for sd, *d in found:
+                        if a == b or a == d or b == d:
+                            continue
+                        u, v = (b[0] - a[0], b[1] - a[1]), (d[0] - a[0], d[1] - a[1])
+                        lu, lv = float(np.hypot(*u)), float(np.hypot(*v))
+                        if abs(lu / m - 14) > 2 or abs(lv / m - 14) > 2 or abs(u[0] * v[0] + u[1] * v[1]) > 0.14 * lu * lv:
+                            continue
+                        if u[0] * v[1] - u[1] * v[0] > 0:      # top-right is clockwise of bottom-left
+                            tries.append((sa + sb + sd, a, b, d))
+            for _, a, b, d in sorted(tries, key=lambda t: -t[0])[:4]:
+                hit = _read_from_centres(boxes, a, b, d)
+                if hit:
+                    parsed, quad, rect = hit
+                    return parsed, [(x + x0, y + y0) for x, y in quad], rect
+    return None
+
+
+def looks_like_lulia(img) -> bool:
+    """Two or more of the corner marks are on the page, whichever way up: it is a Lulia page whose
+    code cannot be read, not somebody else's sheet."""
+    for turn in (0, 180, 90, 270):
+        page = img.rotate(turn, expand=True) if turn else img
+        k = page.width / sc.PAGE_W
+        arr = np.asarray(page)
+        boxes = _Boxes(arr)
+        seen = 0
+        for cx, cy in sc.MARK_CENTRES:
+            ys, xs = np.mgrid[int((cy - 16) * k):int((cy + 16) * k), int((cx - 16) * k):int((cx + 16) * k)]
+            half = sc.MARK / 2 * k
+            inside = boxes.mean(xs, ys, half * 0.8)
+            around = sum(boxes.mean(xs + dx * half, ys + dy * half, half * 0.3) for dx in (-1.8, 0, 1.8) for dy in (-1.8, 0, 1.8)
+                         if dx or dy) / 8
+            seen += bool(((around - inside) > 90).any())
+        if seen >= 2:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
 # Placing the page
 # ---------------------------------------------------------------------------
-def _qr_corners_pt() -> list[tuple[float, float]]:
+def _qr_corners_pt(rect=None) -> list[tuple[float, float]]:
     """The printed code's symbol corners (without its quiet zone), in page points."""
-    x0, y0, x1, y1 = sc.QR_RECT
+    x0, y0, x1, y1 = rect or sc.QR_RECT
     inset = (x1 - x0) * sc.QR_BORDER / (sc.QR_MODULES + 2 * sc.QR_BORDER)
     return [(x0 + inset, y0 + inset), (x1 - inset, y0 + inset), (x1 - inset, y1 - inset), (x0 + inset, y1 - inset)]
 
@@ -119,40 +319,97 @@ def _apply(m: np.ndarray, pt: tuple[float, float]) -> tuple[float, float]:
     return (float(m[0, 0] * x + m[0, 1] * y + m[0, 2]), float(m[1, 0] * x + m[1, 1] * y + m[1, 2]))
 
 
-def _find_mark(arr: np.ndarray, centre: tuple[float, float], px_per_pt: float) -> tuple[float, float] | None:
-    """The centroid of the dark square near where a corner mark should be."""
-    half = int(round(26 * px_per_pt))                      # search 0.36 in either way
+def _mark_candidates(arr: np.ndarray, centre: tuple[float, float], px_per_pt: float) -> list[tuple[float, float]]:
+    """Where a corner mark may be near ``centre``, best first: a dark square of the mark's own size with
+    light round it. A copier may print a mark as a pale pattern of dots, paler than the student's printed
+    name beside it, so more than one place is returned and ``place_page`` takes the one that fits (Phase 133)."""
+    reach = int(round(26 * px_per_pt))                     # search 0.36 in either way
     cx, cy = int(round(centre[0])), int(round(centre[1]))
-    x0, y0 = max(0, cx - half), max(0, cy - half)
-    x1, y1 = min(arr.shape[1], cx + half), min(arr.shape[0], cy + half)
+    x0, y0 = max(0, cx - reach), max(0, cy - reach)
+    x1, y1 = min(arr.shape[1], cx + reach), min(arr.shape[0], cy + reach)
     if x1 - x0 < 8 or y1 - y0 < 8:
-        return None
-    win = arr[y0:y1, x0:x1].astype(np.float32)
-    lo, hi = float(win.min()), float(win.max())
-    if hi - lo < 60:                                       # nothing dark here
-        return None
-    dark = win < (lo + (hi - lo) * 0.45)
-    expected = (sc.MARK * px_per_pt) ** 2
-    count = int(dark.sum())
-    if not (0.35 * expected <= count <= 2.5 * expected):
-        return None
-    ys, xs = np.nonzero(dark)
-    return (x0 + float(xs.mean()), y0 + float(ys.mean()))
+        return []
+    win = arr[y0:y1, x0:x1].astype(np.float64)
+    boxes = _Boxes(win)
+    half = sc.MARK / 2 * px_per_pt
+    edge = int(half * 0.6)
+    ys, xs = np.mgrid[edge:win.shape[0] - edge, edge:win.shape[1] - edge]
+    inside = boxes.mean(xs, ys, half * 0.85)
+    around = sum(np.where((xs + dx < 0) | (xs + dx >= boxes.w) | (ys + dy < 0) | (ys + dy >= boxes.h), 255.0,
+                          boxes.mean(xs + dx, ys + dy, half * 0.25))
+                 for dx in (-1.6 * half, 0, 1.6 * half) for dy in (-1.6 * half, 0, 1.6 * half) if dx or dy) / 8
+    score = around - inside
+    out: list[tuple[float, float]] = []
+    r = int(round(half * 1.25))
+    while len(out) < 5:
+        at = np.unravel_index(int(score.argmax()), score.shape)
+        if score[at] < 22:                                 # nothing like a mark
+            break
+        bx, by = int(xs[at]), int(ys[at])
+        ax, ay = max(0, bx - r), max(0, by - r)
+        part = win[ay:by + r + 1, ax:bx + r + 1]
+        ink = np.clip(255.0 - part - 40, 0, None)
+        if ink.any():
+            yy, xx = np.mgrid[0:part.shape[0], 0:part.shape[1]]
+            out.append((x0 + ax + float((xx * ink).sum() / ink.sum()), y0 + ay + float((yy * ink).sum() / ink.sum())))
+        score[max(0, at[0] - 2 * r):at[0] + 2 * r + 1, max(0, at[1] - 2 * r):at[1] + 2 * r + 1] = -1    # not its own edge
+    return out
 
 
-def place_page(img, quad: list[tuple[float, float]]) -> tuple[np.ndarray, int]:
-    """The affine from page points to image pixels, and how many corner marks agreed."""
-    m = _fit(_qr_corners_pt(), quad)
-    px_per_pt = float(np.hypot(m[0, 0], m[1, 0]))
+def _bent(m: np.ndarray) -> float:
+    """How far an affine is from a page that only moved, turned and changed size: 0 when not at all."""
+    sx, sy = float(np.hypot(m[0, 0], m[1, 0])), float(np.hypot(m[0, 1], m[1, 1]))
+    if min(sx, sy) <= 0:
+        return 9.0
+    return abs(sx / sy - 1) + abs(float(m[0, 0] * m[0, 1] + m[1, 0] * m[1, 1]) / (sx * sy))
+
+
+AGREE = 4.0                                  # points: how far the code may be from where the marks say it is (2 on real scans)
+BENT = 0.03                                  # a printer and a scanner stretch a page this much between them (0.017 on real scans)
+
+
+def place_page(img, quad: list[tuple[float, float]], rect=None) -> tuple[np.ndarray, int]:
+    """The affine from page points to image pixels, and how many corner marks agreed.
+
+    A place is taken for a mark only when it fits: with the other marks, with the code, and with a page
+    that was moved, turned and resized but not bent. A wrong mark would shift the boxes that cover names."""
+    import itertools
+
+    corners = _qr_corners_pt(rect)
+    first = _fit(corners, quad)
+    px_per_pt = float(np.hypot(first[0, 0], first[1, 0]))
     arr = np.asarray(img)
-    src, dst, found = list(_qr_corners_pt()), list(quad), 0
-    for centre in sc.MARK_CENTRES:
-        hit = _find_mark(arr, _apply(m, centre), px_per_pt)
-        if hit:
-            found += 1
-            src += [centre] * 4                            # a far mark outweighs a code corner
-            dst += [hit] * 4
-    return (_fit(src, dst) if found else m), found
+    found = [_mark_candidates(arr, _apply(first, centre), px_per_pt) for centre in sc.MARK_CENTRES]
+    middle, seen = tuple(np.mean(corners, axis=0)), tuple(np.mean(quad, axis=0))
+
+    def fitted(marks: list[tuple[int, tuple[float, float]]]) -> np.ndarray:
+        """Three marks place a page by themselves; with fewer, the code makes up the number."""
+        src, dst = [sc.MARK_CENTRES[i] for i, _ in marks], [at for _, at in marks]
+        if len(marks) == 2:
+            src, dst = [*src, middle], [*dst, seen]
+        elif len(marks) == 1:                              # a far mark outweighs a code corner
+            src, dst = [*corners, *src * 4], [*quad, *dst * 4]
+        return _fit(src, dst)
+
+    def off(m: np.ndarray, marks: int) -> float:
+        """How far the code is from where the affine puts it, in points."""
+        at, to = ([middle], [seen]) if marks == 3 else (corners, quad)
+        return max(float(np.hypot(*np.subtract(_apply(m, a), b))) for a, b in zip(at, to)) / px_per_pt
+
+    for count in (3, 2, 1):
+        best = None
+        for which in itertools.combinations(range(3), count):
+            for picks in itertools.product(*(range(len(found[i])) for i in which)):
+                marks = [(i, found[i][k]) for i, k in zip(which, picks)]
+                m = fitted(marks)
+                bent, miss = _bent(m), off(m, count)
+                if bent <= BENT and miss <= AGREE:
+                    cost = 2 * sum(picks) + miss / AGREE + bent / BENT      # the best places that fit, then the closest fit
+                    if best is None or cost < best[0]:
+                        best = (cost, m)
+        if best:
+            return best[1], count
+    return first, 0
 
 
 def redraw(img, m: np.ndarray, dpi: int = DPI):
@@ -207,6 +464,8 @@ def blank_private(page, names, page_no: int, dpi: int = DPI):
     out = page.copy()
     draw = ImageDraw.Draw(out)
     draw.rectangle([0, 0, out.width, round(sc.STRIP * scale)], fill=255)
+    for rect in sc.QR_RECTS.values():                      # a code reaches a little under the strip
+        draw.rectangle([v * scale for v in rect], fill=255)
     if isinstance(names, dict):
         rects = names.get(str(page_no)) or []
     else:
@@ -236,10 +495,24 @@ def held_note(info: dict, known: dict[str, Any]) -> str:
 
 
 def names_to_cover(conn, info: dict, known: dict[str, Any]) -> dict | None:
-    """Where the names are on a copy, for every page; None when nobody can say, and the copy is
+    """What to cover on every page of a copy: its Name lines, and the blank top of each page, where
+    a child also writes a name. None when nobody can say where its Name lines are, and the copy is
     held. ``known`` keeps what was found for the rest of the stack."""
     from src.lms_agents.tools.own_sheets import names_on_scan
 
+    names = _name_boxes(conn, info, known, names_on_scan)
+    if names is None:
+        return None
+    aid, tops = info["assignment_id"], (info.get("meta") or {}).get("tops")
+    if not isinstance(tops, dict):                           # printed before the blank tops were measured
+        if f"tops {aid}" not in known:
+            known[f"tops {aid}"] = sc.tops_of_stored_sheet(conn, aid)
+        tops = known[f"tops {aid}"]
+    return {p: [*names.get(p, []), *([[0, 0, sc.PAGE_W, tops[p]]] if p in tops else [])] for p in {*names, *tops}}
+
+
+def _name_boxes(conn, info: dict, known: dict[str, Any], names_on_scan) -> dict | None:
+    """The Name lines alone."""
     aid, meta = info["assignment_id"], info.get("meta") or {}
     printed = meta.get("name_rects")
     if not isinstance(printed, dict):
@@ -269,29 +542,43 @@ def jpeg(img, quality: int = 82) -> bytes:
     return buf.getvalue()
 
 
-def read_page(img, dpi: int = DPI) -> dict[str, Any]:
-    """Everything code can tell about one scanned page (no database, no model).
+def locate_page(img) -> dict[str, Any]:
+    """Everything code can tell about one scanned page (no database, no model), small enough to keep.
 
-    ``{"status": "matched", "code", "page", "pages", "upright", "marks"}``, or
-    status ``blank`` / ``unreadable``.
+    ``{"status": "matched", "code", "page", "pages", "m", "marks"}`` with ``m`` the affine that
+    ``redraw`` takes, or status ``blank`` / ``unreadable`` (``why``: ``damaged`` for a Lulia page
+    whose code cannot be read, ``no_code`` for any other page).
     """
     hit = read_code(img)
     if not hit:
-        return {"status": "blank" if ink_share(img) < BLANK_INK else "unreadable"}
-    (code, page, pages), quad = hit
-    m, marks = place_page(img, quad)
-    return {"status": "matched", "code": code, "page": page, "pages": pages,
-            "upright": redraw(img, m, dpi), "marks": marks}
+        if looks_like_lulia(img):                          # even with next to nothing on it: it is not a blank back
+            return {"status": "unreadable", "why": "damaged"}
+        return {"status": "blank"} if ink_share(img) < BLANK_INK else {"status": "unreadable", "why": "no_code"}
+    (code, page, pages), quad, rect = hit
+    m, marks = place_page(img, quad, rect)
+    return {"status": "matched", "code": code, "page": page, "pages": pages, "m": m.tolist(), "marks": marks}
+
+
+def read_page(img, dpi: int = DPI) -> dict[str, Any]:
+    """``locate_page`` with the page itself redrawn upright as ``upright``."""
+    page = locate_page(img)
+    if page["status"] == "matched":
+        page["upright"] = redraw(img, np.array(page["m"]), dpi)
+    return page
 
 
 # ---------------------------------------------------------------------------
 # Pages -> one copy per student
 # ---------------------------------------------------------------------------
+def _place(p: dict) -> int:
+    return p["order"] if p.get("order") is not None else p["seq"]
+
+
 def _unpaired_runs(pages: list[dict], codes: dict[str, dict]) -> set[int]:
     """``seq`` of master-copy pages in a run of 2+ fronts directly followed by 2+
     later pages of the same code: every back would land on the wrong child."""
     by_code: dict[str, list[dict]] = {}
-    for p in sorted(pages, key=lambda x: x["seq"]):
+    for p in sorted(pages, key=_place):
         if not codes[p["code"]].get("student_id"):
             by_code.setdefault(p["code"], []).append(p)
     held: set[int] = set()
@@ -315,12 +602,13 @@ def _unpaired_runs(pages: list[dict], codes: dict[str, dict]) -> set[int]:
 
 def group_pages(pages: list[dict], codes: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     """Sort matched pages into copies. Pure: ``pages`` are dicts with ``seq``,
-    ``code``, ``page``, ``pages`` and (page 1 of a master) ``class_number``;
-    ``codes`` is ``sheet_codes.lookup_codes``.
+    ``code``, ``page``, ``pages`` and (page 1 of a master) ``class_number``; ``order``
+    is its place in the pile when that is not the order it was scanned in, and
+    ``part`` the PDF it came in. ``codes`` is ``sheet_codes.lookup_codes``.
 
     A personal code is one student's copy wherever its pages lie in the stack.
     A master code is shared by the class, so its later pages belong to the page 1
-    scanned just before them; pages that arrive before any page 1 wait for the
+    scanned just before them in the same PDF; pages that arrive before any page 1 wait for the
     next one. A run of fronts followed by a run of backs of one master (a one-sided
     scanner) cannot be paired safely, so those pages are held, never guessed.
     Returns ``(copies, leftovers)``: a copy is
@@ -334,8 +622,15 @@ def group_pages(pages: list[dict], codes: dict[str, dict]) -> tuple[list[dict], 
     open_master: dict[str, dict] = {}
     waiting: dict[str, list[dict]] = {}
     held = _unpaired_runs(pages, codes)
-    for p in sorted(pages, key=lambda x: x["seq"]):
+    part = None
+    for p in sorted(pages, key=_place):
         info = codes[p["code"]]
+        if p.get("part") != part:            # another PDF: the copy open at the end of the last one is closed
+            part = p.get("part")
+            open_master.clear()
+            for rest in waiting.values():
+                leftovers += [{**early, "status": "orphan"} for early in rest]
+            waiting.clear()
         if p["seq"] in held:
             leftovers.append({**p, "status": "needs_pairing"})
             continue
@@ -387,7 +682,7 @@ def _set_status(conn, batch_id: str, status: str, summary: dict | None = None) -
     if summary is None:
         cur.execute("UPDATE scan_batches SET status = %s WHERE batch_id = %s::uuid", (status, batch_id))
     else:
-        cur.execute("UPDATE scan_batches SET status = %s, summary = %s, completed_at = NOW() "
+        cur.execute("UPDATE scan_batches SET status = %s, summary = %s, completed_at = NOW(), checked = NULL "
                     "WHERE batch_id = %s::uuid", (status, Json(summary), batch_id))
     _list_is_stale(cur, batch_id)
     conn.commit()
@@ -415,13 +710,204 @@ def _insert_page(conn, batch_id: str, seq: int, **f) -> None:
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO scan_pages (batch_id, seq, code, page_number, page_count, assignment_id, student_id, "
-        "class_number, status, note, storage_key, submission_id) "
-        "VALUES (%s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s::uuid)",
+        "class_number, status, note, storage_key, submission_id, file_id, file_page) "
+        "VALUES (%s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s)",
         (batch_id, seq, f.get("code"), f.get("page"), f.get("pages"), f.get("assignment_id"), f.get("student_id"),
          f.get("class_number"), f.get("status", "matched"), f.get("note"), f.get("storage_key"),
-         f.get("submission_id")),
+         f.get("submission_id"), f.get("file_id"), f.get("file_page")),
     )
     cur.close()
+
+
+# ---------------------------------------------------------------------------
+# Reading a stack: no model, nothing graded
+# ---------------------------------------------------------------------------
+READING = 2                                  # of what is kept in scan_files.reading; raise it to read files again
+LOW_DPI = 150                                # under this a scanned page is too coarse for handwriting
+
+
+def how_scanned(doc) -> dict[str, int]:
+    """How a PDF's pages were scanned, from the picture on each page: ``{"scanned", "black_white", "low_dpi"}``
+    page counts. A copier set to black and white saves one bit a pixel, and light pencil breaks up into dots
+    (Brian's first stack, 2026-12-01). A page made by a program has no picture and is not counted."""
+    scanned = black_white = low = 0
+    for page in doc:
+        pictures = page.get_images(full=True)
+        if not pictures:
+            continue
+        biggest = max(pictures, key=lambda p: p[2] * p[3])
+        short_side = min(page.rect.width, page.rect.height) / 72 or 1
+        scanned += 1
+        black_white += biggest[4] == 1
+        low += min(biggest[2], biggest[3]) / short_side < LOW_DPI
+    return {"scanned": scanned, "black_white": black_white, "low_dpi": low}
+NOTES = {
+    "no_code": "There is no Lulia code on this page. It may be another sheet, or a copy printed without codes.",
+    "damaged": "This is a Lulia page, but its code could not be read. It may be covered, torn or cut off.",
+    "duplicate": "This page was scanned twice.",
+    "needs_pairing": "These copies have no names and were scanned one side at a time, so Lulia cannot tell whose back "
+                     "is whose until you say how the second side was scanned.",
+    "orphan": "This page could not be matched to a student's first page.",
+}
+
+
+class Stack:
+    """The files of one batch, fetched when a page of them is wanted."""
+
+    def __init__(self, files: list[dict], storage):
+        self.files, self.storage = files, storage
+        self._open: dict[int, ScanFile] = {}
+
+    def bytes_of(self, i: int) -> bytes:
+        buf = io.BytesIO()
+        self.storage.get_to_fileobj(scans_bucket(), self.files[i]["storage_key"], buf)
+        return buf.getvalue()
+
+    def file(self, i: int, data: bytes | None = None) -> ScanFile:
+        if i not in self._open:
+            while len(self._open) >= 4:
+                self._open.pop(next(iter(self._open))).close()
+            self._open[i] = ScanFile(self.bytes_of(i) if data is None else data)
+        return self._open[i]
+
+    def upright(self, p: dict):
+        """A matched page redrawn upright."""
+        return redraw(self.file(p["file"]).page(p["file_page"] - 1), np.array(p["m"]))
+
+    def close(self) -> None:
+        for f in self._open.values():
+            f.close()
+        self._open.clear()
+
+
+def _read_file(stack: Stack, i: int, beat) -> dict:
+    """What is on every page of one file: ``{"v", "sha", "pdf", "pages": [...]}``, or ``error``."""
+    data = stack.bytes_of(i)
+    out: dict[str, Any] = {"v": READING, "sha": hashlib.sha256(data).hexdigest(), "pages": []}
+    try:
+        f = stack.file(i, data)
+        out["pdf"] = f.is_pdf
+        if f.is_pdf:
+            out["scan"] = how_scanned(f.doc)
+        for n in range(len(f)):
+            if n % 10 == 9:
+                beat()
+            img = f.page(n)
+            page = locate_page(img)
+            if page["status"] == "matched" and page["page"] == 1:
+                page["class_number"] = read_class_number(redraw(img, np.array(page["m"])))
+            out["pages"].append(page)
+    except Exception as exc:  # noqa: BLE001 - one bad file must not stop the stack
+        out["error"] = str(exc)[:160]
+        out["pages"] = []
+    return out
+
+
+def read_stack(conn, batch_id: str, stack: Stack) -> dict:
+    """Every page of every file in order. A file read before is not read again, and the same file
+    sent twice counts once. ``{"pages": [...], "files": [...], "duplicate_files": n}``."""
+    from psycopg2.extras import Json
+
+    pages: list[dict] = []
+    files: list[dict] = []
+    seen: set[str] = set()
+    for i, f in enumerate(stack.files):
+        _beat(conn, batch_id)
+        reading = f.get("reading")
+        if not (isinstance(reading, dict) and reading.get("v") == READING):
+            reading = _read_file(stack, i, lambda: _beat(conn, batch_id))
+            f["reading"] = reading
+            if f.get("file_id"):
+                cur = conn.cursor()
+                cur.execute("UPDATE scan_files SET reading = %s WHERE file_id = %s::uuid", (Json(reading), f["file_id"]))
+                conn.commit()
+                cur.close()
+        scan = reading.get("scan") or {}
+        info = {"file_id": f.get("file_id"), "filename": f.get("filename"), "pages": len(reading["pages"]),
+                "read": sum(p["status"] == "matched" for p in reading["pages"]),
+                "blank": sum(p["status"] == "blank" for p in reading["pages"]),
+                "error": reading.get("error"), "duplicate": reading["sha"] in seen,
+                # most of its pages: one odd page (a colour page in a black-and-white stack) says nothing
+                "black_white": scan.get("black_white", 0) * 2 > scan.get("scanned", 0) > 0,
+                "low_dpi": scan.get("low_dpi", 0) * 2 > scan.get("scanned", 0) > 0}
+        files.append(info)
+        if info["duplicate"]:
+            continue
+        seen.add(reading["sha"])
+        found = reading["pages"] or [{"status": "unreadable", "why": "file"}] if reading.get("error") else reading["pages"]
+        for n, page in enumerate(found, 1):
+            pages.append({**page, "seq": len(pages) + 1, "file": i, "file_id": f.get("file_id"), "file_page": n,
+                          "filename": f.get("filename"), "part": i if reading.get("pdf") else None,
+                          "error": reading.get("error")})
+    return {"pages": pages, "files": files, "duplicate_files": sum(f["duplicate"] for f in files)}
+
+
+def sort_stack(conn, batch: dict, pages: list[dict]) -> dict:
+    """Which pages are whose: ``{"codes", "copies", "problems", "offers", "sides"}``. A problem is a page
+    with the ``status``, ``note`` and ``assignment_id`` it is kept with. Nothing is stored or graded."""
+    from src.lms_agents.tools import scan_sides
+
+    problems: list[dict] = []
+
+    def problem(p, status, note, **more):
+        problems.append({**p, "status": status, "note": note, "assignment_id": None, **more})
+
+    read = []
+    for p in pages:
+        if p["status"] == "matched":
+            read.append(p)
+        elif p["status"] == "blank":
+            problem(p, "blank", None)
+        else:
+            problem(p, "unreadable", f"Could not open {p.get('filename')}: {p['error']}"[:200] if p.get("why") == "file"
+                    else NOTES[p.get("why") or "no_code"])
+    codes = sc.lookup_codes(conn, [p["code"] for p in read])
+    if _look_at_own_sheets(conn, codes, batch["teacher_id"]):      # copies printed sideways are marked now
+        codes = sc.lookup_codes(conn, [p["code"] for p in read])
+    known: list[dict] = []
+    for p in read:
+        info = codes.get(p["code"])
+        # A code another teacher printed is treated exactly like a code that does not exist.
+        if not info or info["teacher_id"] != batch["teacher_id"]:
+            problem(p, "unknown_code", "This code is not one of your sheets.")
+            continue
+        # Printed sideways before Phase 128, so nobody can say where its Name line is. It is held:
+        # never kept as a picture, never sent to a model.
+        if (info.get("meta") or {}).get("turned"):
+            problem(p, "unknown_code",
+                    f"This copy of {_title(conn, info['assignment_id'])} was printed sideways, so Lulia cannot "
+                    "tell where the name is. It was not read. Print the sheet again and scan the new copies.",
+                    assignment_id=info["assignment_id"])
+            continue
+        # The teacher said which sheet this stack is: a page of another sheet is held, not graded.
+        if batch.get("assignment_id") and info["assignment_id"] != batch["assignment_id"]:
+            problem(p, "wrong_assignment", f"This page is from a different sheet ({_title(conn, info['assignment_id'])}). "
+                    "It was not graded.", assignment_id=info["assignment_id"])
+            continue
+        if info.get("student_id"):
+            p["class_number"] = None
+        known.append(p)
+
+    def unnamed(code):
+        return not codes[code].get("student_id")
+
+    copies, leftovers = group_pages(known, codes)
+    offers: list[str] = []
+    sides = None
+    if any(unnamed(p["code"]) for p in leftovers if p["status"] != "duplicate") \
+            or any(unnamed(c["code"]) and len(c["pages"]) < max(p["pages"] for p in c["pages"].values()) for c in copies):
+        offers = scan_sides.offers(pages, codes)
+        sides = batch.get("sides") if batch.get("sides") in offers else scan_sides.proved(pages, codes)
+        if sides:
+            scan_sides.pair(pages, sides)
+            copies, leftovers = group_pages(known, codes)
+        elif offers:                                        # nobody has said yet: none of them is guessed
+            copies = [c for c in copies if not unnamed(c["code"])]
+            leftovers = [p for p in leftovers if not unnamed(p["code"])] \
+                + [{**p, "status": "needs_pairing"} for p in known if unnamed(p["code"])]
+    for p in leftovers:
+        problem(p, p["status"], NOTES[p["status"]], assignment_id=codes[p["code"]]["assignment_id"])
+    return {"codes": codes, "copies": copies, "problems": problems, "offers": offers, "sides": sides}
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +978,15 @@ def _clear_previous_run(conn, batch_id: str) -> None:
     cur.close()
 
 
+def load_batch(cur, batch_id: str) -> tuple[dict | None, list[dict]]:
+    cur.execute("SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, sides "
+                "FROM scan_batches WHERE batch_id = %s::uuid", (batch_id,))
+    row = cur.fetchone()
+    cur.execute("SELECT file_id::text, storage_key, filename, reading FROM scan_files WHERE batch_id = %s::uuid "
+                "ORDER BY seq, created_at", (batch_id,))
+    return (dict(row) if row else None), [dict(f) for f in cur.fetchall()]
+
+
 def process_batch(batch_id: str) -> dict:
     """Read, sort and grade every file of a batch. SYNC and long: run it off the
     request (FastAPI BackgroundTasks runs a sync function in the thread pool)."""
@@ -502,18 +997,13 @@ def process_batch(batch_id: str) -> dict:
     conn = get_connection()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute("SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text "
-                    "FROM scan_batches WHERE batch_id = %s::uuid", (batch_id,))
-        batch = cur.fetchone()
+        batch, files = load_batch(cur, batch_id)
         if not batch:
             return {"error": "Batch not found"}
-        cur.execute("SELECT storage_key, filename FROM scan_files WHERE batch_id = %s::uuid ORDER BY seq, created_at",
-                    (batch_id,))
-        files = cur.fetchall()
         cur.close()
         _clear_previous_run(conn, batch_id)
         _set_status(conn, batch_id, "processing")
-        summary = _process(conn, dict(batch), [dict(f) for f in files], storage)
+        summary = _process(conn, batch, files, storage)
         _set_status(conn, batch_id, "done", summary)
         return summary
     except Exception as exc:  # noqa: BLE001 - the batch must never stay "processing"
@@ -552,93 +1042,36 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
     batch_id, bucket = batch["batch_id"], scans_bucket()
     counts = {"pages": 0, "matched": 0, "blank": 0, "unreadable": 0, "unknown_code": 0,
               "duplicate": 0, "orphan": 0, "wrong_assignment": 0, "needs_pairing": 0, "needs_class": 0}
-    read: list[dict] = []
-    seq = 0
-    seen_files: set[str] = set()
-    duplicate_files = 0
-    for f in files:
-        _beat(conn, batch_id)
-        buf = io.BytesIO()
-        storage.get_to_fileobj(bucket, f["storage_key"], buf)
-        # The same file sent twice (a retried upload) is read once.
-        digest = hashlib.sha256(buf.getvalue()).hexdigest()
-        if digest in seen_files:
-            duplicate_files += 1
-            continue
-        seen_files.add(digest)
-        try:
-            images = page_images(buf.getvalue())
-        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the stack
-            seq += 1
-            counts["pages"] += 1
-            counts["unreadable"] += 1
-            _insert_page(conn, batch_id, seq, status="unreadable", note=f"Could not open {f.get('filename')}: {exc}"[:200])
-            continue
-        for img in images:
-            seq += 1
-            counts["pages"] += 1
-            page = read_page(img)
-            page["seq"] = seq
-            if page["status"] != "matched":
-                counts[page["status"]] += 1
-                key = None
-                if page["status"] == "unreadable":      # kept for the teacher; never sent to a model
-                    key = f"scan-batches/{batch_id}/unread/{seq}.jpg"
-                    storage.put_bytes(bucket, key, jpeg(img), content_type="image/jpeg")
-                _insert_page(conn, batch_id, seq, status=page["status"], storage_key=key,
-                             note=None if page["status"] == "blank" else "No Lulia scan code could be read on this page.")
-            else:
-                read.append(page)
-    conn.commit()
+    stack = Stack(files, storage)
+    try:
+        return _grade_stack(conn, batch, stack, counts, bucket, RealDictCursor)
+    finally:
+        stack.close()
 
-    codes = sc.lookup_codes(conn, [p["code"] for p in read])
-    if _look_at_own_sheets(conn, codes, batch["teacher_id"]):      # copies printed sideways are marked now
-        codes = sc.lookup_codes(conn, [p["code"] for p in read])
-    known: list[dict] = []
-    for p in read:
-        info = codes.get(p["code"])
-        # A code another teacher printed is treated exactly like a code that does not exist.
-        if not info or info["teacher_id"] != batch["teacher_id"]:
-            counts["unknown_code"] += 1
-            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
-                         status="unknown_code", note="This code is not one of your sheets.")
-            continue
-        # Printed sideways before Phase 128, so nobody can say where its Name line is. It is held:
-        # never kept as a picture, never sent to a model.
-        if (info.get("meta") or {}).get("turned"):
-            counts["unknown_code"] += 1
-            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
-                         assignment_id=info["assignment_id"], status="unknown_code",
-                         note=f"This copy of {_title(conn, info['assignment_id'])} was printed sideways, so Lulia cannot "
-                              "tell where the name is. It was not read. Print the sheet again and scan the new copies.")
-            continue
-        # The teacher said which sheet this stack is: a page of another sheet is held, not graded.
-        if batch.get("assignment_id") and info["assignment_id"] != batch["assignment_id"]:
-            counts["wrong_assignment"] += 1
-            _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
-                         assignment_id=info["assignment_id"], status="wrong_assignment",
-                         note=f"This page is from a different sheet ({_title(conn, info['assignment_id'])}). "
-                              "It was not graded.")
-            continue
-        if p["page"] == 1 and not info.get("student_id"):
-            p["class_number"] = read_class_number(p["upright"])
-        known.append(p)
-    conn.commit()
 
-    copies, leftovers = group_pages(known, codes)
-    notes = {"duplicate": "This page was scanned twice.",
-             "needs_pairing": "This stack was scanned all fronts, then all backs, so Lulia cannot tell whose back is "
-                              "whose. Scan these sheets again with both sides at once.",
-             "orphan": "This page could not be matched to a student's first page."}
-    for p in leftovers:
+def _where(p: dict) -> dict:
+    return {"file_id": p.get("file_id"), "file_page": p.get("file_page")}
+
+
+def _grade_stack(conn, batch: dict, stack: Stack, counts: dict, bucket: str, RealDictCursor) -> dict:
+    batch_id, storage = batch["batch_id"], stack.storage
+    read = read_stack(conn, batch_id, stack)
+    counts["pages"] = len(read["pages"])
+    found = sort_stack(conn, batch, read["pages"])
+    codes, copies = found["codes"], found["copies"]
+    for p in sorted(found["problems"], key=lambda x: x["seq"]):
         counts[p["status"]] += 1
-        _insert_page(conn, batch_id, p["seq"], code=p["code"], page=p["page"], pages=p["pages"],
-                     assignment_id=codes[p["code"]]["assignment_id"], status=p["status"], note=notes[p["status"]])
+        key = None
+        if p["status"] == "unreadable" and p.get("why") != "file":     # kept a while for the teacher; never sent to a model
+            key = f"scan-batches/{batch_id}/unread/{p['seq']}.jpg"
+            storage.put_bytes(bucket, key, jpeg(stack.file(p["file"]).page(p["file_page"] - 1)), content_type="image/jpeg")
+        _insert_page(conn, batch_id, p["seq"], code=p.get("code"), page=p.get("page"), pages=p.get("pages"),
+                     assignment_id=p["assignment_id"], status=p["status"], note=p["note"], storage_key=key, **_where(p))
     conn.commit()
 
     only_class = _only_class(conn, batch["teacher_id"])
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": []}
+    tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": [], "pending": []}
     sheet_names: dict[str, Any] = {}
     for n, copy in enumerate(copies, 1):
         _beat(conn, batch_id)
@@ -649,7 +1082,8 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
                 p = copy["pages"][i]
                 counts["unknown_code"] += 1
                 _insert_page(conn, batch_id, p["seq"], code=copy["code"], page=i, pages=p["pages"],
-                             assignment_id=copy["assignment_id"], status="unknown_code", note=held_note(info, sheet_names))
+                             assignment_id=copy["assignment_id"], status="unknown_code", note=held_note(info, sheet_names),
+                             **_where(p))
             conn.commit()
             continue
         # The class comes from the code. A batch class is only there if someone chose
@@ -659,7 +1093,7 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
         sheets: dict[int, tuple[bytes, str, dict | None]] = {}
         for i in sorted(copy["pages"]):
             p = copy["pages"][i]
-            clean = jpeg(blank_private(p["upright"], names, p["page"]))
+            clean = jpeg(blank_private(stack.upright(p), names, p["page"]))
             key = f"scan-batches/{batch_id}/copy{n:03d}/p{p['page']}.jpg"
             storage.put_bytes(bucket, key, clean, content_type="image/jpeg")
             sheets[i] = (clean, key, p)
@@ -669,13 +1103,59 @@ def _process(conn, batch: dict, files: list[dict], storage) -> dict:
                 _insert_page(conn, batch_id, p["seq"], code=copy["code"], page=i, pages=p["pages"],
                              assignment_id=copy["assignment_id"], class_number=copy["class_number"],
                              status="needs_class", note="This sheet has no class on it. Say which class it is from.",
-                             storage_key=key)
+                             storage_key=key, **_where(p))
             conn.commit()
             continue
         _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, names)
+    _judge(conn, cur, batch_id, tally)
     cur.close()
     return {**counts, "copies": len(copies), "submissions": tally["submissions"], "needs_review": int(tally["review"]),
-            "replaced": tally["replaced"], "duplicate_files": duplicate_files}
+            "replaced": tally["replaced"], "duplicate_files": read["duplicate_files"]}
+
+
+def whose(cur, copy: dict, class_id: str | None) -> tuple[str | None, str | None, str | None, list[str]]:
+    """``(student_id, label, class_id, notes)`` for one copy: its code's student, else its class number."""
+    notes: list[str] = []
+    student_id, label = copy["student_id"], None
+    if not student_id:
+        number = copy["class_number"]
+        if number is None:
+            notes.append("The class number was not filled in clearly.")
+        else:
+            cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid AND class_number = %s AND active",
+                        (class_id, number))
+            row = cur.fetchone()
+            if row:
+                student_id = row["student_id"]
+            else:
+                notes.append(f"No student has class number {number}.")
+    if student_id:
+        cur.execute("SELECT class_id::text, class_number, display_name FROM students WHERE student_id = %s::uuid",
+                    (student_id,))
+        row = cur.fetchone()
+        if row:
+            label, class_id = sc.student_label(dict(row)), row["class_id"]
+    elif copy["class_number"] is not None:
+        label = f"Class number {copy['class_number']}"
+    return student_id, label, class_id, notes
+
+
+def _judge(conn, cur, batch_id: str, tally: dict) -> None:
+    """Mark what the rules left, across the whole stack, and count the papers that need the teacher. The papers are
+    stored by now: if the judge cannot be reached, its questions stay flagged and nothing is lost."""
+    from src.lms_agents.crews.grading_crew import judge_stack
+
+    _beat(conn, batch_id)
+    if tally["pending"]:
+        try:
+            judge_stack(tally["pending"])
+        except Exception:  # noqa: BLE001
+            log.exception(f"[scan_ingest] judging failed for batch {batch_id}")
+    if tally["stored"]:
+        cur.execute("SELECT COUNT(*) AS n FROM submissions WHERE submission_id = ANY(%s::uuid[]) AND status = 'needs_review'",
+                    (list(tally["stored"]),))
+        tally["review"] = cur.fetchone()["n"]
+    conn.commit()
 
 
 def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info: dict, class_id: str | None,
@@ -683,32 +1163,11 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
     """Match one copy to its student, grade it once and store its pages."""
     from src.lms_agents.crews.grading_crew import grade_scan_pages
 
-    note_bits: list[str] = []
-    student_id, student_name = copy["student_id"], None
-    if not student_id:
-        number = copy["class_number"]
-        if number is None:
-            note_bits.append("The class number was not filled in clearly.")
-        else:
-            cur.execute("SELECT student_id::text FROM students WHERE class_id = %s::uuid AND class_number = %s AND active",
-                        (class_id, number))
-            srow = cur.fetchone()
-            if srow:
-                student_id = srow["student_id"]
-            else:
-                note_bits.append(f"No student has class number {number}.")
+    student_id, student_name, class_id, note_bits = whose(cur, copy, class_id)
     if student_id:
-        cur.execute("SELECT class_id::text, class_number, display_name FROM students WHERE student_id = %s::uuid",
-                    (student_id,))
-        srow = cur.fetchone()
-        if srow:
-            student_name = sc.student_label(dict(srow))
-            class_id = srow["class_id"]
         if student_id in tally["seen"]:
             note_bits.append("A second copy for this student was in the stack.")
         tally["seen"].add(student_id)
-    elif copy["class_number"] is not None:
-        student_name = f"Class number {copy['class_number']}"
     expected = max(p["pages"] for p in copy["pages"].values())
     missing = [i for i in range(1, expected + 1) if i not in copy["pages"]]
     # A copy this student handed in before: a page missing now is taken from it,
@@ -738,13 +1197,13 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
     try:
         result = grade_scan_pages(copy["assignment_id"], [s[0] for s in ordered], student_id=student_id,
                                   student_name=student_name, file_url=ordered[0][1], method="scan_batch",
-                                  force_review=bool(note_bits), class_id=class_id)
+                                  force_review=bool(note_bits), class_id=class_id, judge_later=True)
         if result.get("error"):
             raise RuntimeError(result["error"])
         submission_id = result["submission_id"]
         tally["stored"].append(submission_id)
         tally["submissions"] += 1
-        tally["review"] += result["status"] == "needs_review"
+        tally["pending"] += result.get("pending") or []
     except Exception as exc:  # noqa: BLE001 - one copy failing must not lose the rest
         log.exception(f"[scan_ingest] grading failed for a copy of batch {batch_id}")
         status, note = "failed", f"{note or ''} Grading failed: {exc}"[:240].strip()
@@ -756,7 +1215,7 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
         _insert_page(conn, batch_id, p["seq"] if p else first_seq, code=copy["code"], page=i, pages=expected,
                      assignment_id=copy["assignment_id"], student_id=student_id,
                      class_number=copy["class_number"], status=status, note=note, storage_key=key,
-                     submission_id=submission_id)
+                     submission_id=submission_id, **(_where(p) if p else {}))
     if submission_id:                       # only a copy that was graded takes the place of an earlier one
         for e in earlier:
             if not e["corrected"]:
@@ -798,7 +1257,7 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
                     (batch_id, code))
         conn.commit()
         counts = {"matched": 0}
-        tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": []}
+        tally = {"submissions": 0, "review": 0, "replaced": 0, "seen": set(), "stored": [], "pending": []}
         bucket = scans_bucket()
         for group in groups.values():
             _beat(conn, batch_id)
@@ -813,6 +1272,7 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
             copy = {"code": code, "assignment_id": first["assignment_id"], "student_id": None,
                     "class_number": first["class_number"], "pages": pages}
             _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, names)
+        _judge(conn, cur, batch_id, tally)
         summary = dict((batch or {}).get("summary") or {})
         summary["needs_class"] = max(0, int(summary.get("needs_class") or 0) - len(groups))
         for field, value in (("matched", counts["matched"]), ("submissions", tally["submissions"]),

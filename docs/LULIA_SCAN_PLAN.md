@@ -68,7 +68,7 @@ Total about $190-$230.
 
 - **Code on every printed page face:** a small QR code plus three corner marks, stamped onto the finished
   PDF with PyMuPDF (already in the api image) so no template layout changes and it lands on every page.
-  Payload is an opaque token (`LL1.<code>.<page>.<pages>`), never a name. A blank back has no code and is
+  Payload is an opaque token (`LL2.<code>.<page>.<pages>`; `LL1` before Phase 133), never a name. A blank back has no code and is
   dropped.
 - **Personal copies:** "Print class set" makes one PDF with a copy per student, each with its own code and
   the student's name printed beside it in ordinary text (drawn by code, never sent to a model).
@@ -146,10 +146,10 @@ Milestones, in his order:
 
 | # | Build | Acceptance check | State |
 |---|---|---|---|
-| 1 | Coded PDF pilot: print a class set, scan real sheets | A 30-sheet batch is matched by its codes; a missing or unreadable page is flagged | Software built; real paper and handwriting untested |
+| 1 | Coded PDF pilot: print a class set, scan real sheets | A 30-sheet batch is matched by its codes; a missing or unreadable page is flagged | Real paper and handwriting tried 2026-12-01 (Phase 133): 80 of 80 pages matched after the cut-off code was rebuilt; single-answer marks sound, two-part marks inconsistent |
 | 2 | Windows uploader (pairs through `scan-devices`, sends finished PDFs to a batch) and two downloads: the original PDF, a graded PDF per student | A wrong-assignment page is held; an upload retry gives one result; both downloads open | The two checks are built (below); the helper and the downloads are not |
 | 3 | Uncoded worksheets: rubric setup, packet grouping, roster suggestions, review | One-sheet duplex and multi-sheet sets grade; an unclear name stays unassigned | Not started |
-| 4 | Guided two-pass scanning for one-sided scanners (pair fronts and backs, reverse order, mismatch handling) | A reversed stack and a blank back stay aligned; a missing side pauses the batch | Not started |
+| 4 | Guided two-pass scanning for one-sided scanners (pair fronts and backs, reverse order, mismatch handling) | A reversed stack and a blank back stay aligned; a missing side pauses the batch | Built in Phase 133 |
 | 5 | A button in Lulia starts the scan on a verified TWAIN scanner | The batch moves from scanning to draft grades without leaving Lulia | Not started |
 
 Built for milestone 2 on 2026-11-21: a batch opened with an `assignment_id` holds pages whose code belongs to

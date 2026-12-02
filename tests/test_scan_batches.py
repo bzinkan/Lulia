@@ -96,7 +96,7 @@ def master():
 # ---------------------------------------------------------------------------
 def test_payload_round_trip_and_rejects_everything_else():
     assert sc.parse_payload(sc.payload(CODE, 2, 6)) == (CODE, 2, 6)
-    for bad in ("", None, "LL1.ABCDEFGHJK.7.6", "LL1.ABCDEFGHJK.0.6", "LL2.ABCDEFGHJK.1.1",
+    for bad in ("", None, "LL1.ABCDEFGHJK.7.6", "LL1.ABCDEFGHJK.0.6", "LL3.ABCDEFGHJK.1.1",
                 "LL1.abcdefghjk.1.1", "LL1.ABCDEFGH.1.1", "https://example.com/LL1.ABCDEFGHJK.1.1"):
         assert sc.parse_payload(bad) is None
     code = sc.new_code()
@@ -422,7 +422,7 @@ def test_an_exit_ticket_is_coded_one_to_a_page(world):
     ticket = _new_assignment(a["teacher_id"], world["class_id"], template="exit_ticket", html=html)
     r = httpx.get(f"{API}/api/v1/assignments/{ticket}/coded-pdf", headers=_auth(a), timeout=120)
     assert r.status_code == 200 and r.json()["variant"] == "coded"
-    doc = fitz.open(stream=_stored_pdf(f"assignments/{ticket}/v1/coded.pdf"), filetype="pdf")
+    doc = fitz.open(stream=_stored_pdf(f"assignments/{ticket}/v1/coded_l{sc.LAYOUT}.pdf"), filetype="pdf")
     assert len(doc) == 1 and doc[0].get_text().count("9 + 2") == 1
     assert si.read_page(_scan(doc[0], rotate=1.0))["status"] == "matched"
 
@@ -472,7 +472,7 @@ def test_a_scanned_stack_grades_itself(world, monkeypatch):
     assert r.status_code == 200 and r.json()["variant"] == "coded" and r.json()["copies"] == 1
     again = httpx.get(f"{API}/api/v1/assignments/{aid}/coded-pdf", headers=_auth(a), timeout=120).json()
     assert again["cached"] is True
-    master = fitz.open(stream=_stored_pdf(f"assignments/{aid}/v1/coded.pdf"), filetype="pdf")
+    master = fitz.open(stream=_stored_pdf(f"assignments/{aid}/v1/coded_l{sc.LAYOUT}.pdf"), filetype="pdf")
     assert len(master) == 2
 
     r = httpx.get(f"{API}/api/v1/assignments/{aid}/coded-pdf", headers=_auth(a), params={"class_id": class_id}, timeout=120)

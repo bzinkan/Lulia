@@ -11,6 +11,7 @@ from src.lms_agents.inngest.functions.cron_webhooks_purge import purge_old_webho
 from src.lms_agents.inngest.functions.cron_analytics_rollup import analytics_rollup
 
 from src.lms_agents.inngest.functions.cron_google_integration_sync import google_integration_sync_cron
+from src.lms_agents.inngest.functions.cron_scan_cleanup import scan_cleanup
 
 all_functions = [
     smoke_test,
@@ -25,4 +26,5 @@ all_functions = [
     purge_old_webhooks,
     analytics_rollup,
     google_integration_sync_cron,
+    scan_cleanup,
 ]
