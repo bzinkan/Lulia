@@ -4,9 +4,10 @@ import Link from 'next/link';
 import {
   AlertTriangle, CheckCircle, Loader2, Printer, ScanLine, Upload, Users,
 } from 'lucide-react';
-import { apiFetch, apiUpload } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
+import StackTray from '@/components/scan/StackTray';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 
 // Lulia Scan stage 1: print sheets with a scan code, scan the stack on any
@@ -38,7 +39,7 @@ function message(err) {
   return text;
 }
 
-function PrintCard({ classId, onSheets }) {
+function PrintCard({ classId }) {
   const [items, setItems] = useState(null);
   const [assignmentId, setAssignmentId] = useState('');
   const [printing, setPrinting] = useState(false);
@@ -52,10 +53,9 @@ function PrintCard({ classId, onSheets }) {
       .then((d) => {
         const list = (d.items || []).filter((a) => CODED_TEMPLATES.includes(a.output_template_id));
         setItems(list);
-        onSheets?.(list);
       })
       .catch((e) => setError(message(e)));
-  }, [classId, onSheets]);
+  }, [classId]);
   useEffect(() => { load(); }, [load]);
 
   const listed = (items || []).some((a) => a.assignment_id === brought?.assignment_id) || !brought ? (items || []) : [brought, ...(items || [])];
@@ -214,12 +214,12 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           {batch.rescanned_later === 1 ? '1 paper from this stack was' : `${batch.rescanned_later} papers from this stack were`} scanned again later. The later scan holds the grade.
         </p>
       )}
-      {(batch.problems || []).length > 0 && (
-        <div className="rounded-xl p-3" style={{ background: 'var(--amber-bg)' }}>
-          {batch.problems.map((p) => (
-            <p key={`${p.seq}-${p.page_number}`} className="text-sm" style={{ color: 'var(--text-dark)' }}>
+      {(batch.problem_groups || []).length > 0 && (
+        <div className="rounded-xl p-3 space-y-1.5" style={{ background: 'var(--amber-bg)' }}>
+          {batch.problem_groups.map((p) => (
+            <p key={`${p.status}-${p.note}`} className="text-sm" style={{ color: 'var(--text-dark)' }}>
               <AlertTriangle className="w-3.5 h-3.5 inline mr-1" style={{ color: 'var(--amber)' }} />
-              Page {p.seq} of the stack: {p.note || p.status}
+              <b>{p.count} {p.count === 1 ? 'page' : 'pages'}:</b> {p.note || p.status}{p.where ? <span style={{ color: 'var(--text-mid)' }}> ({p.where})</span> : null}
             </p>
           ))}
         </div>
@@ -270,54 +270,34 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   );
 }
 
-// One scan goes straight to storage through a signed address, so a large PDF
-// never passes through the API. If storage cannot be reached from this browser,
-// the same file is sent through the API instead; the unused slot is dropped
-// when the batch is completed.
-async function sendScan(batchId, file) {
-  try {
-    const slot = await apiFetch(`/api/v1/scan-batches/${batchId}/uploads`, {
-      method: 'POST',
-      body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream' }),
-    });
-    const put = await fetch(slot.upload_url, { method: 'PUT', headers: slot.upload_headers || {}, body: file });
-    if (!put.ok) throw new Error(`Upload ${put.status}`);
-  } catch {
-    const form = new FormData();
-    form.append('file', file);
-    await apiUpload(`/api/v1/scan-batches/${batchId}/files`, form);
-  }
-}
-
 export default function ScanPage() {
   const { activeClassId, activeClass, classes } = useClassContext();
   const [batch, setBatch] = useState(null);
-  const [phase, setPhase] = useState('idle'); // idle | uploading | reading | done
-  const [progress, setProgress] = useState('');
+  const [phase, setPhase] = useState('tray'); // tray | grading | done
+  const [tray, setTray] = useState(0);        // a new one for every new stack
   const [error, setError] = useState(null);
-  const [sheets, setSheets] = useState([]);
-  const [stackSheet, setStackSheet] = useState('');
-  const fileRef = useRef(null);
   const timer = useRef(null);
+
+  // The stack's address is kept, so leaving this page or reloading it loses nothing.
+  const show = useCallback((d) => {
+    setBatch(d);
+    const url = new URL(window.location.href);
+    if (d && url.searchParams.get('batch') !== d.batch_id) {
+      url.searchParams.set('batch', d.batch_id);
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, []);
 
   const refresh = useCallback(async (batchId) => {
     const d = await apiFetch(`/api/v1/scan-batches/${batchId}`);
-    setBatch(d);
+    show(d);
     return d;
-  }, []);
+  }, [show]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  // Opened from a class folder's Scans tab: show that stack's results.
-  useEffect(() => {
-    const batchId = new URLSearchParams(window.location.search).get('batch');
-    if (!batchId) return;
-    refresh(batchId).then((d) => {
-      if (d.status === 'processing') { setPhase('reading'); poll(batchId); } else setPhase('done');
-    }).catch((e) => setError(message(e)));
-  }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const poll = useCallback((batchId) => {
+    clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
       try {
         const d = await refresh(batchId);
@@ -327,33 +307,35 @@ export default function ScanPage() {
     }, 2000);
   }, [refresh]);
 
-  async function handleFiles(files) {
-    if (!files.length) return;
-    setError(null); setBatch(null); setPhase('uploading');
-    try {
-      const made = await apiFetch('/api/v1/scan-batches', { method: 'POST', body: JSON.stringify(stackSheet ? { assignment_id: stackSheet } : {}) });
-      const ordered = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-      for (let i = 0; i < ordered.length; i++) {
-        setProgress(`Sending ${i + 1} of ${ordered.length}`);
-        await sendScan(made.batch_id, ordered[i]);
-      }
-      await apiFetch(`/api/v1/scan-batches/${made.batch_id}/complete`, { method: 'POST' });
-      setPhase('reading');
-      poll(made.batch_id);
-    } catch (e) { setError(message(e)); setPhase('idle'); }
-    if (fileRef.current) fileRef.current.value = '';
+  const grading = useCallback((batchId) => { setError(null); setPhase('grading'); poll(batchId); }, [poll]);
+
+  // Opened from a class folder's Scans tab, or again: a graded stack's results, or one still being put together.
+  useEffect(() => {
+    const batchId = new URLSearchParams(window.location.search).get('batch');
+    if (!batchId) return;
+    refresh(batchId).then((d) => {
+      if (d.status === 'processing') grading(batchId);
+      else setPhase(d.status === 'done' || d.status === 'failed' ? 'done' : 'tray');
+    }).catch((e) => setError(message(e)));
+  }, [refresh, grading]);
+
+  function startOver() {
+    clearTimeout(timer.current);
+    setBatch(null); setError(null); setPhase('tray'); setTray((n) => n + 1);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('batch');
+    window.history.replaceState(window.history.state, '', url);
   }
 
   async function resolveClass(code, classId) {
     setError(null);
     try {
       await apiFetch(`/api/v1/scan-batches/${batch.batch_id}/resolve-class`, { method: 'POST', body: JSON.stringify({ code, class_id: classId }) });
-      setPhase('reading');
-      poll(batch.batch_id);
+      grading(batch.batch_id);
     } catch (e) { setError(message(e)); }
   }
 
-  const busy = phase === 'uploading' || phase === 'reading';
+  const busy = phase === 'grading';
 
   return (
     <div className="space-y-6 max-w-[1100px] mx-auto">
@@ -371,45 +353,25 @@ export default function ScanPage() {
           <Link href={`/classes/${activeClassId}?tab=students`} className="font-bold" style={{ color: 'var(--coral)' }}>Open {activeClass.name}</Link>
         </p>
       )}
-      <PrintCard classId={activeClassId} onSheets={setSheets} />
+      <PrintCard classId={activeClassId} />
 
       <div style={card} className="p-5">
         <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Upload className="w-5 h-5" style={{ color: 'var(--sage)' }} /> 2. Scan the stack</h2>
         <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
-          Use the school copier&apos;s &ldquo;scan to PDF&rdquo; on both sides, any scanner, or photos of each page. Pages can be in any order and upside down, and one stack can hold more than one class.
+          Use the school copier&apos;s &ldquo;scan to PDF&rdquo;, any scanner, or photos of each page. If it scans one side at a time, scan the pile, turn it over, scan it again and add both files.
+          Pages can be in any order and upside down, and one stack can hold more than one class. Grayscale at 300 dpi keeps light pencil readable.
         </p>
-        <label className="text-sm block mb-3" style={{ color: 'var(--text-mid)' }}>
-          What is in this stack?
-          <select
-            aria-label="Sheet in this stack" value={stackSheet} onChange={(e) => setStackSheet(e.target.value)} disabled={busy}
-            className="w-full rounded-xl px-3 py-2 text-sm outline-none mt-1"
-            style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
-          >
-            <option value="">Any of my sheets, from any class (the codes decide)</option>
-            {sheets.map((a) => <option key={a.assignment_id} value={a.assignment_id}>Only: {a.title}</option>)}
-          </select>
-          {stackSheet && <span className="text-xs block mt-1" style={{ color: 'var(--text-light)' }}>A page from any other sheet will be held and not graded.</span>}
-        </label>
-        <input type="file" ref={fileRef} accept="image/*,.pdf" multiple className="hidden" onChange={(e) => handleFiles(Array.from(e.target.files || []))} />
-        <button
-          onClick={() => !busy && fileRef.current?.click()} disabled={busy}
-          className="w-full rounded-2xl p-8 text-center transition-colors"
-          style={{ border: '2px dashed var(--coral-light)', background: 'white', cursor: busy ? 'default' : 'pointer' }}
-        >
-          {busy ? (
-            <span className="flex flex-col items-center">
-              <Loader2 className="w-8 h-8 animate-spin mb-3" style={{ color: 'var(--coral)' }} />
-              <span className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{phase === 'uploading' ? progress : 'Reading and grading the stack…'}</span>
-              {phase === 'reading' && <span className="text-xs mt-1" style={{ color: 'var(--text-light)' }}>About 10 seconds a paper. You can leave this page; results are saved under Grades.</span>}
-            </span>
-          ) : (
-            <span className="flex flex-col items-center">
-              <Upload className="w-8 h-8 mb-3" style={{ color: 'var(--coral)' }} />
-              <span className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Choose the scanned PDF or the page photos</span>
-              <span className="text-xs mt-1" style={{ color: 'var(--text-light)' }}>PDF, JPEG or PNG</span>
-            </span>
-          )}
-        </button>
+        {busy ? (
+          <div className="rounded-2xl p-8 flex flex-col items-center" style={{ border: '2px dashed var(--coral-light)', background: 'white' }} role="status">
+            <Loader2 className="w-8 h-8 animate-spin mb-3" style={{ color: 'var(--coral)' }} />
+            <span className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Grading the stack…</span>
+            <span className="text-xs mt-1" style={{ color: 'var(--text-light)' }}>About 10 seconds a paper. You can leave this page; results are saved under Grades.</span>
+          </div>
+        ) : phase === 'done' ? (
+          <button type="button" className={`action-secondary ${actionLayout}`} onClick={startOver}><Upload className="w-4 h-4" /> Scan another stack</button>
+        ) : (
+          <StackTray key={tray} batch={batch} onBatch={show} onGrading={grading} startOver={startOver} errorText={message} />
+        )}
         {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
       </div>
 

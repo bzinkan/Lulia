@@ -2,8 +2,10 @@
 
 A coded copy is the ordinary student PDF with a strip stamped on every page:
 
-  * a QR code (top right) whose text is ``LL1.<code>.<page>.<pages>``. The code is
-    an opaque token looked up in ``sheet_codes``; it never holds a name.
+  * a QR code (top right) whose text is ``LL2.<code>.<page>.<pages>``. The code is
+    an opaque token looked up in ``sheet_codes``; it never holds a name. The prefix says
+    where on the page the code was printed: ``LL1`` is every sheet printed before Phase 130,
+    whose code began 0.14 in from the paper's top, inside the 1/6 in most printers leave blank.
   * three corner marks (top left, bottom left, bottom right) that let a scan be
     straightened without a model.
   * a personal copy prints the student's label in the strip; a master copy (one
@@ -37,7 +39,18 @@ MARK = 10.08                              # 0.14 in corner mark
 QR_SIZE = 48.96                           # 0.68 in, version 1-M: 4 px a module at 150 dpi
 QR_BORDER = 2                             # quiet-zone modules inside QR_SIZE
 QR_MODULES = 21                           # version 1
-QR_RECT = (PAGE_W - EDGE - QR_SIZE, 6.0, PAGE_W - EDGE, 6.0 + QR_SIZE)
+QR_QUIET = QR_SIZE * QR_BORDER / (QR_MODULES + 2 * QR_BORDER)      # the white around the symbol, in points
+
+
+def _qr_at(top: float) -> tuple[float, float, float, float]:
+    return (PAGE_W - EDGE - QR_SIZE, top, PAGE_W - EDGE, top + QR_SIZE)
+
+
+# Where each prefix's code is on the page. The symbol itself now starts at EDGE, like the corner marks.
+# A prefix is for ever: papers with it are in classrooms.
+QR_RECTS = {"LL1": _qr_at(6.0), "LL2": _qr_at(EDGE - QR_QUIET)}
+PREFIX = "LL2"
+QR_RECT = QR_RECTS[PREFIX]
 # centres of the three corner marks
 MARK_CENTRES = (
     (EDGE + MARK / 2, EDGE + MARK / 2),                        # top left
@@ -50,9 +63,9 @@ BUBBLE_STEP = 17.0
 BUBBLE_X0 = 124.0
 BUBBLE_ROWS_Y = (25.0, 43.0)
 
-PREFIX = "LL1"
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I
-_PAYLOAD_RE = re.compile(r"^LL1\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
+_PAYLOAD_RE = re.compile(r"^(LL[12])\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
+LAYOUT = PREFIX[2:]                       # in the name of every stored coded PDF, so none of an older layout is printed again
 
 # Templates a code cannot go on: a deck is not handed in, and a teacher guide is the teacher's.
 UNCODED_TEMPLATES = ("slide_deck", "teacher_guide")
@@ -83,10 +96,16 @@ def parse_payload(text: str | None) -> tuple[str, int, int] | None:
     m = _PAYLOAD_RE.match((text or "").strip())
     if not m:
         return None
-    page, pages = int(m.group(2)), int(m.group(3))
+    page, pages = int(m.group(3)), int(m.group(4))
     if page < 1 or pages < 1 or page > pages:
         return None
-    return m.group(1), page, pages
+    return m.group(2), page, pages
+
+
+def qr_rect_of(text: str | None) -> tuple[float, float, float, float]:
+    """Where on the page the code with this text was printed."""
+    m = _PAYLOAD_RE.match((text or "").strip())
+    return QR_RECTS[m.group(1) if m else PREFIX]
 
 
 def issue_code(conn, *, teacher_id: str, assignment_id: str, version: int,
@@ -298,6 +317,32 @@ def find_name_rects(src) -> dict[str, list[list[float]]]:
     return out
 
 
+BAND = 36.0                               # the most of the page under the strip that is taken as its blank top
+
+
+def find_tops(src) -> dict[str, float]:
+    """How far down the blank top of each page goes, in STAMPED-page points (Phase 130).
+
+    A child also writes a name above the first line of a page, half under the strip. Nothing is
+    printed there, so ``scan_ingest`` covers all of it. Measured on the page as it prints, a little
+    short of its first mark, and never more than ``BAND`` under the strip: lower down, a blank
+    place is where work is done."""
+    import numpy as np
+    out: dict[str, float] = {}
+    for i in range(len(src)):
+        page = src[i]
+        pix = page.get_pixmap(dpi=72)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * pix.n]
+        rows = np.nonzero((arr.min(axis=1) < 235))[0]
+        if not len(rows):
+            continue
+        _, y, scale = placement(page)
+        top = min(y + float(rows[0]) * page.rect.height / pix.height * scale - 6.0, STRIP + BAND)
+        if top > STRIP + 2:
+            out[str(i + 1)] = round(top, 1)
+    return out
+
+
 def _overlap(a, b) -> bool:
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
@@ -326,7 +371,7 @@ def _stamp_page(page, *, code: str, page_no: int, pages: int, title: str,
     head = f"Lulia Scan  \xb7  {_latin(title)[:60]}  \xb7  page {page_no} of {pages}"
     if spare:
         head += "  \xb7  spare copy"
-    page.insert_text((36, 13), head, fontname="helv", fontsize=6.5, color=(0.35, 0.35, 0.35))
+    page.insert_text((36, 55), head, fontname="helv", fontsize=5.8, color=(0.35, 0.35, 0.35))
     if label:
         page.insert_text((36, 38), _latin(label)[:48], fontname="hebo", fontsize=12)
     elif bubbles:
@@ -353,7 +398,7 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     a list of ``{"page": n, "box": [left, top, right, bottom]}`` as fractions of each page, one
     such box for page 1, or ``"none"`` for a sheet with no place for a name. Without it the Name
     lines are found in the text of every page. Returns ``(pdf_bytes, {"pages": n, "name_rects":
-    {"1": [[...]], ...}, "name_rect": page 1's first one or None})``.
+    {"1": [[...]], ...}, "name_rect": page 1's first one or None, "tops": {"1": y, ...}})``.
     """
     import fitz
     src = fitz.open(stream=upright(src_pdf), filetype="pdf")
@@ -370,6 +415,7 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
         one = bool(name_box) and not isinstance(name_box[0], dict)
         name_rects = stamped_boxes(src, [{"page": 1, "box": name_box}] if one else name_box)
     name_rect = (name_rects.get("1") or [None])[0]
+    tops = find_tops(src)
     if name_rect is None and name_box is None and not src[0].get_text().strip():
         # A page that is only a picture may have a Name line nobody can locate, and
         # a scan of it would reach the reader with the child's name on it.
@@ -388,7 +434,7 @@ def stamp_pdf(src_pdf: bytes, copies: list[dict], title: str, *, duplex: bool = 
     data = out.tobytes(garbage=3, deflate=True)
     out.close()
     src.close()
-    return data, {"pages": n, "name_rect": name_rect, "name_rects": name_rects}
+    return data, {"pages": n, "name_rect": name_rect, "name_rects": name_rects, "tops": tops}
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +564,34 @@ def names_of_stored_sheet(conn, assignment_id: str) -> dict[str, list[list[float
         cur.close()
 
 
+def tops_of_stored_sheet(conn, assignment_id: str) -> dict[str, float]:
+    """The blank tops of a sheet whose copies were printed before they were measured (Phase 130),
+    kept on its codes. {} when the sheet cannot be drawn: its Name lines are covered all the same."""
+    from psycopg2.extras import Json, RealDictCursor
+    import fitz
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT title, version, file_paths, output_template_id, content_json, work_order "
+                    "FROM assignments WHERE assignment_id = %s::uuid", (str(assignment_id),))
+        row = cur.fetchone()
+        if not row:
+            return {}
+        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "")), filetype="pdf")
+        tops = find_tops(src)
+        src.close()
+        cur.execute("UPDATE sheet_codes SET meta = COALESCE(meta, '{}'::jsonb) || %s "
+                    "WHERE assignment_id = %s::uuid AND meta->'tops' IS NULL", (Json({"tops": tops}), str(assignment_id)))
+        conn.commit()
+        return tops
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()
+        log.warning(f"[sheet_codes] the blank tops of {assignment_id} could not be found: {exc}")
+        return {}
+    finally:
+        cur.close()
+
+
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
                      class_id: str | None = None, kind: str | None = None, duplex: bool = False,
                      spares: int = 0, download_name: str | None = None, force: bool = False) -> dict[str, Any]:
@@ -554,7 +628,7 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
                                 + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
         variant = "class_set"
-        key = f"coded/{assignment_id}/v{version}/class_set_{sig}.pdf"
+        key = f"coded/{assignment_id}/v{version}/class_set_l{LAYOUT}_{sig}.pdf"
         bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")     # names: never a public bucket
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
                                       class_id=class_id, student_id=s["student_id"]),
@@ -565,7 +639,7 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
             copies += [{"code": spare_code, "label": None, "spare": True}] * int(spares)
     else:
         variant = "class_master" if class_id else "coded"
-        name = f"class_master_{class_id}{'_duplex' if duplex else ''}.pdf" if class_id else "coded.pdf"
+        name = f"class_master_{class_id}{'_duplex' if duplex else ''}_l{LAYOUT}.pdf" if class_id else f"coded_l{LAYOUT}.pdf"
         key = f"assignments/{assignment_id}/v{version}/{name}"
         bucket = bucket_name()
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
@@ -583,7 +657,7 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         from psycopg2.extras import Json
         cur = conn.cursor()
         cur.execute("UPDATE sheet_codes SET pages = %s, meta = meta || %s WHERE code = ANY(%s)",
-                    (pages, Json({"name_rect": meta["name_rect"], "name_rects": meta["name_rects"]}),
+                    (pages, Json({"name_rect": meta["name_rect"], "name_rects": meta["name_rects"], "tops": meta["tops"]}),
                      [c["code"] for c in copies]))
         conn.commit()
         cur.close()

@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import grade_review, lulia_watchers, scan_ingest, sheet_codes, storage
+from src.lms_agents.tools import grade_review, lulia_watchers, scan_check, scan_ingest, sheet_codes, storage
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -33,6 +33,7 @@ MAX_FILES = 200
 UPLOAD_URL_SECONDS = 900
 PAIRING_MINUTES = 15
 STALE_MINUTES = 15                     # no sign of work for this long: the job stopped (a restart)
+CHECK_STALE_MINUTES = 4                # the same for a check, which only reads codes
 
 
 def get_db():
@@ -101,10 +102,15 @@ def _batch_for(conn, batch_id: str, actor: dict) -> dict:
         f"AND COALESCE(heartbeat_at, created_at) < NOW() - INTERVAL '{STALE_MINUTES} minutes'",
         (Json({"error": "Reading this stack stopped partway. Try it again."}), str(batch_id)),
     )
+    cur.execute(
+        "UPDATE scan_batches SET status = 'open', checked = %s WHERE batch_id = %s::uuid AND status = 'checking' "
+        f"AND COALESCE(heartbeat_at, created_at) < NOW() - INTERVAL '{CHECK_STALE_MINUTES} minutes'",
+        (Json({"error": "Looking at these files stopped partway. Try it again."}), str(batch_id)),
+    )
     conn.commit()
     cur.execute(
         "SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, device_id::text, "
-        "source, status, summary, created_at, completed_at FROM scan_batches WHERE batch_id = %s::uuid",
+        "source, status, summary, checked, sides, created_at, completed_at FROM scan_batches WHERE batch_id = %s::uuid",
         (str(batch_id),),
     )
     row = cur.fetchone()
@@ -385,12 +391,24 @@ async def create_batch(body: BatchIn, actor: dict = Depends(scan_actor), conn=De
     return {"batch_id": batch_id, "status": "open"}
 
 
+COLLECTING = ("open", "checking")       # files may still be added
+
+
+def _next_seq(cur, batch_id: str) -> int:
+    """The next file's place in the stack. A file taken out leaves its number unused."""
+    cur.execute("SELECT COUNT(*), COALESCE(MAX(seq), -1) + 1 FROM scan_files WHERE batch_id = %s::uuid", (batch_id,))
+    count, seq = cur.fetchone()
+    if count >= MAX_FILES:
+        raise HTTPException(status_code=409, detail="This batch is full. Start another one.")
+    return seq
+
+
 @router.post("/scan-batches/{batch_id}/files")
 async def add_file(batch_id: UUID, file: UploadFile = File(...), actor: dict = Depends(scan_actor),
                    conn=Depends(get_db)):
     """Add one scanned PDF or page image. Order of upload is the order of the stack."""
     batch = _batch_for(conn, str(batch_id), actor)
-    if batch["status"] != "open":
+    if batch["status"] not in COLLECTING:
         raise HTTPException(status_code=409, detail="This batch is already being read.")
     data = await file.read()
     if not data:
@@ -398,21 +416,42 @@ async def add_file(batch_id: UUID, file: UploadFile = File(...), actor: dict = D
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=413, detail="The file is larger than 80 MB.")
     cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
-    seq = cur.fetchone()[0]
-    if seq >= MAX_FILES:
-        cur.close()
-        raise HTTPException(status_code=409, detail="This batch is full. Start another one.")
+    seq = _next_seq(cur, str(batch_id))
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", file.filename or "scan")[-80:]
     key = f"scan-batches/{batch_id}/in/{seq:04d}_{safe}"
     await asyncio.to_thread(storage.put_bytes, scan_ingest.scans_bucket(), key, data, file.content_type)
     cur.execute(
-        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s)",
+        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s) "
+        "RETURNING file_id::text",
         (str(batch_id), seq, key, file.filename, file.content_type),
     )
+    file_id = cur.fetchone()[0]
+    conn.commit()
+    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
+    count = cur.fetchone()[0]
+    cur.close()
+    return {"batch_id": str(batch_id), "file_id": file_id, "files": count}
+
+
+@router.delete("/scan-batches/{batch_id}/files/{file_id}")
+async def remove_file(batch_id: UUID, file_id: UUID, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+    """Take a file out of a stack that has not been graded. Check the batch again afterwards."""
+    batch = _batch_for(conn, str(batch_id), actor)
+    if batch["status"] == "checking":
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
+    if batch["status"] != "open":
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    cur = conn.cursor()
+    cur.execute("DELETE FROM scan_files WHERE file_id = %s::uuid AND batch_id = %s::uuid RETURNING storage_key",
+                (str(file_id), str(batch_id)))
+    row = cur.fetchone()
+    cur.execute("UPDATE scan_batches SET checked = NULL WHERE batch_id = %s::uuid", (str(batch_id),))
     conn.commit()
     cur.close()
-    return {"batch_id": str(batch_id), "files": seq + 1}
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+    await asyncio.to_thread(storage.delete, scan_ingest.scans_bucket(), row[0])
+    return {"batch_id": str(batch_id), "removed": str(file_id)}
 
 
 class UploadIn(BaseModel):
@@ -427,14 +466,10 @@ async def start_upload(batch_id: UUID, body: UploadIn, actor: dict = Depends(sca
     given. Order of asking is the order of the stack. A file that never arrives,
     or is empty or over the size limit, is left out when the batch is completed."""
     batch = _batch_for(conn, str(batch_id), actor)
-    if batch["status"] != "open":
+    if batch["status"] not in COLLECTING:
         raise HTTPException(status_code=409, detail="This batch is already being read.")
     cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
-    seq = cur.fetchone()[0]
-    if seq >= MAX_FILES:
-        cur.close()
-        raise HTTPException(status_code=409, detail="This batch is full. Start another one.")
+    seq = _next_seq(cur, str(batch_id))
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", body.filename or "scan")[-80:]
     key = f"scan-batches/{batch_id}/in/{seq:04d}_{safe}"
     content_type = (body.content_type or "application/octet-stream").strip()
@@ -446,12 +481,16 @@ async def start_upload(batch_id: UUID, body: UploadIn, actor: dict = Depends(sca
         log.error(f"[scan] could not sign an upload for batch {batch_id}: {exc}")
         raise HTTPException(status_code=502, detail="Could not prepare the upload.")
     cur.execute(
-        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s)",
+        "INSERT INTO scan_files (batch_id, seq, storage_key, filename, content_type) VALUES (%s::uuid, %s, %s, %s, %s) "
+        "RETURNING file_id::text",
         (str(batch_id), seq, key, body.filename, content_type),
     )
+    file_id = cur.fetchone()[0]
     conn.commit()
+    cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (str(batch_id),))
+    count = cur.fetchone()[0]
     cur.close()
-    return {"batch_id": str(batch_id), "files": seq + 1, "upload_url": signed["url"],
+    return {"batch_id": str(batch_id), "file_id": file_id, "files": count, "upload_url": signed["url"],
             "upload_headers": signed["headers"], "expires_in": UPLOAD_URL_SECONDS,
             "max_bytes": MAX_FILE_BYTES}
 
@@ -483,13 +522,47 @@ def _drop_unusable_files(conn, batch_id: str) -> tuple[int, list[dict]]:
     return kept, skipped
 
 
+class CheckIn(BaseModel):
+    sides: Optional[Literal["reverse", "same"]] = None     # how a one-sided scanner's second pass came out
+
+
+@router.post("/scan-batches/{batch_id}/check")
+async def check_batch(batch_id: UUID, background: BackgroundTasks, body: Optional[CheckIn] = None,
+                      actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+    """Read the codes of the files that are in, and report whose papers are here and what is missing. No model is
+    called and nothing is graded; more files may be added. Poll the batch until it is ``open`` again."""
+    batch = _batch_for(conn, str(batch_id), actor)
+    if batch["status"] not in COLLECTING:
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    cur = conn.cursor()
+    if body and body.sides:
+        cur.execute("UPDATE scan_batches SET sides = %s WHERE batch_id = %s::uuid", (body.sides, str(batch_id)))
+    cur.execute("UPDATE scan_batches SET status = 'checking', heartbeat_at = NOW() "
+                "WHERE batch_id = %s::uuid AND status = 'open' RETURNING batch_id", (str(batch_id),))
+    won = cur.fetchone() is not None
+    conn.commit()
+    cur.close()
+    if won:                                  # one already running takes in what was added since it began
+        background.add_task(scan_check.check_batch, str(batch_id))
+    return {"batch_id": str(batch_id), "status": "checking"}
+
+
+class CompleteIn(BaseModel):
+    assignment_id: Optional[UUID] = None     # grade this sheet only; a page of any other is held
+    sides: Optional[Literal["reverse", "same"]] = None
+
+
 @router.post("/scan-batches/{batch_id}/complete")
-async def complete_batch(batch_id: UUID, background: BackgroundTasks, actor: dict = Depends(scan_actor),
-                         conn=Depends(get_db)):
+async def complete_batch(batch_id: UUID, background: BackgroundTasks, body: Optional[CompleteIn] = None,
+                         actor: dict = Depends(scan_actor), conn=Depends(get_db)):
     """The stack is in: read it and grade it in the background. Poll the batch."""
     batch = _batch_for(conn, str(batch_id), actor)
+    if body and body.assignment_id:
+        _assert_assignment_owner(conn, str(body.assignment_id), actor["teacher_id"])
     if batch["status"] == "processing":
         return {"batch_id": str(batch_id), "status": "processing"}
+    if batch["status"] == "checking":
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
     if batch["status"] == "done":
         raise HTTPException(status_code=409, detail="This batch has already been graded.")
     count, skipped = await asyncio.to_thread(_drop_unusable_files, conn, str(batch_id))
@@ -500,8 +573,11 @@ async def complete_batch(batch_id: UUID, background: BackgroundTasks, actor: dic
         raise HTTPException(status_code=409, detail=detail)
     cur = conn.cursor()
     # One caller wins: a second click cannot start the same stack twice.
-    cur.execute("UPDATE scan_batches SET status = 'processing', heartbeat_at = NOW() "
-                "WHERE batch_id = %s::uuid AND status IN ('open', 'failed') RETURNING batch_id", (str(batch_id),))
+    cur.execute("UPDATE scan_batches SET status = 'processing', heartbeat_at = NOW(), checked = NULL, "
+                "assignment_id = COALESCE(%s::uuid, assignment_id), sides = COALESCE(%s, sides) "
+                "WHERE batch_id = %s::uuid AND status IN ('open', 'failed') RETURNING batch_id",
+                (str(body.assignment_id) if body and body.assignment_id else None, body.sides if body else None,
+                 str(batch_id)))
     won = cur.fetchone() is not None
     conn.commit()
     cur.close()
@@ -542,11 +618,15 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     out = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in batch.items()
            if k not in ("teacher_id",)}
-    cur.execute("SELECT COUNT(*) AS n FROM scan_files WHERE batch_id = %s::uuid", (batch["batch_id"],))
-    out["files"] = cur.fetchone()["n"]
+    cur.execute("SELECT file_id::text, filename, reading IS NOT NULL AS read FROM scan_files WHERE batch_id = %s::uuid "
+                "ORDER BY seq, created_at", (batch["batch_id"],))
+    listed = [dict(r) for r in cur.fetchall()]
+    out["files"] = len(listed)
     if for_device:          # a device learns counts, never names or scores
+        out.pop("checked", None)
         cur.close()
         return out
+    out["file_list"] = listed
     cur.execute(
         """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
                   s.approved_at, s.class_id::text AS class_id, cl.name AS class_name, a.title AS assignment_title,
@@ -574,11 +654,13 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
                        "percentage": round(earned / possible * 100, 1) if possible else None})
     out["copies"] = copies
     cur.execute(
-        "SELECT seq, status, note, code, page_number FROM scan_pages WHERE batch_id = %s::uuid "
-        "AND status NOT IN ('matched', 'blank', 'replaced', 'needs_class') ORDER BY seq",
+        "SELECT p.seq, p.status, p.note, p.code, p.page_number, p.file_page, f.filename FROM scan_pages p "
+        "LEFT JOIN scan_files f ON f.file_id = p.file_id WHERE p.batch_id = %s::uuid "
+        "AND p.status NOT IN ('matched', 'blank', 'replaced', 'needs_class') ORDER BY p.seq",
         (batch["batch_id"],),
     )
     out["problems"] = [dict(r) for r in cur.fetchall()]
+    out["problem_groups"] = scan_check.group_problems(out["problems"])
     # Old master copies with no class on them, waiting for the teacher to say which.
     cur.execute(
         """SELECT p.code, a.title, a.class_id::text AS suggested_class_id,

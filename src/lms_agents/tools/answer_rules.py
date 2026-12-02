@@ -10,6 +10,11 @@ A right value in a form nobody asked for (key 1/2, student wrote 2/4) gets credi
 and a flag, so the teacher decides (Brian, 2026-11-22). If the question asks for
 the form, the other form gets no credit.
 
+Working written beside an answer is read for its final answer only (``final_number``), so a child who
+writes "2/8 + 3/8 = 5/8" is marked like one who writes "5/8". A question that asks for an answer and
+something more (``second_ask``: an explanation, two ways) is never marked as one thing: code says whether
+the value is there, the judge says whether the rest is, and each is half (Phase 130).
+
 Every result carries a sentence for the TEACHER saying why. It is never shown to
 a student. No database, no model, no student names.
 """
@@ -279,6 +284,153 @@ def _undecided(review: bool = False, note: str = "") -> dict:
 
 
 # ---------------------------------------------------------------------------
+# The answer inside the working
+# ---------------------------------------------------------------------------
+_CHUNK_RE = re.compile(r"\s*;\s*|,\s+|[.!?]\s+|\s+or\s+|\s*\bso\b\s*", re.I)
+_SAYS_RE = re.compile(r"\b(?:answer(?:\s+is)?|is|are|equals|get|got|left|read)\s*:?\s*(?=[-+]?[\d.])", re.I)
+_WORKING_RE = re.compile(r"\d\s*[-+*x×÷]\s*\d|\d\s*/\s*\d+\s*[-+*x×÷]", re.I)
+
+
+def _number_then_words(text: str) -> Optional[Number]:
+    """A number, alone or with words after it ("5/8 because the bottom stays")."""
+    whole = parse_number(text)
+    if whole is not None:
+        return whole
+    number, rest = _leading_number(tidy(text))
+    if number is None or not re.match(r"\s+[A-Za-z(]", rest) or _WORKING_RE.match(text):
+        return None
+    return number
+
+
+def answers_in(value: Any) -> tuple[list[Number], bool]:
+    """The answers a child's line states, in order, and whether an equation in it was left open.
+    Working is not an answer: "3/8 + 2/8 = 5/8" states 5/8, and "3/8 + 2/8" states nothing."""
+    found: list[Number] = []
+    unfinished = False
+    for chunk in _CHUNK_RE.split(tidy(value)):
+        chunk = (chunk or "").strip(" .!?")
+        if not chunk:
+            continue
+        if "=" in chunk and not re.match(r"^[a-z]\s*=\s*\S+$", chunk, re.I):
+            number = _number_then_words(chunk.split("=")[-1].strip())
+            if number is None:
+                unfinished = True
+            else:
+                found.append(number)
+            continue
+        number = parse_number(chunk)
+        if number is None and not _WORKING_RE.search(chunk):
+            said = list(_SAYS_RE.finditer(chunk))
+            number = _number_then_words(chunk[said[-1].end():]) if said else None
+            if number is None and not said and re.match(r"^[-+]?[\d./]+\s+of\b", chunk, re.I):
+                number = _number_then_words(chunk)
+        if number is not None:
+            found.append(number)
+    return found, unfinished
+
+
+def _written(text: str) -> set[tuple]:
+    """The fractions and other numbers in a line, as they are written."""
+    return {(int(top), int(bottom)) for top, bottom in re.findall(r"(\d+)\s*/\s*(\d+)", tidy(text))}         | {(int(n), 1) for n in re.findall(r"(?<![\d./])\d+(?![\d./]|\s*/)", tidy(text))}
+
+
+def _about_this(question_text: str, read: str) -> bool:
+    """False when there is working and not one number in it is the question's: it belongs to another question.
+    Working in whole numbers is about the question when they are its fractions' tops or bottoms ("2 + 3 = 5")."""
+    asked, used = _written(question_text), _written(read.rsplit("=", 1)[0])
+    if not asked or not _WORKING_RE.search(read):
+        return True
+    if any(bottom != 1 for _, bottom in used):
+        return bool(asked & used)
+    parts = {(n, 1) for pair in asked for n in pair if n != 1 or pair == (1, 1)}
+    return bool((asked | parts) & used)
+
+
+def final_number(value: Any, key: Number) -> Optional[Number]:
+    """The one number an answer comes to, or None when it states none, or more than one. A whole number on
+    the way to a fraction ("7 - 4 = 3; 3/10") is working."""
+    found, unfinished = answers_in(value)
+    if not found or unfinished:
+        return None
+    last = found[-1]
+    rest = [n for n in found[:-1] if not (n.form == "whole" and last.form != "whole" and key.form != "whole")]
+    return last if all(n.value == last.value for n in rest) else None
+
+
+# ---------------------------------------------------------------------------
+# A question that asks for an answer and something more
+# ---------------------------------------------------------------------------
+_WAYS_RE = re.compile(r"\b(?:two|three|2|3|another|a\s+second|a\s+different|more\s+than\s+one)\s+(?:different\s+|other\s+)?"
+                      r"(?:ways?|methods?|strateg(?:y|ies))\b", re.I)
+_EXPLAIN_RE = re.compile(r"\b(?:explain|justify|describe|defend|prove)\b|\bhow\s+(?:do|did|can|could)\s+you\s+know\b"
+                         r"|\bgive\s+(?:a|one|your)\s+reason|\btell\s+(?:how|why)\b|\bshow\s+(?:how|why|that)\b"
+                         r"|(?:^|[.?!;,]\s*|\band\s+)why\b", re.I)
+_CLAUSE_RE = re.compile(r"\.\s+|;|,\s|:\s|\s+-\s+|\bbecause\b|\bsince\b", re.I)
+_YES_NO = {"yes", "no", "true", "false"}
+
+
+def _leading_value(key_text: str) -> Any:
+    """What a key states before it goes on: a number, a choice letter, or yes / no. None when it is a sentence."""
+    first = _CLAUSE_RE.split(tidy(key_text))[0].strip()
+    number = parse_number(first)
+    if number is not None:
+        return number
+    if _LETTER_RE.match(first):
+        return _LETTER_RE.match(first).group(1).upper()
+    return _norm(first) if _norm(first) in _YES_NO else None
+
+
+def second_ask(question_text: str, key_text: str) -> Optional[str]:
+    """``explain`` or ``ways`` when the question wants that as well as an answer; None when it wants one thing
+    (a "why" question whose key is a sentence wants one thing)."""
+    if _leading_value(key_text) is None:
+        return None
+    if _WAYS_RE.search(question_text or ""):
+        return "ways"
+    return "explain" if _EXPLAIN_RE.search(question_text or "") else None
+
+
+def _value_there(read: str, key_text: str, alternatives: list[str]) -> Optional[bool]:
+    """Whether the answer states the key's value. None when code cannot tell."""
+    want = _leading_value(key_text)
+    if isinstance(want, Number):
+        wants = [want, *(n for n in (parse_number(a) for a in alternatives) if n is not None)]
+        found, unfinished = answers_in(read)
+        if not found:
+            return None if unfinished or re.search(r"\d", read) else False
+        right = [any(n.value == w.value for w in wants) for n in found]
+        if right[-1]:                        # the last thing written is what the child came to
+            return True
+        return False if not any(right) else None
+    if want in _YES_NO:
+        first = re.match(r"[a-z]+", _norm(read))
+        word = first.group(0) if first else ""
+        return True if word == want else False if word in _YES_NO else None
+    picked = _letter_of(read) or (re.match(r"^\(?([A-Ha-h])[.):;,]", read) or [None, None])[1]
+    return None if not picked else picked.upper() == want
+
+
+def _bare(read: str) -> bool:
+    """Only a value is there ("1/4", "3/12 = 1/4", "B"): nothing is explained and no way is shown."""
+    if _LETTER_RE.match(read) or _norm(read) in _YES_NO:
+        return True
+    parts = [p.strip() for p in re.split(r"=|;|,\s", read) if p.strip()]
+    return bool(parts) and all(parse_number(p) is not None for p in parts)
+
+
+MORE = {"explain": "an explanation", "ways": "more than one way"}
+
+
+def _two_things(question_text: str, key_text: str, alternatives: list[str], read: str, ask: str) -> dict:
+    value = _value_there(read, key_text, alternatives)
+    if _bare(read) and value is not None:
+        want = _CLAUSE_RE.split(tidy(key_text))[0].strip()
+        said = f'Read "{read}". The answer is {"right" if value else f"not the key, {want}"}'
+        return _decided(0.5 if value else 0.0, f"{said}, and {MORE[ask]} was asked for but is not there.", True)
+    return {**_undecided(), "asks": ask, "value": value}
+
+
+# ---------------------------------------------------------------------------
 # Comparing
 # ---------------------------------------------------------------------------
 def _compare_units(question_text: str, key_text: str, read: str, key: Number, got: Number) -> Optional[dict]:
@@ -391,9 +543,12 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     if not has_key(key_text):
         return _undecided(True, "This question has no key answer.")
     question_text = str(question.get("question_text") or "")
-    if _norm(read) == _norm(key_text):
+    if _norm(read) == _norm(key_text) and not (second_ask(question_text, key_text) and _bare(read)):
         return _decided(1.0, f'Read "{read}", which matches the key.')
     alternatives = [_answer_text(a) for a in (key_item.get("acceptable_alternatives") or []) if _answer_text(a)]
+    ask = second_ask(question_text, key_text)
+    if ask:
+        return _two_things(question_text, key_text, alternatives, read, ask)
     if any(_norm(read) == _norm(a) for a in alternatives):
         return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
 
@@ -408,6 +563,12 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     choice = _compare_choice(question, key_text, read)
     if choice:
         return choice
+    letter = _leading_value(key_text)
+    picked = (re.match(r"^\(?([A-Ha-h])\)?\s*[.):;,]\s+\S", read) or [None, None])[1]
+    if isinstance(letter, str) and len(letter) == 1 and picked and len(_choices(question)) >= 2:
+        if picked.upper() == letter:                 # the choice is the answer: working beside it does not lower it
+            return _decided(1.0, f'Read "{read}". Chose {letter}, the key.')
+        return _decided(0.0, f'Read "{read}". Chose {picked.upper()}; the key is {letter}.')
 
     got = parse_number(read)
     if got is not None:
@@ -418,6 +579,15 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     key_number = parse_number(key_text)
     if got is not None and key_number is not None:
         return _compare_numbers(question_text, key_text, read, key_number, got)
+    if got is None and _about_this(question_text, read):       # working with an answer in it: only a right one is settled here
+        right = []
+        for wanted, text in [(key_number, key_text), *((parse_number(a), a) for a in alternatives)]:
+            last = final_number(read, wanted) if wanted is not None else None
+            if last is not None:
+                right += [r for r in [_compare_numbers(question_text, text, read, wanted, last)] if r["share"] == 1.0]
+        if right:
+            best = min(right, key=lambda r: r["needs_review"])
+            return {**best, "reason": f"{best['reason']} The final answer in the working was marked."}
     return _undecided()
 
 
@@ -433,7 +603,10 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
     if not read or _norm(read) in _BLANK_WORDS:
         return _decided(0.0, "Lulia found no answer here. Check the page in case it is written lightly.", True)
     key_text = _answer_text(key_item.get("correct_answer"))
-    result = _decide(question or {}, key_item or {}, key_text, read)
+    whole = re.sub(r"(?<=[\d%])\s*[-+=*×÷]+$", "", read)     # "3/10 +": a sign with nothing after it
+    result = _decide(question or {}, key_item or {}, key_text, whole)
+    if whole != read and result["share"] is not None:
+        result = {**result, "needs_review": True, "reason": f"{result['reason']} The page has more after it: \"{read}\"."}
     if confidence is not None and confidence < READ_SURE:
         note = "Lulia was not sure it read this correctly."
         result = {**result, "needs_review": True, "reason": f"{result['reason']} {note}".strip()}

@@ -1,7 +1,9 @@
 """
 Scan & Grade Crew — processes submissions and grades them.
 
-Chain: Intake → Read → Rules → Judge (only what the rules cannot prove) → Store
+Chain: Intake → Read → Rules → Store → Judge (only what the rules cannot prove)
+A scanned stack's answers to one question are judged together, after every copy is read
+(``judge_stack``), so the same answer gets the same mark (Phase 130).
 Supports: scanned copies, typed copies (student slides), digital quiz, manual entry
 
 Every answer is stored with a reason for the teacher and who decided it
@@ -13,7 +15,7 @@ from uuid import uuid4
 
 from psycopg2.extras import Json, RealDictCursor
 
-from src.lms_agents.tools.answer_matcher import judge_answers, judge_model
+from src.lms_agents.tools.answer_matcher import judge_answers, judge_class, judge_model
 from src.lms_agents.tools.answer_rules import grading_key, key_is_usable, score_answer, tidy
 from src.lms_agents.tools.claude_client import llm_provider, split_provider
 from src.lms_agents.tools.db import get_connection
@@ -163,6 +165,7 @@ def grade_scan_pages(
     method: str = "scan_batch",
     force_review: bool = False,
     class_id: str | None = None,
+    judge_later: bool = False,
 ) -> dict:
     """
     Grade ONE student's scanned copy: every page (front and back, or a packet)
@@ -170,7 +173,8 @@ def grade_scan_pages(
     teacher whatever the reader said (a page is missing, the student is unknown).
     ``class_id`` is the class the code on the page said; without one the student's
     class is used. A sheet with no answer key is stored for the teacher without a
-    model call.
+    model call. ``judge_later`` leaves what the rules cannot prove flagged and lists it
+    as ``pending``, for ``judge_stack`` once the whole stack is read.
     """
     log.info(f"[Grading] Processing {len(pages)} scanned page(s) for assignment {assignment_id}")
 
@@ -200,8 +204,9 @@ def grade_scan_pages(
     detected_name = student_name or ocr_result.get("student_name")
 
     # Grade each question: the rules first, the judge for what they cannot prove
+    pending: list[dict] | None = [] if judge_later and not read_failed else None
     with usage_context(agent="grade_judge", **usage):
-        grades_list = _grade_responses(responses, key_items, confidence, student_name=detected_name)
+        grades_list = _grade_responses(responses, key_items, confidence, student_name=detected_name, pending=pending)
     if read_failed:
         for g in grades_list:
             g.update(reason=NOT_READ_REASON, feedback=NOT_READ_REASON, decided_by="none", needs_review=True)
@@ -225,6 +230,8 @@ def grade_scan_pages(
         "submission_id": submission_id,
         "student_name": detected_name,
         "status": status,
+        "pending": [{**item, "submission_id": submission_id, "assignment_id": str(assignment_id),
+                     "label": detected_name, "forced": force_review} for item in pending or []],
         "total_earned": earned,
         "total_possible": possible,
         "percentage": percentage,
@@ -406,6 +413,20 @@ def _read_confidence(confidence: dict | None, number: int) -> float | None:
         return 0.0
 
 
+def judged_mark(got: dict | None, verdict: dict) -> tuple[float, str, bool, str]:
+    """``(share, decided_by, needs_review, reason)`` for an answer the rules left. The teacher is asked to look
+    at part credit, at anything the judge was unsure of, at a read in doubt, and at every answer to a two-part
+    question that does not have both parts."""
+    if not got:
+        reason = " ".join(part for part in (NOT_JUDGED_REASON, verdict["reason"]) if part)
+        return 0.0, "none", True, reason
+    reason = " ".join(part for part in (got["reason"], verdict["reason"]) if part)
+    review = verdict["needs_review"] or not got["sure"] or got["share"] == 0.5
+    if verdict.get("asks") and got["share"] < 1:
+        review = True
+    return got["share"], "model", bool(review), reason
+
+
 def _grade_responses(
     responses: dict,
     key_items: list[dict],
@@ -413,9 +434,11 @@ def _grade_responses(
     *,
     student_name: str | None = None,
     roster=None,
+    pending: list[dict] | None = None,
 ) -> list[dict]:
     """Grade each answer. The rules decide what they can prove; everything else goes
-    to one judge call for the whole copy. An answer nothing could decide scores 0
+    to one judge call for the whole copy, or, with a ``pending`` list, is added to it and
+    left flagged for ``judge_stack``. An answer nothing could decide scores 0
     and is flagged, so it can never pass for a clean mark. With a ``roster``, every
     name on it is hidden from the judge the same way in the question, the key and the
     answer, so a key that is a name still matches."""
@@ -436,11 +459,19 @@ def _grade_responses(
                 "scoring_notes": item["scoring_notes"],
                 "points": item["points"],
                 "student_answer": tidy(read),
+                "asks": verdict.get("asks"),
+                "value": verdict.get("value"),
             })
 
     if roster is not None:
         for_judge = [roster.hide_all(item) for item in for_judge]
-    judged = judge_answers(for_judge, student_label=student_name) if for_judge else {}
+    if pending is not None:
+        verdicts = {item["question_number"]: verdict for item, _, _, verdict in decided}
+        pending.extend({**item, "verdict": {k: verdicts[item["n"]].get(k) for k in ("reason", "needs_review", "asks")}}
+                       for item in for_judge)
+        judged = {}
+    else:
+        judged = judge_answers(for_judge, student_label=student_name) if for_judge else {}
 
     grades = []
     for item, read, read_conf, verdict in decided:
@@ -449,14 +480,9 @@ def _grade_responses(
                                              verdict["reason"], verdict["needs_review"])
         if share is None:
             got = judged.get(number)
-            if got:
-                share, decided_by = got["share"], "model"
-                said = roster.restore(got["reason"]) if roster is not None else got["reason"]
-                reason = " ".join(part for part in (said, reason) if part)
-                review = review or not got["sure"] or share == 0.5
-            else:
-                share, decided_by, review = 0.0, "none", True
-                reason = " ".join(part for part in (NOT_JUDGED_REASON, reason) if part)
+            if got and roster is not None:
+                got = {**got, "reason": roster.restore(got["reason"])}
+            share, decided_by, review, reason = judged_mark(got, verdict)
         points = round(share * item["points"], 2)
         grades.append({
             "question_number": number,
@@ -472,3 +498,87 @@ def _grade_responses(
             "needs_review": bool(review),
         })
     return grades
+
+
+def _marked_before(assignment_id: str, items: list[dict]) -> dict[int, list[dict]]:
+    """Answers to these questions the teacher has already passed or marked by hand, so a paper scanned later is
+    marked the way theirs were: ``{question: [{"answer", "mark", "label"}]}``."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """SELECT g.question_number, g.student_response, s.student_name,
+                      g.points_earned / NULLIF(g.points_possible, 0) AS mark
+               FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+               WHERE s.assignment_id = %s::uuid AND g.question_number = ANY(%s)
+                 AND (s.approved_at IS NOT NULL OR g.teacher_override) AND COALESCE(g.student_response, '') <> ''
+                 AND NOT (s.submission_id::text = ANY(%s))
+               ORDER BY g.teacher_override DESC, s.approved_at DESC NULLS LAST LIMIT 400""",
+            (assignment_id, sorted({i["n"] for i in items}), sorted({i["submission_id"] for i in items})),
+        )
+        out: dict[int, list[dict]] = {}
+        for r in cur.fetchall():
+            if r["mark"] is not None:
+                out.setdefault(r["question_number"], []).append(
+                    {"answer": tidy(r["student_response"]), "mark": round(float(r["mark"]), 2), "label": r["student_name"]})
+        return out
+    finally:
+        cur.close()
+        conn.close()
+
+
+def judge_stack(pending: list[dict]) -> int:
+    """Judge what the rules left on a stack of scanned copies, question by question across the class, and put
+    the marks on the stored papers. ``pending`` is every copy's list from ``grade_scan_pages``. A paper the
+    teacher has approved, or a mark they set meanwhile, is left alone. Returns the number of answers marked."""
+    sheets: dict[str, list[dict]] = {}
+    for item in pending:
+        sheets.setdefault(item["assignment_id"], []).append(item)
+    marked = 0
+    for assignment_id, items in sheets.items():
+        assignment = _get_assignment(assignment_id) or {}
+        with usage_context(agent="grade_judge", teacher_id=assignment.get("teacher_id"),
+                           work_order_id=f"GRADE-{assignment_id}"):
+            judged = judge_class([{**item, "key": (item["submission_id"], item["n"]), "key_answer": item["key"]}
+                                  for item in items], before=_marked_before(assignment_id, items))
+        model = _resolved_model(judge_model())
+        conn = get_connection()
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            for item in items:
+                got = judged.get((item["submission_id"], item["n"]))
+                if not got:
+                    continue
+                share, decided_by, review, reason = judged_mark(got, item["verdict"])
+                points = round(share * float(item["points"]), 2)
+                cur.execute(
+                    """UPDATE grades g SET points_earned = %s, ai_points = %s, reason = %s, feedback = %s,
+                              decided_by = %s, needs_review = %s
+                       FROM submissions s WHERE s.submission_id = g.submission_id AND s.approved_at IS NULL
+                         AND g.submission_id = %s::uuid AND g.question_number = %s
+                         AND g.decided_by = 'none' AND NOT g.teacher_override""",
+                    (points, points, reason, reason, decided_by, review, item["submission_id"], item["n"]),
+                )
+                marked += cur.rowcount
+            for submission_id in {item["submission_id"] for item in items}:
+                forced = any(item["forced"] for item in items if item["submission_id"] == submission_id)
+                cur.execute("SELECT question_number, needs_review, decided_by FROM grades WHERE submission_id = %s::uuid "
+                            "ORDER BY question_number", (submission_id,))
+                rows = cur.fetchall()
+                flagged = [r["question_number"] for r in rows if r["needs_review"]]
+                used = any(r["decided_by"] == "model" for r in rows)
+                cur.execute(
+                    """UPDATE submissions SET status = %s, flagged_questions = %s,
+                              grader = COALESCE(grader, '{}'::jsonb) || %s
+                       WHERE submission_id = %s::uuid AND approved_at IS NULL""",
+                    ("needs_review" if flagged or forced else "graded", Json(flagged),
+                     Json({"judge": model if used else None}), submission_id),
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.close()
+            conn.close()
+    return marked
