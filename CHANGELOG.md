@@ -1,5 +1,30 @@
 # Changelog
 
+## Phase 136 — Reviewing a stack: how far through, which questions, and a fixed key that marks itself (2026-12-02)
+
+Brian, reviewing his first real stack: "make it so there's a small tracker so teacher knows how many papers they have graded out of the stack", "when a yellow banner says '1 answer still needs your mark' tell the teacher which numbers", and after fixing question 4's key, "have it auto fix the grade too without needing an 'answer still needs your mark' message."
+
+- **"13 of 20 reviewed"** under the student's name, with a small bar: the papers of this sheet for this class that are approved, of all of them.
+- **The banner names the questions:** "Question 4 still needs your mark", "Questions 2 and 7 still need your mark". Each number jumps to its question (`grade_review.open_questions`, `open_questions` on the review).
+- **A fixed key marks itself.** The rules mark what they can, and what they cannot goes to the judge at once, the way a scanned stack is judged (`fix_key` returns it, `judge_stack` marks it, alongside the marks the teacher has already approved). It used to wait for the teacher, answer by answer. The note says how many went to the judge and how many still need the teacher. A paper that must go to the teacher anyway (no student, a missing page) still does.
+- **A corrected reading marks itself the same way** when the rules cannot.
+- **None and Full always count.** A question waiting for the teacher is shown at 0, so pressing None there changed nothing and the paper could not be approved (Brian, grading his stack). Pressing None or Full, or confirming the number shown, is now always the teacher's mark (`lib/reviewMarks.mjs`), and its reason says "You marked this."
+- **A key the teacher types the way it comes is marked by rule:** "8/12 of the book" is 8/12, and "8/12 or 2/3" and "8/12 = 2/3" accept both (`answer_rules.key_numbers`).
+
+No migration. Checked in a browser with the real judge on a made-up class like Brian's: fixing question 4's key marked both waiting papers in 3.4 s (one by rule, one by the judge), and the banner and the lock on Approve went away. Tests: `tests/test_review_marks.py` (5).
+
+## Phase 135 — Find a sheet to print by lesson and day (2026-12-02)
+
+Brian, on Scan's "Print for a class": "this rather hard to read and find a sheet." The list was every sheet's title, newest made first: an edited sheet beside the version it came from with the same name, a worksheet and its exit ticket as two unrelated lines, and nothing about the day or whether it had been printed.
+
+- **One line for each lesson** (`tools/print_shelf.py`, `GET /class-folders/{id}/printable`). A sheet is listed once, as its newest version: an edited or re-styled copy belongs to the sheet it came from and takes its day, the calendar's own rule. A worksheet and its exit ticket for one day are one line, each with its own Print button, and "Exit Ticket:" moves from the title into the button.
+- **The day it is for and what has happened to it in this class:** not printed yet, printed on a day, 18 of 20 scanned, 20 of 20 approved. Prints and papers of every version of a sheet count for it.
+- **Sorted the way a teacher looks:** This week (in day order), Coming up, Earlier (five shown, then "Show more") and Not on the calendar.
+- **A search box** that matches words of the title, a kind ("exit ticket"), a day ("Tuesday", "Dec 1", "12/1") or what is left ("not printed").
+- A worksheet just uploaded for another class stays in reach as "Just uploaded".
+
+No migration and no model. Checked in a browser on a made-up class copying Brian's list: his 11 lines became 4, search, the Print buttons and a phone width. Tests: `tests/test_print_shelf.py` (8), `dashboard/tests/printShelf.test.mjs` (6).
+
 ## Phase 134 — The same answer gets the same mark (2026-12-01)
 
 Grading Brian's 20 papers twice (Phase 133) gave the same kind of answer 0, half and full on the questions that asked for an explanation or two ways, some with no flag, and moved 10 of 200 marks between the two runs. He asked for it to be fixed before Scan goes live.

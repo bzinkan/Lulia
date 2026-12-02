@@ -107,17 +107,28 @@ def _paper(cur, submission_id: str) -> dict:
     return row
 
 
+def open_questions(cur, submission_id: str) -> list[int]:
+    """The questions of a paper that nothing could mark and the teacher has not marked yet."""
+    cur.execute("SELECT question_number FROM grades WHERE submission_id = %s::uuid "
+                "AND decided_by = 'none' AND NOT teacher_override ORDER BY question_number", (submission_id,))
+    return [(_as_dict(cur, row) or {}).get("question_number") for row in cur.fetchall()]
+
+
+def numbers_words(numbers: list[int]) -> str:
+    """"Question 4", "Questions 4 and 7", "Questions 2, 4 and 7"."""
+    if len(numbers) == 1:
+        return f"Question {numbers[0]}"
+    return f"Questions {', '.join(str(n) for n in numbers[:-1])} and {numbers[-1]}"
+
+
 def blockers(cur, paper: dict) -> list[str]:
     """What must be settled before this paper can count."""
     reasons: list[str] = []
     if not paper.get("student_id"):
         reasons.append("Say whose paper this is.")
-    cur.execute("SELECT COUNT(*) AS n FROM grades WHERE submission_id = %s::uuid "
-                "AND decided_by = 'none' AND NOT teacher_override", (paper["submission_id"],))
-    row = cur.fetchone()
-    open_marks = row["n"] if isinstance(row, dict) else row[0]
-    if open_marks:
-        reasons.append(f"{open_marks} answer{'' if open_marks == 1 else 's'} still need{'s' if open_marks == 1 else ''} your mark.")
+    still = open_questions(cur, paper["submission_id"])
+    if still:
+        reasons.append(f"{numbers_words(still)} still need{'s' if len(still) == 1 else ''} your mark.")
     if paper.get("student_id") and paper.get("submission_method") in PAPER_METHODS:
         cur.execute(
             "SELECT 1 FROM submissions WHERE assignment_id = %s::uuid AND student_id = %s::uuid "
@@ -165,14 +176,43 @@ def reopen(cur, submission_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # Changing a mark
 # ---------------------------------------------------------------------------
-def _rescore(cur, grade: dict, item: dict) -> bool:
-    """Mark one stored answer again from its stored reading, with no model.
-    True when it is flagged for the teacher."""
+def forced(cur, submission_id: str) -> bool:
+    """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy."""
+    cur.execute(
+        """SELECT (s.student_id IS NULL)
+                  OR EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.note IS NOT NULL
+                             AND p.note NOT LIKE 'Page %% is from the earlier scan.')
+                  OR EXISTS (SELECT 1 FROM classroom_papers c WHERE c.submission_id = s.submission_id AND c.note IS NOT NULL)
+                  AS forced
+           FROM submissions s WHERE s.submission_id = %s::uuid""",
+        (submission_id,),
+    )
+    row = _as_dict(cur, cur.fetchone()) or {}
+    return bool(row.get("forced"))
+
+
+def for_the_judge(cur, grade: dict, item: dict, verdict: dict) -> dict:
+    """An answer the rules could not settle, as ``grading_crew.judge_stack`` takes it."""
+    from src.lms_agents.crews.grading_crew import judge_item
+    cur.execute("SELECT assignment_id::text, student_name FROM submissions WHERE submission_id = %s::uuid",
+                (grade["submission_id"],))
+    paper = _as_dict(cur, cur.fetchone()) or {}
+    return {**judge_item(item, grade["student_response"], verdict), "submission_id": grade["submission_id"],
+            "assignment_id": paper.get("assignment_id"), "label": paper.get("student_name"),
+            "forced": forced(cur, grade["submission_id"]),
+            "verdict": {k: verdict.get(k) for k in ("reason", "needs_review", "asks")}}
+
+
+def _rescore(cur, grade: dict, item: dict, pending: Optional[list] = None) -> bool:
+    """Mark one stored answer again from its stored reading. What the rules cannot settle is added to ``pending``
+    for the judge, and stays flagged until it has been. True when it is flagged for the teacher."""
     confidence = float(grade["read_confidence"]) if grade.get("read_confidence") is not None else None
     verdict = score_answer(item["question"], item, grade["student_response"], confidence)
     if verdict["share"] is None:
         share, decided_by, review = 0.0, "none", True
         reason = "The key changed and Lulia cannot mark this answer by rule, so it needs you."
+        if pending is not None and tidy(grade["student_response"]):
+            pending.append(for_the_judge(cur, grade, item, verdict))
     else:
         share, decided_by, review, reason = verdict["share"], "rules", verdict["needs_review"], verdict["reason"]
     points = round(share * float(grade["points_possible"] or 1), 2)
@@ -190,7 +230,7 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
     score came with it. An approved paper's mastery follows the change."""
     cur.execute(
         """SELECT g.grade_id::text, g.submission_id::text, g.question_number, g.student_response, g.points_earned,
-                  g.points_possible, s.assignment_id::text, s.student_id::text, s.approved_at
+                  g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at
            FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
            WHERE g.grade_id = %s::uuid FOR UPDATE OF g, s""",
         (grade_id,),
@@ -203,6 +243,7 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
         raise ValueError(f"The mark must be between 0 and {possible:g}.")
 
     response, reason, decided_by, flagged = grade["student_response"], None, "teacher", False
+    pending: list[dict] = []
     if read is not None:
         response = read
         items = {i["question_number"]: i for i in grading_key(_assignment(cur, grade["assignment_id"]))}
@@ -215,8 +256,12 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
         elif points is None:
             points, decided_by, flagged = float(grade["points_earned"] or 0), "none", True
             reason = "You corrected what Lulia read. Lulia cannot mark this by rule, so enter the mark."
+            if item and tidy(read) and not grade.get("approved_at"):        # the judge marks it next (Phase 136)
+                pending.append(for_the_judge(cur, {**grade, "student_response": read}, item, verdict))
     if points is None:
         raise ValueError("Give a mark or a corrected reading.")
+    if read is None and grade.get("was") == "none":          # it waited for the teacher, and now has their mark
+        reason = "You marked this."
 
     cur.execute(
         "UPDATE grades SET points_earned = %s, student_response = %s, reason = COALESCE(%s, reason), "
@@ -229,12 +274,13 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
                             "student_id": grade["student_id"]})
     return {"grade_id": grade_id, "submission_id": grade["submission_id"], "points_earned": points,
             "points_possible": possible, "student_response": response, "decided_by": decided_by,
-            "needs_review": flagged, "reason": reason}
+            "needs_review": flagged, "reason": reason, "pending": pending}
 
 
 def fix_key(cur, assignment_id: str, question_number: int, answer: str) -> dict:
-    """The key itself was wrong. Store the right answer and mark every draft again
-    from what was already read, with no model. A mark the teacher set is left alone,
+    """The key itself was wrong. Store the right answer and mark every draft again from what was already read.
+    The rules mark what they can here; what they cannot is returned as ``pending`` for the judge, which the caller
+    runs after this commits (Phase 136: it used to wait for the teacher). A mark the teacher set is left alone,
     and approved papers wait until they are reopened."""
     answer = " ".join(str(answer).split())
     if not has_key(answer):
@@ -254,16 +300,17 @@ def fix_key(cur, assignment_id: str, question_number: int, answer: str) -> dict:
         (assignment_id, question_number),
     )
     rescored, kept, approved = 0, 0, 0
+    pending: list[dict] = []
     for grade in [_as_dict(cur, row) for row in cur.fetchall()]:
         if grade["approved_at"]:
             approved += 1
         elif grade["teacher_override"]:
             kept += 1
         else:
-            flagged = _rescore(cur, grade, item)
+            flagged = _rescore(cur, grade, item, pending)
             if flagged:
                 cur.execute("UPDATE submissions SET status = 'needs_review' WHERE submission_id = %s::uuid",
                             (grade["submission_id"],))
             rescored += 1
     return {"question_number": question_number, "correct_answer": answer, "rescored": rescored,
-            "kept_your_marks": kept, "approved_waiting": approved}
+            "kept_your_marks": kept, "approved_waiting": approved, "pending": pending}
