@@ -23,14 +23,14 @@ import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
 import ChangeBox from '@/components/next-week/ChangeBox';
 import WeekRecap from '@/components/next-week/WeekRecap';
-import { dayNames, daysBefore, planStart, replacing, weekdaysBefore } from '@/lib/startOver.mjs';
+import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
-import { weekSlots } from '@/lib/weekRecap.mjs';
+import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { LEVELS } from '@/lib/makeChoices.mjs';
-import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
+import { firstPlanningDay, iso, mondayOf, planningWeek, schoolDay, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
@@ -173,6 +173,9 @@ function NextWeek() {
   const params = useSearchParams();
   const cameBackTo = useRef(weekNamed(params.get('week')));
   const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
+  // The first day the week plans (Phase 138): any weekday of it. In the week under way it is the day still to plan,
+  // so a teacher planning on Tuesday evening gets Wednesday to Friday. The week itself still starts on its Monday.
+  const [firstDay, setFirstDay] = useState(() => iso(firstPlanningDay(weekStart)));
   const [days, setDays] = useState(5);
   const [include, setInclude] = useState(['worksheet', 'quiz_test']);
   const [visit, setVisit] = useState(0);
@@ -184,6 +187,7 @@ function NextWeek() {
     if (named && shownWeek.current === weekStart && iso(named) !== iso(weekStart)) {
       cameBackTo.current = shownWeek.current = named;
       setWeekStart(named);
+      setFirstDay(iso(firstPlanningDay(named)));
       setVisit(n => n + 1);
       return;
     }
@@ -195,10 +199,11 @@ function NextWeek() {
   }, [weekStart, params]);
 
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
-    weekStart={weekStart} setWeekStart={setWeekStart} cameBackTo={cameBackTo} days={days} setDays={setDays} include={include} setInclude={setInclude} />;
+    weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
+    days={days} setDays={setDays} include={include} setInclude={setInclude} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, cameBackTo, days, setDays, include, setInclude }) {
+function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -244,6 +249,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [built, setBuilt] = useState(null);
   const [startingOver, setStartingOver] = useState(false);
   const weekDate = iso(weekStart);
+  const startDate = dayInWeek(weekDate, firstDay);
 
   // Reading a day and asking for changes
   const [openDay, setOpenDay] = useState(null);
@@ -343,19 +349,23 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   planRef.current = plan;
   const reopenAsked = useRef(false);
 
-  async function reopenWeek(params) {
+  // `wantStart` is a first day the teacher just picked: a stored preview that starts on another day is not reopened over
+  // it. A built week always is.
+  async function reopenWeek(params, wantStart = null) {
     try {
       const data = await apiFetch(`/api/v1/next-week/latest?${new URLSearchParams({ class_id: activeClassId, ...params })}`);
       if (!data?.plan || !classIsOpen.current || planRef.current) return;
       const restored = data.plan;
+      const restoredDays = restored.daily_plans || restored.plan_data?.daily_plans || [];
+      const dayCount = restoredDays.length;
+      const restoredWeek = restored.week_start_date ? iso(mondayOf(fromInput(restored.week_start_date))) : weekDate;
+      const restoredStart = planStart(restored, restoredDays, restoredWeek);
+      if (wantStart && !data.pack && restoredStart !== wantStart) return;
       planRef.current = restored;
-      const dayCount = (restored.daily_plans || []).length;
-      if (restored.week_start_date && restored.week_start_date !== weekDate) {
-        setWeekStart(mondayOf(fromInput(restored.week_start_date)));
-      }
-      // A week started over from Wednesday holds three days of the five it plans.
-      if (restored.replace_from) setDays(5);
-      else if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
+      if (restoredWeek !== weekDate) setWeekStart(fromInput(restoredWeek));
+      // A week planned from Wednesday, or started over from it, opens on Wednesday with its own days.
+      setFirstDay(restoredStart);
+      if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
       setPracticeLines(linesFromEntries(restored.practice));
@@ -388,15 +398,17 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
   const pacing = focus?.pacing;
   const usePacing = Boolean(pacing && preferPacing);
-  const availableDayCount = usePacing ? pacing.days.length : 5;
-  const selectedDayCount = Math.min(days, availableDayCount);
-  const pacingSlots = usePacing ? weekSlots(pacing, selectedDayCount, lessonChoices, plan) : [];
+  // The teaching days count from the first day (Phase 138). A paced week also sends the lessons of the days before
+  // it, so a lesson that began on Monday is still day 2 on Tuesday; the server plans only from the first day.
+  const span = daysFrom(usePacing ? pacing.days.map(day => day.date) : weekDates(weekDate), startDate, days);
+  const availableDayCount = span.available;
+  const selectedDayCount = span.count;
+  const pacingSlots = usePacing ? weekSlots(pacing, span.span, lessonChoices, plan) : [];
   const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
-  const openLessons = usePacing ? lessonsToMatch(pacing, selectedPacingSlots) : [];
+  const plannedSlots = selectedPacingSlots.filter(slot => slot.date >= startDate);
+  const openLessons = usePacing ? lessonsToMatch(pacing, plannedSlots) : [];
   const openLessonsKey = openLessons.join(',');
-  const practiceDays = plannedDays(usePacing
-    ? selectedPacingSlots.map(slot => slot.date)
-    : Array.from({ length: selectedDayCount }, (_, i) => { const d = new Date(`${weekDate}T12:00:00`); d.setDate(d.getDate() + i); return iso(d); }));
+  const practiceDays = plannedDays(usePacing ? plannedSlots.map(slot => slot.date) : span.days);
   const planPractice = plan?.practice || plan?.plan_data?.practice || [];
   // A practice line may be on several days (Phase 105); the plan keeps one entry a day.
   const practicePayload = practiceEntries(practiceLines, practiceDays.map(day => day.key));
@@ -404,7 +416,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const legacyReady = chosenUnit
     ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
     : note.trim().length > 0;
-  const focusReady = usePacing ? selectedPacingSlots.length > 0 : legacyReady;
+  const focusReady = usePacing ? plannedSlots.length > 0 : legacyReady;
   const weekBuilt = Boolean(built?.built && built.week === weekDate);
   const previewStart = plan && !pack ? planStart(plan, dailyPlans, weekDate) : null;
   const replaced = weekBuilt && previewStart ? replacing(built, previewStart) : null;
@@ -413,7 +425,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady;
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   // The textbook's own lessons this week, and the sheets Lulia makes in their place (Phase 127).
-  const weekLessons = usePacing ? pacingSlots.map(slot => pacing.lessons.find(l => l.id === slot.lesson_id)).filter(Boolean) : [];
+  const weekLessons = usePacing ? plannedSlots.map(slot => pacing.lessons.find(l => l.id === slot.lesson_id)).filter(Boolean) : [];
   const hasTextbook = weekLessons.some(l => l.textbook || l.book_pages || l.hmh_own?.length);
   const ownThisWeek = ownKinds(weekLessons.filter(l => l.kind !== 'assessment').flatMap(l => l.hmh_own || []));
   const countIds = [...new Set([...MATERIALS.filter(m => include.includes(m.id)).flatMap(m => COUNTS_FOR[m.id] || []), ...ownThisWeek])];
@@ -522,15 +534,19 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
   }
 
-  function changeWeek(value) {
+  // The first day may be any weekday (Phase 138); a Saturday or Sunday means the Monday after it.
+  function changeFirstDay(value) {
     if (!value) return;
-    const next = mondayOf(fromInput(value));
-    if (iso(next) === weekDate) return;
+    const day = schoolDay(fromInput(value));
+    const next = mondayOf(day);
+    if (iso(day) === startDate) return;
 
+    setFirstDay(iso(day));
+    resetPreview();
+    if (iso(next) === weekDate) return;
     setFocus(null);
     setWeekStart(next);
-    resetPreview();
-    reopenWeek({ week_start: iso(next) });
+    reopenWeek({ week_start: iso(next) }, iso(day));
   }
 
   function chooseUnit(id) {
@@ -743,14 +759,16 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (!activeClassId || !canPreview) return;
     setStartingOver(false);
     setBusy(true); setError(null); resetPreview();
-    const keptKeys = new Set(replaceFrom ? plannedDays(weekdaysBefore(weekDate, replaceFrom)).map(day => day.key) : []);
+    // The day chosen when starting a built week over, else the week's first day when it is not Monday (Phase 138).
+    const starts = replaceFrom || (startDate > weekDate ? startDate : null);
+    const keptKeys = new Set(starts ? plannedDays(weekdaysBefore(weekDate, starts)).map(day => day.key) : []);
     try {
       const data = await apiFetch('/api/v1/next-week/preview', {
         method: 'POST',
         body: JSON.stringify({
           class_id: activeClassId,
           week_start: weekDate,
-          days: selectedDayCount,
+          days: span.span,
           include: include.filter(id => MATERIALS.some(m => m.id === id)),
           content_source: 'curriculum',
           ...(periodLength ? { period_length_minutes: periodLength } : {}),
@@ -761,7 +779,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
             : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
           practice: practicePayload.filter(line => !keptKeys.has(line.day)),
-          ...(replaceFrom ? { replace_from: replaceFrom } : {}),
+          ...(starts ? { replace_from: starts } : {}),
         }),
       });
       setPlan(data);
@@ -834,9 +852,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     }
   }
 
-  const weekLabel = useMemo(() => weekStart.toLocaleDateString(undefined, {
+  const weekLabel = useMemo(() => fromInput(startDate).toLocaleDateString(undefined, {
     month: 'short', day: 'numeric',
-  }), [weekStart]);
+  }), [startDate]);
 
   if (!activeClassId) {
     return (
@@ -882,7 +900,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       )}
 
       {startingOver && (
-        <StartOverDialog built={built} weekDate={weekDate} onClose={() => setStartingOver(false)} onStart={preview} />
+        <StartOverDialog built={built} weekDate={weekDate} start={startDate} onClose={() => setStartingOver(false)} onStart={preview} />
       )}
       {weekBuilt && !busy && !approving && !pack && (
         <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
@@ -943,7 +961,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
             {usePacing ? (
               <div>
-                <PacingSchedule pacing={pacing} slots={pacingSlots} onLessonChange={changePacedLesson} disabled={planningBusy}
+                <PacingSchedule pacing={pacing} slots={pacingSlots} from={startDate} onLessonChange={changePacedLesson} disabled={planningBusy}
                   findingStandards={findingStandards} onEditStandards={setEditingLesson} />
                 {standardsNote && <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{standardsNote}</p>}
                 {hasTextbook && (
@@ -1092,8 +1110,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Pack setup</h2>
           <div className="grid grid-cols-2 gap-3 mt-4">
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
-              Week start
-              <input type="date" value={weekDate} disabled={planningBusy} onChange={e => changeWeek(e.target.value)}
+              First day
+              <input type="date" value={startDate} disabled={planningBusy} onChange={e => changeFirstDay(e.target.value)}
                 className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
                 style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
             </label>
@@ -1108,6 +1126,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </select>
             </label>
           </div>
+          {span.days.length > 0 && (
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-mid)' }}>Plans {dayList(span.days)}.</p>
+          )}
           <label className="block mt-3 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Class length
             <select value={periodLength || 50} disabled={planningBusy}

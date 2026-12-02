@@ -296,6 +296,29 @@ def test_the_preview_covers_only_the_days_being_replaced(room, monkeypatch):
     assert room.client.post("/api/v1/next-week/preview", json={**body, "days": 2}).status_code == 400
 
 
+def test_a_week_nobody_built_can_start_on_wednesday(room, monkeypatch):
+    """Phase 138: planning on Tuesday evening, the teacher starts next week on Wednesday. Three teaching days are
+    Wednesday to Friday, and with nothing built there is nothing to ask or replace."""
+    from src.lms_agents.routers import next_week
+    asked = {}
+
+    def planner(**kw):
+        asked.update(kw)
+        return {"plan_id": room.plan("suggested", kw["selected_days"], minutes=0, week=kw["week_start_date"]), "daily_plans": []}
+
+    monkeypatch.setattr(next_week, "run_planner", planner)
+    later, wednesday = "2031-03-10", "2031-03-12"
+    body = {"class_id": room.class_id, "week_start": later, "days": 5, "note": "Ecosystems", "replace_from": wednesday}
+    out = room.client.post("/api/v1/next-week/preview", json=body)
+    assert out.status_code == 200, out.text
+    assert asked["selected_days"] == ["wed", "thu", "fri"] and out.json()["replace_from"] == wednesday
+    out = room.client.post("/api/v1/next-week/preview", json={**body, "days": 4})       # two days from Wednesday
+    assert out.status_code == 200 and asked["selected_days"] == ["wed", "thu"]
+    approved = room.approve(out.json()["plan_id"])
+    assert approved.status_code == 200, approved.text
+    assert "replaced" not in approved.json() and room.status(*room.made.values()) == ["complete"] * 4
+
+
 def test_ten_weeks_a_day_then_a_plain_message(room, monkeypatch):
     monkeypatch.setenv("NEXT_WEEK_DAILY_PACK_CAP", "1")                # the fixture's week is today's first
     late = room.plan("suggested", ["mon"], week="2031-03-17")

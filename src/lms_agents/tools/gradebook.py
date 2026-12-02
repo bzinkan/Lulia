@@ -106,7 +106,7 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
         return {"state": state, "earned": _num(paper.get("earned")), "possible": _num(paper.get("possible")),
                 "submission_id": paper.get("submission_id")}
     ixl = mark.get("detail") if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "ixl" else None
-    # A score imported from a site's report file (Phase 138): what the file said, for the cell's note.
+    # A score imported from a site's report file (Phase 139): what the file said, for the cell's note.
     file = {k: mark["detail"].get(k) for k in ("site", "raw", "out_of", "read")} \
         if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "file" else None
     note = {"ixl": ixl} if ixl else {"file": file} if file else {}
@@ -414,7 +414,7 @@ def _ixl_source(source) -> Optional[dict]:
 
 
 def _source_shown(source) -> Optional[dict]:
-    """Where an added column's scores came from: IXL, or a site's report file (Phase 138: the site, the file's
+    """Where an added column's scores came from: IXL, or a site's report file (Phase 139: the site, the file's
     heading, what its scores were out of and the day it was imported)."""
     if isinstance(source, dict) and source.get("provider") == "file":
         return {k: source.get(k) for k in ("provider", "site", "heading", "out_of", "read")}

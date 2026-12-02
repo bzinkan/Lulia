@@ -349,3 +349,25 @@ def test_next_week_carries_the_standards_to_the_day_its_sheets_and_back(monkeypa
     finally:
         clean()
     assert date(2026, 11, 30).weekday() == 0
+
+def test_a_week_started_on_wednesday_asks_for_no_standards_before_it(monkeypatch):
+    """Phase 138: Tuesday's lesson is sent so Wednesday counts its days right, but only the days planned are matched."""
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from src.lms_agents.routers import next_week
+    from tests.test_scan_batches import _auth
+
+    teacher, class_id, codes, ids, clean = _teacher_class("lesson-midweek", lessons=WEEK)
+    client = TestClient(app, headers=_auth(teacher))
+    matched, seen = [], {}
+    monkeypatch.setattr(ls, "match_lessons", lambda _class, _teacher, lesson_ids, **_: matched.extend(lesson_ids) or {"lessons": {}})
+    monkeypatch.setattr(next_week, "run_planner", lambda **kwargs: seen.update(kwargs) or {"daily_plans": []})
+    try:
+        days = [{"date": day, "lesson_id": ids[title]} for title, day in WEEK]
+        made = client.post("/api/v1/next-week/preview", json={
+            "class_id": class_id, "week_start": "2026-11-30", "replace_from": "2026-12-02", "pacing": {"revision": 1, "days": days}})
+        assert made.status_code == 200, made.text
+        assert seen["selected_days"] == ["wed", "thu", "fri"]
+        assert ids[WEEK[1][0]] in matched and ids[WEEK[0][0]] not in matched
+    finally:
+        clean()
