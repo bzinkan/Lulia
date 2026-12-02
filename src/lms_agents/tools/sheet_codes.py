@@ -4,7 +4,7 @@ A coded copy is the ordinary student PDF with a strip stamped on every page:
 
   * a QR code (top right) whose text is ``LL2.<code>.<page>.<pages>``. The code is
     an opaque token looked up in ``sheet_codes``; it never holds a name. The prefix says
-    where on the page the code was printed: ``LL1`` is every sheet printed before Phase 130,
+    where on the page the code was printed: ``LL1`` is every sheet printed before Phase 133,
     whose code began 0.14 in from the paper's top, inside the 1/6 in most printers leave blank.
   * three corner marks (top left, bottom left, bottom right) that let a scan be
     straightened without a model.
@@ -321,7 +321,7 @@ BAND = 36.0                               # the most of the page under the strip
 
 
 def find_tops(src) -> dict[str, float]:
-    """How far down the blank top of each page goes, in STAMPED-page points (Phase 130).
+    """How far down the blank top of each page goes, in STAMPED-page points (Phase 133).
 
     A child also writes a name above the first line of a page, half under the strip. Nothing is
     printed there, so ``scan_ingest`` covers all of it. Measured on the page as it prints, a little
@@ -565,7 +565,7 @@ def names_of_stored_sheet(conn, assignment_id: str) -> dict[str, list[list[float
 
 
 def tops_of_stored_sheet(conn, assignment_id: str) -> dict[str, float]:
-    """The blank tops of a sheet whose copies were printed before they were measured (Phase 130),
+    """The blank tops of a sheet whose copies were printed before they were measured (Phase 133),
     kept on its codes. {} when the sheet cannot be drawn: its Name lines are covered all the same."""
     from psycopg2.extras import Json, RealDictCursor
     import fitz

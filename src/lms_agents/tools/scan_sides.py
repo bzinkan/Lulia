@@ -1,4 +1,4 @@
-"""Fronts and backs scanned as two passes of a one-sided scanner (Phase 130). Pure: no database, no model.
+"""Fronts and backs scanned as two passes of a one-sided scanner (Phase 133). Pure: no database, no model.
 
 A named copy needs none of this: its own code is on both sides. Copies of one master share a code, so
 the back of one can only be told from the back of another by where it was in the pile. The first pass

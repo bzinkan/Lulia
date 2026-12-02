@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle, FileText, Lightbulb, Loader2, Trash2, Uploa
 import { apiFetch, apiUpload } from '@/lib/api';
 import { SIDES, canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip } from '@/lib/scanCheck.mjs';
 
-// The stack on its way to being graded (Phase 130). Scans are added one after another, as many as it
+// The stack on its way to being graded (Phase 133). Scans are added one after another, as many as it
 // takes (a one-sided scanner gives a PDF a side), and each time Lulia says whose papers are here and
 // what is missing. Nothing is graded until Grade is pressed.
 

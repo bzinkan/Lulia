@@ -1,4 +1,4 @@
-"""Look over a scanned stack before any of it is graded (Phase 130).
+"""Look over a scanned stack before any of it is graded (Phase 133).
 
 A one-sided scanner gives one PDF a side, and an assignment may be several. Nothing is graded while the
 teacher is still adding files: ``check_batch`` reads the codes off whatever is in (no model, no marks,

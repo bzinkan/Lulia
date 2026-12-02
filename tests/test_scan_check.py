@@ -1,4 +1,4 @@
-"""A printer's blank edge, a one-sided scanner, and a stack looked over before it is graded (Phase 130).
+"""A printer's blank edge, a one-sided scanner, and a stack looked over before it is graded (Phase 133).
 
 Brian's first real stack read 0 of 80 pages: his printer leaves the top 1/6 in of the paper blank, and the
 code began inside it. He also has to scan each side into its own PDF, and grading began after the first.
@@ -35,7 +35,7 @@ from tests.test_scan_batches import (  # noqa: E402
 # Helpers
 # ---------------------------------------------------------------------------
 def _old_layout(monkeypatch) -> None:
-    """Print as every sheet before Phase 130 was: the code 0.14 in from the top."""
+    """Print as every sheet before Phase 133 was: the code 0.14 in from the top."""
     monkeypatch.setattr(sc, "PREFIX", "LL1")
     monkeypatch.setattr(sc, "QR_RECT", sc.QR_RECTS["LL1"])
 

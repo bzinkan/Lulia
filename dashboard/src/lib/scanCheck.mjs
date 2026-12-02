@@ -1,4 +1,4 @@
-// What the Scan page says about a stack before any of it is graded (Phase 130).
+// What the Scan page says about a stack before any of it is graded (Phase 133).
 // Plain functions over the report the API makes, so the page and its tests agree.
 
 const papers = (n) => `${n} ${n === 1 ? 'paper' : 'papers'}`;
@@ -25,7 +25,7 @@ export function fileLine(file) {
 
 /**
  * What to change on the scanner next time, or null. Black and white breaks light pencil
- * into dots, so handwriting is read less well (Phase 130).
+ * into dots, so handwriting is read less well (Phase 133).
  */
 export function scanTip(check) {
   const files = (check?.files || []).filter((f) => !f.duplicate && !f.error);

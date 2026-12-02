@@ -1147,7 +1147,7 @@ CREATE TABLE scan_batches (
     created_at TIMESTAMP DEFAULT NOW(),
     completed_at TIMESTAMP,
     heartbeat_at TIMESTAMP,       -- last sign of work, so a stopped batch can be noticed (alembic 0016)
-    checked JSONB,                -- what the teacher is shown before grading, emptied once graded (alembic 0056)
+    checked JSONB,                -- what the teacher is shown before grading, emptied once graded (alembic 0059)
     sides VARCHAR                 -- how a one-sided scanner's second pass came out: reverse or same
 );
 
@@ -1160,7 +1160,7 @@ CREATE TABLE scan_files (
     storage_key VARCHAR NOT NULL,
     filename VARCHAR,
     content_type VARCHAR,
-    reading JSONB,                -- what was read off each page, so it is read once (alembic 0056)
+    reading JSONB,                -- what was read off each page, so it is read once (alembic 0059)
     created_at TIMESTAMP DEFAULT NOW()
 );
 

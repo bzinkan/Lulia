@@ -1,8 +1,8 @@
 # Changelog
 
-## Phase 132 — The same answer gets the same mark (2026-12-01)
+## Phase 134 — The same answer gets the same mark (2026-12-01)
 
-Grading Brian's 20 papers twice (Phase 130) gave the same kind of answer 0, half and full on the questions that asked for an explanation or two ways, some with no flag, and moved 10 of 200 marks between the two runs. He asked for it to be fixed before Scan goes live.
+Grading Brian's 20 papers twice (Phase 133) gave the same kind of answer 0, half and full on the questions that asked for an explanation or two ways, some with no flag, and moved 10 of 200 marks between the two runs. He asked for it to be fixed before Scan goes live.
 
 - **A class's answers to one question are marked together** (`answer_matcher.judge_class`): the judge writes the question's rule once and marks every answer by it, and the same words are judged once. A scanned stack is read copy by copy as before, then judged question by question (`grading_crew.judge_stack`): 3 calls for Brian's 20 papers instead of 20. The papers are stored first, so if the judge cannot be reached its questions stay flagged and nothing is lost. A reply that leaves answers out is asked again for them.
 - **Working is read for the answer it comes to** (`answer_rules.final_number`): "2/8 + 3/8 = 5/8" and "7 - 4 = 3; 3/10" are marked by code like the bare answer, when it is right. A wrong or unclear end still goes to the judge, so working never gives a silent 0, and working with none of the question's numbers in it (another question's, copied under this one) is not marked right by code. A circled right letter is the answer whatever the working beside it says. A sign with nothing after it ("3/10 +") is marked and flagged.
@@ -11,7 +11,7 @@ Grading Brian's 20 papers twice (Phase 130) gave the same kind of answer 0, half
 
 Measured on the stored readings of the 20 papers (two readings, three judge runs each) against marks read off the handwriting by eye: no wrong mark went unflagged in any run (about 9 a run before), and the judge gave the same marks run after run (1 or 2 answers moved, all flagged). One end-to-end run through the scan job: 0 unflagged wrong marks, $0.25, 125 s. The cost of this: every paper with an explain or show-two-ways question now needs a look (20 of 20 here), because a half mark is always flagged. Not changed: the reader, which still reads a few answers differently from one run to the next (all flagged); typed slides and quizzes are still judged one copy at a time. Tests: `tests/test_fair_marking.py` (26).
 
-## Phase 130 — Scans from a real printer and a one-sided scanner (2026-12-01)
+## Phase 133 — Scans from a real printer and a one-sided scanner (2026-12-01)
 
 Brian's first real stack read 0 of 80 pages, and grading began after the first of his two PDFs. Measured on his own files: his printer leaves the top 1/6 inch of the paper blank, and the code began 0.14 inch from the top, so the top row of every code was never printed. The code had only ever been tested on simulated copies.
 
@@ -26,7 +26,7 @@ Brian's first real stack read 0 of 80 pages, and grading began after the first o
 - **The blank top of every page is covered** before a page is read (`sheet_codes.find_tops`): one child had written a name above the first line of page 3, half under the strip. Sheets already printed are measured when they are scanned.
 - **Pictures of unread pages are deleted after two weeks** (`cron-scan-cleanup`, nightly). They show the whole page, name and all. The uploaded scans themselves are still kept.
 
-Alembic 0056. The 20 papers were graded twice on a throwaway database with the live site's models (reader `gpt-6.1-terra`, judge `gpt-6-luna`), a key rebuilt from the printed sheet and no student names: about 145 s and $0.25 a run, names covered on all 80 pages. Every mark was compared with the handwriting by eye. Questions 1 to 7, one answer each: no wrong mark went unflagged. Question 8 (correct and explain) and 10 (show two ways): the judge gave the same kind of answer 0, half or full, some unflagged, and 10 of 200 marks moved between the two runs. Not fixed here. Not checked: a new print on his printer, a grayscale scan, the live site. Tests: `tests/test_scan_check.py` (38), `dashboard/tests/scanCheck.test.mjs`.
+Alembic 0059. The 20 papers were graded twice on a throwaway database with the live site's models (reader `gpt-6.1-terra`, judge `gpt-6-luna`), a key rebuilt from the printed sheet and no student names: about 145 s and $0.25 a run, names covered on all 80 pages. Every mark was compared with the handwriting by eye. Questions 1 to 7, one answer each: no wrong mark went unflagged. Question 8 (correct and explain) and 10 (show two ways): the judge gave the same kind of answer 0, half or full, some unflagged, and 10 of 200 marks moved between the two runs. Not fixed here. Not checked: a new print on his printer, a grayscale scan, the live site. Tests: `tests/test_scan_check.py` (38), `dashboard/tests/scanCheck.test.mjs`.
 
 ## Phase 129 — A click on a class enters that class, whole (2026-12-01)
 

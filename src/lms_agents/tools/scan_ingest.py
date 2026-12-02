@@ -129,9 +129,9 @@ def read_code(img) -> tuple[tuple[str, int, int], list[tuple[float, float]], tup
 
 
 # ---------------------------------------------------------------------------
-# A code with part of it missing (Phase 130)
+# A code with part of it missing (Phase 133)
 #
-# Every sheet printed before Phase 130 has its code's top row inside the 1/6 in a printer leaves
+# Every sheet printed before Phase 133 has its code's top row inside the 1/6 in a printer leaves
 # blank, and no barcode reader finds a code whose corner squares have no top. Each corner square's
 # 3x3 centre is further in, so the three centres place the grid; the parts of a code that are the
 # same on every code are painted back, and the code's own error correction makes up the rest.
@@ -322,7 +322,7 @@ def _apply(m: np.ndarray, pt: tuple[float, float]) -> tuple[float, float]:
 def _mark_candidates(arr: np.ndarray, centre: tuple[float, float], px_per_pt: float) -> list[tuple[float, float]]:
     """Where a corner mark may be near ``centre``, best first: a dark square of the mark's own size with
     light round it. A copier may print a mark as a pale pattern of dots, paler than the student's printed
-    name beside it, so more than one place is returned and ``place_page`` takes the one that fits (Phase 130)."""
+    name beside it, so more than one place is returned and ``place_page`` takes the one that fits (Phase 133)."""
     reach = int(round(26 * px_per_pt))                     # search 0.36 in either way
     cx, cy = int(round(centre[0])), int(round(centre[1]))
     x0, y0 = max(0, cx - reach), max(0, cy - reach)

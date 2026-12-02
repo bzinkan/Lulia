@@ -13,7 +13,7 @@ the form, the other form gets no credit.
 Working written beside an answer is read for its final answer only (``final_number``), so a child who
 writes "2/8 + 3/8 = 5/8" is marked like one who writes "5/8". A question that asks for an answer and
 something more (``second_ask``: an explanation, two ways) is never marked as one thing: code says whether
-the value is there, the judge says whether the rest is, and each is half (Phase 130).
+the value is there, the judge says whether the rest is, and each is half (Phase 134).
 
 Every result carries a sentence for the TEACHER saying why. It is never shown to
 a student. No database, no model, no student names.

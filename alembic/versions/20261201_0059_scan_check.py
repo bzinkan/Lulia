@@ -1,4 +1,4 @@
-"""A scanned stack is checked before it is graded (Phase 130).
+"""A scanned stack is checked before it is graded (Phase 133).
 
 `scan_files.reading` keeps what was read off each page of a file (its code and where the page lies), so a file added
 later does not make the others be read again. `scan_batches.checked` is the report the teacher sees before anything is
@@ -7,8 +7,8 @@ file and page of it a page was.
 """
 from alembic import op
 
-revision = "0056_scan_check"
-down_revision = "0055_classroom_papers"
+revision = "0059_scan_check"
+down_revision = "0058_textbook_standards"
 branch_labels = None
 depends_on = None
 

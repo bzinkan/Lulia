@@ -3,7 +3,7 @@ Scan & Grade Crew — processes submissions and grades them.
 
 Chain: Intake → Read → Rules → Store → Judge (only what the rules cannot prove)
 A scanned stack's answers to one question are judged together, after every copy is read
-(``judge_stack``), so the same answer gets the same mark (Phase 130).
+(``judge_stack``), so the same answer gets the same mark (Phase 134).
 Supports: scanned copies, typed copies (student slides), digital quiz, manual entry
 
 Every answer is stored with a reason for the teacher and who decided it

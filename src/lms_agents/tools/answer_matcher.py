@@ -4,7 +4,7 @@
 answer of working. What is left (a sentence, an explanation, a synonym) goes here.
 A class's answers to one question are marked together (``judge_class``): answers
 that say the same thing get the same mark, and the same words are judged once. Before
-Phase 130 each copy was judged alone, and the same explanation got 0, half and full.
+Phase 134 each copy was judged alone, and the same explanation got 0, half and full.
 The model returns closed verdicts and one sentence for the teacher; code turns them
 into a share of the points, so the model never chooses the score. For a question that
 asks for an answer and something more, it says whether the something more is there.

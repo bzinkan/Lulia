@@ -1,4 +1,4 @@
-"""Nightly: pictures of scanned pages that could not be read are deleted after two weeks (Phase 130)."""
+"""Nightly: pictures of scanned pages that could not be read are deleted after two weeks (Phase 133)."""
 import logging
 import inngest
 from src.lms_agents.inngest.client import inngest_client
