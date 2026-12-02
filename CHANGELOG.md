@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
+
 ## Phase 141 — A load that failed says so, in plain words (2026-12-02)
 
 Brian asked where Lulia is hard for teachers to use, then said "Yes, start batch 1": the trust and wording fixes from that list. A page whose data did not load looked like an empty one ("All caught up!", "Create your first class"), a failure showed server text ("API 500: Internal Server Error"), and two messages promised things Settings did not have.

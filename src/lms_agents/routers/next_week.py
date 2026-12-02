@@ -122,6 +122,7 @@ class NextWeekPreviewRequest(BaseModel):
     grouping: list[Grouping] = Field(default_factory=list, max_length=3)
     print_look: PrintLook | None = None
     replace_from: date | None = None      # starting a built week over: the first day to replace (Phase 111)
+    expected_dates: list[date] | None = Field(default=None, min_length=1, max_length=5)
 
 
 class KeepBuiltRequest(BaseModel):
@@ -237,7 +238,14 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     return merged
 
 
-def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> dict | None:
+def _school_dates(teacher_id: str, week_start: date) -> list[date]:
+    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+    return [week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible]
+
+
+def _pacing_options(
+    class_id: str, teacher_id: str, week_start: date | None, school_dates: list[date] | None = None,
+) -> dict | None:
     if week_start is None or week_start.weekday() != 0:
         return None
     pacing_map = load_pacing(class_id)
@@ -247,12 +255,11 @@ def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> 
     # other maps stay behind the class_pacing switch.
     if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source")) and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
-    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+    if school_dates is None:
+        school_dates = _school_dates(teacher_id, week_start)
     # The dates as the weeks before went, not only as the calendar has them (Phase 131).
     pacing_map = week_recap.with_answers(pacing_map, teacher_id, class_id, week_start)
-    result = pacing_week.pacing_options(pacing_map, [
-        week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible
-    ])
+    result = pacing_week.pacing_options(pacing_map, school_dates)
     for lesson in result["lessons"]:
         lesson["needs_standards"] = lesson_standards.needs_match(lesson)
     return result if result["lessons"] else None
@@ -320,7 +327,10 @@ def next_week_focus(
     cls = _class_for_teacher(str(class_id), teacher_id)
     options = focus_options(str(class_id))
     options["class_settings"] = _class_settings(cls)
-    pacing = _pacing_options(str(class_id), teacher_id, week_start)
+    school_dates = _school_dates(teacher_id, week_start) if week_start and week_start.weekday() == 0 else None
+    if school_dates is not None:
+        options["school_dates"] = [day.isoformat() for day in school_dates]
+    pacing = _pacing_options(str(class_id), teacher_id, week_start, school_dates)
     if pacing is not None:
         matches = textbook_match.listing(str(class_id), teacher_id)
         waiting = {item["lesson_id"] for item in matches["lessons"]
@@ -541,6 +551,8 @@ def preview_next_week(
         except ValueError:
             return JSONResponse({"error": "Invalid week_start date"}, status_code=400)
 
+    if req.expected_dates is not None and (week_start is None or week_start.weekday() != 0):
+        return JSONResponse({"error": "Choose the week containing the confirmed teaching days."}, status_code=400)
     starts = None
     if req.replace_from is not None:
         if week_start is None or not 0 <= (req.replace_from - week_start).days <= 4:
@@ -633,10 +645,12 @@ def preview_next_week(
         print_look=req.print_look or _class_settings(cls)["print_look"],
         question_counts=_class_settings(cls)["question_counts"],
         level=_class_settings(cls)["level"],
+        expected_dates=req.expected_dates,
     )
     if result.get("error"):
-        return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)
-    if starts and result.get("plan_id"):
+        conflict = result.get("pacing_conflict") or result.get("schedule_conflict")
+        return JSONResponse(result, status_code=409 if conflict else 400)
+    if starts and result.get("plan_id") and req.expected_dates is None:
         _mark_replace_from(str(result["plan_id"]), teacher_id, starts)
         result["replace_from"] = starts.isoformat()
     result["product_flow"] = "next_week_pack"
