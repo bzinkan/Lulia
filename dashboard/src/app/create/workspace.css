@@ -32,7 +32,9 @@
 .cw-composer:focus-within { outline: 2px solid var(--teal); outline-offset: 1px; }
 .cw-composer textarea { display: block; width: 100%; min-height: 64px; resize: vertical; border: 0; background: transparent; font: inherit; font-size: 15px; }
 .cw-composer textarea:focus { outline: none; }
-.cw-composer-foot { display: flex; gap: 12px; align-items: center; margin-top: 7px; }
+.cw-composer-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 7px; }
+.cw-attach { margin-left: auto; }
+.cw-attach ~ .cw-none { margin-left: 0; }
 .cw-composer-foot > span, .cw-starters > strong { font-size: 12px; color: var(--text-mid); }
 .cw-submit { margin-left: auto; border-radius: 10px; }
 .cw-starters { margin-top: 12px; }

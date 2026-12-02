@@ -21,6 +21,9 @@ import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, SLIDE_KINDS, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
+import useChatPictures from '@/components/chat/useChatPictures';
+import { AttachPicture, PictureTray } from '@/components/chat/PictureTray';
+import { canSend } from '@/lib/chatPictures.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -69,6 +72,9 @@ export default function CreatePage() {
   const heading = useRef(null);
   const composer = useRef(null);
   const operationBusy = useRef(false);
+  // Pictures pasted, dropped or attached beside the message (Phase 144): Lulia reads them to see what to make.
+  const pics = useChatPictures({ disabled: sending || opening });
+  const clearPictures = pics.clear;
 
   function syncClass(id) {
     observedClass.current = id;
@@ -83,8 +89,9 @@ export default function CreatePage() {
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
     setError(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
     setChoice({ kind: 'worksheet' }); setMoreOpen(false); setUsingDay(null);
+    clearPictures();
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
-  }, []);
+  }, [clearPictures]);
 
   async function openThread(id, { restoring = false } = {}) {
     const token = ++selection.current;
@@ -102,6 +109,7 @@ export default function CreatePage() {
       const ids = t.artifact_ids || [];
       setArtifactId(t.context?.artifact_id || ids[ids.length - 1] || null);
       setAssignment(null); setSheetOpen(false); setInput('');
+      clearPictures();
       try { window.localStorage.setItem(LAST_THREAD_KEY, t.thread_id); } catch { /* ignore */ }
       if (!restoring) requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
@@ -245,7 +253,8 @@ export default function CreatePage() {
     operationBusy.current = true;
     const token = selection.current;
     setSending(true); setError(null);
-    if (body.message) setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'teacher', text: body.message }]);
+    const sent = !!body.message || body.pictures?.length > 0;
+    if (sent) setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'teacher', text: body.message || '', pictures: body.pictures }]);
     try {
       const r = await apiFetch('/api/v1/create/turns', {
         method: 'POST',
@@ -278,10 +287,8 @@ export default function CreatePage() {
     } catch (e) {
       if (token === selection.current) {
         setError(friendlyError(e, 'That turn did not go through.'));
-        if (body.message) {
-          setInput(body.message);
-          setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
-        }
+        if (body.message) setInput(body.message);
+        if (sent) setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
       }
     } finally {
       if (token === selection.current) { operationBusy.current = false; setSending(false); }
@@ -291,13 +298,17 @@ export default function CreatePage() {
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim();
-    if (!text || operationBusy.current || opening || (fresh && !firstTurn)) return;
+    if (!canSend(text, pics.pictures) || operationBusy.current || opening || (fresh && !firstTurn)) return;
     setInput('');
     const onDay = fresh ? dayTurn(usingDay, text) : null;
     setUsingDay(null);
+    // The pictures go with this message. They come back to the box only if it did not go through.
+    const taken = pics.take();
+    const token = selection.current;
+    const said = taken.ids.length ? { message: text, pictures: taken.ids } : { message: text };
     // The first turn carries the choice; a day's lesson always names its kind, a worksheet included.
-    sendTurn(!fresh ? { message: text }
-      : onDay ? { message: text, template_id: 'worksheet', ...firstTurn, ...onDay } : { message: text, ...firstTurn });
+    sendTurn(!fresh ? said : onDay ? { ...said, template_id: 'worksheet', ...firstTurn, ...onDay } : { ...said, ...firstTurn })
+      .then((r) => { if (r || token !== selection.current) pics.done(taken); else pics.putBack(taken); });
   }
 
   function chooseKind(kind) {
@@ -535,20 +546,23 @@ export default function CreatePage() {
                 <Link href={`/assignments/${brought.assignment_id}`} className="cw-link">Open the sheet</Link></span>
             </p>
           )}
-          <form onSubmit={submit} className="cw-composer">
+          <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...pics.drop}>
             {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
+            <PictureTray pics={pics} disabled={busy} />
             <textarea id="cw-topic" ref={composer} aria-label={fresh ? undefined : 'Follow-up message'} value={input}
-              onChange={e => setInput(e.target.value)} disabled={busy}
+              onChange={e => setInput(e.target.value)} disabled={busy} {...pics.paste}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh ? 'A topic, a standard code, or what you said in class' : 'Ask a follow-up or say what to change'} />
+              placeholder={fresh ? 'A topic, a standard code, or paste a picture of what you want'
+                : 'Ask a follow-up, say what to change, or paste a picture'} />
             <div className="cw-composer-foot">
               {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null })}</span>}
+              <AttachPicture pics={pics} disabled={busy} className="cw-attach" />
               <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
                 title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
                 onClick={() => { setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
-              <button type="submit" className="action-primary cw-submit" disabled={busy || !input.trim() || (fresh && !firstTurn)}>
+              <button type="submit" className="action-primary cw-submit" disabled={busy || !canSend(input, pics.pictures) || (fresh && !firstTurn)}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                 {fresh ? 'Create' : 'Send'}
               </button>

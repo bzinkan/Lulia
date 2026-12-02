@@ -29,7 +29,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
-from src.lms_agents.tools import create_slides, sheet_level, today_lesson, topic_standards
+from src.lms_agents.tools import chat_pictures, create_slides, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
@@ -257,6 +257,22 @@ def looks_like_fresh(text: str) -> bool:
     return bool(_FRESH_RE.search(text or ""))
 
 
+# With a picture attached, "make this" means the picture, not the sheet on the right (Phase 144).
+_MAKE_THE_PICTURE_RE = re.compile(
+    r"^\s*(?:please\s+|can you\s+|could you\s+)?(?:"
+    r"(?:make|create|do|build|recreate|remake|redo|copy|use)\s+(?:me\s+)?(?:this|that|these|those)\b"
+    r"(?!\s+(?:questions?|problems?|slides?|sheets?|worksheets?|quiz|test|page|one|items?|cards?|packet|ticket|guide|deck"
+    r"|passage|easier|harder|shorter|longer|simpler|bigger|smaller|more|less|look|match|like)\b)"
+    r"|(?:turn|convert|change)\s+(?:this|that|these|those)\s+(?:in)?to\b"
+    r")", re.IGNORECASE)
+
+
+def changes_the_screen(text: str) -> bool:
+    """Whether a message sent with a picture asks to change the sheet on screen ("make question 3 like this",
+    "make it look like this"). "Make this" and "turn this into a quiz" are about the picture."""
+    return looks_like_edit(text) and not _MAKE_THE_PICTURE_RE.match(text or "")
+
+
 _LABEL_RE = re.compile(r"\blabel(?:s|led|ing|ling)?\b", re.IGNORECASE)
 _ONLINE_RE = re.compile(r"\b(?:online|on screen|activity|interactive|dropdowns?|drop[- ]downs?)\b", re.IGNORECASE)
 
@@ -330,7 +346,7 @@ _INTENT_SYSTEM = (
 )
 
 
-def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
+def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: dict | None = None) -> dict:
     on_screen = (
         f"yes: \"{artifact.get('title')}\" ({artifact.get('output_template_id')}, {artifact.get('status')})"
         if artifact else "no"
@@ -339,8 +355,10 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
         "CONTEXT\n"
         f"- Grade: {ctx.get('grade') or 'unknown'}; Subject: {ctx.get('subject') or 'unknown'}; State: {ctx.get('state_code') or 'unknown'}\n"
         f"- Topic in this thread so far: {ctx.get('topic') or 'none'}\n"
-        f"- A sheet is on screen: {on_screen}\n\n"
-        f"MESSAGE\n{message}\n\n"
+        f"- A sheet is on screen: {on_screen}\n"
+        + (f"- The teacher attached a picture to this message. What it shows: {chat_pictures.line(picture)} "
+           f"Its topic: {picture.get('topic') or 'none'}\n" if picture else "")
+        + f"\nMESSAGE\n{message}\n\n"
         "Return exactly:\n"
         '{"action": "find" | "make" | "refine" | "slides" | "clarify" | "none", "topic": "<the skill in a few words or null>", '
         f'"template_id": one of {json.dumps(list(MAKE_TEMPLATES))} or null, "question_count": <int or null>, '
@@ -361,6 +379,8 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None) -> dict:
         "Naming a topic is always a request, so it is never none.\n"
         "- grade and subject only when the message states them; template_id only when the message names a "
         "format; question_count only when stated."
+        + ("\n- A picture shows what they want made or how it should look. topic = what their words name; when "
+           "their words name no topic of their own, the picture's topic." if picture else "")
     )
     with usage_context(agent="create_intent"):
         text = _call_claude(client, INTENT_MODEL, _INTENT_SYSTEM, user, max_tokens=300)
@@ -793,6 +813,7 @@ async def run_turn(
     google: str | None = None,
     illustrate_worksheet: bool = False,
     no_standards: bool | None = None,
+    pictures: list[str] | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -823,9 +844,13 @@ async def run_turn(
         current_id = selected or ctx.get("artifact_id")
         current = artifacts.get(str(current_id)) if current_id else None
 
-        if message:
-            thread["messages"].append(_message("teacher", message))
-            if not thread.get("title"):
+        try:
+            picture_ids = chat_pictures.clean_ids(pictures)
+        except chat_pictures.PictureProblem as exc:
+            raise CreateError(str(exc))
+        if message or picture_ids:
+            thread["messages"].append(_message("teacher", message, pictures=picture_ids or None))
+            if message and not thread.get("title"):
                 thread["title"] = _title_for(message)
         if template_id and template_id not in MAKE_KINDS:
             raise CreateError(f"Unknown template '{template_id}'")
@@ -837,6 +862,64 @@ async def run_turn(
             ctx.pop("google", None)
         elif google or action in FROM_ACTIONS:
             ctx.pop("file", None)
+
+        # Pictures (Phase 144): each is read once into words, and the words travel with the message. One kept
+        # from the turn before, when Lulia had to ask something first, is used only by a turn that answers the
+        # question, presses Make, or points at it; any other turn lets it go.
+        kept_picture = ctx.pop("pending_picture", None)
+        pic: dict | None = None
+        picture_topic = False           # the picture, not the teacher's words, says what this is about
+        pointed = False                 # a later message that points back at a picture sent before ("like this")
+        if picture_ids:
+            try:
+                pic = chat_pictures.together(
+                    await asyncio.to_thread(chat_pictures.read, teacher_id, picture_ids, client=client))
+            except chat_pictures.PictureProblem as exc:
+                pic, problem = None, str(exc)
+            else:
+                problem = None if pic else chat_pictures.UNREADABLE
+            if problem:
+                reply = _message("lulia", problem, kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            pic["said"] = await asyncio.to_thread(chat_pictures.without_names, teacher_id, message[:600])
+        elif isinstance(kept_picture, dict):
+            answers = ctx.get("pending") == "grade_subject" or ctx.get("pending_slides") or ctx.get("pending_slides_kind")
+            pointed = not answers and not action and chat_pictures.points_at(message)
+            if answers or action == "make" or pointed:
+                pic = kept_picture
+        if pic:
+            ctx["pending_picture"] = pic       # until something is made or changed from it
+            if not thread.get("title") and (message or pic.get("topic")):
+                thread["title"] = _title_for(message or pic["topic"])
+        if pic and (picture_ids or pointed) and not action:
+            _grade_subject_said(ctx, thread, message)
+            if not thread.get("class_id"):          # what the picture itself says, where nothing else does
+                ctx["grade"] = ctx.get("grade") or pic.get("grade")
+                ctx["subject"] = ctx.get("subject") or pic.get("subject")
+            changes_sheet = bool(current) and bool(message) and (changes_the_screen(message) or bool(look_from_text(message)))
+            leans_on_it = not message or not chat_pictures.own_topic(message, strip_request_words)
+            if leans_on_it and not changes_sheet and not chat_pictures.keeps_topic(message) \
+                    and not (message and looks_like_own_sheet(message)):
+                for key in ("pending", "pending_topic", "pending_template"):
+                    ctx.pop(key, None)             # a new picture is a new request, not the answer to a question
+                if not message and current:
+                    reply = _message(
+                        "lulia", f"{chat_pictures.line(pic)} Say what to do with it: for example \"make a worksheet "
+                                 "like this\", or \"make question 3 look like this\" to change the one on the right.",
+                        kind="clarify")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
+                if pic.get("topic"):
+                    message = chat_pictures.with_topic(message, pic["topic"])
+                    picture_topic = True
+                elif not (message and ctx.get("topic")):
+                    reply = _message("lulia", f"{chat_pictures.line(pic)} What should I make from it? Say the topic, "
+                                              "for example \"a worksheet on equivalent fractions like this\".", kind="clarify")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
+        picture_notes = chat_pictures.notes(pic, (pic or {}).get("said") or "")
+        saw = f"{chat_pictures.line(pic)} " if pic and picture_ids else ""
 
         # A Google Form quiz, Google Slides or a Google Doc (Phase 90): chosen on the page or
         # said in the message. The Google words come off the message so the topic and the
@@ -887,6 +970,9 @@ async def run_turn(
 
         # 2. Decide the action. Explicit buttons first, then clear patterns, then Haiku.
         intent: dict = {}
+        if picture_topic:       # nothing is left for the reader of words to find
+            intent = {"action": "find", "topic": pic["topic"], "template_id": template_from_text(pic.get("said") or ""),
+                      "question_count": count_from_text(pic.get("said") or ""), "confidence": 1}
         answered_pending = False
         # What Lulia asked about slides last time: their topic, or which kind (of the sheet on screen, or on the topic).
         pending_slides, pending_kind = ctx.pop("pending_slides", None), ctx.pop("pending_slides_kind", None)
@@ -933,6 +1019,8 @@ async def run_turn(
             decided = "slides"   # "make slides for this": they are slides already
         elif slides_kind:
             decided, new_slides_topic = "want_slides", create_slides.names_topic(said)
+        elif picture_topic:
+            decided = "find"        # the intent is set above: what it is about is the picture's, read already
         elif current and looks_like_edit(message):
             decided = "refine"   # the refine branch answers "still making it" while it generates
         elif ctx.get("topic") and looks_like_fresh(message):
@@ -944,7 +1032,7 @@ async def run_turn(
             shelf_asked = looks_like_shelf(message)
             if shelf_asked:
                 message = strip_shelf_words(message)
-            intent = await _read_topic(client, message, ctx, thread, current)
+            intent = await _read_topic(client, message, ctx, thread, current, picture=pic)
             decided = intent["action"]
             if decided == "refine" and not current:
                 decided = "find"
@@ -1169,6 +1257,8 @@ async def run_turn(
             ctx["template_id"] = named or "worksheet"
             if question_count or intent.get("question_count") or count_from_text(message):
                 ctx["question_count"] = question_count or intent.get("question_count") or count_from_text(message)
+            elif pic and pic.get("count") and ctx["template_id"] in ("worksheet", "quiz_test", "task_cards"):
+                ctx["question_count"] = pic["count"]        # as long as the sheet in the picture
             if ctx.get("no_standards") and not shelf_asked:
                 codes = []
                 ctx.pop("codes_note", None)
@@ -1324,6 +1414,8 @@ async def run_turn(
                 payload.update(deck_from="topic", slide_count=wanted, count_asked=bool(asked_count), original_prompt=topic)
             if tid == "worksheet" and illustrate_worksheet:
                 payload["illustrate_worksheet"] = True
+            if picture_notes:       # what the teacher showed, in words, for the writer (Phase 144)
+                payload["picture_notes"] = picture_notes
             if prepared:      # Lulia is preparing this one: it counts for nothing until kept
                 payload["prepared"] = True
             if browser_material is not None:
@@ -1358,6 +1450,7 @@ async def run_turn(
             if browser_material is not None:
                 ctx["browser_assignment_id"] = new_id
             ctx["artifact_id"] = new_id
+            ctx.pop("pending_picture", None)        # used
             codes_line = _codes_line(codes)
             if slides:
                 kind_name = "slides to show the class" if plain and slides == create_slides.TEACH else create_slides.KINDS[slides]
@@ -1372,7 +1465,8 @@ async def run_turn(
                 size += f" It goes on your Calendar for {_day_words(on_day['date'])}."
             reply = _message(
                 "lulia",
-                what + (f" ({codes_line})" if codes_line else "") + size + (f" {code_note}" if code_note else "")
+                (f"{chat_pictures.line(pic)} " if picture_notes else "")
+                + what + (f" ({codes_line})" if codes_line else "") + size + (f" {code_note}" if code_note else "")
                 + (f" {_note_shown(note)}" if note else "") + _level_line(payload) + also.get("beside", "")
                 + _google_line(ctx, google_note, slides=bool(slides) or guide) + _file_line(ctx, tid),
                 kind="make", artifact_id=new_id, cards=also.get("cards") or None,
@@ -1397,15 +1491,17 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            ctx.pop("pending_picture", None)        # this change is what the picture was for
+            shown = {"picture_notes": picture_notes} if picture_notes else {}
             if target.get("output_template_id") == GUIDE:
-                reply = await _change_guide(thread, ctx, teacher_id, source, said)
+                reply = await _change_guide(thread, ctx, teacher_id, source, said, picture_notes)
                 thread["messages"].append(reply)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
                 return _finish(conn, thread, ctx, reply, artifacts)
             if target.get("output_template_id") == create_slides.TEACH:
                 from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, change_deck
                 try:
-                    result = await asyncio.to_thread(change_deck, source, teacher_id, said, client=client)
+                    result = await asyncio.to_thread(change_deck, source, teacher_id, said, client=client, **shown)
                 except (DeckUnavailable, DeckFailed, ValueError) as exc:
                     reply = _message("lulia", str(exc), kind="error" if isinstance(exc, DeckFailed) else "info")
                     thread["messages"].append(reply)
@@ -1414,7 +1510,7 @@ async def run_turn(
                     new_id = result["assignment_id"]
                     thread["artifact_ids"].append(new_id)
                     ctx["artifact_id"], ctx["template_id"] = new_id, create_slides.TEACH
-                    reply = _message("lulia", f"Done. {result.get('summary')} This is v{result.get('version')}; the earlier one is kept.",
+                    reply = _message("lulia", f"{saw}Done. {result.get('summary')} This is v{result.get('version')}; the earlier one is kept.",
                                      kind="refine", artifact_id=new_id)
                     artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
                 else:
@@ -1437,7 +1533,7 @@ async def run_turn(
             try:
                 result = await asyncio.to_thread(
                     refine_assignment, source, teacher_id, message or "",
-                    target_template=template_id, question_count=question_count, client=client,
+                    target_template=template_id, question_count=question_count, client=client, **shown,
                 )
             except (RefineUnavailable, RefineFailed, ValueError) as exc:
                 reply = _message("lulia", str(exc), kind="error")
@@ -1448,7 +1544,7 @@ async def run_turn(
                 thread["artifact_ids"].append(new_id)
                 ctx["artifact_id"] = new_id
                 ctx["template_id"] = result.get("template") or ctx.get("template_id")
-                reply = _message("lulia", f"Done. {result.get('summary')} This is v{result.get('version')}; the earlier one is kept.",
+                reply = _message("lulia", f"{saw}Done. {result.get('summary')} This is v{result.get('version')}; the earlier one is kept.",
                                  kind="refine", artifact_id=new_id)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             else:
@@ -1646,7 +1742,7 @@ async def run_turn(
 
         # clarify (from Haiku) or anything unhandled
         question = (intent.get("question") if intent else None) or "What are you teaching? A topic or a standard code is enough."
-        reply = _message("lulia", question, kind="clarify")
+        reply = _message("lulia", saw + question, kind="clarify")
         thread["messages"].append(reply)
         return _finish(conn, thread, ctx, reply, artifacts)
     finally:
@@ -1718,8 +1814,8 @@ def _slides_count(kind: str, ctx: dict, cls: dict | None) -> int:
     return sheet_counts.clean_counts((cls or {}).get("question_counts"), ctx.get("grade"), ctx.get("subject"))["student_slides"]
 
 
-async def _read_topic(client, message: str, ctx: dict, thread: dict, current: dict | None) -> dict:
-    """What one free-text message asks for, with its grade and subject put on the thread."""
+def _grade_subject_said(ctx: dict, thread: dict, message: str) -> None:
+    """A grade or subject said in the message, put on the thread."""
     g, s = parse_grade_subject(message)
     # A grade or subject said in so many words wins over what the thread
     # remembers, unless a class fixes them (then the class is the truth).
@@ -1736,7 +1832,13 @@ async def _read_topic(client, message: str, ctx: dict, thread: dict, current: di
             ctx.pop("codes", None)
             ctx.pop("codes_note", None)
         ctx["subject"] = s
-    intent = await asyncio.to_thread(intent_llm, client, message, ctx, current)
+
+
+async def _read_topic(client, message: str, ctx: dict, thread: dict, current: dict | None,
+                      picture: dict | None = None) -> dict:
+    """What one free-text message asks for, with its grade and subject put on the thread."""
+    _grade_subject_said(ctx, thread, message)
+    intent = await asyncio.to_thread(intent_llm, client, message, ctx, current, *([picture] if picture else []))
     if intent.get("grade") and not ctx.get("grade"):
         ctx["grade"] = str(intent["grade"])
     if intent.get("subject") and not ctx.get("subject"):
@@ -1782,7 +1884,8 @@ def _file_line(ctx: dict, template_id: str | None) -> str:
     return f" When it is ready, tap {name} above it." if name else ""
 
 
-async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, change: str) -> dict:
+async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, change: str,
+                        picture_notes: dict | None = None) -> dict:
     """A teacher guide changed by message: its own job writes it again as the next version (Phase 119)."""
     from src.lms_agents.routers.assignments import dispatch_generation
     from src.lms_agents.crews.assignment_crew import create_pending_assignment, mark_assignment_failed
@@ -1792,6 +1895,8 @@ async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, 
         return _message("lulia", "Say what to change on the guide.", kind="info")
     try:
         work_order = teacher_guide.again({**source, "teacher_id": teacher_id}, change=change.strip()[:600])
+        if picture_notes:
+            work_order["picture_notes"] = picture_notes
     except teacher_guide.GuideProblem as exc:
         return _message("lulia", str(exc), kind="info")
     new_id = create_pending_assignment(work_order)

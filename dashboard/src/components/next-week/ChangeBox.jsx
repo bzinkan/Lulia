@@ -2,17 +2,26 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Send, Undo2 } from 'lucide-react';
+import useChatPictures from '@/components/chat/useChatPictures';
+import { AttachPicture, PictureTray } from '@/components/chat/PictureTray';
+import { ChatPictures } from '@/components/chat/ChatPicture';
+import { NEEDS_WORDS, canSend } from '@/lib/chatPictures.mjs';
 
 /**
  * Tell Lulia what to change: the box under a week's preview and under its built pack (Phase 118).
- * `onSend(message)` answers true when it was taken, else the teacher's words go back in the box.
+ * `onSend(message, pictureIds)` answers true when it was taken, else the teacher's words and pictures go back in the
+ * box. It answers 'words' when the words were dealt with and the pictures were not used (a request about dates,
+ * which the page settles itself): those stay in the box. A picture pasted, dropped or attached here shows Lulia what
+ * the teacher means (Phase 144); it always goes with words, because a week has many things a picture could be for.
  */
 export default function ChangeBox({ id, title = 'Tell Lulia what to change', chat = [], busy = false, busyText, canUndo = false, onUndo, onSend,
   placeholder, hint, feedback, disabled = false }) {
   const [text, setText] = useState('');
-  const [sending, setSending] = useState('');
+  const [sending, setSending] = useState(null);
+  const pics = useChatPictures({ disabled: busy || disabled });
   const list = useRef(null);
-  const shown = sending ? [...chat, { role: 'teacher', text: sending }] : chat;
+  const shown = sending ? [...chat, { role: 'teacher', text: sending.text, pictures: sending.pictures }] : chat;
+  const wordless = !text.trim() && pics.ids.length > 0;
 
   useEffect(() => {
     const el = list.current;
@@ -22,11 +31,14 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
   async function send(event) {
     event?.preventDefault?.();
     const message = text.trim();
-    if (!message || busy || disabled) return;
-    setText(''); setSending(message);
-    const taken = await onSend(message);
-    setSending('');
-    if (!taken) setText(message);
+    if (!canSend(message, pics.pictures, { wordsNeeded: true }) || busy || disabled) return;
+    const taken = pics.take();
+    setText(''); setSending({ text: message, pictures: taken.ids });
+    const ok = await onSend(message, taken.ids);
+    setSending(null);
+    if (ok === 'words') pics.putBack(taken);
+    else if (ok) pics.done(taken);
+    else { setText(message); pics.putBack(taken); }
   }
 
   return (
@@ -46,12 +58,13 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
         <div ref={list} aria-live="polite" className="space-y-2 max-h-[220px] overflow-y-auto mb-3 pr-1">
           {shown.map((entry, index) => (
             <div key={index} className={`flex ${entry.role === 'teacher' ? 'justify-end' : 'justify-start'}`}>
-              <p className="max-w-[80%] rounded-xl px-3 py-2 text-[13px]"
+              <div className="max-w-[80%] rounded-xl px-3 py-2 text-[13px]"
                 style={entry.role === 'teacher'
                   ? { background: 'var(--coral)', color: 'white' }
                   : { background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}>
-                {entry.text}
-              </p>
+                {entry.role === 'teacher' && <ChatPictures ids={entry.pictures} />}
+                <span>{entry.text}</span>
+              </div>
             </div>
           ))}
           {busy && (
@@ -65,18 +78,25 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
         </div>
       )}
 
-      <form onSubmit={send} className="flex gap-2">
-        <label htmlFor={id} className="sr-only">{title}</label>
-        <input id={id} value={text} maxLength={600} disabled={busy || disabled} onChange={e => setText(e.target.value)} placeholder={placeholder}
-          className="flex-1 min-w-0 rounded-xl px-3 py-2.5 text-[13px]"
-          style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
-        <button type="submit" disabled={busy || disabled || !text.trim()}
-          className="action-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold">
-          <Send className="w-4 h-4" /> Send
-        </button>
+      <form onSubmit={send} className={`rounded-xl${pics.dropping ? ' chat-dropping' : ''}`} {...pics.drop}>
+        <PictureTray pics={pics} disabled={busy || disabled} />
+        <div className="flex flex-wrap gap-2">
+          <label htmlFor={id} className="sr-only">{title}</label>
+          <input id={id} value={text} maxLength={600} disabled={busy || disabled} onChange={e => setText(e.target.value)} placeholder={placeholder}
+            {...pics.paste}
+            className="flex-1 min-w-[180px] rounded-xl px-3 py-2.5 text-[13px]"
+            style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+          <AttachPicture pics={pics} disabled={busy || disabled} />
+          <button type="submit" disabled={busy || disabled || !canSend(text, pics.pictures, { wordsNeeded: true })}
+            className="action-primary inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold">
+            <Send className="w-4 h-4" /> Send
+          </button>
+        </div>
       </form>
       <div aria-live="polite">{feedback}</div>
-      {hint && <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>{hint}</p>}
+      {wordless
+        ? <p className="text-[12px] mt-2 font-bold" role="status" style={{ color: 'var(--text-mid)' }}>{NEEDS_WORDS} For example “make the first day’s worksheet like this”.</p>
+        : hint && <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>{hint} You can paste a picture to show what you mean.</p>}
     </div>
   );
 }

@@ -235,6 +235,13 @@ THE DAY'S PLAN:
 WARM-UP REVIEWS: {lesson['warm_up_reviews'] or 'not set'}
 SHEETS STUDENTS GET: {', '.join(lesson['sheets']) or 'none'}
 YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes{work_order.get('limits') or ''}"""
+    if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
+        from src.lms_agents.tools import chat_pictures
+        shown = chat_pictures.for_prompt(
+            work_order["picture_notes"],
+            "Use it for how this is taught: its kind of example, its steps, its kind of problem. Write fresh; never "
+            "copy a sentence from it. The TOPIC is still the boundary of the guide.", said=not before)
+        text += f"\n\n{shown}" if shown else ""
     if before:
         text += f"""
 
@@ -823,6 +830,7 @@ def again(source: dict, *, change: str = "") -> dict:
         "lesson": lesson,
     }
     if change:
+        work_order.pop("picture_notes", None)       # a change brings its own picture, or none (Phase 144)
         work_order["guide_change"] = change
     return work_order
 

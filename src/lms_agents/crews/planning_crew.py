@@ -1131,8 +1131,12 @@ def _build_plan_work_orders(
             illustrate = day in illustrated_days and template == "worksheet" and effective_template == "worksheet"
             if illustrate:
                 work_order["illustrate_worksheet"] = True
+            # A picture the teacher pasted to show what this sheet should be like, in words (Phase 144).
+            shown = (dp.get("asked_pictures") or {}).get(week_materials.kind_of(wo)) if isinstance(dp.get("asked_pictures"), dict) else None
+            if isinstance(shown, dict):
+                work_order["picture_notes"] = shown
             fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide", *textbook_sheets.JOBS) \
-                or bool(wo_config.get("teacher_changed"))
+                or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict)
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 

@@ -208,7 +208,7 @@ from src.lms_agents.routers import (
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
-    gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark,
+    gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -260,6 +260,7 @@ app.include_router(school_gradebook.router, prefix="/api/v1")  # Phase 101: grad
 app.include_router(score_files.router, prefix="/api/v1")  # Phase 139: scores from any site's report file
 app.include_router(bookmark.router, prefix="/api/v1")  # Phase 142: which of the bookmark's sites a teacher uses
 app.include_router(own_sheets.router, prefix="/api/v1")  # Phase 103: a teacher's own worksheet, scanned and graded
+app.include_router(chat_pictures.router, prefix="/api/v1")  # Phase 144: pictures pasted into a chat
 app.include_router(onboarding.router, prefix="/api/v1")
 app.include_router(admin_extended.router, prefix="/api/v1")
 app.include_router(support.router, prefix="/api/v1")

@@ -3,6 +3,7 @@ import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles, Upload } from '
 import { generationDelayed, generationMessage } from '@/lib/generationProgress.mjs';
 import { isSlides } from '@/lib/materialView.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
+import { ChatPictures } from '@/components/chat/ChatPicture';
 
 const STATUS_ICON = {
   generating: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
@@ -82,7 +83,8 @@ export default function TurnMessage({
     return (
       <div className="flex justify-end">
         <div className="max-w-[82%] rounded-2xl rounded-br-md px-3.5 py-2 text-[13.5px] leading-relaxed text-white" style={{ background: 'var(--coral)' }}>
-          {message.text}
+          <ChatPictures ids={message.pictures} />
+          {message.text && <span>{message.text}</span>}
         </div>
       </div>
     );

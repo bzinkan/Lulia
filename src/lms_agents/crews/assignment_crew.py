@@ -35,7 +35,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import grade_line, picture_library, sheet_level, textbook_sheets
+from src.lms_agents.tools import chat_pictures, grade_line, picture_library, sheet_level, textbook_sheets
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
@@ -1644,6 +1644,7 @@ def run_content_agent(
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
     step_block += textbook_sheets.writer_block(work_order)
     step_block += sheet_level.writer_block(work_order)
+    step_block += chat_pictures.writer_block(work_order)      # a picture the teacher pasted, in words (Phase 144)
     browser_brief = ""
     if work_order.get("browser_material"):
         browser_brief = (

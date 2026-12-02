@@ -449,7 +449,7 @@ def hidden(teacher_id: str, text: str) -> str:
         return scrub_students(load_roster(cur, teacher_id).hide(text))
 
 
-def change_deck(source: dict, teacher_id: str, message: str, *, client=None) -> dict:
+def change_deck(source: dict, teacher_id: str, message: str, *, client=None, picture_notes: dict | None = None) -> dict:
     """Change a deck as the teacher asks and store it as a new row (``version`` + 1). The slides the change does not
     touch are kept word for word, and the whole deck is read again before it is stored. A deck made from a sheet keeps
     the sheet's own practice questions."""
@@ -477,6 +477,10 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None) -> 
                 "template": DECK_TEMPLATE, "note": note}
 
     ask = deck_patch.prompt(content, work_order, hidden(teacher_id, message), own_questions=own_questions)
+    if picture_notes:       # a picture pasted with the change (Phase 144), in words, after the change itself
+        from src.lms_agents.tools import chat_pictures
+        shown = chat_pictures.for_prompt(picture_notes)
+        ask += f"\n\n{shown}" if shown else ""
     errors: list[str] = []
     with usage_context(agent="deck_change", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
         for _ in range(MAX_ATTEMPTS):

@@ -268,3 +268,26 @@ body::before {
 .icon-hover:hover .printer-anim::after {
   animation-duration: 0.8s;
 }
+
+/* Pictures pasted into a chat (Phase 144): the tray beside a message being written, and the pictures of a sent one. */
+.chat-pics { margin-bottom: 8px; }
+.chat-pics-row { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.chat-pic { position: relative; width: 72px; height: 72px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--cream); }
+.chat-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-pic-uploading img, .chat-pic-failed img { opacity: .45; }
+.chat-pic-failed { border-color: var(--coral); }
+.chat-pic-state { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dark); }
+.chat-pic-remove { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 99px; background: rgba(40, 32, 26, .8); color: white; }
+.chat-pic-remove:focus-visible, .chat-attach:focus-visible, .chat-sent-pic:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.chat-pics-note { margin-top: 6px; font-size: 12px; color: var(--text-mid); }
+.chat-pics-problem { margin-top: 6px; font-size: 12.5px; font-weight: 700; color: var(--red); }
+.chat-attach { display: inline-flex; align-items: center; gap: 6px; flex: none; border: 1px solid var(--border); border-radius: 99px; padding: 6px 10px; background: var(--cream); color: var(--text-mid); font-size: 12px; font-weight: 700; }
+.chat-attach:hover:not(:disabled) { background: #f1e8da; }
+.chat-attach:disabled { opacity: .55; }
+.chat-dropping { outline: 2px dashed var(--teal); outline-offset: 3px; }
+.chat-sent-pics { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-sent-pics + span { display: block; margin-top: 6px; }
+.chat-sent-pic { display: block; width: 104px; height: 78px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .65); background: rgba(255, 255, 255, .3); }
+.chat-sent-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-sent-gone { display: grid; place-items: center; }
+.chat-sent-wait { display: block; width: 100%; height: 100%; }

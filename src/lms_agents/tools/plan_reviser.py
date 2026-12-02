@@ -19,7 +19,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import sheet_counts, week_materials
+from src.lms_agents.tools import chat_pictures, sheet_counts, week_materials
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -235,7 +235,7 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
 
 
 def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowed_days: set[str],
-             focus: dict, hidden_note: str, sheets_any_day: bool = False) -> tuple[str, str]:
+             focus: dict, hidden_note: str, sheets_any_day: bool = False, picture_notes: dict | None = None) -> tuple[str, str]:
     grade, subject = data.get("grade_level"), data.get("subject")
     standards = "\n".join(
         f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus.get("standards") or []
@@ -257,6 +257,15 @@ def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowe
         "An assigned lesson's comes_later names skills the class has not reached: bring none in unless the teacher asks."
         if focus.get("paced") else ""
     )
+    # A picture pasted with the message (Phase 144), in words. Code hands it to the writer of each sheet it is for.
+    shown = chat_pictures.for_prompt(
+        picture_notes,
+        "Use it to understand what they are asking for. A lesson you change is written fresh; never copy a sentence "
+        "from the picture. When they want a sheet built like the picture, list that sheet under \"picture_for\" (and "
+        "under \"materials\" as an add when the day does not have it yet); code hands the picture to the sheet's "
+        "writer. Leave \"picture_for\" empty when the picture is only about a lesson.")
+    picture_block = f"\n{shown}\n" if shown else ""
+    picture_field = '\n  "picture_for": [{"day": "wed", "kind": "worksheet"}],' if shown else ""
     user = f"""THIS WEEK COVERS:
 Unit: {focus.get('unit_name') or 'as the teacher described'}
 Teacher's note: {hidden_note or '(none)'}
@@ -268,7 +277,7 @@ THE CURRENT PLAN:
 
 THE TEACHER SAYS:
 {hidden_message}
-
+{picture_block}
 {which}
 
 Each day's sheets are its work_orders. Code makes and counts them, so never change them inside "days": list a sheet
@@ -283,7 +292,7 @@ If it is only a question, answer it and change nothing.
 Return a JSON object:
 {{
   "reply": "one or two plain sentences about what you changed in the lessons; say nothing about sheets, code reports those; empty when only sheets change",
-  "materials": [{{"day": "wed", "kind": "warm_up", "do": "add or drop or count or format", "questions": 4, "format": "only for do=format"}}],
+  "materials": [{{"day": "wed", "kind": "warm_up", "do": "add or drop or count or format", "questions": 4, "format": "only for do=format"}}],{picture_field}
   "days": [
     {{
       "day": "wed",
@@ -324,11 +333,16 @@ def _model_view(days: list[dict], instruction: dict | None = None) -> list[dict]
     ]
 
 
-def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> dict:
-    """One message from the teacher. Blocking: the route runs it on a worker thread."""
+def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pictures: list | None = None) -> dict:
+    """One message from the teacher, with any pictures pasted beside it (Phase 144). Blocking: the route runs it on a
+    worker thread."""
     message = clean_note(message)[:MAX_MESSAGE_CHARS]
     if not message:
-        raise PlanProblem("Tell Lulia what to change.")
+        raise PlanProblem("Tell Lulia what to change." if not pictures else "Say what to do with the picture.")
+    try:
+        picture_ids = chat_pictures.clean_ids(pictures)
+    except chat_pictures.PictureProblem as exc:
+        raise PlanProblem(str(exc)) from exc
     plan = _load_plan(plan_id, teacher_id)
     data = plan["plan_data"] or {}
     days = data.get("daily_plans") or []
@@ -348,6 +362,16 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         cur.close()
         conn.close()
 
+    seen = picture_notes = None
+    if picture_ids:
+        try:
+            seen = chat_pictures.together(chat_pictures.read(teacher_id, picture_ids, client=client))
+        except chat_pictures.PictureProblem as exc:
+            raise PlanProblem(str(exc)) from exc
+        if not seen:
+            raise PlanProblem(chat_pictures.UNREADABLE)
+        picture_notes = chat_pictures.notes(seen, chat_pictures.without_names(teacher_id, message))
+
     model_focus = {
         "unit_name": focus.get("unit_name"),
         "standards": focus.get("standards"),
@@ -357,6 +381,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         data, roster.hide_all(_model_view(days, focus.get("pacing_instruction"))), roster.hide(message), allowed_days,
         roster.hide_all(model_focus), roster.hide(focus.get("note") or ""),
         sheets_any_day=bool(allowed_days) and not week_materials.days_meant(message, allowed_days),
+        picture_notes=picture_notes,
     )
     try:
         model = client or get_client(api_key=llm_api_key())
@@ -374,7 +399,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
         reply_data = None
 
     chat = list(data.get("chat") or [])
-    chat.append({"role": "teacher", "text": message})
+    chat.append({"role": "teacher", "text": message, **({"pictures": picture_ids} if picture_ids else {})})
     if not reply_data:
         chat.append({"role": "lulia", "text": TROUBLE})
         updates = {"chat": chat[-MAX_CHAT:], "revision": revision + 1}
@@ -401,6 +426,17 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
                                         by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
+    shown_for: list[tuple[str, str]] = []
+    if picture_notes:
+        # The sheets the picture is for, held to the days and kinds the message names, once the sheets are settled.
+        raw_for = reply_data.get("picture_for")
+        shown_for = week_materials.picture_for(
+            raw_for, message, new_days, week_materials.days_meant(message, allowed_days),
+            fallback=not isinstance(raw_for, list) and chat_pictures.points_at(message))
+        if shown_for:
+            new_days = week_materials.with_pictures(new_days, shown_for, picture_notes)
+            changed = [key for key in (_day_key(d.get("day")) for d in days)
+                       if key in changed or key in {day for day, _ in shown_for}]
     # A day the request left exactly as it was did not change, whatever was asked of it.
     was = {_day_key(d.get("day")): d for d in days}
     changed = [key for key in changed
@@ -408,13 +444,16 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None) -> 
     about_lessons = roster.restore(clean_note(reply_data.get("reply"))[:500])
     if changes and not changed:
         about_lessons = TROUBLE        # it said what it would change, and code kept the week as it was
-    sheets = week_materials.described(days, new_days)
+    sheets = " ".join(part for part in (week_materials.described(days, new_days),
+                                        week_materials.described_pictures(shown_for)) if part)
     question = message.rstrip().endswith("?") and not asked and not changes
     if not sheets and not question and (asked or week_materials.about_sheets(message)) and not (changed and not asked):
         sheets = NO_SHEETS_CHANGED
     reply = " ".join(part for part in (about_lessons, sheets) if part)
     if not reply:
         reply = ("I updated " + ", ".join(DAY_NAMES.get(d, d) for d in changed) + ".") if changed else "Nothing changed."
+    if seen:
+        reply = f"{chat_pictures.line(seen)} {reply}".strip()       # what Lulia saw, so the teacher can tell it was read
     chat.append({"role": "lulia", "text": reply, "changed_days": changed})
     updates: dict[str, Any] = {"chat": chat[-MAX_CHAT:], "revision": revision + 1}
     if changed:
