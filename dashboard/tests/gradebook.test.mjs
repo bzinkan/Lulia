@@ -21,6 +21,7 @@ test('only counted scores can be low, and the overall has three tones', () => {
   assert.equal(isLow({ state: 'ready', earned: 1, possible: 20 }, quiz), false);
   assert.deepEqual([overallTone(95), overallTone(80), overallTone(61), overallTone(null)], ['hi', 'mid', 'lo', 'none']);
   assert.deepEqual(columnType(added), ['Typed in', '#94A3B8']);
+  assert.equal(columnType({ ...added, source: { provider: 'file', site: 'i-Ready' } })[0], 'Imported');
   assert.equal(columnType(quiz)[0], 'Quiz');
 });
 

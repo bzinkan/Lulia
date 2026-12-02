@@ -13,6 +13,7 @@ const TYPE = {
 
 /** [label, colour] for a column's small type chip. */
 export function columnType(column) {
+  if (column.kind === 'added' && column.source?.provider === 'file') return ['Imported', '#7C8FA6'];
   if (column.kind === 'added') return ['Typed in', '#94A3B8'];
   return TYPE[column.category] || TYPE.classwork;
 }

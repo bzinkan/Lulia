@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 139 — Scores from any site's report file (2026-12-01)
+
+Brian wants scores from more of the sites his students use (i-Ready, Quizlet and others), not only IXL, and a way in that works for any of them. Almost every site lets a teacher download a report as CSV or Excel, so the gradebook now reads that file. There is no bookmark and no extension, and nothing changes when a site changes its pages.
+
+- **Import scores** on the gradebook (and on an empty one) opens a window: choose the file, check what Lulia read, import. Nothing is stored before the teacher presses Import (`POST /gradebook/classes/{id}/score-file/read`, then `PUT /gradebook/classes/{id}/score-file`).
+- **The file is read by code** (`tools/score_file.py`): the heading row even under a report's title lines, the student names (one Name column, or Last and First), and every column that holds scores. Dates, times, IDs, emails, the grade level and a game's rank are never scores. A score may be a percent (85%, or an Excel cell formatted as one), a fraction (8/10, "8 out of 10", a Google Form's "8 / 10") or plain points. Plain points need what they are out of: Lulia takes it from a heading such as "Score (out of 20)", and otherwise asks the teacher to check its guess.
+- **A file with a row a try** (Student, Lesson, Score, as i-Ready's lesson reports are) becomes one column a lesson, each student's best try kept and the column dated from the file's latest completion. A workbook is read from the sheet with the scores (a quiz game's Final Scores, not its Overview).
+- **Names are paired by code** with `school_gradebook.pair`: the same name in either order, or the same first and last name with a middle name or initial between, which is marked to check. Two candidates, or a first name alone, are never guessed: the teacher chooses or leaves the line out, and someone not in the class (another class in the same report) stays out.
+- **The import carries Lulia's student IDs and each score as the file wrote it**, never a name; the server works out the points again (the column's worth times the score's share, to a tenth). `dashboard/src/lib/scoreFile.mjs` does the same arithmetic for the preview.
+- **The same file again updates its columns.** A column made by an import keeps the site and heading in `source`; the next import of that heading from that site offers it. A file can also fill a column the teacher added by hand, which keeps its name, kind and date. A score the teacher typed (a mark with no `detail`) is never replaced; "Mark them missing" fills only cells with nothing of the teacher's.
+- **Where a score came from shows**: imported columns carry an Imported label and a file icon, and a cell's note says what the file said ("From i-Ready: 85%").
+- An IXL file is pointed to Add from IXL, which grades it with the class's SmartScore goal; a PDF, an old .xls or a file with no names says what to do instead.
+
+No migration: the columns and marks use `gradebook_columns.source` and `gradebook_marks.detail`. Tried on a clean stack with a made-up class and an i-Ready-shaped file: the preview, the import, the gradebook and a second reading of the same file. Not tried yet: real exports from i-Ready, Quizlet and the other sites, whose headings may need adding. Tests: `tests/test_score_file.py` (17), `dashboard/tests/scoreFile.test.mjs` (7).
+
 ## Phase 138 — A week can start on any day (2026-12-01)
 
 Brian, planning on Tuesday evening: "I tried setting the Week Start to Wednesday but it doesn't let me... I set 3 day weeks, and it gave me Monday, Tuesday and Wednesday. Monday and Tuesday of this week are gone." The date box snapped every day to its week's Monday, and "3 days" always meant the first three days of the week.

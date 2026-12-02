@@ -5,9 +5,10 @@
 // are kept here. No model call: the page only reads and shows.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, Download, Eye, Loader2, Plus } from 'lucide-react';
+import { ChevronDown, Download, Eye, FileSpreadsheet, FileUp, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
+import { fileNote } from '@/lib/scoreFile.mjs';
 import ClassFiles from '@/components/exports/ClassFiles';
 import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
@@ -15,6 +16,7 @@ import {
 import { AddGradeModal, CellPopover, ColumnMenu, SettingsModal, TermsModal } from './GradebookModals';
 import SchoolSendModal from './SchoolSend';
 import ClassGradesModal from './ClassGrades';
+import ScoreFileImport from './ScoreFileImport';
 import Overall from './Overall';
 import StudentPanel from './StudentPanel';
 
@@ -56,6 +58,17 @@ function Card({ label, value, children }) {
       <div className="text-[12px] leading-snug" style={{ color: 'var(--text-mid)' }}>{children}</div>
     </div>
   );
+}
+
+/** What an import did, in one line: "Imported 2 columns: 41 scores. 1 score you typed was kept." */
+function importedLine(result) {
+  const cols = result?.columns || [];
+  const sum = (k) => cols.reduce((n, c) => n + (c[k] || 0), 0);
+  const parts = [`Imported ${cols.length} ${cols.length === 1 ? 'column' : 'columns'}: ${sum('filled')} ${sum('filled') === 1 ? 'score' : 'scores'}`];
+  if (sum('missing')) parts.push(`${sum('missing')} marked missing`);
+  let line = parts.join(', ') + '.';
+  if (sum('kept')) line += ` ${sum('kept')} ${sum('kept') === 1 ? 'score' : 'scores'} you typed ${sum('kept') === 1 ? 'was' : 'were'} kept.`;
+  return line;
 }
 
 function names(list, limit = 3) {
@@ -104,6 +117,10 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={IXL_ICON} alt="IXL" width={14} height={14} className="inline-block mr-1 mb-1 align-middle" />
                   )}
+                  {c.source?.provider === 'file' && (
+                    <FileSpreadsheet className="inline-block w-3.5 h-3.5 mr-1 mb-1 align-middle" style={{ color: 'var(--text-mid)' }}
+                      aria-label={c.source.site ? `Imported from ${c.source.site}` : 'Imported from a file'} />
+                  )}
                   <span className="inline-block text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-px rounded-[5px] mb-1 text-white"
                     style={{ background: colour }}>{label}</span>
                   <span className="block text-[12px] font-extrabold leading-tight line-clamp-2" style={{ color: 'var(--text-dark)' }}>{c.title}</span>
@@ -142,7 +159,7 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                   <button type="button" onClick={(e) => onCell(s, c, e.currentTarget.getBoundingClientRect())}
                     className="inline-flex items-center justify-center px-2 rounded-lg text-[13px] font-bold"
                     style={cellStyle(cell, c, isSel)}
-                    title={cell?.ixl ? ixlNote(cell.ixl)
+                    title={cell?.ixl ? ixlNote(cell.ixl) : cell?.file ? fileNote(cell.file)
                       : cell?.state === 'ready' ? 'Draft: scanned, not approved yet' : cell?.state === 'needs_you' ? 'Needs you in Review' : undefined}>
                     {cellText(cell, c, mode)}
                   </button>
@@ -305,6 +322,11 @@ export default function Gradebook({ classId, className, onReview }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={IXL_ICON} alt="" width={14} height={14} /> Add from IXL
         </Link>
+        <button type="button" onClick={() => setModal({ type: 'file' })}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+          <FileUp className="w-3.5 h-3.5" /> Import scores
+        </button>
         <div className="relative">
           <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
@@ -357,10 +379,14 @@ export default function Gradebook({ classId, className, onReview }) {
         <div className="mb-2.5 flex flex-wrap items-center gap-3 rounded-xl px-4 py-2.5 text-[13px]"
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
           <span className="flex-1 min-w-[240px]">
-            No graded work yet{data.term ? ` in ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, and each paper lands here. For work you grade by hand, add a grade and type the scores.
+            No graded work yet{data.term ? ` in ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, and each paper lands here. For work you grade by hand, add a grade and type the scores. For a site's scores, import the report it downloads.
           </span>
           <button type="button" onClick={() => setModal({ type: 'add' })} className="action-primary px-3 py-1.5 rounded-xl text-[12px] font-extrabold">
             Add a grade
+          </button>
+          <button type="button" onClick={() => setModal({ type: 'file' })} className="px-3 py-1.5 rounded-xl text-[12px] font-extrabold"
+            style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--coral)' }}>
+            Import scores from a file
           </button>
         </div>
       )}
@@ -428,6 +454,8 @@ export default function Gradebook({ classId, className, onReview }) {
         return column ? <SchoolSendModal classId={classId} column={column} students={data.students}
           onClose={() => setModal(null)} onToast={setToast} /> : null;
       })()}
+      {modal?.type === 'file' && <ScoreFileImport classId={classId} onClose={() => setModal(null)}
+        onSaved={(result) => { setModal(null); load(); setToast(importedLine(result)); }} />}
       {modal?.type === 'add' && <AddGradeModal classId={classId} onClose={() => setModal(null)}
         onSaved={() => { setModal(null); load(); setToast('Added. Click a cell in the new column to type a score.'); }} />}
     </div>
