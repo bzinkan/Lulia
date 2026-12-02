@@ -30,6 +30,7 @@ export default function WeekRecap({ classId, weekDate, disabled = false, onSaved
   const [looking, setLooking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [making, setMaking] = useState(null);
   const open = useRef(false);
   const asked = useRef(0);
   const today = iso(new Date());
@@ -95,7 +96,8 @@ export default function WeekRecap({ classId, weekDate, disabled = false, onSaved
       const data = await apiFetch('/api/v1/next-week/recap', { method: 'PUT', body: body(lessons, moveLater, false) });
       if (!open.current) return;
       show(data.recap);
-      onSaved?.(JSON.stringify(data.recap.moves) !== was);
+      setMaking(data.making || null);
+      onSaved?.(JSON.stringify(data.recap.moves) !== was, data.making || null);
     } catch (e) {
       if (open.current) setError(plainError(e));
     } finally {
@@ -117,6 +119,12 @@ export default function WeekRecap({ classId, weekDate, disabled = false, onSaved
         <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
           <b className="font-serif text-[16px] font-normal mr-2" style={{ color: 'var(--text-dark)' }}>{title}</b>
           {recapSummary(recap, over)}
+          {making && (
+            <span className="block mt-1 font-bold" style={{ color: 'var(--text-dark)' }}>
+              Lulia is making the week of {new Date(`${making}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} now:
+              its plan and sheets, from these answers.
+            </span>
+          )}
         </p>
         <button type="button" disabled={disabled} onClick={() => setEditing(true)}
           className="text-[13px] font-bold underline underline-offset-2 disabled:opacity-50" style={{ color: 'var(--coral)' }}>

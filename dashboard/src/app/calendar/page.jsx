@@ -13,6 +13,7 @@ import { googleRequest, loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import { fromCalendar } from '@/lib/materialView.mjs';
 import { weekNamed } from '@/lib/schoolWeek.mjs';
+import { dayOf, lessonColour } from '@/lib/planAhead.mjs';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
 import {
@@ -158,7 +159,17 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
       ) : (
         <div>
           <div className={LABEL} style={{ color: 'var(--text-light)' }}>Lesson</div>
-          {day.lesson ? <LessonCard lesson={day.lesson} onOpen={onLesson} /> : (
+          {day.lesson ? <LessonCard lesson={day.lesson} onOpen={onLesson} /> : day.planned ? (
+            // The class's plan puts a lesson here; its day plan and sheets are made with its week (Phase 141).
+            <Link href={`/next-week?week=${iso(mondayOf(d))}`} className="cal-lesson block rounded-xl px-2.5 py-2"
+              style={{ background: 'white', border: '1px dashed var(--border)', borderTop: `4px solid ${lessonColour(day.planned.lesson_id)}` }}>
+              <span className="block font-serif text-[15px] leading-tight" style={{ color: 'var(--text-dark)' }}>{day.planned.title}</span>
+              {day.planned.of > 1 && (
+                <span className="block text-[12px] font-bold mt-0.5" style={{ color: lessonColour(day.planned.lesson_id) }}>{dayOf(day.planned)}</span>
+              )}
+              <span className="block text-[11.5px] mt-1" style={{ color: 'var(--text-mid)' }}>Planned, not made yet. Open it in Next Week ›</span>
+            </Link>
+          ) : (
             <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>
               No lesson planned.{' '}
               <Link href="/next-week" className="not-italic font-bold" style={{ color: 'var(--coral)' }}>Plan it in Next Week ›</Link>
@@ -229,6 +240,18 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
       {day.lesson && !off && (
         <div className="text-[10px] font-bold leading-tight mt-1 line-clamp-2" style={{ color: 'var(--text-dark)' }}>
           {day.lesson.title}
+        </div>
+      )}
+      {!day.lesson && day.planned && !off && (
+        // A lesson of the class's plan runs across its days as one colour; its name opens it and each Monday.
+        <div className="mt-1 -mx-1.5 min-w-0">
+          <div className="px-1.5 py-0.5 text-[10px] font-bold leading-tight min-h-[14px]"
+            style={{ background: lessonColour(day.planned.lesson_id), color: 'white' }}>
+            <span className="line-clamp-2">{day.planned.number === 1 || day.weekday === 'mon' ? day.planned.title : ''}</span>
+          </div>
+          {day.planned.of > 1 && (
+            <div className="px-1.5 text-[9px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{dayOf(day.planned)}</div>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-[3px] mt-1">

@@ -1,5 +1,20 @@
 # Changelog
 
+## Phase 141 — Plan up to four weeks ahead, with lessons that take longer (2026-12-02)
+
+Brian: "I need to plan for more than a week. some lessons take longer." Next Week planned five days at a time, and a lesson's length was whatever its calendar said. He approved a mockup first.
+
+- **Plan ahead** on Next Week: 1 to 4 weeks, kept for the class, with a line such as "20 teaching days · 11 lessons · through Fri, Jan 8. Winter break (Dec 21 – Jan 1) is skipped." A week with no school is passed over and shown as a strip (`plan_ahead.span`). Nothing about it is stored as dates: the board is worked out each time from the class's map, its check-ins and the lengths below (`GET /next-week/ahead`, no model).
+- **Each lesson across its days**: one colour, "Day 2 of 3", and its sheets as chips (filled when made, dashed when planned). **− / +** on a lesson's last day gives it a day more or less; the lessons after it move a school day at a time, days off are passed over and a dated event keeps its day (`apply_lengths`, `pull`). The page says what moved, with Undo. A length is kept as a change in days (`class_lesson_days`, alembic 0061), never a date, so Next Week's own week, Create's Today card and the Calendar follow it, and a Drive re-sync keeps it.
+- **A built week is never moved**: a change that would move one of its days is refused with the day it would move, and a lesson whose last day is built changes through How did this week go? or by starting that week over.
+- **Approve the plan**: from then on, answering How did this week go? starts the next week, if nothing is planned for it: the job runner builds its preview the page's way and approves it, so its sheets follow what really happened (`plan-ahead/week.requested`, `inngest/functions/plan_ahead_week.py`). The check-in says "Lulia is making the week of Dec 7 now"; the board shows Lulia is planning this week now, Sheets being made now, then Pack made, and a week that could not be made says why with Try again. A week the teacher built by hand meanwhile is left alone.
+- **One worksheet a lesson**: a day whose lesson began in a week already built gets no second worksheet or slides (`sheet_made`, `sheets_made_before`); its warm-up, teacher guide and exit ticket stay. The board's planned chips follow the same rule.
+- **A lesson drawer** opens from any day of a lesson: each day with its sheets, the lesson's − / +, or why it cannot change, and Open its first week.
+- **The Calendar** shows the plan's lessons on the days not built yet: in Month as one colour across their days with Day 2 of 3, in Week as a "Planned, not made yet" card that opens that week (`planned_days`).
+- **A class with no calendar**: under the unit and standards on Next Week, Suggest lessons and their days asks Lulia once for the lessons of the unit, each with its days and standards (codes held to the ones chosen). The teacher changes names and lengths, removes any, sees how the days add up against the school days and which standards are left, then saves them as the class's plan (`lulia_source`), which is never saved over a calendar, HMH or typed lessons.
+
+Tried on the dev models against a test database with a made-up December calendar: two weeks made in a row the job runner's way (73 to 121 s each); the second week's Monday was day 3 of a lesson begun the week before and got only its exit ticket. Ten days of cells lessons were suggested for ten school days with every standard taught ($0.002). The board, − / + with Undo, the drawer, Approve and the Calendar month were checked in a browser. Not checked yet: the job runner itself (its steps are the functions the tests call), and Brian's own calendar.
+
 ## Phase 140 — Create starts with what you are making (2026-12-02)
 
 Brian asked what a teacher who needs "a lesson for the day, a simple work sheet, random google slides" sees on Create. The first screen was a chat box with suggestions and a row of Google choices, so the quickest things took the most words. He looked at a mockup and said "Yes, build it".

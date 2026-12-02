@@ -160,6 +160,7 @@ async def calendar_days(
     lessons: dict[str, dict] = {}
     materials: dict[str, list[dict]] = {}
     classroom: dict[str, list[dict]] = {}
+    planned: dict[str, dict] = {}
 
     if class_id:
         cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s", (str(class_id),))
@@ -183,6 +184,9 @@ async def calendar_days(
             (str(class_id), teacher_id, list(PLAN_STATUSES), last, first - timedelta(days=366)),
         )
         lessons = lessons_by_date([dict(r) for r in cur.fetchall()], first, last)
+        # The lessons the class's plan puts on the days not built yet, from this week on (Phase 141). No model call.
+        from src.lms_agents.tools.plan_ahead import planned_days
+        planned = planned_days(str(class_id), teacher_id, first, last, date.today())
 
         # Materials dated to a day, plus what was made from them afterwards
         # (a refined version, a slide deck): those rows carry no date of their
@@ -273,6 +277,7 @@ async def calendar_days(
             "weekday": d.strftime("%a").lower(),
             "school": school.get(key),
             "lesson": lessons.get(key),
+            "planned": None if key in lessons else planned.get(key),
             "materials": materials.get(key, []),
             "items": items.get(key, []),
             "classroom": classroom.get(key, []),

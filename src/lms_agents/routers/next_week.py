@@ -18,8 +18,8 @@ from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_pla
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
-    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, sheet_level, textbook_match, week_recap,
-    week_replace,
+    lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
+    week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
@@ -144,6 +144,52 @@ class RecapRequest(BaseModel):
     dry_run: bool = False         # show what would move and keep nothing
 
 
+class PlanAheadRequest(BaseModel):
+    """How far ahead a class plans (Phase 141), and whether each week's sheets are made after the check-in before it."""
+    class_id: UUID
+    week_start: date
+    weeks: int = Field(ge=1, le=plan_ahead.MAX_WEEKS)
+    auto: bool = False
+
+
+class LessonDaysRequest(BaseModel):
+    class_id: UUID
+    lesson_id: str = Field(min_length=1, max_length=80)
+    step: Literal[-1, 1]
+    week_start: date
+    weeks: int = Field(1, ge=1, le=plan_ahead.MAX_WEEKS)
+
+
+class BuildWeekRequest(BaseModel):
+    class_id: UUID
+    week_start: date
+
+
+class SuggestLessonsRequest(BaseModel):
+    class_id: UUID
+    unit_id: str | None = Field(default=None, max_length=200)
+    standards: list[str] | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS * 2)
+    week_start: date
+    weeks: int = Field(1, ge=1, le=plan_ahead.MAX_WEEKS)
+
+
+class SuggestedLesson(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    objective: str = Field(default="", max_length=600)
+    days: int = Field(ge=1, le=10)
+    standards: list[str] = Field(default_factory=list, max_length=20)
+    kind: Literal["lesson", "assessment"] = "lesson"
+
+
+class SaveLessonsRequest(BaseModel):
+    class_id: UUID
+    unit: str = Field(default="", max_length=160)
+    lessons: list[SuggestedLesson] = Field(min_length=1, max_length=40)
+    week_start: date
+    weeks: int = Field(1, ge=1, le=plan_ahead.MAX_WEEKS)
+
+
 class MatchStandardsRequest(BaseModel):
     class_id: UUID
     lesson_ids: list[UUID] = Field(min_length=1, max_length=20)
@@ -245,7 +291,8 @@ def _pacing_options(class_id: str, teacher_id: str, week_start: date | None) -> 
         return None
     # A map the teacher made from their own Drive pacing sheet (Phase 74) or HMH lessons (Phase 124) is always used;
     # other maps stay behind the class_pacing switch.
-    if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source")) and not is_feature_enabled(teacher_id, "class_pacing"):
+    if not (pacing_map.get("drive_source") or pacing_map.get("textbook_source") or pacing_map.get("lulia_source")) \
+            and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
     # The dates as the weeks before went, not only as the calendar has them (Phase 131).
@@ -291,9 +338,100 @@ def put_recap(req: RecapRequest, teacher_id: str = Depends(require_teacher)):
     _class_for_teacher(str(req.class_id), teacher_id)
     if req.week_start.weekday() != 0:
         raise HTTPException(status_code=400, detail="Choose the Monday of the week you are looking back on.")
-    return {"recap": _recap_result(
+    recap = _recap_result(
         week_recap.save, str(req.class_id), teacher_id, req.week_start,
-        [item.model_dump() for item in req.lessons], req.move_later, dry_run=req.dry_run)}
+        [item.model_dump() for item in req.lessons], req.move_later, dry_run=req.dry_run)
+    making = None
+    if not req.dry_run:
+        # A class planning ahead has the next week's sheets made now, from the plan as this answer leaves it (Phase 141).
+        nxt = plan_ahead.after_check_in(str(req.class_id), teacher_id, req.week_start, date.today())
+        if nxt is not None and _send_build(str(req.class_id), teacher_id, nxt, "check-in"):
+            making = nxt.isoformat()
+    return {"recap": recap, "making": making}
+
+
+def _send_build(class_id: str, teacher_id: str, monday: date, reason: str) -> bool:
+    """Start making a week's preview and pack on the job runner. Never raises: a week not started says so on the page."""
+    import inngest
+    from src.lms_agents.inngest.client import inngest_client
+    event = plan_ahead.event_for(class_id, teacher_id, monday, reason)
+    try:
+        inngest_client.send_sync(inngest.Event(name=event["name"], id=event["id"], data=event["data"]))
+    except Exception as exc:  # noqa: BLE001
+        plan_ahead.record(class_id, teacher_id, monday, "failed", "Lulia couldn't start making that week. Try again.")
+        return False
+    plan_ahead.record(class_id, teacher_id, monday, "started")
+    return True
+
+
+def _ahead_result(operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except plan_ahead.PlanAheadProblem as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except PacingProblem as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.get("/ahead")
+def get_ahead(class_id: UUID, week_start: date, weeks: int | None = Query(None, ge=1, le=plan_ahead.MAX_WEEKS),
+              today: date | None = None, teacher_id: str = Depends(require_teacher)):
+    """The weeks ahead of a class, lesson by lesson and day by day (Phase 141). No model call."""
+    return _ahead_result(plan_ahead.board, str(class_id), teacher_id, week_start, weeks, today or date.today())
+
+
+@router.put("/plan-ahead")
+def put_plan_ahead(req: PlanAheadRequest, teacher_id: str = Depends(require_teacher)):
+    """How far ahead the class plans, kept on the class; with ``auto``, each week's sheets are made after its check-in."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    _ahead_result(plan_ahead.save_settings, str(req.class_id), teacher_id, req.weeks, req.auto, req.week_start)
+    return _ahead_result(plan_ahead.board, str(req.class_id), teacher_id, req.week_start, req.weeks, date.today())
+
+
+@router.put("/lesson-days")
+def put_lesson_days(req: LessonDaysRequest, teacher_id: str = Depends(require_teacher)):
+    """One more or one fewer day for a lesson; the lessons after it move. No model call."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    return _ahead_result(plan_ahead.set_length, str(req.class_id), teacher_id, req.lesson_id, req.step, req.week_start,
+                         req.weeks, date.today())
+
+
+@router.post("/plan-ahead/build")
+def build_ahead_week(req: BuildWeekRequest, teacher_id: str = Depends(require_teacher)):
+    """Make a week of the plan now: its preview and its pack, on the job runner."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    monday = req.week_start - timedelta(days=req.week_start.weekday())
+    from src.lms_agents.tools.class_pacing import _cursor
+    with _cursor() as cur:
+        free = plan_ahead.week_free(cur, teacher_id, str(req.class_id), monday)
+    if not free:
+        return JSONResponse({"error": "That week is already planned. Open it to see it."}, status_code=409)
+    if not _send_build(str(req.class_id), teacher_id, monday, "asked"):
+        return JSONResponse({"error": "Lulia couldn't start making that week. Try again."}, status_code=503)
+    return {"making": monday.isoformat()}
+
+
+@router.post("/lessons/suggest")
+@limiter.limit("10/minute")
+def suggest_ahead_lessons(request: Request, req: SuggestLessonsRequest, teacher_id: str = Depends(require_teacher)):
+    """Lulia's lessons and their days for a class with no calendar (Phase 141). Nothing is kept until the teacher saves."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    from src.lms_agents.tools.class_pacing import _cursor
+    from src.lms_agents.tools.week_recap import school_day_check
+    with _cursor() as cur:
+        school_day = school_day_check(cur, teacher_id, str(req.class_id))
+    mondays, _ = plan_ahead.span(req.week_start - timedelta(days=req.week_start.weekday()), req.weeks, school_day)
+    days = sum(1 for m in mondays for i in range(5) if school_day(m + timedelta(days=i)))
+    return _ahead_result(plan_ahead.suggest_lessons, str(req.class_id), teacher_id, req.unit_id, req.standards,
+                         req.note or "", days)
+
+
+@router.put("/lessons")
+def save_ahead_lessons(req: SaveLessonsRequest, teacher_id: str = Depends(require_teacher)):
+    """The lessons as the teacher left them become the class's plan."""
+    _class_for_teacher(str(req.class_id), teacher_id)
+    _ahead_result(plan_ahead.save_lessons, str(req.class_id), teacher_id, req.unit, [l.model_dump() for l in req.lessons])
+    return _ahead_result(plan_ahead.board, str(req.class_id), teacher_id, req.week_start, req.weeks, date.today())
 
 
 @router.post("/lesson-standards/match")
@@ -580,6 +718,14 @@ def preview_next_week(
             refs = {day: ref for day, ref in refs.items() if date.fromisoformat(ref["date"]) >= starts}
             if not refs:
                 return nothing_left
+        if going_on := [ref["lesson_id"] for ref in refs.values() if int(ref.get("period_number") or 1) > 1]:
+            # A lesson that began in a week already built keeps that week's worksheet (Phase 141).
+            from src.lms_agents.tools.class_pacing import _cursor
+            with _cursor() as cur:
+                had = plan_ahead.sheets_made_before(cur, teacher_id, req.class_id, week_start, going_on)
+            for ref in refs.values():
+                if ref["lesson_id"] in had:
+                    ref["sheet_made"] = True
         codes = list(dict.fromkeys(code for ref in refs.values() for code in ref.get("target_standards") or []))
         descriptions = pacing_standard_wordings(req.class_id, teacher_id, codes, any_grade=True) if codes else {}
         for ref in refs.values():
