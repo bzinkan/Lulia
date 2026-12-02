@@ -349,9 +349,10 @@ def _listed(room):
 
 
 def test_the_teachers_own_slides_are_listed_and_wait_for_a_setup(room, monkeypatch):
-    _own(room, [_kid(1, "Ava Stone", student_copy(FULL))], monkeypatch)
+    google = _own(room, [_kid(1, "Ava Stone", student_copy(FULL))], monkeypatch)
     [item] = _listed(room)
     assert (item["own"], item["setup"], item["assignment_id"], item["turned_in"]) == (True, "needed", None, 1)
+    assert item["file_id"] == google.material
     detail = room["client"].get(f"{BASE}/{room['course']}/work1", params={"class_id": room["class_id"]})
     assert detail.status_code == 409 and detail.json()["detail"]["code"] == "setup_needed"
     assert _grade(room, "sub1").json()["detail"]["code"] == "setup_needed"
@@ -385,7 +386,7 @@ def test_lulia_opens_the_slides_only_once_they_are_chosen(room, monkeypatch):
     rows = _sql("SELECT status, output_template_id FROM assignments WHERE teacher_id=%s AND output_template_id='own_slides'",
                 room["teacher"]["teacher_id"])
     assert rows == [("classroom", "own_slides")]
-    assert _listed(room)[0]["setup"] == "key"
+    assert (_listed(room)[0]["setup"], _listed(room)[0]["file_id"]) == ("key", None)
 
 
 def test_the_key_must_answer_every_graded_box(room, monkeypatch):

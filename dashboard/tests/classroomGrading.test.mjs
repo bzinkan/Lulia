@@ -110,3 +110,88 @@ test('the teacher’s own slides say what they wait for, and a changed key can b
   assert.equal(keySummary(boxes), '2 boxes graded, 4 points.');
   assert.equal(keyProblem(keyBoxes(setup, { 1: { graded: false }, 2: { graded: false }, 3: { graded: false } })), 'Grade at least one box.');
 });
+
+test('grade several: the address names the chosen assignments, and Select all takes what was turned in', async () => {
+  const { choosable, readKeys, splitKey, workKey, MAX_SEVERAL } = await import('../src/lib/classroomGrading.mjs');
+  assert.equal(workKey({ course_id: 'c1', coursework_id: 'w-2' }), 'c1.w-2');
+  assert.deepEqual(readKeys('c1.w1, c1.w2,c1.w1,,bad,c1.w3.x,c 1.w4,c2.w_5'), ['c1.w1', 'c1.w2', 'c2.w_5']);
+  assert.deepEqual(splitKey('c2.w_5'), { course_id: 'c2', coursework_id: 'w_5' });
+  assert.equal(readKeys(Array.from({ length: 60 }, (_, i) => `c.w${i}`).join(',')).length, MAX_SEVERAL);
+  assert.deepEqual(readKeys(null), []);
+  assert.deepEqual(choosable([{ coursework_id: 'a', turned_in: 3 }, { coursework_id: 'b', turned_in: 0 }]).map((i) => i.coursework_id), ['a']);
+});
+
+test('grade several: setups first, one a slides file, then each key once, then the rest', async () => {
+  const { setupFiles, setupOutcome, setupRuns, severalStages } = await import('../src/lib/classroomGrading.mjs');
+  const item = (work, setup, extra = {}) => ({ course_id: 'c', coursework_id: work, setup, turned_in: 2, ...extra });
+  const items = [item('a', 'needed', { file_id: 'f1' }), item('b', 'needed', { file_id: 'f1' }), item('c', 'needed', { file_id: 'f2' }),
+    item('d', 'key', { assignment_id: 'k1' }), item('e', 'key', { assignment_id: 'k1' }), item('f', null), item('g', null)];
+  const stages = severalStages(items, { 'c.g': 'Not wanted' });
+  assert.deepEqual(stages.setup.map((i) => i.coursework_id), ['a', 'b', 'c']);
+  assert.deepEqual(stages.keys.map((i) => i.coursework_id), ['d']);
+  assert.deepEqual(stages.ready.map((i) => i.coursework_id), ['f']);
+  assert.deepEqual(setupFiles(items), ['f1', 'f2']);
+  assert.deepEqual(setupRuns(items).map((r) => r.id), ['c.a', 'c.c']);
+
+  const out = setupOutcome({
+    'c.a': { state: 'done' }, 'c.c': { state: 'failed', code: 'no_boxes', why: 'No boxes.' },
+    'c.x': { state: 'failed', code: 'needs_file', why: 'Choose it.' }, 'c.y': { state: 'failed', code: 'already_grading', why: 'Busy.' },
+  });
+  assert.deepEqual(out, { leftOut: { 'c.c': 'No boxes.' }, unopened: ['c.x'], made: 1 });
+});
+
+test('grade several: copies and papers are gathered across the assignments', async () => {
+  const { inParts, severalApprovable, severalFiles, severalLine, severalRows } = await import('../src/lib/classroomGrading.mjs');
+  const details = {
+    'c.a': { papers: [row('s1', 'ready'), row('s2', 'needs_file', { file_ids: ['f1'] }), row('s3', 'graded', { paper: paper('p3', 'ready') })] },
+    'c.b': { papers: [row('s1', 'key_changed', { paper: paper('p4', 'approved') }), row('s5', 'needs_file', { file_ids: ['f1', 'f9'] })] },
+  };
+  assert.deepEqual(severalRows(details).map((r) => [r.id, r.key, r.submission]), [['c.a.s1', 'c.a', 's1'], ['c.b.s1', 'c.b', 's1']]);
+  assert.deepEqual(severalRows(details, ['c.b', 'c.gone']).map((r) => r.id), ['c.b.s1']);
+  assert.deepEqual(severalFiles(details), ['f1', 'f9']);
+  assert.deepEqual(severalApprovable(details), ['p3']);
+  assert.deepEqual(inParts([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(inParts([], 2), []);
+
+  const item = { course_id: 'c', coursework_id: 'a', setup: null };
+  assert.deepEqual(severalLine(item, { detail: details['c.a'] }), { text: '3 of 3 turned in · 1 graded · 1 copy to choose · 1 to grade', tone: 'teal' });
+  assert.deepEqual(severalLine(item, { detail: { papers: [row('s3', 'graded', { paper: paper('p3', 'approved') })] } }),
+    { text: '1 of 1 turned in · 1 graded · 1 approved', tone: 'green' });
+  assert.deepEqual(severalLine(item, { detail: { papers: [row('s3', 'graded', { paper: paper('p3', 'needs_you') }),
+    row('s4', 'graded', { paper: paper('p4', 'needs_you') })] } }), { text: '2 of 2 turned in · 2 graded · 2 need you', tone: 'amber' });
+  assert.equal(severalLine(item).text, 'Reading who turned it in…');
+  assert.equal(severalLine(item, { failed: 'Gone.' }).text, 'Gone.');
+  assert.equal(severalLine({ ...item, setup: 'needed' }, { failed: 'Choose it.' }).text, 'Choose it.');
+  assert.deepEqual(severalLine(item, { detail: details['c.a'], notGraded: 2 }),
+    { text: '3 of 3 turned in · 1 graded · 1 copy to choose · 1 to grade · 2 not graded: open it to see why', tone: 'amber' });
+  assert.equal(severalLine(item, { closed: { why: 'No questions.' } }).text, 'Stopped: No questions.');
+  assert.equal(severalLine({ ...item, setup: 'needed' }).text, 'Your own slides · set up first');
+  assert.equal(severalLine({ ...item, setup: 'key' }, { detail: details['c.a'] }).text, 'Check the key');
+  assert.equal(severalLine(item, { leftOut: 'No boxes.' }).text, 'Left out: No boxes.');
+  assert.equal(severalLine(item, { leftOut: true }).text, 'Left out');
+});
+
+test('grade several: an assignment that cannot be graded leaves only its own papers', async () => {
+  const { stopsAll } = await import('../src/lib/classroomGrading.mjs');
+  const rows = ['a.1', 'a.2', 'a.3', 'b.1', 'b.2'].map((id) => ({ ...row(id, 'ready'), key: id.split('.')[0] }));
+  const tried = [];
+  const out = await gradeEach(rows, {
+    grade: async (r) => { tried.push(r.id); if (r.key === 'a') throw apiError(422, 'no_questions'); return { status: 'graded', paper: paper(r.id, 'ready') }; },
+    readError, report: () => {}, limit: 1, group: (r) => r.key,
+  });
+  assert.deepEqual(tried, ['a.1', 'b.1', 'b.2']);
+  assert.deepEqual(out.closed, { a: { why: 'said no_questions', code: 'no_questions', left: 2 } });
+  assert.equal(out.left, 0);
+  assert.equal(gradedSummary(out),
+    '2 papers graded. 1 paper was not graded. 2 papers were left where an assignment could not be graded; it says why below.');
+
+  // A lost connection still ends everything.
+  const lost = await gradeEach(rows, {
+    grade: async () => { throw apiError(409, 'reconnect'); }, readError, report: () => {}, limit: 1, group: (r) => r.key,
+  });
+  assert.equal(lost.left, 4);
+  assert.deepEqual(lost.closed, {});
+  assert.ok(stopsAll(apiError(409, 'reconnect'), 'reconnect'));
+  assert.ok(!stopsAll(apiError(422, 'no_questions'), 'no_questions'));
+  assert.ok(stopsTheRest(apiError(409, 'setup_needed'), 'setup_needed'));
+});

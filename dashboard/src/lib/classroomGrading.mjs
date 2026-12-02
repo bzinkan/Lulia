@@ -68,25 +68,42 @@ export function workSummary(papers) {
   return parts.join(' · ');
 }
 
-// The next one would be refused for the same reason.
+// The next one would be refused for the same reason: every assignment's (the connection, the class)...
+const STOPS_ALL = new Set([
+  'disabled', 'disconnected', 'reconnect', 'stale', 'drive_required', 'class_not_found', 'classroom_roster_required',
+]);
+// ...or only this assignment's.
 const STOPS = new Set([
-  'disabled', 'disconnected', 'reconnect', 'stale', 'drive_required', 'unlinked_course', 'not_ours', 'class_not_found',
-  'classroom_roster_required', 'no_questions', 'assignment_not_found',
+  ...STOPS_ALL, 'unlinked_course', 'not_ours', 'no_questions', 'assignment_not_found', 'setup_needed', 'not_set_up',
 ]);
 
 export function stopsTheRest(error, code) {
   return !error?.status || error.status === 401 || STOPS.has(code);
 }
 
+/** Whether a failure means nothing else can be done now, whatever the assignment. */
+export function stopsAll(error, code) {
+  return !error?.status || error.status === 401 || STOPS_ALL.has(code);
+}
+
 /**
  * Grades the rows a few at a time. `grade(row)` returns what the server stored; `readError(error)`
  * gives { code, message }; `report(id, result)` hears about each. Stops when `stopped()` says so, or
- * when an error means the rest would fail too; what was not tried is left alone.
+ * when an error means the rest would fail too; what was not tried is left alone. With `group(row)`
+ * (several assignments at once), a failure that belongs to one assignment leaves only that one's
+ * other rows, kept in `closed` as {group: {why, code, left}}; the rest go on.
  */
-export async function gradeEach(rows, { grade, readError, report, stopped = () => false, limit = 3 }) {
+export async function gradeEach(rows, { grade, readError, report, stopped = () => false, limit = 3, group = null }) {
   const results = {};
   const queue = [...rows];
+  const closed = {};
   let ended = null;
+  function close(name, result) {
+    closed[name] = closed[name] || { why: result.why, code: result.code, left: 0 };
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      if (group(queue[i]) === name) { queue.splice(i, 1); closed[name].left += 1; }
+    }
+  }
   async function worker() {
     while (queue.length && !ended && !stopped()) {
       const row = queue.shift();
@@ -97,19 +114,22 @@ export async function gradeEach(rows, { grade, readError, report, stopped = () =
       } catch (error) {
         const { code, message } = readError(error);
         result = { state: 'failed', code, why: message };
-        if (stopsTheRest(error, code)) ended = ended || result;
+        if (group && !stopsAll(error, code)) {
+          if (stopsTheRest(error, code)) close(group(row), result);
+        } else if (stopsTheRest(error, code)) ended = ended || result;
       }
       results[row.id] = result;
       report(row.id, result);
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, rows.length) }, worker));
-  return { results, ended, left: queue.length };
+  return { results, ended, left: queue.length, closed };
 }
 
 /** What happened, in a sentence, when the grading ends. */
-export function gradedSummary({ results, ended, left }) {
+export function gradedSummary({ results, ended, left, closed = {} }) {
   const all = Object.values(results);
+  const shut = Object.values(closed).reduce((sum, c) => sum + c.left, 0);
   const done = all.filter((r) => r.state === 'done' && r.status !== 'unchanged');
   const same = all.filter((r) => r.state === 'done' && r.status === 'unchanged').length;
   const failed = all.filter((r) => r.state === 'failed').length;
@@ -118,6 +138,7 @@ export function gradedSummary({ results, ended, left }) {
   if (done.length) parts.push(`${plural(done.length, 'paper', 'papers')} graded${flagged ? `, ${flagged} of them ${flagged === 1 ? 'needs' : 'need'} you` : ''}.`);
   if (same) parts.push(`${plural(same, 'paper has', 'papers have')} not changed since ${same === 1 ? 'it was' : 'they were'} graded.`);
   if (failed) parts.push(`${plural(failed, 'paper was', 'papers were')} not graded.`);
+  if (shut) parts.push(`${plural(shut, 'paper was', 'papers were')} left where an assignment could not be graded; it says why below.`);
   if (left) parts.push(ended ? `Lulia stopped before the other ${left}: ${ended.why}` : `${left} left to grade.`);
   return parts.join(' ') || 'Nothing to grade.';
 }
@@ -170,4 +191,124 @@ export function scoresSummary(result) {
   if (result.sent) parts.push(`${plural(result.sent, 'score', 'scores')} sent to Classroom as ${result.sent === 1 ? 'a draft grade' : 'draft grades'}. Students see nothing until you return the work there.`);
   if (result.same) parts.push(`${plural(result.same, 'score was', 'scores were')} already there.`);
   return parts.join(' ') || 'No scores were sent.';
+}
+
+// ---------------------------------------------------------------------------
+// Grade several (Phase 146): many Classroom assignments in one pass, with the same steps as one,
+// in order: the teacher's own slides are set up (one chooser for every file), each key is checked,
+// every turned-in copy is chosen, and then all of them are graded. Nothing is graded before its key
+// is saved, and every grade is still a draft.
+// ---------------------------------------------------------------------------
+export const MAX_SEVERAL = 40;     // what the list shows for a class
+const ID = /^[A-Za-z0-9_-]+$/;
+
+/** An assignment's name in the address: "course.work". */
+export function workKey(item) {
+  return `${item.course_id}.${item.coursework_id}`;
+}
+
+/** The assignments an address names, in order, each once. Anything that is not a key is dropped. */
+export function readKeys(text) {
+  const keys = String(text || '').split(',').map((part) => part.trim())
+    .filter((key) => { const [course, work, more] = key.split('.'); return ID.test(course || '') && ID.test(work || '') && more === undefined; });
+  return [...new Set(keys)].slice(0, MAX_SEVERAL);
+}
+
+/** {course_id, coursework_id} of a key. */
+export function splitKey(key) {
+  const [course_id, coursework_id] = String(key).split('.');
+  return { course_id, coursework_id };
+}
+
+/** What Select all ticks: every assignment something was turned in for. */
+export function choosable(work) {
+  return (work || []).filter((item) => item.turned_in > 0).slice(0, MAX_SEVERAL);
+}
+
+function oncePer(items, by) {
+  const seen = new Set();
+  return items.filter((item) => { const k = by(item); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/**
+ * Where each chosen assignment is: `setup` (the teacher's own slides, never set up), `keys` (a key
+ * to check, once for assignments that share one) and `ready` (can be graded). Left-out ones are in none.
+ */
+export function severalStages(items, leftOut = {}) {
+  const kept = (items || []).filter((item) => !leftOut[workKey(item)]);
+  return {
+    setup: kept.filter((item) => item.setup === 'needed'),
+    keys: oncePer(kept.filter((item) => item.setup === 'key'), (item) => item.assignment_id || workKey(item)),
+    ready: kept.filter((item) => !item.setup),
+  };
+}
+
+/** One setup a slides file: assignments that give the same file share its key. */
+export function setupRuns(items) {
+  return oncePer((items || []).filter((item) => item.setup === 'needed'), (item) => item.file_id || workKey(item))
+    .map((item) => ({ ...item, id: workKey(item) }));
+}
+
+/** The slides files of the assignments not set up, for one chooser. */
+export function setupFiles(items) {
+  return [...new Set((items || []).filter((item) => item.setup === 'needed' && item.file_id).map((item) => item.file_id))];
+}
+
+// A setup that failed for one of these will fail again: the assignment is left out, saying why.
+const NOT_SETTABLE = new Set(['no_boxes', 'not_slides', 'not_ours', 'assignment_not_found', 'unlinked_course']);
+
+/** After the setups ran: which to leave out and why, and which Lulia still cannot open. */
+export function setupOutcome(results) {
+  const leftOut = {};
+  const unopened = [];
+  let made = 0;
+  for (const [key, result] of Object.entries(results || {})) {
+    if (result.state === 'done') made += 1;
+    else if (result.code === 'needs_file') unopened.push(key);
+    else if (NOT_SETTABLE.has(result.code)) leftOut[key] = result.why;
+  }
+  return { leftOut, unopened, made };
+}
+
+/** A list in parts of `size`: Google's chooser is opened on at most that many files at once. */
+export function inParts(list, size) {
+  const out = [];
+  for (let i = 0; i < (list || []).length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/** Every paper that can be graded now, across the assignments, each carrying its assignment's key. */
+export function severalRows(details, order = Object.keys(details || {})) {
+  return order.flatMap((key) => gradable(details?.[key]?.papers)
+    .map((row) => ({ ...row, id: `${key}.${row.id}`, key, submission: row.id })));
+}
+
+/** Every turned-in copy Google has not let Lulia open yet, across the assignments. */
+export function severalFiles(details) {
+  return [...new Set(Object.values(details || {}).flatMap((detail) => filesToChoose(detail?.papers)))];
+}
+
+/** Drafts with nothing flagged, across the assignments. */
+export function severalApprovable(details) {
+  return Object.values(details || {}).flatMap((detail) => approvable(detail?.papers));
+}
+
+/** What a chosen assignment's line says: { text, tone }. */
+export function severalLine(item, { detail, failed, closed, leftOut, notGraded = 0 } = {}) {
+  if (leftOut) return { text: leftOut === true ? 'Left out' : `Left out: ${leftOut}`, tone: 'grey' };
+  if (failed) return { text: failed, tone: 'red' };
+  if (item.setup === 'needed') return { text: 'Your own slides · set up first', tone: 'amber' };
+  if (item.setup === 'key') return { text: 'Check the key', tone: 'amber' };
+  if (closed) return { text: `Stopped: ${closed.why}`, tone: 'red' };
+  if (!detail) return { text: 'Reading who turned it in…', tone: 'grey' };
+  const papers = detail.papers || [];
+  const parts = [workSummary(papers)];
+  const toChoose = papers.filter((p) => p.status === 'needs_file').length;
+  const toGrade = gradable(papers).length;
+  const needsYou = papers.filter((p) => p.paper?.review_state === 'needs_you').length;
+  if (toChoose) parts.push(`${plural(toChoose, 'copy', 'copies')} to choose`);
+  if (toGrade) parts.push(`${toGrade} to grade`);
+  if (needsYou) parts.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
+  if (notGraded) parts.push(`${notGraded} not graded: open it to see why`);
+  return { text: parts.join(' · '), tone: notGraded || needsYou ? 'amber' : toChoose || toGrade ? 'teal' : 'green' };
 }

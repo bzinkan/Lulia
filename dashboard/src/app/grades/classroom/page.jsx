@@ -2,10 +2,11 @@
 // Grade from Classroom (Phase 126). Student slides the class turned in on Google Classroom: pick the assignment, let
 // Lulia open the turned-in copies (Google asks the teacher to choose them), and each copy becomes a draft grade to
 // review and approve. Approved scores can go back to Classroom as draft grades.
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, FolderOpen, KeyRound, Loader2, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, FolderOpen, KeyRound, ListChecks, Loader2, RefreshCw, Send } from 'lucide-react';
+import GradeSeveral from '@/components/grading/GradeSeveral';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -13,7 +14,8 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  approvable, filesToChoose, gradable, gradeEach, gradedSummary, rowState, scoresSummary, unsent, workLine, workSummary,
+  MAX_SEVERAL, approvable, choosable, filesToChoose, gradable, gradeEach, gradedSummary, readKeys, rowState, scoresSummary, unsent,
+  workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
@@ -65,7 +67,9 @@ function Connect({ text, label, onPress, busy }) {
   );
 }
 
-function WorkList({ data, onOpen }) {
+function WorkList({ data, onOpen, onGradeSeveral }) {
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState(() => new Set());
   if (!data.linked) {
     return (
       <Note>
@@ -81,29 +85,88 @@ function WorkList({ data, onOpen }) {
       </Note>
     );
   }
+  const all = choosable(data.work).map(workKey);
+  const everyOne = all.length > 0 && all.every((key) => chosen.has(key));
+  const toggle = (key) => setChosen((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const go = () => onGradeSeveral(data.work.map(workKey).filter((key) => chosen.has(key)).slice(0, MAX_SEVERAL));
   return (
-    <ul className="space-y-2">
-      {data.work.map((item) => (
-        <li key={`${item.course_id}.${item.coursework_id}`}>
-          <button type="button" onClick={() => onOpen(item)} className="w-full text-left p-4 flex flex-wrap items-center gap-3" style={card}>
-            <span className="flex-1 min-w-[220px]">
-              <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
-              <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
-            </span>
-            <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
-              <b style={heading}>{item.turned_in}</b> of {item.total} turned in
-              <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
-                {workLine(item)}
+    <>
+      {data.work.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <p className="flex-1 text-[13px]" style={{ color: 'var(--text-mid)' }}>
+            {picking ? 'Tick the assignments to grade together.' : `${data.work.length} assignments`}
+          </p>
+          {picking ? (
+            <>
+              <button type="button" className={second} style={secondStyle} disabled={!all.length}
+                onClick={() => setChosen(everyOne ? new Set() : new Set(all))}>
+                {everyOne ? 'Clear' : `Select all with work turned in (${all.length})`}
+              </button>
+              <button type="button" className={second} style={secondStyle} onClick={() => { setPicking(false); setChosen(new Set()); }}>Cancel</button>
+            </>
+          ) : (
+            <button type="button" className={second} style={secondStyle} onClick={() => setPicking(true)}>
+              <ListChecks className="w-4 h-4" aria-hidden /> Grade several
+            </button>
+          )}
+        </div>
+      )}
+      <ul className="space-y-2">
+        {data.work.map((item) => {
+          const key = workKey(item);
+          const inside = (
+            <>
+              {picking && (
+                <input type="checkbox" checked={chosen.has(key)} onChange={() => toggle(key)} className="w-4 h-4"
+                  aria-label={`Grade ${item.title}`} />
+              )}
+              <span className="flex-1 min-w-[220px]">
+                <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
+                <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
               </span>
-            </span>
+              <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
+                <b style={heading}>{item.turned_in}</b> of {item.total} turned in
+                <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
+                  {workLine(item)}
+                </span>
+              </span>
+            </>
+          );
+          return (
+            <li key={key}>
+              {picking ? (
+                <label className="w-full p-4 flex flex-wrap items-center gap-3 cursor-pointer"
+                  style={{ ...card, ...(chosen.has(key) ? { borderColor: 'var(--coral)' } : {}) }}>
+                  {inside}
+                </label>
+              ) : (
+                <button type="button" onClick={() => onOpen(item)} className="w-full text-left p-4 flex flex-wrap items-center gap-3" style={card}>
+                  {inside}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {picking && (
+        <div className="sticky bottom-4 mt-4 p-3 flex flex-wrap items-center gap-3" style={{ ...card, boxShadow: '0 6px 24px rgba(0,0,0,0.12)' }}>
+          <p className="flex-1 text-[13px]" style={heading}>
+            {chosen.size ? <><b>{chosen.size}</b> chosen. Your own slides are set up first, then everything is graded together.</> : 'Nothing chosen yet.'}
+          </p>
+          <button type="button" className={primary} disabled={!chosen.size} onClick={go}>
+            <CheckCircle className="w-4 h-4" aria-hidden /> Grade the {chosen.size || ''} chosen
           </button>
-        </li>
-      ))}
-    </ul>
+        </div>
+      )}
+    </>
   );
 }
 
-function Work({ classId, courseId, workId, onBack, onAllow }) {
+function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classroom assignments' }) {
   const path = `/classroom/work/${encodeURIComponent(courseId)}/${encodeURIComponent(workId)}`;
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState(null);       // { code, message }
@@ -192,7 +255,7 @@ function Work({ classId, courseId, workId, onBack, onAllow }) {
 
   const back = (
     <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
-      <ArrowLeft className="w-4 h-4" aria-hidden /> Classroom assignments
+      <ArrowLeft className="w-4 h-4" aria-hidden /> {backLabel}
     </button>
   );
 
@@ -366,7 +429,15 @@ function ClassroomGradingInner() {
   const [connecting, setConnecting] = useState(false);
   const courseId = params.get('course');
   const workId = params.get('work');
-  const open = Boolean(courseId && workId);
+  const several = useMemo(() => readKeys(params.get('several')), [params]);
+  const open = Boolean(courseId && workId) || several.length > 0;
+  const toList = () => router.push('/grades/classroom');
+  const toSeveral = (keys, replace = false) => {
+    if (!keys.length) { toList(); return; }
+    const url = `/grades/classroom?several=${encodeURIComponent(keys.join(','))}`;
+    if (replace) router.replace(url); else router.push(url);
+  };
+  const toWork = (item, from = []) => router.push(`/grades/classroom?course=${encodeURIComponent(item.course_id)}&work=${encodeURIComponent(item.coursework_id)}${from.length ? `&several=${encodeURIComponent(from.join(','))}` : ''}`);
 
   useEffect(() => { loadGoogleProviders().then(setProviders); }, []);
 
@@ -401,9 +472,13 @@ function ClassroomGradingInner() {
   else if (!classroom?.enabled || !drive?.enabled) body = <Note>Grading from Google Classroom is not available here.</Note>;
   else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the student slides your class turned in there." />;
   else if (!drive.connected) body = <Connect label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the copies you choose." />;
-  else if (open && activeClassId) {
+  else if (courseId && workId && activeClassId) {
     body = <Work key={`${activeClassId}.${courseId}.${workId}`} classId={activeClassId} courseId={courseId} workId={workId}
-      onBack={() => router.push('/grades/classroom')} onAllow={allow} />;
+      onBack={several.length ? () => toSeveral(several) : toList} onAllow={allow}
+      backLabel={several.length ? `The ${several.length} you chose` : undefined} />;
+  } else if (several.length && activeClassId) {
+    body = <GradeSeveral key={activeClassId} classId={activeClassId} keys={several} onBack={toList}
+      onOpen={(item) => toWork(item, several)} onKeys={(keys) => toSeveral(keys, true)} onAllow={allow} />;
   } else if (error) body = <Note tone="bad">{error.message}</Note>;
   else if (!data) {
     body = (
@@ -412,7 +487,7 @@ function ClassroomGradingInner() {
       </p>
     );
   } else {
-    body = <WorkList data={data} onOpen={(item) => router.push(`/grades/classroom?course=${encodeURIComponent(item.course_id)}&work=${encodeURIComponent(item.coursework_id)}`)} />;
+    body = <WorkList data={data} onOpen={(item) => toWork(item)} onGradeSeveral={(keys) => toSeveral(keys)} />;
   }
 
   return (
