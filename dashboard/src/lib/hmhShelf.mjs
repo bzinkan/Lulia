@@ -67,7 +67,7 @@ export function searchUnits(units, query) {
   return (units || []).map((unit) => {
     const place = [unit.program, unit.group, unitName(unit)].join(' ');
     const lessons = unit.lessons.filter((l) => has([place, l.label, l.title, l.i_can,
-      ...l.target_standards.map((s) => s.code), ...l.review_standards.map((s) => s.code), ...l.days.map((d) => d.title)]
+      ...(l.standards || []).flatMap((s) => [s.code, s.description]), ...l.target_standards.map((s) => s.code), ...l.review_standards.map((s) => s.code), ...l.days.map((d) => d.title)]
       .filter(Boolean).join(' ').toLowerCase()));
     return { ...unit, lessons };
   }).filter((unit) => unit.lessons.length);
@@ -85,9 +85,10 @@ export function daysText(days, today) {
   return `${coming.length ? '' : 'Taught '}${list}${more > 0 ? ` (${count(more, 'other day')})` : ''}`;
 }
 
-/** How many of a unit's standards the teacher has marked as taught, each code once. */
+/** How many of a unit's standards of this class's grade the teacher has marked as taught, each code once. */
 export function unitTaught(unit) {
-  const codes = new Map(unit.lessons.flatMap((l) => l.target_standards).map((s) => [s.code, s.taught]));
+  const own = (l) => (l.standards ? l.standards.filter((s) => s.own) : l.target_standards);
+  const codes = new Map(unit.lessons.flatMap(own).map((s) => [s.code, s.taught]));
   return { total: codes.size, taught: [...codes.values()].filter(Boolean).length };
 }
 
@@ -99,4 +100,68 @@ export function receiptText(name, tally) {
     read && `${listed ? read : count(read, 'lesson')} read for I Can and standards${standards < read ? ` (${standards} with standards)` : ''}`,
     skipped && `${count(skipped, 'page')} not saved`].filter(Boolean);
   return parts.length ? `${listed || read ? 'Saved to ' : ''}${name}: ${parts.join(', ')}.` : '';
+}
+
+// ---- Which of the lessons are this class's grade (Phase 132) ----
+
+/** "6th grade", "kindergarten", "grades 9-12". */
+export function gradeName(grade) {
+  const g = String(grade ?? '').trim();
+  if (!g) return '';
+  if (g.toUpperCase() === 'K') return 'kindergarten';
+  if (!/^\d+$/.test(g)) return `grades ${g}`;
+  const n = Number(g);
+  const end = n % 100 >= 11 && n % 100 <= 13 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th';
+  return `${n}${end} grade`;
+}
+
+/** The units with only the lessons of one place: "own" (this class's grade), "other" (another grade's), "none" (no standard
+ * of the state's) or "open" (not matched yet). Units left empty are out. */
+export function unitsIn(units, place) {
+  return (units || []).map((unit) => ({ ...unit, lessons: unit.lessons.filter((l) => (l.place || 'open') === place) })).filter((unit) => unit.lessons.length);
+}
+
+/** True when nothing has been matched, so the list is shown as the book has it. */
+export const unmatched = (fit) => !fit || !(fit.own + fit.other + fit.none);
+
+/** "12 are Ohio 6th grade · 48 are for other grades · 10 have no Ohio standard". Nothing is said about a zero but the class's own. */
+export function fitLine(fit, grade, state) {
+  if (unmatched(fit)) return '';
+  const is = (n) => (n === 1 ? 'is' : 'are');
+  return [`${fit.own} ${is(fit.own)} ${state} ${gradeName(grade)}`,
+    fit.other && `${fit.other} ${is(fit.other)} for other grades`,
+    fit.none && `${fit.none} ${fit.none === 1 ? 'has' : 'have'} no ${state} standard`,
+    fit.open && `${fit.open} not matched yet`].filter(Boolean).join(' · ');
+}
+
+/** The units of one program whose number is shared by several ("Unit 1" in three disciplines): their name says more. */
+export function sharedLabels(units) {
+  const names = new Map();
+  for (const unit of units || []) {
+    const at = [unit.program, unit.group, unit.label].join('|');
+    names.set(at, (names.get(at) || new Set()).add(unit.name));
+  }
+  return new Set([...names].filter(([, set]) => set.size > 1).map(([at]) => at));
+}
+
+/** A unit's heading and the small words under it. */
+export function unitHeading(unit, shared) {
+  const twice = unit.name && shared?.has([unit.program, unit.group, unit.label].join('|'));
+  return twice ? { title: unit.name, under: unit.label } : { title: unitName(unit), under: '' };
+}
+
+/** Whose standards these are, over the list of them. */
+export function standardsSaid(lesson, state) {
+  if (!lesson.standards.length) return lesson.standards_from === 'lulia' ? `No ${state} standard covers this lesson` : `${state} standards`;
+  if (lesson.standards_from === 'teacher') return `${state} standards you chose`;
+  return lesson.standards_from === 'lulia' ? `${state} standards, matched by Lulia` : `${state} standards, from HMH`;
+}
+
+/** What to know before making something from a lesson that is not this class's grade. */
+export function lessonNote(lesson, state) {
+  if (lesson.place === 'other') {
+    const grades = (lesson.grades || []).map(gradeName).filter(Boolean);
+    return `${state} teaches this in ${grades.length ? grades.join(' and ') : 'another grade'}. Lulia will keep it at a ${gradeName(lesson.class_grade)} level.`;
+  }
+  return lesson.place === 'none' ? `No ${state} standard covers this lesson, so what Lulia makes carries no standard.` : '';
 }

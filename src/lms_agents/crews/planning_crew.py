@@ -31,7 +31,7 @@ from src.lms_agents.tools.pedagogy_director import (
 from src.lms_agents.config.feature_flags import generation_enabled, material_source
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
-from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, textbook_sheets, week_focus, week_materials
+from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, sheet_level, textbook_sheets, week_focus, week_materials
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.student_slides import WRITER_NOTE as STUDENT_SLIDES_NOTE
 
@@ -160,6 +160,11 @@ def _get_standards_for_codes(codes: list[str], teacher_id: str) -> list[dict]:
     return rows
 
 
+RIGOR_RULE = """- RIGOR (grade-level DOK): procedures must require ANALYSIS and EVALUATION, not identification or recall.
+  Replace "identify/list/find" with "analyze how/why", "evaluate the effectiveness of", "construct an argument
+  that", "weigh competing interpretations". Hit the exact cognitive demand in each standard's wording."""
+
+
 def run_planner(
     class_id: str,
     teacher_id: str,
@@ -178,6 +183,7 @@ def run_planner(
     materials_by_lesson: bool = False,
     print_look: str | None = None,
     question_counts: dict | None = None,
+    level: str | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -295,6 +301,12 @@ def run_planner(
                     + pacing_week.last_week_section(last_week)
                     + (f"\nTeacher's note (within the scheduled lessons): {hidden_note}" if hidden_note else "")
                 )
+                borrowed = list(dict.fromkeys(code for ref in focus["pacing_days"].values() for code in ref.get("borrowed_standards") or []))
+                if borrowed:
+                    # A book for several grades has lessons the state teaches in another one (Phase 132).
+                    pacing_prompt += (
+                        f"\n{', '.join(borrowed)}: the state teaches these in another grade, and this class is grade {grade}. Teach such "
+                        f"a lesson at grade {grade}'s level: its first ideas only, with grade {grade} words, numbers and reading.")
         finally:
             roster_cur.close()
             roster_conn.close()
@@ -454,6 +466,10 @@ def run_planner(
         f"When a Pedagogy Brief is provided, the lesson_plan_spec section is AUTHORITATIVE — your daily procedures "
         f"must match its phase structure, transition cadence, and manipulatives requirement."
     )
+    level = sheet_level.clean(level) or sheet_level.DEFAULT
+    if level_line := sheet_level.planner_line(level):
+        system += " " + level_line
+    rigor_rule = sheet_level.PLANNER_RIGOR.get(level) or RIGOR_RULE
 
     counts = sheet_counts.clean_counts(question_counts, grade, subject) if materials_by_lesson else None
     focus_prompt = week_focus.prompt_section(focus, hidden_note) if focus else ""
@@ -588,9 +604,7 @@ NON-NEGOTIABLE QUALITY REQUIREMENTS (a plan that violates any of these is reject
 - NAMED CONTENT: every day must name the SPECIFIC text/work/problem set it uses (a real, grade-appropriate,
   and where relevant culturally diverse selection). For ELA name the actual reading (title + author); for
   math/science name the concrete problem types or scenario. Never reference an unnamed "their text" or "excerpt".
-- RIGOR (grade-level DOK): procedures must require ANALYSIS and EVALUATION, not identification or recall.
-  Replace "identify/list/find" with "analyze how/why", "evaluate the effectiveness of", "construct an argument
-  that", "weigh competing interpretations". Hit the exact cognitive demand in each standard's wording.
+{rigor_rule}
 - TEACHER MODELING: every lesson's Direct Instruction must include an explicit MODELED example (worked example,
   think-aloud, or exemplar of the target skill) BEFORE students practice it — e.g., model moving from a textual
   technique to a thematic claim, or from a word problem to an equation.
@@ -663,7 +677,7 @@ Respond with ONLY the JSON object."""
 
     # The day's shape is held by code, and a revision keeps it (Phase 84).
     shape = {"period": period_len, "include": list(material_types or []), "by_lesson": materials_by_lesson,
-             "grouping": list(grouping or []), "print_look": print_look or "retro_earth"}
+             "grouping": list(grouping or []), "print_look": print_look or "retro_earth", "level": level}
     if materials_by_lesson:
         shape["counts"] = counts
     plan_data["day_shape"] = shape
@@ -999,6 +1013,7 @@ def _build_plan_work_orders(
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
     counts = (plan_data.get("day_shape") or {}).get("counts")
+    level = (plan_data.get("day_shape") or {}).get("level")      # how hard the class's work is (Phase 132)
     from src.lms_agents.tools.teacher_guide import lesson_of
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     for dp in plan_data.get("daily_plans", []):
@@ -1062,6 +1077,10 @@ def _build_plan_work_orders(
                     work_order["lesson_step"] = step[:600]
             # A sheet with a job of its own, or one in place of a textbook's piece (Phase 127).
             textbook_sheets.mark(work_order, week_materials.kind_of(wo), dp.get("pacing_lesson"))
+            sheet_level.apply(work_order, level)
+            book = (dp.get("pacing_lesson") or {}).get("textbook") if paced else None
+            if isinstance(book, dict) and book.get("key") and template != "warm_up":      # a warm-up is on the lesson before
+                work_order["textbook_lesson"] = {"key": book["key"], "title": book.get("title") or ""}
             if template == "teacher_guide":
                 # Written from the day's own plan, for the teacher (Phase 119).
                 work_order["lesson"] = lesson_of(dp)

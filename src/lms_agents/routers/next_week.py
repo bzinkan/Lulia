@@ -18,7 +18,8 @@ from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_pla
 from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
-    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, textbook_match, week_recap, week_replace,
+    lesson_standards, pack_changes, pacing_week, practice_sites, sheet_counts, sheet_level, textbook_match, week_recap,
+    week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
@@ -88,6 +89,7 @@ class ClassSettingsRequest(BaseModel):
     question_counts: QuestionCounts | None = None                 # Phase 109: how many questions each sheet has
     materials: list[Literal["warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides"]] | None = Field(
         default=None, min_length=1, max_length=5)                  # Phase 117: what Next Week makes for this class
+    level: Literal["easier", "on_grade", "challenge"] | None = None    # Phase 132: how hard this class's work is
 
 
 class SlidesRequest(BaseModel):
@@ -340,6 +342,8 @@ def _class_settings(cls: dict) -> dict:
         "hmh_use": prefs.get("hmh_use") if prefs.get("hmh_use") in HMH_USES else "print",
         "question_counts": sheet_counts.clean_counts(prefs.get("question_counts"), cls.get("grade_level"), cls.get("subject")),
         "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
+        "level": sheet_level.of_prefs(prefs),
+        "level_choices": sheet_level.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
 
@@ -365,6 +369,13 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('print_look', %s::text), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.print_look, req.class_id, teacher_id),
+            )
+        if req.level is not None:
+            cur.execute(
+                """UPDATE classes SET template_prefs = COALESCE(template_prefs, '{}'::jsonb)
+                          || jsonb_build_object('level', %s::text), updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (req.level, req.class_id, teacher_id),
             )
         if req.grouping is not None:
             cur.execute(
@@ -620,6 +631,7 @@ def preview_next_week(
         materials_by_lesson=True,
         print_look=req.print_look or _class_settings(cls)["print_look"],
         question_counts=_class_settings(cls)["question_counts"],
+        level=_class_settings(cls)["level"],
     )
     if result.get("error"):
         return JSONResponse(result, status_code=409 if result.get("pacing_conflict") else 400)

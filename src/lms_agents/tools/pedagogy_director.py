@@ -561,6 +561,9 @@ for review. The curriculum_context section of your brief should reflect this."""
     else:
         curriculum_section = "\n\nCURRICULUM POSITION: (no curriculum set for this class — generate from standards alone)\n"
 
+    from src.lms_agents.tools import grade_line, sheet_level
+    limits = grade_line.writer_block(curriculum_output.get("grade_line")) + sheet_level.writer_block(work_order)
+
     return f"""Generate a Pedagogy Brief for the following assignment request.
 
 WORK ORDER:
@@ -572,6 +575,7 @@ WORK ORDER:
 {topic_rule}
 {standards_label}
 {standards_text}
+{limits}
 {kb_section}
 {class_section}
 {curriculum_section}

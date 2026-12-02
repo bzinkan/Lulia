@@ -37,7 +37,8 @@ def get_db():
 
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
-TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard")
+TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard",
+                "from_lesson")
 
 
 class TurnRequest(BaseModel):
@@ -56,6 +57,8 @@ class TurnRequest(BaseModel):
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
     no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
+    lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
+    file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
 
 
@@ -130,6 +133,7 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
+            lesson_key=req.lesson_key, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
         )
     except orch.CreateError as exc:

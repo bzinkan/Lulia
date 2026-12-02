@@ -1414,6 +1414,17 @@ CREATE TABLE IF NOT EXISTS class_week_recaps (
     PRIMARY KEY (class_id, week_start)
 );
 
+-- Which of the state's standards each HMH lesson teaches (Phase 132, alembic 0058): Lulia's match or the teacher's choice.
+CREATE TABLE IF NOT EXISTS class_textbook_standards (
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    lesson_key TEXT NOT NULL,
+    codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source TEXT NOT NULL CHECK (source IN ('lulia', 'teacher')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (class_id, lesson_key)
+);
+
 -- The practice sites a teacher added for Next Week (Phase 82, alembic 0038).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS practice_sites JSONB NOT NULL DEFAULT '[]'::jsonb;
 

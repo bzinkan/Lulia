@@ -29,6 +29,7 @@ import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandar
 import { weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
+import { LEVELS } from '@/lib/makeChoices.mjs';
 import { iso, mondayOf, planningWeek, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -226,6 +227,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [periodLength, setPeriodLength] = useState(null);
   const [grouping, setGrouping] = useState([]);
   const [printLook, setPrintLook] = useState('retro_earth');
+  const [level, setLevel] = useState('on_grade');
   const [counts, setCounts] = useState(null);
   const [hmhUse, setHmhUse] = useState('print');
   const [hmhNote, setHmhNote] = useState('');
@@ -297,6 +299,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         setPeriodLength(data.class_settings.period_length_minutes);
         setGrouping(data.class_settings.grouping || []);
         setPrintLook(data.class_settings.print_look || 'retro_earth');
+        setLevel(data.class_settings.level || 'on_grade');
         setCounts(data.class_settings.question_counts || null);
         setHmhUse(data.class_settings.hmh_use || 'print');
         setCountChoices(data.class_settings.question_choices || {});
@@ -638,6 +641,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
     if (change.print_look) setPrintLook(change.print_look);
+    if (change.level) setLevel(change.level);
     if (change.hmh_use) setHmhUse(change.hmh_use);
     if (change.question_counts) setCounts(prev => ({ ...prev, ...change.question_counts }));
     try {
@@ -648,6 +652,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       setPeriodLength(saved.period_length_minutes);
       setGrouping(saved.grouping || []);
       setPrintLook(saved.print_look || 'retro_earth');
+      setLevel(saved.level || 'on_grade');
       setCounts(saved.question_counts || null);
       setHmhUse(saved.hmh_use || 'print');
       if (change.hmh_use) await reloadLessons();
@@ -1159,6 +1164,17 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </span>
             </fieldset>
           )}
+          <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
+            Level
+            <select value={level} disabled={planningBusy} onChange={e => saveClassSettings({ level: e.target.value })}
+              className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
+              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+            </select>
+            <span className="block mt-1 font-normal text-[11px]">
+              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class; the next preview you build is planned at it.
+            </span>
+          </label>
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}

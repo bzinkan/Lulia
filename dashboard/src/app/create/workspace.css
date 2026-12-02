@@ -96,8 +96,10 @@
   .cw-layout, .cw-viewing { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 639px) {
-  .cw-toolbar { padding: 9px 10px; gap: 6px; }
-  .cw-toolbar select { max-width: 43%; }
+  .cw-toolbar { padding: 9px 10px; gap: 6px; flex-wrap: wrap; }
+  .cw-toolbar select { max-width: 46%; }
+  .cw-toolbar label { flex-basis: 100%; }
+  .cw-new { margin-left: 0; }
   .cw-button { padding: 7px 8px; }
   .cw-new { font-size: 12px; }
   .cw-layout { padding: 9px; }

@@ -10,6 +10,8 @@ import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
 import OwnUnitsDialog, { gradeLabel } from '@/components/OwnUnitsDialog';
 import HmhShelf from '@/components/curriculum/HmhShelf';
+import LessonPanel from '@/components/curriculum/LessonPanel';
+import StandardPanel from '@/components/curriculum/StandardPanel';
 import OwnStandards from '@/components/curriculum/OwnStandards';
 import StateStandards from '@/components/curriculum/StateStandards';
 import PacingMap from '@/components/curriculum/PacingMap';
@@ -30,12 +32,6 @@ function plainError(error) {
   } catch {
     return fallback;
   }
-}
-
-function shortDate(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 // My Plan is the one plan Next Week follows; every other tab is something it can draw from (Phase 124).
@@ -115,6 +111,7 @@ function Curriculum() {
       setDetail((now) => (openRef.current === code ? got : now));
     } catch (e) { if (openRef.current === code) setStandardError(plainError(e)); }
   }
+  const [openLesson, setOpenLesson] = useState(null);  // the open HMH lesson (Phase 132)
   const openRef = useRef(null);
   function openPanel(code) {
     setStandardError('');
@@ -156,6 +153,7 @@ function Curriculum() {
 
   useEffect(() => {
     setOpenCode(null);
+    setOpenLesson(null);
     setOwnUnits(null);
     setStandardError('');
     setShowGenerate(false);
@@ -387,7 +385,8 @@ function Curriculum() {
       <div id="curriculum-panel-hmh" role="tabpanel" aria-labelledby="curriculum-tab-hmh" hidden={tab !== 'hmh'}>
         {tab === 'hmh' && (
           <HmhShelf key={activeClassId} classId={activeClassId} className={activeClass?.name} shelf={hmh.shelf} error={hmh.error} onRetry={() => loadHmh()}
-            onOpen={openPanel} onPlanned={(shelf) => { setHmh({ classId: activeClassId, shelf, error: '' }); setPlanVersion(n => n + 1); setMarks(n => n + 1); }} />
+            onOpenLesson={(key) => { setStandardError(''); setOpenLesson(key); }} onShelf={(shelf) => { setHmh({ classId: activeClassId, shelf, error: '' }); setMarks(n => n + 1); }}
+            onPlanned={(shelf) => { setHmh({ classId: activeClassId, shelf, error: '' }); setPlanVersion(n => n + 1); setMarks(n => n + 1); }} />
         )}
       </div>
 
@@ -405,7 +404,7 @@ function Curriculum() {
         )}
       </div>
 
-      {standardError && !openCode && tab !== 'plan' && (
+      {standardError && !openCode && !openLesson && tab !== 'plan' && (
         <p role="alert" className="mt-3 text-[13px] rounded-lg px-3 py-2" style={{ background: 'var(--red-bg, #FEF2F2)', color: 'var(--red, #B91C1C)' }}>{standardError}</p>
       )}
 
@@ -928,137 +927,13 @@ function Curriculum() {
       )}
       </div>
 
-      {/* One standard: what it says, its sheets, and whether it is taught */}
       {openStandard && (
-        <div
-          className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
-          onClick={() => setOpenCode(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="standard-title"
-            className="rounded-card p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto"
-            style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2 mb-3">
-              <span
-                className="text-[12px] font-mono font-bold px-2 py-0.5 rounded"
-                style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}
-              >
-                {openStandard.code}
-              </span>
-              {openUnitName && (
-                <span className="text-[12px] truncate" style={{ color: 'var(--text-light)' }}>{openUnitName}</span>
-              )}
-              {openStandard.other_grade && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
-                  {gradeLabel(openStandard.grade_level)}
-                </span>
-              )}
-            </div>
-            <h3 id="standard-title" className="font-serif text-[19px] leading-snug mb-5" style={{ color: 'var(--text-dark)' }}>
-              {openStandard.loading ? 'Loading…' : openStandard.description || "Lulia doesn't have the wording for this standard yet."}
-            </h3>
-
-            {openStandard.taught ? (
-              <div
-                className="flex items-center gap-2 rounded-xl px-3 py-2.5 mb-5"
-                style={{ background: 'var(--green-bg, #DCFCE7)' }}
-              >
-                <Check className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--green-text, #16A34A)' }} />
-                <span className="flex-1 text-[13px] font-semibold" style={{ color: 'var(--green-text, #16A34A)' }}>
-                  Taught {shortDate(openStandard.taught_at)}
-                </span>
-                <button
-                  type="button"
-                  disabled={markingCode === openStandard.code}
-                  onClick={() => setStandardTaught(openStandard.code, false)}
-                  className="text-[12px] font-semibold underline disabled:opacity-50"
-                  style={{ color: 'var(--text-mid)' }}
-                >
-                  Undo
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={markingCode === openStandard.code}
-                onClick={() => setStandardTaught(openStandard.code, true)}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px] text-white mb-5 disabled:opacity-50"
-                style={{ background: 'var(--sage)' }}
-              >
-                {markingCode === openStandard.code
-                  ? <Loader2 className="w-4 h-4 animate-spin" />
-                  : <Check className="w-4 h-4" />}
-                Mark as taught
-              </button>
-            )}
-
-            <div className="text-[12px] font-semibold mb-2" style={{ color: 'var(--text-mid)' }}>
-              Sheets for this standard
-            </div>
-            {openStandard.sheets.length > 0 ? (
-              <div className="space-y-2 mb-5">
-                {openStandard.sheets.map(sheet => (
-                  <Link
-                    key={sheet.assignment_id}
-                    href={`/assignments/${sheet.assignment_id}`}
-                    className="flex items-center gap-2 rounded-xl px-3 py-2"
-                    style={{ background: 'white', border: '1px solid var(--border)' }}
-                  >
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-[13px] font-bold truncate" style={{ color: 'var(--text-dark)' }}>{sheet.title}</span>
-                      <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
-                        {[sheet.template_label, shortDate(sheet.created_at)].filter(Boolean).join(' · ')}
-                      </span>
-                    </span>
-                    <ChevronRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--text-light)' }} />
-                  </Link>
-                ))}
-                {openStandard.sheets_count > openStandard.sheets.length && (
-                  <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-                    And {openStandard.sheets_count - openStandard.sheets.length} more
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="text-[13px] mb-5" style={{ color: 'var(--text-light)' }}>No sheets yet.</p>
-            )}
-
-            {openStandard.hmh?.length > 0 && (
-              <p className="text-[13px] mb-5" style={{ color: 'var(--text-mid)' }}>
-                <b style={{ color: 'var(--text-dark)' }}>In HMH:</b>{' '}
-                {openStandard.hmh.slice(0, 6).map(h => [h.unit, h.label, h.title].filter(Boolean).join(' · ')).join('; ')}
-                {openStandard.hmh.length > 6 && ` and ${openStandard.hmh.length - 6} more`}
-              </p>
-            )}
-
-            {standardError && (
-              <p role="alert" className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--red-bg, #FEF2F2)', color: 'var(--red, #B91C1C)' }}>
-                {standardError}
-              </p>
-            )}
-
-            <div className="flex gap-3">
-              <Link
-                href={`/create?class=${encodeURIComponent(activeClassId)}&standard=${encodeURIComponent(openStandard.code)}`}
-                className="action-primary flex-1 py-2.5 rounded-xl font-semibold text-[14px] text-center"
-              >
-                Make a sheet
-              </Link>
-              <button
-                type="button"
-                onClick={() => setOpenCode(null)}
-                className="px-4 py-2.5 rounded-xl font-semibold text-[14px]"
-                style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <StandardPanel classId={activeClassId} standard={openStandard} unitName={openUnitName} error={standardError} marking={markingCode}
+          onMark={setStandardTaught} onClose={() => setOpenCode(null)} />
+      )}
+      {openLesson && (
+        <LessonPanel classId={activeClassId} lessonKey={openLesson} version={marks} marking={markingCode} error={standardError}
+          onMark={setStandardTaught} onChanged={() => { loadHmh({ quiet: true }); setMarks(n => n + 1); }} onClose={() => setOpenLesson(null)} />
       )}
     </div>
   );
