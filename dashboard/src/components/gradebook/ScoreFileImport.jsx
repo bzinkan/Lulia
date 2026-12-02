@@ -1,0 +1,363 @@
+'use client';
+// Import scores from a file (Phase 137): any site's report, downloaded as CSV or Excel. The server reads it with plain
+// code and pairs names with the class list where it can tell; the teacher checks the columns and the pairs, and only
+// then is anything stored. The import carries Lulia's student IDs and the scores, never a name.
+import { useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { FileSpreadsheet, FileUp, Loader2, X } from 'lucide-react';
+import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { CATEGORY_LABELS, CATEGORY_ORDER } from '@/lib/gradebook.mjs';
+import {
+  SITES, columnPreview, importBody, importProblems, percent, pointsFor, startingColumns, startingPairs, takenBy,
+} from '@/lib/scoreFile.mjs';
+
+const input = 'w-full px-2.5 py-1.5 rounded-lg text-[13px] outline-none';
+const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
+const th = 'text-left text-[11px] font-extrabold uppercase tracking-wide px-2 py-1.5';
+
+function problem(e) {
+  const text = String(e?.message || e || '');
+  try {
+    const detail = JSON.parse(text.replace(/^API \d+: /, ''))?.detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg.replace(/^Value error, /, '');
+  } catch { /* not JSON */ }
+  return 'That did not work. Try again.';
+}
+
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function readFile(classId, file, scoreColumn) {
+  const form = new FormData();
+  form.append('file', file);
+  if (scoreColumn !== null && scoreColumn !== undefined) form.append('score_column', String(scoreColumn));
+  const res = await fetch(`${API_BASE}/api/v1/gradebook/classes/${classId}/score-file/read`, {
+    method: 'POST', body: form, headers: { Authorization: `Bearer ${getAuthToken()}` },
+  });
+  if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+function Problem({ text, classId }) {
+  if (!text) return null;
+  return (
+    <p className="mt-3 p-2.5 rounded-lg text-[12.5px]" style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid #EF4444', color: '#B91C1C' }}>
+      {text}
+      {/Add from IXL/.test(text) && <> <Link href={`/grades/ixl?class=${encodeURIComponent(classId)}`} className="font-extrabold underline">Open Add from IXL</Link></>}
+    </p>
+  );
+}
+
+function Range({ preview }) {
+  if (!preview.scores) return <span>No scores for your students</span>;
+  const span = preview.low === preview.high ? percent(preview.low) : `${percent(preview.low)} to ${percent(preview.high)}`;
+  return (
+    <span>
+      {preview.scores} {preview.scores === 1 ? 'score' : 'scores'} ({span})
+      {preview.words > 0 && <>, {preview.words} not a score</>}
+      {preview.over > 0 && <span className="font-extrabold" style={{ color: '#B45309' }}> · {preview.over} over full marks</span>}
+    </span>
+  );
+}
+
+function Columns({ reading, choices, setChoice, pairs }) {
+  const fillable = reading.fillable || [];
+  return (
+    <table className="w-full mb-3">
+      <thead><tr style={{ color: 'var(--text-light)' }}>
+        <th className={th} />
+        <th className={th}>Column in your gradebook</th>
+        <th className={th}>Out of</th>
+        <th className={th}>Worth</th>
+        <th className={th}>Goes into</th>
+      </tr></thead>
+      <tbody>
+        {choices.map((choice) => {
+          const column = reading.columns.find((c) => c.id === choice.id);
+          const preview = columnPreview(column, choice, pairs);
+          const unsure = column.plain && !column.sure;
+          return (
+            <tr key={choice.id} style={{ borderTop: '1px solid var(--border)', opacity: choice.on ? 1 : 0.6 }} className="align-top">
+              <td className="px-2 py-2">
+                <input type="checkbox" checked={choice.on} onChange={(e) => setChoice(choice.id, { on: e.target.checked })}
+                  aria-label={`Import ${column.heading}`} />
+              </td>
+              <td className="px-2 py-1.5 min-w-[220px]">
+                <input value={choice.title} onChange={(e) => setChoice(choice.id, { title: e.target.value.slice(0, 120) })}
+                  disabled={Boolean(choice.fill)} className={input} style={inputStyle} aria-label="Column name" />
+                <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>
+                  {column.heading !== choice.title && <>File: {column.heading} · </>}
+                  <Range preview={preview} />
+                  {column.date && <> · {column.date}</>}
+                  {Object.keys(column.tries || {}).length > 0 && <> · best of each student&apos;s tries</>}
+                </p>
+              </td>
+              <td className="px-2 py-1.5 w-[96px]">
+                {column.plain ? (
+                  <>
+                    <input inputMode="decimal" value={choice.outOf} onChange={(e) => setChoice(choice.id, { outOf: e.target.value })}
+                      className={input} style={{ ...inputStyle, ...(unsure ? { borderColor: '#D97706', background: '#FFFBEB' } : {}) }}
+                      aria-label="What the scores are out of" />
+                    {unsure && <p className="text-[11px] mt-1 font-bold" style={{ color: '#B45309' }}>Check this</p>}
+                  </>
+                ) : (
+                  <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>{column.kind === 'percent' ? 'Percent' : 'In the file'}</span>
+                )}
+              </td>
+              <td className="px-2 py-1.5 w-[90px]">
+                <input inputMode="decimal" value={choice.worth} onChange={(e) => setChoice(choice.id, { worth: e.target.value })}
+                  className={input} style={inputStyle} aria-label="Points it is worth" />
+              </td>
+              <td className="px-2 py-1.5 w-[190px]">
+                <select value={choice.fill} onChange={(e) => {
+                  const fill = fillable.find((f) => f.key === e.target.value);
+                  setChoice(choice.id, { fill: e.target.value, ...(fill ? { title: fill.title, ...(fill.points_possible ? { worth: String(fill.points_possible) } : {}) } : {}) });
+                }} className={input} style={inputStyle} aria-label="Gradebook column it goes into">
+                  <option value="">A new column</option>
+                  {fillable.map((f) => <option key={f.key} value={f.key}>{f.imported ? 'Update: ' : 'Fill: '}{f.title}</option>)}
+                </select>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function People({ reading, pairs, setPair }) {
+  const [showMatched, setShowMatched] = useState(false);
+  const byId = Object.fromEntries(reading.roster.map((s) => [s.student_id, s]));
+  const matched = reading.people.filter((p) => p.student_id && pairs[p.key] === p.student_id);
+  const rest = reading.people.filter((p) => !matched.includes(p));
+  const close = matched.filter((p) => p.how === 'close');
+  const options = (person) => {
+    const taken = takenBy(pairs, person.key);
+    return reading.roster.filter((s) => !taken.has(s.student_id));
+  };
+  return (
+    <div className="mb-3">
+      <p className="text-[13px] font-extrabold mb-1" style={{ color: 'var(--text-dark)' }}>Students</p>
+      <p className="text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
+        {matched.length} of {reading.people.length} in the file matched to your class list by name.{' '}
+        {matched.length > 0 && (
+          <button type="button" onClick={() => setShowMatched(!showMatched)} className="font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+            {showMatched ? 'Hide them' : 'Show them'}
+          </button>
+        )}
+      </p>
+      {(showMatched ? matched : close).map((p) => (
+        <div key={p.key} className="flex items-center gap-2 text-[12.5px] py-0.5">
+          <span className="w-[200px] truncate" style={{ color: 'var(--text-dark)' }}>{p.name}</span>
+          <span style={{ color: 'var(--text-light)' }}>→</span>
+          <span className="font-bold" style={{ color: 'var(--text-dark)' }}>{byId[p.student_id]?.name}</span>
+          {p.how === 'close' && <span className="text-[11px] font-extrabold px-1.5 rounded" style={{ background: '#FFF4D6', color: '#5C4300' }}>check</span>}
+          <button type="button" onClick={() => setPair(p.key, '')} className="text-[11.5px] underline" style={{ color: 'var(--text-light)' }}>Leave out</button>
+        </div>
+      ))}
+      {rest.length > 0 && (
+        <div className="mt-2 rounded-xl p-2.5" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+          <p className="text-[12.5px] font-bold mb-1.5" style={{ color: 'var(--text-dark)' }}>
+            Not matched: choose who each one is, or leave them out
+          </p>
+          <div className="max-h-[220px] overflow-y-auto">
+            {rest.map((p) => (
+              <div key={p.key} className="flex items-center gap-2 py-0.5">
+                <span className="w-[200px] truncate text-[12.5px]" style={{ color: 'var(--text-dark)' }}>{p.name}</span>
+                <select value={pairs[p.key] || ''} onChange={(e) => setPair(p.key, e.target.value)}
+                  className="px-2 py-1 rounded-lg text-[12.5px] bg-white" style={inputStyle} aria-label={`Who ${p.name} is`}>
+                  <option value="">Leave out</option>
+                  {options(p).map((s) => <option key={s.student_id} value={s.student_id}>{s.class_number != null ? `${s.class_number}. ` : ''}{s.name}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ScoreFileImport({ classId, onClose, onSaved }) {
+  const picker = useRef(null);
+  const [file, setFile] = useState(null);
+  const [reading, setReading] = useState(null);
+  const [choices, setChoices] = useState([]);
+  const [pairs, setPairs] = useState({});
+  const [site, setSite] = useState('');
+  const [category, setCategory] = useState('classwork');
+  const [day, setDay] = useState(today());
+  const [markMissing, setMarkMissing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  function start(next) {
+    setReading(next);
+    setChoices(startingColumns(next));
+    setPairs(startingPairs(next));
+    setSite(next.site || '');
+  }
+
+  async function choose(chosen) {
+    if (!chosen) return;
+    setBusy(true); setError(null);
+    try { setFile(chosen); start(await readFile(classId, chosen, null)); } catch (e) { setError(problem(e)); setReading(null); }
+    setBusy(false);
+    if (picker.current) picker.current.value = '';
+  }
+
+  async function switchScores(index) {
+    setBusy(true); setError(null);
+    try { start(await readFile(classId, file, Number(index))); } catch (e) { setError(problem(e)); }
+    setBusy(false);
+  }
+
+  const problems = useMemo(() => (reading ? importProblems(reading, choices, pairs) : []), [reading, choices, pairs]);
+  const chosen = choices.filter((c) => c.on).length;
+
+  async function save() {
+    if (problems.length) { setError(problems[0]); return; }
+    setBusy(true); setError(null);
+    try {
+      const body = importBody({ reading, choices, pairs, site, category, day, markMissing });
+      const result = await apiFetch(`/api/v1/gradebook/classes/${classId}/score-file`, { method: 'PUT', body: JSON.stringify(body) });
+      onSaved(result);
+    } catch (e) { setError(problem(e)); setBusy(false); }
+  }
+
+  const setChoice = (id, change) => setChoices((list) => list.map((c) => (c.id === id ? { ...c, ...change } : c)));
+  const setPair = (key, sid) => setPairs((all) => ({ ...all, [key]: sid }));
+  const sample = reading?.columns?.find((c) => choices.find((x) => x.id === c.id && x.on));
+  const sampleChoice = sample && choices.find((x) => x.id === sample.id);
+  const sampleRaw = sample && Object.values(sample.values || {}).find((raw) => pointsFor(raw, sampleChoice.outOf, sampleChoice.worth) !== null);
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="rounded-card w-full max-w-3xl mx-4 max-h-[92vh] overflow-hidden flex flex-col"
+        style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
+        onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Import scores from a file">
+        <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-serif text-[20px] leading-tight" style={{ color: 'var(--text-dark)' }}>Import scores from a file</h3>
+            <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-light)' }}>
+              From i-Ready, Quizlet, Khan Academy, a Google Form, a quiz game, or any site that downloads a report.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 pb-4">
+          <input ref={picker} type="file" accept=".csv,.txt,.tsv,.xlsx" className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
+          {!reading ? (
+            <div className="rounded-2xl p-4" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+              <ol className="ml-5 list-decimal space-y-1 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+                <li>On the site, open your class&apos;s scores and download them as a CSV or Excel file.</li>
+                <li>Choose that file here. Lulia reads it with no AI and matches the names to your class list.</li>
+                <li>Check the columns and the names, then import. Nothing goes in before that.</li>
+              </ol>
+              <button type="button" disabled={busy} onClick={() => picker.current?.click()}
+                className="action-primary mt-3 px-4 py-2 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5">
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />} Choose a file
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--text-dark)' }}>
+                  <FileSpreadsheet className="w-4 h-4" /> {file?.name}{reading.sheet ? ` (${reading.sheet})` : ''}
+                </span>
+                <button type="button" disabled={busy} onClick={() => picker.current?.click()} className="font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                  Choose another file
+                </button>
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+              </div>
+              {reading.hint === 'ixl' && (
+                <p className="mb-3 p-2.5 rounded-lg text-[12.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
+                  This looks like an IXL file. <Link href={`/grades/ixl?class=${encodeURIComponent(classId)}`} className="font-extrabold underline">Add from IXL</Link> grades
+                  it with your SmartScore goal instead. You can still import it here as plain scores.
+                </p>
+              )}
+
+              <div className="grid sm:grid-cols-3 gap-2 mb-3">
+                <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Where is it from?
+                  <input list="score-file-sites" value={site} onChange={(e) => setSite(e.target.value.slice(0, 60))} placeholder="i-Ready"
+                    className={`${input} mt-1`} style={inputStyle} />
+                  <datalist id="score-file-sites">{SITES.map((s) => <option key={s} value={s} />)}</datalist>
+                </label>
+                <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Kind of work
+                  <select value={category} onChange={(e) => setCategory(e.target.value)} className={`${input} mt-1`} style={inputStyle}>
+                    {CATEGORY_ORDER.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
+                  </select>
+                </label>
+                <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Date
+                  <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className={`${input} mt-1`} style={inputStyle} />
+                </label>
+              </div>
+
+              {reading.layout === 'long' && reading.score_columns.length > 1 && (
+                <label className="flex items-center gap-2 text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
+                  The file has a row for each try. Scores from
+                  <select value={reading.score_column ?? ''} onChange={(e) => switchScores(e.target.value)} disabled={busy}
+                    className="px-2 py-1 rounded-lg text-[12.5px] bg-white" style={inputStyle}>
+                    {reading.score_columns.map((s) => <option key={s.index} value={s.index}>{s.heading}</option>)}
+                  </select>
+                </label>
+              )}
+
+              <div className="flex items-center gap-3 mb-1">
+                <p className="text-[13px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
+                  {reading.layout === 'long' ? `Each ${(reading.activity_heading || 'activity').toLowerCase()} in the file` : 'Columns of scores in the file'}
+                </p>
+                {choices.length > 3 && (
+                  <>
+                    <button type="button" onClick={() => setChoices((l) => l.map((c) => ({ ...c, on: true })))} className="text-[12px] font-extrabold underline" style={{ color: 'var(--coral)' }}>Tick all</button>
+                    <button type="button" onClick={() => setChoices((l) => l.map((c) => ({ ...c, on: false })))} className="text-[12px] font-extrabold underline" style={{ color: 'var(--coral)' }}>Untick all</button>
+                  </>
+                )}
+              </div>
+              <Columns reading={reading} choices={choices} setChoice={setChoice} pairs={pairs} />
+              {reading.more_columns > 0 && (
+                <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
+                  The file has {reading.more_columns} more. Lulia shows the first {reading.columns.length}: download fewer at a time to import the rest.
+                </p>
+              )}
+              {sampleRaw && (
+                <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
+                  For example, {sampleRaw} in {sampleChoice.title} becomes {pointsFor(sampleRaw, sampleChoice.outOf, sampleChoice.worth)} of {sampleChoice.worth} points.
+                </p>
+              )}
+
+              <People reading={reading} pairs={pairs} setPair={setPair} />
+
+              <fieldset className="text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
+                <legend className="font-extrabold mb-1">Students on your class list with no score in a column</legend>
+                <label className="flex items-center gap-2"><input type="radio" checked={!markMissing} onChange={() => setMarkMissing(false)} /> Leave their cells as they are</label>
+                <label className="flex items-center gap-2"><input type="radio" checked={markMissing} onChange={() => setMarkMissing(true)} /> Mark them missing</label>
+              </fieldset>
+              <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
+                A score you typed yourself is never replaced. Importing the same file again later updates these columns.
+              </p>
+            </>
+          )}
+          <Problem text={error} classId={classId} />
+        </div>
+
+        <div className="px-5 py-4 flex items-center gap-2" style={{ borderTop: '1px solid var(--border)' }}>
+          {reading && problems.length > 0 && <span className="text-[12px]" style={{ color: '#B45309' }}>{problems[0]}</span>}
+          <button type="button" onClick={onClose} className="ml-auto px-4 py-2 rounded-xl text-[13px] font-semibold"
+            style={{ color: 'var(--text-mid)', border: '1px solid var(--border)', background: 'var(--warm-card)' }}>Cancel</button>
+          {reading && (
+            <button type="button" onClick={save} disabled={busy || problems.length > 0}
+              className="action-primary px-4 py-2 rounded-xl text-[13px] font-semibold flex items-center gap-2 disabled:opacity-60">
+              {busy && <Loader2 className="w-4 h-4 animate-spin" />} Import {chosen} {chosen === 1 ? 'column' : 'columns'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+

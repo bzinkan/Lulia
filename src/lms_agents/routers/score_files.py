@@ -1,0 +1,127 @@
+"""Scores from a site's report file into the gradebook (Phase 137): read the file, then import what the teacher chose.
+
+Reading stores nothing: it returns the students (paired with the class list where code can tell) and the columns of
+scores for the teacher to check. Importing carries only Lulia's student IDs and the scores as the file wrote them;
+the server works out the points. No model call, and no student's name is logged.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel, Field
+
+from src.lms_agents.tools import score_file as sf
+from src.lms_agents.tools import school_gradebook as sg
+from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
+from src.lms_agents.tools.db import get_connection as _pool_get_connection
+
+router = APIRouter(prefix="/gradebook", tags=["Gradebook"])
+
+Category = Literal["test", "quiz", "classwork", "homework", "exit_ticket"]
+
+
+def get_db():
+    conn = _pool_get_connection()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _class(cur, class_id: str, teacher_id: str) -> dict:
+    cur.execute("SELECT class_id::text, teacher_id, name FROM classes WHERE class_id = %s::uuid", (class_id,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Class not found")
+    assert_owner_or_403(teacher_id, row["teacher_id"])
+    return dict(row)
+
+
+@router.post("/classes/{class_id}/score-file/read")
+async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_column: Optional[int] = Form(None),
+                          teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """What a site's report holds: its students paired with the class list where code can tell, and its columns of
+    scores. For a file with one row a try, ``score_column`` chooses which of its score columns is read."""
+    cid = str(class_id)
+    content = await file.read(sg.MAX_FILE + 1)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class(cur, cid, teacher_id)
+        cur.execute("SELECT student_id::text, class_number, display_name FROM students "
+                    "WHERE class_id = %s::uuid AND active ORDER BY class_number", (cid,))
+        roster = [dict(r) for r in cur.fetchall()]
+        earlier = sf.imported_columns(cur, cid, teacher_id)
+        cur.execute("SELECT column_id::text, title, points_possible FROM gradebook_columns WHERE class_id = %s::uuid "
+                    "AND teacher_id = %s::uuid AND assignment_id IS NULL AND source IS NULL ORDER BY created_at DESC LIMIT 40",
+                    (cid, teacher_id))
+        typed_in = [{"key": f"c:{r['column_id']}", "title": r["title"],
+                     "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
+    finally:
+        cur.close()
+    try:
+        reading = sf.read_scores(content, file.filename or "", roster, score_column)
+    except sf.FileProblem as problem:
+        raise HTTPException(status_code=422, detail=str(problem)) from problem
+    same = sf.matches(earlier, reading["site"], reading["columns"])
+    for column in reading["columns"]:
+        column["match"] = same.get(column["id"])
+    return {
+        "class": {"class_id": cid, "name": cls["name"]},
+        **reading,
+        "roster": [{"student_id": s["student_id"], "class_number": s["class_number"],
+                    "name": (s.get("display_name") or "").strip() or f"Student {s['class_number']}"} for s in roster],
+        # Columns the file can fill instead of making a new one: an earlier import's, or one the teacher added.
+        "fillable": [{**e, "imported": True} for e in earlier] + [{**t, "imported": False} for t in typed_in],
+    }
+
+
+class CellIn(BaseModel):
+    student_id: UUID
+    raw: str = Field(..., max_length=40)
+
+
+class ColumnIn(BaseModel):
+    heading: str = Field(..., min_length=1, max_length=200)
+    title: str = Field(..., min_length=1, max_length=120)
+    category: Category = "classwork"
+    points_possible: float = Field(..., gt=0, le=sf.MAX_POINTS)
+    out_of: float = Field(..., gt=0, le=100000)
+    due_date: Optional[date] = None
+    column_key: Optional[str] = Field(None, max_length=80)
+    cells: list[CellIn] = Field(default_factory=list, max_length=sf.MAX_PEOPLE)
+
+
+class ImportIn(BaseModel):
+    site: Optional[str] = Field(None, max_length=60)
+    mark_missing: bool = False
+    columns: list[ColumnIn] = Field(..., min_length=1, max_length=sf.MAX_COLUMNS)
+
+
+@router.put("/classes/{class_id}/score-file")
+def import_scores(class_id: UUID, body: ImportIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """One gradebook column for each chosen column of the file (or the column it fills), with points worked out here
+    from the scores as the file wrote them. A score the teacher typed stays."""
+    cid = str(class_id)
+    for column in body.columns:
+        if len({c.student_id for c in column.cells}) != len(column.cells):
+            raise HTTPException(status_code=422, detail=f"A student has two scores in {column.title}.")
+    keys = [c.column_key for c in body.columns if c.column_key]
+    if len(keys) != len(set(keys)):
+        raise HTTPException(status_code=422, detail="Two columns of the file would fill the same gradebook column.")
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class(cur, cid, teacher_id)
+    finally:
+        cur.close()
+    try:
+        return sf.apply(conn, teacher_id, cid, body.site,
+                        [{**c.model_dump(), "cells": [{"student_id": str(x.student_id), "raw": x.raw} for x in c.cells]}
+                         for c in body.columns], body.mark_missing)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
