@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
+
 ## Phase 140 — Create starts with what you are making (2026-12-02)
 
 Brian asked what a teacher who needs "a lesson for the day, a simple work sheet, random google slides" sees on Create. The first screen was a chat box with suggestions and a row of Google choices, so the quickest things took the most words. He looked at a mockup and said "Yes, build it".
