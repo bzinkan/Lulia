@@ -22,6 +22,8 @@ import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
 import ChangeBox from '@/components/next-week/ChangeBox';
+import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
+import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
 import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
@@ -254,6 +256,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   // Reading a day and asking for changes
   const [openDay, setOpenDay] = useState(null);
   const [revising, setRevising] = useState(false);
+  const [scheduleFeedback, setScheduleFeedback] = useState(null);
   const [changedDays, setChangedDays] = useState([]);
   // Changing a pack that is already built (Phase 118)
   const [packBusy, setPackBusy] = useState(false);
@@ -398,25 +401,38 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
   const pacing = focus?.pacing;
   const usePacing = Boolean(pacing && preferPacing);
-  // The teaching days count from the first day (Phase 138). A paced week also sends the lessons of the days before
-  // it, so a lesson that began on Monday is still day 2 on Tuesday; the server plans only from the first day.
-  const span = daysFrom(usePacing ? pacing.days.map(day => day.date) : weekDates(weekDate), startDate, days);
+  const schoolDates = focus?.school_dates ?? weekDates(weekDate);
+  const pacingDates = pacing?.days.map(day => day.date) || [];
+  const savedFocus = plan?.focus || plan?.plan_data?.focus;
+  const savedShape = plan?.day_shape || plan?.plan_data?.day_shape;
+  const draftUsesPacing = savedFocus ? Boolean(savedFocus.pacing_days) : usePacing;
+  const draftFocusReady = draftUsesPacing ? Boolean(pacing) : Boolean(savedFocus?.unit_id || savedFocus?.note || legacyFocusReady());
+
+  function legacyFocusReady() {
+    return chosenUnit ? chosenUnit.standards.length === 0 || pickedCodes.length > 0 : note.trim().length > 0;
+  }
+
+  function scheduleFor(first, count, paced = usePacing) {
+    const span = daysFrom(paced ? pacingDates : schoolDates, first, count);
+    // Include earlier paced slots so a lesson that began on Monday is still day 2 on Tuesday.
+    const slots = paced ? weekSlots(pacing, span.span, lessonChoices, plan) : [];
+    const selected = slots.filter(slot => slot.lesson_id);
+    const plannedSlots = selected.filter(slot => slot.date >= first);
+    return { span, slots, selected, plannedSlots, dates: paced ? plannedSlots.map(slot => slot.date) : span.days };
+  }
+
+  const schedule = scheduleFor(startDate, days);
+  const { span, slots: pacingSlots, plannedSlots } = schedule;
   const availableDayCount = span.available;
   const selectedDayCount = span.count;
-  const pacingSlots = usePacing ? weekSlots(pacing, span.span, lessonChoices, plan) : [];
-  const selectedPacingSlots = pacingSlots.filter(slot => slot.lesson_id);
-  const plannedSlots = selectedPacingSlots.filter(slot => slot.date >= startDate);
   const openLessons = usePacing ? lessonsToMatch(pacing, plannedSlots) : [];
   const openLessonsKey = openLessons.join(',');
-  const practiceDays = plannedDays(usePacing ? plannedSlots.map(slot => slot.date) : span.days);
+  const practiceDays = plannedDays(schedule.dates);
   const planPractice = plan?.practice || plan?.plan_data?.practice || [];
   // A practice line may be on several days (Phase 105); the plan keeps one entry a day.
   const practicePayload = practiceEntries(practiceLines, practiceDays.map(day => day.key));
   const practiceChanged = Boolean(plan?.plan_id) && practiceKey(practicePayload) !== practiceKey(planPractice);
-  const legacyReady = chosenUnit
-    ? (chosenUnit.standards.length === 0 || pickedCodes.length > 0)
-    : note.trim().length > 0;
-  const focusReady = usePacing ? plannedSlots.length > 0 : legacyReady;
+  const focusReady = usePacing ? plannedSlots.length > 0 : legacyFocusReady() && span.count > 0;
   const weekBuilt = Boolean(built?.built && built.week === weekDate);
   const previewStart = plan && !pack ? planStart(plan, dailyPlans, weekDate) : null;
   const replaced = weekBuilt && previewStart ? replacing(built, previewStart) : null;
@@ -506,6 +522,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   function resetPreview() {
+    setScheduleFeedback(null);
     setIllustratedDays([]);
     planRef.current = null;
     setPlan(null);
@@ -572,7 +589,26 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   async function reviseWeek(message) {
-    if (!canRevise || revising) return false;
+    if (!canRevise || planningBusy) return false;
+    const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
+    const reply = scheduleRequest(message, {
+      weekDate, firstDay: previousDates[0] || startDate, teachingDays: dailyPlans.length,
+      dates: draftUsesPacing ? pacingDates : schoolDates,
+    });
+    if (reply) {
+      const scheduled = reply.reason ? null : scheduleFor(reply.firstDay, reply.teachingDays, draftUsesPacing);
+      if (!focus || !draftFocusReady || reply.reason) {
+        setScheduleFeedback({ reason: focus && draftFocusReady ? reply.reason : 'unavailable' });
+      } else if (scheduled.dates.join() !== reply.dates.join()) {
+        setScheduleFeedback({ reason: 'lessons' });
+      } else if (previousDates.join() === reply.dates.join()) {
+        setScheduleFeedback({ reason: 'same' });
+      } else {
+        setScheduleFeedback({ proposal: reply, previousDates });
+      }
+      return true;
+    }
+    setScheduleFeedback(null);
     setRevising(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${plan.plan_id}/revise`, {
@@ -755,41 +791,77 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     }
   }
 
-  async function preview(replaceFrom = null) {
-    if (!activeClassId || !canPreview) return;
+  async function preview(replaceFrom = null, change = null) {
+    const proposal = change?.proposal;
+    const first = proposal?.firstDay || startDate;
+    const paced = proposal ? draftUsesPacing : usePacing;
+    const target = proposal ? scheduleFor(first, proposal.teachingDays, paced) : schedule;
+    const materials = (proposal ? savedShape?.include || include : include).filter(id => MATERIALS.some(item => item.id === id));
+    const buildFocus = proposal && savedFocus
+      ? { unit_id: savedFocus.unit_id || null, standards: (savedFocus.standards || []).map(item => item.code), note: savedFocus.note || null }
+      : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [], note: note.trim() || null };
+    if (!activeClassId || planningBusy) return;
+    if (proposal) {
+      if (!focus || !materials.length || !draftFocusReady || target.dates.join() !== proposal.dates.join()) {
+        setScheduleFeedback({ reason: 'unavailable' });
+        return;
+      }
+    } else if (!canPreview) return;
+
     setStartingOver(false);
-    setBusy(true); setError(null); resetPreview();
+    setBusy(true); setError(null);
+    if (!proposal) resetPreview();
     // The day chosen when starting a built week over, else the week's first day when it is not Monday (Phase 138).
-    const starts = replaceFrom || (startDate > weekDate ? startDate : null);
+    const starts = replaceFrom || (first > weekDate ? first : null);
     const keptKeys = new Set(starts ? plannedDays(weekdaysBefore(weekDate, starts)).map(day => day.key) : []);
+    const practice = proposal ? practiceEntries(practiceLines, plannedDays(target.dates).map(day => day.key)) : practicePayload;
     try {
       const data = await apiFetch('/api/v1/next-week/preview', {
         method: 'POST',
         body: JSON.stringify({
           class_id: activeClassId,
           week_start: weekDate,
-          days: span.span,
-          include: include.filter(id => MATERIALS.some(m => m.id === id)),
+          days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
+          include: materials,
           content_source: 'curriculum',
-          ...(periodLength ? { period_length_minutes: periodLength } : {}),
-          grouping,
-          print_look: printLook,
-          note: note.trim() || null,
-          ...(usePacing
-            ? { pacing: { revision: pacing.revision, days: selectedPacingSlots } }
-            : { unit_id: unitId || null, standards: chosenUnit ? pickedCodes : [] }),
-          practice: practicePayload.filter(line => !keptKeys.has(line.day)),
+          period_length_minutes: (proposal ? savedShape?.period : null) || periodLength || undefined,
+          grouping: (proposal ? savedShape?.grouping : null) || grouping,
+          print_look: (proposal ? savedShape?.print_look : null) || printLook,
+          note: buildFocus.note,
+          ...(paced
+            ? { pacing: { revision: pacing.revision, days: target.selected } }
+            : { unit_id: buildFocus.unit_id, standards: buildFocus.standards }),
+          practice: practice.filter(line => !keptKeys.has(line.day)),
           ...(starts ? { replace_from: starts } : {}),
+          ...(proposal ? { expected_dates: proposal.dates } : {}),
         }),
       });
+      if (!classIsOpen.current) return;
+      if (proposal) {
+        resetPreview();
+        setFirstDay(proposal.firstDay);
+        setDays(proposal.teachingDays);
+        setPreferPacing(paced);
+        setInclude(materials);
+        if (savedFocus) {
+          setUnitId(buildFocus.unit_id || '');
+          setPickedCodes(buildFocus.standards);
+          setNote(buildFocus.note || '');
+        }
+        setScheduleFeedback({
+          previousDates: change.previousDates,
+          appliedDates: (data.daily_plans || []).map(day => day.date?.slice(0, 10)).filter(Boolean),
+        });
+      }
+      planRef.current = data;
       setPlan(data);
     } catch (e) {
-      if (usePacing && /^API 409:/.test(e.message)) {
-        setError(plainError(e));
+      if (!classIsOpen.current) return;
+      if (proposal) setScheduleFeedback({ ...change, error: plainError(e) });
+      else setError(plainError(e));
+      if ((paced || proposal) && /^API 409:/.test(e.message)) {
         setFocus(null);
         setFocusRefresh(value => value + 1);
-      } else {
-        setError(plainError(e));
       }
     } finally {
       setBusy(false);
@@ -960,7 +1032,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         {focus && (
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
             {usePacing ? (
-              <div>
+              <div id="next-week-lessons" tabIndex={-1}>
                 <PacingSchedule pacing={pacing} slots={pacingSlots} from={startDate} onLessonChange={changePacedLesson} disabled={planningBusy}
                   findingStandards={findingStandards} onEditStandards={setEditingLesson} />
                 {standardsNote && <p role="status" className="mt-2 text-[12px]" style={{ color: 'var(--text-mid)' }}>{standardsNote}</p>}
@@ -1106,7 +1178,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           )}
         </div>
 
-        <div className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+        <div id="next-week-schedule" tabIndex={-1} className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Pack setup</h2>
           <div className="grid grid-cols-2 gap-3 mt-4">
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
@@ -1258,6 +1330,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {canRevise && (
+                <a href="#next-week-schedule" className="px-3 py-2 text-sm font-bold underline" style={{ color: 'var(--text-mid)' }}>
+                  Edit schedule
+                </a>
+              )}
               <WeekFiles planId={pack?.plan_id || plan?.plan_id} disabled={planningBusy}
                 fileBase={`${activeClass?.name || 'Class'} - week of ${weekDate}`}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
@@ -1353,12 +1430,13 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           {canRevise && (
             <ChangeBox id="week-change" chat={plan.chat || []} busy={revising} canUndo={Boolean(plan.can_undo)} onUndo={undoRevision} onSend={reviseWeek}
               busyText="Lulia is updating your week. A big change can take a minute."
-              placeholder={pacedPreview
-                ? 'Try "make Tuesday more hands-on" or "add a warm-up with 4 questions on Monday"'
-                : 'Try "make it more hands-on" or "change Wednesday to a microscope lab"'}
-              hint={pacedPreview
-                ? 'To reschedule a lesson, adjust Lessons by day and build a new preview.'
-                : 'Lulia changes only what you ask. Nothing is built until you approve.'} />
+              disabled={busy}
+              placeholder='Try "start Wednesday and plan three days" or "make it more hands-on"'
+              hint="Schedule requests show dates for you to confirm. Approve the preview when you’re ready to build materials."
+              feedback={scheduleFeedback && (
+                <ScheduleFeedback feedback={scheduleFeedback} applying={busy} disabled={planningBusy}
+                  paced={pacedPreview} onApply={() => preview(null, scheduleFeedback)} onCancel={() => setScheduleFeedback(null)} />
+              )} />
           )}
         </section>
       )}
