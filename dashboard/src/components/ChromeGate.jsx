@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { ClassProvider } from './ClassContext';
 import AppChrome from './AppChrome';
-import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute } from '@/lib/routeModes';
+import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute, launchReplacement } from '@/lib/routeModes';
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 import { dashboardReturn, rememberBrowserReturn } from '@/lib/browserReturn.mjs';
 
@@ -26,16 +26,41 @@ const PUBLIC_ROUTES = new Set([
   '/', '/login', '/auth/done', '/forgot-password', '/reset-password', '/privacy', '/terms',
 ]);
 
+/** Lulia did not answer. The teacher is still signed in, and nothing was lost. */
+function Unreachable({ onRetry }) {
+  const [trying, setTrying] = useState(false);
+  async function again() {
+    setTrying(true);
+    try { await onRetry(); } finally { setTrying(false); }
+  }
+  return (
+    <div className="min-h-screen flex items-center justify-center px-6" style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
+      <div role="alert" className="max-w-md text-center">
+        <h1 className="font-serif text-[24px]" style={{ color: 'var(--text-dark, #3D3229)' }}>Lulia couldn&apos;t be reached</h1>
+        <p className="mt-2 text-[14px]" style={{ color: 'var(--text-mid, #78716C)' }}>
+          You are still signed in and your work is saved. Check your connection, then try again.
+        </p>
+        <button type="button" onClick={again} disabled={trying}
+          className="action-primary mt-4 rounded-xl px-5 py-2.5 text-[14px] font-bold disabled:opacity-60">
+          {trying ? 'Trying…' : 'Try again'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function ChromeGate({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { teacher, loading, authed } = useAuth();
+  const { teacher, loading, authed, unreachable, refresh } = useAuth();
   const [productMode, setProductMode] = useState(null);
 
   const isPublic = PUBLIC_ROUTES.has(pathname);
   const isOnboarding = pathname === '/onboarding';
   const standalone = isStandaloneRoute(pathname);
-  const fullOnly = isFullOnlyRoute(pathname);
+  // A page a newer one replaced waits for the product mode like a full-only page, then opens its replacement.
+  const replacement = launchReplacement(pathname);
+  const fullOnly = isFullOnlyRoute(pathname) || !!replacement;
   const modeResolved = productMode !== null;
 
   useEffect(() => {
@@ -50,9 +75,12 @@ export default function ChromeGate({ children }) {
     if (loading) return; // wait for /me
     if (fullOnly && !modeResolved) return; // wait for /config before deciding
     if (fullOnly && !isFullProduct(productMode)) {
-      router.replace(isPublic || standalone ? '/' : '/dashboard');
+      router.replace(replacement || (isPublic || standalone ? '/' : '/dashboard'));
       return;
     }
+
+    // Lulia did not answer when asked who is signed in. That is not a sign-out: say so and wait (Phase 141).
+    if (unreachable && !isPublic && !standalone) return;
 
     // Onboarding route: must be authed; bounce out if already done.
     if (isOnboarding) {
@@ -68,7 +96,7 @@ export default function ChromeGate({ children }) {
     if (pathname === '/dashboard' && (!authed || !teacher?.onboarding_complete)) rememberBrowserReturn(window.location.search);
     if (!authed) { router.replace('/login'); return; }
     if (!teacher?.onboarding_complete && !isAdminRoute(pathname)) { router.replace('/onboarding'); return; }
-  }, [loading, authed, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, modeResolved, productMode]);
+  }, [loading, authed, unreachable, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, replacement, modeResolved, productMode]);
 
   // Splash while we resolve identity on protected routes (avoid layout flash).
   if ((loading && !isPublic && !standalone) || (fullOnly && !modeResolved)) {
@@ -82,6 +110,10 @@ export default function ChromeGate({ children }) {
 
   if (fullOnly && modeResolved && !isFullProduct(productMode)) {
     return null;
+  }
+
+  if (unreachable && !isPublic && !standalone) {
+    return <Unreachable onRetry={refresh} />;
   }
 
   // Bare routes (public, onboarding, standalone) render children with no chrome.

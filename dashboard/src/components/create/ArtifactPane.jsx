@@ -6,6 +6,7 @@ import {
   Copy,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
@@ -242,8 +243,8 @@ export default function ArtifactPane({
         setNotice(text);
         return text;
       }
-    } catch (e) {
-      const text = `Could not check the key (${e.message}). Printing anyway.`;
+    } catch {
+      const text = 'Lulia could not check the key just now. Printing anyway.';
       setNotice(text);
       return text;
     }
@@ -269,7 +270,7 @@ export default function ArtifactPane({
       setNotice(r?.message || 'Thanks, filed.');
       setReporting(false); setReportText(''); setReportQ('');
     } catch (e) {
-      setNotice(e.message);
+      setNotice(plainError(e, "Lulia couldn't file that report. Try again in a moment."));
     } finally {
       setBusy(null);
     }
@@ -293,7 +294,7 @@ export default function ArtifactPane({
       // A shelf copy has no inline HTML to print from, but it came with its own PDF.
       const shelfPdf = variant === 'student' ? assignment?.file_paths?.pdf_url : null;
       if (shelfPdf) window.open(shelfPdf, '_blank', 'noopener');
-      else setNotice(e.message);
+      else setNotice(plainError(e, "Lulia couldn't get that PDF ready. Try again in a moment."));
     } finally {
       setBusy(null);
     }
@@ -314,7 +315,7 @@ export default function ArtifactPane({
       if (r?.pptx_url) window.location.assign(r.pptx_url);
       else setNotice('That file is not ready yet.');
     } catch (e) {
-      setNotice(e.message);
+      setNotice(plainError(e, "Lulia couldn't get that file ready. Try again in a moment."));
     } finally {
       setBusy(null);
     }

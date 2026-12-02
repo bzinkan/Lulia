@@ -146,7 +146,7 @@ class RecapRequest(BaseModel):
 
 
 class PlanAheadRequest(BaseModel):
-    """How far ahead a class plans (Phase 141), and whether each week's sheets are made after the check-in before it."""
+    """How far ahead a class plans (Phase 144), and whether each week's sheets are made after the check-in before it."""
     class_id: UUID
     week_start: date
     weeks: int = Field(ge=1, le=plan_ahead.MAX_WEEKS)
@@ -350,7 +350,7 @@ def put_recap(req: RecapRequest, teacher_id: str = Depends(require_teacher)):
         [item.model_dump() for item in req.lessons], req.move_later, dry_run=req.dry_run)
     making = None
     if not req.dry_run:
-        # A class planning ahead has the next week's sheets made now, from the plan as this answer leaves it (Phase 141).
+        # A class planning ahead has the next week's sheets made now, from the plan as this answer leaves it (Phase 144).
         nxt = plan_ahead.after_check_in(str(req.class_id), teacher_id, req.week_start, date.today())
         if nxt is not None and _send_build(str(req.class_id), teacher_id, nxt, "check-in"):
             making = nxt.isoformat()
@@ -383,7 +383,7 @@ def _ahead_result(operation, *args, **kwargs):
 @router.get("/ahead")
 def get_ahead(class_id: UUID, week_start: date, weeks: int | None = Query(None, ge=1, le=plan_ahead.MAX_WEEKS),
               today: date | None = None, teacher_id: str = Depends(require_teacher)):
-    """The weeks ahead of a class, lesson by lesson and day by day (Phase 141). No model call."""
+    """The weeks ahead of a class, lesson by lesson and day by day (Phase 144). No model call."""
     return _ahead_result(plan_ahead.board, str(class_id), teacher_id, week_start, weeks, today or date.today())
 
 
@@ -421,7 +421,7 @@ def build_ahead_week(req: BuildWeekRequest, teacher_id: str = Depends(require_te
 @router.post("/lessons/suggest")
 @limiter.limit("10/minute")
 def suggest_ahead_lessons(request: Request, req: SuggestLessonsRequest, teacher_id: str = Depends(require_teacher)):
-    """Lulia's lessons and their days for a class with no calendar (Phase 141). Nothing is kept until the teacher saves."""
+    """Lulia's lessons and their days for a class with no calendar (Phase 144). Nothing is kept until the teacher saves."""
     _class_for_teacher(str(req.class_id), teacher_id)
     from src.lms_agents.tools.class_pacing import _cursor
     from src.lms_agents.tools.week_recap import school_day_check
@@ -731,7 +731,7 @@ def preview_next_week(
             if not refs:
                 return nothing_left
         if going_on := [ref["lesson_id"] for ref in refs.values() if int(ref.get("period_number") or 1) > 1]:
-            # A lesson that began in a week already built keeps that week's worksheet (Phase 141).
+            # A lesson that began in a week already built keeps that week's worksheet (Phase 144).
             from src.lms_agents.tools.class_pacing import _cursor
             with _cursor() as cur:
                 had = plan_ahead.sheets_made_before(cur, teacher_id, req.class_id, week_start, going_on)

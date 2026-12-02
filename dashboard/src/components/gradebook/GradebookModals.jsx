@@ -95,17 +95,19 @@ const STATE_WORDS = {
 /** One cell: what a paper's marks say, or a score to type, an excuse, a missing mark. */
 export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext }) {
   const [review, setReview] = useState(null);
+  const [reviewFailed, setReviewFailed] = useState(false);
   const [points, setPoints] = useState(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const paperId = cell?.submission_id;
 
   useEffect(() => {
-    setReview(null); setError(null);
+    setReview(null); setReviewFailed(false); setError(null);
     setPoints(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
     if (!paperId) return undefined;
     let live = true;
-    apiFetch(`/api/v1/submissions/${paperId}/review`).then((r) => { if (live) setReview(r); }).catch(() => {});
+    // Without this the popover turned its wheel for ever when the marks did not load (Phase 141).
+    apiFetch(`/api/v1/submissions/${paperId}/review`).then((r) => { if (live) setReview(r); }).catch(() => { if (live) setReviewFailed(true); });
     return () => { live = false; };
   }, [paperId, student.student_id, column.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -145,7 +147,9 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       {paperId ? (
         <>
           {review?.trouble?.lost > 0 && <TroubleNote trouble={review.trouble} />}
-          {!review ? <Loader2 className="w-4 h-4 animate-spin my-2" style={{ color: 'var(--text-light)' }} /> : marked.length === 0 ? (
+          {reviewFailed ? (
+            <p role="alert" className="text-[12px] mb-1" style={{ color: '#C2412D' }}>This paper&apos;s marks didn&apos;t load. Open the paper to see them.</p>
+          ) : !review ? <Loader2 className="w-4 h-4 animate-spin my-2" style={{ color: 'var(--text-light)' }} /> : marked.length === 0 ? (
             <p className="text-[12px] mb-1" style={{ color: 'var(--text-mid)' }}>Every question got full marks.</p>
           ) : marked.slice(0, 6).map((g) => (
             <div key={g.grade_id} className="flex justify-between gap-3 text-[12px] py-1.5" style={{ borderTop: '1px solid #F1E8DC' }}>

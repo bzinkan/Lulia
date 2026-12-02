@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
 import PasswordSettings from '@/components/PasswordSettings';
 import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
+import StateSetting from '@/components/settings/StateSetting';
+import ArchivedClasses from '@/components/settings/ArchivedClasses';
 import { useAuth } from '@/components/AuthContext';
 import { apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
@@ -13,6 +15,7 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
  * switched on. Connecting happens where it is used (Save to Google Drive, Make a
  * Google Form, Send to Classroom); this page lists what is connected and lets the
  * teacher disconnect it. The newest 🟧 Lulia bookmark is here to drag (Phase 116).
+ * The teacher changes their state here and restores an archived class (Phase 141).
  */
 export default function SettingsPage() {
   const { teacher } = useAuth();
@@ -41,7 +44,6 @@ export default function SettingsPage() {
     ['Name', teacher?.name],
     ['Email', teacher?.email],
     ['School', teacher?.school_name],
-    ['State', teacher?.state_code],
   ].filter(([, value]) => value);
 
   return (
@@ -59,8 +61,13 @@ export default function SettingsPage() {
               <dd className="text-gray-800">{value}</dd>
             </div>
           ))}
+          <div className="contents">
+            <dt className="font-semibold text-gray-500">State</dt>
+            <dd className="text-gray-800"><StateSetting /></dd>
+          </div>
         </dl>
       </section>
+      <ArchivedClasses />
       <LuliaBookmark />
       <PasswordSettings />
       <GoogleSettings />

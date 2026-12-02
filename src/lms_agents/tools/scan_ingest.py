@@ -29,6 +29,10 @@ from src.lms_agents.tools import sheet_codes as sc
 
 log = logging.getLogger(__name__)
 
+# What a teacher reads when a stack fails for a reason nobody wrote a sentence for. The exception itself goes to the log
+# and to the summary's "detail", which no page prints (Phase 141).
+STACK_FAILED = "Lulia could not read this stack. Try it again."
+
 DPI = 150
 K = DPI / 72.0                               # pixels a point on the redrawn page
 OUT_W, OUT_H = round(sc.PAGE_W * K), round(sc.PAGE_H * K)
@@ -1010,7 +1014,7 @@ def process_batch(batch_id: str) -> dict:
         log.exception(f"[scan_ingest] batch {batch_id} failed")
         try:
             conn.rollback()
-            _set_status(conn, batch_id, "failed", {"error": str(exc)[:300]})
+            _set_status(conn, batch_id, "failed", {"error": STACK_FAILED, "detail": str(exc)[:300]})
         except Exception:  # noqa: BLE001
             pass
         return {"error": str(exc)}
@@ -1287,7 +1291,7 @@ def resolve_class(batch_id: str, code: str, class_id: str) -> dict:
     except Exception as exc:  # noqa: BLE001 - the batch must never stay "processing"
         log.exception(f"[scan_ingest] resolving class failed for batch {batch_id}")
         conn.rollback()
-        _set_status(conn, batch_id, "failed", {"error": str(exc)[:300]})
+        _set_status(conn, batch_id, "failed", {"error": STACK_FAILED, "detail": str(exc)[:300]})
         return {"error": str(exc)}
     finally:
         conn.close()

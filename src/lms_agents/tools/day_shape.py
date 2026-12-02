@@ -196,7 +196,7 @@ def settle_materials(days: list[dict], include: list[str], counts: dict | None =
         test_day = paced.get("kind") == "assessment" or (not paced and any(_template(o) == "quiz_test" for o in orders))
         settled = []
         lesson = str(paced.get("lesson_id") or "")
-        # A lesson that began in a week built before has its worksheet there (Phase 141: one worksheet a lesson).
+        # A lesson that began in a week built before has its worksheet there (Phase 144: one worksheet a lesson).
         first_day = not lesson or (lesson not in seen_lessons and not paced.get("sheet_made"))
         if lesson:
             seen_lessons.add(lesson)

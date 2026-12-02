@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import { Sparkles, School, GraduationCap, CheckCircle, ArrowRight, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
+import { defaultClassName } from '@/lib/classNames.mjs';
 import { useAuth } from '@/components/AuthContext';
 import { US_STATES } from '@/lib/usStates';
 import StateStandardsNote from '@/components/StateStandardsNote';
@@ -61,7 +63,7 @@ export default function OnboardingPage() {
         body: JSON.stringify({
           step: 'first_class',
           data: {
-            name: `${gradeLevel} ${subject}`,
+            name: defaultClassName(gradeLevel, subject),
             subject,
             grade_level: gradeLevel,
           },
@@ -202,7 +204,7 @@ export default function OnboardingPage() {
 
               <div className="mt-3 text-[13px] rounded-lg p-2.5"
                 style={{ background: 'var(--cream, #FAF6EF)', color: 'var(--text-mid, #78716C)' }}>
-                Class name: <strong style={{ color: 'var(--text-dark)' }}>{gradeLevel} {subject}</strong>
+                Class name: <strong style={{ color: 'var(--text-dark)' }}>{defaultClassName(gradeLevel, subject)}</strong>
               </div>
 
               {error && <Err msg={error} />}
@@ -280,7 +282,5 @@ function Err({ msg }) {
 }
 
 function friendly(err) {
-  const msg = String(err?.message || 'Something went wrong');
-  const m = msg.match(/"detail":"([^"]+)"/);
-  return m ? m[1] : msg;
+  return plainError(err, "That didn't save. Try again in a moment.");
 }

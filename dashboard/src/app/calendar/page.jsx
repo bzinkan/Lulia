@@ -160,7 +160,7 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
         <div>
           <div className={LABEL} style={{ color: 'var(--text-light)' }}>Lesson</div>
           {day.lesson ? <LessonCard lesson={day.lesson} onOpen={onLesson} /> : day.planned ? (
-            // The class's plan puts a lesson here; its day plan and sheets are made with its week (Phase 141).
+            // The class's plan puts a lesson here; its day plan and sheets are made with its week (Phase 144).
             <Link href={`/next-week?week=${iso(mondayOf(d))}`} className="cal-lesson block rounded-xl px-2.5 py-2"
               style={{ background: 'white', border: '1px dashed var(--border)', borderTop: `4px solid ${lessonColour(day.planned.lesson_id)}` }}>
               <span className="block font-serif text-[15px] leading-tight" style={{ color: 'var(--text-dark)' }}>{day.planned.title}</span>

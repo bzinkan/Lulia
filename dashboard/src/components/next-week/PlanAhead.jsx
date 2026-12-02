@@ -1,6 +1,6 @@
 'use client';
 
-// Planning ahead (Phase 141): up to four weeks of lessons, each across its days, with − / + for a lesson's length.
+// Planning ahead (Phase 144): up to four weeks of lessons, each across its days, with − / + for a lesson's length.
 // Only lessons are planned ahead. A week's plan and sheets are made one week at a time, after the check-in for the
 // week before, so what is made follows what really happened.
 
@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, Minus, Plus, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import {
   MAX_WEEKS, MATERIAL_CHIPS, breaksLine, chipsFor, dayOf, daysText, endsLesson, isWaiting, lessonColour, longDay, shortDay,
   startsRow, stepDays, suggestionLine, summaryLine, weekState,
@@ -20,16 +21,6 @@ const TONES = {
   bad: { background: '#FDECEA', color: '#B23A2B' },
   quiet: { background: 'var(--cream)', color: 'var(--text-mid)' },
 };
-
-function plainError(error) {
-  const match = String(error?.message || '').match(/^API \d+: ([\s\S]*)$/);
-  try {
-    const body = JSON.parse(match[1]);
-    if (typeof body.detail === 'string') return body.detail;
-    if (typeof body.error === 'string') return body.error;
-  } catch { /* not a plain answer */ }
-  return "Lulia couldn't do that. Check your connection and try again.";
-}
 
 function Chip({ kind, letter, label, colour, made }) {
   return (
@@ -200,6 +191,7 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
   const [working, setWorking] = useState('');
   const [said, setSaid] = useState(null);
   const [error, setError] = useState('');
+  const [failed, setFailed] = useState(false);       // the board could not be read: not the same as no plan
   const [openLesson, setOpenLesson] = useState(null);
   const open = useRef(true);
   const waiting = useRef(false);
@@ -212,13 +204,17 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
       const data = await apiFetch(`/api/v1/next-week/ahead?${params}`, signal ? { signal } : {});
       if (!open.current || signal?.aborted) return;
       setBoard(data);
+      setFailed(false);
       const now = isWaiting(data);
       if (waiting.current && !now) onPlanChanged?.('built');
       waiting.current = now;
     } catch {
-      if (open.current && !signal?.aborted) setBoard(prev => prev);
+      if (open.current && !signal?.aborted) setFailed(true);
     }
   }
+
+  // Another class or week: its own board, never the last one's.
+  useEffect(() => { setBoard(null); setFailed(false); }, [classId, weekDate]);
 
   useEffect(() => {
     if (!classId) return undefined;
@@ -280,6 +276,19 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
     });
   }
 
+  const retry = (
+    <button type="button" onClick={() => { setFailed(false); load(); }} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+      Try again
+    </button>
+  );
+  if (failed && !board) {
+    return (
+      <p role="alert" className="rounded-card px-5 py-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold"
+        style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--red)' }}>
+        Lulia couldn&apos;t load the weeks ahead. Everything you saved is still there. {retry}
+      </p>
+    );
+  }
   if (!board?.has_plan || !board.weeks?.length) return null;
   const settings = board.settings || {};
   const weeks = settings.weeks || 1;
@@ -332,6 +341,11 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
       </div>
 
       {error && <p role="alert" className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FEF2F2', color: '#B91C1C' }}>{error}</p>}
+      {failed && (
+        <p role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold" style={{ color: 'var(--red)' }}>
+          Lulia couldn&apos;t check the weeks ahead again, so this may not be up to date. {retry}
+        </p>
+      )}
       {said?.text && (
         <p role="status" className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FDF3D7', color: 'var(--text-dark)' }}>
           {said.text}{' '}
@@ -419,7 +433,7 @@ export default function PlanAhead({ classId, weekDate, disabled = false, refresh
   );
 }
 
-/** A class with no calendar (Phase 141): Lulia suggests the lessons for the unit and standards chosen, and their days.
+/** A class with no calendar (Phase 144): Lulia suggests the lessons for the unit and standards chosen, and their days.
  * Nothing is kept until the teacher saves them as the class's plan. */
 export function LessonSuggestions({ classId, weekDate, unitId, codes, note, disabled = false, onSaved }) {
   const [weeks, setWeeks] = useState(2);

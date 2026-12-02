@@ -6,6 +6,7 @@ import {
   AlertTriangle, CheckCircle, ExternalLink, FileText, Loader2, Printer, Users, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import { useClassContext } from '@/components/ClassContext';
 
 const PREFS_KEY = 'lulia.print.prefs';
@@ -19,15 +20,7 @@ function readPrefs() {
 }
 
 function errorText(err) {
-  const text = String(err?.message || err || '');
-  const match = text.match(/\{.*\}$/s);
-  if (match) {
-    try {
-      const body = JSON.parse(match[0]);
-      return body.error || body.detail || text;
-    } catch { /* fall through */ }
-  }
-  return text;
+  return plainError(err, "Lulia couldn't get this ready to print. Try again in a moment.");
 }
 
 function resultLine(result) {
@@ -52,6 +45,8 @@ export default function PrintDialog({
   const touched = useRef(false);
   const [options, setOptions] = useState(null);
   const [roster, setRoster] = useState(null);
+  const [rosterFailed, setRosterFailed] = useState(false);
+  const [rosterTry, setRosterTry] = useState(0);
   const [kind, setKind] = useState('class_set');
   const [duplex, setDuplex] = useState(false);
   const [spares, setSpares] = useState(3);
@@ -88,15 +83,17 @@ export default function PrintDialog({
     return () => { live = false; };
   }, [assignmentId, classes]);
 
+  // A class list that could not be read is not an empty one: asking "how many students?" then would print numbered
+  // copies for a class that has names (Phase 141). The dialog says so and waits for the list.
   useEffect(() => {
-    if (!classId) { setRoster([]); return undefined; }
+    if (!classId) { setRoster([]); setRosterFailed(false); return undefined; }
     let live = true;
-    setRoster(null);
+    setRoster(null); setRosterFailed(false);
     apiFetch(`/api/v1/classes/${classId}/students`)
       .then((d) => { if (live) setRoster(d.students || []); })
-      .catch(() => { if (live) setRoster([]); });
+      .catch(() => { if (live) setRosterFailed(true); });
     return () => { live = false; };
-  }, [classId]);
+  }, [classId, rosterTry]);
 
   const canCode = options?.can_code !== false;
   const noList = roster !== null && roster.length === 0;
@@ -104,7 +101,9 @@ export default function PrintDialog({
   const size = noList ? Number(count) || 0 : roster?.length || 0;
   const countOk = !noList || !canCode || (Number.isInteger(Number(count)) && Number(count) >= 1 && Number(count) <= 99);
   const finishFirst = !!options?.finish_first;   // a teacher's own sheet still to be checked (Phase 128)
-  const ready = !!classId && roster !== null && countOk && !busy && !finishFirst;
+  // A master to photocopy needs no class list, so it can still be printed when the list did not load.
+  const listKnown = roster !== null || (rosterFailed && kind === 'master');
+  const ready = !!classId && listKnown && countOk && !busy && !finishFirst;
 
   async function submit() {
     setBusy(true); setError(null);
@@ -219,6 +218,13 @@ export default function PrintDialog({
               </p>
             ) : (
               <>
+                {rosterFailed && (
+                  <p role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] rounded-xl px-3 py-2.5" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Lulia couldn&apos;t load {className || 'this class'}&apos;s class list.</span>
+                    <button type="button" onClick={() => setRosterTry((n) => n + 1)} className="font-bold underline underline-offset-2">Try again</button>
+                  </p>
+                )}
                 {noList && (
                   <label className="block rounded-xl px-3 py-2.5" style={{ background: 'var(--cream)' }}>
                     <span className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>How many students are in {className || 'this class'}?</span>
@@ -237,7 +243,7 @@ export default function PrintDialog({
                     <span>
                       <span className="block text-[13.5px] font-bold" style={{ color: 'var(--text-dark)' }}>A copy for each student</span>
                       <span className="block text-[12px]" style={{ color: 'var(--text-mid)' }}>
-                        {roster === null ? 'Checking the class list…' : `${size} copies, each with its own code. Nothing to fill in.`}
+                        {rosterFailed ? 'The class list did not load.' : roster === null ? 'Checking the class list…' : `${size} copies, each with its own code. Nothing to fill in.`}
                       </span>
                     </span>
                   </button>

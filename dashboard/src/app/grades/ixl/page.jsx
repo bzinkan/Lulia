@@ -8,10 +8,13 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
 import { bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
 import { useClassContext } from '@/components/ClassContext';
+import { useAuth } from '@/components/AuthContext';
+import { standardsOf } from '@/lib/usStates';
 import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
@@ -22,10 +25,6 @@ const card = { background: 'var(--warm-card)', border: '1px solid var(--border)'
 const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
 const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
 const matchKey = (classId) => `lulia.ixl.match.${classId}`;
-const plainError = (e) => {
-  const raw = String(e?.message || '').replace(/^API \d+: /, '');
-  try { const body = JSON.parse(raw); return body.detail || body.error || raw; } catch { return raw || 'Lulia could not add that.'; }
-};
 
 function IxlMark({ size = 18 }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -155,6 +154,7 @@ function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
 
 function AddFromIxl() {
   const params = useSearchParams();
+  const { teacher } = useAuth();
   const { classes, activeClassId, setActiveClassId, loading: classesLoading, teacherId, createClass, updateClass } = useClassContext();
   // The class this page fills is the class open in Lulia, so the tab bar and the page never name two classes (Phase 129).
   // Choosing one here opens it, and a class tab is another way to choose.
@@ -218,7 +218,7 @@ function AddFromIxl() {
     let current = true;
     setSetup(null); setRule(null); setRoster([]); setResult(null); setError('');
     apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`).then((d) => { if (current) { setSetup(d); setRule(d.rule); } })
-      .catch((e) => { if (current) setError(e.message); });
+      .catch((e) => { if (current) setError(plainError(e, "Lulia couldn't load this class's IXL setup. Try again in a moment.")); });
     const seq = ++rosterSeq.current;
     apiFetch(`/api/v1/classes/${classId}/students`)
       .then((d) => { if (seq === rosterSeq.current) setRoster((d.students || []).filter((s) => s.class_number >= 0)); })
@@ -293,7 +293,7 @@ function AddFromIxl() {
 
   async function readFile(file) {
     setError('');
-    try { setGrid(gridFromCsv(await file.text())); setResult(null); } catch (e) { setError(e.message); }
+    try { setGrid(gridFromCsv(await file.text())); setResult(null); } catch (e) { setError(plainError(e, 'Lulia could not read that file.')); }
   }
 
   function pick(ixlId, studentId) {
@@ -310,7 +310,7 @@ function AddFromIxl() {
       if (openClass.current !== classId) return;
       rosterSeq.current += 1;
       setRoster((d.students || []).filter((s) => s.class_number >= 0));
-    } catch (e) { setError(e.message); } finally { setAdding(false); }
+    } catch (e) { setError(plainError(e)); } finally { setAdding(false); }
   }
 
   async function add() {
@@ -358,7 +358,7 @@ function AddFromIxl() {
       const made = await createClass({ name: classNameFor(ixlGrade, readingKind), grade_level: ixlGrade,
         subject: LULIA_SUBJECT[readingKind], school_year: schoolYear() });
       if (made?.class_id) { setClassId(made.class_id); setChosenFor(null); }
-    } catch (e) { setError(e.message); } finally { setMaking(false); }
+    } catch (e) { setError(plainError(e)); } finally { setMaking(false); }
   }
   const subjectMismatch = Boolean(grid?.subject && subjectKind(grid.subject) && subjectKind(cls?.subject)
     && subjectKind(grid.subject) !== subjectKind(cls?.subject));
@@ -428,7 +428,7 @@ function AddFromIxl() {
     try {
       await updateClass(classId, { grade_level: ixlGrade });
       setGradeSet(ixlGrade);
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(plainError(e)); }
   }
   const shown = skills.filter((k) => chosen.includes(k.skill));
   const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
@@ -557,7 +557,7 @@ function AddFromIxl() {
                     <Link href="/curriculum" className="font-extrabold underline">add them in Curriculum</Link>, then click{' '}
                     <b>{IXL_BOOKMARK_NAME}</b> again.{gradeSet ? ` The class is grade ${gradeSet} now.` : ''}</>}
                   {unitBlocked === 'standards' && <>This unit needs IXL&apos;s Standards view, once: on the Score Grid, choose{' '}
-                    <b>Standards/skill plans › Standards</b> (Ohio Learning Standards). IXL remembers it. Then click{' '}
+                    <b>Standards/skill plans › Standards</b> ({standardsOf(teacher?.state_code)}). IXL remembers it. Then click{' '}
                     <b>{IXL_BOOKMARK_NAME}</b> again.</>}
                   {unitBlocked === 'file' && <>This unit needs the <b>{IXL_BOOKMARK_NAME}</b> bookmark: an exported file has no standards.</>}
                 </p>

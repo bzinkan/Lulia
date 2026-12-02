@@ -1422,7 +1422,7 @@ CREATE TABLE IF NOT EXISTS class_week_recaps (
     PRIMARY KEY (class_id, week_start)
 );
 
--- Lessons given more or fewer days when planning ahead (Phase 141, alembic 0061): a change in days, never a date.
+-- Lessons given more or fewer days when planning ahead (Phase 144, alembic 0061): a change in days, never a date.
 CREATE TABLE IF NOT EXISTS class_lesson_days (
     class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
     teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,

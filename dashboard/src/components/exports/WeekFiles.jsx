@@ -6,6 +6,7 @@ import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
 import { errorText } from './ExportMenu';
+import { plainError } from '@/lib/plainError.mjs';
 
 /**
  * Save the week (Phase 90): the week at a glance as a spreadsheet, or the week's lesson
@@ -76,7 +77,7 @@ export default function WeekFiles({ planId, fileBase = 'week', disabled = false,
       link.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setResult({ error: true, message: e.message });
+      setResult({ error: true, message: plainError(e, "Lulia couldn't make that file. Try again in a moment.") });
     } finally {
       setBusy(null);
     }

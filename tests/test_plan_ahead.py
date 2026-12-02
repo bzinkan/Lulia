@@ -1,4 +1,4 @@
-"""Planning ahead (Phase 141): up to four weeks of lessons, lessons that take more than one day, and each week's sheets
+"""Planning ahead (Phase 144): up to four weeks of lessons, lessons that take more than one day, and each week's sheets
 made after the check-in for the week before."""
 import json
 from copy import deepcopy
@@ -272,6 +272,28 @@ def test_the_runner_says_why_it_could_not_make_a_week():
     plan_ahead.record(class_id, teacher["teacher_id"], date(2026, 12, 7), "failed", "Lulia couldn't plan that week.")
     board = _board(_client(headers), class_id)
     assert board["settings"]["last"]["status"] == "failed" and board["settings"]["last"]["week"] == "2026-12-07"
+
+
+def test_a_week_whose_sheets_could_not_start_says_so_in_plain_words(monkeypatch):
+    import asyncio
+
+    from src.lms_agents.routers import plans
+
+    async def broken(plan_id):
+        raise RuntimeError("connection pool exhausted")
+
+    teacher, class_id, ids, headers = _class_with_a_calendar("plan-ahead-approve")
+    ours = _plan(teacher, class_id, "2026-12-07", [], status="suggested")
+    monkeypatch.setattr(plans, "start_plan_generation", broken)
+    got = asyncio.run(plan_ahead.approve_week(class_id, teacher["teacher_id"], date(2026, 12, 7), ours))
+    assert got == {"error": plan_ahead.NOT_STARTED, "detail": "connection pool exhausted"}
+    plan_ahead.record(class_id, teacher["teacher_id"], date(2026, 12, 7), "failed", got["error"], ours, detail=got["detail"])
+    last = _board(_client(headers), class_id)["settings"]["last"]
+    assert last["message"] == plan_ahead.NOT_STARTED and last["detail"] == "connection pool exhausted"
+    # A week the teacher planned meanwhile is left alone, and nothing is started.
+    _plan(teacher, class_id, "2026-12-07", [], status="approved")
+    got = asyncio.run(plan_ahead.approve_week(class_id, teacher["teacher_id"], date(2026, 12, 7), ours))
+    assert got == {"error": plan_ahead.NOT_OURS}
 
 
 def test_lulia_never_approves_a_week_the_teacher_built_meanwhile():

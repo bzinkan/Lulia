@@ -5,6 +5,7 @@ import { Download, ExternalLink, Loader2 } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { errorText } from './ExportMenu';
+import { plainError } from '@/lib/plainError.mjs';
 
 const NAMES = { gradebook: 'gradebook', class_list: 'class list' };
 
@@ -43,7 +44,7 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
       link.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setMessage({ error: true, text: e.message });
+      setMessage({ error: true, text: plainError(e, "Lulia couldn't make that file. Try again in a moment.") });
     }
     setBusy(null);
   }

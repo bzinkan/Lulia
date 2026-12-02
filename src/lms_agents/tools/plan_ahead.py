@@ -1,4 +1,4 @@
-"""Planning up to four weeks ahead, with lessons that take more than one day (Phase 141).
+"""Planning up to four weeks ahead, with lessons that take more than one day (Phase 144).
 
 Brian (2026-12-02): "I need to plan for more than a week. some lessons take longer." Next Week planned five days at a time,
 and a lesson's length was whatever its calendar said.
@@ -538,8 +538,10 @@ def save_settings(class_id: str, teacher_id: str, weeks: int, auto: bool, monday
     return value
 
 
-def record(class_id: str, teacher_id: str, monday: date, status: str, message: str = "", plan_id: Optional[str] = None) -> None:
-    """What happened to the last week Lulia started making by itself, for the page."""
+def record(class_id: str, teacher_id: str, monday: date, status: str, message: str = "", plan_id: Optional[str] = None,
+           detail: str = "") -> None:
+    """What happened to the last week Lulia started making by itself, for the page. `message` is a plain sentence the
+    page shows; `detail` is the exception, which no page prints (decision 72)."""
     from src.lms_agents.tools.class_pacing import _cursor
     with _cursor() as cur:
         cur.execute("SELECT template_prefs FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid", (class_id, teacher_id))
@@ -549,6 +551,8 @@ def record(class_id: str, teacher_id: str, monday: date, status: str, message: s
         value = settings_of({"template_prefs": row["template_prefs"]})
         value["last"] = {"week": monday.isoformat(), "status": status, "message": message[:300], "plan_id": plan_id,
                          "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        if detail:
+            value["last"]["detail"] = detail[:500]
         _save_prefs(cur, class_id, teacher_id, value)
 
 
@@ -570,6 +574,27 @@ def still_ours(teacher_id: str, class_id: str, monday: date, plan_id: str) -> bo
                   AND week_start_date = %s AND status <> 'discarded' AND plan_id <> %s::uuid LIMIT 1""",
             (teacher_id, class_id, monday, plan_id))
         return cur.fetchone() is None
+
+
+NOT_OURS = "The week was planned on the page while Lulia was making it, so Lulia's plan was left as a preview."
+NOT_STARTED = "Lulia couldn't start them. Open the week and approve it there."
+
+
+async def approve_week(class_id: str, teacher_id: str, monday: date, plan_id: str) -> dict:
+    """Start the sheets of a week Lulia planned, unless the teacher planned that week meanwhile. Never raises, so the
+    page is never left saying Lulia is planning: a failure is a plain sentence and the exception is `detail`."""
+    from src.lms_agents.routers.plans import start_plan_generation
+    from src.lms_agents.tools.launch_limits import DailyCapReached
+    if not still_ours(teacher_id, class_id, monday, plan_id):
+        return {"error": NOT_OURS}
+    try:
+        await start_plan_generation(plan_id)
+    except DailyCapReached as exc:
+        return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - the week stays a preview the teacher can approve on the page
+        log.error("[plan-ahead] sheets not started for %s %s: %s", class_id, monday, exc)
+        return {"error": NOT_STARTED, "detail": str(exc)}
+    return {"ok": True}
 
 
 def after_check_in(class_id: str, teacher_id: str, answered: date, today: date) -> Optional[date]:

@@ -35,6 +35,18 @@ export function isFullOnlyRoute(pathname = '') {
   return FULL_ONLY_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
 }
 
+// Older pages a newer one took the place of. In launch mode an old bookmark or a typed address opens the page that
+// replaced it (Phase 141: the old planner and the old one-shot form still opened, with flows the launch product
+// dropped). In full mode they open as before: the planner is kept with the surfaces that come back with it.
+const LAUNCH_REPLACED = {
+  '/planner': '/next-week',
+  '/assignments/new': '/create',
+};
+
+export function launchReplacement(pathname = '') {
+  return LAUNCH_REPLACED[pathname.replace(/\/+$/, '')] || null;
+}
+
 // Prefixes that put the teacher "inside an environment" (feature sidebar shown).
 const CLASS_SCOPED_PREFIXES = [
   '/dashboard', '/curriculum', '/next-week', '/planner', '/print-go', '/calendar',

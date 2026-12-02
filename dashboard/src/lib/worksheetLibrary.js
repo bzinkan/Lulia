@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch, getAuthToken } from '@/lib/api';
+import { TRY_AGAIN, plainError } from '@/lib/plainError.mjs';
 
 // ---------------------------------------------------------------------------
 // Worksheet Library client (docs/WORKSHEET_LIBRARY_PLAN.md, Phase 1).
@@ -64,19 +65,8 @@ export function libraryHrefForStandard(code, { gradeLevel = '' } = {}) {
 }
 
 /** Turn `API 403: {"detail": "..."}` into something a teacher can read. */
-export function friendlyError(err, fallback = 'Something went wrong.') {
-  const text = String(err?.message || err || '');
-  const m = text.match(/^API (\d+): (.*)$/s);
-  if (!m) return text || fallback;
-  try {
-    const body = JSON.parse(m[2]);
-    const detail = body.detail || body.error;
-    if (typeof detail === 'string') return detail;
-    if (Array.isArray(detail)) return detail.map(d => d.msg || JSON.stringify(d)).join('; ');
-  } catch {
-    /* not JSON */
-  }
-  return m[2] || fallback;
+export function friendlyError(err, fallback = TRY_AGAIN) {
+  return plainError(err, fallback);
 }
 
 let enabledCache = null;
