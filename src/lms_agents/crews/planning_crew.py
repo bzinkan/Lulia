@@ -165,6 +165,18 @@ RIGOR_RULE = """- RIGOR (grade-level DOK): procedures must require ANALYSIS and 
   that", "weigh competing interpretations". Hit the exact cognitive demand in each standard's wording."""
 
 
+def _confirmed_daily_plans(raw_days: list[dict] | None, dates: list[date]) -> list[dict]:
+    keys = [DAY_NAMES[planned.weekday()] for planned in dates]
+    error = "The planner did not return all the confirmed teaching days. Try again."
+    if not isinstance(raw_days, list) or len(raw_days) != len(keys):
+        raise ValueError(error)
+    by_day = {str(day.get("day") or "").strip().lower()[:3]: day
+              for day in raw_days if isinstance(day, dict)}
+    if by_day.keys() != set(keys):
+        raise ValueError(error)
+    return [dict(by_day[key], day=key, date=planned.isoformat()) for key, planned in zip(keys, dates)]
+
+
 def run_planner(
     class_id: str,
     teacher_id: str,
@@ -184,6 +196,7 @@ def run_planner(
     print_look: str | None = None,
     question_counts: dict | None = None,
     level: str | None = None,
+    expected_dates: list[date] | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -207,12 +220,12 @@ def run_planner(
         standards_input: comma-separated standard codes (when content_source='standards').
         focus: the unit, standards and note the teacher chose (tools/week_focus). It wins over
             the calendar, and the finished plan is held to it.
+        expected_dates: the teaching dates explicitly confirmed in the Next Week preview.
 
     Returns a complete plan JSON with daily_plans and work_orders.
     """
     log.info(f"=== Planner: {duration_type} plan for class {class_id} ===")
 
-    client = _get_client()
     class_info = _get_class_info(class_id)
     if not class_info:
         return {"error": "Class not found"}
@@ -220,10 +233,13 @@ def run_planner(
     subject = class_info.get("subject", "Mathematics")
     grade = class_info.get("grade_level", "4")
     week_start = week_start_date or date.today()
-    days = selected_days or DAY_NAMES
+    requested_days = selected_days or DAY_NAMES
+    days = requested_days
 
     # Filter out non-school days (holidays, PD days, etc.)
     non_school_info = []
+    schedule_conflict = {"error": "The school schedule changed. Check your dates and try again.",
+                         "schedule_conflict": True}
     try:
         from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
         filtered_days, non_school = filter_school_days_for_planner(
@@ -237,18 +253,25 @@ def run_planner(
                 f"({', '.join(ns.get('label', '') for ns in non_school)})"
             )
             days = filtered_days
+        if expected_dates is not None:
+            actual_dates = [week_start + timedelta(days=DAY_NAMES.index(day)) for day in filtered_days]
+            if actual_dates != expected_dates:
+                return schedule_conflict
         if not days:
             return {
                 "error": "No school days in the selected range. All selected days are holidays or non-instructional.",
                 "non_school_days": non_school_info,
             }
     except Exception as e:
-        log.warning(f"[Planner] School calendar check failed (non-fatal): {e}")
+        log.warning(f"[Planner] School calendar check failed: {e}")
+        if expected_dates is not None:
+            return schedule_conflict
 
     if focus and focus.get("pacing_days") and set(days) != focus["pacing_days"].keys():
         return {"error": "The school days changed. Review the available dates before building a preview.",
                 "pacing_conflict": True}
 
+    client = _get_client()
     # Get curriculum calendar for context
     calendar = _get_calendar_week(class_id, week_start)
     calendar_context = ""
@@ -672,6 +695,11 @@ Respond with ONLY the JSON object."""
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0
+    if expected_dates is not None:
+        try:
+            plan_data["daily_plans"] = _confirmed_daily_plans(plan_data.get("daily_plans"), expected_dates)
+        except ValueError as exc:
+            return {"error": str(exc)}
     if practice:
         plan_data["practice"] = practice
 
@@ -691,6 +719,17 @@ Respond with ONLY the JSON object."""
             week["daily_plans"] = day_shape.settle_days(
                 week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson,
                 counts=shape.get("counts"))
+
+    if expected_dates is not None:
+        try:
+            current_days, _ = filter_school_days_for_planner(teacher_id, week_start, requested_days)
+        except Exception as e:
+            log.warning(f"[Planner] Could not recheck the confirmed school days: {e}")
+            return schedule_conflict
+        if current_days != days:
+            return schedule_conflict
+        if expected_dates[0] > week_start:
+            plan_data["replace_from"] = expected_dates[0].isoformat()
 
     # Store plan in database
     plan_id = _store_plan(

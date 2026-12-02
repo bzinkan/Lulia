@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
+
 ## Phase 141 — Plan up to four weeks ahead, with lessons that take longer (2026-12-02)
 
 Brian: "I need to plan for more than a week. some lessons take longer." Next Week planned five days at a time, and a lesson's length was whatever its calendar said. He approved a mockup first.
