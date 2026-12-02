@@ -9,9 +9,12 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import HmhMatches from '@/components/HmhMatches';
 import { useClassContext } from '@/components/ClassContext';
+import { useAuth } from '@/components/AuthContext';
+import { standardsOf } from '@/lib/usStates';
 import { misfit } from '@/lib/classFit.mjs';
 import { receiptText } from '@/lib/hmhShelf.mjs';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
@@ -25,11 +28,11 @@ import {
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 
 function plain(error) {
-  const text = String(error?.message || '').replace(/^API \d+: /, '');
-  try { const body = JSON.parse(text); return body.error || body.detail || "Lulia couldn't save that."; } catch { return text || "Lulia couldn't save that."; }
+  return plainError(error, "Lulia couldn't save that. Try again in a moment.");
 }
 
 function Setup() {
+  const { teacher } = useAuth();
   const link = useRef(null);
   const [ready, setReady] = useState(true);
   const [old, setOld] = useState(false);
@@ -74,7 +77,7 @@ function Setup() {
         <li>
           Open the class here in Lulia, then open HMH Ed the way you usually do (through Clever). On any HMH page, even its
           home page, click <b>{LULIA_BOOKMARK_NAME}</b>. Lulia opens that class&apos;s HMH program, right there in HMH, lists
-          its lessons and reads the <b>I Can</b> and <b>Ohio standards</b> of the lessons your calendar uses, or of the unit
+          its lessons and reads the <b>I Can</b> and <b>{standardsOf(teacher?.state_code)}</b> of the lessons your calendar uses, or of the unit
           you choose. Leave the HMH tab open while it works; click its note to stop it.
         </li>
         <li>
@@ -217,6 +220,7 @@ function Saved({ data, onOpened }) {
 
 function AddFromHmh() {
   const params = useSearchParams();
+  const { teacher } = useAuth();
   const { classes, activeClassId, setActiveClassId, loading: classesLoading } = useClassContext();
   const [reading, setReading] = useState(null);
   // The class tab at the top decides what this page shows (Phase 113). An HMH page for another class is saved to that
@@ -634,7 +638,7 @@ function AddFromHmh() {
         {openCls && <span className="text-[14px] font-bold mt-1.5" style={{ color: 'var(--text-light)' }}>{openCls.name}</span>}
       </div>
       <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
-        Your HMH lessons in Lulia: each lesson&apos;s HMH link, its I Can and the Ohio standards HMH gives it, on the matching day
+        Your HMH lessons in Lulia: each lesson&apos;s HMH link, its I Can and the {standardsOf(teacher?.state_code)} HMH gives it, on the matching day
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
 

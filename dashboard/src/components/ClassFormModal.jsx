@@ -1,6 +1,8 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, Loader2 } from 'lucide-react';
+import { plainError } from '@/lib/plainError.mjs';
+import { defaultClassName } from '@/lib/classNames.mjs';
 import { ACCOMMODATION_OPTIONS } from '@/lib/plannerVariants';
 import { CLASS_GRADES as GRADES, CLASS_SUBJECTS as SUBJECTS } from '@/lib/courseLinks';
 
@@ -41,13 +43,14 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
     }
   }, [existingClass]);
 
-  // Auto-generate name from grade + subject
+  // The name follows the grade and subject until the teacher types their own. Before Phase 141 grade 1 was offered
+  // "1th Grade", and the name stopped following as soon as it held the word Grade.
+  const offered = useRef('');
   useEffect(() => {
-    if (!isEdit && !name.includes('Grade') && subject !== 'Other') {
-      const grade = gradeLevel === 'K' ? 'Kindergarten' : `${gradeLevel}th Grade`;
-      setName(`${grade} ${subject}`);
-    }
-  }, [gradeLevel, subject]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (isEdit) return;
+    const next = defaultClassName(gradeLevel, subject === 'Other' ? customSubject : subject);
+    if (name.trim() === '' || name === offered.current) { offered.current = next; setName(next); }
+  }, [gradeLevel, subject, customSubject]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -69,7 +72,7 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
       await onSubmit(payload);
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to save');
+      setError(plainError(err, "Lulia couldn't save this class. Try again in a moment."));
     } finally {
       setSaving(false);
     }

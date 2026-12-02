@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import { plainError } from '@/lib/plainError.mjs';
 
 function pct(value) {
   if (value == null || Number.isNaN(Number(value))) return '--';
@@ -77,7 +78,7 @@ export default function ReteachPage() {
       setSubmissions(subs.submissions || []);
       setRecommendations(recs.recommendations || []);
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setLoading(false);
     }
@@ -90,7 +91,7 @@ export default function ReteachPage() {
       await apiFetch(`/api/v1/evidence-loop/assignments/${assignmentId}/analyze?class_id=${encodeURIComponent(activeClassId)}`, { method: 'POST' });
       await load();
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setAnalyzingId(null);
     }

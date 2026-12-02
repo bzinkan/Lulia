@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { plainError } from '@/lib/plainError.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import { connectAndReturn, copyClassLists, takeResume } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
@@ -14,15 +15,7 @@ export const useLulia = () => useContext(LuliaCtx);
 
 /** What is said on an API failure, in the words the API gave. */
 export function problemText(err) {
-  const text = String(err?.message || err || '');
-  const match = text.match(/\{.*\}$/s);
-  if (match) {
-    try {
-      const body = JSON.parse(match[0]);
-      return body.detail || body.error || text;
-    } catch { /* fall through */ }
-  }
-  return text || 'That did not work.';
+  return plainError(err, 'That did not work. Try again in a moment.');
 }
 
 /**

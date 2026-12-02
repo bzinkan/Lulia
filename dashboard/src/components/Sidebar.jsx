@@ -116,7 +116,7 @@ export default function Sidebar() {
             onMouseEnter={e => e.currentTarget.style.color = 'var(--coral)'}
             onMouseLeave={e => e.currentTarget.style.color = 'var(--text-light)'}
           >
-            <ChevronLeft className="w-4 h-4" /> All environments
+            <ChevronLeft className="w-4 h-4" /> Switch class
           </Link>
           <div className="space-y-1">
             {items.map((item) => {

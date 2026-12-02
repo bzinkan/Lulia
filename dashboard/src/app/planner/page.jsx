@@ -210,7 +210,7 @@ export default function PlannerPage() {
         // Poll error — keep trying
       }
     }
-    setError('Generation timed out. Check the Assignments page for any completed materials.');
+    setError('This is taking longer than usual. Look on the Calendar for the materials that finished.');
     setApproving(false);
   }
 

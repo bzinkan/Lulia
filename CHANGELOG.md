@@ -1,5 +1,26 @@
 # Changelog
 
+## Phase 141 — A load that failed says so, in plain words (2026-12-02)
+
+Brian asked where Lulia is hard for teachers to use, then said "Yes, start batch 1": the trust and wording fixes from that list. A page whose data did not load looked like an empty one ("All caught up!", "Create your first class"), a failure showed server text ("API 500: Internal Server Error"), and two messages promised things Settings did not have.
+
+- **A failed load is never shown as nothing.** Each of these now says it did not load and offers Try again:
+  - *Your classes.* `ClassContext` tells "could not read the list" from "has no classes" (`classesFailed`, `loadClasses`). The teacher sees "Lulia couldn't load your classes", not the welcome card or the class picker, and archiving no longer acts on a list it could not read again.
+  - *Who is signed in.* Only a 401, 403 or 404 from `/auth/me` is a sign-out. Anything else leaves the teacher signed in (`AuthContext.unreachable`) and shows "Lulia couldn't be reached. You are still signed in and your work is saved." Before, a server fault sent a signed-in teacher to the sign-in page.
+  - *Grades.* "These papers didn't load" in place of "All caught up!", and a failed approve says so.
+  - *Next Week.* A class whose units and lessons did not load is told so, not "Tell Lulia what you are teaching this week."
+  - *Print.* A class list that did not load is no longer treated as a class with no list. That asked "How many students?" and would have printed numbered copies for a class that has names.
+  - *Scan.* A failed "Approve the N" or a failed student choice says so. A stack that failed reads "Nothing in this stack was graded", and its stored error is a plain sentence (`scan_ingest.STACK_FAILED`) with the exception kept in `detail`.
+  - The uploads list in Library, and the gradebook's cell note, which turned its wheel for ever.
+- **One helper for what a teacher reads** (`dashboard/src/lib/plainError.mjs`). A 4xx shows the server's own sentence, a 5xx or a browser error shows the page's own fallback, no connection says so, and anything that is not a sentence (JSON, a stack trace, "Internal Server Error") is never shown. Pages that printed `e.message` use it, and the four older helpers call it. The message `apiFetch` throws is unchanged, because several pages read its status from it.
+- **One word for a class.** "Environment" is gone from the screen: the sidebar and account menu say Switch class, the picker says Your classes and New class. The address `/environments` stays.
+- **The teacher's own state, not Ohio.** Add from HMH and Add from IXL said "Ohio standards" to every teacher; they name the teacher's state (`usStates.standardsOf`), or "your state's standards" when there is none.
+- **Class names.** Grade 1 was offered "1th Grade Mathematics", and the name stopped following the grade once it held the word Grade. `lib/classNames.mjs` gives "1st Grade", "2nd Grade", "Kindergarten"; the form's name follows grade and subject until the teacher types their own, and the welcome steps make "4th Grade Mathematics" where they made "4 Mathematics".
+- **Old pages.** In launch mode `/planner` opens Next Week and `/assignments/new` opens Create (`routeModes.launchReplacement`). Both pages are kept for full mode. A message that pointed to "the Assignments page" names where the sheet will be.
+- **Settings keeps two promises.** *State* has Change (`PUT /api/v1/auth/me/state`, the 50 states and DC): it says that what was already made keeps its standards, and says so when Lulia does not have that state's list and will use national standards. *Archived classes* lists them with Restore. Archiving a class had said "You can restore it later from Settings", and the Curriculum page had said "Add your state in Settings".
+
+No migration. Checked in a browser on a clean stack with a made-up teacher: the welcome steps and the class form name classes correctly, both old addresses open their replacements, Settings changes the state and restores a class, and with the API stopped or one request made to fail the pages show their new messages and recover on Try again. Not checked in a browser: the print window with a class list that fails (it needs a made sheet), and Scan's messages on a real failed stack. Tests: `dashboard/tests/plainError.test.mjs` (9), `tests/test_account_state.py` (5).
+
 ## Phase 140 — Create starts with what you are making (2026-12-02)
 
 Brian asked what a teacher who needs "a lesson for the day, a simple work sheet, random google slides" sees on Create. The first screen was a chat box with suggestions and a row of Google choices, so the quickest things took the most words. He looked at a mockup and said "Yes, build it".

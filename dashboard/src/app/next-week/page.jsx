@@ -42,6 +42,7 @@ import {
   NOTE_LIMIT, acceptPlanningNote, appendPlanningNote, currentPlanningNote, finishPlanningNote,
   peekPlanningNote, planningNoteCapacity, rememberPlanningNote,
 } from '@/lib/integrationHandoff.mjs';
+import { plainError } from '@/lib/plainError.mjs';
 
 // What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day;
 // student slides (Phase 85) are a separate Chromebook activity once per lesson. Teaching
@@ -115,20 +116,6 @@ const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thur
 
 function templateLabel(id) {
   return TEMPLATE_LABELS[id] || String(id || 'Material').replace(/_/g, ' ');
-}
-
-function plainError(error) {
-  const fallback = "Lulia couldn't do that. Check your connection and try again.";
-  const message = String(error?.message || '');
-  const match = message.match(/^API \d+: ([\s\S]*)$/);
-  if (!match) return message || fallback;
-  try {
-    const body = JSON.parse(match[1]);
-    const said = body.error || body.detail;
-    return typeof said === 'string' ? said : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 // What is left to teach in a unit. A finished unit offers all of it again.
@@ -318,7 +305,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       setPickedCodes(defaultCodes(unit));
     }).catch(() => {
       if (request.signal.aborted) return;
-      setFocus({ source: 'none', units: [], current_unit_id: null });
+      // Not read is not the same as nothing there: the page says so and offers to try again (Phase 141).
+      setFocus({ source: 'none', units: [], current_unit_id: null, failed: true });
       setUnitId('');
       setPickedCodes([]);
     });
@@ -640,7 +628,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       const data = await apiFetch(`/api/v1/classes/${activeClassId}/dna/analyze`, { method: 'POST' });
       setDna(data);
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setBusy(false);
     }
@@ -846,7 +834,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         await poll(planId);
       }
     } catch (e) {
-      setError(e.message);
+      setError(plainError(e));
     } finally {
       setArtifactBusy(prev => ({ ...prev, [key]: false }));
     }
@@ -947,9 +935,17 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           {!usePacing && focus?.source === 'state' && (pacing
             ? `Choose from ${focus.state_code}'s units for this class.`
             : `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`)}
-          {!usePacing && focus?.source === 'none' && 'Tell Lulia what you are teaching this week.'}
+          {!usePacing && focus?.source === 'none' && !focus.failed && 'Tell Lulia what you are teaching this week.'}
           {focus === null && 'Loading your units...'}
         </p>
+        {focus?.failed && (
+          <p role="alert" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold" style={{ color: 'var(--red)' }}>
+            Lulia couldn&apos;t load this class&apos;s units and lessons. Everything you saved is still there.
+            <button type="button" onClick={() => setFocusRefresh(n => n + 1)} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+              Try again
+            </button>
+          </p>
+        )}
         {!usePacing && focus?.note && (
           <p className="text-[12px] rounded-lg px-3 py-2 mt-3" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>
             {focus.note}

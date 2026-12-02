@@ -87,7 +87,7 @@ export async function pollAssignmentUntilDone(assignmentId, { intervalMs = 3000,
     if (data.status === 'complete') return data;
     if (data.status === 'failed') throw new Error(data.error || 'Generation failed.');
   }
-  throw new Error('Generation timed out. Check the Assignments page — it may still finish.');
+  throw new Error("This is taking longer than usual. It may still finish: look in the class's Materials in a few minutes.");
 }
 
 export async function apiUpload(path, formData) {

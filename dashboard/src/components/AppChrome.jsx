@@ -30,17 +30,34 @@ function Splash() {
   );
 }
 
+/** The class list could not be read: say so, and never show the page a teacher with no classes would get. */
+function ClassesFailed({ onRetry }) {
+  return (
+    <div className="min-h-screen flex items-center justify-center px-6" style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
+      <div role="alert" className="max-w-[420px] text-center">
+        <h1 className="font-serif text-[22px] mb-2" style={{ color: 'var(--text-dark)' }}>Lulia couldn&apos;t load your classes</h1>
+        <p className="text-[14px] mb-5" style={{ color: 'var(--text-mid)', lineHeight: 1.5 }}>
+          Your classes and everything in them are still saved. Check your connection, then try again.
+        </p>
+        <button type="button" onClick={onRetry} className="action-primary px-5 py-2.5 rounded-xl text-[14px] font-bold">Try again</button>
+      </div>
+    </div>
+  );
+}
+
 export default function AppChrome({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { activeClass, loading } = useClassContext();
+  const { activeClass, loading, classesFailed, loadClasses } = useClassContext();
 
   const scoped = isClassScopedRoute(pathname);
   const admin = isAdminRoute(pathname);
   // Class-optional routes (/create) get the environment chrome with or without
   // a class; the page itself handles the class-less case.
   const optional = isClassOptionalRoute(pathname);
-  const needsEnv = scoped && !admin && !optional && !activeClass;
+  // Pages that are about the teacher's classes cannot be drawn without the list (Phase 141). Settings and Billing can.
+  const failed = classesFailed && !admin && (scoped || optional || pathname === PICKER_ROUTE);
+  const needsEnv = scoped && !admin && !optional && !activeClass && !failed;
 
   // Class-scoped route with no active environment → send to the picker. Gate on
   // !loading so we don't bounce a valid deep link before the stored class restores.
@@ -57,6 +74,8 @@ export default function AppChrome({ children }) {
   // Splash while classes resolve so we never flash Home chrome before the stored
   // environment restores (this is what delivers auto-enter-last on login).
   if (loading || needsEnv) return <Splash />;
+
+  if (failed) return <ClassesFailed onRetry={loadClasses} />;
 
   const inEnvironment = optional || (scoped && !!activeClass);
 

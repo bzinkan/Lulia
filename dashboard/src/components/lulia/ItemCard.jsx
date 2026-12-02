@@ -7,6 +7,7 @@ import { API_BASE, getAuthToken } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import { problemText, useLulia } from './LuliaContext';
+import { plainError } from '@/lib/plainError.mjs';
 
 const BASE = 'min-h-[44px] rounded-xl font-bold text-[13.5px] inline-flex items-center justify-center gap-1.5 disabled:opacity-60';
 
@@ -34,7 +35,7 @@ function DraftPreview({ assignmentId, title, onClose }) {
     fetch(`${API_BASE}/api/v1/assignments/${assignmentId}/preview`, { headers: { Authorization: `Bearer ${getAuthToken()}` } })
       .then((r) => { if (!r.ok) throw new Error('The preview could not be opened.'); return r.text(); })
       .then((text) => { if (live) setHtml(text); })
-      .catch((e) => { if (live) setError(e.message); });
+      .catch((e) => { if (live) setError(plainError(e, 'The preview could not be opened.')); });
     function onKey(e) { if (e.key === 'Escape') onClose(); }
     window.addEventListener('keydown', onKey);
     return () => { live = false; window.removeEventListener('keydown', onKey); };
