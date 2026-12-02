@@ -5,14 +5,15 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, FolderOpen, Loader2, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, FolderOpen, KeyRound, Loader2, RefreshCw, Send } from 'lucide-react';
+import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  approvable, filesToChoose, gradable, gradeEach, gradedSummary, rowState, scoresSummary, unsent, workSummary,
+  approvable, filesToChoose, gradable, gradeEach, gradedSummary, rowState, scoresSummary, unsent, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
@@ -75,9 +76,8 @@ function WorkList({ data, onOpen }) {
   if (!data.work.length) {
     return (
       <Note>
-        {data.slides_made
-          ? 'No student slides are posted in this class’s Classroom courses yet. A draft has to be assigned in Classroom first, with a copy for each student.'
-          : 'Lulia grades its own student slides here. Make student slides from a sheet, then send them to Classroom.'}
+        No assignment in this class&apos;s Classroom courses gives each student a copy of Google Slides yet. Lulia grades
+        slides assigned with &ldquo;Make a copy for each student&rdquo;, its own and yours.
       </Note>
     );
   }
@@ -92,8 +92,8 @@ function WorkList({ data, onOpen }) {
             </span>
             <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
               <b style={heading}>{item.turned_in}</b> of {item.total} turned in
-              <span className="block text-[12px]" style={{ color: 'var(--text-light)' }}>
-                {item.graded ? `${item.graded} graded${item.approved ? `, ${item.approved} approved` : ''}` : 'None graded yet'}
+              <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
+                {workLine(item)}
               </span>
             </span>
           </button>
@@ -112,6 +112,7 @@ function Work({ classId, courseId, workId, onBack, onAllow }) {
   const [results, setResults] = useState({});
   const [progress, setProgress] = useState(null);
   const [kept, setKept] = useState([]);
+  const [editingKey, setEditingKey] = useState(false);
   const live = useRef(true);
   const stop = useRef(false);
   const lulia = useLulia();
@@ -195,6 +196,19 @@ function Work({ classId, courseId, workId, onBack, onAllow }) {
     </button>
   );
 
+  // The teacher's own slides: learn them once (or change the key), then grade like Lulia's.
+  if (editingKey || (!detail && error?.code === 'setup_needed')) {
+    return (
+      <>
+        {back}
+        <OwnSlidesSetup path={path} classId={classId} onSaved={() => {
+          setEditingKey(false); setError(null); setNotice('The key is saved.');
+          load().catch((e) => { if (live.current) setError(integrationError(e)); });
+        }} />
+      </>
+    );
+  }
+
   if (!detail) {
     return (
       <>
@@ -232,9 +246,16 @@ function Work({ classId, courseId, workId, onBack, onAllow }) {
             </p>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{workSummary(papers)}</p>
           </div>
-          <button type="button" className={second} style={secondStyle} disabled={!!busy} onClick={reload}>
-            <RefreshCw className={`w-4 h-4 ${busy === 'reload' ? 'animate-spin' : ''}`} aria-hidden /> Check again
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {detail.own && (
+              <button type="button" className={second} style={secondStyle} disabled={!!busy} onClick={() => setEditingKey(true)}>
+                <KeyRound className="w-4 h-4" aria-hidden /> The key
+              </button>
+            )}
+            <button type="button" className={second} style={secondStyle} disabled={!!busy} onClick={reload}>
+              <RefreshCw className={`w-4 h-4 ${busy === 'reload' ? 'animate-spin' : ''}`} aria-hidden /> Check again
+            </button>
+          </div>
         </div>
 
         {files.length > 0 && (
@@ -401,7 +422,7 @@ function ClassroomGradingInner() {
       </Link>
       <h1 className="font-serif text-[26px]" style={heading}>Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
-        Student slides your class turned in on Google Classroom. Lulia drafts every grade, and nothing counts until you approve it.
+        Slides your class turned in on Google Classroom, Lulia&apos;s and your own. Lulia drafts every grade, and nothing counts until you approve it.
       </p>
       {body}
     </div>
