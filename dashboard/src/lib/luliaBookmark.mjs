@@ -59,6 +59,33 @@ export function sawBookmark(storage, said) {
 /** What the newest bookmark does that this computer's does not. */
 export const newSince = (version) => BOOKMARK_CHANGES.filter(([v]) => v > version).map(([, change]) => change);
 
+// The sites the bookmark works on, in the card's words (Phase 142). Most teachers use none of them, so Settings names
+// only the ones this teacher has used in Lulia (GET /bookmark/sites, tools/bookmark_sites.py) and keeps the card to one
+// line for everyone else.
+export const BOOKMARK_SITES = [
+  ['ixl', 'IXL scores'],
+  ['hmh', 'HMH lessons and student book pages'],
+  ['optionc', 'filling OptionC'],
+];
+
+/** "One bookmark for IXL scores and filling OptionC." for the sites this teacher uses; all of them when none is known. */
+export function bookmarkPurpose(sites) {
+  const used = BOOKMARK_SITES.filter(([id]) => sites?.[id]);
+  const words = (used.length ? used : BOOKMARK_SITES).map(([, w]) => w);
+  const list = words.length < 3 ? words.join(' and ') : `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+  return `One bookmark for ${list}.`;
+}
+
+/** What Settings shows: 'card' (the whole card), 'line' (one line that opens it) or 'wait' (nothing yet, so the card does
+ * not flash). The whole card goes to a teacher who uses one of its sites, has the bookmark on this computer's bar, came
+ * for it (#bookmark, where every "update it" link points) or opened it; and to everyone when the sites cannot be read
+ * (sites false). `sites` is null and `here` null until they are known. */
+export function bookmarkCard({ sites, here, cameFor = false, opened = false }) {
+  if (cameFor || opened || here?.onBar || sites === false) return 'card';
+  if (!sites || !here) return 'wait';
+  return BOOKMARK_SITES.some(([id]) => sites[id]) ? 'card' : 'line';
+}
+
 // A bookmark's address is code on one line, so every statement ends in a semicolon and there are no line comments.
 const WRAPPER = String.raw`function lulia() {
   var readIxl = __IXL__;

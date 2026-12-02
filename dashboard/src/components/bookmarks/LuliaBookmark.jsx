@@ -2,11 +2,15 @@
 // Settings > 🟧 Lulia bookmark (Phase 116). A bookmark is a frozen copy of its code, and IXL's and HMH's pages may not load
 // code from Lulia, so an update means the teacher drags it again. This is the one place that always has the newest, says
 // whether this computer's is older, and what is new in it. React will not put code in an href, so it is set after drawing.
+// It names only the sites this teacher uses, and is one line for a teacher who uses none of them (Phase 142).
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
-import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref, newSince } from '@/lib/luliaBookmark.mjs';
+import { apiFetch } from '@/lib/api';
+import {
+  LULIA_BOOKMARK_NAME, bookmarkCard, bookmarkHere, bookmarkPurpose, keepBookmark, luliaBookmarkHref, newSince,
+} from '@/lib/luliaBookmark.mjs';
 
 const HERE = '/settings#bookmark';
 
@@ -30,14 +34,29 @@ export default function LuliaBookmark() {
   const section = useRef(null);
   const [here, setHere] = useState(null);
   const [copied, setCopied] = useState('');
+  const [sites, setSites] = useState(null);         // { ixl, hmh, optionc } once read; false when it cannot be
+  const [cameFor, setCameFor] = useState(false);    // opened at #bookmark, where every "update it" link points
+  const [opened, setOpened] = useState(false);
+  const scrolled = useRef(false);
   useEffect(() => {
     setHere(bookmarkHere(window.localStorage));
     const heard = () => setHere(bookmarkHere(window.localStorage));      // clicked in another tab meanwhile
     window.addEventListener('storage', heard);
-    if (window.location.hash === '#bookmark') section.current?.scrollIntoView({ block: 'start' });
-    return () => window.removeEventListener('storage', heard);
+    setCameFor(window.location.hash === '#bookmark');
+    const controller = new AbortController();
+    apiFetch('/api/v1/bookmark/sites', { signal: controller.signal })
+      .then((r) => { if (!controller.signal.aborted) setSites(r?.sites || false); })
+      .catch(() => { if (!controller.signal.aborted) setSites(false); });
+    return () => { window.removeEventListener('storage', heard); controller.abort(); };
   }, []);
+  const shown = bookmarkCard({ sites, here, cameFor, opened });
   useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); });
+  useEffect(() => {
+    if (shown === 'card' && cameFor && !scrolled.current && section.current) {
+      scrolled.current = true;
+      section.current.scrollIntoView({ block: 'start' });
+    }
+  }, [shown, cameFor]);
 
   function keep(value) { keepBookmark(window.localStorage, value); setHere(bookmarkHere(window.localStorage)); }
   async function copy() {
@@ -48,6 +67,22 @@ export default function LuliaBookmark() {
     : here.old ? { text: 'A newer one is ready', tone: '#8A2416', bg: '#FDECEA' } : { text: 'Up to date on this computer', tone: '#2F6B4F', bg: '#E6F0EC' };
   const changes = here?.old ? newSince(here.version).slice(0, 3) : [];
 
+  if (shown === 'wait') return null;
+  if (shown === 'line') {
+    return (
+      <section id="bookmark" className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-card border border-gray-200 bg-white px-6 py-4"
+        aria-label={`${LULIA_BOOKMARK_NAME} bookmark`}>
+        <p className="text-sm text-gray-600">
+          <span className="font-semibold text-gray-800">Use IXL, HMH Ed or OptionC?</span> The {LULIA_BOOKMARK_NAME} bookmark works with them.
+        </p>
+        <button type="button" onClick={() => setOpened(true)}
+          className="rounded-xl border border-gray-200 px-3.5 py-1.5 text-[13px] font-bold text-gray-700 hover:bg-gray-50">
+          Get the bookmark
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section ref={section} id="bookmark" className="mb-6 rounded-card border border-gray-200 bg-white p-6 scroll-mt-4" aria-labelledby="bookmark-heading">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -55,7 +90,7 @@ export default function LuliaBookmark() {
         {state && <span role="status" className="rounded-full px-2.5 py-0.5 text-xs font-bold" style={{ background: state.bg, color: state.tone }}>{state.text}</span>}
       </div>
       <p className="mt-1 text-sm text-gray-600">
-        One bookmark for IXL scores, HMH lessons and student book pages, and filling OptionC. This is always the newest one.
+        {bookmarkPurpose(sites)} This is always the newest one.
       </p>
 
       {changes.length > 0 && (

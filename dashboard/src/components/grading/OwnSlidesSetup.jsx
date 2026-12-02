@@ -1,5 +1,5 @@
 'use client';
-// Setting up a teacher's own Google Slides for grading (Phase 141): let Lulia open the file the class was given, let it
+// Setting up a teacher's own Google Slides for grading (Phase 143): let Lulia open the file the class was given, let it
 // find the boxes students type in and draft a key, then check the key. Nothing is graded until the key is saved.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, FolderOpen, KeyRound, Loader2, Sparkles } from 'lucide-react';

@@ -4,7 +4,7 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
-## Phase 141 — Grade the teacher's own Classroom slides (2026-12-02)
+## Phase 143 — Grade the teacher's own Classroom slides (2026-12-02)
 
 Brian asked how to grade his 5th grade morning work in Classroom. Grade from Classroom listed only slides Lulia made, and his morning work is his own: Google Slides with several light boxes a slide, each beside a line ("Factors of 12:", "My prediction:", "Explain:").
 
@@ -16,6 +16,19 @@ Brian asked how to grade his 5th grade morning work in Classroom. Grade from Cla
 - Scores cannot go back to Classroom for slides the teacher posted: Google allows that only for assignments sent from Lulia. The page says so.
 
 Checked in a browser on the real API with a stand-in for Google, a made-up deck shaped like Brian's morning work and made-up students. Not checked in a real Classroom: how Google exports the teacher's own boxes, and that the chooser opens on the file the class was given. Tests: `tests/test_own_slides.py` (22), `dashboard/tests/classroomGrading.test.mjs`.
+
+## Phase 142 — The bookmark card names only the teacher's sites (2026-12-02)
+
+Brian noticed that Settings told every teacher the 🟧 Lulia bookmark is for "IXL scores, HMH lessons and student book pages, and filling OptionC", though most teachers use none of them. Lulia already knows which of them a teacher uses from what they have done, so nothing is asked.
+
+- **`GET /bookmark/sites`** (`routers/bookmark.py`, `tools/bookmark_sites.py`) answers `{ixl, hmh, optionc}` for the signed-in teacher with no model: IXL is on their practice sites (Next Week), they imported IXL scores, or a class has an IXL grading rule; HMH Ed is on their practice sites, or a class holds lessons or student book pages read from HMH; a class sends its grades to OptionC.
+- **The card names only those sites** (`bookmarkPurpose` in `dashboard/src/lib/luliaBookmark.mjs`): "One bookmark for IXL scores and filling OptionC." With none known it names all three, as before.
+- **A teacher who uses none of them sees one line**, "Use IXL, HMH Ed or OptionC? The 🟧 Lulia bookmark works with them.", with Get the bookmark to open the card (`bookmarkCard`). The whole card shows when the bookmark is on this computer's bar, when the teacher comes from an "Update it in Settings" link (`#bookmark`, which also scrolls to it), and when the sites cannot be read. Nothing shows until the answer arrives, so the card does not flash.
+- The bookmark itself, its version and the update notices are unchanged.
+
+No migration. Checked in a browser on a clean stack with two made-up teachers: one with no sites saw the line and opened the card; one with IXL and OptionC saw "IXL scores and filling OptionC"; an update link and a bookmark on the bar both showed the whole card.
+
+- Tests: `tests/test_bookmark_sites.py`, `dashboard/tests/luliaBookmark.test.mjs`.
 
 ## Phase 140 — Create starts with what you are making (2026-12-02)
 
