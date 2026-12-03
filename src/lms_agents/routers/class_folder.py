@@ -10,10 +10,11 @@ from __future__ import annotations
 import csv
 import io
 import re
+from datetime import date, timedelta
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
 
@@ -91,9 +92,150 @@ def keep_current(rows: list[dict]) -> list[dict]:
     return [r for r in rows if r["assignment_id"] in keep or r.get("printed") or r.get("papers")]
 
 
+# ---------------------------------------------------------------------------
+# What a class card says (Phase 156): where the class is this week and how its
+# last graded sheet went. Counts of what is stored told a teacher nothing.
+# ---------------------------------------------------------------------------
+def school_week(today: date) -> date:
+    """The Monday of the school week a card is about: this week, or the coming one once
+    it is the weekend (the rule of the dashboard's ``schoolWeek.mjs``)."""
+    if today.weekday() >= 5:
+        today += timedelta(days=7 - today.weekday())
+    return today - timedelta(days=today.weekday())
+
+
+def lesson_now(lessons: dict[str, dict], off: set[str], today: date, monday: date) -> Optional[dict]:
+    """The one lesson a card names, from the week's built lessons by date: today's, else
+    the next one this week, else the last one taught. Days off hold no lesson."""
+    held = [d for d in ((monday + timedelta(days=i)).isoformat() for i in range(5)) if d in lessons and d not in off]
+    if not held:
+        return None
+    key = today.isoformat()
+    ahead = [d for d in held if d > key]
+    when, day = ("today", key) if key in held else ("next", ahead[0]) if ahead else ("last", held[-1])
+    return {"when": when, "date": day, "title": lessons[day].get("title") or "Lesson"}
+
+
+def sheet_result(papers: list[dict], marks: dict[str, dict], possible: Optional[float]) -> Optional[dict]:
+    """How a class did on one sheet, by the gradebook's own rules (``gradebook.cell_for``):
+    approved papers and typed scores count, an excuse or a draft does not. ``papers`` are
+    every paper the class has for the sheet; ``marks`` is what the teacher typed, by student."""
+    from src.lms_agents.tools import gradebook as gb
+    from src.lms_agents.tools.grade_review import review_state
+
+    by_student: dict[str, list[dict]] = {}
+    for paper in papers:
+        by_student.setdefault(paper["student_id"], []).append(
+            {**paper, "state": review_state(paper.get("status"), paper.get("approved_at"))})
+    column = {"kind": "sheet", "possible": possible, "scanned": True}
+    shares = []
+    for student in set(by_student) | set(marks):
+        rows = by_student.get(student) or []
+        paper = {**gb.choose_paper(rows), "newest_at": max(r["created_at"] for r in rows)} if rows else None
+        cell = gb.cell_for(column, paper, marks.get(student))
+        out_of = float(cell.get("possible") or possible or 0)
+        if cell["state"] in gb.COUNTING and out_of:
+            shares.append(float(cell.get("earned") or 0) / out_of * 100)
+    if not shares:
+        return None
+    # the page shows whole percents, so "under 70%" is what it shows: 69.6 reads as 70
+    return {"average": round(sum(shares) / len(shares), 1), "papers": len(shares),
+            "under": sum(1 for share in shares if round(share) < gb.UNDER)}
+
+
+def _lessons_this_week(cur, teacher_id: str, class_ids: list[str], today: date) -> dict[str, dict]:
+    """Each class's lesson for its card, read the way the folder's This week tab reads it."""
+    from src.lms_agents.routers.teacher_calendar import PLAN_STATUSES, lessons_by_date
+    monday = school_week(today)
+    friday = monday + timedelta(days=4)
+    # A week's plan starts on its Monday; only a unit plan (``weeks``) can start before it.
+    cur.execute(
+        """SELECT class_id::text, plan_id, status, week_start_date, plan_data
+           FROM lesson_plans
+           WHERE teacher_id = %s::uuid AND class_id = ANY(%s::uuid[]) AND status = ANY(%s)
+             AND week_start_date <= %s
+             AND (week_start_date >= %s
+                  OR (week_start_date >= %s AND jsonb_typeof(plan_data -> 'weeks') = 'array'))
+           ORDER BY COALESCE(approved_at, created_at) ASC, created_at ASC""",
+        (teacher_id, class_ids, list(PLAN_STATUSES), friday, monday, monday - timedelta(days=366)),
+    )
+    plans: dict[str, list[dict]] = {}
+    for row in cur.fetchall():
+        plans.setdefault(row["class_id"], []).append(dict(row))
+    cur.execute("SELECT date, day_type FROM school_calendar WHERE teacher_id = %s::uuid AND date BETWEEN %s AND %s",
+                (teacher_id, monday, friday))
+    off = {r["date"].isoformat() for r in cur.fetchall() if r["day_type"] not in ("school_day", "half_day")}
+    out = {}
+    for class_id, rows in plans.items():
+        lesson = lesson_now(lessons_by_date(rows, monday, friday), off, today, monday)
+        if lesson:
+            out[class_id] = lesson
+    return out
+
+
+def _last_graded(cur, teacher_id: str, class_ids: list[str]) -> dict[str, dict]:
+    """For each class, the sheet whose papers were approved most recently, with the class's
+    average on it and how many scored under 70%. A sheet hidden in the gradebook is passed over."""
+    from src.lms_agents.tools import gradebook as gb
+    cur.execute(
+        """SELECT DISTINCT ON (p.class_id) p.class_id::text, p.assignment_id::text, p.approved_at,
+                  COALESCE(gc.title, p.title) AS title, gc.points_possible
+           FROM (SELECT COALESCE(s.class_id, a.class_id) AS class_id, s.assignment_id, s.approved_at, a.title
+                 FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                 JOIN students st ON st.student_id = s.student_id AND st.class_id = COALESCE(s.class_id, a.class_id)
+                 WHERE a.teacher_id = %s::uuid AND s.approved_at IS NOT NULL) p
+           LEFT JOIN gradebook_columns gc ON gc.class_id = p.class_id AND gc.assignment_id = p.assignment_id
+           WHERE p.class_id = ANY(%s::uuid[]) AND NOT COALESCE(gc.hidden, false)
+           ORDER BY p.class_id, p.approved_at DESC""",
+        (teacher_id, class_ids),
+    )
+    sheets = {(r["class_id"], r["assignment_id"]): dict(r) for r in cur.fetchall()}
+    if not sheets:
+        return {}
+    pairs = tuple(sheets)
+    # A paper counts in the class its student is in (above too), as in the gradebook.
+    cur.execute(
+        """SELECT COALESCE(s.class_id, a.class_id)::text AS class_id, s.assignment_id::text, s.submission_id::text,
+                  s.student_id::text, s.status, s.approved_at, s.created_at,
+                  SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
+           FROM submissions s
+           JOIN assignments a ON a.assignment_id = s.assignment_id
+           JOIN students st ON st.student_id = s.student_id AND st.class_id = COALESCE(s.class_id, a.class_id)
+           LEFT JOIN grades g ON g.submission_id = s.submission_id
+           WHERE a.teacher_id = %s::uuid AND s.assignment_id = ANY(%s::uuid[])
+             AND (COALESCE(s.class_id, a.class_id)::text, s.assignment_id::text) IN %s
+           GROUP BY s.submission_id, a.class_id""",
+        (teacher_id, [aid for _, aid in pairs], pairs),
+    )
+    papers: dict[tuple, list[dict]] = {}
+    for row in cur.fetchall():
+        papers.setdefault((row["class_id"], row["assignment_id"]), []).append(dict(row))
+    cur.execute(
+        """SELECT gc.class_id::text, gc.assignment_id::text, m.student_id::text, m.status, m.points, m.updated_at
+           FROM gradebook_columns gc JOIN gradebook_marks m ON m.column_id = gc.column_id
+           WHERE gc.teacher_id = %s::uuid AND (gc.class_id::text, gc.assignment_id::text) IN %s""",
+        (teacher_id, pairs),
+    )
+    marks: dict[tuple, dict[str, dict]] = {}
+    for row in cur.fetchall():
+        marks.setdefault((row["class_id"], row["assignment_id"]), {})[row["student_id"]] = dict(row)
+    out = {}
+    for key, sheet in sheets.items():
+        rows = papers.get(key) or []
+        possible = sheet["points_possible"] or max((float(r["possible"]) for r in rows if r.get("possible")), default=None)
+        result = sheet_result(rows, marks.get(key) or {}, float(possible) if possible else None)
+        if result:
+            # the column carries no zone and the database's clock is UTC: say so, and the browser shows the teacher's day
+            out[key[0]] = {"assignment_id": key[1], "title": sheet["title"] or "Sheet",
+                           "approved_at": gb._utc(sheet["approved_at"]).isoformat(), **result}
+    return out
+
+
 @router.get("")
-async def list_folders(teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """Every class as a folder, and the sheets that are not in a class yet."""
+def list_folders(today: Optional[date] = Query(None, description="The teacher's own date, YYYY-MM-DD"),
+                 teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Every class as a folder, and the sheets that are not in a class yet. Each class says
+    what it is teaching this week and how its last graded sheet went."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT c.class_id::text, c.name, c.grade_level, c.subject, c.period,
@@ -102,15 +244,19 @@ async def list_folders(teacher_id: str = Depends(require_teacher), conn=Depends(
                      AND (a.class_id = c.class_id OR EXISTS (SELECT 1 FROM sheet_codes sc
                           WHERE sc.assignment_id = a.assignment_id AND sc.class_id = c.class_id))) AS materials,
                   (SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
-                     WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) AS waiting,
-                  (SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
-                     WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NOT NULL) AS approved
+                     WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) AS waiting
            FROM classes c
            WHERE c.teacher_id = %s::uuid AND c.archived_at IS NULL
            ORDER BY c.name""",
         (teacher_id,),
     )
     classes = [dict(r) for r in cur.fetchall()]
+    ids = [c["class_id"] for c in classes]
+    lessons = _lessons_this_week(cur, teacher_id, ids, today or date.today()) if ids else {}
+    graded = _last_graded(cur, teacher_id, ids) if ids else {}
+    for c in classes:
+        c["lesson"] = lessons.get(c["class_id"])
+        c["last_graded"] = graded.get(c["class_id"])
     cur.execute(
         """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
                   a.source_assignment_id::text AS source_id, a.work_order->>'delivery' AS delivery
