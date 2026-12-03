@@ -68,8 +68,37 @@ def _is_box(shape: Shape, slide: list[Shape]) -> bool:
         return False
     if shape.w < 0.04 or shape.h < 0.03 or shape.w * shape.h > 0.45:
         return False
+    table = _table_of(shape)
     return not any(other is not shape and other.text and not _placeholder(other.text) and sa._inside(other, shape)
-                   and other.w * other.h <= shape.w * shape.h * 1.05 for other in slide)
+                   and other.w * other.h <= shape.w * shape.h * 1.05
+                   and (table is None or _table_of(other) != table)      # the cell beside it is not on it
+                   for other in slide)
+
+
+def _table_of(shape: Shape) -> Optional[str]:
+    place = sa.cell_place(shape.name)
+    return place[0] if place else None
+
+
+def _cell_label(box: Shape, lines: list[Shape]) -> Optional[tuple[Optional[Shape], Optional[Shape]]]:
+    """(the row's first cell, the column's heading) for a box that is a table cell; None for any other box.
+    In a grid ("Tissue | ___ | ___" under "Word | Definition | Example") the heading is the top row's cell;
+    otherwise it is the nearest words above in the column ("1. What job do gills do?" over its answer cell)."""
+    table = _table_of(box)
+    if table is None:
+        return None
+    mates = [line for line in lines if _table_of(line) == table]
+    middle_x, middle_y = box.middle
+    row = [line for line in mates if line.y <= middle_y <= line.y + line.h and line.x + line.w <= box.x + 0.005]
+    above = [line for line in mates if line.x <= middle_x < line.x + line.w and line.y + line.h <= box.y + 0.005]
+    row_head = min(row, key=lambda line: line.x, default=None)
+    top_row = {sa.cell_place(line.name)[2] for line in mates if sa.cell_place(line.name)[1] == 0}
+    columns = {sa.cell_place(line.name)[2] for line in mates} | {sa.cell_place(box.name)[2]}
+    if row_head is not None and len(columns) > 1 and columns <= top_row:
+        heading = min(above, key=lambda line: line.y, default=None)
+    else:
+        heading = max(above, key=lambda line: line.y, default=None)
+    return row_head, heading
 
 
 def _label_for(box: Shape, lines: list[Shape]) -> Optional[Shape]:
@@ -105,19 +134,30 @@ def find_boxes(slides: list[list[Shape]]) -> dict:
     for index, slide in enumerate(slides):
         found = [shape for shape in slide if _is_box(shape, slide)]
         lines = [shape for shape in slide if shape.kind == "text" and shape.text and shape not in found]
+        names: list[dict] = []
         out_slides.append({
             "lines": [{"name": s.name, "text": s.text[:MAX_LINE], "box": [s.x, s.y, s.w, s.h]} for s in _reading_order(lines)],
             "pictures": sum(s.kind == "picture" for s in slide),
             "drawings": sum(s.kind == "drawing" for s in slide),
+            "names": names,
         })
         for shape in _reading_order(found):
-            label = _label_for(shape, lines)
-            label_text = " ".join(label.text.split())[:300] if label else ""
-            if _NAME.match(label_text) or (not label_text and index == 0):
-                continue                                   # where a student writes a name, never read
-            boxes.append({"slide": index, "name": shape.name, "box": [shape.x, shape.y, shape.w, shape.h],
-                          "prompt": shape.text if _placeholder(shape.text) else "", "label": label_text,
-                          "label_name": label.name if label else ""})
+            cell = _cell_label(shape, lines)
+            parts = [part for part in cell if part is not None] if cell is not None else []
+            if cell is None and (label := _label_for(shape, lines)) is not None:
+                parts = [label]
+            words = [" ".join(part.text.split()) for part in parts]
+            label_text = " — ".join(words)[:300]
+            if any(_NAME.match(word) for word in words) or (not label_text and index == 0):
+                # Where a student writes a name: never read, and kept so a copy's typing there is never read either.
+                names.append({"name": shape.name, "box": [shape.x, shape.y, shape.w, shape.h]})
+                continue
+            entry = {"slide": index, "name": shape.name, "box": [shape.x, shape.y, shape.w, shape.h],
+                     "prompt": shape.text if _placeholder(shape.text) else "", "label": label_text,
+                     "label_name": parts[0].name if parts else ""}
+            if len(parts) > 1:
+                entry["label_lines"] = [part.text for part in parts]    # a cell's row and column, each a line
+            boxes.append(entry)
     for number, box in enumerate(boxes[:MAX_BOXES], start=1):
         box["number"] = number
     return {"layout": LAYOUT, "slides": out_slides, "boxes": boxes[:MAX_BOXES]}
@@ -131,7 +171,8 @@ def slide_words(layout: dict, slide: int, limit: int = 700) -> str:
 def question_text(layout: dict, box: dict) -> str:
     """What a box asks, as the judge and Review show it: the box's own line first, then the slide's
     heading and directions (its other boxes' lines and bare numbers left out)."""
-    labels = {_norm_line(b.get("label")) for b in layout["boxes"] if b["slide"] == box["slide"]}
+    labels = {_norm_line(text) for b in layout["boxes"] if b["slide"] == box["slide"]
+              for text in [b.get("label"), *(b.get("label_lines") or [])]}
     context = [line["text"].replace("\n", " ") for line in layout["slides"][box["slide"]]["lines"]
                if _norm_line(line["text"]) not in labels and not line["text"].strip().isdigit()]
     label = box.get("label") or "The answer box"
@@ -357,7 +398,7 @@ def view(row: dict) -> dict:
                                                                            ("why_off", None))},
         } for box in boxes]})
     return {"assignment_id": str(row["assignment_id"]), "title": row.get("title"), "checked": bool(meta.get("checked")),
-            "slides": slides, "boxes": len(meta.get("boxes") or [])}
+            "slides": slides, "boxes": len(meta.get("boxes") or []), "as_assigned": meta.get("as_assigned")}
 
 
 # ---------------------------------------------------------------------------
@@ -438,6 +479,10 @@ def read_copy(data: bytes, layout: dict, numbers: Optional[set[int]] = None) -> 
         out.found += 1
         taken: set[int] = set()
         statics = {sa._norm(line["text"]) for line in lines}
+        names = own.get("names") or []
+        for spot in names:                                  # the Name box is never an answer, nor near one
+            if (place := sa._pick(_shape(spot), theirs, taken, statics)) is not None:
+                taken.add(place)
         typed: dict[int, str] = {}
         for box in slide_boxes:
             place = sa._pick(_shape(box), theirs, taken, statics)
@@ -446,10 +491,11 @@ def read_copy(data: bytes, layout: dict, numbers: Optional[set[int]] = None) -> 
                 continue
             taken.add(place)
             typed[box["number"]] = sa.typed(theirs[place].text, box.get("prompt") or "")[0]
-        # Typing anywhere else on the slide: after a box's own line, or in a box the student added.
+        # Typing anywhere else on the slide: after a box's own line, or in a box the student added. Not on a slide
+        # with a Name box, where that typing may be the student's name (decision 10).
         extra: dict[int, list[str]] = {}
         for at, shape in enumerate(theirs):
-            if at in taken or shape.kind != "text" or not shape.text or _placeholder(shape.text):
+            if names or at in taken or shape.kind != "text" or not shape.text or _placeholder(shape.text):
                 continue
             added, line = _left_over(shape, lines)
             if added == "":

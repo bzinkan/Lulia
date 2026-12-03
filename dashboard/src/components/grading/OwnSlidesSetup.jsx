@@ -163,6 +163,12 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
                 : 'Lulia drafted these answers. Correct any that are wrong, set the points, and untick a box you do not want graded.'}
               {' '}Tick Sentence for an answer that is explained in words, so it is judged on what it says.
             </p>
+            {state.setup.as_assigned && (
+              <p className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
+                Boxes on your slides were filled in after you assigned them, so Lulia read the slides as they were on{' '}
+                {new Date(state.setup.as_assigned).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}, when your class got them.
+              </p>
+            )}
             {!state.setup.checked && (
               <button type="button" disabled={!!busy} onClick={readAgain}
                 className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] underline disabled:opacity-50" style={{ color: 'var(--teal)' }}>
