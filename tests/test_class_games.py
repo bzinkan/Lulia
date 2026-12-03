@@ -466,3 +466,352 @@ def test_the_table_is_in_the_fresh_schema_and_the_migration():
     assert {"game_id", "teacher_id", "class_id", "title", "way", "status", "source", "questions", "state", "error"} <= columns
     migration = open("alembic/versions/20261203_0062_class_games.py", encoding="utf-8").read()
     assert 'down_revision = "0061_lesson_days"' in migration and all(c in migration for c in columns)
+
+
+# ---------------------------------------------------------------------------
+# Phase 153: the shelf of games, words and the top-up. The rules first, with no database.
+# ---------------------------------------------------------------------------
+WORDS = [("nucleus", "The part that controls what the cell does and holds its DNA."),
+         ("cell membrane", "The thin layer that controls what goes in and out."),
+         ("cell wall", "The stiff outer layer that supports a plant cell."),
+         ("cytoplasm", "The jelly-like fluid that fills the inside."),
+         ("mitochondria", "The parts that release energy from food."),
+         ("chloroplast", "The part of a plant that makes food from sunlight."),
+         ("vacuole", "The part that stores water and other materials."),
+         ("organelle", "A small part inside that has its own job."),
+         ("tissue", "A group of similar units that work together."),
+         ("organ", "A group of tissues that work together.")]
+
+
+def _box(words):
+    return [{"term": w, "definition": d, "standard_code": "6.LS.1"} for w, d in words]
+
+
+def test_a_sheets_word_list_becomes_questions_whose_answer_is_the_word():
+    aid = "0b6c2f6e-6a51-4a0e-9d57-0a8f6f0f3a11"
+    box = _box(WORDS[:3]) + [
+        {"term": "cell", "definition": "Cells are the smallest units of life."},          # the meaning says the word
+        {"term": "osmosis", "definition": ""}, {"term": "diffusion"}, "mitosis",           # no meaning to read out
+        {"term": "a very long vocabulary term that no card could hold", "definition": "Something long to say."},
+        {"term": "Nucleus.", "definition": "The same word again, written another way."},
+        {"term": "<b>tissue</b>", "definition": "A group of similar units<br>that work together."}]
+    found = cg.sheet_words({"assignment_id": aid, "content_json": {"scaffolds": {"vocabulary_box": box}}})
+    assert [(q["id"], q["answer"]) for q in found] == [
+        ("0b6c2f6e-w1", "nucleus"), ("0b6c2f6e-w2", "cell membrane"), ("0b6c2f6e-w3", "cell wall"), ("0b6c2f6e-w10", "tissue")]
+    assert found[0] == {"id": "0b6c2f6e-w1", "text": WORDS[0][1], "answer": "nucleus", "kind": "word", "difficulty": None,
+                        "standard": "6.LS.1", "sheet": aid}
+    assert found[3]["text"] == "A group of similar units that work together."
+    assert cg.sheet_words({"assignment_id": aid, "vocabulary": box}) == found, "the stored part alone is enough"
+    assert cg.sheet_words({"assignment_id": aid, "content_json": {}}) == [] == cg.sheet_words({"assignment_id": aid, "vocabulary": "x"})
+    # A word keeps what it is through the points, and a question gains nothing.
+    assert cg.with_points(found)[0]["kind"] == "word" and "kind" not in cg.with_points(_pool("s", 4))[0]
+
+
+def test_a_sheet_that_gives_a_game_nothing_says_why_in_a_few_words():
+    fit, why = cg.sheet_read(_row("a" * 36, [("Label the parts of the cell.", "nucleus"), ("Draw a plant cell.", "drawing"),
+                                              ("Explain why plants need light.", "to make food")]))
+    assert fit == [] and why == cg.WHY_NOT["page"]
+    assert cg.sheet_read({"assignment_id": "a" * 36, "questions": [], "answer_key": None, "key_corrections": None})[1] == cg.WHY_NOT["empty"]
+    assert len(cg.sheet_read(_row("a" * 36, _sums_plain(3)))[0]) == 3
+
+
+def _sums_plain(n, start=1):
+    return [(f"What is {i} + {i}?", str(2 * i)) for i in range(start, start + n)]
+
+
+def test_loop_cards_close_the_loop_and_are_the_same_every_time():
+    questions = cg.with_points(_pool("s", 10))
+    cards = cg.loop_cards("g", questions)
+    assert cards == cg.loop_cards("g", questions) and cards != cg.loop_cards("other", questions)
+    assert [c["number"] for c in cards] == list(range(1, 11))
+    assert sorted(c["answer"] for c in cards) == sorted(q["answer"] for q in questions)
+    for index, card in enumerate(cards):
+        assert card["have"] == cards[index - 1]["answer"], "each card holds the answer to the one before it"
+    assert cards[0]["have"] == cards[-1]["answer"], "and the first holds the last one's, so the loop closes"
+    assert not any(c["word"] for c in cards)
+    assert all(c["word"] for c in cg.loop_cards("g", cg.with_points([dict(q, kind="word") for q in _pool("s", 8)])))
+
+
+def test_a_loop_is_a_card_a_student_when_the_class_has_the_answers():
+    assert [cg.loop_size(n, roster) for n, roster in ((30, 24), (16, 24), (40, 0), (40, 3), (40, 99), (8, 8))] == [24, 16, 30, 30, 30, 8]
+    assert len(cg.build(_pool("s", 40), "loop", None, "g", roster=24)) == 24
+    assert len(cg.build(_pool("s", 40), "room", None, "g", roster=24)) == cg.MOST_ROOM
+    with pytest.raises(cg.GameProblem, match="Loop cards need at least 8.*these words have 5.*Tick more words"):
+        cg.build(_pool("s", 5), "loop", None, "g", what="words")
+    with pytest.raises(cg.GameProblem, match="Around the room needs at least 8.*these sheets have 7"):
+        cg.build(_pool("s", 7), "room", None, "g")
+
+
+def test_wall_cards_have_mixed_letters_that_lead_all_the_way_round():
+    questions = cg.with_points(_pool("s", 12))
+    cards = cg.room_cards("g", questions)
+    assert cards == cg.room_cards("g", questions)
+    assert sorted(c["letter"] for c in cards) == list("ABCDEFGHIJKL")
+    by_letter = {c["letter"]: c for c in cards}
+    at, walked = cards[0]["letter"], []
+    for _ in cards:
+        walked.append(at)
+        # The answer to this card's question is at the top of the card it sends you to.
+        assert by_letter[by_letter[at]["next"]]["have"] == by_letter[at]["answer"]
+        at = by_letter[at]["next"]
+    assert at == cards[0]["letter"] and sorted(walked) == list("ABCDEFGHIJKL"), "one loop through every card"
+    assert [c["letter"] for c in cards] != list("ABCDEFGHIJKL"), "nobody walks it by the alphabet"
+
+
+def _loop_game(n=10, title="Cells <script>alert(1)</script>", words=False):
+    questions = [{"id": f"q{i}", "text": f"Meaning number {i} <b>bold</b>", "answer": f"word{i}", "points": 100,
+                  **({"kind": "word"} if words else {})} for i in range(1, n + 1)]
+    return {"game_id": "0b6c2f6e-6a51-4a0e-9d57-0a8f6f0f3a11", "title": title, "game": "loop", "questions": questions}
+
+
+def test_the_loop_pages_are_the_teachers_page_and_eight_cards_a_page():
+    html = pages.loop_html(_loop_game(10, words=True), "6th <Science>")
+    assert "<script>" not in html and "&lt;script&gt;" in html and "6th &lt;Science&gt;" in html and "<b>bold</b>" not in html
+    assert html.count('class="lc"') == 10 and html.count('class="loop"') == 2, "eight to a page"
+    assert html.count("<span class=star>") == 1 and "Who has the word that means" in html and "Our time" in html
+    cards = re.findall(r'class="have[^"]*">(word\d+)<', html)
+    loop = [c["have"] for c in cg.loop_cards(_loop_game()["game_id"], _loop_game(10, words=True)["questions"])]
+    assert cards[0] == loop[0] and sorted(cards) == sorted(loop) and cards != loop, "the star first, the rest mixed"
+    assert "Who has the answer to" in pages.loop_html(_loop_game(8)) and "Name" not in html
+    assert pages.loop_html(_loop_game(10)) == pages.loop_html(_loop_game(10)), "the same pages every time"
+    with pytest.raises(cg.GameProblem):
+        pages.loop_html(_loop_game(7))
+
+
+def test_the_wall_pages_are_a_key_two_cards_a_page_and_strips_four_a_page():
+    game = {**_loop_game(12), "game": "room"}
+    html = pages.room_html(game, 5, "6th <Science>")
+    assert "<script>" not in html and "6th &lt;Science&gt;" in html
+    assert html.count('class="wc"') == 12 and html.count('class="pair"') == 6
+    assert html.count('class="st"') == 5 and html.count('class="strips"') == 2
+    assert "The loop: " in html and html.count('class="letter"') == 12
+    letters = re.findall(r'class="letter">([A-Z])<', html)
+    assert letters == sorted(letters), "the wall cards print in the order of the alphabet"
+    assert pages.room_html(game, 999).count('class="st"') == cg.MOST_STRIPS
+    assert "which word means this?" in pages.room_html({**_loop_game(8, words=True), "game": "room"}, 1)
+    with pytest.raises(cg.GameProblem):
+        pages.room_html({**_loop_game(6), "game": "room"}, 4)
+
+
+def test_a_top_up_asks_for_the_rest_and_never_for_one_question():
+    assert [cg.topup_count("bingo", n) for n in (0, 7, 13, 15, 16, 30)] == [16, 9, 4, 4, 0, 0]
+    assert [cg.topup_count("loop", n) for n in (7, 16)] == [9, 0] and [cg.topup_count("room", n) for n in (7, 11, 12)] == [5, 4, 0]
+    assert [cg.topup_count("board", n, 12) for n in (0, 3, 11, 12)] == [12, 9, 4, 0]
+    assert cg.topup_count("board", 2, 99) == 18 and cg.topup_count("board", 1) == 11
+
+
+def test_the_writer_is_told_which_answers_are_taken_inside_the_one_note():
+    assert cg.writer_note() == cg.WRITER_NOTE == cg.writer_note([]) == cg.writer_note(["", "(3, 4)", "a; b", "[x]"])
+    note = cg.writer_note(["1/2", "(3, 4)", "nucleus"] + [str(n) for n in range(40)])
+    assert note.startswith("(a quick class game:") and note.endswith(")")
+    assert "(" not in note[1:] and ")" not in note[:-1], "the page takes the note off a topic by its one pair of brackets"
+    assert "none of these may be an answer again: 1/2; nucleus; 0; 1;" in note and "3, 4" not in note
+    assert note.count(";") == cg.WRITER_NOTE.count(";") + cg.AVOID_ANSWERS
+
+
+def test_a_finished_top_up_keeps_the_teachers_own_first():
+    kept, written = _pool("mine", 7), _pool("new", 12, start=5)             # answers 12 and 14 come back
+    status, error, questions, note = cg.finished("bingo", kept, written)
+    assert (status, error, note) == ("ready", None, None)
+    assert {q["id"] for q in kept} <= {q["id"] for q in questions} and len(questions) == 17
+    assert len({q["answer"] for q in questions}) == 17, "one square an answer"
+    # Its sheet failed: the teacher's own are the game when they are enough, and the game says so.
+    assert cg.finished("bingo", _pool("mine", 9), None)[::3] == ("ready", cg.TOPUP_KEPT.format(n=9))
+    status, error, questions, _ = cg.finished("room", kept, None)
+    assert status == "failed" and questions == [] and "with yours there are 7" in error and "around the room needs at least 8" in error
+    assert cg.finished("board", _pool("mine", 2), _pool("new", 1, start=50))[1] == cg.TOPUP_SHORT.format(n=3, needs="a game needs", need=4)
+    # No top-up: as it was.
+    assert cg.finished("loop", [], None)[:2] == ("failed", cg.FAILED)
+    assert "loop cards need at least 8" in cg.finished("loop", [], _pool("new", 5))[1]
+    assert len(cg.finished("room", [], _pool("new", 20))[2]) == cg.MOST_ROOM
+    assert len(cg.finished("loop", _pool("mine", 20), _pool("new", 20, start=100), roster=24)[2]) == 24
+
+
+# ---------------------------------------------------------------------------
+# Phase 153 through the API: a science class with word lists
+# ---------------------------------------------------------------------------
+def _vocabulary(sheet_id, words):
+    _sql("UPDATE assignments SET content_json = content_json || %s::jsonb WHERE assignment_id = %s::uuid",
+         json.dumps({"scaffolds": {"vocabulary_box": _box(words)}}), sheet_id)
+
+
+@pytest.fixture(scope="module")
+def lab():
+    t = _register("gamewords")
+    science, other = _class(t, "6th Grade Science", "6", "Science"), _class(t, "5th Grade Science", "5", "Science")
+    today = date.today()
+    out = {
+        "t": t, "science": science, "other": other,
+        "kids": _roster(t, science, [(1, "Zebediah Quince"), (2, "Ottoline Varga")]),
+        "parts": _sheet(t["teacher_id"], science, "Cell Parts and Their Jobs", [("Label the parts of the cell.", "nucleus")],
+                        day=today - timedelta(days=1)),
+        "theory": _sheet(t["teacher_id"], science, "Cell Theory", _sums(3, start=700), day=today - timedelta(days=3)),
+        "matter": _sheet(t["teacher_id"], science, "Measuring Matter", _sums(10, start=20), day=today - timedelta(days=5)),
+        "named": _sheet(t["teacher_id"], science, "Review for Zebediah Quince", _sums(3, start=800), day=today - timedelta(days=6)),
+        "elsewhere": _sheet(t["teacher_id"], other, "Rocks", _sums(4, start=900), day=today),
+    }
+    _vocabulary(out["parts"], WORDS)
+    _vocabulary(out["theory"], [("nucleus", "The same word on an older sheet."), ("microscope", "A tool that makes very small things look larger."),
+                                ("unicellular", "Made of only one cell."), ("multicellular", "Made of many cells.")])
+    _vocabulary(out["elsewhere"], [("mineral", "A solid found in nature that was never alive.")])
+    return out
+
+
+def _words(t, class_id):
+    return [w for group in _page(t, class_id).json()["word_lists"] for w in group["words"]]
+
+
+def test_the_page_lists_the_classes_words_and_says_why_a_sheet_gives_nothing(lab):
+    t = lab["t"]
+    body = _page(t, lab["science"]).json()
+    by = {s["assignment_id"]: s for s in body["sheets"]}
+    assert (by[lab["parts"]]["ready"], by[lab["parts"]]["why"], by[lab["parts"]]["words"]) == (0, cg.WHY_NOT["page"], 10)
+    assert (by[lab["theory"]]["ready"], by[lab["theory"]]["why"], by[lab["theory"]]["words"]) == (3, None, 3)
+    assert by[lab["matter"]]["words"] == 0
+    lists = body["word_lists"]
+    assert [g["assignment_id"] for g in lists] == [lab["parts"], lab["theory"]], "newest first, only sheets with words"
+    assert [w["word"] for w in lists[0]["words"]] == [w for w, _ in WORDS] and lists[0]["title"] == "Cell Parts and Their Jobs"
+    assert [w["word"] for w in lists[1]["words"]] == ["microscope", "unicellular", "multicellular"], "a word is listed once"
+    assert lists[0]["words"][0]["meaning"] == WORDS[0][1] and all(g["suggested"] for g in lists)
+    assert "mineral" not in json.dumps(body), "another class's words are not offered"
+
+
+def test_loop_cards_from_the_classes_words_print_a_page_for_the_teacher_and_the_cards(lab):
+    import fitz
+    t = lab["t"]
+    words = _words(t, lab["science"])
+    made = _make(t, lab["science"], game="loop", source="words", word_ids=[w["id"] for w in words[:11]])
+    assert made.status_code == 200, made.text
+    game = made.json()
+    assert (game["status"], game["game"], game["way"], game["from"], game["count"], game["sheets"]) == ("ready", "loop", "paper", "words", 11, 2)
+    assert game["title"] == "Words: Cell Parts and Their Jobs, Cell Theory" and game["state"] is None and "bingo" not in game
+    assert all(q["kind"] == "word" for q in game["questions"]) and {q["answer"] for q in game["questions"]} == {w["word"] for w in words[:11]}
+    printed = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={}, timeout=120)
+    assert printed.status_code == 200, printed.text
+    assert printed.json()["cards"] == 11
+    pdf = httpx.get(printed.json()["pdf_url"], timeout=30)
+    doc = fitz.open(stream=pdf.content, filetype="pdf")
+    text = [page.get_text() for page in doc]
+    assert len(doc) == 1 + 2, "the teacher's page, then eight cards a page"
+    assert "loop cards" in text[0].lower() and "How to play" in text[0] and "6th grade science" in text[0].lower()
+    cards = "\n".join(text[1:])
+    assert cards.lower().count("i have") == 11 and cards.lower().count("who has the word that means") == 11
+    assert all(w["word"] in cards for w in words[:11])
+    assert not re.search("Zebediah|Ottoline", "\n".join(text)), "no student is named on a card"
+    again = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={}, timeout=120)
+    assert again.json()["pdf_url"].split("?")[0] == printed.json()["pdf_url"].split("?")[0], "made once"
+    # A word can be taken out until the loop would be too short, and a paper game keeps no score.
+    for q in game["questions"][:3]:
+        assert httpx.delete(f"{API}/api/v1/class-games/{game['game_id']}/questions/{q['id']}", headers=_auth(t), timeout=15).status_code == 200
+    last = httpx.delete(f"{API}/api/v1/class-games/{game['game_id']}/questions/{game['questions'][3]['id']}", headers=_auth(t), timeout=15)
+    assert last.status_code == 409 and "Loop cards need at least 8" in last.json()["detail"]
+    assert httpx.put(f"{API}/api/v1/class-games/{game['game_id']}/state", headers=_auth(t), json={"state": {}}, timeout=15).status_code == 409
+
+
+def test_words_of_another_class_and_too_few_words_make_nothing(lab):
+    t = lab["t"]
+    words = _words(t, lab["science"])
+    theirs = _words(t, lab["other"])
+    assert [w["word"] for w in theirs] == ["mineral"]
+    for class_id, ids in ((lab["other"], [words[0]["id"]]), (lab["science"], [theirs[0]["id"]]),
+                          (lab["science"], [words[0]["id"], "made-up"])):
+        r = _make(t, class_id, game="board", source="words", word_ids=ids)
+        assert r.status_code == 422 and r.json()["detail"] == "Choose words from this class.", r.text
+    assert _make(t, lab["science"], game="bingo", source="words", word_ids=[]).json()["detail"] == "Tick at least one word."
+    few = _make(t, lab["science"], game="bingo", source="words", word_ids=[w["id"] for w in words[:5]])
+    assert few.status_code == 422 and "Bingo needs at least 8" in few.json()["detail"] and "these words have 5" in few.json()["detail"]
+    assert _make(t, lab["science"], game="chess", source="words", word_ids=[words[0]["id"]]).status_code == 422
+    # The board reads a word's meaning out like any question.
+    board = _make(t, lab["science"], game="board", source="words", word_ids=[w["id"] for w in words[:6]], count=8).json()
+    assert (board["game"], board["way"], board["count"], board["state"]["log"]) == ("board", "laptop", 6, [])
+
+
+def test_around_the_room_prints_a_key_the_wall_cards_and_a_strip_a_student(lab):
+    import fitz
+    t = lab["t"]
+    made = _make(t, lab["science"], game="room", source="sheets", assignment_ids=[lab["matter"], lab["theory"]])
+    assert made.status_code == 200, made.text
+    game = made.json()
+    assert (game["game"], game["way"], game["count"], game["from"]) == ("room", "paper", 12, "sheets"), "twelve of the thirteen"
+    printed = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={"cards": 5}, timeout=120)
+    assert printed.status_code == 200, printed.text
+    doc = fitz.open(stream=httpx.get(printed.json()["pdf_url"], timeout=30).content, filetype="pdf")
+    text = [page.get_text() for page in doc]
+    assert len(doc) == 1 + 6 + 2, "a key, two wall cards a page, four strips a page"
+    assert "around the room" in text[0].lower() and "The loop:" in text[0] and "your key" in text[0].lower()
+    assert all("the answer to another card" in page.lower() for page in text[1:7])
+    assert "my answer" in text[7].lower() and "my answer" in text[8].lower()
+    assert not re.search("Zebediah|Ottoline|Name", "\n".join(text[1:]), re.I), "no name and no line for one"
+    # With no number, a strip a student.
+    assert httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={}, timeout=120).json()["cards"] == 2
+
+
+def test_a_top_up_keeps_the_classes_own_and_lulia_writes_only_the_rest(lab):
+    t = lab["t"]
+    made = _make(t, lab["science"], game="bingo", source="sheets", assignment_ids=[lab["theory"]], topup=True)
+    assert made.status_code == 200, made.text
+    game = made.json()
+    assert (game["status"], game["game"], game["from"], game["kept"], game["topup"], game["count"]) == ("writing", "bingo", "sheets", 3, 13, 0)
+    assert game["title"] == "Cell Theory" and game["questions"] == []
+    ((order,),) = _sql("SELECT work_order FROM assignments WHERE assignment_id = %s::uuid AND class_id = %s::uuid",
+                       game["sheet_id"], lab["science"])
+    order = order if isinstance(order, dict) else json.loads(order)
+    assert (order["question_count"], order["output_template_id"], order["original_prompt"]) == (13 + cg.TOPUP_SPARE, "task_cards", "Cell Theory")
+    assert order["topic"] == f"Cell Theory {cg.writer_note(['1400', '1402', '1404'])}", "the kept answers are named as taken"
+    assert order["standards_ids"] == ["6.NS.A.1"] and order["standards_origin"] == "matched", "the kept questions' own standard"
+    # Written: the three kept come first, and a written question with a kept answer is not a second square.
+    _finish(game["sheet_id"], [("What is 700 + 700?", "1400")] + _sums(12, start=3000))
+    ready = _game(t, game["game_id"]).json()
+    assert (ready["status"], ready["count"], ready["kept"], ready["topup"], ready["note"]) == ("ready", 15, 3, 13, None)
+    assert ready["bingo"]["size"] == 3 and len({q["answer"] for q in ready["questions"]}) == 15
+    assert {q["sheet"] for q in ready["questions"]} == {lab["theory"], game["sheet_id"]}
+
+    # Enough already: the same request makes the game at once and writes nothing.
+    before = _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", t["teacher_id"])
+    full = _make(t, lab["science"], game="room", source="sheets", assignment_ids=[lab["matter"], lab["theory"]], topup=True).json()
+    assert (full["status"], full["count"], full["topup"]) == ("ready", 12, 0)
+    assert _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", t["teacher_id"]) == before
+
+
+def test_a_top_up_that_fails_leaves_the_game_with_the_teachers_own_or_says_so(lab):
+    t = lab["t"]
+    enough = _make(t, lab["science"], game="bingo", source="sheets", assignment_ids=[lab["matter"]], topup=True).json()
+    assert (enough["status"], enough["kept"], enough["topup"]) == ("writing", 10, 6)
+    _sql("UPDATE assignments SET status = 'failed', stage = NULL WHERE assignment_id = %s::uuid", enough["sheet_id"])
+    ready = _game(t, enough["game_id"]).json()
+    assert (ready["status"], ready["count"], ready["note"]) == ("ready", 10, cg.TOPUP_KEPT.format(n=10))
+    thin = _make(t, lab["science"], game="loop", source="words", word_ids=[w["id"] for w in _words(t, lab["science"])[:4]], topup=True).json()
+    assert (thin["status"], thin["from"], thin["kept"], thin["topup"]) == ("writing", "words", 4, 12)
+    order = _sql("SELECT work_order->>'topic' FROM assignments WHERE assignment_id = %s::uuid", thin["sheet_id"])[0][0]
+    assert order.startswith("Cell Parts and Their Jobs (a quick class game:") and "may be an answer again: nucleus; cell membrane" in order
+    _sql("UPDATE assignments SET status = 'failed', stage = NULL WHERE assignment_id = %s::uuid", thin["sheet_id"])
+    ended = _game(t, thin["game_id"]).json()
+    assert ended["status"] == "failed" and "with yours there are 4" in ended["error"] and "loop cards need at least 8" in ended["error"]
+
+
+def test_a_top_up_never_sends_a_students_name_to_the_writer(lab):
+    t = lab["t"]
+    before = _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", t["teacher_id"])
+    named = _make(t, lab["science"], game="bingo", source="sheets", assignment_ids=[lab["named"]], topup=True)
+    assert named.status_code == 422 and named.json()["detail"] == cg.NO_TOPIC
+    assert _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", t["teacher_id"]) == before
+    # With another sheet beside it, the topic is that sheet's alone.
+    both = _make(t, lab["science"], game="bingo", source="sheets", assignment_ids=[lab["named"], lab["theory"]], topup=True).json()
+    topic = _sql("SELECT work_order->>'topic' FROM assignments WHERE assignment_id = %s::uuid", both["sheet_id"])[0][0]
+    assert topic.startswith("Cell Theory (a quick class game:") and "Zebediah" not in topic and "Quince" not in topic
+
+
+def test_a_row_an_older_api_wrote_reads_by_its_way_and_the_column_is_in_the_migration(lab):
+    t = lab["t"]
+    game_id = str(uuid.uuid4())
+    _sql("INSERT INTO class_games (game_id, teacher_id, class_id, title, way, status, questions) "
+         "VALUES (%s::uuid, %s::uuid, %s::uuid, 'An older game', 'paper', 'ready', %s::jsonb)",
+         game_id, t["teacher_id"], lab["science"], json.dumps(cg.with_points(_pool("s", 9))))
+    old = _game(t, game_id).json()
+    assert (old["game"], old["way"], old["bingo"]["size"]) == ("bingo", "paper", 3)
+    assert _sql("SELECT game FROM class_games WHERE game_id = %s::uuid", game_id) == [(None,)]
+    migration = open("alembic/versions/20261203_0063_class_game_kind.py", encoding="utf-8").read()
+    assert 'down_revision = "0062_class_games"' in migration and "ADD COLUMN IF NOT EXISTS game" in migration
+    assert "NOT NULL" not in migration.split('"""')[2], "an older API never names the column"
+    init = open("scripts/init.sql", encoding="utf-8").read()
+    assert "game VARCHAR(20) CHECK (game IN ('board', 'bingo', 'loop', 'room'))" in init

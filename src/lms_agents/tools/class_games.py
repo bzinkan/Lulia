@@ -1,20 +1,28 @@
-"""A class's games (Phase 152). No model here.
+"""A class's games (Phase 152; the shelf of games, words and the top-up are Phase 153). No model here.
 
 Brian, 2026-12-03: "my 6th grade math class needs a break from lecture, worksheet, IXL's ... How can I play a game
 today", then: "each class environment [must] remain isolated ... a feature on the side panel where I can create a game
 of what I want for that specific grade and what I am teaching". He has no projector.
 
-A game is one set of questions, played one of two ways:
+A game is one set of questions and one of the games on the shelf (`GAMES`):
 
-- ``laptop``: a quiz board the teacher runs from their own laptop. They read each question out, teams answer on
-  whiteboards or paper, and the teacher taps which teams got it. No student device, no student name.
-- ``paper``: bingo. A different card for every student and a sheet for the teacher to call from.
+- ``board``: a quiz board the teacher runs from their own laptop. They read each question out, teams answer on
+  whiteboards or paper, and the teacher taps which teams got it.
+- ``bingo``: a different card for every student and a sheet for the teacher to call from.
+- ``loop``: loop cards. Every card holds the answer to another card's question, so the questions go round the room
+  and end where they began.
+- ``room``: around the room. The same loop on the walls: a pair answers a card, then walks to the card with that
+  answer at the top.
+
+Only the board uses a screen, and it is the teacher's. No game uses a student device or a student's name.
 
 The questions come from the class's own finished sheets and their keys (`answer_rules.grading_key`, so a teacher's key
-fix travels), which costs nothing and is ready at once; or Lulia writes a set on a topic the teacher types, as a
-sheet through the same checked writer Create uses (`enqueue_generation`), and the game is built from that sheet when it
-is done. Only a question that can be read aloud is used (`unfit`): no drawing, no passage, nothing to explain, a short
-answer. The teacher sees every question before playing and can take any out.
+fix travels) or from the word lists on those sheets (`sheet_words`: hear the meaning, find the word), which cost
+nothing and are ready at once; or Lulia writes a set on a topic the teacher types, as a sheet through the same checked
+writer Create uses (`enqueue_generation`), and the game is built from that sheet when it is done. When the class's own
+are too few, a top-up keeps them and has Lulia write only the rest (`topup_count`, `settle`). Only a question that
+can be read aloud is used (`unfit`): no drawing, no passage, nothing to explain, a short answer. The teacher sees
+every question before playing and can take any out.
 
 A game belongs to one class of one teacher and is never shown in another (decision 64). Its score is a team's, is
 kept only so a page opened again shows the same game, and is never a grade (decision 52). It changes nothing on the
@@ -34,7 +42,13 @@ from src.lms_agents.tools import print_shelf
 from src.lms_agents.tools.answer_rules import grading_key, has_key, parse_number, second_ask
 
 WAYS = ("laptop", "paper")
-SOURCES = ("sheets", "fresh")
+# The games on the shelf (Phase 153). Each is played one way: the quiz board on the teacher's laptop, the rest on paper.
+GAMES = ("board", "bingo", "loop", "room")
+GAME_WAY = {"board": "laptop", "bingo": "paper", "loop": "paper", "room": "paper"}
+GAME_OF_WAY = {"laptop": "board", "paper": "bingo"}     # a Phase 152 row or request names only its way
+NEEDS = {"bingo": "Bingo needs", "loop": "Loop cards need", "room": "Around the room needs"}
+SAID = {"board": "a game needs", "bingo": "bingo needs", "loop": "loop cards need", "room": "around the room needs"}
+SOURCES = ("sheets", "words", "fresh")
 
 # A teacher's own uploaded worksheet is never drawn as something of Lulia's (decision 37), so it is not a source.
 SHEET_KINDS = tuple(kind for kind in print_shelf.PRINTABLE if kind != "own_sheet")
@@ -52,6 +66,20 @@ MOST_CALLS = 30             # questions on a bingo calling sheet
 FRESH_BINGO = 16            # asked of the writer for bingo: a 4 by 4 card when every one fits
 MOST_CARDS = 60
 
+MIN_CARDS = 8               # the different short answers a paper game needs: bingo squares, loop cards, wall cards
+MOST_LOOP = 30              # loop cards: never more than a big class holds
+DEFAULT_LOOP = 16
+FRESH_LOOP = (12, 20)       # asked of the writer for loop cards: a card a student, within these
+MOST_ROOM = 12              # wall cards: a pair gets round them in one class
+MOST_STRIPS = 60            # recording strips for around the room
+BEST = {"bingo": 16, "loop": DEFAULT_LOOP, "room": MOST_ROOM}      # what a top-up fills a paper game to
+MIN_TOPUP = 4               # a top-up is a sheet of its own, so it is never one question
+MOST_TOPUP = 20
+TOPUP_SPARE = 2             # asked of the writer beyond that: a written question can repeat a kept one or need the page
+MEANING_MIN = 8             # a meaning shorter than this says nothing to listen for
+MOST_WORDS = 200            # of a class, that the page offers
+AVOID_ANSWERS = 24          # answers a top-up tells the writer are taken
+
 MAX_TEAMS = 6
 MIN_TEAMS = 2
 TEAM_NAME = 24
@@ -68,8 +96,36 @@ WRITER_NOTE = ("(a quick class game: the teacher reads each question aloud and t
 FAILED = "Lulia couldn't write the questions for this game. Nothing else was changed. Try again."
 TOO_FEW_LAPTOP = ("Only {n} of the questions Lulia wrote can be read aloud, and a game needs at least {need}. "
                   "Try again, or use questions from your sheets.")
-TOO_FEW_BINGO = ("Only {n} of the questions Lulia wrote have a short answer of their own, and bingo needs at least "
+TOO_FEW_PAPER = ("Only {n} of the questions Lulia wrote have a short answer of their own, and {needs} at least "
                  "{need}. Try again, or play it on your laptop.")
+# A top-up: the teacher's own questions were kept and Lulia was to write the rest.
+TOPUP_KEPT = "Lulia couldn't write the extra questions, so this game has the {n} you chose."
+TOPUP_SHORT = ("Lulia couldn't write enough extra questions: with yours there are {n}, and {needs} at least "
+               "{need}. Try again, or choose more.")
+NO_TOPIC = ("Lulia can't tell what these are about from their titles. Choose Lulia writes the questions and type the "
+            "topic.")
+
+# Why a sheet gives a game nothing, in words for the teacher (`unfit`'s reasons).
+WHY_NOT = {
+    "passage": "its questions are about a reading passage",
+    "picture": "its questions need the drawing",
+    "page": "its questions need the page in front of you",
+    "explain": "its questions ask for an explanation",
+    "long": "its questions are too long to read out",
+    "long_answer": "its answers are too long to say",
+    "no_answer": "it has no answers to check against",
+    "letter": "its answers are choice letters",
+    "empty": "it has no questions",
+}
+
+
+def writer_note(avoid: Any = ()) -> str:
+    """The note to the writer. A top-up names the answers its kept questions already have, so none comes back.
+    Still one pair of brackets with none inside: the page takes the note off a topic line by them."""
+    taken = [a for a in (" ".join(str(x).split()) for x in avoid) if a and not re.search(r"[()\[\];]", a)]
+    if not taken:
+        return WRITER_NOTE
+    return f"{WRITER_NOTE[:-1]}; none of these may be an answer again: {'; '.join(taken[:AVOID_ANSWERS])})"
 
 
 class GameProblem(ValueError):
@@ -168,6 +224,12 @@ def sheet_questions(row: dict) -> list[dict]:
 
     ``row``: an ``assignments`` row with ``assignment_id``, ``questions``, ``answer_key``, ``key_corrections`` and
     either ``content_json`` or its ``content_questions`` / ``passage`` parts."""
+    return sheet_read(row)[0]
+
+
+def sheet_read(row: dict) -> tuple[list[dict], Optional[str]]:
+    """(the questions a game can use, why most of the others cannot). The reason is a few words for the teacher,
+    shown only when the sheet gives a game nothing."""
     content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
     passage = row.get("passage") if "passage" in row else content.get("passage")
     has_passage = isinstance(passage, dict) and bool(str(passage.get("text") or "").strip())
@@ -177,10 +239,13 @@ def sheet_questions(row: dict) -> list[dict]:
     items = grading_key({"questions": questions, "answer_key": row.get("answer_key"),
                          "key_corrections": row.get("key_corrections")})
     out, seen = [], set()
+    reasons: dict[str, int] = {}
     sheet = str(row.get("assignment_id") or "")
     for item in items:
         question = item["question"]
-        if unfit(question, item["correct_answer"], passage=has_passage):
+        why = unfit(question, item["correct_answer"], passage=has_passage)
+        if why:
+            reasons[why] = reasons.get(why, 0) + 1
             continue
         text = plain(question.get("question_text"))
         same = re.sub(r"\s+", " ", text.casefold())
@@ -195,6 +260,44 @@ def sheet_questions(row: dict) -> list[dict]:
             "standard": str(question.get("standard_code") or "").strip() or None,
             "sheet": sheet,
         })
+    most = max(reasons, key=reasons.get) if reasons else "empty"
+    return out, WHY_NOT.get(most, WHY_NOT["page"])
+
+
+def _says(meaning: str, word: str) -> bool:
+    """The meaning says the word (or its plural), so reading it out would give the answer away."""
+    return bool(re.search(r"(?<![a-z0-9])" + re.escape(word.casefold()) + r"(?:e?s)?(?![a-z0-9])", meaning.casefold()))
+
+
+def sheet_words(row: dict) -> list[dict]:
+    """The words on one stored sheet's word list that a game can use, as questions: the meaning is read out and the
+    word is the answer (``kind`` "word"). Left out: a word with no meaning, a meaning that says its word, one too
+    short or too long to read out, and a word too long for a card.
+
+    ``row``: an ``assignments`` row with ``assignment_id`` and either ``content_json`` or its ``vocabulary`` part
+    (`scaffolds.vocabulary_box`, the list the writer fills for the sheet)."""
+    if "vocabulary" in row:
+        box = row.get("vocabulary")
+    else:
+        content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
+        scaffolds = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+        box = scaffolds.get("vocabulary_box")
+    sheet = str(row.get("assignment_id") or "")
+    out, seen = [], set()
+    for index, entry in enumerate(box if isinstance(box, list) else [], start=1):
+        if not isinstance(entry, dict):
+            continue
+        word, meaning = plain(entry.get("term")), plain(entry.get("definition"))
+        if not word or len(word) > BINGO_ANSWER_CHARS or _LETTER.match(word):
+            continue
+        if not MEANING_MIN <= len(meaning) <= QUESTION_CHARS or _says(meaning, word):
+            continue
+        same = _answer_key(word)
+        if same in seen:
+            continue
+        seen.add(same)
+        out.append({"id": f"{sheet[:8]}-w{index}", "text": meaning, "answer": word, "kind": "word", "difficulty": None,
+                    "standard": str(entry.get("standard_code") or "").strip() or None, "sheet": sheet})
     return out
 
 
@@ -251,27 +354,67 @@ def with_points(questions: list[dict]) -> list[dict]:
             points = (100, 200, 300)[min(2, index * 3 // max(1, len(questions)))]
         else:
             points = POINTS.get(question.get("difficulty"), 200)
-        out.append({"id": question["id"], "text": question["text"], "answer": question["answer"], "points": points,
-                    "standard": question.get("standard"), "sheet": question.get("sheet")})
+        kept = {"id": question["id"], "text": question["text"], "answer": question["answer"], "points": points,
+                "standard": question.get("standard"), "sheet": question.get("sheet")}
+        if question.get("kind"):            # a word: its text is a meaning, not a question
+            kept["kind"] = question["kind"]
+        out.append(kept)
     out.sort(key=lambda q: q["points"])        # a stable sort: each row of the board keeps the game's own order
     return out
 
 
-def build(pool: list[dict], way: str, count: Optional[int], seed: str) -> list[dict]:
-    """A game's questions from a pool of fit ones. Raises GameProblem, in words about sheets, when there are too few."""
-    if way == "paper":
+def game_of(row: dict) -> str:
+    """Which game a stored row is. A Phase 152 row names only its way."""
+    return row.get("game") or GAME_OF_WAY.get(row.get("way") or "", "board")
+
+
+def loop_size(answers: int, roster: int = 0) -> int:
+    """How many loop cards a game has: a card a student when the class has that many answers, never more than
+    ``MOST_LOOP``. Fewer cards than students and pairs share one."""
+    most = roster if MIN_CARDS <= roster <= MOST_LOOP else MOST_LOOP
+    return min(answers, most)
+
+
+def most_for(game: str, answers: int, roster: int = 0) -> int:
+    """The most questions a paper game uses of the answers it could."""
+    if game == "loop":
+        return loop_size(answers, roster)
+    return MOST_ROOM if game == "room" else MOST_CALLS
+
+
+def usable(pool: list[dict], game: str) -> list[dict]:
+    """The questions of a pool this game can use: any for the board, one for each different short answer on paper."""
+    return pool if game == "board" else distinct_answers(pool)
+
+
+def build(pool: list[dict], game: str, count: Optional[int], seed: str, *, roster: int = 0,
+          what: str = "sheets") -> list[dict]:
+    """A game's questions from a pool of fit ones. Raises GameProblem, in words about the sheets or the words the
+    teacher ticked, when there are too few. ``game`` may be a Phase 152 way."""
+    game = GAME_OF_WAY.get(game, game)
+    more = "Tick another sheet" if what == "sheets" else "Tick more words"
+    if game != "board":
         squares = distinct_answers(pool)
-        if not bingo_size(len(squares)):
+        if len(squares) < MIN_CARDS:
             raise GameProblem(
-                f"Bingo needs at least 8 questions with different short answers, and these sheets have {len(squares)}. "
-                "Tick another sheet, play it on your laptop, or let Lulia write the questions.")
-        return with_points(choose(squares, MOST_CALLS, seed))
+                f"{NEEDS[game]} at least {MIN_CARDS} questions with different short answers, and these {what} have "
+                f"{len(squares)}. {more}, play it on your laptop, or let Lulia write the questions.")
+        return with_points(choose(squares, most_for(game, len(squares), roster), seed))
     if len(pool) < MIN_LAPTOP:
         raise GameProblem(
-            f"A game needs at least {MIN_LAPTOP} questions that can be read aloud, and these sheets have {len(pool)}. "
-            "Tick another sheet, or let Lulia write the questions.")
+            f"A game needs at least {MIN_LAPTOP} questions that can be read aloud, and these {what} have {len(pool)}. "
+            f"{more}, or let Lulia write the questions.")
     wanted = min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), MOST_LAPTOP)
     return with_points(choose(pool, wanted, seed))
+
+
+def topup_count(game: str, have: int, count: Optional[int] = None) -> int:
+    """How many questions a top-up asks the writer for, or 0 when the game is as full as a top-up makes it.
+    (`topUp` in lib/classGames.mjs says the same number on the page: change both or neither.)"""
+    target = min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), MOST_TOPUP) if game == "board" else BEST[game]
+    if have >= target:
+        return 0
+    return min(max(target - have, MIN_TOPUP), MOST_TOPUP)
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +448,32 @@ def bingo_plan(game: dict) -> dict:
     """{size, answers, calls} of a paper game."""
     squares = distinct_answers(game.get("questions") or [])
     return {"size": bingo_size(len(squares)), "answers": len(squares), "calls": len(game.get("questions") or [])}
+
+
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def loop_cards(game_id: str, questions: list[dict]) -> list[dict]:
+    """The loop cards in the order they are called, the same every time: [{number, have, asks, answer, word}].
+    Each card holds the answer to the card before it, and the first holds the last one's, so the loop closes."""
+    order = questions[:MOST_LOOP]
+    random.Random(f"loop:{game_id}").shuffle(order)
+    return [{"number": index + 1, "have": order[index - 1]["answer"], "asks": question["text"],
+             "answer": question["answer"], "word": question.get("kind") == "word"}
+            for index, question in enumerate(order)]
+
+
+def room_cards(game_id: str, questions: list[dict]) -> list[dict]:
+    """The wall cards in the order of the loop, the same every time: [{letter, have, asks, answer, next, word}].
+    The letters are mixed, so nobody walks the loop by the alphabet."""
+    order = questions[:len(LETTERS)]
+    random.Random(f"room:{game_id}").shuffle(order)
+    letters = list(LETTERS[:len(order)])
+    random.Random(f"letters:{game_id}").shuffle(letters)
+    return [{"letter": letters[index], "have": order[index - 1]["answer"], "asks": question["text"],
+             "answer": question["answer"], "next": letters[(index + 1) % len(order)],
+             "word": question.get("kind") == "word"}
+            for index, question in enumerate(order)]
 
 
 # ---------------------------------------------------------------------------
@@ -361,21 +530,41 @@ def _sheet_rows(cur, teacher_id: str, ids: list[str]) -> dict[str, dict]:
         return {}
     cur.execute(
         """SELECT assignment_id::text AS assignment_id, title, questions, answer_key, key_corrections,
-                  content_json->'questions' AS content_questions, content_json->'passage' AS passage
+                  content_json->'questions' AS content_questions, content_json->'passage' AS passage,
+                  content_json->'scaffolds'->'vocabulary_box' AS vocabulary
              FROM assignments WHERE teacher_id = %s::uuid AND assignment_id = ANY(%s::uuid[])""",
         (str(teacher_id), ids),
     )
     return {row["assignment_id"]: dict(row) for row in cur.fetchall()}
 
 
-def suggested(sheets: list[dict], today: date) -> list[str]:
+def suggested(sheets: list[dict], today: date, has: str = "ready") -> list[str]:
     """The sheets ticked when the page opens: what the class has been doing. Those dated or made in the last two
     weeks (or dated up to a week ahead, the week already built) that have a question to play; else the three newest
-    that do."""
+    that do. ``has`` "words": the same choice among the sheets with words."""
     first, last = (today - timedelta(days=RECENT_DAYS)).isoformat(), (today + timedelta(days=7)).isoformat()
-    ready = [s for s in sheets if s["ready"]]
+    ready = [s for s in sheets if s.get(has)]
     recent = [s for s in ready if first <= (s["day"] or s["made"] or "") <= last]
     return [s["assignment_id"] for s in (recent or ready[:3])][:8]
+
+
+def class_words(sheets: list[dict], rows: dict[str, dict]) -> list[tuple[dict, list[dict]]]:
+    """[(sheet, its words as questions)] for the sheets that have any, newest first. A word is listed once, under
+    the newest sheet that has it, and never more than ``MOST_WORDS`` in all."""
+    out, seen, total = [], set(), 0
+    for sheet in sheets:
+        row = rows.get(sheet["assignment_id"])
+        words = []
+        for word in sheet_words(row) if row else []:
+            same = _answer_key(word["answer"])
+            if same in seen or total >= MOST_WORDS:
+                continue
+            seen.add(same)
+            total += 1
+            words.append(word)
+        if words:
+            out.append((sheet, words))
+    return out
 
 
 def teaching(conn, cur, teacher_id: str, class_id: str, today: date) -> Optional[dict]:
@@ -413,13 +602,23 @@ def options(conn, cur, teacher_id: str, class_id: str, today: date) -> dict:
     sheets, roster = class_sheets(cur, teacher_id, class_id)
     rows = _sheet_rows(cur, teacher_id, [s["assignment_id"] for s in sheets])
     for sheet in sheets:
-        fit = sheet_questions(rows[sheet["assignment_id"]]) if sheet["assignment_id"] in rows else []
+        fit, why = sheet_read(rows[sheet["assignment_id"]]) if sheet["assignment_id"] in rows else ([], WHY_NOT["empty"])
         sheet["ready"] = len(fit)
         sheet["squares"] = len(distinct_answers(fit))
-    ticked = suggested(sheets, today)
+        sheet["why"] = None if fit else why
+    lists = class_words(sheets, rows)
+    counts = {sheet["assignment_id"]: len(words) for sheet, words in lists}
+    for sheet in sheets:
+        sheet["words"] = counts.get(sheet["assignment_id"], 0)
+    ticked, with_words = suggested(sheets, today), suggested(sheets, today, "words")
     for sheet in sheets:
         sheet["suggested"] = sheet["assignment_id"] in ticked
-    return {"sheets": sheets, "roster": roster, "teaching": teaching(conn, cur, teacher_id, class_id, today)}
+    word_lists = [{"assignment_id": sheet["assignment_id"], "title": sheet["title"], "day": sheet["day"] or sheet["made"],
+                   "suggested": sheet["assignment_id"] in with_words,
+                   "words": [{"id": w["id"], "word": w["answer"], "meaning": w["text"]} for w in words]}
+                  for sheet, words in lists]
+    return {"sheets": sheets, "word_lists": word_lists, "roster": roster,
+            "teaching": teaching(conn, cur, teacher_id, class_id, today)}
 
 
 def pool_from(cur, teacher_id: str, class_id: str, assignment_ids: list[str]) -> tuple[list[dict], list[dict]]:
@@ -437,6 +636,41 @@ def pool_from(cur, teacher_id: str, class_id: str, assignment_ids: list[str]) ->
     return pool, chosen
 
 
+def words_from(cur, teacher_id: str, class_id: str, word_ids: list[str]) -> tuple[list[dict], list[dict]]:
+    """(the chosen words as questions, the sheets they are on). Every id must be a word of this class's sheets."""
+    sheets, _ = class_sheets(cur, teacher_id, class_id)
+    rows = _sheet_rows(cur, teacher_id, [s["assignment_id"] for s in sheets])
+    by_id = {word["id"]: (word, sheet) for sheet, words in class_words(sheets, rows) for word in words}
+    wanted = list(dict.fromkeys(str(i) for i in word_ids))
+    if not wanted or any(i not in by_id for i in wanted):
+        raise GameProblem("Choose words from this class.")
+    pool = [by_id[i][0] for i in wanted]
+    chosen = list({by_id[i][1]["assignment_id"]: by_id[i][1] for i in wanted}.values())
+    return pool, chosen
+
+
+def topup_topic(cur, teacher_id: str, sheets: list[dict]) -> str:
+    """What a top-up's extra questions are about: the lessons of the sheets the kept ones came from, the first
+    three. A title with a student's name in it is left out, because the topic reaches a model (decision 10)."""
+    from src.lms_agents.tools.roster_privacy import load_roster
+
+    roster = load_roster(cur, str(teacher_id))
+    topics = [t for t in dict.fromkeys(" ".join(str(s.get("topic") or "").split()) for s in sheets)
+              if len(t) >= 3 and roster.hide(t) == t][:3]
+    if not topics:
+        raise GameProblem(NO_TOPIC)
+    return "; ".join(topics)[:280]
+
+
+def safe_answers(cur, teacher_id: str, questions: list[dict]) -> list[str]:
+    """The kept questions' answers that may be named to the writer: none that holds a student's name. A teacher's
+    key fix is typed by hand, so it is checked like any other words (decision 10)."""
+    from src.lms_agents.tools.roster_privacy import load_roster
+
+    roster = load_roster(cur, str(teacher_id))
+    return [q["answer"] for q in questions if q.get("answer") and roster.hide(q["answer"]) == q["answer"]]
+
+
 def title_from(sheets: list[dict]) -> str:
     """A game's name from the sheets it draws on: their lessons, the first two named."""
     topics = list(dict.fromkeys(s["topic"] for s in sheets if s.get("topic")))
@@ -451,8 +685,8 @@ def title_from(sheets: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 # Stored games
 # ---------------------------------------------------------------------------
-COLUMNS = ("game_id::text AS game_id, teacher_id::text AS teacher_id, class_id::text AS class_id, title, way, status, "
-           "source, questions, state, error, created_at, updated_at")
+COLUMNS = ("game_id::text AS game_id, teacher_id::text AS teacher_id, class_id::text AS class_id, title, way, game, "
+           "status, source, questions, state, error, created_at, updated_at")
 
 
 def _json(value: Any, default: Any) -> Any:
@@ -469,15 +703,19 @@ def view(row: dict, *, full: bool = False, stage: Optional[str] = None) -> dict:
     questions = _json(row.get("questions"), [])
     source = _json(row.get("source"), {})
     made = row.get("created_at")
+    kept = source.get("kept")
     out = {
         "game_id": row["game_id"], "class_id": row["class_id"], "title": row.get("title") or "Class game",
-        "way": row["way"], "status": row["status"], "error": row.get("error"),
+        "way": row["way"], "game": game_of(row), "status": row["status"], "error": row.get("error"),
         "count": len(questions),
         "from": source.get("from"), "topic": source.get("topic"), "sheets": len(source.get("assignment_ids") or []),
         "sheet_id": source.get("assignment_id"),
+        # A top-up: how many of the teacher's own were kept, how many Lulia was asked for, and what came of it.
+        "kept": len(kept) if isinstance(kept, list) else int(kept or 0), "topup": int(source.get("topup") or 0),
+        "note": source.get("note"),
         "created_at": made.isoformat() if isinstance(made, datetime) else made,
     }
-    if row["way"] == "paper" and row["status"] == "ready":
+    if out["game"] == "bingo" and row["status"] == "ready":
         out["bingo"] = bingo_plan({"questions": questions})
     if full:
         out["questions"] = questions
@@ -508,23 +746,49 @@ def load(cur, teacher_id: str, game_id: str, *, lock: bool = False) -> dict:
     return dict(row)
 
 
-def insert(cur, *, game_id: str, teacher_id: str, class_id: str, title: str, way: str, status: str, source: dict,
+def insert(cur, *, game_id: str, teacher_id: str, class_id: str, title: str, game: str, status: str, source: dict,
            questions: list[dict]) -> dict:
     cur.execute(
-        f"""INSERT INTO class_games (game_id, teacher_id, class_id, title, way, status, source, questions)
-            VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s::jsonb, %s::jsonb)
+        f"""INSERT INTO class_games (game_id, teacher_id, class_id, title, way, game, status, source, questions)
+            VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
             RETURNING {COLUMNS}""",
-        (game_id, str(teacher_id), str(class_id), title[:160], way, status, json.dumps(source), json.dumps(questions)),
+        (game_id, str(teacher_id), str(class_id), title[:160], GAME_WAY[game], game, status, json.dumps(source),
+         json.dumps(questions)),
     )
     return dict(cur.fetchone())
 
 
+def finished(game: str, kept: list[dict], written: Optional[list[dict]], *, roster: int = 0) -> tuple:
+    """(status, error, questions, note) for a game whose sheet is done. ``written``: the sheet's fit questions, or
+    None when the sheet failed. ``kept``: the teacher's own questions a top-up keeps; they come first and are never
+    dropped for a written one."""
+    seen = {q["text"].casefold() for q in kept}
+    merged = kept + [q for q in written or [] if q["text"].casefold() not in seen]
+    if game == "board":
+        fit, need = merged[:MOST_LAPTOP], MIN_LAPTOP
+    else:
+        squares = distinct_answers(merged)
+        fit, need = squares[:most_for(game, len(squares), roster)], MIN_CARDS
+    if written is None and not kept:
+        return "failed", FAILED, [], None
+    if len(fit) >= need:
+        return "ready", None, with_points(fit), TOPUP_KEPT.format(n=len(fit)) if written is None else None
+    if kept:
+        return "failed", TOPUP_SHORT.format(n=len(fit), needs=SAID[game], need=need), [], None
+    if game == "board":
+        return "failed", TOO_FEW_LAPTOP.format(n=len(fit), need=need), [], None
+    return "failed", TOO_FEW_PAPER.format(n=len(fit), needs=SAID[game], need=need), [], None
+
+
 def settle(cur, row: dict) -> tuple[dict, Optional[str]]:
     """(the row, the stage its sheet is at). A game whose questions Lulia is writing becomes ready when its sheet is
-    finished, and failed, with a sentence, when the sheet failed or too few of its questions can be played."""
+    finished, and failed, with a sentence, when the sheet failed or too few of its questions can be played. A
+    top-up's kept questions go in first; when its sheet failed and they are enough alone, the game is ready with
+    them and a note says so."""
     if row["status"] != "writing":
         return row, None
     source = _json(row.get("source"), {})
+    game = game_of(row)
     cur.execute(
         """SELECT assignment_id::text AS assignment_id, status, stage, title, questions, answer_key, key_corrections,
                   content_json->'questions' AS content_questions, content_json->'passage' AS passage
@@ -534,23 +798,22 @@ def settle(cur, row: dict) -> tuple[dict, Optional[str]]:
     sheet = cur.fetchone()
     if sheet and sheet["status"] not in ("complete", "ready", "failed", "discarded"):
         return row, sheet.get("stage") or "brief"
-    status, error, questions = "failed", FAILED, []
-    if sheet and sheet["status"] in ("complete", "ready"):
-        pool = sheet_questions(dict(sheet))
-        if row["way"] == "paper":
-            squares = distinct_answers(pool)
-            if bingo_size(len(squares)):
-                status, error, questions = "ready", None, with_points(choose(squares, MOST_CALLS, row["game_id"]))
-            else:
-                error = TOO_FEW_BINGO.format(n=len(squares), need=8)
-        elif len(pool) >= MIN_LAPTOP:
-            status, error, questions = "ready", None, with_points(pool[:MOST_LAPTOP])
-        else:
-            error = TOO_FEW_LAPTOP.format(n=len(pool), need=MIN_LAPTOP)
+    kept = [q for q in source.get("kept") or [] if isinstance(q, dict) and q.get("id") and q.get("text")] \
+        if isinstance(source.get("kept"), list) else []
+    written = sheet_questions(dict(sheet)) if sheet and sheet["status"] in ("complete", "ready") else None
+    roster = 0
+    if game == "loop":
+        cur.execute("SELECT COUNT(*) AS n FROM students WHERE class_id = %s::uuid AND active", (row["class_id"],))
+        roster = int((cur.fetchone() or {}).get("n") or 0)
+    status, error, questions, note = finished(game, kept, written, roster=roster)
+    if "kept" in source:                # the questions are the game's now: the source keeps only how many were kept
+        source["kept"] = len(kept)
+    if note:
+        source["note"] = note
     cur.execute(
-        f"""UPDATE class_games SET status = %s, error = %s, questions = %s::jsonb, updated_at = NOW()
+        f"""UPDATE class_games SET status = %s, error = %s, questions = %s::jsonb, source = %s::jsonb, updated_at = NOW()
             WHERE game_id = %s::uuid AND status = 'writing' RETURNING {COLUMNS}""",
-        (status, error, json.dumps(questions), row["game_id"]),
+        (status, error, json.dumps(questions), json.dumps(source), row["game_id"]),
     )
     return dict(cur.fetchone() or row), None
 
@@ -574,9 +837,10 @@ def remove_question(cur, row: dict, question_id: str) -> dict:
     kept = [q for q in questions if q["id"] != question_id]
     if len(kept) == len(questions):
         raise LookupError("Question not found")
-    if row["way"] == "paper":
-        if not bingo_size(len(distinct_answers(kept))):
-            raise GameProblem("Bingo needs at least 8 questions, so this one stays. Make a new game to change more.")
+    game = game_of(row)
+    if game != "board":
+        if len(distinct_answers(kept)) < MIN_CARDS:
+            raise GameProblem(f"{NEEDS[game]} at least {MIN_CARDS} questions, so this one stays. Make a new game to change more.")
     elif len(kept) < MIN_LAPTOP:
         raise GameProblem(f"A game needs at least {MIN_LAPTOP} questions, so this one stays.")
     state = _json(row.get("state"), {})
@@ -598,12 +862,29 @@ def delete(cur, teacher_id: str, game_id: str) -> bool:
 # ---------------------------------------------------------------------------
 # Questions Lulia writes
 # ---------------------------------------------------------------------------
-def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], way: str, said: str,
-                count: Optional[int], game_id: str) -> tuple[dict, str]:
+def fresh_count(game: str, count: Optional[int] = None, roster: int = 0) -> int:
+    """How many questions the writer is asked for when Lulia writes a whole game."""
+    if game == "bingo":
+        return FRESH_BINGO
+    if game == "loop":
+        return min(max(roster or DEFAULT_LOOP, FRESH_LOOP[0]), FRESH_LOOP[1])
+    if game == "room":
+        return MOST_ROOM
+    return min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), 20)
+
+
+def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], game: str, said: str,
+                count: Optional[int], game_id: str, *, roster: int = 0, more: Optional[int] = None,
+                avoid: Any = (), standards: Any = ()) -> tuple[dict, str]:
     """(the work order for a sheet of game questions, the game's name) from what the teacher typed.
 
     A code the teacher types is the match and "no standards" / "just for fun" means none, as on Create (decision 66).
-    A topic with a student's name in it is refused: it would reach a model (decision 10)."""
+    A topic with a student's name in it is refused: it would reach a model (decision 10).
+
+    A top-up passes ``more`` (how many the teacher was told; ``TOPUP_SPARE`` more are asked for, because some
+    of what is written may not be usable), ``avoid`` (answers the kept questions already have) and ``standards``
+    (the codes on the kept questions, which are the match). ``game`` may be a Phase 152 way."""
+    game = GAME_OF_WAY.get(game, game)
     from src.lms_agents.tools import sheet_level, topic_standards
     from src.lms_agents.tools.create_orchestrator import match_codes, typed_standards
     from src.lms_agents.tools.roster_privacy import load_roster
@@ -617,7 +898,10 @@ def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], way:
     topic = topic_standards.without_none(said) if plain_game else said
     ctx = {"subject": cls.get("subject"), "grade": cls.get("grade_level"), "state_code": state_code}
     codes: list[dict] = []
-    if not plain_game:
+    kept_codes = [str(c) for c in dict.fromkeys(standards) if c][:4]
+    if kept_codes and not plain_game:
+        codes = [{"code": c} for c in kept_codes]
+    elif not plain_game:
         typed, _, as_typed = typed_standards(cur, topic, ctx, str(teacher_id))
         if typed:
             codes = typed
@@ -626,7 +910,7 @@ def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], way:
             codes = match_codes(cur, topic, ctx, str(teacher_id))
     if len(topic) < 3:
         raise GameProblem("Type what the game is about, such as a topic or a standard.")
-    wanted = FRESH_BINGO if way == "paper" else min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), 20)
+    wanted = min(max(int(more), MIN_TOPUP) + TOPUP_SPARE, MOST_TOPUP) if more else fresh_count(game, count, roster)
     payload = {
         "work_order_id": f"GAME-{game_id[:8]}",
         "class_id": str(cls["class_id"]),
@@ -643,7 +927,7 @@ def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], way:
         "difficulty_distribution": {"easy": 3, "medium": 4, "hard": 3},
         "has_kb_coverage": False,
         "accommodation_versions": [],
-        "topic": f"{topic} {WRITER_NOTE}",
+        "topic": f"{topic} {writer_note(avoid)}",
         "original_prompt": topic,
         "class_game_id": game_id,
     }

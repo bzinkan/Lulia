@@ -1,6 +1,7 @@
 'use client';
-// One game of a class (Phase 152): its questions with their answers, Play for a laptop game, the cards for a paper
-// one. The teacher sees every question before the class does and can take any out.
+// One game of a class (Phase 152; loop cards and around the room are Phase 153): its questions with their answers,
+// Play for the quiz board, the cards to print for a paper game. The teacher sees every question before the class
+// does and can take any out.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -10,7 +11,8 @@ import { useItemClass } from '@/components/ClassContext';
 import QuizBoard from '@/components/games/QuizBoard';
 import { plainError } from '@/lib/plainError.mjs';
 import {
-  bingoLine, cardCount, clampCards, cleanState, gameLine, playAgain, scores, stageWords, teamLabel,
+  bingoLine, cardCount, clampCards, cleanState, counted, gameLine, gameOf, loopShare, playAgain, scores, stageWords,
+  stripCount, teamLabel,
 } from '@/lib/classGames.mjs';
 
 const POLL_MS = 2500;
@@ -41,7 +43,7 @@ function Questions({ game, onTakeOut, busyId, error }) {
             )}
             <div className="flex-1 min-w-0">
               <p className="text-[14px]" style={{ color: 'var(--text-dark)' }}>{q.text}</p>
-              <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>Answer: <strong style={{ color: 'var(--text-dark)' }}>{q.answer}</strong></p>
+              <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{q.kind === 'word' ? 'The word' : 'Answer'}: <strong style={{ color: 'var(--text-dark)' }}>{q.answer}</strong></p>
             </div>
             <button type="button" disabled={!!busyId} onClick={() => onTakeOut(q.id)}
               className="action-secondary rounded-lg px-2.5 py-1 text-[12.5px] font-bold shrink-0">
@@ -54,17 +56,28 @@ function Questions({ game, onTakeOut, busyId, error }) {
   );
 }
 
+// What each paper game prints, in the words of its card on this page.
+const PRINTS = {
+  bingo: { title: 'Bingo cards', count: 'Cards', button: 'Print the cards' },
+  loop: { title: 'Loop cards', count: null, button: 'Print the cards' },
+  room: { title: 'Wall cards and recording strips', count: 'Recording strips', button: 'Print the cards and strips' },
+};
+
 function Cards({ game }) {
-  const [cards, setCards] = useState(() => cardCount(game.roster));
+  const kind = gameOf(game);
+  const words = PRINTS[kind] || PRINTS.bingo;
+  const [cards, setCards] = useState(() => (kind === 'room' ? stripCount(game.roster) : cardCount(game.roster)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const students = game.roster > 0 ? `This class has ${counted(game.roster, 'student')}` : '';
 
   async function print() {
     setBusy(true); setError('');
     // Opened during the click, so a pop-up blocker lets the PDF through after the wait.
     const tab = window.open('about:blank', '_blank');
     try {
-      const r = await apiFetch(`/api/v1/class-games/${game.game_id}/print`, { method: 'POST', body: JSON.stringify({ cards: clampCards(cards) }) });
+      const body = words.count ? { cards: clampCards(cards) } : {};
+      const r = await apiFetch(`/api/v1/class-games/${game.game_id}/print`, { method: 'POST', body: JSON.stringify(body) });
       if (tab) { tab.opener = null; tab.location.href = r.pdf_url; } else window.location.href = r.pdf_url;
     } catch (e) {
       if (tab) tab.close();
@@ -75,27 +88,40 @@ function Cards({ game }) {
 
   return (
     <section aria-labelledby="game-cards" className="rounded-card p-5 space-y-3" style={card}>
-      <h2 id="game-cards" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Bingo cards</h2>
+      <h2 id="game-cards" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>{words.title}</h2>
       <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
-        {bingoLine(game.bingo)} Every card is different. The first page is yours: the questions to read out, with their answers and a box to tick.
+        {kind === 'loop' && `${counted(game.count, 'card')}, eight to a page with lines to cut on. The first page is yours: the loop in order, so you can follow along and help a student who is stuck, with a line for the class’s time.`}
+        {kind === 'room' && `${counted(game.count, 'card')} for the walls, two to a page, with letters so they can go up in any order. The first page is yours: the order of the letters, so one look at a strip tells you whether a pair stayed on the loop.`}
+        {kind === 'bingo' && `${bingoLine(game.bingo)} Every card is different. The first page is yours: the questions to read out, with their answers and a box to tick.`}
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-[12.5px] font-bold" style={{ color: 'var(--text-dark)' }}>
-          Cards
-          <input type="number" min={1} max={60} value={cards} onChange={(e) => setCards(e.target.value)} onBlur={() => setCards(clampCards(cards))}
-            className="block mt-1 w-24 rounded-xl px-3 py-2 text-[14px] outline-none focus:ring-2 focus:ring-[#275D63]"
-            style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }} />
-        </label>
+        {words.count && (
+          <label className="text-[12.5px] font-bold" style={{ color: 'var(--text-dark)' }}>
+            {words.count}
+            <input type="number" min={1} max={60} value={cards} onChange={(e) => setCards(e.target.value)} onBlur={() => setCards(clampCards(cards))}
+              className="block mt-1 w-24 rounded-xl px-3 py-2 text-[14px] outline-none focus:ring-2 focus:ring-[#275D63]"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }} />
+          </label>
+        )}
         <button type="button" onClick={print} disabled={busy} className="action-primary rounded-xl px-5 py-2.5 text-[14.5px] font-bold inline-flex items-center gap-2">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Printer className="w-4 h-4" aria-hidden="true" />}
-          {busy ? 'Making the cards…' : 'Print the cards'}
+          {busy ? 'Making the pages…' : words.button}
         </button>
       </div>
       <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
-        {game.roster > 0
-          ? `This class has ${game.roster} student${game.roster === 1 ? '' : 's'}: one card each and two spare. `
-          : 'This class has no class list, so this is a class set. '}
-        Two cards print on a page, with a line to cut on. Students cover or cross out an answer; nothing is handed in.
+        {kind === 'bingo' && (
+          <>
+            {students ? `${students}: one card each and two spare. ` : 'This class has no class list, so this is a class set. '}
+            Two cards print on a page, with a line to cut on. Students cover or cross out an answer; nothing is handed in.
+          </>
+        )}
+        {kind === 'loop' && `${loopShare(game.count, game.roster)} Every card has to be held, or the loop breaks. Nothing is handed in.`}
+        {kind === 'room' && (
+          <>
+            {students ? `${students}: a strip each, or half as many when they work in pairs. ` : 'This class has no class list, so this is a class set of strips. '}
+            Strips print four to a page. Nothing is handed in.
+          </>
+        )}
       </p>
       {error && <p role="alert" className="text-[13px] rounded-lg px-3 py-2" style={{ background: 'var(--red-bg)', color: '#991B1B' }}>{error}</p>}
     </section>
@@ -222,7 +248,10 @@ export default function GamePage() {
             <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> {stageWords(game.stage)}…
           </p>
           <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
-            About a minute. Lulia writes the questions and checks every answer, as it does for a sheet. You can leave this page: the game will be in this class’s list.
+            {game.topup > 0
+              ? `About a minute. Lulia is writing ${counted(game.topup, 'more question')} to go with the ${game.kept} you chose, and checks every answer as it does for a sheet. `
+              : 'About a minute. Lulia writes the questions and checks every answer, as it does for a sheet. '}
+            You can leave this page: the game will be in this class’s list.
           </p>
         </div>
       )}
@@ -258,14 +287,18 @@ export default function GamePage() {
         </section>
       )}
 
+      {game.status === 'ready' && game.note && (
+        <p role="status" className="rounded-xl px-4 py-3 text-[13.5px]" style={{ background: 'var(--amber-bg)', border: '1px solid #F2D58A', color: 'var(--text-dark)' }}>{game.note}</p>
+      )}
+
       {game.status === 'ready' && game.way === 'paper' && <Cards game={game} />}
 
       {game.status === 'ready' && (
         <>
           <Questions game={game} onTakeOut={takeOut} busyId={busyId} error={listError} />
-          {game.from === 'fresh' && game.sheet_id && (
+          {game.sheet_id && !game.note && (
             <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-              Lulia also kept these as task cards in this class’s Materials. <Link href={`/assignments/${game.sheet_id}`} className="font-bold underline" style={{ color: 'var(--action-terracotta)' }}>Open the task cards</Link>
+              {game.from === 'fresh' ? 'Lulia also kept these as task cards in this class’s Materials. ' : 'Lulia kept the questions it wrote as task cards in this class’s Materials. '}<Link href={`/assignments/${game.sheet_id}`} className="font-bold underline" style={{ color: 'var(--action-terracotta)' }}>Open the task cards</Link>
             </p>
           )}
         </>

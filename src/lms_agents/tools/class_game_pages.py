@@ -1,14 +1,23 @@
-"""A paper game on paper (Phase 152): bingo cards and the sheet the teacher calls from. No model.
+"""A paper game on paper (Phase 152; loop cards and around the room are Phase 153). No model.
 
-One HTML document, printed by the shared PDF path. The calling sheet comes first (the questions in a mixed order,
-each with its answer and a box to tick when it is called), then the cards, two to a Letter page with a line to cut
-on. Every card is a different arrangement of the game's answers, and the same card every time it is printed
-(`class_games.bingo_card`). Black on white, so it survives a copier; nothing here names a student.
+Each game is one HTML document, printed by the shared PDF path, with the teacher's own page first. Black on white,
+so it survives a copier; nothing here names a student or has a line for a name.
+
+- Bingo (`bingo_html`): the calling sheet (the questions in a mixed order, each with its answer and a box to tick
+  when it is called), then the cards, two to a Letter page with a line to cut on. Every card is a different
+  arrangement of the game's answers, and the same card every time it is printed (`class_games.bingo_card`).
+- Loop cards (`loop_html`): the loop in order for the teacher, then the cards eight to a page. A card says "I have"
+  the answer to the card before it and asks its own question; the starred card starts and ends the loop. The cards
+  print in a mixed order (the same every time), so the students along one row of a page do not hold cards that
+  follow each other.
+- Around the room (`room_html`): the order of letters for the teacher, then the wall cards two to a page in the
+  order of the alphabet, then recording strips four to a page.
 
 Everything printed is plain text put through ``escape``: a question's stored words are never trusted as markup.
 """
 from __future__ import annotations
 
+import random
 from html import escape
 
 from src.lms_agents.tools import class_games
@@ -117,3 +126,167 @@ def bingo_html(game: dict, cards: int, class_name: str = "") -> str:
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         f'<title>{escape(game.get("title") or "Bingo")}</title><style>{_CSS}</style></head><body>'
         f'{_calls(game, class_name)}{"".join(pages)}</body></html>')
+
+
+# ---------------------------------------------------------------------------
+# Loop cards and around the room (Phase 153)
+# ---------------------------------------------------------------------------
+_MORE_CSS = """
+.times { display: flex; gap: 0.6in; margin: 0 0 10px; font-size: 13px; font-weight: 700; }
+.path { margin: 0 0 10px; font-size: 15px; font-weight: 700; line-height: 1.5; }
+.path span { font-weight: 400; color: #444; font-size: 12px; }
+td.l { width: 44px; font-weight: 800; font-size: 14px; }
+/* Loop cards: eight to a page, a little under the 10in the margins leave (as the bingo pair is). */
+.loop { height: 9.8in; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(4, 1fr); break-inside: avoid; }
+.lc { border: 1px dashed #777; padding: 0.13in 0.18in; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #444; }
+.lc .top { display: flex; justify-content: space-between; align-items: baseline; }
+.lc .star { font-size: 15px; color: #111; letter-spacing: 0; }
+.lc .have { font-size: 30px; font-weight: 800; line-height: 1.1; margin: 2px 0 9px; padding-bottom: 9px;
+  border-bottom: 1.5px solid #111; overflow-wrap: anywhere; }
+.lc .have.long { font-size: 21px; }
+.lc .asks { font-size: 17px; font-weight: 600; line-height: 1.25; margin-top: 3px; }
+.lc .asks.mid { font-size: 14.5px; }
+.lc .asks.long { font-size: 12px; line-height: 1.2; }
+/* Wall cards: half a page each, read from across a room. */
+.wc { flex: 0 0 50%; min-height: 0; display: flex; flex-direction: column; padding: 0.12in 0; }
+.wc + .wc { border-top: 1.5px dashed #777; padding-top: 0.2in; }
+.wc .box { flex: 1 1 0; min-height: 0; border: 2.5px solid #111; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+.wc .top { display: flex; justify-content: space-between; align-items: center; gap: 0.2in; padding: 0.13in 0.22in;
+  border-bottom: 2.5px solid #111; background: #e6e6e6; }
+.wc .have { font-size: 38px; font-weight: 800; line-height: 1.05; overflow-wrap: anywhere; }
+.wc .have.long { font-size: 26px; }
+.wc .letter { flex: none; width: 0.95in; height: 0.95in; border: 3px solid #111; border-radius: 50%; background: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 46px; font-weight: 800; }
+.wc .q { flex: 1 1 0; min-height: 0; padding: 0.12in 0.22in; display: flex; flex-direction: column; justify-content: center; }
+.wc .asks { font-size: 29px; font-weight: 700; line-height: 1.2; margin-top: 4px; }
+.wc .asks.mid { font-size: 22px; }
+.wc .asks.long { font-size: 16.5px; }
+.wc .foot { padding: 0 0.22in 0.1in; font-size: 11px; color: #333; }
+/* Recording strips: four to a page. */
+.strips { height: 9.8in; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; break-inside: avoid; }
+.st { border: 1px dashed #777; padding: 0.16in 0.2in; min-height: 0; overflow: hidden; }
+.st .title { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st .rule { font-size: 10px; color: #333; margin: 2px 0 6px; line-height: 1.3; }
+.st table { width: 100%; border-collapse: collapse; }
+.st th { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; text-align: left; border: 1px solid #111;
+  padding: 2px 5px; background: #e6e6e6; }
+.st td { border: 1px solid #111; padding: 0 5px; }
+.st td.c { width: 0.6in; }
+"""
+
+
+def _size(text: str, mid: int, long: int) -> str:
+    """A class for words that need smaller type to fit their card."""
+    return " long" if len(text) > long else " mid" if len(text) > mid else ""
+
+
+def _document(title: str, body: str) -> str:
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f'<title>{escape(title)}</title><style>{_CSS}{_MORE_CSS}</style></head><body>{body}</body></html>')
+
+
+def _answers_or_problem(game: dict) -> None:
+    if len(class_games.distinct_answers(game.get("questions") or [])) < class_games.MIN_CARDS:
+        raise class_games.GameProblem("This game has too few questions for cards.")
+
+
+def loop_html(game: dict, class_name: str = "") -> str:
+    """The teacher's page and the cards of a loop cards game. ``game``: `class_games.view(row, full=True)`.
+    Raises GameProblem when the game has too few answers for a loop."""
+    _answers_or_problem(game)
+    cards = class_games.loop_cards(game["game_id"], game["questions"])
+    title = game.get("title") or "Loop cards"
+    rows = "".join(
+        f'<tr><td class="n">{"★" if card["number"] == 1 else card["number"]}</td>'
+        f'<td class="q">{escape(card["asks"])}</td><td class="a">{escape(card["answer"])}</td></tr>'
+        for card in cards)
+    sheet = (
+        '<section class="page">'
+        f'<div class="kicker">Loop cards · your page{" · " + escape(class_name) if class_name else ""}</div>'
+        f'<h1>{escape(title)}</h1>'
+        '<div class="how"><strong>How to play</strong><ol>'
+        '<li>Cut the cards apart and hand out every one. With more students than cards, pairs share a card. With '
+        'more cards than students, some students hold two.</li>'
+        '<li>The student with the ★ card reads its question out.</li>'
+        '<li>Whoever holds the answer says “I have …”, then reads their own question out.</li>'
+        '<li>The loop is done when the answer is on the ★ card. Time it, then play again to beat the class’s time.</li>'
+        '</ol></div>'
+        '<div class="times"><span>Our time: ____________</span><span>Time to beat: ____________</span></div>'
+        f'<table class="calls{" close" if len(cards) > 20 else ""}"><thead><tr><th>#</th><th>The question read out</th>'
+        f'<th>The answer on the next card</th></tr></thead><tbody>{rows}</tbody></table>'
+        '</section>')
+    # The star first, then the rest mixed: a row of students cut from one page should not hold a run of the loop.
+    printed = cards[1:]
+    random.Random(f"print:{game['game_id']}").shuffle(printed)
+    printed = cards[:1] + printed
+    pages = []
+    for first in range(0, len(printed), 8):
+        cells = "".join(
+            '<div class="lc">'
+            f'<div class="top"><span class="label">I have</span>{"<span class=star>★</span>" if card["number"] == 1 else ""}</div>'
+            f'<div class="have{" long" if len(card["have"]) > 16 else ""}">{escape(card["have"])}</div>'
+            f'<div class="label">{"Who has the word that means" if card["word"] else "Who has the answer to"}</div>'
+            f'<div class="asks{_size(card["asks"], 110, 190)}">{escape(card["asks"])}</div>'
+            '</div>'
+            for card in printed[first:first + 8])
+        pages.append(f'<section class="page"><div class="loop">{cells}</div></section>')
+    return _document(title, sheet + "".join(pages))
+
+
+def room_html(game: dict, strips: int, class_name: str = "") -> str:
+    """The teacher's key, the wall cards and ``strips`` recording strips of an around the room game.
+    ``game``: `class_games.view(row, full=True)`. Raises GameProblem when the game has too few answers."""
+    _answers_or_problem(game)
+    loop = class_games.room_cards(game["game_id"], game["questions"])
+    title = game.get("title") or "Around the room"
+    strips = min(max(int(strips or 1), 1), class_games.MOST_STRIPS)
+    path = " → ".join(card["letter"] for card in loop)
+    rows = "".join(
+        f'<tr><td class="l">{card["letter"]}</td><td class="q">{escape(card["asks"])}</td>'
+        f'<td class="a">{escape(card["answer"])}</td><td class="l">{card["next"]}</td></tr>'
+        for card in loop)
+    key = (
+        '<section class="page">'
+        f'<div class="kicker">Around the room · your key{" · " + escape(class_name) if class_name else ""}</div>'
+        f'<h1>{escape(title)}</h1>'
+        '<div class="how"><strong>How to play</strong><ol>'
+        '<li>Tape the cards around the room in any order. Give every student, or every pair, a recording strip.</li>'
+        '<li>Start pairs at different cards. They write the card’s letter, answer its question, then find the card '
+        'with that answer at the top.</li>'
+        '<li>That card has their next question. They are done when they are back at the card they started on.</li>'
+        '<li>An answer that is on no card is wrong, so they try again.</li>'
+        '</ol></div>'
+        f'<div class="path">The loop: {path} → {loop[0]["letter"]} '
+        '<span>(a strip is right when its letters follow this order from wherever it starts)</span></div>'
+        f'<table class="calls{" close" if len(loop) > 20 else ""}"><thead><tr><th>Card</th><th>Its question</th>'
+        f'<th>Answer</th><th>Next</th></tr></thead><tbody>{rows}</tbody></table>'
+        '</section>')
+    walls = sorted(loop, key=lambda card: card["letter"])
+    wall_pages = []
+    for first in range(0, len(walls), 2):
+        pair = "".join(
+            '<div class="wc"><div class="box">'
+            '<div class="top"><div><div class="label">The answer to another card</div>'
+            f'<div class="have{" long" if len(card["have"]) > 14 else ""}">{escape(card["have"])}</div></div>'
+            f'<div class="letter">{card["letter"]}</div></div>'
+            f'<div class="q"><div class="label">{"Your next question · which word means this?" if card["word"] else "Your next question"}</div>'
+            f'<div class="asks{_size(card["asks"], 90, 170)}">{escape(card["asks"])}</div></div>'
+            '<div class="foot">Write this card’s letter and your answer on your strip. Then find the card with your '
+            'answer at the top.</div>'
+            '</div></div>'
+            for card in walls[first:first + 2])
+        wall_pages.append(f'<section class="page"><div class="pair">{pair}</div></section>')
+    height = round(min(0.42, 3.75 / len(loop)), 3)
+    lines = "".join(f'<tr><td class="c" style="height:{height}in"></td><td></td></tr>' for _ in loop)
+    strip = (
+        '<div class="st">'
+        f'<div class="title">{escape(title)}</div>'
+        '<div class="rule">Start at any card. Write its letter and your answer, then find the card with your answer '
+        'at the top. Stop when you are back at your first card.</div>'
+        f'<table><thead><tr><th>Card</th><th>My answer</th></tr></thead><tbody>{lines}</tbody></table>'
+        '</div>')
+    strip_pages = []
+    for first in range(0, strips, 4):
+        strip_pages.append(f'<section class="page"><div class="strips">{strip * min(4, strips - first)}</div></section>')
+    return _document(title, key + "".join(wall_pages) + "".join(strip_pages))

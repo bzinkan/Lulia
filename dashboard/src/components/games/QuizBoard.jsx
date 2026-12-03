@@ -57,7 +57,9 @@ function Question({ question, state, hideAnswers, onDone, onBack }) {
       </div>
 
       <div className="flex-1 min-h-0 flex flex-col justify-center py-4">
-        <p className="text-[13px] font-bold uppercase tracking-wider" style={{ color: '#78716C' }}>Read this out</p>
+        <p className="text-[13px] font-bold uppercase tracking-wider" style={{ color: '#78716C' }}>
+          {question.kind === 'word' ? 'Read this meaning out. Which word is it?' : 'Read this out'}
+        </p>
         <p className="font-bold leading-snug mt-1" style={{ color: '#1C1917', fontSize: question.text.length > 140 ? 30 : 40 }}>{question.text}</p>
         <div className="mt-6 rounded-2xl px-5 py-4" style={{ background: '#F0F7F4', border: '1px solid #CFE3DA' }}>
           <p className="text-[13px] font-bold uppercase tracking-wider" style={{ color: '#3F6B5B' }}>Answer</p>

@@ -1,4 +1,5 @@
-// A class's games (Phase 152): the quiz board a teacher runs from their own laptop, and the words the Games page uses.
+// A class's games (Phase 152; the shelf of games, words and the top-up are Phase 153): the quiz board a teacher runs
+// from their own laptop, the games on the shelf, and the words the Games page uses.
 // The score is worked out from a log of what happened, so one mis-tap can be taken back and a page opened again
 // shows the same game. Teams only: nothing here knows a student, and nothing here is a grade.
 
@@ -14,6 +15,86 @@ export const WAYS = [
 
 export function wayLabel(way) {
   return (WAYS.find((w) => w.id === way) || {}).label || 'Game';
+}
+
+// The games on the shelf (Phase 153; `GAMES` in tools/class_games.py). `need` is the fewest questions a game can be
+// played with and `best` what a top-up fills a paper game to: the same numbers as the API's, change both or neither.
+export const GAMES = [
+  {
+    id: 'board', way: 'laptop', name: 'Quiz board', need: 4, unit: 'question',
+    line: 'You read each question out. Teams answer on whiteboards, and you tap who got it.',
+    tags: ['Teams', 'About 20 min'],
+    steps: [
+      'Split the class into teams.',
+      'Tap a tile and read the question out. Teams write on whiteboards or scrap paper.',
+      'Tap the teams that got it. Undo takes back a mis-tap.',
+    ],
+    prints: 'Nothing to print. It opens on your screen only.',
+  },
+  {
+    id: 'bingo', way: 'paper', name: 'Bingo', need: 8, best: 16, unit: 'bingo square', needs: 'Bingo needs',
+    line: 'A different card for every student, and a sheet for you to call from.',
+    tags: ['Whole class', 'About 15 min'],
+    steps: [
+      'Give every student a card. Each card is different.',
+      'Read a question out and tick it on your sheet. Students cover the answer if they have it.',
+      'The first full line calls “Bingo”. Check it against your ticks.',
+    ],
+    prints: 'Your calling sheet, and the cards two to a page.',
+  },
+  {
+    id: 'loop', way: 'paper', name: 'Loop cards', need: 8, best: 16, unit: 'card', needs: 'Loop cards need',
+    line: 'Every student holds a card. Each answer calls the next question, round the room, against the clock.',
+    tags: ['Whole class', '5 to 10 min'],
+    steps: [
+      'Hand out every card. The student with the star reads their question out.',
+      'Whoever holds the answer says “I have …”, then reads their own question out.',
+      'The loop ends back at the star. Time it, then play again to beat the class’s time.',
+    ],
+    prints: 'A page for you with the loop in order, and the cards eight to a page.',
+  },
+  {
+    id: 'room', way: 'paper', name: 'Around the room', need: 8, best: 12, unit: 'card', needs: 'Around the room needs', moving: true,
+    line: 'Cards on the walls. Each answer sends a pair to their next card, so it checks itself.',
+    tags: ['Pairs', 'Out of their seats', 'About 20 min'],
+    steps: [
+      'Tape the cards around the room in any order. Pairs start at any card.',
+      'They answer the card’s question, then find the card with that answer at the top. That card has their next question.',
+      'Back at their first card, they are done. An answer that is on no card is wrong, so they try again.',
+    ],
+    prints: 'Your key with the order of letters, the wall cards two to a page, and recording strips four to a page.',
+  },
+];
+
+export const FILTERS = [
+  { id: 'all', label: 'All games' },
+  { id: 'paper', label: 'No screen' },
+  { id: 'laptop', label: 'On my laptop' },
+  { id: 'moving', label: 'Out of their seats' },
+];
+
+/** Which game this is: an id, a stored game, or the way an older game was played. */
+export function gameOf(game) {
+  const id = game && typeof game === 'object' ? (game.game || game.way) : game;
+  if (id === 'laptop') return 'board';
+  if (id === 'paper') return 'bingo';
+  return GAMES.some((g) => g.id === id) ? id : 'board';
+}
+
+export function gameInfo(game) {
+  const id = gameOf(game);
+  return GAMES.find((g) => g.id === id);
+}
+
+export function gameName(game) {
+  return gameInfo(game).name;
+}
+
+/** The games a filter leaves on the shelf. */
+export function shownGames(filter = 'all') {
+  if (filter === 'moving') return GAMES.filter((g) => g.moving);
+  if (filter === 'paper' || filter === 'laptop') return GAMES.filter((g) => g.way === filter);
+  return GAMES;
 }
 
 function teamNames(count) {
@@ -157,7 +238,8 @@ export function clampCards(value) {
 // The words of the Games page
 // ---------------------------------------------------------------------------
 export const SOURCES = [
-  { id: 'sheets', label: 'From sheets we’ve done', line: 'Ready right away, from the questions and answer keys this class already has.' },
+  { id: 'sheets', label: 'Sheets we’ve done', line: 'Ready right away, from the questions and answer keys this class already has.' },
+  { id: 'words', label: 'Words we’ve learned', line: 'Ready right away, from the word lists on this class’s sheets. Students hear the meaning and find the word.' },
   { id: 'fresh', label: 'Lulia writes the questions', line: 'About a minute. Type the topic or a standard; they are checked like any sheet.' },
 ];
 
@@ -165,36 +247,110 @@ export const COUNTS = [8, 12, 16, 20];
 export const DEFAULT_COUNT = 12;
 export const MIN_QUESTIONS = 4;
 export const MIN_SQUARES = 8;
+const MIN_TOPUP = 4;
+const MOST_TOPUP = 20;
+const MOST_LOOP = 30;
+const MOST_ROOM = 12;
 
-/** How many of the ticked sheets' questions a game can use: read-aloud questions on a laptop, bingo squares on paper. */
-export function readyFrom(sheets = [], picked = [], way = 'laptop') {
-  const chosen = new Set(picked);
-  return sheets.filter((s) => chosen.has(s.assignment_id))
-    .reduce((sum, s) => sum + (Number(way === 'paper' ? s.squares : s.ready) || 0), 0);
+/** A count and its noun: "1 card", "3 bingo squares". */
+export function counted(n, noun) {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-/** What a sheet offers a game, in a few words. */
-export function sheetReady(sheet, way = 'laptop') {
-  const n = Number(way === 'paper' ? sheet?.squares : sheet?.ready) || 0;
-  if (!n) return way === 'paper' ? 'no bingo squares' : 'nothing to read aloud';
-  if (way === 'paper') return `${n} bingo square${n === 1 ? '' : 's'}`;
-  return `${n} question${n === 1 ? '' : 's'}`;
+/** What a sheet gives this game: questions to read aloud for the board, different short answers for a paper game. */
+function gives(sheet, game) {
+  return Number(gameOf(game) === 'board' ? sheet?.ready : sheet?.squares) || 0;
+}
+
+/** How many of the ticked sheets' questions this game can use. */
+export function readyFrom(sheets = [], picked = [], game = 'board') {
+  const chosen = new Set(picked);
+  return sheets.filter((s) => chosen.has(s.assignment_id)).reduce((sum, s) => sum + gives(s, game), 0);
+}
+
+/** What a sheet offers a game, in a few words; when it offers nothing, why. */
+export function sheetReady(sheet, game = 'board') {
+  const n = gives(sheet, game);
+  if (n) return counted(n, gameInfo(game).unit);
+  if (Number(sheet?.ready) > 0) return 'Nothing to use: its answers are too long for a card';
+  return `Nothing to use: ${sheet?.why || 'its questions need the page in front of you'}`;
+}
+
+/**
+ * How many questions a top-up asks Lulia for, or 0 when the game is as full as a top-up makes it.
+ * (`topup_count` in tools/class_games.py says how many are written: change both or neither.)
+ */
+export function topUp(game, have, count = DEFAULT_COUNT) {
+  const g = gameInfo(game);
+  const target = g.id === 'board'
+    ? Math.min(Math.max(Number(count) || DEFAULT_COUNT, MIN_QUESTIONS), MOST_TOPUP)
+    : g.best;
+  if (have >= target) return 0;
+  return Math.min(Math.max(target - have, MIN_TOPUP), MOST_TOPUP);
+}
+
+/** How many a game has when it is made: its own, and a top-up's with them. */
+export function totalWith(game, have, topup, count = DEFAULT_COUNT) {
+  return topup ? have + topUp(game, have, count) : have;
+}
+
+/** What this game is short of, in a sentence: "These sheets have 7 bingo squares. Bingo needs 8." */
+export function shortOf(game, have, source = 'sheets') {
+  const g = gameInfo(game);
+  const these = source === 'words' ? 'These words make' : 'These sheets have';
+  const needs = g.id === 'board' ? 'A quiz board needs' : g.needs;
+  return `${these} ${counted(have, g.unit)}. ${needs} ${g.need}.`;
 }
 
 /** { ok, why }: whether Make can be pressed, and the sentence under it when it cannot. */
-export function canMake({ source, way, sheets = [], picked = [], topic = '' } = {}) {
+export function canMake({ source, game = 'board', sheets = [], picked = [], words = 0, topic = '', topup = false } = {}) {
   if (source === 'fresh') {
     return String(topic).trim().length >= 3 ? { ok: true, why: '' } : { ok: false, why: 'Type what the game is about.' };
   }
-  if (!picked.length) return { ok: false, why: 'Tick at least one sheet.' };
-  const ready = readyFrom(sheets, picked, way);
-  if (way === 'paper' && ready < MIN_SQUARES) {
-    return { ok: false, why: `Bingo needs ${MIN_SQUARES} questions with different short answers. These sheets have ${ready}. Tick another, or let Lulia write them.` };
+  if (source === 'words' && !words) return { ok: false, why: 'Tick at least one word.' };
+  if (source !== 'words' && !picked.length) return { ok: false, why: 'Tick at least one sheet.' };
+  const have = source === 'words' ? Number(words) || 0 : readyFrom(sheets, picked, game);
+  if (have >= gameInfo(game).need || topup) return { ok: true, why: '' };
+  return { ok: false, why: `${shortOf(game, have, source)} Keep them and let Lulia write the rest, or tick more.` };
+}
+
+/** How many loop cards a game has: a card a student when there are that many (`loop_size` in tools/class_games.py). */
+export function loopCards(have, students = 0) {
+  const most = students >= MIN_SQUARES && students <= MOST_LOOP ? students : MOST_LOOP;
+  return Math.min(Number(have) || 0, most);
+}
+
+/** How many wall cards a game has. */
+export function roomCards(have) {
+  return Math.min(Number(have) || 0, MOST_ROOM);
+}
+
+/** Who holds the loop cards, in a sentence. */
+export function loopShare(cards, students = 0) {
+  if (!students) return `${counted(cards, 'card')}. With more students than cards, pairs share one.`;
+  if (cards === students) return `One card each for this class’s ${students} students.`;
+  if (cards > students) {
+    const extra = cards - students;
+    return `${cards} cards for ${counted(students, 'student')}, so ${extra === 1 ? '1 student holds' : `${extra} students hold`} two.`;
   }
-  if (way !== 'paper' && ready < MIN_QUESTIONS) {
-    return { ok: false, why: `A game needs ${MIN_QUESTIONS} questions that can be read aloud. These sheets have ${ready}. Tick another, or let Lulia write them.` };
-  }
-  return { ok: true, why: '' };
+  if (students > cards * 2) return `${cards} cards for ${students} students, so students share a card in small groups.`;
+  const pairs = students - cards;
+  return `${cards} cards for ${students} students, so ${pairs === 1 ? '1 pair shares' : `${pairs} pairs share`} a card.`;
+}
+
+/** How many questions Lulia writes for a whole game (`fresh_count` in tools/class_games.py). */
+export function freshCount(game, count = DEFAULT_COUNT, students = 0) {
+  const id = gameOf(game);
+  if (id === 'bingo') return 16;
+  if (id === 'loop') return Math.min(Math.max(Number(students) || 16, 12), 20);
+  if (id === 'room') return MOST_ROOM;
+  return Math.min(Math.max(Number(count) || DEFAULT_COUNT, MIN_QUESTIONS), 20);
+}
+
+/** How many recording strips to print for around the room: one a student, or a class set when there is no list. */
+export function stripCount(studentCount) {
+  const n = Number(studentCount) || 0;
+  return n > 0 ? Math.min(n, 60) : 30;
 }
 
 const STAGE_WORDS = {
@@ -209,21 +365,36 @@ export function stageWords(stage) {
   return STAGE_WORDS[stage] || 'Starting';
 }
 
+/** Where a game's questions came from, in a few words. */
+function fromWords(game) {
+  if (game.from === 'fresh') return 'written by Lulia';
+  const own = game.from === 'words' ? 'from this class’s words' : game.sheets > 1 ? `from ${game.sheets} sheets` : 'from 1 sheet';
+  return game.topup > 0 && game.kept >= 0 && !game.note ? `${own}, and more Lulia wrote` : own;
+}
+
 /** A game in one line, for the class's list. */
 export function gameLine(game) {
   if (!game) return '';
-  if (game.status === 'writing') return `${wayLabel(game.way)} · Lulia is writing the questions`;
-  if (game.status === 'failed') return `${wayLabel(game.way)} · the questions could not be written`;
-  const from = game.from === 'fresh' ? 'written by Lulia'
-    : game.sheets > 1 ? `from ${game.sheets} sheets` : 'from 1 sheet';
-  return `${wayLabel(game.way)} · ${game.count} question${game.count === 1 ? '' : 's'} · ${from}`;
+  const g = gameInfo(game);
+  if (game.status === 'writing') {
+    return game.topup > 0 ? `${g.name} · Lulia is writing ${counted(game.topup, 'more question')}` : `${g.name} · Lulia is writing the questions`;
+  }
+  if (game.status === 'failed') return `${g.name} · the questions could not be written`;
+  const noun = g.id === 'loop' || g.id === 'room' ? 'card' : 'question';
+  return `${g.name} · ${counted(game.count, noun)} · ${fromWords(game)}`;
 }
 
-/** The cards of a paper game, in words. */
+/** The cards of a bingo game, in words. */
 export function bingoLine(bingo) {
   if (!bingo?.size) return '';
   const free = bingo.size % 2 ? ', with a free square in the middle' : '';
   return `${bingo.size} by ${bingo.size} cards${free}. ${bingo.calls} question${bingo.calls === 1 ? '' : 's'} to call.`;
+}
+
+/** What bingo cards a number of different answers makes: "4 by 4", or '' when there are too few. */
+export function bingoSize(answers) {
+  const size = answers >= 24 ? 5 : answers >= 16 ? 4 : answers >= 8 ? 3 : 0;
+  return size ? `${size} by ${size}` : '';
 }
 
 /** A sheet's day or the day it was made, short: "Dec 2". */
