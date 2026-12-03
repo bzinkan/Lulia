@@ -4,6 +4,28 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 148 — A key drafted from the story, with no number badges for boxes (2026-12-02)
+
+Brian, checking the key for his 11/19 Reading & Language morning work: Lulia said "The story is not provided" under every reading answer, though the story is the deck's second slide, and listed five boxes as "No answer required; no question is associated with this box."
+
+- **The story reaches the draft.** `draft_key` sent the model only the slides with boxes, so a story on a slide of its own never reached it. Every slide's words go now, a slide with no boxes up to 6,000 characters (`PASSAGE_WORDS`), and the prompt says such a slide may hold the story the questions ask about. A line is stored up to 4,000 characters (`MAX_LINE`; it was 600), so a story in one text box is kept whole.
+- **A number badge is not a box.** Each question's number sat on a coloured shape exactly its size, and the box finder skipped an empty shape only when the words on it were smaller. Words of the same size now make it a panel too (`_is_box`). On Brian's deck that took the boxes from 14 to 9.
+- **A box no one answers starts unticked and says why.** The draft can mark a box `not_an_answer` (the light box under the directions on the title slide); it is stored ungraded with an empty answer and the note "Lulia thinks students do not answer in this box, so it is not graded. Tick it to grade it." (`own_slides._item`, `why_off` in the view).
+- **Read the slides again.** Until the key is saved, the setup has a Read the slides again link (`POST …/own` with `again: true`, `own_slides.redo`): new boxes and a new draft in the same row, for slides changed since or a setup drafted before this fix. A saved key is never re-read (409 `key_saved`).
+
+Checked on Brian's real deck (the template copy Classroom gave the class, read from Drive): 9 boxes, and one real draft gave all eight reading and language answers from the story with no "not sure" notes, and left the title-slide box unticked. Not checked in a browser. Tests: `tests/test_own_slides.py` (a badge deck with a long story, the story slide in the draft, read again until the key is saved).
+
+## Phase 147 — The chooser asks only for files Lulia cannot open (2026-12-02)
+
+Brian set up four morning work assignments with Grade several. The button said "Choose the 4 slides files", but Google's chooser listed only two: he had already chosen 11/19 and 11/20, and Google's chooser lists only the files Lulia cannot open yet. He asked whether he could choose them all at once, and for a "Select all" box.
+
+- **Grade several counts only what is left to choose.** Before the setup step shows, Lulia asks which slides files it can open already (`POST /integrations/google/classroom/work/opened`, `classroom_work.opened_files`: the teacher's own Drive connection, which sees only files the teacher chose or Lulia made). The step says "Lulia can open 2 already, so the chooser opens on just the other 2" and the button reads "Choose the 2 slides files"; the chooser gets only those two. It asks again when the button is pressed.
+- **No chooser when there is nothing to choose.** When Lulia can open every file, the step says so and the button is Find the boxes: Lulia goes straight to reading the slides.
+- **If Lulia cannot tell** (the check fails), the step asks for every file, as it did before.
+- **How to select several.** Google's chooser is Google's window, so Lulia cannot add a Select all box to it, and Google documents no shortcut for one. Each chooser button now says how: "Click the first, then hold Shift and click the last, or hold Ctrl (⌘ on a Mac) and click each one" (`chooserTip`), on Grade several's slides and copies steps and on one assignment's copies.
+
+Checked in a browser with a stand-in Lulia API and a stand-in Google chooser: with two of four files open the chooser got only the other two; with all four open no chooser opened and all four setups ran; with the check failing the step asked for all four. Not checked against real Google. Tests: `tests/test_own_slides.py` (a file chosen before is reported, a bad id is refused), `dashboard/tests/classroomGrading.test.mjs` (13).
+
 ## Phase 146 — Grade several Classroom assignments at once (2026-12-02)
 
 Brian, looking at a list of his own morning work assignments, each waiting with "set up grading first": "can i have it so I can have lulia grade multiple google classroom work assignments or all of them at once?" Each one had to be opened, set up, keyed, chosen and graded on its own.

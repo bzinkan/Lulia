@@ -14,7 +14,7 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  MAX_SEVERAL, approvable, choosable, filesToChoose, gradable, gradeEach, gradedSummary, readKeys, rowState, scoresSummary, unsent,
+  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
@@ -324,7 +324,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
         {files.length > 0 && (
           <div className="mt-4 rounded-xl px-3.5 py-3 flex flex-wrap items-center gap-3" style={{ background: 'var(--amber-bg)' }}>
             <p className="flex-1 min-w-[240px] text-[13px]" style={heading}>
-              <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select.
+              <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={choose}>
               {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />}

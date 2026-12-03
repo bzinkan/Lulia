@@ -35,6 +35,9 @@ STATUS = "classroom"
 LAYOUT = 1
 MAX_BOXES = 120
 MAX_ANSWER = 500
+MAX_LINE = 4000          # a story or passage in one text box is kept whole (Phase 148; it was cut at 600)
+PASSAGE_WORDS = 6000     # what the key draft reads of a slide with no boxes: the story the questions ask about
+NOT_AN_ANSWER = "Lulia thinks students do not answer in this box, so it is not graded. Tick it to grade it."
 
 NO_SLIDE = "This slide is not in the student's copy."
 NOTHING = sa.NOTHING
@@ -59,13 +62,14 @@ def _placeholder(text: str) -> bool:
 
 
 def _is_box(shape: Shape, slide: list[Shape]) -> bool:
-    """An empty place to type: not a line, not a panel behind other words."""
+    """An empty place to type: not a line, not a panel behind other words. A coloured badge with a
+    question's number drawn on it by a text box of the same size is a panel too (Phase 148)."""
     if shape.kind != "text" or (shape.text and not _placeholder(shape.text)):
         return False
     if shape.w < 0.04 or shape.h < 0.03 or shape.w * shape.h > 0.45:
         return False
     return not any(other is not shape and other.text and not _placeholder(other.text) and sa._inside(other, shape)
-                   and other.w * other.h < shape.w * shape.h for other in slide)
+                   and other.w * other.h <= shape.w * shape.h * 1.05 for other in slide)
 
 
 def _label_for(box: Shape, lines: list[Shape]) -> Optional[Shape]:
@@ -102,7 +106,7 @@ def find_boxes(slides: list[list[Shape]]) -> dict:
         found = [shape for shape in slide if _is_box(shape, slide)]
         lines = [shape for shape in slide if shape.kind == "text" and shape.text and shape not in found]
         out_slides.append({
-            "lines": [{"name": s.name, "text": s.text[:600], "box": [s.x, s.y, s.w, s.h]} for s in _reading_order(lines)],
+            "lines": [{"name": s.name, "text": s.text[:MAX_LINE], "box": [s.x, s.y, s.w, s.h]} for s in _reading_order(lines)],
             "pictures": sum(s.kind == "picture" for s in slide),
             "drawings": sum(s.kind == "drawing" for s in slide),
         })
@@ -144,15 +148,16 @@ def _norm_line(text: Any) -> str:
 # ---------------------------------------------------------------------------
 KEY_SYSTEM = """You write answer keys for a teacher's own classroom slides. The teacher checks every answer you give.
 
-You get the words on each slide and the boxes students type in, each with its number and the line it answers. For every box give:
+You get the words on every slide in order, and the boxes students type in, each with its number and the line it answers. A slide with no boxes may hold a story, a passage or a word bank that later questions ask about: answer from it, quoting its details. For every box give:
 - "n": the box number.
 - "answer": what a full-credit answer is, as a student would type it. For a box that asks the student to explain, describe or answer in a sentence, what a full-credit answer must include.
 - "kind": "exact" for a word, number or short answer that is right or wrong; "open" for a sentence, an explanation or an opinion.
 - "alternatives": other answers that also earn full credit, at most 4.
-- "unsure": a short note when the slides do not give enough to know the answer (a picture, a passage or a book that is not here), else null.
+- "unsure": a short note when the slides do not give enough to know the answer (a picture, or a passage or book that is not on these slides), else null.
+- "not_an_answer": true when students do not type an answer in this box (a box on a title or directions slide, or one no question asks for), with an empty answer; else false.
 
 Opinions ("Would you rather...") have no wrong choice: the answer says so and what the explanation must use.
-Respond with ONLY JSON: {"answers": [{"n": 1, "answer": "", "kind": "exact", "alternatives": [], "unsure": null}]}"""
+Respond with ONLY JSON: {"answers": [{"n": 1, "answer": "", "kind": "exact", "alternatives": [], "unsure": null, "not_an_answer": false}]}"""
 
 
 def key_model() -> str:
@@ -176,9 +181,14 @@ def draft_key(layout: dict, *, roster=None, teacher_id: Optional[str] = None, cl
     by_slide: dict[int, list[dict]] = {}
     for box in layout["boxes"]:
         by_slide.setdefault(box["slide"], []).append(box)
-    slides = [{"slide": index + 1, "words": slide_words(layout, index, 1500),
-               "boxes": [{"n": box["number"], "answers": box["label"] or "(no line beside it)"} for box in boxes]}
-              for index, boxes in sorted(by_slide.items())]
+    # Every slide, so a story on a slide of its own reaches the questions about it (Phase 148).
+    slides = []
+    for index in range(len(layout["slides"])):
+        boxes = by_slide.get(index, [])
+        words = slide_words(layout, index, 1500 if boxes else PASSAGE_WORDS)
+        if boxes or words:
+            slides.append({"slide": index + 1, "words": words,
+                           "boxes": [{"n": box["number"], "answers": box["label"] or "(no line beside it)"} for box in boxes]})
     if roster is not None:
         slides = roster.hide_all(slides)
     try:
@@ -210,8 +220,20 @@ def draft_key(layout: dict, *, roster=None, teacher_id: Optional[str] = None, cl
             "kind": "open" if item.get("kind") == "open" else "exact",
             "alternatives": [a for a in (_clip(restore(a), 200) for a in alternatives[:4]) if a],
             "unsure": _clip(restore(item.get("unsure")), 200) or None,
+            "not_an_answer": item.get("not_an_answer") is True,
         }
     return out
+
+
+def _item(draft: Optional[dict]) -> dict:
+    """One box as stored before the teacher checks it. A box Lulia thinks no one answers in starts
+    unticked and says why, so the teacher sees it and can still grade it."""
+    draft = draft or {}
+    if draft.get("not_an_answer"):
+        return {"answer": "", "kind": "exact", "alternatives": [], "unsure": None, "points": 1, "graded": False,
+                "why_off": NOT_AN_ANSWER}
+    return {"answer": draft.get("answer", ""), "kind": draft.get("kind", "exact"),
+            "alternatives": draft.get("alternatives", []), "unsure": draft.get("unsure"), "points": 1, "graded": True}
 
 
 OPEN_NOTES = "An open answer: full credit when it covers what the key describes, part credit for part of it."
@@ -248,11 +270,7 @@ def create(cur, *, teacher_id: str, class_id: str, title: str, file_id: str, cou
     """Store the setup: every box with Lulia's draft answer, not yet checked by the teacher."""
     from psycopg2.extras import Json
 
-    items = {box["number"]: {"answer": (drafted.get(box["number"]) or {}).get("answer", ""),
-                             "kind": (drafted.get(box["number"]) or {}).get("kind", "exact"),
-                             "alternatives": (drafted.get(box["number"]) or {}).get("alternatives", []),
-                             "unsure": (drafted.get(box["number"]) or {}).get("unsure"),
-                             "points": 1, "graded": True} for box in layout["boxes"]}
+    items = {box["number"]: _item(drafted.get(box["number"])) for box in layout["boxes"]}
     questions, key = key_columns(layout, items)
     meta = {"file_id": file_id, "course_id": course_id, "coursework_id": coursework_id, "checked": False,
             "items": {str(n): item for n, item in items.items()}, **layout}
@@ -265,6 +283,24 @@ def create(cur, *, teacher_id: str, class_id: str, title: str, file_id: str, cou
          Json({"title": _clip(title, 200), "questions": questions, "own_slides": meta}), STATUS),
     )
     return aid
+
+
+def redo(cur, row: dict, layout: dict, drafted: dict[int, dict]) -> None:
+    """Read the slides again into the same setup: new boxes and a new draft (Phase 148). Only before
+    the key is saved, because nothing is graded until then and a saved key is the teacher's."""
+    from psycopg2.extras import Json
+
+    meta = own_meta(row)
+    if meta.get("checked"):
+        raise OwnSlidesError("The key is saved, so Lulia keeps these boxes. Change the answers instead.")
+    items = {box["number"]: _item(drafted.get(box["number"])) for box in layout["boxes"]}
+    questions, key = key_columns(layout, items)
+    fresh = {"file_id": meta.get("file_id"), "course_id": meta.get("course_id"), "coursework_id": meta.get("coursework_id"),
+             "checked": False, "items": {str(n): item for n, item in items.items()}, **layout}
+    content = dict(row.get("content_json") or {})
+    content.update(questions=questions, own_slides=fresh)
+    cur.execute("UPDATE assignments SET questions=%s, answer_key=%s, content_json=%s, key_corrections='{}'::jsonb "
+                "WHERE assignment_id=%s::uuid", (Json(questions), Json(key), Json(content), row["assignment_id"]))
 
 
 def save_key(cur, row: dict, edits: list[dict]) -> dict:
@@ -317,7 +353,8 @@ def view(row: dict) -> dict:
             "number": box["number"], "label": box["label"], **{k: (items.get(str(box["number"])) or {}).get(k, d)
                                                               for k, d in (("answer", ""), ("kind", "exact"),
                                                                            ("alternatives", []), ("unsure", None),
-                                                                           ("points", 1), ("graded", True))},
+                                                                           ("points", 1), ("graded", True),
+                                                                           ("why_off", None))},
         } for box in boxes]})
     return {"assignment_id": str(row["assignment_id"]), "title": row.get("title"), "checked": bool(meta.get("checked")),
             "slides": slides, "boxes": len(meta.get("boxes") or [])}

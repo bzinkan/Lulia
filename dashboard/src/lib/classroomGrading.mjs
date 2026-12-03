@@ -249,9 +249,20 @@ export function setupRuns(items) {
     .map((item) => ({ ...item, id: workKey(item) }));
 }
 
-/** The slides files of the assignments not set up, for one chooser. */
-export function setupFiles(items) {
-  return [...new Set((items || []).filter((item) => item.setup === 'needed' && item.file_id).map((item) => item.file_id))];
+/** The slides files of the assignments not set up, for one chooser. Google's chooser lists only the files Lulia cannot
+ *  open yet, so the ones in `opened` are left out of it (Phase 147). */
+export function setupFiles(items, opened = []) {
+  const open = new Set(opened || []);
+  return [...new Set((items || []).filter((item) => item.setup === 'needed' && item.file_id).map((item) => item.file_id))]
+    .filter((id) => !open.has(id));
+}
+
+/** How to select several files in Google's chooser, which has no Select all. Nothing for one file. */
+export function chooserTip(count) {
+  if (!(count > 1)) return '';
+  return count === 2
+    ? 'Click one, then hold Shift and click the other.'
+    : 'Click the first, then hold Shift and click the last, or hold Ctrl (⌘ on a Mac) and click each one.';
 }
 
 // A setup that failed for one of these will fail again: the assignment is left out, saying why.
