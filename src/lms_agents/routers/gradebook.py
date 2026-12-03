@@ -189,6 +189,23 @@ class ColumnChange(BaseModel):
     hidden: Optional[bool] = None
 
 
+def _sheet_possible(cur, cid: str, key: str) -> Optional[float]:
+    """What a sheet column is out of when the teacher set no points: its largest paper in the class, as the grid shows."""
+    if not key.startswith("s:"):
+        return None
+    cur.execute(
+        """SELECT MAX(t.possible) AS possible FROM (
+               SELECT SUM(g.points_possible) AS possible FROM submissions s
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               JOIN grades g ON g.submission_id = s.submission_id
+               WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+               GROUP BY s.submission_id) t""",
+        (key[2:], cid),
+    )
+    row = cur.fetchone()
+    return float(row["possible"]) if row and row["possible"] else None
+
+
 def _column_row(cur, cid: str, teacher_id: str, key: str, create: bool = True) -> dict:
     """The settings row behind a column key, made on first use for a sheet column."""
     kind, _, ident = key.partition(":")
@@ -274,8 +291,8 @@ class MarkIn(BaseModel):
 
 @router.put("/classes/{class_id}/marks")
 def save_mark(class_id: UUID, body: MarkIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """Type a score, excuse, mark missing, or clear what was typed. A scanned paper's
-    marks are changed in Review, so a typed score is refused where a paper is in."""
+    """Type a score, excuse, mark missing, or clear what was typed. Where a paper is in, a typed score or a missing
+    mark sets it aside (Phase 149): the paper and its marks stay in Review, and clearing counts it again."""
     cid, sid = str(class_id), str(body.student_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -295,17 +312,7 @@ def save_mark(class_id: UUID, body: MarkIn, teacher_id: str = Depends(require_te
         if body.status == "score":
             if body.points is None:
                 raise HTTPException(status_code=422, detail="Type the points.")
-            if body.column.startswith("s:"):
-                aid = body.column[2:]
-                cur.execute(
-                    """SELECT 1 FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
-                       WHERE s.assignment_id = %s::uuid AND s.student_id = %s::uuid
-                         AND COALESCE(s.class_id, a.class_id) = %s::uuid LIMIT 1""",
-                    (aid, sid, cid),
-                )
-                if cur.fetchone():
-                    raise HTTPException(status_code=409, detail="This student's paper is scanned. Change its marks in Review.")
-            possible = row.get("points_possible")
+            possible = row.get("points_possible") or _sheet_possible(cur, cid, body.column)
             if possible and body.points > float(possible) * 2:
                 raise HTTPException(status_code=422, detail="That is more than twice the points the column is worth.")
             points = body.points
@@ -336,7 +343,7 @@ class ClassMarksIn(BaseModel):
 @router.put("/classes/{class_id}/marks/class")
 def save_class_marks(class_id: UUID, body: ClassMarksIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """A whole column at once, as the teacher typed it down the class: the same rules as one cell, checked for every
-    row before any is saved, then saved together. A scanned paper's marks still change only in Review."""
+    row before any is saved, then saved together. A typed score sets a scanned paper aside, as it does in one cell."""
     cid = str(class_id)
     marks = {str(m.student_id): m for m in body.marks}            # the last word on each student wins
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -346,21 +353,11 @@ def save_class_marks(class_id: UUID, body: ClassMarksIn, teacher_id: str = Depen
                     (cid, list(marks)))
         if len(cur.fetchall()) != len(marks):
             raise HTTPException(status_code=404, detail="A student in that list is not in this class.")
-        scanned: set[str] = set()
-        if body.column.startswith("s:"):
-            cur.execute(
-                """SELECT DISTINCT s.student_id::text FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
-                   WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.student_id IS NOT NULL""",
-                (body.column[2:], cid))
-            scanned = {r["student_id"] for r in cur.fetchall()}
-        refused = [sid for sid, m in marks.items() if m.status == "score" and sid in scanned]
-        if refused:
-            raise HTTPException(status_code=409, detail=f"{len(refused)} of these papers are scanned. Change their marks in Review.")
         if any(m.status == "score" and m.points is None for m in marks.values()):
             raise HTTPException(status_code=422, detail="Type the points, or leave the box empty.")
         writing = any(m.status != "clear" for m in marks.values())
         row = _column_row(cur, cid, teacher_id, body.column, create=writing)
-        possible = row.get("points_possible") if row else None
+        possible = (row.get("points_possible") if row else None) or _sheet_possible(cur, cid, body.column)
         if possible and any(m.status == "score" and m.points > float(possible) * 2 for m in marks.values()):
             raise HTTPException(status_code=422, detail="A score is more than twice the points the column is worth.")
         saved = 0

@@ -8,6 +8,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
+import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave } from '@/lib/reviewMarks.mjs';
 import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
@@ -200,6 +201,77 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
   );
 }
 
+/** The score that counts in the gradebook for this paper (Phase 149): Lulia's marks, a score the teacher typed instead,
+ *  a missing mark or an excuse. Typing a score leaves the paper and its marks as they are. */
+function GradebookScore({ paper, onChanged }) {
+  const book = paper.gradebook;
+  const [open, setOpen] = useState(false);
+  const [points, setPoints] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  if (!book) return null;                 // a paper with no student or class has no gradebook cell
+  const outOf = book.possible ?? paper.possible;
+  const link = 'inline-flex items-center gap-1 text-[12px] font-bold underline disabled:opacity-50';
+
+  async function save(status, value) {
+    setBusy(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/gradebook/classes/${book.class_id}/marks`, {
+        method: 'PUT', body: JSON.stringify({ column: book.column, student_id: book.student_id, status, points: value ?? null }),
+      });
+      setOpen(false); setPoints('');
+      await onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  }
+
+  function submit(e) {
+    e.preventDefault();
+    const value = Number(points);
+    if (points.trim() === '' || Number.isNaN(value) || value < 0) { setError('Type the points, for example 15.'); return; }
+    save('score', value);
+  }
+
+  const said = book.status === 'score' ? <>Gradebook: <b style={{ color: 'var(--text-dark)' }}>{Number(book.points)} of {outOf}</b>, typed by you</>
+    : book.status === 'missing' ? 'Gradebook: marked missing'
+      : book.status === 'excused' ? 'Gradebook: excused' : null;
+  return (
+    <div className="mt-1 text-[12px]" style={{ color: 'var(--text-mid)' }}>
+      {said && <div>{said}</div>}
+      {open ? (
+        <form onSubmit={submit} className="flex items-center justify-end gap-1.5 mt-1">
+          <input autoFocus inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Score for the gradebook"
+            placeholder="Points" className="w-16 rounded-lg px-2 py-1 text-[13px] text-right outline-none" style={field} />
+          <span className="font-bold">/ {outOf}</span>
+          <button type="submit" disabled={busy} className="action-primary rounded-lg px-2.5 py-1 text-[12px] font-bold">
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
+          </button>
+          <button type="button" onClick={() => { setOpen(false); setError(null); }} aria-label="Cancel" className="p-1" style={{ color: 'var(--text-light)' }}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      ) : (
+        <div className="flex justify-end gap-3 mt-0.5">
+          {book.status !== 'excused' && (
+            <button type="button" disabled={busy} onClick={() => { setOpen(true); setPoints(book.status === 'score' ? String(Number(book.points)) : ''); }}
+              className={link} style={{ color: 'var(--teal)' }}>
+              <Pencil className="w-3 h-3" /> {book.status === 'score' ? 'Change it' : 'Give a different score'}
+            </button>
+          )}
+          {(book.status === 'score' || book.status === 'missing') && (
+            <button type="button" disabled={busy} onClick={() => save('clear')} className={link} style={{ color: 'var(--teal)' }}>
+              {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Use these marks
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p className="mt-1" style={{ color: 'var(--red)' }}>{error}</p>}
+    </div>
+  );
+}
+
 /** One paper: the scan beside each question, what Lulia read, the key, the mark and why. */
 export default function ReviewPaper() {
   const { id } = useParams();
@@ -273,11 +345,17 @@ export default function ReviewPaper() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+          {allowedGoogleUrl(paper.classroom?.url) && (
+            <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1 text-[13px] font-bold underline" style={{ color: 'var(--teal)' }}>
+              Open their {googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+            </a>
+          )}
           {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
         </div>
         <div className="text-right">
           <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{paper.percentage == null ? '–' : `${paper.percentage}%`}</div>
           <div className="text-[12px]" style={{ color: 'var(--text-light)' }}>{paper.earned} of {paper.possible} points</div>
+          <GradebookScore key={paper.submission_id} paper={paper} onChanged={load} />
         </div>
         <StatePill state={paper.review_state} />
         {approved ? (
@@ -336,7 +414,7 @@ export default function ReviewPaper() {
               )}
               {allowedGoogleUrl(paper.classroom.url) && (
                 <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 mt-3 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--coral)' }}>
-                  Open the slides <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                  Open their {googleFileName(paper.classroom.url)} <ExternalLink className="w-3.5 h-3.5" aria-hidden />
                 </a>
               )}
             </div>

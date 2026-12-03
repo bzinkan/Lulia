@@ -43,6 +43,39 @@ export function cellText(cell, column, mode = 'points') {
   }
 }
 
+/** The score of a paper the teacher set aside, as "11/18", or ''. */
+export function asideScore(cell, column) {
+  const aside = cell?.set_aside;
+  if (!aside || aside.earned == null) return '';
+  const possible = aside.possible ?? column?.possible;
+  return possible ? `${points(aside.earned)}/${points(possible)}` : points(aside.earned);
+}
+
+/** What a cell the teacher decided says (Phase 149): a score typed or a missing mark, alone or over a paper Lulia
+ *  graded, which is then set aside. null for any other cell. */
+export function teacherMarkWords(cell, column) {
+  const aside = cell?.set_aside ? asideScore(cell, column) : null;
+  const paper = aside ? ` (${aside})` : '';
+  if (cell?.state === 'missing') {
+    if (cell.auto) return column?.classroom ? 'No copy graded from Classroom yet.' : 'Not in the scanned stack.';
+    return aside != null ? `You marked it missing, so the paper Lulia graded${paper} is set aside and does not count.` : 'You marked it missing.';
+  }
+  if (cell?.state === 'typed') {
+    return aside != null ? `You typed this score. It counts in place of the paper Lulia graded${paper}.` : 'You typed this score.';
+  }
+  return null;
+}
+
+/** What a student's own Google file is called on a button: slides, doc, sheet or form (Phase 149). */
+export function googleFileName(url) {
+  const value = String(url || '');
+  if (value.includes('/presentation/')) return 'slides';
+  if (value.includes('/document/')) return 'doc';
+  if (value.includes('/spreadsheets/')) return 'sheet';
+  if (value.includes('/forms/')) return 'form';
+  return 'file';
+}
+
 /** Whether a cell's score is low enough to show in red (under 70%). */
 export function isLow(cell, column) {
   if (!cell || !['approved', 'typed'].includes(cell.state)) return false;

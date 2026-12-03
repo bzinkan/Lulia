@@ -58,6 +58,23 @@ def test_optionc_source_respects_renamed_hidden_and_excused_sheet_work(desk):
     assert desk.post("optionc","source",{"assignmentId":desk.aid},task).status_code == 409
 
 
+def test_optionc_source_leaves_out_a_paper_the_teacher_typed_over_or_marked_missing(desk):
+    """Phase 149: a mark the teacher made after the paper came in covers it; an older mark does not."""
+    task = str(uuid4())
+    with transaction() as cur:
+        cur.execute("UPDATE submissions SET approved_at=now() WHERE assignment_id=%s", (desk.aid,))
+        cur.execute("""INSERT INTO gradebook_columns(teacher_id,class_id,assignment_id) VALUES (%s,%s,%s) RETURNING column_id""",
+                    (desk.b.teacher,desk.b.classroom,desk.aid))
+        column = cur.fetchone()["column_id"]
+        cur.execute("""INSERT INTO gradebook_marks(teacher_id,column_id,student_id,status,points,updated_at)
+                       VALUES (%s,%s,%s,'score',7,now()+interval '1 minute')""", (desk.b.teacher,column,desk.zero))
+        cur.execute("""INSERT INTO gradebook_marks(teacher_id,column_id,student_id,status,updated_at)
+                       VALUES (%s,%s,%s,'missing',now()-interval '1 day')""", (desk.b.teacher,column,desk.draft))
+    found = desk.post("optionc","source",{"assignmentId":desk.aid},task)
+    assert found.is_success, found.text
+    assert {r["studentId"]:r["earned"] for r in found.json()["source"]["rows"]} == {desk.zero:None,desk.draft:0}
+
+
 def test_points_approved_zero_retry_and_new_student(desk):
     tid=str(uuid4())
     args={'command':'give my fifth graders a dojo point for completed work'}

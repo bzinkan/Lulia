@@ -44,6 +44,25 @@ def test_each_cell_says_what_is_known():
     assert gb.cell_for(ADDED, None, {"status": "missing"}) == {"state": "missing", "auto": False}
 
 
+def test_a_typed_score_or_a_missing_mark_sets_aside_the_paper_that_was_in():
+    """Phase 149: the teacher decides over a paper Lulia graded, until new work comes in."""
+    column = {**SHEET, "possible": 18.0}
+    paper = _approved(0, 18, submission_id="p", created_at=datetime(2026, 11, 20, 9), newest_at=datetime(2026, 11, 20, 9))
+    after, before = datetime(2026, 11, 20, 10), datetime(2026, 11, 19)
+    aside = {"submission_id": "p", "earned": 0.0, "possible": 18.0}
+    assert gb.cell_for(column, paper, {"status": "missing", "updated_at": after}) == \
+        {"state": "missing", "auto": False, "set_aside": aside}
+    assert gb.cell_for(column, paper, {"status": "score", "points": 15, "updated_at": after}) == \
+        {"state": "typed", "earned": 15.0, "possible": 18.0, "set_aside": aside}
+    # A paper that came in after the mark is new work: it shows again.
+    assert gb.cell_for(column, paper, {"status": "missing", "updated_at": before})["state"] == "approved"
+    assert gb.cell_for(column, {**paper, "newest_at": datetime(2026, 11, 21)}, {"status": "score", "points": 15,
+                                                                                "updated_at": after})["state"] == "approved"
+    assert gb.cell_for(column, paper, {"status": "excused", "updated_at": before}) == {"state": "excused"}   # an excuse covers any
+    typed = {"s:a": gb.cell_for(column, paper, {"status": "score", "points": 15, "updated_at": after})}
+    assert gb.overall(typed, [column], gb.default_settings())[0] == round(15 / 18 * 100, 1)
+
+
 def test_only_approved_and_typed_scores_count_and_exit_tickets_wait_to_be_asked():
     settings = gb.default_settings()
     cells = {"s:a": {"state": "approved", "earned": 8, "possible": 10}, "s:q": {"state": "ready", "earned": 2, "possible": 20},
@@ -189,8 +208,6 @@ def test_a_typed_score_an_excuse_and_an_added_column(book):
     a, cid, kids = book["a"], book["cid"], book["kids"]
     quiz = f"s:{book['quiz']}"
     put = lambda body: httpx.put(f"{BASE}/classes/{cid}/marks", headers=_auth(a), json=body, timeout=15)  # noqa: E731
-    r = put({"column": quiz, "student_id": kids[2], "status": "score", "points": 9})
-    assert r.status_code == 409 and "Review" in r.json()["detail"]               # Ben's paper is scanned
     assert put({"column": quiz, "student_id": kids[3], "status": "excused"}).status_code == 200
     r = httpx.post(f"{BASE}/classes/{cid}/columns", headers=_auth(a), timeout=15,
                    json={"title": "IXL 6.C.3", "category": "classwork", "points_possible": 100, "due_date": "2026-11-19"})
@@ -208,6 +225,42 @@ def test_a_typed_score_an_excuse_and_an_added_column(book):
     assert rows[3][1] == "Cy" and rows[3][column] == "90"
     assert put({"column": quiz, "student_id": kids[3], "status": "clear"}).status_code == 200
     assert _student(_book(a, cid, term_id="all"), 3)["cells"][quiz]["state"] == "missing"
+
+
+def test_a_paper_can_be_marked_missing_or_given_another_score_and_counted_again():
+    """Phase 149: a blank copy turned in is marked missing, a grade is typed over Lulia's, and either can be undone."""
+    a = _register("bookaside")
+    cid = _new_class(a)
+    kids = _roster(a, cid, [(1, "Ava"), (2, "Ben")])
+    sheet = _sheet(a["teacher_id"], cid, "worksheet", "Producers", date(2026, 11, 20))
+    blank = _paper(sheet, cid, kids[1], [(0, 9), (0, 9)], approved=True)          # Ava turned in an empty copy
+    draft = _paper(sheet, cid, kids[2], [(5, 9), (6, 9)], approved=False)         # Ben: 11 of 18, waiting in Review
+    key = f"s:{sheet}"
+    put = lambda body: httpx.put(f"{BASE}/classes/{cid}/marks", headers=_auth(a), json=body, timeout=15)  # noqa: E731
+    review = lambda sid: httpx.get(f"{API}/api/v1/submissions/{sid}/review", headers=_auth(a), timeout=30).json()  # noqa: E731
+
+    assert review(draft)["gradebook"] == {"class_id": cid, "column": key, "student_id": kids[2], "status": None,
+                                          "points": None, "possible": None}
+    assert put({"column": key, "student_id": kids[1], "status": "missing"}).status_code == 200
+    assert put({"column": key, "student_id": kids[2], "status": "score", "points": 15}).status_code == 200
+    assert put({"column": key, "student_id": kids[2], "status": "score", "points": 40}).status_code == 422   # twice 18 is 36
+    data = _book(a, cid, term_id="all")
+    ava, ben = (_student(data, n) for n in (1, 2))
+    assert ava["cells"][key] == {"state": "missing", "auto": False,
+                                 "set_aside": {"submission_id": blank, "earned": 0.0, "possible": 18.0}}
+    assert ava["missing"] == [key] and ava["overall"] is None                      # missing counts only when the class says
+    assert ben["cells"][key]["state"] == "typed" and ben["cells"][key]["earned"] == 15
+    assert ben["cells"][key]["set_aside"]["earned"] == 11 and ben["overall"] == round(15 / 18 * 100, 1)
+    assert review(draft)["gradebook"]["status"] == "score" and review(draft)["gradebook"]["points"] == 15
+    assert review(draft)["earned"] == 11                                           # the paper's own marks are untouched
+    assert review(blank)["gradebook"]["status"] == "missing"
+    # The mark was made before the paper came in, as when the student turns in new work: the paper shows.
+    _sql("""UPDATE gradebook_marks SET updated_at = '2026-11-18' WHERE student_id = %s::uuid""", kids[1])
+    assert _student(_book(a, cid, term_id="all"), 1)["cells"][key]["state"] == "approved"
+    assert review(blank)["gradebook"]["status"] is None
+    # Clearing counts the paper again.
+    assert put({"column": key, "student_id": kids[2], "status": "clear"}).status_code == 200
+    assert _student(_book(a, cid, term_id="all"), 2)["cells"][key]["state"] in ("ready", "needs_you")
 
 
 def test_weights_terms_and_hiding(book):
@@ -281,12 +334,19 @@ def test_a_whole_column_is_saved_at_once_with_the_same_rules():
                                               {"student_id": kids[2], "status": "missing"}]}).status_code == 200
     cells = {s["class_number"]: s["cells"][added] for s in _book(a, cid, term_id="all")["students"]}
     assert cells[1]["state"] == "empty" and cells[2]["state"] == "missing"
-    # Nothing is saved when one row breaks a rule: a scanned paper, too many points, a student from elsewhere.
+    # A typed score sets a scanned paper aside here too (Phase 149).
     sheet_key = f"s:{sheet}"
     r = put(a, {"column": sheet_key, "marks": [{"student_id": kids[2], "status": "score", "points": 4},
-                                               {"student_id": kids[1], "status": "score", "points": 4}]})
-    assert r.status_code == 409 and "Review" in r.json()["detail"]
-    assert _student(_book(a, cid, term_id="all"), 2)["cells"][sheet_key]["state"] != "typed"
+                                               {"student_id": kids[1], "status": "score", "points": 3.5}]})
+    assert r.status_code == 200, r.text
+    cells = {s["class_number"]: s["cells"][sheet_key] for s in _book(a, cid, term_id="all")["students"]}
+    assert cells[1]["state"] == "typed" and cells[1]["earned"] == 3.5 and cells[1]["set_aside"]["earned"] == 3
+    assert cells[2] == {"state": "typed", "earned": 4.0, "possible": 4.0}
+    # Nothing is saved when one row breaks a rule: too many points, a student from elsewhere.
+    r = put(a, {"column": sheet_key, "marks": [{"student_id": kids[2], "status": "score", "points": 2},
+                                               {"student_id": kids[1], "status": "score", "points": 9}]})
+    assert r.status_code == 422                                                    # the sheet is out of 4
+    assert _student(_book(a, cid, term_id="all"), 2)["cells"][sheet_key]["earned"] == 4
     assert put(a, {"column": added, "marks": [{"student_id": kids[3], "status": "score", "points": 25}]}).status_code == 422
     other = _roster(b, _new_class(b), [(1, "Dee")])[1]
     assert put(a, {"column": added, "marks": [{"student_id": other, "status": "score", "points": 5}]}).status_code == 404

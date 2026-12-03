@@ -56,6 +56,14 @@ async def opened_files(body: FileIds, teacher_id: Teacher):
         return await classroom_work.opened_files(teacher_id, body.file_ids)
 
 
+@router.get("/student-copy")
+async def student_copy(teacher_id: Teacher, class_id: UUID = Query(), assignment_id: UUID = Query(),
+                       student_id: UUID = Query()):
+    """The link to one student's own copy of a sheet graded from Classroom, for a gradebook cell (Phase 149)."""
+    with service_errors():
+        return await classroom_work.student_copy(teacher_id, str(class_id), str(assignment_id), str(student_id))
+
+
 @router.get("/{course_id}/{coursework_id}")
 async def work_detail(course_id: GoogleId, coursework_id: GoogleId, teacher_id: Teacher, class_id: UUID = Query()):
     with service_errors():
