@@ -21,6 +21,7 @@ from pptx.util import Emu, Inches  # noqa: E402
 
 from src.lms_agents.crews import grading_crew  # noqa: E402
 from src.lms_agents.tools import classroom_work as work  # noqa: E402
+from src.lms_agents.tools import google_integration_sync as sync  # noqa: E402
 from src.lms_agents.tools import own_slides  # noqa: E402
 from src.lms_agents.tools import slide_answers as sa  # noqa: E402
 from tests.test_classroom_work import BASE, FakeGoogle, no_judge, room, _kid, _sql  # noqa: E402,F401
@@ -557,3 +558,266 @@ def test_the_setup_is_never_a_finished_sheet_but_its_papers_reach_the_gradebook(
     if approve.status_code == 200:
         book = room["client"].get(f"/api/v1/gradebook/classes/{room['class_id']}").json()
         assert any(c.get("assignment_id") == view["assignment_id"] for c in book["columns"])
+
+
+# ---------------------------------------------------------------------------
+# Slides built from tables (Phase 155)
+# ---------------------------------------------------------------------------
+# Shaped like a real teacher's lesson slides: every place to type is a yellow table cell, beside its row's words and
+# under its column's heading, on a 10 x 5.625 inch Google slide.
+WORDS = ["Tissue", "Organ", "Organ system", "Structure", "Function"]
+GILLS = ["1. What job do gills and lungs both do?", "2. Why does a fish need gills instead of lungs?",
+         "3. Which body system do both belong to?"]
+EVIDENCE = "Evidence: Name an organ and describe its structure."
+REASONING = "Reasoning: Explain how that structure helps it do its job."
+
+
+def _table(slide, x, y, rows, widths, height=0.45):
+    shape = slide.shapes.add_table(len(rows), len(widths), Inches(x), Inches(y), Inches(sum(widths)),
+                                   Inches(height * len(rows)))
+    table = shape.table
+    for c, width in enumerate(widths):
+        table.columns[c].width = Inches(width)
+    for r, row in enumerate(rows):
+        table.rows[r].height = Inches(height)
+        for c, words in enumerate(row):
+            table.cell(r, c).text = words
+    return shape
+
+
+def body_systems() -> bytes:
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(10), Inches(5.625)
+    blank = prs.slide_layouts[6]
+    cover = prs.slides.add_slide(blank)
+    _text(cover, 0.6, 0.8, 8, 0.8, "Animal Body Systems")
+    _text(cover, 0.6, 1.6, 8, 0.5, "Lesson 3  |  6.LS.4  |  How structure fits function")
+    _table(cover, 0.6, 3.6, [["Name:", ""], ["Date:", ""]], [1.0, 3.0], 0.4)
+    levels = prs.slides.add_slide(blank)
+    _text(levels, 0.5, 0.3, 9, 0.5, "Bodies are built in levels, from small to large")
+    _text(levels, 0.5, 0.8, 9, 0.4, "Fill in the three missing levels. Word bank: organ  •  organ system  •  tissue")
+    _table(levels, 0.5, 1.3, [[f"Level {n}" for n in range(1, 6)], ["Cells", "", "", "", "Organism"]], [1.8] * 5)
+    _text(levels, 0.5, 2.4, 9, 0.4, "Give an example of each level from YOUR body (example: Level 1 = muscle cells).")
+    _table(levels, 0.5, 2.9, [["Tissue example", ""], ["Organ example", ""], ["Organ system example", ""]], [2.5, 6.5])
+    vocab = prs.slides.add_slide(blank)
+    _text(vocab, 0.5, 0.3, 9, 0.5, "Key vocabulary")
+    _text(vocab, 0.5, 0.75, 9, 0.4, "Write each definition in your own words, then give an animal example.")
+    _table(vocab, 0.5, 1.2, [["Word", "Definition (your own words)", "Animal example"]] + [[w, "", ""] for w in WORDS],
+           [1.8, 4.2, 3.0])
+    jobs = prs.slides.add_slide(blank)
+    _text(jobs, 0.5, 0.3, 9, 0.5, "Each organ system has a main job")
+    _text(jobs, 0.5, 0.75, 9, 0.4, "Fill in the yellow boxes. Some are done for you.")
+    _table(jobs, 0.5, 1.2, [["Organ system", "Main organs", "Main job"],
+                            ["Digestive", "Mouth, stomach, intestines", ""],
+                            ["Respiratory", "", "Takes in oxygen and removes carbon dioxide"],
+                            ["Circulatory", "Heart, blood vessels, blood", ""],
+                            ["Nervous", "", "Sends and receives signals to control the body"],
+                            ["Muscular", "Muscles", ""],
+                            ["Skeletal", "", "Supports the body and protects organs"]], [2.0, 3.0, 4.0])
+    gills = prs.slides.add_slide(blank)
+    _text(gills, 0.5, 0.3, 9, 0.5, "Gills and lungs do the same job in different ways")
+    _table(gills, 0.5, 0.9, [["Fish: gills", "Humans: lungs"],
+                             ["Thin, feathery folds. Water flows over them.", "Spongy organs full of tiny air sacs."]],
+           [4.5, 4.5], 0.6)
+    _table(gills, 0.5, 2.3, [[q] if i % 2 == 0 else [""] for i, q in enumerate(x for q in GILLS for x in (q, ""))],
+           [9.0], 0.5)
+    ticket = prs.slides.add_slide(blank)
+    _text(ticket, 0.5, 0.3, 9, 0.6, "Exit ticket: structure and function")
+    _text(ticket, 0.5, 0.9, 9, 0.4, "Use one example from this lesson to support the claim.")
+    _box(ticket, 0.5, 1.4, 9, 0.6, "Claim: An organ’s structure (shape) is related to its function (job).")
+    _table(ticket, 0.5, 2.3, [[EVIDENCE, ""], [REASONING, ""]], [3.0, 6.0], 1.2)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+TABLES = body_systems()
+TABLE_LABELS = (["Date:"] + [f"Cells — Level {n}" for n in (2, 3, 4)] + ["Tissue example", "Organ example", "Organ system example"]
+                + [f"{w} — {h}" for w in WORDS for h in ("Definition (your own words)", "Animal example")]
+                + ["Digestive — Main job", "Respiratory — Main organs", "Circulatory — Main job", "Nervous — Main organs",
+                   "Muscular — Main job", "Skeletal — Main organs"] + GILLS + [EVIDENCE, REASONING])
+
+
+def table_copy(answers: dict[int, str], layout: dict, *, data=TABLES, name="Ava Stone", change=None) -> bytes:
+    """A student's copy of the table slides: each numbered box's cell typed in, then ``change(presentation)``."""
+    prs = Presentation(io.BytesIO(data))
+    cover = next(s for s in prs.slides[0].shapes if s.has_table)
+    cover.table.cell(0, 1).text = name
+    for box in layout["boxes"]:
+        if box["number"] in answers:
+            table, r, c = sa.cell_place(box["name"])
+            shape = next(s for s in prs.slides[box["slide"]].shapes if s.name == table)
+            shape.table.cell(r, c).text = answers[box["number"]]
+    if change:
+        change(prs)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+def test_every_empty_table_cell_is_a_box_with_its_row_and_heading():
+    layout = _layout(TABLES)
+    assert [b["label"] for b in layout["boxes"]] == TABLE_LABELS
+    assert [b["slide"] for b in layout["boxes"]].count(0) == 1          # Date; the Name cell is never read
+    assert all(sa.cell_place(b["name"]) for b in layout["boxes"])
+    # The key draft and the judge see the slide's directions with each cell's question, not the whole grid again.
+    vocab = next(b for b in layout["boxes"] if b["label"] == "Organ — Animal example")
+    shown = own_slides.question_text(layout, vocab)
+    assert shown.startswith("Organ — Animal example (") and "Write each definition" in shown and "Tissue" not in shown
+    jobs = next(b for b in layout["boxes"] if b["label"] == "Respiratory — Main organs")
+    assert "Mouth, stomach, intestines" in own_slides.question_text(layout, jobs)
+
+
+def test_filled_cells_are_words_not_boxes():
+    layout = _layout(TABLES)
+    words = [line["text"] for line in layout["slides"][3]["lines"]]
+    assert "Mouth, stomach, intestines" in words and "Takes in oxygen and removes carbon dioxide" in words
+    assert len([b for b in layout["boxes"] if b["slide"] == 3]) == 6
+
+
+def test_each_cell_is_read_from_a_students_copy_and_the_name_never_is():
+    layout = _layout(TABLES)
+    typed = {b["number"]: f"answer {b['number']}" for b in layout["boxes"] if b["number"] % 3}
+    read = own_slides.read_copy(table_copy(typed, layout), layout)
+    assert {n: a for n, a in read.answers.items() if a} == typed
+    assert all(read.notes[n] == [own_slides.NOTHING] for n in read.answers if n not in typed)
+    assert "Ava" not in repr(read)
+
+
+def test_a_cell_is_found_when_the_rows_above_it_grew():
+    # Google makes a row taller when a student types a long answer, which moves every row under it down.
+    layout = _layout(TABLES)
+    vocab = [b for b in layout["boxes"] if b["slide"] == 2]
+    typed = {b["number"]: "a group of cells that work together to do one job " * 3 for b in vocab}
+
+    def grow(prs):
+        table = next(s for s in prs.slides[2].shapes if s.has_table)
+        for row in list(table.table.rows)[1:]:
+            row.height = Inches(0.85)
+        table.height = Inches(0.45 + 5 * 0.85)
+    read = own_slides.read_copy(table_copy(typed, layout, change=grow), layout)
+    assert all(read.answers[n] == typed[n].strip() for n in typed) and not any(read.notes.get(n) for n in typed)
+
+
+def test_a_renamed_table_is_still_read_cell_by_cell():
+    layout = _layout(TABLES)
+    typed = {b["number"]: "x" + str(b["number"]) for b in layout["boxes"]}
+
+    def googled(prs):
+        for n, slide in enumerate(prs.slides):
+            for m, shape in enumerate(slide.shapes):
+                shape.name = f"Google Shape;{n * 40 + m};p{n}"
+    read = own_slides.read_copy(table_copy(typed, layout, change=googled), layout)
+    assert read.answers == typed and read.notes == {}
+
+
+def test_a_merged_cell_is_read_once_across_its_columns():
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(10), Inches(5.625)
+    for _ in range(2):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+    _text(slide, 0.5, 0.3, 9, 0.5, "Explain the claim")
+    shape = _table(slide, 0.5, 1.0, [["Claim: an organ's shape fits its job.", ""], ["My words:", ""]], [3.0, 6.0], 0.8)
+    shape.table.cell(0, 0).merge(shape.table.cell(0, 1))
+    out = io.BytesIO()
+    prs.save(out)
+    cells = [s for s in sa.read_deck(out.getvalue())[1] if sa.cell_place(s.name)]
+    assert len(cells) == 3 and cells[0].text == "Claim: an organ's shape fits its job." and abs(cells[0].w - 0.9) < 0.001
+    [box] = _layout(out.getvalue())["boxes"]
+    assert box["label"] == "My words: — Claim: an organ's shape fits its job."
+
+
+# On Grade from Classroom: the teacher typed the answers into the file after the class got its copies, so the file
+# Lulia is given is full. Drive still keeps the version from before.
+REVISIONS = [{"id": "1", "modifiedTime": "2026-12-01T09:21:20.211Z"}, {"id": "3", "modifiedTime": "2026-12-01T09:41:46.205Z"},
+             {"id": "1078", "modifiedTime": "2026-12-02T20:46:07.919Z"}]
+
+
+class TableGoogle(OwnGoogle):
+    def __init__(self, students, *, modified="2026-12-02T20:46:07.963Z", link=None, **kw):
+        super().__init__(students, **kw)
+        layout = _layout(TABLES)
+        self.given = table_copy({b["number"]: "filled in" for b in layout["boxes"]}, layout, name="")
+        self.modified, self.fetched, self.listed = modified, [], 0
+        self.link = link or f"https://docs.google.com/feeds/download/presentations/Export?id={self.material}&revision=3&exportFormat=pptx"
+
+    async def pages(self, url, key, params):
+        if key == "revisions":
+            assert url.endswith(f"/files/{self.material}/revisions")
+            self.listed += 1
+            return REVISIONS
+        return await super().pages(url, key, params)
+
+    async def json(self, method, url, params=None, json=None):
+        if url.endswith(f"/files/{self.material}") and self.material in self.open:
+            return {"id": self.material, "mimeType": work.SLIDES, "modifiedTime": self.modified}
+        if "/revisions/" in url:
+            assert url.endswith(f"/files/{self.material}/revisions/3") and params == {"fields": "exportLinks"}
+            return {"exportLinks": {work.PPTX: self.link}}
+        return await super().json(method, url, params=params, json=json)
+
+    async def request(self, method, url, params=None, timeout=None, **kw):
+        if not url.startswith(sync.DRIVE):
+            self.fetched.append((url, kw))
+
+            class Response:
+                content = TABLES
+            return Response
+        return await super().request(method, url, params=params, timeout=timeout)
+
+
+def _tables(room, monkeypatch, **kw):
+    google = TableGoogle([], **kw)
+
+    async def api_for(_teacher, provider, **options):
+        return google
+
+    monkeypatch.setattr(work, "api_for", api_for)
+    monkeypatch.setattr(own_slides, "draft_key", lambda layout, **k: {})
+    google.open.add(google.material)
+    return google
+
+
+def test_slides_filled_in_after_they_were_assigned_are_read_as_the_class_got_them(room, monkeypatch):
+    google = _tables(room, monkeypatch)
+    made = room["client"].post(_own_url(room), json={"class_id": room["class_id"]})
+    assert made.status_code == 200, made.text
+    setup = made.json()["setup"]
+    assert setup["boxes"] == len(TABLE_LABELS) and setup["as_assigned"] == "2026-12-01T09:41:46Z"
+    assert [b["label"] for s in setup["slides"] for b in s["boxes"]] == TABLE_LABELS
+    # The version saved last before the assignment was posted (10:00), fetched from Google's own address.
+    assert google.fetched == [(google.link, {"follow_redirects": True})]
+
+
+def test_slides_unchanged_since_they_were_assigned_are_read_as_they_are(room, monkeypatch):
+    google = _tables(room, monkeypatch, modified="2026-12-01T09:50:00Z")
+    google.given = TABLES
+    made = room["client"].post(_own_url(room), json={"class_id": room["class_id"]}).json()
+    assert made["setup"]["boxes"] == len(TABLE_LABELS) and made["setup"]["as_assigned"] is None
+    assert google.listed == 0 and google.fetched == []
+
+
+def test_an_earlier_version_is_fetched_only_from_google(room, monkeypatch):
+    google = _tables(room, monkeypatch, link="https://example.test/steal?token")
+    refused = room["client"].post(_own_url(room), json={"class_id": room["class_id"]})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "no_boxes"
+    assert google.listed == 1 and google.fetched == []
+
+
+def test_a_name_on_the_cover_is_never_read_as_the_date():
+    layout = _layout(TABLES)
+    assert layout["slides"][0]["names"] and layout["boxes"][0]["label"] == "Date:"
+
+    def beside(prs):
+        cover = next(s for s in prs.slides[0].shapes if s.has_table)
+        cover.table.cell(0, 0).text = "Name: Ava Stone"
+        _text(prs.slides[0], 4.8, 3.6, 3, 0.4, "Ava Stone")
+    read = own_slides.read_copy(table_copy({}, layout, change=beside), layout, {1})
+    assert read.answers == {1: ""} and read.notes[1] == [own_slides.NOTHING] and "Ava" not in repr(read)
+
+
+def test_a_cell_is_read_even_when_its_answer_matches_other_words_on_the_slide():
+    layout = _layout(TABLES)
+    lungs = next(b for b in layout["boxes"] if b["label"] == "Respiratory — Main organs")
+    read = own_slides.read_copy(table_copy({lungs["number"]: "Muscles"}, layout), layout, {lungs["number"]})
+    assert read.answers == {lungs["number"]: "Muscles"} and read.notes == {}
