@@ -236,7 +236,8 @@ async def coded_pdf(
 # ---------------------------------------------------------------------------
 class PrintIn(BaseModel):
     class_id: UUID
-    kind: Literal["class_set", "master"] = "class_set"
+    kind: Literal["class_set", "master", "students"] = "class_set"
+    student_ids: list[UUID] = Field(default_factory=list, max_length=99)   # "students": only these copies (Phase 151)
     duplex: bool = False
     spares: int = Field(0, ge=0, le=20)
     student_count: Optional[int] = Field(None, ge=1, le=99)     # a class with no list yet: number them 1..N
@@ -322,6 +323,15 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
     if reason is None and body.kind == "class_set" and not sheet_codes.roster(conn, class_id):
         cur.close()
         raise HTTPException(status_code=409, detail="This class has no students yet. Say how many, or print one master.")
+    chosen = list(dict.fromkeys(str(s) for s in body.student_ids))
+    if body.kind == "students":
+        listed = {s["student_id"] for s in sheet_codes.roster(conn, class_id)}
+        if not chosen:
+            cur.close()
+            raise HTTPException(status_code=422, detail="Choose the students to print for.")
+        if any(s not in listed for s in chosen):
+            cur.close()
+            raise HTTPException(status_code=422, detail="Choose students from this class's list.")
     cur.execute("UPDATE assignments SET class_id = %s::uuid WHERE assignment_id = %s::uuid AND class_id IS NULL",
                 (class_id, aid))
     filed = cur.rowcount > 0
@@ -333,12 +343,13 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
     safe = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
     info: dict = {}
     if reason is None:
-        label = "Class set" if body.kind == "class_set" else "Master"
+        label = {"class_set": "Class set", "students": "Chosen students"}.get(body.kind, "Master")
         try:
             info = await asyncio.to_thread(
                 sheet_codes.ensure_coded_pdf, conn, aid, row, teacher_id=str(teacher_id), class_id=class_id,
                 kind=body.kind, duplex=body.duplex, spares=body.spares if body.kind == "class_set" else 0,
                 download_name=f"{safe} - {label}.pdf" if body.download else None,
+                student_ids=chosen if body.kind == "students" else None,
             )
         except sheet_codes.CodesUnavailable as exc:
             reason = str(exc)

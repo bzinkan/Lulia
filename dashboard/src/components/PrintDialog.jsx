@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
-  AlertTriangle, CheckCircle, ExternalLink, FileText, Loader2, Printer, Users, X,
+  AlertTriangle, CheckCircle, ExternalLink, FileText, Loader2, Printer, UserCheck, Users, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import { chosenIds, namesLine, resultLine, studentName } from '@/lib/printChoices.mjs';
 import { useClassContext } from '@/components/ClassContext';
 
 const PREFS_KEY = 'lulia.print.prefs';
@@ -23,22 +24,16 @@ function errorText(err) {
   return plainError(err, "Lulia couldn't get this ready to print. Try again in a moment.");
 }
 
-function resultLine(result) {
-  if (!result.coded) return result.reason;
-  if (result.kind === 'master') return 'One master to photocopy. Students fill in their class number.';
-  const students = result.copies - (result.spares || 0);
-  const spare = result.spares ? `, plus ${result.spares} spare${result.spares === 1 ? '' : 's'}` : '';
-  return `${students} cop${students === 1 ? 'y' : 'ies'}, one for each student${spare}.`;
-}
-
 /**
  * Every print of a student copy comes through here: it asks which class, and the
  * scan code on the page carries that class, so the stack files itself later.
  * `prepare(classId)` makes the assignment first when there is none yet (a Library
  * sheet). `beforePrint(id)` may return a note to show after printing.
+ * `defaultStudentIds` opens it on "Only the students I choose" with those ticked
+ * (a reprint for a student, Phase 151).
  */
 export default function PrintDialog({
-  assignmentId, title, defaultClassId, download = false, prepare, beforePrint, onClose, onPrinted,
+  assignmentId, title, defaultClassId, defaultStudentIds, download = false, prepare, beforePrint, onClose, onPrinted,
 }) {
   const { classes, activeClassId } = useClassContext();
   const [classId, setClassId] = useState(defaultClassId || activeClassId || classes[0]?.class_id || '');
@@ -47,7 +42,8 @@ export default function PrintDialog({
   const [roster, setRoster] = useState(null);
   const [rosterFailed, setRosterFailed] = useState(false);
   const [rosterTry, setRosterTry] = useState(0);
-  const [kind, setKind] = useState('class_set');
+  const [kind, setKind] = useState(defaultStudentIds?.length ? 'students' : 'class_set');
+  const [chosen, setChosen] = useState(() => new Set(defaultStudentIds || []));
   const [duplex, setDuplex] = useState(false);
   const [spares, setSpares] = useState(3);
   const [count, setCount] = useState(25);
@@ -58,7 +54,7 @@ export default function PrintDialog({
 
   useEffect(() => {
     const prefs = readPrefs();
-    if (prefs.kind === 'class_set' || prefs.kind === 'master') setKind(prefs.kind);
+    if (!defaultStudentIds?.length && (prefs.kind === 'class_set' || prefs.kind === 'master')) setKind(prefs.kind);
     if (typeof prefs.duplex === 'boolean') setDuplex(prefs.duplex);
     if (Number.isInteger(prefs.spares)) setSpares(prefs.spares);
   }, []);
@@ -103,7 +99,18 @@ export default function PrintDialog({
   const finishFirst = !!options?.finish_first;   // a teacher's own sheet still to be checked (Phase 128)
   // A master to photocopy needs no class list, so it can still be printed when the list did not load.
   const listKnown = roster !== null || (rosterFailed && kind === 'master');
-  const ready = !!classId && listKnown && countOk && !busy && !finishFirst;
+  const picked = chosenIds(roster, [...chosen]);
+  const pickedNames = (roster || []).filter((s) => chosen.has(s.student_id)).map(studentName);
+  const someOk = kind !== 'students' || picked.length > 0;
+  const ready = !!classId && listKnown && countOk && someOk && !busy && !finishFirst;
+
+  function toggle(studentId) {
+    setChosen((now) => {
+      const next = new Set(now);
+      if (next.has(studentId)) next.delete(studentId); else next.add(studentId);
+      return next;
+    });
+  }
 
   async function submit() {
     setBusy(true); setError(null);
@@ -117,6 +124,7 @@ export default function PrintDialog({
         body: JSON.stringify({
           class_id: classId,
           kind,
+          ...(kind === 'students' ? { student_ids: picked } : {}),
           duplex,
           spares: kind === 'class_set' ? spares : 0,
           student_count: canCode && noList ? Number(count) : undefined,
@@ -128,7 +136,9 @@ export default function PrintDialog({
         tab.location.href = r.pdf_url;
       }
       try {
-        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ kind, duplex, spares }));
+        // A print for some students is a one-off: the next print still opens on the class's usual choice.
+        const usual = kind === 'students' ? readPrefs().kind : kind;
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify({ kind: usual, duplex, spares }));
       } catch { /* storage unavailable */ }
       setNote(before || null);
       setResult(r);
@@ -177,7 +187,7 @@ export default function PrintDialog({
                 : <AlertTriangle className="w-4.5 h-4.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} />}
               {result.coded ? `Ready for ${result.class_name || 'your class'}` : 'Printed without a scan code'}
             </p>
-            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{resultLine(result)}</p>
+            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{resultLine(result, pickedNames)}</p>
             {result.coded && (
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
                 When you scan the stack, these papers go to {result.class_name || 'this class'} on their own.
@@ -247,6 +257,41 @@ export default function PrintDialog({
                       </span>
                     </span>
                   </button>
+                  {!noList && (
+                    <div className="rounded-xl" style={choice(kind === 'students')}>
+                      <button type="button" role="radio" aria-checked={kind === 'students'} onClick={() => setKind('students')} className="w-full text-left px-3 py-2.5 flex gap-2.5">
+                        <UserCheck className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--teal)' }} />
+                        <span>
+                          <span className="block text-[13.5px] font-bold" style={{ color: 'var(--text-dark)' }}>Only the students I choose</span>
+                          <span className="block text-[12px]" style={{ color: 'var(--text-mid)' }}>
+                            {picked.length
+                              ? (picked.length === 1 ? `A copy for ${namesLine(pickedNames)}, with their own code.`
+                                : `${picked.length} copies for ${namesLine(pickedNames)}, each with their own code.`)
+                              : 'A copy for a student who was away or lost theirs, with their own code.'}
+                          </span>
+                        </span>
+                      </button>
+                      {kind === 'students' && (
+                        <div className="px-3 pb-2.5">
+                          {rosterFailed ? (
+                            <p className="text-[12px]" style={{ color: 'var(--amber)' }}>The class list did not load.</p>
+                          ) : roster === null ? (
+                            <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>Checking the class list…</p>
+                          ) : (
+                            <div role="group" aria-label="Students to print for" className="max-h-44 overflow-y-auto rounded-lg bg-white px-2 py-1" style={{ border: '1px solid var(--border)' }}>
+                              {roster.map((s) => (
+                                <label key={s.student_id} className="flex items-center gap-2 py-1 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+                                  <input type="checkbox" checked={chosen.has(s.student_id)} onChange={() => toggle(s.student_id)} />
+                                  <span className="w-6 text-right text-[11.5px]" style={{ color: 'var(--text-light)' }}>{s.class_number}</span>
+                                  {studentName(s)}
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <button type="button" role="radio" aria-checked={kind === 'master'} onClick={() => setKind('master')} className="w-full text-left rounded-xl px-3 py-2.5 flex gap-2.5" style={choice(kind === 'master')}>
                     <FileText className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--coral)' }} />
                     <span>

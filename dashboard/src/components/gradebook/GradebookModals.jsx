@@ -7,6 +7,7 @@ import {
   CATEGORY_LABELS, CATEGORY_ORDER, asideScore, columnType, copyScores, googleFileName, markedLine, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
+import { firstName } from '@/lib/printChoices.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -96,7 +97,7 @@ const STATE_WORDS = {
 };
 
 /** One cell: what a paper's marks say, or a score to type, an excuse, a missing mark. */
-export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast }) {
+export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast, onPrint }) {
   const [review, setReview] = useState(null);
   const [reviewFailed, setReviewFailed] = useState(false);
   const [points, setPoints] = useState(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
@@ -247,6 +248,11 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
             )}
             {setAside?.submission_id && <Link href={`/grades/${setAside.submission_id}`} className={pill} style={quiet}>Open paper</Link>}
             {fileLink}
+            {column.kind === 'sheet' && column.assignment_id && !column.classroom && onPrint && (
+              <button type="button" onClick={() => { onClose(); onPrint(student, column); }} className={pill} style={quiet}>
+                Print a copy for {firstName(student.name)}
+              </button>
+            )}
             {column.kind === 'sheet' && column.assignment_id && (
               <Link href={`/assignments/${column.assignment_id}`} className={pill} style={quiet}>Open the sheet</Link>
             )}

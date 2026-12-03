@@ -116,6 +116,32 @@ def test_a_class_set_has_names_so_it_is_kept_in_the_private_bucket(school):
     assert (printed["coded"], printed["copies"], printed["spares"]) == (True, 4, 1)
 
 
+def test_a_copy_for_chosen_students_is_each_ones_own_copy(school, reader):
+    """Phase 151: a reprint for a student who was away or lost theirs, without the whole class."""
+    a, b, kids = school["a"], school["b"], school["fifth_kids"]
+    aid = _new_assignment(a["teacher_id"], school["fifth"])
+    assert _print(a, aid, school["fifth"], kind="class_set").status_code == 200
+    one = _print(a, aid, school["fifth"], kind="students", student_ids=[kids[2]])
+    assert one.status_code == 200, one.text
+    made = one.json()
+    assert (made["coded"], made["kind"], made["copies"], made["spares"]) == (True, "students", 1, 0)
+    doc = fitz.open(stream=httpx.get(made["pdf_url"], timeout=60).content, filetype="pdf")
+    text = "".join(page.get_text() for page in doc)
+    assert "Ben" in text and "Ava" not in text and "Cy" not in text
+    # The same code Ben's class-set copy carries, so a scan of it is his paper.
+    bens = _sql("SELECT code FROM sheet_codes WHERE assignment_id = %s::uuid AND student_id = %s::uuid", aid, kids[2])
+    assert len(bens) == 1 and si.read_page(_scan(doc[0]))["code"] == bens[0][0]
+    _stack(a, [_scan(page) for page in doc])
+    assert _sql("SELECT student_id::text FROM submissions WHERE assignment_id = %s::uuid", aid) == [(kids[2],)]
+
+    two = _print(a, aid, school["fifth"], kind="students", student_ids=[kids[3], kids[1], kids[3]]).json()
+    assert two["copies"] == 2                                    # a name ticked twice prints once
+    assert _print(a, aid, school["fifth"], kind="students", student_ids=[]).status_code == 422
+    other = _print(a, aid, school["fifth"], kind="students", student_ids=[school["sixth_kids"][1]])
+    assert other.status_code == 422 and "this class" in other.json()["detail"]
+    assert _print(b, aid, school["fifth"], kind="students", student_ids=[kids[2]]).status_code == 403
+
+
 def test_a_class_with_no_list_is_numbered_when_the_teacher_says_how_many(school):
     a = school["a"]
     empty = _new_class(a)
