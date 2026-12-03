@@ -6,16 +6,16 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import { printedAny } from '@/lib/printShelf.mjs';
 import { useClassContext } from '@/components/ClassContext';
-import PrintDialog from '@/components/PrintDialog';
 import StackTray from '@/components/scan/StackTray';
-import SheetPicker from '@/components/scan/SheetPicker';
-import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 
-// Lulia Scan stage 1: print sheets with a scan code, scan the stack on any
+// Lulia Scan stage 1: scan a stack of sheets printed with a scan code on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
 // The code says which sheet, class and student each page is, so nothing is typed
 // and the class open in the app has no say in where a paper lands.
+// Printing is not done here (Phase 153): it happens days before, where a sheet is
+// planned (the class folder's Materials, the Calendar, the sheet's own page).
 
 const card = {
   background: 'var(--warm-card)',
@@ -31,34 +31,55 @@ function message(err) {
   return plainError(err, "Lulia couldn't do that. Try again in a moment.");
 }
 
-function PrintCard({ classId }) {
-  const [printing, setPrinting] = useState(null);
-  const [uploading, setUploading] = useState(false);   // a worksheet Lulia did not make (Phase 128)
-  const [brought, setBrought] = useState(null);        // a sheet just uploaded, whichever class it went to
-  const [reload, setReload] = useState(0);
+/**
+ * Where printing is, in a line. A scan is read by the code Lulia prints on each page, so a class with nothing
+ * printed yet is told that before it scans. Whether anything is printed is unknown until the list loads, and a
+ * list that did not load stays unknown: only a list that loaded with nothing printed says "nothing".
+ */
+function PrintFirst({ classId, className }) {
+  const [printed, setPrinted] = useState(null);
+  useEffect(() => {
+    setPrinted(null);
+    if (!classId) return undefined;
+    let live = true;
+    apiFetch(`/api/v1/class-folders/${encodeURIComponent(classId)}/printable`)
+      .then((d) => { if (live) setPrinted(printedAny(d.lessons)); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [classId]);
 
+  const folder = classId ? `/classes/${classId}` : '/classes';
+  const sheets = classId ? `${folder}?tab=materials` : folder;
+  const link = { color: 'var(--coral)' };
+
+  if (printed === false) {
+    return (
+      <div style={card} className="p-4 flex flex-wrap items-center gap-x-4 gap-y-3" role="note">
+        <Printer className="w-5 h-5 shrink-0" style={{ color: 'var(--coral)' }} aria-hidden="true" />
+        <div className="flex-1 min-w-[240px]">
+          <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Nothing is printed for {className || 'this class'} yet.</p>
+          <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
+            Lulia reads a paper by the small code it prints on each page, so print the sheets from Lulia first. A worksheet of your own gets the code too.
+          </p>
+        </div>
+        <Link href={sheets} className={primaryAction}><Printer className="w-4 h-4" /> Print sheets</Link>
+      </div>
+    );
+  }
   return (
-    <div style={card} className="p-5">
-      <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Printer className="w-5 h-5" style={{ color: 'var(--coral)' }} /> 1. Print for a class</h2>
-      <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
-        Every page gets a small code that says which sheet and class it belongs to. You can also print from any sheet with its Print button.
-      </p>
-      <SheetPicker classId={classId} onPrint={setPrinting} reload={reload} extra={brought} />
-      <p className="text-sm mt-3 flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
-        Have a worksheet Lulia did not make?
-        <button type="button" onClick={() => setUploading(true)} className="inline-flex items-center gap-1.5 font-bold" style={{ color: 'var(--coral)' }}>
-          <Upload className="w-4 h-4" /> Upload my own worksheet
-        </button>
-      </p>
-      {uploading && (
-        <OwnSheetUpload classId={classId} chooseClass onClose={() => setUploading(false)}
-          onDone={(sheet) => { setBrought(sheet); setReload((n) => n + 1); }} />
+    <p className="text-sm flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
+      <Printer className="w-4 h-4 shrink-0" style={{ color: 'var(--teal)' }} aria-hidden="true" />
+      Papers have to be printed from Lulia, so each page has its code.
+      <Link href={sheets} className="font-bold" style={link}>Print sheets &rsaquo;</Link>
+      {classId && (
+        <>
+          <span aria-hidden="true" style={{ color: 'var(--text-light)' }}>·</span>
+          <Link href={`${folder}?tab=students`} className="font-bold inline-flex items-center gap-1" style={link}>
+            <Users className="w-4 h-4" aria-hidden="true" /> Class list &rsaquo;
+          </Link>
+        </>
       )}
-      {printing && (
-        <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={printing.class_id || classId}
-          onClose={() => setPrinting(null)} onPrinted={() => setReload((n) => n + 1)} />
-      )}
-    </div>
+    </p>
   );
 }
 
@@ -310,23 +331,16 @@ export default function ScanPage() {
   return (
     <div className="space-y-6 max-w-[1100px] mx-auto">
       <div>
-        <h1 className="text-[28px] flex items-center gap-2" style={heading}><ScanLine className="w-6 h-6" style={{ color: 'var(--coral)' }} /> Scan a stack</h1>
+        <h1 className="text-[28px] flex items-center gap-2" style={heading}><ScanLine className="w-6 h-6" style={{ color: 'var(--coral)' }} /> Scan &amp; Grade</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--text-mid)' }}>
-          Print sheets for a class, scan the whole pile, and every paper is graded and filed under its class and student.
+          Scan the whole pile, and every paper is graded and filed under its class and student.
         </p>
       </div>
 
-      {activeClass && (
-        <p className="text-sm flex items-center gap-2" style={{ color: 'var(--text-mid)' }}>
-          <Users className="w-4 h-4" style={{ color: 'var(--teal)' }} />
-          Class lists are in each class&apos;s folder.
-          <Link href={`/classes/${activeClassId}?tab=students`} className="font-bold" style={{ color: 'var(--coral)' }}>Open {activeClass.name}</Link>
-        </p>
-      )}
-      <PrintCard classId={activeClassId} />
+      <PrintFirst classId={activeClassId} className={activeClass?.name} />
 
       <div style={card} className="p-5">
-        <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Upload className="w-5 h-5" style={{ color: 'var(--sage)' }} /> 2. Scan the stack</h2>
+        <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Upload className="w-5 h-5" style={{ color: 'var(--sage)' }} /> Scan the stack</h2>
         <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
           Use the school copier&apos;s &ldquo;scan to PDF&rdquo;, any scanner, or photos of each page. If it scans one side at a time, scan the pile, turn it over, scan it again and add both files.
           Pages can be in any order and upside down, and one stack can hold more than one class. Grayscale at 300 dpi keeps light pencil readable.
@@ -347,7 +361,7 @@ export default function ScanPage() {
 
       {batch && phase === 'done' && (
         <div style={card} className="p-5">
-          <h2 className="text-[20px] mb-3" style={heading}>3. Results</h2>
+          <h2 className="text-[20px] mb-3" style={heading}>Results</h2>
           <Results batch={batch} classes={classes} onAssigned={() => refresh(batch.batch_id)} onResolve={resolveClass} busy={busy} />
         </div>
       )}

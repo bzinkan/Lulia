@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 import httpx
 
-from src.lms_agents.tools.print_shelf import shelf, topic_of
+from src.lms_agents.tools.print_shelf import can_print, shelf, topic_of
 from tests.test_print_for_class import _roster, _sql
 from tests.test_scan_batches import API, _auth, _new_class, _register
 
@@ -31,6 +31,14 @@ def test_titles_lose_the_kind_in_front():
     assert topic_of("Warm-Up - Fractions on a Line") == "Fractions on a Line"
     assert topic_of("Quiz: ") == "Quiz:"
     assert topic_of("Adding Fractions") == topic_of("Adding Fractions")
+
+
+def test_a_material_on_a_day_prints_only_when_a_student_hands_it_in_on_paper():
+    for kind in ("worksheet", "exit_ticket", "warm_up", "quiz_test", "homework_packet", "own_sheet"):
+        assert can_print(kind) and can_print(kind, None)
+    for kind in ("slide_deck", "teacher_guide", "label_diagram", "own_slides", "", None):
+        assert not can_print(kind)
+    assert not can_print("worksheet", "student_slides")          # a worksheet given as slides is opened, not printed
 
 
 def test_a_lesson_is_one_line_with_each_sheet_once_at_its_newest_version():

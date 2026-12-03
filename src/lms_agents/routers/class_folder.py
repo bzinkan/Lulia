@@ -113,7 +113,8 @@ async def list_folders(teacher_id: str = Depends(require_teacher), conn=Depends(
     classes = [dict(r) for r in cur.fetchall()]
     cur.execute(
         """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
-                  a.source_assignment_id::text AS source_id, a.work_order->>'delivery' AS delivery
+                  a.source_assignment_id::text AS source_id, a.work_order->>'delivery' AS delivery,
+                  a.work_order->>'sheet_job' AS job
            FROM assignments a
            WHERE a.teacher_id = %s::uuid AND a.class_id IS NULL AND a.status IN ('complete', 'ready')
              AND NOT EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id AND sc.class_id IS NOT NULL)
@@ -218,6 +219,19 @@ async def printable(class_id: UUID, teacher_id: str = Depends(require_teacher), 
     try:
         _class_or_404(cur, str(class_id), teacher_id)
         return {"class_id": str(class_id), **print_shelf.for_class(cur, str(teacher_id), str(class_id))}
+    finally:
+        cur.close()
+
+
+@router.get("/{class_id}/lessons")
+async def lessons(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Everything made for this class as lessons: a card a teaching day (a lesson on days in a row is one card), then
+    what has no day, by topic. Each material once, at its newest version, named in words (Phase 154)."""
+    from src.lms_agents.tools import class_materials
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        _class_or_404(cur, str(class_id), teacher_id)
+        return {"class_id": str(class_id), **class_materials.for_class(cur, str(teacher_id), str(class_id))}
     finally:
         cur.close()
 

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { AlertTriangle, CheckCircle, FileText, FolderOpen, Loader2, Plus, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { apiError, materialKind } from '@/components/calendar/calendarShared';
+import MaterialBadge from '@/components/MaterialBadge';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' };
 
@@ -20,7 +21,7 @@ function UnfiledRow({ sheet, classes, onFiled }) {
   const [classId, setClassId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [letter, colour, label] = materialKind(sheet.output_template_id, sheet.delivery);
+  const [kind, , label] = materialKind(sheet.output_template_id, sheet.delivery, sheet.job);
 
   async function file(id) {
     setClassId(id);
@@ -34,7 +35,7 @@ function UnfiledRow({ sheet, classes, onFiled }) {
 
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-2.5" style={{ borderTop: '1px solid var(--border)' }}>
-      <span aria-hidden="true" className="w-7 h-7 rounded-lg flex items-center justify-center text-[12px] font-extrabold text-white shrink-0" style={{ background: colour }}>{letter}</span>
+      <MaterialBadge kind={kind} size={28} />
       <div className="flex-1 min-w-[180px]">
         <Link href={`/assignments/${sheet.assignment_id}`} className="text-[13.5px] font-semibold hover:underline" style={{ color: 'var(--text-dark)' }}>{sheet.title}</Link>
         <div className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>{label} · {new Date(sheet.created_at).toLocaleDateString()}</div>

@@ -1,4 +1,5 @@
 // Shared constants and date helpers for the teacher calendar (Phase 50).
+import { kindColour, kindLabel, kindOf } from '@/lib/materialKinds.mjs';
 
 export const DAY_TYPES = [
   { id: 'school_day',               label: 'School day', color: '#6BA08A' },
@@ -19,27 +20,11 @@ export const ITEM_KINDS = [
 ];
 export const ITEM_KIND_BY_ID = Object.fromEntries(ITEM_KINDS.map(k => [k.id, k]));
 
-// output_template_id → [letter, colour, label]
-const MATERIALS = {
-  worksheet:       ['W', '#6BA08A', 'Sheet'],
-  quiz_test:       ['Q', '#4E8C96', 'Quiz'],
-  quiz:            ['Q', '#4E8C96', 'Quiz'],
-  exit_ticket:     ['E', '#C3787E', 'Exit ticket'],
-  warm_up:         ['U', '#C9822B', 'Warm-up'],
-  teacher_guide:   ['TG', '#2F7F8C', 'Teacher guide'],
-  slide_deck:      ['S', '#DAB04E', 'Slides'],
-  slides:          ['S', '#DAB04E', 'Slides'],
-  task_cards:      ['T', '#8C5A82', 'Task cards'],
-  homework_packet: ['P', '#78503C', 'Packet'],
-  study_guide:     ['G', '#4E8C96', 'Study guide'],
-  own_sheet:       ['Y', '#9A6B4E', 'Your own sheet'],
-};
-export function materialKind(templateId, delivery) {
-  // Student slides are a sheet of questions given as slides (Phase 85).
-  if (delivery === 'student_slides') return ['S', '#DAB04E', 'Student slides'];
-  if (MATERIALS[templateId]) return MATERIALS[templateId];
-  const label = String(templateId || 'Material').replace(/_/g, ' ');
-  return [label.charAt(0).toUpperCase(), '#9A8678', label.charAt(0).toUpperCase() + label.slice(1)];
+// A material's [kind, colour, label] (Phase 154: a kind in words with its own icon, components/MaterialBadge.jsx,
+// in place of a letter). `job` is a worksheet's own job: a reteach, challenge or fluency sheet (decision 63).
+export function materialKind(templateId, delivery, job) {
+  const kind = kindOf(templateId, delivery, job);
+  return [kind, kindColour(kind), kindLabel(kind, templateId)];
 }
 
 // Local-date helpers, shared with Next Week.
