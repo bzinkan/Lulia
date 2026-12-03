@@ -32,11 +32,28 @@ class OwnKey(BaseModel):
     boxes: list[BoxKey] = Field(min_length=1, max_length=120)
 
 
+class OwnStart(BaseModel):
+    class_id: UUID
+    again: bool = False
+
+
+class FileIds(BaseModel):
+    file_ids: list[Annotated[str, Field(min_length=5, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]] = Field(
+        min_length=1, max_length=100)
+
+
 @router.get("")
 async def list_work(teacher_id: Teacher, class_id: UUID = Query()):
     """The class's Classroom assignments made from Lulia's student slides."""
     with service_errors():
         return await classroom_work.list_work(teacher_id, str(class_id))
+
+
+@router.post("/opened")
+async def opened_files(body: FileIds, teacher_id: Teacher):
+    """Which of these files Lulia can open already, so Google's chooser is asked only for the rest."""
+    with service_errors():
+        return await classroom_work.opened_files(teacher_id, body.file_ids)
 
 
 @router.get("/{course_id}/{coursework_id}")
@@ -53,10 +70,11 @@ async def own_setup(course_id: GoogleId, coursework_id: GoogleId, teacher_id: Te
 
 
 @router.post("/{course_id}/{coursework_id}/own")
-async def own_start(course_id: GoogleId, coursework_id: GoogleId, body: ForClass, teacher_id: Teacher):
-    """Read the teacher's slides once: the boxes students type in, and a draft key."""
+async def own_start(course_id: GoogleId, coursework_id: GoogleId, body: OwnStart, teacher_id: Teacher):
+    """Read the teacher's slides once: the boxes students type in, and a draft key. ``again`` reads them
+    once more while the key is not saved yet."""
     with service_errors():
-        return await classroom_work.own_start(teacher_id, str(body.class_id), course_id, coursework_id)
+        return await classroom_work.own_start(teacher_id, str(body.class_id), course_id, coursework_id, again=body.again)
 
 
 @router.put("/{course_id}/{coursework_id}/own")

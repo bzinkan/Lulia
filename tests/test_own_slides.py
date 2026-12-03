@@ -6,6 +6,7 @@ with a box under each, a slide of "Factors of 12:" rows with a box beside each, 
 from __future__ import annotations
 
 import io
+import json
 import uuid
 
 import pytest
@@ -82,6 +83,34 @@ def morning_work(*, placeholder="") -> bytes:
 
 
 GIVEN = morning_work()
+
+# Phase 148, shaped like a real reading morning work: a story on a slide of its own (longer than the 600 characters a
+# line used to keep), then questions whose number sits on a coloured badge of the same size.
+STORY = " ".join(["Every morning, Maya walked past the empty lot on Elm Street, full of bricks and weeds."] * 10)
+
+
+def reading_work() -> bytes:
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    blank = prs.slide_layouts[6]
+    cover = prs.slides.add_slide(blank)
+    _text(cover, 0.8, 0.6, 11, 0.8, "Morning Work · Friday 11/19")
+    _text(cover, 0.8, 1.6, 11, 1.5, "Click inside each light box and type your answer. Read the story first.")
+    _box(cover, 0.8, 5.0, 1.3, 0.8)                                # a light box under the directions: no one answers there
+    story = prs.slides.add_slide(blank)
+    _text(story, 0.5, 0.3, 12, 0.6, "Read the story. You can come back to this slide anytime.")
+    _text(story, 0.5, 1.0, 12, 0.6, "Maya's Garden on Elm Street")
+    _text(story, 0.5, 1.8, 12, 5.2, STORY)
+    question = prs.slides.add_slide(blank)
+    _box(question, 0.6, 0.4, 0.9, 0.9)                             # the badge behind the question's number
+    _text(question, 0.6, 0.4, 0.9, 0.9, "1")
+    _text(question, 1.7, 0.4, 9, 0.9, "Reading · Details (RL.5.1)")
+    _text(question, 0.6, 1.8, 12, 1.2, "Why did Maya almost quit? Use a detail from the story.")
+    _text(question, 0.6, 3.3, 12, 0.45, "Answer:")
+    _box(question, 0.6, 3.9, 12, 1.7)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
 
 
 def _layout(data=GIVEN):
@@ -269,6 +298,26 @@ def test_the_draft_key_hides_names_and_keeps_only_real_boxes():
     assert own_slides.draft_key(layout, client=FakeClient("not json")) == {}
 
 
+def test_a_number_badge_is_not_a_box_and_a_story_is_kept_whole():
+    layout = _layout(reading_work())
+    assert [b["slide"] for b in layout["boxes"]] == [0, 2]
+    assert layout["boxes"][1]["label"] == "Answer:"
+    assert any(line["text"] == STORY for line in layout["slides"][1]["lines"]) and len(STORY) > 600
+
+
+def test_the_draft_key_reads_the_story_slide_and_leaves_out_boxes_no_one_answers():
+    layout = _layout(reading_work())
+    client = FakeClient('{"answers": [{"n": 1, "answer": "", "not_an_answer": true}, '
+                        '{"n": 2, "answer": "Her arms ached and the lot still looked messy.", "kind": "open"}]}')
+    drafted = own_slides.draft_key(layout, client=client)
+    sent = json.loads(client.asked[0]["messages"][0]["content"])
+    story = next(s for s in sent["slides"] if s["slide"] == 2)
+    assert story["boxes"] == [] and STORY in story["words"]
+    first, second = own_slides._item(drafted[1]), own_slides._item(drafted[2])
+    assert (first["graded"], first["answer"], first["why_off"]) == (False, "", own_slides.NOT_AN_ANSWER)
+    assert second["graded"] and second["kind"] == "open" and "why_off" not in second
+
+
 def test_the_key_keeps_only_graded_boxes():
     layout = _layout()
     items = {n: {"answer": "x", "points": 1, "graded": n != 5} for n in range(1, 10)}
@@ -387,6 +436,47 @@ def test_lulia_opens_the_slides_only_once_they_are_chosen(room, monkeypatch):
                 room["teacher"]["teacher_id"])
     assert rows == [("classroom", "own_slides")]
     assert (_listed(room)[0]["setup"], _listed(room)[0]["file_id"]) == ("key", None)
+
+
+def test_the_slides_can_be_read_again_until_the_key_is_saved(room, monkeypatch):
+    # Phase 148: a setup drafted before a fix, or before the teacher changed the slides, is read again in place.
+    google = _own(room, [], monkeypatch)
+    google.open.add(google.material)
+    first = room["client"].post(_own_url(room), json={"class_id": room["class_id"]}).json()
+    assert first["setup"]["boxes"] == 9
+    google.given = reading_work()
+    monkeypatch.setattr(own_slides, "draft_key", lambda layout, **k: {
+        1: {"answer": "", "not_an_answer": True}, 2: {"answer": "Her arms ached and the lot still looked messy.", "kind": "open"}})
+    again = room["client"].post(_own_url(room), json={"class_id": room["class_id"], "again": True})
+    assert again.status_code == 200, again.text
+    setup = again.json()["setup"]
+    assert setup["boxes"] == 2 and setup["assignment_id"] == first["setup"]["assignment_id"] and not setup["checked"]
+    boxes = [b for s in setup["slides"] for b in s["boxes"]]
+    assert (boxes[0]["graded"], boxes[0]["why_off"]) == (False, own_slides.NOT_AN_ANSWER)
+    assert boxes[1]["graded"] and boxes[1]["answer"].startswith("Her arms ached")
+    rows = _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id=%s AND output_template_id='own_slides'",
+                room["teacher"]["teacher_id"])
+    assert rows == [(1,)]
+    saved = room["client"].put(_own_url(room), json={"class_id": room["class_id"], "boxes": boxes})
+    assert saved.status_code == 200, saved.text
+    refused = room["client"].post(_own_url(room), json={"class_id": room["class_id"], "again": True})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "key_saved"
+
+
+def test_the_chooser_is_asked_only_for_files_lulia_cannot_open(room, monkeypatch):
+    # Phase 147: Google's chooser lists only files Lulia cannot open yet, so the page asks which it can already.
+    google = _own(room, [], monkeypatch)
+    chosen_before = "chosenBefore1119"
+    google.open.add(chosen_before)
+    asked = room["client"].post(f"{BASE}/opened", json={"file_ids": [google.material, chosen_before, chosen_before]})
+    assert asked.status_code == 200, asked.text
+    assert asked.json() == {"opened": [chosen_before]}
+    google.open.add(google.material)
+    both = room["client"].post(f"{BASE}/opened", json={"file_ids": [google.material, chosen_before]}).json()
+    assert both["opened"] == [google.material, chosen_before]
+    assert google.exported == []
+    assert room["client"].post(f"{BASE}/opened", json={"file_ids": ["../files"]}).status_code == 422
+    assert room["client"].post(f"{BASE}/opened", json={"file_ids": []}).status_code == 422
 
 
 def test_the_key_must_answer_every_graded_box(room, monkeypatch):

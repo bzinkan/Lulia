@@ -325,6 +325,16 @@ async def _open_file(drive, file_id: str) -> Optional[dict]:
     return None if found.get("trashed") else found
 
 
+async def opened_files(teacher_id: str, file_ids: list[str]) -> dict:
+    """Which of these files Google already lets Lulia open (Phase 147). Google's chooser lists only the files Lulia
+    cannot open yet, so the page asks for the rest and skips the chooser when there is none. The answer comes from the
+    teacher's own Drive connection, which sees only files the teacher chose or Lulia made."""
+    ids = list(dict.fromkeys(file_ids))
+    drive = await _drive(teacher_id)
+    found = await _each(ids, lambda file_id: _open_file(drive, file_id))
+    return {"opened": [file_id for file_id, file in zip(ids, found) if file]}
+
+
 def _stored(teacher_id: str, course_id: str, coursework_id: str) -> dict[str, dict]:
     with transaction() as cur:
         cur.execute(
@@ -749,12 +759,31 @@ def _draft(teacher_id: str, layout: dict) -> dict:
     return own_slides.draft_key(layout, roster=roster, teacher_id=teacher_id)
 
 
-async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
-    """Read the teacher's slides once: find the boxes and draft a key, for the teacher to check."""
+def _redo_setup(teacher_id: str, assignment_id: str, layout: dict, drafted: dict) -> None:
+    with transaction() as cur:
+        cur.execute("SELECT * FROM assignments WHERE assignment_id=%s::uuid AND teacher_id=%s AND output_template_id=%s "
+                    "FOR UPDATE", (assignment_id, teacher_id, own_slides.TEMPLATE))
+        row = cur.fetchone()
+        if not row:
+            raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+        try:
+            own_slides.redo(cur, dict(row), layout, drafted)
+        except own_slides.OwnSlidesError as exc:
+            raise SyncError("key_saved", str(exc), 409) from None
+
+
+async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, again: bool = False) -> dict:
+    """Read the teacher's slides once: find the boxes and draft a key, for the teacher to check. ``again``
+    reads them once more into a setup whose key is not saved yet, for slides changed since (Phase 148)."""
     _, _, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
-    if sheet is not None:
+    if sheet is not None and not again:
         return await own_setup(teacher_id, class_id, course_id, coursework_id)
-    file = _theirs(work)
+    if sheet is not None:
+        if not sheet.get("own"):
+            raise SyncError("not_own", "Lulia made these slides, so they need no setup.", 409)
+        if sheet.get("checked"):
+            raise SyncError("key_saved", "The key is saved, so Lulia keeps these boxes. Change the answers instead.", 409)
+    file = _theirs(work) or {"id": sheet["google_file_id"], "title": None, "url": None}
     drive = await _drive(teacher_id)
     found = await _open_file(drive, file["id"])
     if not found:
@@ -769,6 +798,9 @@ async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_i
     if not layout["boxes"]:
         raise SyncError("no_boxes", "Lulia found no empty boxes for students to type in on these slides.", 422)
     drafted = await asyncio.to_thread(_draft, teacher_id, layout)
+    if sheet is not None:
+        await asyncio.to_thread(_redo_setup, teacher_id, sheet["assignment_id"], layout, drafted)
+        return await own_setup(teacher_id, class_id, course_id, coursework_id)
     title = str(work.get("title") or file.get("title") or "My slides")
     await asyncio.to_thread(_store_setup, teacher_id, class_id, course_id, coursework_id, title, file["id"], layout, drafted)
     return await own_setup(teacher_id, class_id, course_id, coursework_id)

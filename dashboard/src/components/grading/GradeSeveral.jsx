@@ -11,8 +11,8 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { googleJson, googleRequest, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  gradeEach, gradedSummary, inParts, setupFiles, setupOutcome, setupRuns, severalApprovable, severalFiles, severalLine,
-  severalRows, severalStages, splitKey, workKey,
+  chooserTip, gradeEach, gradedSummary, inParts, setupFiles, setupOutcome, setupRuns, severalApprovable, severalFiles,
+  severalLine, severalRows, severalStages, splitKey, workKey,
 } from '@/lib/classroomGrading.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
@@ -39,6 +39,17 @@ async function eachFew(list, limit, work) {
   await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, async () => {
     while (queue.length) await work(queue.shift());
   }));
+}
+
+/** The slides files Google lets Lulia open already (Phase 147). If Lulia cannot tell, none: the chooser then asks for
+ *  every file, as it did before. */
+async function openedAlready(fileIds) {
+  if (!fileIds.length) return [];
+  try {
+    return (await googleJson('/classroom/work/opened', 'POST', { file_ids: fileIds })).opened || [];
+  } catch {
+    return [];
+  }
 }
 
 function Note({ children, tone = 'plain' }) {
@@ -87,6 +98,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState(null);
   const [checked, setChecked] = useState(0);
+  const [opened, setOpened] = useState(null);    // slides files Lulia can open already; null while Lulia asks Google
   const live = useRef(true);
   const stop = useRef(false);
   const read = useRef(new Set());   // assignments whose papers were asked for
@@ -149,9 +161,23 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
   const readyKeys = stages ? stages.ready.map(workKey) : [];
   const readyDetails = Object.fromEntries(readyKeys.filter((key) => details[key]).map((key) => [key, details[key]]));
 
-  // 1. Every slides file not set up, in one chooser; then Lulia reads each one and drafts its key.
+  // Google's chooser lists only the files Lulia cannot open yet, so the step counts only those, and a file chosen
+  // before (on another visit, or for one assignment on its own) is not asked for again.
+  const setupKey = stages ? setupFiles(stages.setup).join(',') : '';
+  useEffect(() => {
+    let current = true;
+    setOpened(null);
+    openedAlready(setupKey ? setupKey.split(',') : []).then((ids) => { if (current) setOpened(ids); });
+    return () => { current = false; };
+  }, [setupKey]);
+
+  // 1. Every slides file not set up and not open to Lulia, in one chooser; then Lulia reads each one and drafts its
+  // key. When Lulia can open them all, there is no chooser.
   const setUp = () => run('setup', async () => {
-    const files = setupFiles(stages.setup);
+    const all = setupFiles(stages.setup);
+    const now = await openedAlready(all);
+    if (live.current) setOpened(now);
+    const files = setupFiles(stages.setup, now);
     if (files.length) {
       let picked;
       try {
@@ -305,19 +331,32 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
 
   let step = null;
   if (stages.setup.length) {
-    const count = setupFiles(stages.setup).length || stages.setup.length;
+    const all = setupFiles(stages.setup);
+    const asking = opened === null && all.length > 0;
+    const count = asking ? all.length : setupFiles(stages.setup, opened).length;
+    const already = all.length - count;
+    const label = busy === 'setup' ? 'Setting up…'
+      : asking ? 'Checking your slides…'
+        : count ? `Choose the ${count === 1 ? 'slides file' : `${count} slides files`}` : 'Find the boxes';
     step = (
       <div className="p-5 mb-4" style={card}>
         <h3 className="text-[15px] font-bold mb-1" style={heading}>Set up your own slides</h3>
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
           {stages.setup.length === 1 ? 'One of these is your own slides' : `${stages.setup.length} of these are your own slides`}, so Lulia learns
-          {stages.setup.length === 1 ? ' it' : ' each'} once. Google lets Lulia open a file only after you choose it: the chooser opens on
-          just {count === 1 ? 'this file' : `these ${count} files`}. Select {count === 1 ? 'it' : 'them all'}, then press Select. Lulia then
-          finds the boxes students type in and drafts a key for you to check. Boxes for a name are left out.
+          {stages.setup.length === 1 ? ' it' : ' each'} once.{' '}
+          {asking ? 'Lulia is checking which of them it can open already.'
+            : count ? <>
+              Google lets Lulia open a file only after you choose it
+              {already ? `. Lulia can open ${already === 1 ? 'one' : already} already, so the chooser opens on just the other ${count === 1 ? 'file' : count}`
+                : `: the chooser opens on just ${count === 1 ? 'this file' : `these ${count} files`}`}.
+              {' '}Select {count === 1 ? 'it' : count === 2 ? 'both' : 'them all'}, then press Select. {chooserTip(count)}
+            </> : `Lulia can open ${all.length === 1 ? 'it' : 'them all'} already, so there is nothing to choose.`}
+          {' '}Lulia then finds the boxes students type in and drafts a key for you to check. Boxes for a name are left out.
         </p>
-        <button type="button" className={primary} disabled={!!busy} onClick={setUp}>
-          {busy === 'setup' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />}
-          {busy === 'setup' ? 'Setting up…' : `Choose the ${count === 1 ? 'slides file' : `${count} slides files`}`}
+        <button type="button" className={primary} disabled={!!busy || asking} onClick={setUp}>
+          {busy === 'setup' || asking ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+            : count ? <FolderOpen className="w-4 h-4" aria-hidden /> : <Sparkles className="w-4 h-4" aria-hidden />}
+          {label}
         </button>
         <Progress progress={busy === 'setup' ? progress : null} />
       </div>
@@ -348,7 +387,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
             <p className="flex-1 min-w-[240px] text-[13px]" style={heading}>
               <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s
               copy only after you choose it. The chooser opens on just these files{files.length > PART ? `, ${PART} at a time` : ''}:
-              select them all, then press Select.
+              select them all, then press Select. {chooserTip(Math.min(files.length, PART))}
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={chooseCopies}>
               {busy === 'copies' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />}

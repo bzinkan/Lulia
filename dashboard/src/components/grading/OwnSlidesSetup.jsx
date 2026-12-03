@@ -2,7 +2,7 @@
 // Setting up a teacher's own Google Slides for grading (Phase 143): let Lulia open the file the class was given, let it
 // find the boxes students type in and draft a key, then check the key. Nothing is graded until the key is saved.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink, FolderOpen, KeyRound, Loader2, Sparkles } from 'lucide-react';
+import { ExternalLink, FolderOpen, KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { googleJson, googleRequest, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import { keyBoxes, keyProblem, keySummary } from '@/lib/classroomGrading.mjs';
@@ -36,6 +36,7 @@ function Box({ box, value, onChange }) {
           aria-label={`Answer for box ${box.number}`} placeholder={value.kind === 'open' ? 'What a full answer must say' : 'The answer'}
           className="w-full rounded-lg px-2.5 py-1.5 text-[13px] outline-none" style={field} />
         {box.unsure && !off && <p className="text-[12px] mt-1" style={{ color: 'var(--amber)' }}>Lulia is not sure: {box.unsure}</p>}
+        {box.why_off && off && <p className="text-[12px] mt-1" style={{ color: 'var(--text-mid)' }}>{box.why_off}</p>}
       </div>
       <div className="flex items-center gap-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
         <label className="flex items-center gap-1">
@@ -94,6 +95,11 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
   });
 
   const start = () => run('start', async () => { await googleJson(`${path}/own`, 'POST', { class_id: classId }); await load(); });
+  // Before the key is saved, the slides can be read again: for slides changed since, or a draft that missed something.
+  const readAgain = () => run('again', async () => {
+    await googleJson(`${path}/own`, 'POST', { class_id: classId, again: true });
+    await load();
+  });
 
   const boxes = state?.setup ? keyBoxes(state.setup, edits) : [];
   const problem = state?.setup ? keyProblem(boxes) : '';
@@ -157,6 +163,13 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
                 : 'Lulia drafted these answers. Correct any that are wrong, set the points, and untick a box you do not want graded.'}
               {' '}Tick Sentence for an answer that is explained in words, so it is judged on what it says.
             </p>
+            {!state.setup.checked && (
+              <button type="button" disabled={!!busy} onClick={readAgain}
+                className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] underline disabled:opacity-50" style={{ color: 'var(--teal)' }}>
+                {busy === 'again' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden /> : <RefreshCw className="w-3.5 h-3.5" aria-hidden />}
+                {busy === 'again' ? 'Reading your slides again…' : 'Read the slides again'}
+              </button>
+            )}
           </div>
           {state.setup.slides.map((slide) => (
             <div key={slide.slide} className="px-5 py-3 mb-3" style={card}>

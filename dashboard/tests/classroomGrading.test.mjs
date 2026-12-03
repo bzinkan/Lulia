@@ -131,6 +131,10 @@ test('grade several: setups first, one a slides file, then each key once, then t
   assert.deepEqual(stages.keys.map((i) => i.coursework_id), ['d']);
   assert.deepEqual(stages.ready.map((i) => i.coursework_id), ['f']);
   assert.deepEqual(setupFiles(items), ['f1', 'f2']);
+  // Phase 147: a file Lulia can open already is not asked for again, and when Lulia can open them all there is none.
+  assert.deepEqual(setupFiles(items, ['f1']), ['f2']);
+  assert.deepEqual(setupFiles(items, ['f1', 'f2']), []);
+  assert.deepEqual(setupFiles(items, null), ['f1', 'f2']);
   assert.deepEqual(setupRuns(items).map((r) => r.id), ['c.a', 'c.c']);
 
   const out = setupOutcome({
@@ -138,6 +142,14 @@ test('grade several: setups first, one a slides file, then each key once, then t
     'c.x': { state: 'failed', code: 'needs_file', why: 'Choose it.' }, 'c.y': { state: 'failed', code: 'already_grading', why: 'Busy.' },
   });
   assert.deepEqual(out, { leftOut: { 'c.c': 'No boxes.' }, unopened: ['c.x'], made: 1 });
+});
+
+test('the chooser tip says how to select several files, and nothing for one', async () => {
+  const { chooserTip } = await import('../src/lib/classroomGrading.mjs');
+  assert.equal(chooserTip(0), '');
+  assert.equal(chooserTip(1), '');
+  assert.match(chooserTip(2), /Shift/);
+  assert.match(chooserTip(4), /Shift.*Ctrl/);
 });
 
 test('grade several: copies and papers are gathered across the assignments', async () => {
