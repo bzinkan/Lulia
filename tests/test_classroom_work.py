@@ -663,6 +663,48 @@ def test_a_score_lulia_sent_can_be_sent_again_after_a_change(room):
     assert _send(room).json()["sent"] == 1 and google.patched[-1][2] == {"draftGrade": 3.0}
 
 
+def test_what_the_gradebook_shows_is_what_goes_back(room):
+    """Phase 149: a score typed in Lulia's gradebook goes in place of the paper's; an excused or missing paper sends
+    nothing."""
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full()), _kid(3, "Cy Reed", _full())],
+                          points=10)
+    for sub in ("sub1", "sub2", "sub3"):
+        _approve(room, sub)
+    column, kids = f"s:{google.assignment_id}", room["kids"]
+    for number, body in ((1, {"status": "score", "points": 2}), (2, {"status": "missing"}), (3, {"status": "excused"})):
+        r = room["client"].put(f"/api/v1/gradebook/classes/{room['class_id']}/marks",
+                               json={"column": column, "student_id": kids[number], **body})
+        assert r.status_code == 200, r.text
+    out = _send(room).json()
+    assert out["sent"] == 1 and google.patched == [("sub1", {"updateMask": "draftGrade"}, {"draftGrade": 5.0})]
+    assert sorted(k["why"] for k in out["kept"]) == [
+        "You excused it in Lulia's gradebook, so Lulia sent nothing.",
+        "You marked it missing in Lulia's gradebook, so Lulia sent nothing."]
+
+
+def test_the_gradebook_links_each_students_own_copy(room):
+    """Phase 149: a graded paper carries its copy's link; for a student with no paper Lulia asks Classroom."""
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full(), state="CREATED"),
+                                 _kid(3, "Cy Reed", _full())])
+    _grade(room, "sub1")
+    book = room["client"].get(f"/api/v1/gradebook/classes/{room['class_id']}", params={"term_id": "all"}).json()
+    column = next(c for c in book["columns"] if c.get("assignment_id") == google.assignment_id)
+    assert column["classroom"] is True
+    cells = {s["class_number"]: s["cells"][column["key"]] for s in book["students"]}
+    assert cells[1]["file_url"] == "https://docs.google.com/presentation/d/copy1xx/edit"
+    assert cells[2] == {"state": "missing", "auto": True}
+
+    def ask(number, assignment=google.assignment_id):
+        return room["client"].get(f"{BASE}/student-copy", params={
+            "class_id": room["class_id"], "assignment_id": assignment, "student_id": room["kids"][number]})
+    r = ask(2)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"url": "https://docs.google.com/presentation/d/copy2xx/edit", "turned_in": False,
+                        "classroom_url": "https://classroom.google.com/c/1/a/2", "status": "found"}
+    assert ask(3).json()["turned_in"] is True
+    assert ask(2, str(uuid.uuid4())).status_code == 404               # a sheet never graded from Classroom
+
+
 @pytest.mark.parametrize("kw, code", [({"points": None}, "no_points"), ({"from_lulia": False}, "not_from_lulia")])
 def test_scores_need_points_and_an_assignment_sent_from_lulia(room, kw, code):
     google = _post_slides(room, [_kid(1, "Ava Stone", _full())], **kw)

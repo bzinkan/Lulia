@@ -158,6 +158,7 @@ def matching_classes(cur, cid, teacher, command):
                    LEFT JOIN gradebook_marks m ON m.column_id=gc.column_id AND m.student_id=st.student_id
                    WHERE c.teacher_id=%s AND c.archived_at IS NULL AND c.grade_level=%s
                      AND NOT COALESCE(gc.hidden,false) AND m.status IS DISTINCT FROM 'excused'
+                     AND NOT COALESCE(m.status IN ('missing','score') AND m.updated_at>=s.created_at,false)
                    ORDER BY c.name,c.period,title""", (teacher, grade))
     classes = {}
     query = topic_words(command)
@@ -170,7 +171,7 @@ def matching_classes(cur, cid, teacher, command):
 def _source(conn, cid, teacher, request):
     assignment = str(request.assignmentId) if request.assignmentId else None
     # Each row approval rechecks this assignment, so read only its reviewed papers
-    # and active class roster. Honor the same hidden columns and excusals as Grades.
+    # and active class roster. Honor the same hidden columns, excusals and papers set aside (typed over or marked missing) as Grades.
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cls = _class_or_404(cur, str(cid), teacher)
         cur.execute("""SELECT s.student_id::text,s.assignment_id::text,COALESCE(gc.title,a.title) AS title,
@@ -182,6 +183,7 @@ def _source(conn, cid, teacher, request):
                        LEFT JOIN gradebook_marks m ON m.column_id=gc.column_id AND m.student_id=s.student_id
                        WHERE a.teacher_id=%s AND COALESCE(s.class_id,a.class_id)=%s AND s.approved_at IS NOT NULL
                          AND NOT COALESCE(gc.hidden,false) AND m.status IS DISTINCT FROM 'excused'
+                         AND NOT COALESCE(m.status IN ('missing','score') AND m.updated_at>=s.created_at,false)
                          AND (%s::uuid IS NULL OR s.assignment_id=%s::uuid)
                        GROUP BY s.submission_id,a.title,gc.title ORDER BY s.created_at DESC,s.submission_id""",
                     (teacher, str(cid), assignment, assignment))

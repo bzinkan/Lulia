@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, storage
 from src.lms_agents.tools import trouble_notes
-from src.lms_agents.tools.gradebook import short_words
+from src.lms_agents.tools.gradebook import marks_on_papers, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
@@ -345,6 +345,8 @@ async def review_submission(
             trouble["focus"]["words"] = short_words(words.get(trouble["focus"]["code"]) or "") or None
         except Exception:  # noqa: BLE001 - wording is a help, never a failure
             pass
+    # Where this paper's gradebook cell is, and a typed score, missing mark or excuse that covers it (Phase 149).
+    book = marks_on_papers(cur, [sub["submission_id"]]).get(sub["submission_id"])
     cur.close()
     earned = sum(float(q["points_earned"] or 0) for q in questions)
     possible = sum(float(q["points_possible"] or 0) for q in questions)
@@ -352,7 +354,7 @@ async def review_submission(
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
             "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
-            "comments": comments,
+            "comments": comments, "gradebook": book,
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue), "open_questions": still,

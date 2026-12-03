@@ -1,9 +1,12 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Loader2, X } from 'lucide-react';
+import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { CATEGORY_LABELS, CATEGORY_ORDER, columnType, copyScores, shortDate } from '@/lib/gradebook.mjs';
+import {
+  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, columnType, copyScores, googleFileName, shortDate, teacherMarkWords,
+} from '@/lib/gradebook.mjs';
+import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -100,6 +103,10 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const paperId = cell?.submission_id;
+  // The student's own Google file (Phase 149): stored with a paper graded from Classroom, else asked of Classroom.
+  const storedFile = cell?.file_url || cell?.set_aside?.file_url;
+  const askClassroom = Boolean(column.classroom && column.assignment_id && !storedFile && !paperId);
+  const [copy, setCopy] = useState(null);
 
   useEffect(() => {
     setReview(null); setReviewFailed(false); setError(null);
@@ -110,6 +117,18 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
     apiFetch(`/api/v1/submissions/${paperId}/review`).then((r) => { if (live) setReview(r); }).catch(() => { if (live) setReviewFailed(true); });
     return () => { live = false; };
   }, [paperId, student.student_id, column.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setCopy(null);
+    if (!askClassroom) return undefined;
+    let live = true;
+    setCopy({ loading: true });
+    const query = new URLSearchParams({ class_id: classId, assignment_id: column.assignment_id, student_id: student.student_id });
+    apiFetch(`/api/v1/integrations/google/classroom/work/student-copy?${query}`)
+      .then((r) => { if (live) setCopy(r); })
+      .catch(() => { if (live) setCopy({ failed: true }); });
+    return () => { live = false; };
+  }, [askClassroom, classId, column.assignment_id, student.student_id]);
 
   async function mark(status, value) {
     setSaving(true); setError(null);
@@ -134,9 +153,39 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   }
 
   const state = cell?.state || 'empty';
-  const words = state === 'missing' ? (cell.auto ? 'Not in the scanned stack.' : 'You marked it missing.') : STATE_WORDS[state];
+  const words = teacherMarkWords(cell, column) ?? STATE_WORDS[state];
+  // A paper Lulia graded that the teacher typed over or marked missing (Phase 149): clearing counts it again.
+  const setAside = ['typed', 'missing'].includes(state) ? cell.set_aside : null;
   const marked = (review?.grades || []).filter((g) => Number(g.points_earned ?? 0) < Number(g.points_possible ?? 0));
   const undo = state === 'typed' || state === 'excused' || (state === 'missing' && !cell.auto);
+  const outOf = column.possible ?? cell?.possible;
+  const fileUrl = allowedGoogleUrl(storedFile || copy?.url);
+  const classroomUrl = !fileUrl && allowedGoogleUrl(copy?.classroom_url);
+  const fileLink = fileUrl ? (
+    <a href={fileUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
+      Open their {googleFileName(fileUrl)} <ExternalLink className="w-3 h-3" aria-hidden />
+    </a>
+  ) : classroomUrl ? (
+    <a href={classroomUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
+      Open in Classroom <ExternalLink className="w-3 h-3" aria-hidden />
+    </a>
+  ) : null;
+  const copyNote = !askClassroom || !copy ? null
+    : copy.loading ? 'Finding their copy in Classroom…'
+      : copy.failed ? 'Classroom did not answer, so there is no link to their copy.'
+        : copy.status === 'not_in_course' ? 'Lulia did not find this student in the Classroom course.'
+          : copy.status === 'no_copy' ? 'Classroom has no copy for this student yet.'
+            : copy.turned_in ? 'Turned in on Classroom, not graded yet.' : 'Not turned in on Classroom yet.';
+  const scoreForm = (placeholder, focus) => (
+    <form className="flex items-center gap-2 mt-1" onSubmit={(e) => { e.preventDefault(); saveScore(); }}>
+      <input autoFocus={focus} inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points"
+        placeholder={placeholder} className={`${input} max-w-[110px]`} style={inputStyle} />
+      {outOf ? <span className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>/ {outOf}</span> : null}
+      <button type="submit" disabled={saving} className={`${pill} action-primary ml-auto`}>
+        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
+      </button>
+    </form>
+  );
 
   return (
     <Floating rect={rect} onClose={onClose}>
@@ -144,6 +193,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       <p className="text-[12px] mt-0.5 mb-2" style={{ color: 'var(--text-mid)' }}>
         {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cell.earned} of ${cell.possible ?? column.possible ?? '?'} · ` : ''}{words}
       </p>
+      {copyNote && <p className="text-[11.5px] -mt-1 mb-2" style={{ color: 'var(--text-light)' }}>{copyNote}</p>}
       {paperId ? (
         <>
           {review?.trouble?.lost > 0 && <TroubleNote trouble={review.trouble} />}
@@ -160,9 +210,14 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
             </div>
           ))}
           {marked.length > 6 && <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>and {marked.length - 6} more</p>}
+          <p className="text-[11.5px] font-bold mt-2.5" style={{ color: 'var(--text-dark)' }}>Give a different score</p>
+          {scoreForm('Your score', false)}
+          <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>It counts instead of Lulia&apos;s marks. The paper stays as it is.</p>
           <div className="flex flex-wrap gap-1.5 mt-2.5">
             <Link href={`/grades/${paperId}`} className={`${pill} action-primary`}>Open paper</Link>
             <button type="button" disabled={saving} onClick={() => mark('excused')} className={pill} style={quiet}>Excuse</button>
+            <button type="button" disabled={saving} onClick={() => mark('missing')} className={pill} style={quiet}>Mark missing</button>
+            {fileLink}
           </div>
         </>
       ) : state === 'excused' ? (
@@ -171,19 +226,18 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
         </div>
       ) : (
         <>
-          <form className="flex items-center gap-2 mt-1" onSubmit={(e) => { e.preventDefault(); saveScore(); }}>
-            <input autoFocus inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points"
-              placeholder="Points" className={`${input} max-w-[110px]`} style={inputStyle} />
-            {column.possible ? <span className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>/ {column.possible}</span> : null}
-            <button type="submit" disabled={saving} className={`${pill} action-primary ml-auto`}>
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
-            </button>
-          </form>
+          {scoreForm('Points', true)}
           <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-light)' }}>Enter saves and opens the next student.</p>
           <div className="flex flex-wrap gap-1.5 mt-2">
             <button type="button" disabled={saving} onClick={() => mark('excused')} className={pill} style={quiet}>Excuse</button>
             {state !== 'missing' && <button type="button" disabled={saving} onClick={() => mark('missing')} className={pill} style={quiet}>Mark missing</button>}
-            {undo && <button type="button" disabled={saving} onClick={() => mark('clear')} className={pill} style={quiet}>Clear</button>}
+            {undo && (
+              <button type="button" disabled={saving} onClick={() => mark('clear')} className={pill} style={quiet}>
+                {setAside ? `Use the paper's score${asideScore(cell, column) ? ` (${asideScore(cell, column)})` : ''}` : 'Clear'}
+              </button>
+            )}
+            {setAside?.submission_id && <Link href={`/grades/${setAside.submission_id}`} className={pill} style={quiet}>Open paper</Link>}
+            {fileLink}
             {column.kind === 'sheet' && column.assignment_id && (
               <Link href={`/assignments/${column.assignment_id}`} className={pill} style={quiet}>Open the sheet</Link>
             )}

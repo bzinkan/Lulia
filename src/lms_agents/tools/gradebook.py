@@ -11,6 +11,10 @@ column the teacher added (a lab, an IXL score). A cell says what is known:
   missing    no paper came back for a sheet whose stack was scanned, or the teacher said so
   empty      nothing yet
 
+A score the teacher types, or a missing mark, sets aside the paper that was in when it was
+made (Phase 149: a blank copy turned in, a grade the teacher decides on their own); a paper
+that comes in after it, new work, shows instead. An excuse covers every paper.
+
 Only approved papers and typed scores count (decision 40). Missing counts as zero only
 when the class says so. Overall is points earned over points possible, or with
 weights, each category's percent weighted. Everything here is plain code: no model
@@ -18,7 +22,7 @@ sees the gradebook, so no name leaves Lulia.
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
 
 CATEGORIES = ("test", "quiz", "classwork", "homework", "exit_ticket")
@@ -98,13 +102,42 @@ def choose_paper(rows: list[dict]) -> Optional[dict]:
     return max(pool, key=lambda r: r.get("created_at") or datetime.min)
 
 
+SETS_ASIDE = ("score", "missing")
+
+
+def sets_aside(paper: Optional[dict], mark: Optional[dict]) -> bool:
+    """Whether the teacher's typed score or missing mark covers this paper: it was made after every paper the
+    student has for the sheet came in. A paper that comes in later is new work, and shows instead."""
+    if not (paper and mark and mark.get("status") in SETS_ASIDE):
+        return False
+    marked, newest = _utc(mark.get("updated_at")), _utc(paper.get("newest_at") or paper.get("created_at"))
+    return marked is None or newest is None or marked >= newest
+
+
+def _utc(value: Optional[datetime]) -> Optional[datetime]:
+    """A time to compare: a mark's time carries its zone, a paper's does not and was written by the database's
+    clock in UTC."""
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
     if mark and mark.get("status") == "excused":
         return {"state": "excused"}
+    # The student's own Google file, for a paper graded from Classroom (Phase 149).
+    link = {"file_url": paper["file_url"]} if paper and paper.get("file_url") else {}
+    if sets_aside(paper, mark):
+        aside = {"set_aside": {"submission_id": paper.get("submission_id"), "earned": _num(paper.get("earned")),
+                               "possible": _num(paper.get("possible")), **link}}
+        if mark["status"] == "missing":
+            return {"state": "missing", "auto": False, **aside}
+        return {"state": "typed", "earned": _num(mark.get("points")),
+                "possible": column.get("possible") or _num(paper.get("possible")), **aside}
     if paper:
         state = paper.get("state") or ("approved" if paper.get("approved_at") else "draft")
         return {"state": state, "earned": _num(paper.get("earned")), "possible": _num(paper.get("possible")),
-                "submission_id": paper.get("submission_id")}
+                "submission_id": paper.get("submission_id"), **link}
     ixl = mark.get("detail") if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "ixl" else None
     # A score imported from a site's report file (Phase 139): what the file said, for the cell's note.
     file = {k: mark["detail"].get(k) for k in ("site", "raw", "out_of", "read")} \
@@ -121,6 +154,38 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
 
 def _num(value) -> Optional[float]:
     return None if value is None else round(float(value), 2)
+
+
+def marks_on_papers(cur, submission_ids: list[str]) -> dict[str, dict]:
+    """The gradebook's word on each paper (Phase 149), by submission id: where its cell is, and the excuse, typed
+    score or missing mark that covers it (``status`` None when nothing does). ``cur`` returns dict rows."""
+    if not submission_ids:
+        return {}
+    cur.execute(
+        """SELECT s.submission_id::text, COALESCE(s.class_id, a.class_id)::text AS class_id, s.assignment_id::text,
+                  s.student_id::text, s.created_at, m.status, m.points, m.updated_at, gc.points_possible,
+                  (SELECT MAX(o.created_at) FROM submissions o JOIN assignments oa ON oa.assignment_id = o.assignment_id
+                    WHERE o.assignment_id = s.assignment_id AND o.student_id = s.student_id
+                      AND COALESCE(o.class_id, oa.class_id) = COALESCE(s.class_id, a.class_id)) AS newest_at
+             FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+             LEFT JOIN gradebook_columns gc ON gc.class_id = COALESCE(s.class_id, a.class_id) AND gc.assignment_id = s.assignment_id
+             LEFT JOIN gradebook_marks m ON m.column_id = gc.column_id AND m.student_id = s.student_id
+            WHERE s.submission_id = ANY(%s::uuid[])""",
+        (list(submission_ids),),
+    )
+    out = {}
+    for row in cur.fetchall():
+        if not (row["class_id"] and row["student_id"]):
+            continue
+        mark = {"status": row["status"], "updated_at": row["updated_at"]} if row["status"] else None
+        covers = bool(mark) and (mark["status"] == "excused" or sets_aside(dict(row), mark))
+        out[row["submission_id"]] = {
+            "class_id": row["class_id"], "column": f"s:{row['assignment_id']}", "student_id": row["student_id"],
+            "status": row["status"] if covers else None,
+            "points": _num(row["points"]) if covers and row["status"] == "score" else None,
+            "possible": _num(row["points_possible"]),
+        }
+    return out
 
 
 def _scored(cell: dict, column: dict, settings: dict) -> Optional[tuple[float, float]]:
@@ -301,6 +366,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                       p.first_paper, COALESCE(p.n, 0) AS papers, pr.first_print,
                       gc.category AS category_override, COALESCE(gc.hidden, false) AS hidden,
                       gc.title AS title_override, gc.points_possible AS possible_override, gc.due_date,
+                      EXISTS (SELECT 1 FROM classroom_papers cp WHERE cp.assignment_id = a.assignment_id
+                              AND cp.class_id = %(c)s::uuid) AS from_classroom,
                       a.questions, a.answer_key, a.content_json, a.key_corrections
                FROM assignments a
                LEFT JOIN papers p ON p.assignment_id = a.assignment_id
@@ -313,7 +380,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         sheets = _rows(cur)
         cur.execute(
             """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.status, s.approved_at,
-                      s.created_at, SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
+                      s.created_at, SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible,
+                      (SELECT cp.file_url FROM classroom_papers cp WHERE cp.submission_id = s.submission_id LIMIT 1) AS file_url
                FROM submissions s
                JOIN assignments a ON a.assignment_id = s.assignment_id
                LEFT JOIN grades g ON g.submission_id = s.submission_id
@@ -329,7 +397,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         )
         added = _rows(cur)
         cur.execute(
-            """SELECT m.student_id::text, m.status, m.points, m.detail, gc.column_id::text, gc.assignment_id::text
+            """SELECT m.student_id::text, m.status, m.points, m.detail, m.updated_at, gc.column_id::text, gc.assignment_id::text
                FROM gradebook_marks m JOIN gradebook_columns gc ON gc.column_id = m.column_id
                WHERE gc.class_id = %(c)s::uuid AND gc.teacher_id = %(t)s::uuid""",
             args,
@@ -352,7 +420,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
             max_possible[paper["assignment_id"]] = max(max_possible.get(paper["assignment_id"], 0.0), float(paper["possible"]))
         if paper.get("student_id"):
             by_sheet_student.setdefault((paper["assignment_id"], paper["student_id"]), []).append(paper)
-    papers = {key: choose_paper(rows) for key, rows in by_sheet_student.items()}
+    papers = {key: {**choose_paper(rows), "newest_at": max((r.get("created_at") for r in rows if r.get("created_at")), default=None)}
+              for key, rows in by_sheet_student.items()}
 
     columns: list[dict] = []
     for row in sheets:
@@ -366,7 +435,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                         "category": row.get("category_override") or category_for(row.get("output_template_id")),
                         "date": day.isoformat() if day else None,
                         "possible": float(possible) if possible else None, "hidden": bool(row.get("hidden")),
-                        "scanned": int(row.get("papers") or 0) > 0})
+                        "scanned": int(row.get("papers") or 0) > 0, "classroom": bool(row.get("from_classroom"))})
     for row in added:
         day = column_date(row)
         if not in_term(day, term):
@@ -382,7 +451,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
     marks: dict[tuple, dict] = {}
     for m in mark_rows:
         key = f"s:{m['assignment_id']}" if m.get("assignment_id") else f"c:{m['column_id']}"
-        marks[(key, m["student_id"])] = {"status": m["status"], "points": m.get("points"), "detail": m.get("detail")}
+        marks[(key, m["student_id"])] = {"status": m["status"], "points": m.get("points"), "detail": m.get("detail"),
+                                         "updated_at": m.get("updated_at")}
 
     roster = sheet_codes.roster(conn, class_id)
     listed = {s["student_id"] for s in roster}

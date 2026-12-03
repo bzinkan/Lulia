@@ -644,6 +644,14 @@ def _approved(teacher_id: str, course_id: str, coursework_id: str) -> list[dict]
             if row["approved_at"] and float(row["possible"] or 0) > 0]
 
 
+def _book_marks(submission_ids: list[str]) -> dict[str, dict]:
+    """The gradebook's word on these papers: a typed score, a missing mark or an excuse (Phase 149)."""
+    from src.lms_agents.tools.gradebook import marks_on_papers
+
+    with transaction() as cur:
+        return marks_on_papers(cur, submission_ids)
+
+
 def _record_sent(teacher_id: str, course_id: str, coursework_id: str, google_submission_id: str, score: float) -> None:
     with transaction() as cur:
         cur.execute(
@@ -662,7 +670,9 @@ def _same(left: Any, right: Any) -> bool:
 
 async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
     """Approved scores, as Classroom draft grades. Students see nothing until the teacher returns
-    the work there, and a grade the teacher typed in Classroom is never changed."""
+    the work there, and a grade the teacher typed in Classroom is never changed. What the gradebook
+    shows is what goes: a score typed there instead of the paper's, and nothing for an excused or
+    missing paper (Phase 149)."""
     _, api, work, _ = await _target(teacher_id, class_id, course_id, coursework_id, require_write=True, require_roster=True)
     if work.get("associatedWithDeveloper") is not True:
         raise SyncError("not_from_lulia", "Google lets Lulia send scores only to an assignment that was sent from Lulia. "
@@ -676,6 +686,7 @@ async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework
     submissions = {str(s.get("id")): s for s in await api.pages(
         _submissions_url(course_id, coursework_id), "studentSubmissions",
         {"pageSize": 100, "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})}
+    book = await asyncio.to_thread(_book_marks, [p["submission_id"] for p in papers])
     sent, same, kept = [], [], []
     for paper in papers:
         key, name = paper["google_submission_id"], paper["student_name"] or "A student"
@@ -683,7 +694,15 @@ async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework
         if now is None:
             kept.append({"name": name, "why": "This student's work is no longer in Classroom."})
             continue
-        score = round(float(paper["earned"] or 0) / float(paper["possible"]) * float(points), 2)
+        mark = book.get(paper["submission_id"]) or {}
+        if mark.get("status") in ("excused", "missing"):
+            said = "excused it" if mark["status"] == "excused" else "marked it missing"
+            kept.append({"name": name, "why": f"You {said} in Lulia's gradebook, so Lulia sent nothing."})
+            continue
+        earned, out_of = paper["earned"], paper["possible"]
+        if mark.get("status") == "score":
+            earned, out_of = mark["points"], mark["possible"] or paper["possible"]
+        score = round(float(earned or 0) / float(out_of) * float(points), 2)
         there = now.get("draftGrade", now.get("assignedGrade"))
         if there is not None and _same(there, score):
             same.append(name)
@@ -832,6 +851,41 @@ async def own_save(teacher_id: str, class_id: str, course_id: str, coursework_id
     if sheet is None or not sheet.get("own"):
         raise SyncError("not_set_up", "These slides are not set up yet.", 404)
     return await asyncio.to_thread(_save, teacher_id, sheet["assignment_id"], edits)
+
+
+def _coursework_of(teacher_id: str, class_id: str, assignment_id: str) -> Optional[tuple[str, str]]:
+    """The Classroom assignment a sheet's copies were graded from in this class, if any were."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT course_id, coursework_id FROM classroom_papers
+                WHERE teacher_id=%s AND class_id=%s::uuid AND assignment_id=%s::uuid
+                ORDER BY graded_at DESC NULLS LAST LIMIT 1""",
+            (teacher_id, class_id, assignment_id),
+        )
+        row = cur.fetchone()
+    return (row["course_id"], row["coursework_id"]) if row else None
+
+
+async def student_copy(teacher_id: str, class_id: str, assignment_id: str, student_id: str) -> dict:
+    """Where one student's own copy of a Classroom assignment is, for the gradebook (Phase 149): the link Classroom
+    gives it, found by the student's name in the course as grading finds it. Nothing is read from the copy."""
+    where = await asyncio.to_thread(_coursework_of, teacher_id, class_id, assignment_id)
+    if not where:
+        raise SyncError("not_classroom", "This sheet was not graded from Google Classroom.", 404)
+    course_id, coursework_id = where
+    _, api, work, _ = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
+    people = await _people(api, course_id)
+    matched = await asyncio.to_thread(_match, teacher_id, class_id, people)
+    users = [user for user, match in matched.items() if (match or {}).get("student_id") == student_id]
+    out = {"url": None, "turned_in": False, "classroom_url": _classroom_url(work.get("alternateLink"), course_id)}
+    if not users:
+        return {**out, "status": "not_in_course"}
+    rows = await api.pages(_submissions_url(course_id, coursework_id), "studentSubmissions", {
+        "pageSize": 10, "userId": users[0], "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
+    submission = next((s for s in rows if str(s.get("userId") or "") == users[0]), None)
+    copies = _copies(submission or {})
+    return {**out, "status": "found" if copies else "no_copy", "url": copies[0]["url"] if copies else None,
+            "turned_in": bool(submission) and submission.get("state") in TURNED_IN}
 
 
 def paper_of(cur, submission_id: str) -> Optional[dict]:
