@@ -4,6 +4,15 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 151 — Print a sheet for one student (2026-12-03)
+
+Brian needed to reprint an assignment for one student, and Lulia had him print the whole class and pick the pages out in the printer's own dialog.
+
+- **Only the students I choose.** The Print window has a third choice beside A copy for each student and One master: tick one student or several from the class list. Each gets the personal copy a class set gives them, with their name and the same scan code (`kind: "students"`, `student_ids` on `POST /assignments/{id}/print`; `sheet_codes.ensure_coded_pdf(kind="students")`), so the reprint scanned is that student's paper and files itself like the rest of the stack. A copy for a student not on the class list is refused, and a name ticked twice prints once. The choice is a one-off: the next print opens on the class's usual choice.
+- **From the gradebook.** A sheet's cell for a student with no paper has Print a copy for (their first name), which opens the Print window with that student already ticked.
+
+Checked in a browser with made-up students: Print a copy for Cal opened the window with Cal ticked, and the PDF held only Cal's two pages with his name and his own code. If the original and the reprint are both scanned in one stack, the second is reported as scanned twice, as it always has been. Tests: `tests/test_print_for_class.py`, `dashboard/tests/printChoices.test.mjs`.
+
 ## Phase 150 — Mark missing saves and closes, and a missing-work list as Excel or a Google Sheet (2026-12-03)
 
 Brian, in the gradebook: after Mark missing the box stayed open with an empty Points box, and pressing Save there said "Type the points, for example 8." He asked for Mark missing to save and close, and for a file with each student's name and the assignment they are missing, as a Google Sheet or Excel.

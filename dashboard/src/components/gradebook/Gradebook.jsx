@@ -10,6 +10,7 @@ import { apiFetch } from '@/lib/api';
 import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
 import { fileNote } from '@/lib/scoreFile.mjs';
 import ClassFiles from '@/components/exports/ClassFiles';
+import PrintDialog from '@/components/PrintDialog';
 import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
 } from '@/lib/gradebook.mjs';
@@ -240,6 +241,7 @@ export default function Gradebook({ classId, className, onReview }) {
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [printFor, setPrintFor] = useState(null);     // a copy of one sheet for one student (Phase 151)
 
   const load = useCallback(async () => {
     if (!classId) return;
@@ -253,7 +255,7 @@ export default function Gradebook({ classId, className, onReview }) {
     }
   }, [classId, termId]);
 
-  useEffect(() => { setData(null); setPop(null); setStudentId(null); }, [classId]);
+  useEffect(() => { setData(null); setPop(null); setStudentId(null); setPrintFor(null); }, [classId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
@@ -438,7 +440,12 @@ export default function Gradebook({ classId, className, onReview }) {
 
       {pop && popStudent && popColumn && (
         <CellPopover classId={classId} student={popStudent} column={popColumn} cell={popStudent.cells[popColumn.key]}
-          rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} onToast={setToast} />
+          rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} onToast={setToast}
+          onPrint={(s, c) => setPrintFor({ studentId: s.student_id, assignmentId: c.assignment_id, title: c.title })} />
+      )}
+      {printFor && (
+        <PrintDialog assignmentId={printFor.assignmentId} title={printFor.title} defaultClassId={classId}
+          defaultStudentIds={[printFor.studentId]} onClose={() => setPrintFor(null)} />
       )}
       {colMenu && (() => {
         const column = data.columns.find((c) => c.key === colMenu.key);

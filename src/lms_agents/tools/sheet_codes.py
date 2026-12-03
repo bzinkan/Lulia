@@ -594,12 +594,16 @@ def tops_of_stored_sheet(conn, assignment_id: str) -> dict[str, float]:
 
 def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
                      class_id: str | None = None, kind: str | None = None, duplex: bool = False,
-                     spares: int = 0, download_name: str | None = None, force: bool = False) -> dict[str, Any]:
+                     spares: int = 0, download_name: str | None = None, force: bool = False,
+                     student_ids: list[str] | None = None) -> dict[str, Any]:
     """Render (or reuse) the coded PDF of ``row``.
 
     ``kind="class_set"`` (the default with a class): one personal copy per student,
     then ``spares`` extra copies with the bubble grid for a student who lost theirs
     (a named copy must never go to another student: its code is that student).
+    ``kind="students"``: the personal copies of only ``student_ids`` (a reprint for a
+    student who was away or lost theirs, Phase 151), each with that student's own code,
+    the one a class set gives them, so a scan of it is that student's paper.
     ``kind="master"``: one copy with the bubble grid to photocopy. With a class its
     code carries that class, so the stack files itself wherever it is scanned.
     Copies with names on them are stored in the private scans bucket.
@@ -620,15 +624,21 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = int(row.get("version") or 1)
     kind = kind or ("class_set" if class_id else "master")
-    students = roster(conn, class_id) if class_id and kind == "class_set" else []
+    students = roster(conn, class_id) if class_id and kind in ("class_set", "students") else []
+    if kind == "students":
+        chosen = {str(s) for s in student_ids or []}
+        students = [s for s in students if s["student_id"] in chosen]
+        if not students or len(students) != len(chosen):
+            raise ValueError("Choose students from this class's list.")
+        spares = 0
     if kind == "class_set" and not students:
         raise CodesUnavailable("This class has no students yet. Add the class list first.")
 
-    if kind == "class_set":
+    if kind in ("class_set", "students"):
         sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
                                 + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
-        variant = "class_set"
-        key = f"coded/{assignment_id}/v{version}/class_set_l{LAYOUT}_{sig}.pdf"
+        variant = kind
+        key = f"coded/{assignment_id}/v{version}/{kind}_l{LAYOUT}_{sig}.pdf"
         bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")     # names: never a public bucket
         copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
                                       class_id=class_id, student_id=s["student_id"]),
