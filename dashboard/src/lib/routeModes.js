@@ -53,6 +53,8 @@ const CLASS_SCOPED_PREFIXES = [
   '/interactive', '/prebuilt', '/community', '/my-uploads', '/videos',
   '/analytics', '/grades', '/reteach', '/assignments', '/library', '/clips',
   '/grading', '/slides', '/forms', '/design',
+  // A class's own games (Phase 152). Not the shelved live games: /join and /play stay as they were.
+  '/games',
 ];
 
 export function isClassScopedRoute(pathname = '') {
