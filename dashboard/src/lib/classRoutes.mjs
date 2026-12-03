@@ -41,5 +41,6 @@ export function classAddress(pathname, search, classId) {
   }
   if (path === '/dashboard/growth-reports') return `${path}?${new URLSearchParams({ class: classId })}`;
   if (path.startsWith('/grades/') && path !== '/grades/classroom') return '/grades';
+  if (path.startsWith('/games/')) return '/games';       // one game of the class before (Phase 152)
   return withParams(path, search, PART_OF_PAGE[path] || []);
 }

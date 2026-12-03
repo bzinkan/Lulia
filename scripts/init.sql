@@ -1434,6 +1434,25 @@ CREATE TABLE IF NOT EXISTS class_lesson_days (
     PRIMARY KEY (class_id, lesson_id)
 );
 
+-- A class's own games (Phase 152, alembic 0062): a set of questions for one class, played from the teacher's laptop
+-- (a quiz board; `state` is the teams and the taps) or on paper (bingo). A team's score is never a grade, and no
+-- student is named. Not the shelved live games (game_sessions, arcade_*).
+CREATE TABLE IF NOT EXISTS class_games (
+    game_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT 'Class game',
+    way VARCHAR(20) NOT NULL CHECK (way IN ('laptop', 'paper')),
+    status VARCHAR(20) NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'writing', 'failed')),
+    source JSONB NOT NULL DEFAULT '{}'::jsonb,
+    questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    state JSONB NOT NULL DEFAULT '{}'::jsonb,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_class_games_class ON class_games (class_id, created_at DESC);
+
 -- Which of the state's standards each HMH lesson teaches (Phase 132, alembic 0058): Lulia's match or the teacher's choice.
 CREATE TABLE IF NOT EXISTS class_textbook_standards (
     class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,

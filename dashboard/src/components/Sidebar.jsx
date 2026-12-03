@@ -21,6 +21,8 @@ const navItems = [
   { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
   // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.
   { label: 'Create',      icon: 'pen.png',        href: '/create', match: ['/create', '/print-go'] },
+  // A quick game for the class that is open (Phase 152): run from the teacher's laptop, or printed.
+  { label: 'Games',       icon: 'gamepad.png',    href: '/games' },
   // Scan a stack is a button on Grades and in each class folder, so its page lights up Grades.
   { label: 'Grades',      icon: 'check.png',      href: '/grades', match: ['/grades', '/grading'] },
   { label: 'Reteach',     icon: 'reteach.svg',    href: '/reteach' },

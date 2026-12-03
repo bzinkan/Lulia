@@ -22,6 +22,12 @@ test('a class clicked from a paper, a stack or one Classroom assignment leaves i
   assert.equal(classAddress('/grades/classroom', '?course=1&work=2', SCIENCE), '/grades/classroom');
 });
 
+test('a class clicked during a game leaves the game for that class\'s own games', () => {
+  assert.equal(classAddress('/games/0b6c2f6e-6a51-4a0e-9d57-0a8f6f0f3a11', '', SCIENCE), '/games');
+  assert.equal(classAddress('/games', '?made=1', SCIENCE), '/games');
+  assert.equal(keepsItsPlace('/games'), false);
+});
+
 test('the same part of the page opens in the new class, and nothing that names the class before', () => {
   assert.equal(classAddress('/curriculum', '?tab=hmh', SCIENCE), '/curriculum?tab=hmh');
   assert.equal(classAddress('/grades', '?view=gradebook&filter=review', SCIENCE), '/grades?view=gradebook');
