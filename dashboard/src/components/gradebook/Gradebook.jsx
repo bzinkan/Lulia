@@ -340,6 +340,14 @@ export default function Gradebook({ classId, className, onReview }) {
                 The whole year&apos;s counted grades: approved papers and the scores you typed. It opens in Excel or Google Sheets.
               </p>
               <ClassFiles classId={classId} className={className || data.class.name} sheet="gradebook" primary={false} />
+              <div className="mt-3 pt-3" style={{ borderTop: '1px solid #F1E8DC' }}>
+                <p className="text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Missing work</p>
+                <p className="text-[12px] mb-2" style={{ color: 'var(--text-mid)' }}>
+                  Each student and the work they&apos;re missing{data.term ? ` in ${data.term.name}` : ' this year'}: one row a missing assignment, and a tab with each student&apos;s list.
+                </p>
+                <ClassFiles classId={classId} className={className || data.class.name} sheet="missing" primary={false}
+                  termId={termValue} termName={data.term?.name || null} />
+              </div>
             </div>
           )}
         </div>
@@ -357,7 +365,9 @@ export default function Gradebook({ classId, className, onReview }) {
         </Card>
         <Card label="Missing" value={`${summary.missing} ${summary.missing === 1 ? 'paper' : 'papers'}`}>
           {summary.missing ? <>{names(summary.missing_students)} · <button type="button" onClick={() => setOnlyMissing(!onlyMissing)}
-            className="font-extrabold" style={{ color: 'var(--coral)' }}>{onlyMissing ? 'Show everyone' : 'Show only them'} ›</button></>
+            className="font-extrabold" style={{ color: 'var(--coral)' }}>{onlyMissing ? 'Show everyone' : 'Show only them'} ›</button>
+            {' · '}<button type="button" onClick={() => setExportOpen(true)} className="font-extrabold" style={{ color: 'var(--coral)' }}>
+              Get the list ›</button></>
             : 'Every scanned sheet came back.'}
         </Card>
         <Card label="Under 70%" value={`${summary.under.length} ${summary.under.length === 1 ? 'student' : 'students'}`}>
@@ -428,7 +438,7 @@ export default function Gradebook({ classId, className, onReview }) {
 
       {pop && popStudent && popColumn && (
         <CellPopover classId={classId} student={popStudent} column={popColumn} cell={popStudent.cells[popColumn.key]}
-          rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} />
+          rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} onToast={setToast} />
       )}
       {colMenu && (() => {
         const column = data.columns.find((c) => c.key === colMenu.key);

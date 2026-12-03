@@ -6,11 +6,12 @@ a typed score, an excuse or a missing mark in a cell. No model call.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
@@ -74,6 +75,34 @@ def class_gradebook(class_id: UUID, term_id: Optional[str] = None, teacher_id: s
     data = gb.load(conn, teacher_id, cid, term)
     return {"class": {"class_id": cid, "name": cls["name"]}, "terms": _iso_terms(terms),
             "term": _iso_terms([term])[0] if term else None, "categories": gb.CATEGORY_LABELS, **data}
+
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def missing_workbook(conn, teacher_id: str, class_id: str, term_id: Optional[str]) -> tuple[bytes, str]:
+    """(the Excel file, its name) for the class's missing work in the term the page shows,
+    built from the same cells as the Missing card (``gb.missing_rows``). No model."""
+    from src.lms_agents.tools.office_sheets import missing_work_xlsx
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class(cur, class_id, teacher_id)
+        _, term = _term(cur, teacher_id, term_id)
+    finally:
+        cur.close()
+    rows = gb.missing_rows(gb.load(conn, teacher_id, class_id, term))
+    name = cls.get("name") or "Class"
+    title = f"{name} missing work" + (f" - {term['name']}" if term else "")
+    return missing_work_xlsx(name, rows, term["name"] if term else None), title
+
+
+@router.get("/classes/{class_id}/missing.xlsx")
+def missing_excel(class_id: UUID, term_id: Optional[str] = None, teacher_id: str = Depends(require_teacher),
+                  conn=Depends(get_db)):
+    """Who is missing what, as an Excel file: one row a missing piece of work, and a tab by student."""
+    data, title = missing_workbook(conn, teacher_id, str(class_id), term_id)
+    file_name = re.sub(r"[^A-Za-z0-9 _.-]+", " ", title).strip()[:80] or "missing work"
+    return Response(data, media_type=XLSX_MIME, headers={"Content-Disposition": f'attachment; filename="{file_name}.xlsx"'})
 
 
 class SettingsIn(BaseModel):

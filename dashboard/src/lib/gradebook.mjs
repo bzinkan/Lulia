@@ -66,6 +66,24 @@ export function teacherMarkWords(cell, column) {
   return null;
 }
 
+/**
+ * What the gradebook says after a cell's button saved, as the popover closes: marking
+ * missing, excusing or clearing has nothing more to type, so the box goes and this
+ * line says what was kept.
+ */
+export function markedLine(status, student, column, cell) {
+  const who = student?.name || 'The student';
+  const what = column?.title || 'this grade';
+  if (status === 'missing') return `${who} is marked missing for ${what}.`;
+  if (status === 'excused') return `${who} is excused from ${what}.`;
+  if (status === 'clear') {
+    if (cell?.state === 'excused') return `${who} is no longer excused from ${what}.`;
+    if (cell?.set_aside) return `${who}'s paper counts again for ${what}.`;
+    return `Cleared ${who}'s mark for ${what}.`;
+  }
+  return null;
+}
+
 /** What a student's own Google file is called on a button: slides, doc, sheet or form (Phase 149). */
 export function googleFileName(url) {
   const value = String(url || '');

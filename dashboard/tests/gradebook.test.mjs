@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  asideScore, cellText, columnType, copyScores, googleFileName, isLow, overallTone, teacherMarkWords, weakestStandards,
+  asideScore, cellText, columnType, copyScores, googleFileName, isLow, markedLine, overallTone, teacherMarkWords, weakestStandards,
 } from '../src/lib/gradebook.mjs';
 
 const quiz = { key: 's:q', kind: 'sheet', category: 'quiz', possible: 20 };
@@ -72,4 +72,15 @@ test("a student's own Google file is named by its kind, and a Classroom sheet is
   assert.equal(googleFileName('https://drive.google.com/file/d/abc/view'), 'file');
   assert.equal(googleFileName(null), 'file');
   assert.equal(teacherMarkWords({ state: 'missing', auto: true }, { classroom: true }), 'No copy graded from Classroom yet.');
+});
+
+test('Missing, Excuse and Clear close the box and say what was kept', () => {
+  const ava = { name: 'Ava' };
+  assert.equal(markedLine('missing', ava, { ...quiz, title: 'Ratios Quiz' }, { state: 'empty' }), 'Ava is marked missing for Ratios Quiz.');
+  assert.equal(markedLine('excused', ava, { title: 'IXL' }, { state: 'missing', auto: true }), 'Ava is excused from IXL.');
+  assert.equal(markedLine('clear', ava, { title: 'IXL' }, { state: 'excused' }), 'Ava is no longer excused from IXL.');
+  assert.equal(markedLine('clear', ava, { title: 'Quiz' }, { state: 'missing', auto: false, set_aside: { earned: 0 } }),
+    "Ava's paper counts again for Quiz.");
+  assert.equal(markedLine('clear', ava, { title: 'Quiz' }, { state: 'typed', earned: 8 }), "Cleared Ava's mark for Quiz.");
+  assert.equal(markedLine('score', ava, { title: 'Quiz' }, {}), null);
 });

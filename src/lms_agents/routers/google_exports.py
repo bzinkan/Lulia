@@ -15,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.routers.google_integration_sync import service_errors
 from src.lms_agents.tools import google_connections as connections
@@ -33,7 +33,8 @@ class ExportRequest(BaseModel):
     class_id: UUID | None = None
     plan_id: UUID | None = None     # a week of Next Week: "sheet" is the week, "doc" its lesson plans
     variant: Literal["student", "teacher"] = "student"
-    sheet: Literal["gradebook", "class_list"] = "gradebook"
+    sheet: Literal["gradebook", "class_list", "missing"] = "gradebook"
+    term_id: str | None = Field(default=None, max_length=40)   # the missing-work list: the term the page shows
     again: bool = False
 
 
@@ -151,13 +152,17 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
             from src.lms_agents.routers.class_folder import _gradebook_data, gradebook_table
             from src.lms_agents.tools import sheet_codes
             from src.lms_agents.tools.office_sheets import class_list_xlsx, gradebook_xlsx
-            cls, roster, papers, overall = _gradebook_data(conn, str(req.class_id), teacher_id)
-            name = cls.get("name") or "Class"
-            if req.sheet == "gradebook":
-                head, rows = gradebook_table(roster, papers, overall)
-                data, title = gradebook_xlsx(name, head, rows), f"{name} gradebook"
+            if req.sheet == "missing":
+                from src.lms_agents.routers.gradebook import missing_workbook
+                data, title = missing_workbook(conn, teacher_id, str(req.class_id), req.term_id)
             else:
-                data, title = class_list_xlsx(name, sheet_codes.roster(conn, str(req.class_id))), f"{name} class list"
+                cls, roster, papers, overall = _gradebook_data(conn, str(req.class_id), teacher_id)
+                name = cls.get("name") or "Class"
+                if req.sheet == "gradebook":
+                    head, rows = gradebook_table(roster, papers, overall)
+                    data, title = gradebook_xlsx(name, head, rows), f"{name} gradebook"
+                else:
+                    data, title = class_list_xlsx(name, sheet_codes.roster(conn, str(req.class_id))), f"{name} class list"
             result = await exports.upload_office_file(teacher_id, "sheet", title, data, class_id=str(req.class_id),
                                                       variant=req.sheet)
             record_event("drive_save", teacher_id=teacher_id, made="sheet", sheet=req.sheet)

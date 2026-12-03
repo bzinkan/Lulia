@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import {
-  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, columnType, copyScores, googleFileName, shortDate, teacherMarkWords,
+  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, columnType, copyScores, googleFileName, markedLine, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 
@@ -96,7 +96,7 @@ const STATE_WORDS = {
 };
 
 /** One cell: what a paper's marks say, or a score to type, an excuse, a missing mark. */
-export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext }) {
+export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast }) {
   const [review, setReview] = useState(null);
   const [reviewFailed, setReviewFailed] = useState(false);
   const [points, setPoints] = useState(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
@@ -143,6 +143,15 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Missing, Excuse and Clear leave nothing to type: save, close, and say what was kept.
+  async function markAndClose(status) {
+    const line = markedLine(status, student, column, cell);
+    if (await mark(status)) {
+      onClose();
+      if (line) onToast?.(line);
     }
   }
 
@@ -215,24 +224,24 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
           <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>It counts instead of Lulia&apos;s marks. The paper stays as it is.</p>
           <div className="flex flex-wrap gap-1.5 mt-2.5">
             <Link href={`/grades/${paperId}`} className={`${pill} action-primary`}>Open paper</Link>
-            <button type="button" disabled={saving} onClick={() => mark('excused')} className={pill} style={quiet}>Excuse</button>
-            <button type="button" disabled={saving} onClick={() => mark('missing')} className={pill} style={quiet}>Mark missing</button>
+            <button type="button" disabled={saving} onClick={() => markAndClose('excused')} className={pill} style={quiet}>Excuse</button>
+            <button type="button" disabled={saving} onClick={() => markAndClose('missing')} className={pill} style={quiet}>Mark missing</button>
             {fileLink}
           </div>
         </>
       ) : state === 'excused' ? (
         <div className="flex flex-wrap gap-1.5 mt-1">
-          <button type="button" disabled={saving} onClick={() => mark('clear')} className={`${pill} action-primary`}>Undo the excuse</button>
+          <button type="button" disabled={saving} onClick={() => markAndClose('clear')} className={`${pill} action-primary`}>Undo the excuse</button>
         </div>
       ) : (
         <>
           {scoreForm('Points', true)}
           <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-light)' }}>Enter saves and opens the next student.</p>
           <div className="flex flex-wrap gap-1.5 mt-2">
-            <button type="button" disabled={saving} onClick={() => mark('excused')} className={pill} style={quiet}>Excuse</button>
-            {state !== 'missing' && <button type="button" disabled={saving} onClick={() => mark('missing')} className={pill} style={quiet}>Mark missing</button>}
+            <button type="button" disabled={saving} onClick={() => markAndClose('excused')} className={pill} style={quiet}>Excuse</button>
+            {state !== 'missing' && <button type="button" disabled={saving} onClick={() => markAndClose('missing')} className={pill} style={quiet}>Mark missing</button>}
             {undo && (
-              <button type="button" disabled={saving} onClick={() => mark('clear')} className={pill} style={quiet}>
+              <button type="button" disabled={saving} onClick={() => markAndClose('clear')} className={pill} style={quiet}>
                 {setAside ? `Use the paper's score${asideScore(cell, column) ? ` (${asideScore(cell, column)})` : ''}` : 'Clear'}
               </button>
             )}
