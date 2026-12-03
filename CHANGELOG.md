@@ -4,6 +4,16 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 150 — Mark missing saves and closes, and a missing-work list as Excel or a Google Sheet (2026-12-03)
+
+Brian, in the gradebook: after Mark missing the box stayed open with an empty Points box, and pressing Save there said "Type the points, for example 8." He asked for Mark missing to save and close, and for a file with each student's name and the assignment they are missing, as a Google Sheet or Excel.
+
+- **Missing, Excuse and Clear save and close.** In the cell popover these buttons leave nothing to type, so after the save the box closes and a line says what was kept ("Dee Park is marked missing for IXL 5.F.2."; `markedLine` in `lib/gradebook.mjs`, `markAndClose` in `CellPopover`). Typing a score still saves and opens the next student.
+- **The missing-work list.** Export in the gradebook has a Missing work section, and the Missing card has Get the list, which opens it. Missing work (Excel) downloads `GET /gradebook/classes/{id}/missing.xlsx?term_id=` and Save to Google Sheets sends `sheet: "missing"` with the same term to `POST /google-exports` (Drive converts the same file, decision 49). The file has a Missing work tab with one row a missing piece of work (class number, student, assignment, date, kind of work, why it shows missing: marked missing, not in the scanned stack, no copy graded from Classroom yet) and a By student tab (each student, how many, and the list).
+- **The same cells as the card.** `gradebook.missing_rows` reads `build`'s own cells for the term on screen: hidden columns, excused work and students who have left are left out, as the Missing card counts, so the file and the card agree (decision 52). No model; names and titles are stored as text, never as formulas (`office_sheets.missing_work_xlsx`).
+
+Checked in a browser with made-up students on a clean local stack: Mark missing closed the box and the card went from 3 to 4, and the downloaded file held the same four rows. Saving to Google Sheets was checked with a stand-in for Google. Tests: `tests/test_missing_work.py`, `dashboard/tests/gradebook.test.mjs`.
+
 ## Phase 149 — Your own grade, or Missing, over a paper Lulia graded, and a link to the student's file (2026-12-03)
 
 Brian, grading Classroom morning work: a student who turned in a blank copy showed 0/18 in the gradebook, and clicking it offered only Open paper and Excuse. He wanted to mark it missing, and to type a grade of his own, in the gradebook and on the paper's page (where the total read 11 of 18 points with no way to change it), and a link to the student's own slides (or doc, sheet or form) from the gradebook and while reviewing. Until now a typed score was refused wherever a paper was in ("This student's paper is scanned. Change its marks in Review."), and a missing mark was stored but never shown over a paper.

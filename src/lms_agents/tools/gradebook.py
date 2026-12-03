@@ -549,3 +549,42 @@ def export_rows(data: dict) -> tuple[list[dict], list[dict], dict]:
                            "possible": cell.get("possible") or column.get("possible") or 0})
     papers.sort(key=lambda p: p["created_at"], reverse=True)
     return roster, papers, {s["student_id"]: s["overall"] for s in data["students"]}
+
+
+# ---------------------------------------------------------------------------
+# The missing-work list: who is missing what, from the same cells the page shows
+# ---------------------------------------------------------------------------
+KIND_WORDS = {"test": "Test", "quiz": "Quiz", "classwork": "Classwork", "homework": "Homework",
+              "exit_ticket": "Exit ticket or warm-up"}
+
+
+def missing_why(cell: dict, column: dict) -> str:
+    """Why a cell is missing, in the words the cell's popover uses."""
+    if cell.get("auto"):
+        return "No copy graded from Classroom yet" if column.get("classroom") else "Not in the scanned stack"
+    if cell.get("set_aside"):
+        return "Marked missing (the paper is set aside)"
+    return "Marked missing"
+
+
+def missing_rows(data: dict) -> list[dict]:
+    """One row a student and missing piece of work, from ``build``'s own cells: the
+    students in class-number order (a student who has left is not chased), their work
+    oldest first, hidden columns and excused work left out, as the Missing card counts."""
+    columns = {c["key"]: c for c in data["columns"]}
+    students = sorted((s for s in data["students"] if s["missing"] and not s.get("former")),
+                      key=lambda s: (s.get("class_number") is None or s["class_number"] < 0, s.get("class_number") or 0,
+                                     s["name"].lower()))
+    rows = []
+    for s in students:
+        work = sorted((columns[key] for key in s["missing"] if key in columns), key=lambda c: (c.get("date") or "", c["title"]))
+        for column in work:
+            day = column.get("date")
+            number = s.get("class_number")
+            rows.append({"student_id": s["student_id"],
+                         "class_number": number if number is not None and number >= 0 else None,
+                         "name": s["name"], "title": column["title"],
+                         "date": date.fromisoformat(day) if day else None,
+                         "kind": KIND_WORDS.get(column.get("category"), "Classwork"),
+                         "why": missing_why(s["cells"][column["key"]], column)})
+    return rows

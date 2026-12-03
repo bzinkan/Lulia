@@ -7,13 +7,15 @@ import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleI
 import { errorText } from './ExportMenu';
 import { plainError } from '@/lib/plainError.mjs';
 
-const NAMES = { gradebook: 'gradebook', class_list: 'class list' };
+const NAMES = { gradebook: 'gradebook', class_list: 'class list', missing: 'missing work' };
+const LABELS = { gradebook: 'Gradebook (Excel)', class_list: 'Class list (Excel)', missing: 'Missing work (Excel)' };
 
 /**
- * A class's gradebook or class list as a file: Excel, CSV (gradebook only), or a
- * Google Sheet saved into the teacher's Drive when the server has Drive switched on.
+ * A class's gradebook, class list or missing-work list as a file: Excel, CSV (gradebook
+ * only), or a Google Sheet saved into the teacher's Drive when the server has Drive
+ * switched on. The missing-work list is for ``termId``, the term the gradebook shows.
  */
-export default function ClassFiles({ classId, className, sheet = 'gradebook', primary = true }) {
+export default function ClassFiles({ classId, className, sheet = 'gradebook', primary = true, termId = null, termName = null }) {
   const [busy, setBusy] = useState(null);
   const [message, setMessage] = useState(null);
   const [drive, setDrive] = useState(null);
@@ -25,17 +27,21 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
   }, []);
 
   useEffect(() => {
-    const resume = takeResume((r) => r?.type === 'export' && r.kind === 'sheet' && r.class_id === classId && r.sheet === sheet);
+    const resume = takeResume((r) => r?.type === 'export' && r.kind === 'sheet' && r.class_id === classId && r.sheet === sheet
+      && (sheet !== 'missing' || (r.term_id ?? null) === termId));
     if (resume) saveToSheets();
-  }, [classId, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [classId, sheet, termId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fileBase = `${(className || 'class').replace(/[\\/:*?"<>|]+/g, ' ')} ${NAMES[sheet]}`;
+  const term = sheet === 'missing' && termName ? ` - ${termName}` : '';
+  const fileBase = `${(className || 'class')} ${NAMES[sheet]}${term}`.replace(/[\\/:*?"<>|]+/g, ' ');
 
   async function download(format) {
     setBusy(format); setMessage(null);
     try {
-      const path = sheet === 'gradebook' ? `gradebook.${format}` : 'class-list.xlsx';
-      const res = await fetch(`${API_BASE}/api/v1/class-folders/${classId}/${path}`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+      const path = sheet === 'missing'
+        ? `gradebook/classes/${classId}/missing.xlsx${termId ? `?term_id=${encodeURIComponent(termId)}` : ''}`
+        : `class-folders/${classId}/${sheet === 'gradebook' ? `gradebook.${format}` : 'class-list.xlsx'}`;
+      const res = await fetch(`${API_BASE}/api/v1/${path}`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
       if (!res.ok) throw new Error(`The ${NAMES[sheet]} could not be made.`);
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement('a');
@@ -53,14 +59,14 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
     setBusy('google'); setMessage(null);
     try {
       const r = await apiFetch('/api/v1/google-exports', {
-        method: 'POST', body: JSON.stringify({ kind: 'sheet', class_id: classId, sheet }),
+        method: 'POST', body: JSON.stringify({ kind: 'sheet', class_id: classId, sheet, ...(sheet === 'missing' ? { term_id: termId } : {}) }),
       });
       setMessage({ text: 'Saved to Google Sheets.', url: r.url });
     } catch (e) {
       const code = (() => { try { return JSON.parse(String(e.message).replace(/^API \d+: /, ''))?.detail?.code; } catch { return ''; } })();
       if (code === 'disconnected' || code === 'reconnect') {
         try {
-          await connectAndReturn('drive', { resume: { type: 'export', kind: 'sheet', class_id: classId, sheet } });
+          await connectAndReturn('drive', { resume: { type: 'export', kind: 'sheet', class_id: classId, sheet, term_id: termId } });
           return;
         } catch (inner) {
           setMessage({ error: true, text: errorText(inner, 'Google could not be reached. Try again.') });
@@ -80,7 +86,7 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={!!busy} onClick={() => download('xlsx')} className={`${main} ${primary ? 'action-primary' : 'action-secondary'}`}>
-          {busy === 'xlsx' ? spin : icon} {sheet === 'gradebook' ? 'Gradebook (Excel)' : 'Class list (Excel)'}
+          {busy === 'xlsx' ? spin : icon} {LABELS[sheet]}
         </button>
         {sheet === 'gradebook' && (
           <button type="button" disabled={!!busy} onClick={() => download('csv')} className={`${main} action-secondary`}>
