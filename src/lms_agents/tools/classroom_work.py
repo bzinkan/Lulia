@@ -367,6 +367,25 @@ def _paper_view(row: dict) -> dict:
             "sent": float(row["sent_grade"]) if row["sent_grade"] is not None else None, "note": row["note"]}
 
 
+def _record_turn_ins(class_id: str, assignment_id: str, seen: dict[str, bool], *, whole: bool) -> None:
+    """Who turned the assignment in on Classroom, as Lulia just saw it, for the gradebook (Phase 159): a student
+    who turned it in but whose copy is not graded yet is not missing there. ``whole``: ``seen`` is everyone Classroom
+    listed, so anyone else is forgotten. Only a student of this class is kept, by Lulia's own id."""
+    with transaction() as cur:
+        if whole:
+            cur.execute("DELETE FROM classroom_turn_ins WHERE assignment_id=%s::uuid AND class_id=%s::uuid "
+                        "AND NOT (student_id::text = ANY(%s))", (assignment_id, class_id, list(seen)))
+        for student_id, turned_in in seen.items():
+            cur.execute(
+                """INSERT INTO classroom_turn_ins (assignment_id, class_id, student_id, turned_in, seen_at)
+                   SELECT %s::uuid, %s::uuid, s.student_id, %s, NOW() FROM students s
+                   WHERE s.student_id = %s::uuid AND s.class_id = %s::uuid
+                   ON CONFLICT (assignment_id, class_id, student_id)
+                   DO UPDATE SET turned_in = EXCLUDED.turned_in, seen_at = NOW()""",
+                (assignment_id, class_id, bool(turned_in), student_id, class_id),
+            )
+
+
 async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
     """Who turned the assignment in, whose copy Lulia may open, and what is graded."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
@@ -392,7 +411,8 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
                "student_id": (paper or {}).get("student_id") or (match or {}).get("student_id"),
                "matched": bool(match), "late": bool(submission.get("late")),
                "returned": submission.get("state") == "RETURNED", "file_ids": [],
-               "url": copies[0]["url"] if copies else None, "paper": _paper_view(paper) if paper else None}
+               "url": copies[0]["url"] if copies else None, "paper": _paper_view(paper) if paper else None,
+               "turned_in": submission.get("state") in TURNED_IN}
         if submission.get("state") not in TURNED_IN:
             return {**out, "status": "graded" if paper else "not_turned_in"}
         if not copies:
@@ -409,6 +429,11 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
 
     rows = await _each([s for s in submissions if s.get("id")], row)
     rows.sort(key=lambda r: r["name"].casefold())
+    seen: dict[str, bool] = {}
+    for item in rows:
+        if item["student_id"]:
+            seen[item["student_id"]] = seen.get(item["student_id"], False) or item["turned_in"]
+    await asyncio.to_thread(_record_turn_ins, class_id, sheet["assignment_id"], seen, whole=True)
     points = work.get("maxPoints")
     return {
         "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": coursework_id,
@@ -987,8 +1012,10 @@ async def student_copy(teacher_id: str, class_id: str, assignment_id: str, stude
         "pageSize": 10, "userId": users[0], "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
     submission = next((s for s in rows if str(s.get("userId") or "") == users[0]), None)
     copies = _copies(submission or {})
+    turned_in = bool(submission) and submission.get("state") in TURNED_IN
+    await asyncio.to_thread(_record_turn_ins, class_id, assignment_id, {student_id: turned_in}, whole=False)
     return {**out, "status": "found" if copies else "no_copy", "url": copies[0]["url"] if copies else None,
-            "turned_in": bool(submission) and submission.get("state") in TURNED_IN}
+            "turned_in": turned_in}
 
 
 def paper_of(cur, submission_id: str) -> Optional[dict]:

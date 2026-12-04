@@ -4,6 +4,15 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 159 — On a Classroom assignment, only a student who did not turn it in is missing (2026-12-04)
+
+Brian's gradebook marked 20 of his 6th grade science students Missing on "Animal body systems", while Classroom showed 17 turned in and 6 not. A sheet's column marked every student with no Lulia paper Missing once it had any paper, which is right for a scanned stack, where the whole pile comes in at once. A Classroom assignment is graded a few copies at a time, and he had graded 3.
+
+- **Lulia keeps who turned it in.** Each time it asks Classroom (the assignment's copies on Grade from Classroom, or one student's copy from a gradebook cell), it stores each matched student's yes or no in `classroom_turn_ins`, by Lulia's own student id only: no name, no Google id, no file (alembic 0064). A student Classroom no longer lists is forgotten.
+- **The gradebook reads it.** On a column graded from Classroom, a student with no paper is Missing only when Classroom last said they had not turned it in; one who turned it in shows **Turned in** (graded from Classroom next), and one Lulia has not asked about shows nothing. The column heading counts the copies "turned in to grade", and the missing-work list and the school export say "Not turned in on Classroom". Scanned sheets keep their rule.
+
+Checked with a stand-in Classroom: before Lulia asks, nobody is missing; after, only the student who had not turned it in; a student who turns it in later, or leaves the course, changes on the next look; a graded copy takes the place of Turned in. Tests: `tests/test_classroom_work.py`, `tests/test_missing_work.py`, `dashboard/tests/gradebook.test.mjs`.
+
 ## Phase 158 — The version the class got, downloaded the way Google hands it over (2026-12-04)
 
 After Phase 155 went live, Brian's Animal Body Systems setup found one box, Date on the cover, and the key could not be saved ("Grade at least one box"). Lulia now read the tables, but the file it opens had the answers typed into it after the class got its copies, and the earlier blank version never came in. Lulia skipped it without a word: the live logs show no error, and Google calls are not logged. An export link is answered with a redirect to another Google address, and httpx drops the token on a redirect to another host, so what came back was most likely a sign-in page that was not slides.

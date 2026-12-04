@@ -8,8 +8,13 @@ column the teacher added (a lab, an IXL score). A cell says what is known:
   needs_you  a paper waiting on the teacher
   typed      a score the teacher typed; it counts
   excused    the teacher excused it; it never counts
-  missing    no paper came back for a sheet whose stack was scanned, or the teacher said so
+  missing    no paper came back for a sheet whose stack was scanned, not turned in on Google Classroom, or
+             the teacher said so
+  turned_in  turned in on Google Classroom, and Lulia has not graded the copy yet (Phase 159)
   empty      nothing yet
+
+A sheet graded from Classroom is graded a few copies at a time, so a student with no paper is missing there only
+when Classroom said, the last time Lulia asked it, that the student had not turned it in (`classroom_turn_ins`).
 
 A score the teacher types, or a missing mark, sets aside the paper that was in when it was
 made (Phase 149: a blank copy turned in, a grade the teacher decides on their own); a paper
@@ -122,7 +127,9 @@ def _utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
-def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
+def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_in: Optional[bool] = None) -> dict:
+    """One student's cell. ``turned_in``: whether Classroom last said the student turned the sheet in (None when
+    Lulia has not asked), for a sheet graded from Classroom."""
     if mark and mark.get("status") == "excused":
         return {"state": "excused"}
     # The student's own Google file, for a paper graded from Classroom (Phase 149).
@@ -147,6 +154,11 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict]) -> dict:
         return {"state": "typed", "earned": _num(mark.get("points")), "possible": column.get("possible"), **note}
     if mark and mark.get("status") == "missing":
         return {"state": "missing", "auto": False, **note}
+    if column.get("kind") == "sheet" and column.get("classroom"):
+        # Graded a few copies at a time: only Classroom knows who has not turned it in (Phase 159).
+        if turned_in is True:
+            return {"state": "turned_in"}
+        return {"state": "missing", "auto": True} if turned_in is False else {"state": "empty"}
     if column.get("kind") == "sheet" and column.get("scanned"):
         return {"state": "missing", "auto": True}
     return {"state": "empty"}
@@ -244,7 +256,8 @@ def build(columns: list[dict], roster: list[dict], papers: dict, marks: dict, se
         cells = {}
         for column in columns:
             paper = papers.get((column.get("assignment_id"), sid)) if column.get("kind") == "sheet" else None
-            cells[column["key"]] = cell_for(column, paper, marks.get((column["key"], sid)))
+            cells[column["key"]] = cell_for(column, paper, marks.get((column["key"], sid)),
+                                            (column.get("turned_in") or {}).get(sid))
         percent, by_category = overall(cells, columns, settings)
         missing = [c["key"] for c in columns if not c.get("hidden") and cells[c["key"]]["state"] == "missing"]
         students.append({"student_id": sid, "class_number": student.get("class_number"), "name": student_name(student),
@@ -260,9 +273,10 @@ def build(columns: list[dict], roster: list[dict], papers: dict, marks: dict, se
                 if cell["state"] in COUNTING else None
             if got and got[1]:
                 shares.append(got[0] / got[1] * 100)
-        out_columns.append({**column, "counts": counts(column, settings),
+        out_columns.append({**{k: v for k, v in column.items() if k != "turned_in"}, "counts": counts(column, settings),
                             "average": round(sum(shares) / len(shares), 1) if shares else None,
-                            "waiting": sum(1 for s in students if s["cells"][column["key"]]["state"] in ("draft", "needs_you"))})
+                            "waiting": sum(1 for s in students if s["cells"][column["key"]]["state"] in ("draft", "needs_you")),
+                            "to_grade": sum(1 for s in students if s["cells"][column["key"]]["state"] == "turned_in")})
     marked = [s["overall"] for s in students if s["overall"] is not None and not s["former"]]
     missing_cells = [(s, key) for s in students if not s["former"] for key in s["missing"]]
     return {
@@ -403,6 +417,15 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
             args,
         )
         mark_rows = _rows(cur)
+        cur.execute(
+            """SELECT t.assignment_id::text, t.student_id::text, t.turned_in
+               FROM classroom_turn_ins t JOIN assignments a ON a.assignment_id = t.assignment_id
+               WHERE t.class_id = %(c)s::uuid AND a.teacher_id = %(t)s::uuid""",
+            args,
+        )
+        turn_ins: dict[str, dict[str, bool]] = {}
+        for r in _rows(cur):
+            turn_ins.setdefault(r["assignment_id"], {})[r["student_id"]] = bool(r["turned_in"])
         settings = settings_for(cur, class_id)
     finally:
         cur.close()
@@ -435,7 +458,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                         "category": row.get("category_override") or category_for(row.get("output_template_id")),
                         "date": day.isoformat() if day else None,
                         "possible": float(possible) if possible else None, "hidden": bool(row.get("hidden")),
-                        "scanned": int(row.get("papers") or 0) > 0, "classroom": bool(row.get("from_classroom"))})
+                        "scanned": int(row.get("papers") or 0) > 0, "classroom": bool(row.get("from_classroom")),
+                        "turned_in": turn_ins.get(row["assignment_id"], {})})
     for row in added:
         day = column_date(row)
         if not in_term(day, term):
@@ -561,7 +585,7 @@ KIND_WORDS = {"test": "Test", "quiz": "Quiz", "classwork": "Classwork", "homewor
 def missing_why(cell: dict, column: dict) -> str:
     """Why a cell is missing, in the words the cell's popover uses."""
     if cell.get("auto"):
-        return "No copy graded from Classroom yet" if column.get("classroom") else "Not in the scanned stack"
+        return "Not turned in on Classroom" if column.get("classroom") else "Not in the scanned stack"
     if cell.get("set_aside"):
         return "Marked missing (the paper is set aside)"
     return "Marked missing"

@@ -30,7 +30,7 @@ def _columns():
         {"key": "s:quiz", "kind": "sheet", "assignment_id": "quiz", "title": "Fractions Quiz", "category": "quiz",
          "date": "2026-11-18", "possible": 10.0, "scanned": True},
         {"key": "s:cr", "kind": "sheet", "assignment_id": "cr", "title": "Morning work 11/17", "category": "classwork",
-         "date": "2026-11-17", "possible": 8.0, "scanned": True, "classroom": True},
+         "date": "2026-11-17", "possible": 8.0, "scanned": True, "classroom": True, "turned_in": {"s3": False}},
         {"key": "s:old", "kind": "sheet", "assignment_id": "old", "title": "Hidden sheet", "category": "classwork",
          "date": "2026-11-10", "possible": 4.0, "scanned": True, "hidden": True},
     ]
@@ -57,7 +57,7 @@ def test_the_list_is_each_missing_piece_of_work_in_class_number_order():
         (3, "Morning work 11/17"),          # excused from the quiz, the hidden sheet left out, oldest first
         (12, "IXL 5.C.3"),
     ]
-    assert rows[0]["why"] == "No copy graded from Classroom yet" and rows[0]["kind"] == "Classwork"
+    assert rows[0]["why"] == "Not turned in on Classroom" and rows[0]["kind"] == "Classwork"
     assert rows[0]["date"] == date(2026, 11, 17)
     assert rows[1]["why"] == "Marked missing"
     # a student who has left is not chased, as the Missing card leaves them out
