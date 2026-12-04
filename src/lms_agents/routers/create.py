@@ -14,7 +14,7 @@ from datetime import date, datetime
 from typing import Annotated, List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
@@ -147,6 +147,52 @@ async def post_turn(
     except Exception as exc:  # noqa: BLE001 - never leave the page without a reply
         log.exception(f"[Create] turn failed for teacher {teacher_id}: {exc}")
         return JSONResponse({"error": f"That turn failed: {exc}"}, status_code=502)
+
+
+FILE_TURN_FILES = 12            # the pages of one quiz, as photos; a PDF or a Word file is one
+
+
+async def _uploaded(uploads: List[UploadFile], limit: int) -> list:
+    """The uploaded files as (name, bytes), each read no further than Lulia will take."""
+    from src.lms_agents.tools.file_quiz import MAX_BYTES
+    out = []
+    for upload in (uploads or [])[:limit]:
+        if upload is None or not upload.filename:
+            continue
+        out.append((upload.filename, await upload.read(MAX_BYTES + 1)))
+    return out
+
+
+@router.post("/turns/file")
+@limiter.limit("12/minute")
+async def post_file_turn(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    key_files: List[UploadFile] = File(default=[]),
+    thread_id: Optional[str] = Form(None),
+    class_id: Optional[str] = Form(None),
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """A quiz the teacher already has (a PDF, a Word file, photos of its pages), read into a quiz of the
+    thread so it can be a Google Form (Phase 162). Answers like any turn; a file Lulia cannot read is a
+    reply in the thread, never an error page."""
+    for value in (thread_id, class_id):
+        if value:
+            try:
+                UUID(value)
+            except ValueError:
+                return JSONResponse({"error": "Thread or class not found"}, status_code=404)
+    try:
+        upload = {"files": await _uploaded(files, FILE_TURN_FILES), "key_files": await _uploaded(key_files, FILE_TURN_FILES)}
+        return await orch.run_turn(conn, teacher_id, thread_id=thread_id or None, class_id=class_id or None,
+                                   action="from_file", upload=upload)
+    except orch.CreateError as exc:
+        status = 404 if "not found" in str(exc).lower() else 400
+        return JSONResponse({"error": str(exc)}, status_code=status)
+    except Exception as exc:  # noqa: BLE001 - never leave the page without a reply
+        log.exception(f"[Create] file turn failed for teacher {teacher_id}: {exc}")
+        return JSONResponse({"error": "Lulia could not read that file. Try again."}, status_code=502)
 
 
 @router.post("/threads/{thread_id}/send")

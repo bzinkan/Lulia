@@ -37,6 +37,7 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     # came from, which was never about the slides.
     slides = qa.get("deck_check") if isinstance(qa.get("deck_check"), dict) else None
     guide = qa.get("guide") if isinstance(qa.get("guide"), dict) else None          # a teacher guide on Create (Phase 132)
+    from_file = qa.get("from_file") if isinstance(qa.get("from_file"), dict) else None    # a quiz read from the teacher's file (Phase 162)
     look_at = []
     if guide is not None:
         checked, score_int = bool(guide.get("checked")), None
@@ -59,6 +60,17 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
         label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
     elif own_words:
         label = "Edited by you · key not checked again"
+    elif from_file is not None:
+        # The words are the teacher's own. The answers are their key's, or Lulia's: those are said to be Lulia's,
+        # and what it doubts is listed. A key of the teacher's with nothing doubted needs no second check.
+        look_at = [{"slide": None, "what": f"Question {c.get('question')}: {c.get('what')}"}
+                   for c in from_file.get("check_these") or [] if isinstance(c, dict) and c.get("what")]
+        problems = len(look_at)
+        own_key = from_file.get("key_from") == "file"
+        checked, score_int = own_key and not problems, None
+        label = ("From your file · answers from its key" if own_key
+                 else "From your file · Lulia worked out the answers" if from_file.get("key_from") == "lulia"
+                 else "From your file · Lulia worked out some answers") + (f" · {problems} to check" if problems else "")
     elif score_int is not None:
         label = f"Quality {score_int} · key checked by the judge"
     elif source == LIBRARY_SOURCE:

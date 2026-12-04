@@ -2877,6 +2877,20 @@ def _render_mermaid_visual(v: dict) -> str:
     return mr.fallback_html(v)
 
 
+def _render_file_picture(v: dict) -> str:
+    """A picture from the teacher's own file (Phase 162): a quiz read from a PDF or a Word file keeps the
+    picture a question needs. The picture is stored once, privately, and drawn here from its key; a key
+    that is not one of those pictures draws a plain note, never another file."""
+    from src.lms_agents.tools.file_quiz import picture_uri
+
+    uri = picture_uri(v.get("key"))
+    if not uri:
+        return _render_placeholder({"type": "picture", "label": "(the picture from your file is missing)"})
+    alt = html.escape(str(v.get("alt") or "A picture from the teacher's file"))
+    return (f'<img class="file-picture" src="{uri}" alt="{alt}" '
+            'style="display:block; max-width:100%; max-height:3.6in; height:auto; margin:4px 0;" />')
+
+
 VISUAL_HANDLERS = {
     # K-2 math
     "ten_frame": _render_ten_frame,
@@ -2938,6 +2952,7 @@ VISUAL_HANDLERS = {
     "handwriting_lines": _render_handwriting_lines,
     "picture_choice": _render_picture_choice,
     "picture_options": _render_picture_choice,    # alias
+    "file_picture": _render_file_picture,         # a picture from the teacher's own file (Phase 162)
 }
 
 

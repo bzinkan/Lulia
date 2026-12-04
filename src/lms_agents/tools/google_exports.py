@@ -44,6 +44,7 @@ OPEN_URLS = {
 }
 SHORT_ANSWER = 60            # a key answer this short can be matched by Forms
 TEXT_LIMIT = 4000            # Forms keeps item text short; a long passage stays on the sheet
+NO_ANSWER = ("(open response)", "(no answer yet)")      # what a sheet writes where its key has no answer
 LONG_ANSWER_WORDS = re.compile(r"\b(explain|describe|why|how do you know|justify|compare|show your work|tell how)\b", re.I)
 
 
@@ -181,6 +182,37 @@ def _choice_answer(options: list[str], answer: str) -> str | None:
     return inside[0] if len(inside) == 1 else None
 
 
+def _choice_answers(options: list[str], answer: str) -> list[str] | None:
+    """Which options a "select all that apply" key names, in the options' order. None when any
+    part of the key matches no option, so the Form never marks by half a key."""
+    text = str(answer or "")
+    whole = _named_choice(options, text)
+    if whole:
+        return [whole]
+    for separators in (r"\s*;\s*|\s*\n\s*", r"\s*,\s*|\s+and\s+|\s*&\s*"):
+        parts = [p.strip() for p in re.split(separators, text) if p.strip()]
+        if len(parts) >= 2:
+            found = [_named_choice(options, p) for p in parts]
+            return [o for o in options if o in found] if all(found) else None
+    return None
+
+
+def _named_choice(options: list[str], answer: str) -> str | None:
+    """The option a key names by its own words or its letter. Never "an option the answer happens
+    to contain": with several right answers, half a match would mark a student wrong."""
+    key = _norm(answer)
+    for option in options:
+        if key and _norm(option) == key:
+            return option
+    letter = re.match(r"^\s*\(?([A-Ja-j])[\).:]?(?:\s+(.*))?$", str(answer))
+    if letter:
+        index = ord(letter.group(1).upper()) - 65
+        rest = _norm(letter.group(2) or "")
+        if 0 <= index < len(options) and (not rest or rest == _norm(options[index])):
+            return options[index]
+    return None
+
+
 def _points(value) -> int:
     try:
         return max(0, int(round(float(value))))
@@ -215,25 +247,43 @@ def form_plan(row: dict) -> dict:
 
     pictures: list[tuple[int, dict]] = []
     graded = manual = 0
+    work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
+    from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
     for q in content.get("questions") or []:
         if not isinstance(q, dict):
             continue
         number = q.get("question_number")
         entry = key.get(str(number)) or {}
         answer = str(entry.get("correct_answer") or "").strip()
+        if answer.lower() in NO_ANSWER:
+            answer = ""
         points = _points(entry.get("points", 1))
         stem = " ".join(str(q.get("question_text") or "").split())
-        item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
+        kind = str(q.get("question_type") or "")
         options = _choices(q)
+        if options:      # choices a sheet printed inside the question's own words are the Form's choices, once
+            folded = " Choose one: " + " | ".join(" ".join(o.split()) for o in options)
+            if stem.endswith(folded):
+                stem = stem[:-len(folded)].rstrip()
+        item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
         right = _choice_answer(options, answer) if options else None
-        if options:
+        if options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
+            rights = _choice_answers(options, answer)
+            question = {"required": True, "choiceQuestion": {"type": "CHECKBOX", "options": [{"value": o} for o in options]}}
+            if rights:
+                question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": r} for r in rights]}}
+                graded += 1
+            else:
+                manual += 1
+        elif options:
             question = {"required": True, "choiceQuestion": {"type": "RADIO", "options": [{"value": o} for o in options]}}
             if right:
                 question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": right}]}}
                 graded += 1
             else:          # the key names no single choice: the teacher marks it in Forms
                 manual += 1
-        elif answer and len(answer) <= SHORT_ANSWER and "\n" not in answer and not LONG_ANSWER_WORDS.search(stem):
+        elif kind != "open_response" and answer and len(answer) <= SHORT_ANSWER and "\n" not in answer \
+                and not LONG_ANSWER_WORDS.search(stem):
             # A key the teacher fixed keeps only the fixed answer: the old alternatives were for the old one.
             fixed = str(number) in (row.get("key_corrections") or {})
             accepted = [answer] + ([] if fixed else [
@@ -247,8 +297,12 @@ def form_plan(row: dict) -> dict:
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
         item["questionItem"] = {"question": question}
-        if isinstance(q.get("visual"), dict) and q["visual"].get("type"):
-            pictures.append((len(items), q["visual"]))
+        visual = q.get("visual") if isinstance(q.get("visual"), dict) else {}
+        # On a quiz from the teacher's file the choices were only put in boxes so the page prints them:
+        # the Form has them as its own choices, and a picture of the same words above them adds nothing.
+        boxed_choices = from_file and bool(options) and visual.get("type") == "picture_choice"
+        if visual.get("type") and not boxed_choices:
+            pictures.append((len(items), visual))
         items.append(item)
     return {"title": title, "description": str(content.get("instructions") or "").strip()[:TEXT_LIMIT],
             "items": items, "pictures": pictures, "graded": graded, "manual": manual}

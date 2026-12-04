@@ -57,6 +57,7 @@ from src.lms_agents.tools.template_renderer import (
     shape_brief,
     standards_glossary,
 )
+from src.lms_agents.tools.file_quiz import PICTURE_TYPE as FILE_PICTURE, picture_keys
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS, can_resize, drawing_size, layout_keys, off_grid
 
 log = logging.getLogger(__name__)
@@ -633,6 +634,10 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
                 vtype = str(visual.get("type")).strip().lower()
                 if vtype not in VISUAL_HANDLERS:
                     errors.append(f"question {i + 1} uses unknown visual type '{vtype}'")
+                elif vtype == FILE_PICTURE and str(visual.get("key")) not in picture_keys(old):
+                    # A picture from the teacher's file is one of the pictures already on this sheet, or nothing.
+                    errors.append(f"question {i + 1} has a picture from the teacher's file that this sheet does not have: "
+                                  "copy a file_picture visual through exactly as it is, or leave it out")
                 else:
                     visual = dict(visual)
                     visual["type"] = vtype
