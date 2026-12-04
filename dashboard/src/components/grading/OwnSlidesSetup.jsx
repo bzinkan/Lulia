@@ -166,7 +166,13 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
             {state.setup.as_assigned && (
               <p className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
                 Boxes on your slides were filled in after you assigned them, so Lulia read the slides as they were on{' '}
-                {new Date(state.setup.as_assigned).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}, when your class got them.
+                {new Date(state.setup.as_assigned).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.
+              </p>
+            )}
+            {state.setup.changed_after && (
+              <p className="text-[13px] mt-2 rounded-xl px-3.5 py-2.5" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
+                Your slides were changed after you assigned them, and Google would not give Lulia the version your class got,
+                so boxes filled in since then are missing here. Clear the answers typed into your slides, then Read the slides again.
               </p>
             )}
             {!state.setup.checked && (

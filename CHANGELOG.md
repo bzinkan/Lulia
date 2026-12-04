@@ -4,6 +4,17 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 158 — The version the class got, downloaded the way Google hands it over (2026-12-04)
+
+After Phase 155 went live, Brian's Animal Body Systems setup found one box, Date on the cover, and the key could not be saved ("Grade at least one box"). Lulia now read the tables, but the file it opens had the answers typed into it after the class got its copies, and the earlier blank version never came in. Lulia skipped it without a word: the live logs show no error, and Google calls are not logged. An export link is answered with a redirect to another Google address, and httpx drops the token on a redirect to another host, so what came back was most likely a sign-in page that was not slides.
+
+- **Google's redirects are followed with the token, on Google's addresses only.** `GoogleAPI.google_file` follows an export link's redirects itself and sends the token only to `docs.google.com`, `drive.google.com`, `www.googleapis.com` and `*.googleusercontent.com` (`google_file_host`); a redirect anywhere else is refused before anything is sent. A download that is not a PowerPoint file (it does not start with `PK`) is passed over.
+- **More than one earlier version is tried.** The version saved last before the assignment was posted comes first, then the one before it, then the first saved after it (an assignment drafted before the slides were finished), four at most (`classroom_work._earlier_layout`). Lulia stops at the first version the class got that has more boxes than the file now.
+- **Every step is logged, with no file contents:** why a file counts as unchanged since it was assigned, how many versions Drive lists and which are tried, and for each one whether it had an export link, downloaded, read as slides and how many boxes it had. The next miss says which step failed.
+- **The teacher is told when Google gives no earlier version.** Instead of a key of left-over boxes, the setup says the slides were changed after they were assigned and Google would not give the version the class got, and to clear the answers typed into the slides and read them again (`changed_after`); with no box left, Find the boxes says the same.
+
+Checked with a stand-in Google: a redirect to Google's file server keeps the token, a redirect elsewhere is refused unsent, a version that downloads as a sign-in page is passed over for the one before it, and a file Google gives no version of says so. Not checked against real Drive yet: after the release, Read the slides again on that assignment, and the logs show each step. Tests: `tests/test_own_slides.py`.
+
 ## Phase 157 — A shelf of games: loop cards, around the room, words and a top-up (2026-12-03)
 
 Brian, with the Games page open on his 6th Grade Science class: one sheet, "3 bingo squares", and a greyed-out Make the game. "I feel like the game feature can be better and provide more of an option for games." The game's own rules, run over the stored sheets in the dev database that record a subject, showed why the page ran dry: 19% of 354 math questions and 20% of 1,448 science questions could be a bingo square (drawings in math, long answers in science), and 2 of 46 math sheets and 3 of 146 science sheets had enough for bingo alone. He approved a mockup (`docs/mockups/games-shelf.html`) and this is that page.

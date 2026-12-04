@@ -734,12 +734,20 @@ REVISIONS = [{"id": "1", "modifiedTime": "2026-12-01T09:21:20.211Z"}, {"id": "3"
 
 
 class TableGoogle(OwnGoogle):
+    """Drive with the file's versions: ``versions`` is what each version's export link hands over (a file, or a
+    SyncError)."""
+
     def __init__(self, students, *, modified="2026-12-02T20:46:07.963Z", link=None, **kw):
         super().__init__(students, **kw)
         layout = _layout(TABLES)
         self.given = table_copy({b["number"]: "filled in" for b in layout["boxes"]}, layout, name="")
-        self.modified, self.fetched, self.listed = modified, [], 0
-        self.link = link or f"https://docs.google.com/feeds/download/presentations/Export?id={self.material}&revision=3&exportFormat=pptx"
+        self.modified, self.fetched, self.listed, self.asked = modified, [], 0, []
+        self.versions = {"1": TABLES, "3": TABLES}
+        self.link = link
+
+    def link_for(self, revision):
+        return self.link or (f"https://docs.google.com/feeds/download/presentations/Export?id={self.material}"
+                             f"&revision={revision}&exportFormat=pptx")
 
     async def pages(self, url, key, params):
         if key == "revisions":
@@ -752,18 +760,20 @@ class TableGoogle(OwnGoogle):
         if url.endswith(f"/files/{self.material}") and self.material in self.open:
             return {"id": self.material, "mimeType": work.SLIDES, "modifiedTime": self.modified}
         if "/revisions/" in url:
-            assert url.endswith(f"/files/{self.material}/revisions/3") and params == {"fields": "exportLinks"}
-            return {"exportLinks": {work.PPTX: self.link}}
+            revision = url.rsplit("/", 1)[1]
+            assert url.endswith(f"/files/{self.material}/revisions/{revision}") and params == {"fields": "exportLinks"}
+            self.asked.append(revision)
+            return {"exportLinks": {work.PPTX: self.link_for(revision), "application/pdf": "https://docs.google.com/x"}}
         return await super().json(method, url, params=params, json=json)
 
-    async def request(self, method, url, params=None, timeout=None, **kw):
-        if not url.startswith(sync.DRIVE):
-            self.fetched.append((url, kw))
-
-            class Response:
-                content = TABLES
-            return Response
-        return await super().request(method, url, params=params, timeout=timeout)
+    async def google_file(self, url, *, timeout=None):
+        if not sync.google_file_host(url):
+            raise sync.SyncError("not_google", "Lulia downloads this only from Google.", 502)
+        self.fetched.append(url)
+        handed = self.versions[url.split("revision=")[1].split("&")[0]]
+        if isinstance(handed, Exception):
+            raise handed
+        return handed
 
 
 def _tables(room, monkeypatch, **kw):
@@ -784,9 +794,9 @@ def test_slides_filled_in_after_they_were_assigned_are_read_as_the_class_got_the
     assert made.status_code == 200, made.text
     setup = made.json()["setup"]
     assert setup["boxes"] == len(TABLE_LABELS) and setup["as_assigned"] == "2026-12-01T09:41:46Z"
-    assert [b["label"] for s in setup["slides"] for b in s["boxes"]] == TABLE_LABELS
-    # The version saved last before the assignment was posted (10:00), fetched from Google's own address.
-    assert google.fetched == [(google.link, {"follow_redirects": True})]
+    assert [b["label"] for s in setup["slides"] for b in s["boxes"]] == TABLE_LABELS and not setup["changed_after"]
+    # The version saved last before the assignment was posted (10:00), and no other once it has the boxes.
+    assert google.asked == ["3"] and google.fetched == [google.link_for("3")]
 
 
 def test_slides_unchanged_since_they_were_assigned_are_read_as_they_are(room, monkeypatch):
@@ -794,7 +804,30 @@ def test_slides_unchanged_since_they_were_assigned_are_read_as_they_are(room, mo
     google.given = TABLES
     made = room["client"].post(_own_url(room), json={"class_id": room["class_id"]}).json()
     assert made["setup"]["boxes"] == len(TABLE_LABELS) and made["setup"]["as_assigned"] is None
-    assert google.listed == 0 and google.fetched == []
+    assert google.listed == 0 and google.fetched == [] and not made["setup"]["changed_after"]
+
+
+def test_a_version_google_answers_with_a_page_instead_of_slides_is_passed_over(room, monkeypatch):
+    # Phase 158: on the live site the version the class got came back as something that was not slides, and Lulia
+    # learned the filled-in file without a word. Now the next older version is tried.
+    google = _tables(room, monkeypatch)
+    google.versions["3"] = b"<!DOCTYPE html><html>Sign in</html>"
+    setup = room["client"].post(_own_url(room), json={"class_id": room["class_id"]}).json()["setup"]
+    assert setup["boxes"] == len(TABLE_LABELS) and setup["as_assigned"] == "2026-12-01T09:21:20Z"
+    assert google.asked == ["3", "1"]
+
+
+def test_the_teacher_is_told_when_google_gives_no_earlier_version(room, monkeypatch):
+    google = _tables(room, monkeypatch)
+    google.versions = {"1": sync.SyncError("permission", "Google denied access.", 403), "3": b"not slides"}
+    refused = room["client"].post(_own_url(room), json={"class_id": room["class_id"]})
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "no_boxes"
+    assert "changed after you assigned them" in refused.json()["detail"]["message"]
+    # With a box left empty in the file, the setup is made and says what is missing.
+    layout = _layout(TABLES)
+    google.given = table_copy({b["number"]: "filled in" for b in layout["boxes"] if b["label"] != "Date:"}, layout, name="")
+    setup = room["client"].post(_own_url(room), json={"class_id": room["class_id"]}).json()["setup"]
+    assert setup["boxes"] == 1 and setup["changed_after"] is True and setup["as_assigned"] is None
 
 
 def test_an_earlier_version_is_fetched_only_from_google(room, monkeypatch):
@@ -802,6 +835,42 @@ def test_an_earlier_version_is_fetched_only_from_google(room, monkeypatch):
     refused = room["client"].post(_own_url(room), json={"class_id": room["class_id"]})
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "no_boxes"
     assert google.listed == 1 and google.fetched == []
+
+
+def test_a_google_download_follows_google_redirects_with_the_token_and_nothing_else(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    seen = []
+
+    def answer(request):
+        seen.append((request.url.host, request.headers.get("authorization")))
+        if request.url.host == "docs.google.com":
+            return httpx.Response(307, headers={"location": "https://doc-0s-9k-docs.googleusercontent.com/export/abc?e=1"})
+        if request.url.host.endswith("googleusercontent.com"):
+            return httpx.Response(200, content=b"PK\x03\x04 slides")
+        return httpx.Response(200, content=b"elsewhere")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sync.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+    api = sync.GoogleAPI("tok")
+    data = asyncio.run(api.google_file("https://docs.google.com/feeds/download/presentations/Export?id=f&revision=3"))
+    assert data == b"PK\x03\x04 slides"
+    assert seen == [("docs.google.com", "Bearer tok"), ("doc-0s-9k-docs.googleusercontent.com", "Bearer tok")]
+
+    seen.clear()
+
+    def away(request):
+        seen.append(request.url.host)
+        return httpx.Response(302, headers={"location": "https://example.test/collect"})
+
+    monkeypatch.setattr(sync.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(away), **kw))
+    with pytest.raises(sync.SyncError) as refused:
+        asyncio.run(api.google_file("https://docs.google.com/feeds/download/presentations/Export?id=f"))
+    assert refused.value.code == "not_google" and seen == ["docs.google.com"]
+    with pytest.raises(sync.SyncError):
+        asyncio.run(api.google_file("http://docs.google.com/plain"))
 
 
 def test_a_name_on_the_cover_is_never_read_as_the_date():

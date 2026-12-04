@@ -19,9 +19,8 @@ import json
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from urllib.parse import urlsplit
 
 from src.lms_agents.tools import google_integration_sync as sync
 from src.lms_agents.tools import own_slides, slide_answers
@@ -45,6 +44,10 @@ SUBMISSION_FIELDS = ("id,userId,state,late,draftGrade,assignedGrade,"
 NOT_SURE_WHO = "Lulia matched this student by first and last name, so check it is the right one."
 KEPT_BOTH = "An earlier copy of this work was approved or corrected by hand, so both are kept."
 NOT_SET_UP = "Set up grading for these slides first: let Lulia open them and check the key."
+NO_BOXES = "Lulia found no empty boxes for students to type in on these slides."
+NO_BOXES_CHANGED = ("Lulia found no empty boxes on these slides. They were changed after you assigned them, and Google "
+                    "would not give Lulia the version your class got. Clear the answers typed into your slides, then "
+                    "try again.")
 
 _TEMPLATES: dict[tuple[str, str], tuple[float, list]] = {}
 _TEMPLATE_SECONDS = 600
@@ -491,41 +494,80 @@ def _assigned_at(work: dict) -> Optional[datetime]:
     return max(moments) if moments else None
 
 
-def _google_export_link(link: Any) -> bool:
-    """A revision's export link, which carries the teacher's token, goes only to Google's own addresses."""
+EARLIER_TRIES = 4          # earlier versions of the slides Lulia downloads at most, on one tap
+
+
+def _when(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+async def _revision_file(drive, url: str, revision_id: str) -> Optional[bytes]:
+    """One earlier version of a Slides file as PowerPoint, through its export link; None when Google will
+    not hand it over. Every way it can fail is logged, with no file contents (Phase 158)."""
     try:
-        url = urlsplit(str(link or ""))
-    except ValueError:
-        return False
-    return url.scheme == "https" and url.hostname in {"docs.google.com", "www.googleapis.com"}
+        revision = await drive.json("GET", f"{url}/{_q(revision_id)}", params={"fields": "exportLinks"})
+        links = revision.get("exportLinks") or {}
+        link = links.get(PPTX)
+        if not link:
+            log.info(f"[classroom_work] version {revision_id}: no PowerPoint export link ({len(links)} links)")
+            return None
+        data = await drive.google_file(str(link), timeout=60)
+    except SyncError as exc:
+        log.info(f"[classroom_work] version {revision_id}: not downloaded ({exc.code})")
+        return None
+    if not data.startswith(b"PK"):
+        log.info(f"[classroom_work] version {revision_id}: the download is not a PowerPoint file ({len(data)} bytes)")
+        return None
+    return data
 
 
-async def _as_assigned(drive, found: dict, work: dict) -> Optional[tuple[str, bytes]]:
-    """(when it was saved, the file) for the slides as they were when the class got them, when the file changed
-    after (Phase 155). A teacher may type the answers into their own file in class, so every box is full by the
-    time Lulia reads it, while Drive still keeps the blank version. None when the file is unchanged since,
-    Drive keeps no earlier version, or Google will not hand it over."""
+async def _earlier_layout(drive, found: dict, work: dict, boxes_now: int) -> tuple[Optional[dict], bool]:
+    """(the boxes of an earlier version with more of them than the file has now, whether Lulia could read no
+    earlier version at all), when the file changed after the class got it (Phases 155 and 158). A teacher may
+    type the answers into their own file in class, so its boxes are full by the time Lulia reads it, while
+    Drive still keeps the blank version. The version saved last before the assignment was posted comes first;
+    older ones and ones saved after it (an assignment drafted before the slides were finished) are tried when it
+    has no more boxes than the file now."""
     assigned, changed = _assigned_at(work), _moment(found.get("modifiedTime"))
     if assigned is None or changed is None or changed <= assigned:
-        return None
+        log.info(f"[classroom_work] slides unchanged since assigned: assigned {assigned and _when(assigned)}, "
+                 f"changed {changed and _when(changed)}")
+        return None, False
     url = f"{DRIVE}/files/{_q(found['id'])}/revisions"
     try:
         revisions = await drive.pages(url, "revisions", {"fields": "nextPageToken,revisions(id,modifiedTime)",
                                                          "pageSize": 1000})
-        before = [(moment, str(r["id"])) for r in revisions
-                  if r.get("id") and (moment := _moment(r.get("modifiedTime"))) and moment <= assigned]
-        if not before:
-            return None
-        saved, revision_id = max(before)
-        revision = await drive.json("GET", f"{url}/{_q(revision_id)}", params={"fields": "exportLinks"})
-        link = (revision.get("exportLinks") or {}).get(PPTX)
-        if not _google_export_link(link):
-            return None
-        response = await drive.request("GET", link, timeout=60, follow_redirects=True)
     except SyncError as exc:
-        log.info(f"[classroom_work] no earlier version of the slides: {exc.code}")
-        return None
-    return saved.strftime("%Y-%m-%dT%H:%M:%SZ"), response.content
+        log.info(f"[classroom_work] no list of earlier versions ({exc.code})")
+        return None, True
+    dated = sorted(((m, str(r["id"])) for r in revisions if r.get("id") and (m := _moment(r.get("modifiedTime")))),
+                   reverse=True)
+    earlier = [entry for entry in dated if entry[0] < changed - timedelta(seconds=2)]   # not the file as it is now
+    given = [entry for entry in earlier if entry[0] <= assigned]
+    after = [entry for entry in earlier if entry[0] > assigned]
+    tries = (given[:2] + after[-1:] + given[2:])[:EARLIER_TRIES]       # after[-1]: the first saved after
+    log.info(f"[classroom_work] {len(dated)} versions, {len(given)} from before {_when(assigned)}; "
+             f"trying {[revision_id for _, revision_id in tries]}")
+    best, read = None, False
+    for saved, revision_id in tries:
+        data = await _revision_file(drive, url, revision_id)
+        if data is None:
+            continue
+        try:
+            layout = own_slides.find_boxes(await asyncio.to_thread(slide_answers.read_deck, data))
+        except slide_answers.UnreadableSlides:
+            log.info(f"[classroom_work] version {revision_id}: not readable as slides")
+            continue
+        read = True
+        log.info(f"[classroom_work] version {revision_id} of {_when(saved)}: {len(layout['boxes'])} boxes, "
+                 f"{boxes_now} now")
+        if len(layout["boxes"]) > (len(best[1]["boxes"]) if best else boxes_now):
+            best = (saved, layout)
+            if saved <= assigned:
+                break                                      # the version the class got, with its boxes
+    if best is None:
+        return None, not read
+    return {**best[1], "as_assigned": _when(best[0])}, False
 
 
 async def _questions(drive, sheet: dict, row: dict, work: dict, files: dict) -> list:
@@ -867,18 +909,16 @@ async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_i
         layout = own_slides.find_boxes(await asyncio.to_thread(slide_answers.read_deck, data))
     except slide_answers.UnreadableSlides:
         raise SyncError("not_slides", "Lulia could not open these slides.", 422) from None
-    # Typing added to the file after the class got it fills its boxes, so the version the class got, when Drive
-    # still has it and it has more boxes, is the one to learn (Phase 155).
-    if earlier := await _as_assigned(drive, found, work):
-        saved, old = earlier
-        try:
-            first = own_slides.find_boxes(await asyncio.to_thread(slide_answers.read_deck, old))
-        except slide_answers.UnreadableSlides:
-            first = None
-        if first is not None and len(first["boxes"]) > len(layout["boxes"]):
-            layout = {**first, "as_assigned": saved}
+    # Typing added to the file after the class got it fills its boxes, so an earlier version with more boxes,
+    # the one the class got when Drive still has it, is the one to learn (Phases 155 and 158). When Google gives
+    # no earlier version, the teacher is told, so a key of a few left-over boxes is not a mystery.
+    earlier, missed = await _earlier_layout(drive, found, work, len(layout["boxes"]))
+    if earlier is not None:
+        layout = earlier
+    elif missed:
+        layout = {**layout, "changed_after": True}
     if not layout["boxes"]:
-        raise SyncError("no_boxes", "Lulia found no empty boxes for students to type in on these slides.", 422)
+        raise SyncError("no_boxes", NO_BOXES_CHANGED if missed else NO_BOXES, 422)
     drafted = await asyncio.to_thread(_draft, teacher_id, layout)
     if sheet is not None:
         await asyncio.to_thread(_redo_setup, teacher_id, sheet["assignment_id"], layout, drafted)

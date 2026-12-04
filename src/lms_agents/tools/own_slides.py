@@ -398,7 +398,8 @@ def view(row: dict) -> dict:
                                                                            ("why_off", None))},
         } for box in boxes]})
     return {"assignment_id": str(row["assignment_id"]), "title": row.get("title"), "checked": bool(meta.get("checked")),
-            "slides": slides, "boxes": len(meta.get("boxes") or []), "as_assigned": meta.get("as_assigned")}
+            "slides": slides, "boxes": len(meta.get("boxes") or []), "as_assigned": meta.get("as_assigned"),
+            "changed_after": bool(meta.get("changed_after"))}
 
 
 # ---------------------------------------------------------------------------
