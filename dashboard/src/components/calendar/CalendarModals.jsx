@@ -4,7 +4,8 @@ import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import BoardView from '@/components/BoardView';
-import { DAY_TYPES, ITEM_KINDS, apiError, longDate } from './calendarShared';
+import MakeForLesson from '@/components/next-week/MakeForLesson';
+import { DAY_TYPES, ITEM_KINDS, apiError, fromIso, longDate } from './calendarShared';
 
 function Shell({ title, subtitle, onClose, children, footer }) {
   return (
@@ -237,7 +238,7 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false 
 }
 
 /** The whole lesson for a day, as the approved plan wrote it. */
-export function LessonModal({ date, lesson, onClose, className, guideId = null }) {
+export function LessonModal({ date, lesson, onClose, className, guideId = null, classId = null }) {
   const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
   const [board, setBoard] = useState(false);
   if (board) {
@@ -265,6 +266,9 @@ export function LessonModal({ date, lesson, onClose, className, guideId = null }
           <PacingLessonReference lesson={lesson.pacing_lesson} />
         </div>
       )}
+      {/* The lesson on screen is what gets made, on its own day (Phase 160). */}
+      <MakeForLesson classId={classId} className="mb-3" dayName={fromIso(date).toLocaleDateString('en-US', { weekday: 'long' })}
+        target={{ day: date, ...(lesson.plan_id ? { plan: lesson.plan_id } : {}) }} />
       {lesson.objective && (
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
       )}

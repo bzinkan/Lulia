@@ -29,9 +29,11 @@ def _roster(*names):
 @pytest.fixture
 def days(monkeypatch):
     """The class's lessons as the test sets them: plans by date, a pacing map, the school days, a class list."""
-    state = {"plans": {}, "map": None, "off": set(), "roster": _roster("Maya Lopez")}
-    monkeypatch.setattr(tl, "_plan_lessons", lambda cur, tid, cid, first, last: {
-        k: v for k, v in state["plans"].items() if first.isoformat() <= k <= last.isoformat()})
+    state = {"plans": {}, "previews": {}, "map": None, "off": set(), "roster": _roster("Maya Lopez")}
+    # "previews" are the days of a week named by its plan id (Phase 160): they decide over the approved plans.
+    monkeypatch.setattr(tl, "_plan_lessons", lambda cur, tid, cid, first, last, plan_id=None: {
+        k: v for k, v in {**state["plans"], **state["previews"].get(plan_id, {})}.items()
+        if first.isoformat() <= k <= last.isoformat()})
     monkeypatch.setattr(tl, "_pacing_map", lambda tid, cid: deepcopy(state["map"]))
 
     def _days(tid, first, last):
@@ -203,3 +205,92 @@ def test_a_warm_up_is_named_in_words():
         assert orch.template_from_text(said) == "warm_up", said
     assert orch.strip_request_words("make a warm-up on adding fractions") == "adding fractions"
     assert "warm_up" in orch.MAKE_KINDS
+
+# --- A day of the week open on Next Week or the Calendar (Phase 160) ---------------------------------------------------
+PREVIEW = "0b6f2f0e-6a52-4d0e-9f43-0a1b2c3d4e5f"
+DISTANCE_DAY = {**PLAN_DAY, "plan_id": PREVIEW, "plan_status": "suggested", "title": "Across the Axis: Map a Distance",
+                "standards": ["6.NS.8"], "learning_objectives": ["I can find a horizontal or vertical distance."]}
+
+
+def test_the_named_week_decides_its_days_even_as_a_preview():
+    from src.lms_agents.routers.teacher_calendar import lessons_by_date
+    monday, friday = date(2026, 11, 30), date(2026, 12, 4)
+    approved = {"plan_id": "p1", "status": "approved", "week_start_date": monday,
+                "plan_data": {"daily_plans": [{"day": "thu", "title": "Thursday"}, {"day": "fri", "title": "Old Friday"}]}}
+    preview = {"plan_id": PREVIEW, "status": "suggested", "week_start_date": monday,
+               "plan_data": {"daily_plans": [{"day": "fri", "title": "New Friday"}]}}
+    for rows in ([approved, preview], [preview, approved]):
+        got = lessons_by_date(tl.named_last(rows, PREVIEW), monday, friday)
+        assert got["2026-12-04"]["title"] == "New Friday" and got["2026-12-04"]["plan_id"] == PREVIEW
+        assert got["2026-12-03"]["title"] == "Thursday"              # a day the named week does not have keeps its own
+    assert tl.named_last([preview, approved], None) == [preview, approved]
+    assert tl.named_last([approved], "another-week") == [approved]
+
+
+def test_the_named_week_is_read_only_as_the_teachers_own_plan_of_that_class():
+    cur = _Cur(rows={"FROM lesson_plans": []})
+    assert tl._plan_lessons(cur, TEACHER_ID, CLASS_ID, WED, THU, PREVIEW) == {}
+    sql, params = cur.sink[-1]
+    # ... and never a week the teacher started over or turned down, which an old tab may still name
+    assert ("class_id = %s::uuid AND teacher_id = %s::uuid AND (status = ANY(%s) OR (plan_id = %s::uuid AND status <> 'discarded'))"
+            in " ".join(sql.split()))
+    assert params[:2] == (CLASS_ID, TEACHER_ID) and params[3] == PREVIEW
+    tl._plan_lessons(cur, TEACHER_ID, CLASS_ID, WED, THU)
+    assert cur.sink[-1][1][3] is None                               # no week named: approved plans only
+
+
+def test_a_day_of_a_preview_is_made_from_the_lesson_on_screen(science, days):
+    days["previews"] = {PREVIEW: {"2026-12-04": DISTANCE_DAY}}
+    with pytest.raises(orch.CreateError):                           # Friday is in no approved plan
+        turn(class_id=CLASS_ID, action="from_day", day="2026-12-04")
+    out = turn(class_id=CLASS_ID, action="from_day", day="2026-12-04", plan_id=PREVIEW, template_id="exit_ticket")
+    made = science["enqueued"][-1][1]
+    assert made["output_template_id"] == "exit_ticket" and made["_assigned_date"] == "2026-12-04"
+    assert made["standards_ids"] == ["6.NS.8"] and made["topic"].startswith("Across the Axis: Map a Distance")
+    assert out["title"] == "Across the Axis: Map a Distance"
+    assert out["message"]["text"].endswith("It goes on your Calendar for Friday, Dec 4.")
+
+
+def test_the_week_on_screen_wins_over_an_approved_plan_for_the_same_day(science, days):
+    days["previews"] = {PREVIEW: {"2026-12-02": DISTANCE_DAY}}       # the teacher is starting Wednesday over
+    turn(class_id=CLASS_ID, action="from_day", day="2026-12-02", plan_id=PREVIEW)
+    assert science["enqueued"][-1][1]["standards_ids"] == ["6.NS.8"]
+    turn(class_id=CLASS_ID, action="from_day", day="2026-12-02")    # no week named: the approved plan, as before
+    assert science["enqueued"][-1][1]["standards_ids"] == ["6.LS.4"]
+    # a warm-up for the preview's day reviews the lesson before it, from the approved days
+    turn(class_id=CLASS_ID, action="from_day", day="2026-12-02", plan_id=PREVIEW, template_id="warm_up")
+    assert science["enqueued"][-1][1]["topic"] == "Cells and Tissues"
+
+
+def test_a_plan_day_is_written_from_its_plain_topic_as_the_weeks_own_sheets_are(science, days):
+    plain = {**DISTANCE_DAY, "topic": "Find Distance on the Coordinate Plane"}
+    days["previews"] = {PREVIEW: {"2026-12-04": plain}}
+    out = turn(class_id=CLASS_ID, action="from_day", day="2026-12-04", plan_id=PREVIEW)
+    made = science["enqueued"][-1][1]
+    assert made["topic"] == "Find Distance on the Coordinate Plane. Learning objective: I can find a horizontal or vertical distance."
+    assert out["title"] == "Across the Axis: Map a Distance"            # the thread keeps the teacher's own title
+    assert made["_assigned_date"] == "2026-12-04"
+    # the card still shows the lesson's title, and a name in the topic keeps it from the writer
+    assert tl.shown({"source": "plan", "date": "2026-12-04", "plan": plain})["title"] == "Across the Axis: Map a Distance"
+    days["previews"] = {PREVIEW: {"2026-12-04": {**plain, "topic": "Maya Lopez's map"}}}
+    turn(class_id=CLASS_ID, action="from_day", day="2026-12-04", plan_id=PREVIEW)
+    assert science["enqueued"][-1][1]["topic"].startswith("Across the Axis: Map a Distance")
+
+
+def test_the_calendar_lesson_carries_the_days_plain_topic():
+    from src.lms_agents.routers.teacher_calendar import lessons_by_date
+    monday = date(2026, 11, 30)
+    plan = {"plan_id": "p1", "status": "approved", "week_start_date": monday, "plan_data": {"daily_plans": [
+        {"day": "fri", "title": "Across the Axis: Map a Distance", "topic": "Find Distance on the Coordinate Plane"},
+        {"day": "thu", "title": "No plain topic"}]}}
+    got = lessons_by_date([plan], monday, date(2026, 12, 4))
+    assert got["2026-12-04"]["topic"] == "Find Distance on the Coordinate Plane" and got["2026-12-03"]["topic"] == ""
+
+
+def test_the_turn_takes_a_plan_id_and_nothing_else_as_one():
+    from pydantic import ValidationError
+    from src.lms_agents.routers.create import TurnRequest
+    assert str(TurnRequest(action="from_day", day="2026-12-04", plan_id=PREVIEW).plan_id) == PREVIEW
+    assert TurnRequest(action="from_day", day="2026-12-04").plan_id is None
+    with pytest.raises(ValidationError):
+        TurnRequest(action="from_day", day="2026-12-04", plan_id="1; DROP TABLE lesson_plans")
