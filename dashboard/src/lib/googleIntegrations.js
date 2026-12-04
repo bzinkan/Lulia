@@ -64,11 +64,11 @@ const RETURN_KEY = 'lulia.google.return';
 const RESUME_KEY = 'lulia.google.resume';
 const RETURN_MINUTES = 15;
 
-export function connectAndReturn(provider, { write = false, roster = false, resume = null } = {}) {
+export function connectAndReturn(provider, { write = false, roster = false, resume = null, returnPath } = {}) {
   return startGoogleConnection(provider, write, () => {
     try {
       window.sessionStorage.setItem(RETURN_KEY, JSON.stringify({
-        path: window.location.pathname + window.location.search, resume, at: Date.now(),
+        path: returnPath ?? (window.location.pathname + window.location.search), resume, at: Date.now(),
       }));
     } catch {}
   }, roster);
