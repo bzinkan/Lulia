@@ -172,6 +172,21 @@ def _num(value) -> Optional[float]:
     return None if value is None else round(float(value), 2)
 
 
+def sheet_paper_possible(cur, class_id: str, assignment_id: str) -> Optional[float]:
+    """The default class-wide total when papers exist, including older copies worth different points."""
+    cur.execute(
+        """SELECT MAX(t.possible) AS possible FROM (
+               SELECT SUM(g.points_possible) AS possible FROM submissions s
+               JOIN assignments a ON a.assignment_id = s.assignment_id
+               JOIN grades g ON g.submission_id = s.submission_id
+               WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+               GROUP BY s.submission_id) t""",
+        (assignment_id, class_id),
+    )
+    row = cur.fetchone()
+    return float(row["possible"]) if row and row["possible"] else None
+
+
 def marks_on_papers(cur, submission_ids: list[str]) -> dict[str, dict]:
     """The gradebook's word on each paper (Phase 149), by submission id: where its cell is, and the excuse, typed
     score or missing mark that covers it (``status`` None when nothing does). ``cur`` returns dict rows."""

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review updates the displayed points and percentage when a teacher saves a different grade. In the Gradebook, Edit grades for the class can apply one score or full credit to every current student on an assignment.
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
 ## Phase 160 — Make something from a day's lesson, in that day's window (2026-12-03)

@@ -219,20 +219,7 @@ class ColumnChange(BaseModel):
 
 
 def _sheet_possible(cur, cid: str, key: str) -> Optional[float]:
-    """What a sheet column is out of when the teacher set no points: its largest paper in the class, as the grid shows."""
-    if not key.startswith("s:"):
-        return None
-    cur.execute(
-        """SELECT MAX(t.possible) AS possible FROM (
-               SELECT SUM(g.points_possible) AS possible FROM submissions s
-               JOIN assignments a ON a.assignment_id = s.assignment_id
-               JOIN grades g ON g.submission_id = s.submission_id
-               WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
-               GROUP BY s.submission_id) t""",
-        (key[2:], cid),
-    )
-    row = cur.fetchone()
-    return float(row["possible"]) if row and row["possible"] else None
+    return gb.sheet_paper_possible(cur, cid, key[2:]) if key.startswith("s:") else None
 
 
 def _column_row(cur, cid: str, teacher_id: str, key: str, create: bool = True) -> dict:

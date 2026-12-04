@@ -17,6 +17,15 @@ export function startingRow(cell) {
   };
 }
 
+/** Preview a score in the whole class or only in the empty score boxes. */
+export function fillClassScores(rows, points, { everyone = false } = {}) {
+  return Object.fromEntries(Object.entries(rows).map(([studentId, row]) => {
+    if (everyone) return [studentId, { locked: false, points: String(points), excused: false, missing: false }];
+    if (row.locked || row.excused || row.missing || row.points.trim()) return [studentId, row];
+    return [studentId, { ...row, points: String(points) }];
+  }));
+}
+
 const statusOf = (row) => {
   if (row.locked) return null;
   if (row.excused) return { status: 'excused' };
@@ -29,11 +38,10 @@ const statusOf = (row) => {
 export function classMarkChanges(start, rows) {
   const out = [];
   for (const [studentId, row] of Object.entries(rows)) {
-    const before = statusOf(start[studentId] || row);
+    const before = statusOf(start[studentId] || row) ?? { status: 'clear' };
     const now = statusOf(row);
     if (!now) continue;
-    if (before && before.status === now.status && (now.status !== 'score' || before.points === now.points)) continue;
-    if (now.status === 'clear' && before?.status === 'clear') continue;
+    if (before.status === now.status && (now.status !== 'score' || before.points === now.points)) continue;
     out.push({ student_id: studentId, ...now });
   }
   return out;
