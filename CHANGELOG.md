@@ -4,6 +4,17 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 156 — A class card says where the class is and how it did (2026-12-03)
+
+Brian, looking at Classes on the live site: "teacher looks at this and sees 'sheets' and 'approved' how is that helpful?" It was not. Both numbers were running totals of what is stored: "sheets" counted every finished item filed in the class or printed for it, slide decks and every saved version included, and "approved" counted student papers, so a class read "4 sheets, 45 approved".
+
+- **The lesson the class is on.** A card's first line is Today and the lesson built for today. With none today it is Next lesson with its day, and when the week's lessons are behind it, Last lesson with its day. With nothing built it says No lessons planned yet. The lessons come from `teacher_calendar.lessons_by_date`, the reader behind the folder's This week tab, so the card and the tab agree; a day off holds no lesson, and at the weekend the card looks at the coming week (`class_folder.school_week`, `lesson_now`). The browser sends its own date (`?today=`), because the server's day is a different day for part of every evening.
+- **How the last graded sheet went.** The second line names the sheet whose papers were approved most recently, the day, the class's average, how many papers that is, and how many scored under 70%. It is worked out by the gradebook's own rules (`class_folder.sheet_result` through `gradebook.cell_for`): approved papers and typed scores count, a draft or an excuse does not, and a score typed over a paper counts instead of it, so the card and the gradebook column show the same average. A sheet hidden in the gradebook is passed over. Nothing approved yet, no line.
+- **What went.** The sheets and approved counts are gone from the card and `approved` from `GET /class-folders`. The number of students moved up beside the grade and subject, and reads No class list yet when there is none. A class with nothing in it says Nothing made for this class yet. The "N to approve" badge stays as it was.
+- **Off the event loop.** `GET /class-folders` is a plain `def` now that it reads more (five queries for every class together, whatever the number of classes).
+
+Checked in a browser on a clean local stack with six made-up classes: today's lesson, a next lesson, a last lesson, no plan, a class with nothing made, a class with no list, 5 to approve, "Average 83% on 18 papers · 3 under 70%", and "90% on 1 paper". Not looked at on Brian's real account. Typed-only columns (an IXL score, a lab) are never the last graded sheet: only a sheet with approved papers is. Tests: `tests/test_class_folders.py` (12), `dashboard/tests/classCard.test.mjs` (3).
+
 ## Phase 155 — Answer boxes in tables, and slides read as the class got them (2026-12-03)
 
 Brian set up his 6th grade "Lesson 3 Animal Body Systems (6.LS.4)" slides on Grade from Classroom and Lulia said it "found no empty boxes for students to type in on these slides." Every place to type on those slides is a yellow table cell, and Lulia read a table as one block of text, so an empty cell was never a box. The file Lulia was given also had answers typed into nearly every cell after the class got its copies (Drive's revision 1078 on 12/02), while the copies were made on 12/01 from revision 3.

@@ -1,18 +1,46 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle, FileText, FolderOpen, Loader2, Plus, Users } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CheckCircle, FolderOpen, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { apiError, materialKind } from '@/components/calendar/calendarShared';
+import { gradedLine, lessonLine, nothingYet, studentsWord } from '@/lib/classCard.mjs';
+import { apiError, iso, materialKind } from '@/components/calendar/calendarShared';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' };
 
-function Stat({ Icon, value, label, color }) {
+/** One line of a class card: what it is about on the left, what it says on the right. */
+function Fact({ Icon, color, label, children }) {
   return (
-    <span className="flex items-center gap-1.5 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-      <Icon className="w-3.5 h-3.5" style={{ color }} />
-      <b style={{ color: 'var(--text-dark)' }}>{value}</b> {label}
-    </span>
+    <div className="flex items-start gap-2 text-[12.5px]">
+      <Icon className="w-3.5 h-3.5 mt-[3px] shrink-0" style={{ color }} />
+      <dt className="w-[92px] shrink-0 font-bold" style={{ color: 'var(--text-mid)' }}>{label}</dt>
+      <dd className="flex-1 min-w-0" style={{ color: 'var(--text-dark)' }}>{children}</dd>
+    </div>
+  );
+}
+
+/** Where the class is this week and how its last graded sheet went. */
+function ClassFacts({ c }) {
+  if (nothingYet(c)) {
+    return <p className="mt-3 text-[12.5px]" style={{ color: 'var(--text-light)' }}>Nothing made for this class yet.</p>;
+  }
+  const lesson = lessonLine(c.lesson);
+  const graded = gradedLine(c.last_graded);
+  return (
+    <dl className="mt-3 space-y-1.5">
+      <Fact Icon={CalendarDays} color="var(--teal)" label={lesson.label}>
+        <span className="block truncate" title={lesson.none ? undefined : lesson.text} style={lesson.none ? { color: 'var(--text-light)' } : undefined}>{lesson.text}</span>
+      </Fact>
+      {graded && (
+        <Fact Icon={CheckCircle} color="var(--sage)" label={graded.label}>
+          <span className="block truncate" title={graded.title}>{graded.title}</span>
+          <span className="block" style={{ color: 'var(--text-mid)' }}>
+            {graded.result}
+            {graded.under && <> · <b className="whitespace-nowrap" style={{ color: 'var(--amber)' }}>{graded.under}</b></>}
+          </span>
+        </Fact>
+      )}
+    </dl>
   );
 }
 
@@ -60,7 +88,8 @@ export default function ClassesPage() {
   const [error, setError] = useState(null);
 
   const load = useCallback(() => {
-    apiFetch('/api/v1/class-folders').then(setData).catch((e) => setError(apiError(e)));
+    // the teacher's own date: "today" on the server is a different day for part of every evening
+    apiFetch(`/api/v1/class-folders?today=${iso(new Date())}`).then(setData).catch((e) => setError(apiError(e)));
   }, []);
   useEffect(load, [load]);
 
@@ -102,17 +131,13 @@ export default function ClassesPage() {
                 </span>
                 <div className="flex-1 min-w-0">
                   <h2 className="font-serif text-[19px] leading-tight truncate" style={{ color: 'var(--text-dark)' }}>{c.name}</h2>
-                  <p className="text-[12.5px]" style={{ color: 'var(--text-light)' }}>Grade {c.grade_level} · {c.subject}{c.period ? ` · Period ${c.period}` : ''}</p>
+                  <p className="text-[12.5px]" style={{ color: 'var(--text-light)' }}>Grade {c.grade_level} · {c.subject}{c.period ? ` · Period ${c.period}` : ''} · {studentsWord(c.students)}</p>
                 </div>
                 {c.waiting > 0 && (
                   <span className="text-[11px] font-bold rounded-full px-2.5 py-1 shrink-0" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}>{c.waiting} to approve</span>
                 )}
               </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3">
-                <Stat Icon={FileText} value={c.materials} label={c.materials === 1 ? 'sheet' : 'sheets'} color="var(--coral)" />
-                <Stat Icon={Users} value={c.students} label={c.students === 1 ? 'student' : 'students'} color="var(--teal)" />
-                <Stat Icon={CheckCircle} value={c.approved} label="approved" color="var(--sage)" />
-              </div>
+              <ClassFacts c={c} />
             </Link>
           ))}
         </div>

@@ -3,17 +3,21 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 import pytest
+from psycopg2.extras import Json
 
 fitz = pytest.importorskip("fitz")
 pytest.importorskip("segno")
 pytest.importorskip("zxingcpp")
 
 from src.lms_agents.crews import grading_crew  # noqa: E402
-from src.lms_agents.routers.class_folder import gradebook_csv, keep_current, safe_cell  # noqa: E402
+from src.lms_agents.routers.class_folder import (  # noqa: E402
+    gradebook_csv, keep_current, lesson_now, safe_cell, school_week, sheet_result,
+)
+from tests.test_gradebook import _book, _paper  # noqa: E402
 from tests.test_print_for_class import _master, _print, _roster, _sql, _stack, _view  # noqa: E402
 from tests.test_scan_batches import API, _auth, _new_assignment, _new_class, _register, _scan  # noqa: E402
 
@@ -113,8 +117,101 @@ def test_another_teacher_cannot_open_a_folder(school):
 
 
 # ---------------------------------------------------------------------------
+# What a class card says (Phase 156)
+# ---------------------------------------------------------------------------
+def _card(t, class_id, **params):
+    return next(c for c in _get(t, "", **params).json()["classes"] if c["class_id"] == class_id)
+
+
+def test_a_class_card_names_the_lesson_the_class_is_on(school):
+    a, fifth = school["a"], school["fifth"]
+    assert _card(a, fifth, today="2027-03-10")["lesson"] is None
+    week = [{"day": day, "title": title} for day, title in (("mon", "Count on"), ("wed", "Make ten"), ("fri", "Doubles"))]
+    plan = "INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data) " \
+           "VALUES (%s::uuid, %s::uuid, 'week', %s, %s, %s)"
+    _sql(plan, fifth, a["teacher_id"], "2027-03-08", "complete", Json({"daily_plans": week}))
+    _sql(plan, fifth, a["teacher_id"], "2027-03-15", "suggested", Json({"daily_plans": [{"day": "mon", "title": "A preview"}]}))
+
+    assert _card(a, fifth, today="2027-03-10")["lesson"] == {"when": "today", "date": "2027-03-10", "title": "Make ten"}
+    assert _card(a, fifth, today="2027-03-11")["lesson"] == {"when": "next", "date": "2027-03-12", "title": "Doubles"}
+    _sql("INSERT INTO school_calendar (teacher_id, school_year, date, day_type, label) "
+         "VALUES (%s::uuid, '2026-2027', '2027-03-12', 'holiday', 'No school')", a["teacher_id"])
+    assert _card(a, fifth, today="2027-03-11")["lesson"] == {"when": "last", "date": "2027-03-10", "title": "Make ten"}
+    assert _card(a, fifth, today="2027-03-13")["lesson"] is None      # a Saturday looks at the coming week; a preview is not a plan
+    assert _card(a, school["sixth"], today="2027-03-10")["lesson"] is None
+    assert _get(a, "", today="March 10").status_code == 422
+
+
+def test_a_class_card_says_how_the_last_graded_sheet_went(school):
+    a = school["a"]
+    cid = _new_class(a)
+    kids = _roster(a, cid, [(1, "Ava"), (2, "Ben"), (3, "Cy")])
+    card = _card(a, cid)
+    assert (card["students"], card["waiting"], card["last_graded"]) == (3, 0, None) and "approved" not in card
+
+    old, new = _new_assignment(a["teacher_id"], cid), _new_assignment(a["teacher_id"], cid)
+    _sql("UPDATE assignments SET title = 'Doubles' WHERE assignment_id = %s::uuid", new)
+    _paper(old, cid, kids[1], [(1, 4)], approved=True)
+    _sql("UPDATE submissions SET approved_at = '2026-11-10' WHERE assignment_id = %s::uuid", old)
+    _paper(new, cid, kids[1], [(4, 4)], approved=True)
+    _paper(new, cid, kids[2], [(2, 4)], approved=True)
+    _paper(new, cid, kids[3], [(0, 4)], approved=False)               # a draft is not a grade yet
+    card = _card(a, cid)
+    last = card["last_graded"]
+    assert (last["assignment_id"], last["title"], card["waiting"]) == (new, "Doubles", 1)
+    assert (last["average"], last["papers"], last["under"]) == (75.0, 2, 1)
+    assert last["approved_at"] == "2026-11-20T00:00:00+00:00"
+
+    # The gradebook's own rules: a score the teacher types over a paper counts instead, and an excuse counts nothing.
+    put = lambda body: httpx.put(f"{API}/api/v1/gradebook/classes/{cid}/marks", headers=_auth(a), json=body, timeout=15)  # noqa: E731
+    assert put({"column": f"s:{new}", "student_id": kids[2], "status": "score", "points": 3}).status_code == 200
+    last = _card(a, cid)["last_graded"]
+    assert (last["average"], last["papers"], last["under"]) == (87.5, 2, 0)
+    column = next(c for c in _book(a, cid, term_id="all")["columns"] if c["key"] == f"s:{new}")
+    assert column["average"] == last["average"]
+    assert put({"column": f"s:{new}", "student_id": kids[1], "status": "excused"}).status_code == 200
+    last = _card(a, cid)["last_graded"]
+    assert (last["average"], last["papers"]) == (75.0, 1)
+    assert cid not in [c["class_id"] for c in _get(school["b"], "").json()["classes"]]      # another teacher sees none of it
+
+
+# ---------------------------------------------------------------------------
 # No database
 # ---------------------------------------------------------------------------
+def test_the_card_looks_at_this_week_or_the_coming_one_at_the_weekend():
+    assert school_week(date(2026, 12, 2)) == date(2026, 11, 30)       # a Wednesday
+    assert school_week(date(2026, 11, 30)) == date(2026, 11, 30)
+    assert school_week(date(2026, 12, 5)) == school_week(date(2026, 12, 6)) == date(2026, 12, 7)
+
+
+def test_the_card_names_todays_lesson_else_the_next_else_the_last():
+    monday = date(2026, 11, 30)
+    lessons = {"2026-11-30": {"title": "Count on"}, "2026-12-02": {"title": "Make ten"}, "2026-12-04": {"title": ""}}
+    assert lesson_now(lessons, set(), date(2026, 12, 2), monday) == {"when": "today", "date": "2026-12-02", "title": "Make ten"}
+    assert lesson_now(lessons, set(), date(2026, 12, 1), monday)["title"] == "Make ten"
+    assert lesson_now(lessons, set(), date(2026, 12, 3), monday) == {"when": "next", "date": "2026-12-04", "title": "Lesson"}
+    assert lesson_now(lessons, {"2026-12-04"}, date(2026, 12, 3), monday) == {"when": "last", "date": "2026-12-02", "title": "Make ten"}
+    assert lesson_now(lessons, {"2026-12-02"}, date(2026, 12, 2), monday)["when"] == "next"      # no lesson on a day off
+    assert lesson_now({}, set(), date(2026, 12, 2), monday) is None
+    assert lesson_now({"2026-12-09": {"title": "Next week"}}, set(), date(2026, 12, 2), monday) is None
+
+
+def _scan_paper(student, earned, possible=10, approved=True, day=1):
+    return {"student_id": student, "status": "graded", "approved_at": datetime(2026, 11, 20) if approved else None,
+            "created_at": datetime(2026, 11, day), "earned": earned, "possible": possible}
+
+
+def test_a_sheets_result_counts_what_the_gradebook_counts():
+    papers = [_scan_paper("a", 10), _scan_paper("b", 7), _scan_paper("c", 6.96), _scan_paper("d", 2, approved=False)]
+    assert sheet_result(papers, {}, 10.0) == {"average": 79.9, "papers": 3, "under": 0}           # 69.6 shows as 70
+    assert sheet_result(papers[3:], {}, 10.0) is None                                              # drafts only
+    typed = {"status": "score", "points": 5, "updated_at": datetime(2026, 11, 21)}
+    assert sheet_result(papers, {"a": typed}, 10.0) == {"average": 63.2, "papers": 3, "under": 1}
+    assert sheet_result(papers, {"a": {"status": "excused"}, "e": {**typed, "points": 9}}, 10.0)["papers"] == 3
+    stale = {**typed, "updated_at": datetime(2026, 10, 1)}                                         # typed before the paper came in
+    assert sheet_result(papers[:1], {"a": stale}, 10.0) == {"average": 100.0, "papers": 1, "under": 0}
+
+
 def _row(aid, source=None, version=1, template="worksheet", day=1, **extra):
     return {"assignment_id": aid, "source_id": source, "version": version, "output_template_id": template,
             "created_at": datetime(2026, 11, day), **extra}
