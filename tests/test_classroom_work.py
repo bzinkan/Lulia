@@ -687,6 +687,7 @@ def test_the_gradebook_links_each_students_own_copy(room):
     google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full(), state="CREATED"),
                                  _kid(3, "Cy Reed", _full())])
     _grade(room, "sub1")
+    _detail(room)                                            # Lulia asks Classroom who turned it in (Phase 159)
     book = room["client"].get(f"/api/v1/gradebook/classes/{room['class_id']}", params={"term_id": "all"}).json()
     column = next(c for c in book["columns"] if c.get("assignment_id") == google.assignment_id)
     assert column["classroom"] is True
@@ -703,6 +704,55 @@ def test_the_gradebook_links_each_students_own_copy(room):
                         "classroom_url": "https://classroom.google.com/c/1/a/2", "status": "found"}
     assert ask(3).json()["turned_in"] is True
     assert ask(2, str(uuid.uuid4())).status_code == 404               # a sheet never graded from Classroom
+
+
+def _book_cells(room, google):
+    book = room["client"].get(f"/api/v1/gradebook/classes/{room['class_id']}", params={"term_id": "all"}).json()
+    column = next(c for c in book["columns"] if c.get("assignment_id") == google.assignment_id)
+    return book, column, {s["class_number"]: s["cells"][column["key"]] for s in book["students"]}
+
+
+def test_only_a_student_who_did_not_turn_it_in_is_missing(room):
+    """Phase 159: Brian's gradebook marked 20 students Missing on a Classroom assignment that 17 had turned in, because
+    Lulia had graded 3 copies. A student is missing there only when Classroom said they had not turned it in."""
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full(), state="CREATED"),
+                                 _kid(3, "Cy Reed", _full())])
+    _grade(room, "sub1")
+    _, column, cells = _book_cells(room, google)
+    # Before Lulia has asked Classroom who turned it in, nobody is called missing.
+    assert cells[2] == {"state": "empty"} and cells[3] == {"state": "empty"}
+    _detail(room)
+    book, column, cells = _book_cells(room, google)
+    assert cells[1]["state"] == "ready" and cells[2] == {"state": "missing", "auto": True}
+    assert cells[3] == {"state": "turned_in"}
+    assert column["to_grade"] == 1 and "turned_in" not in column
+    assert book["summary"]["missing"] == 1
+    rows = room["client"].get(f"/api/v1/gradebook/classes/{room['class_id']}/missing.xlsx", params={"term_id": "all"})
+    assert rows.status_code == 200
+    # Ben turns it in, and Cy leaves the course: the next look at Classroom says so.
+    google.students[1]["state"] = "TURNED_IN"
+    del google.students[2]
+    _detail(room)
+    _, column, cells = _book_cells(room, google)
+    assert cells[2] == {"state": "turned_in"} and cells[3] == {"state": "empty"} and column["to_grade"] == 1
+    # A copy graded takes the place of "turned in".
+    _grade(room, "sub2")
+    _, _, cells = _book_cells(room, google)
+    assert cells[2]["state"] == "ready"
+    # What is kept is Lulia's own student id and a yes or no: no name, no Google id.
+    kept = _sql("""SELECT column_name FROM information_schema.columns WHERE table_name = 'classroom_turn_ins'
+                   ORDER BY ordinal_position""")
+    assert [r[0] for r in kept] == ["assignment_id", "class_id", "student_id", "turned_in", "seen_at"]
+
+
+def test_looking_up_one_students_copy_records_whether_they_turned_it_in(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full(), state="CREATED")])
+    _grade(room, "sub1")
+    r = room["client"].get(f"{BASE}/student-copy", params={
+        "class_id": room["class_id"], "assignment_id": google.assignment_id, "student_id": room["kids"][2]})
+    assert r.status_code == 200 and r.json()["turned_in"] is False
+    _, _, cells = _book_cells(room, google)
+    assert cells[2] == {"state": "missing", "auto": True}
 
 
 @pytest.mark.parametrize("kw, code", [({"points": None}, "no_points"), ({"from_lulia": False}, "not_from_lulia")])

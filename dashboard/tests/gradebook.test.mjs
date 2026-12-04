@@ -71,7 +71,7 @@ test("a student's own Google file is named by its kind, and a Classroom sheet is
   assert.equal(googleFileName('https://docs.google.com/forms/d/abc/viewform'), 'form');
   assert.equal(googleFileName('https://drive.google.com/file/d/abc/view'), 'file');
   assert.equal(googleFileName(null), 'file');
-  assert.equal(teacherMarkWords({ state: 'missing', auto: true }, { classroom: true }), 'No copy graded from Classroom yet.');
+  assert.equal(teacherMarkWords({ state: 'missing', auto: true }, { classroom: true }), 'Not turned in on Classroom.');
 });
 
 test('Missing, Excuse and Clear close the box and say what was kept', () => {

@@ -1455,6 +1455,18 @@ CREATE TABLE IF NOT EXISTS class_games (
 );
 CREATE INDEX IF NOT EXISTS idx_class_games_class ON class_games (class_id, created_at DESC);
 
+-- Who turned a Classroom assignment in, as Lulia last saw it (Phase 159, alembic 0064), for the gradebook: a student
+-- who turned it in but whose copy is not graded yet is not missing. Lulia's own student id only: no name, no Google id.
+CREATE TABLE IF NOT EXISTS classroom_turn_ins (
+    assignment_id UUID NOT NULL REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    student_id UUID NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+    turned_in BOOLEAN NOT NULL,
+    seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (assignment_id, class_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_classroom_turn_ins_class ON classroom_turn_ins (class_id);
+
 -- Which of the state's standards each HMH lesson teaches (Phase 132, alembic 0058): Lulia's match or the teacher's choice.
 CREATE TABLE IF NOT EXISTS class_textbook_standards (
     class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
