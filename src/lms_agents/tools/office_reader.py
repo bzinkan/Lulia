@@ -238,6 +238,50 @@ def word_markdown(body: bytes) -> str:
     return text
 
 
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_V = "{urn:schemas-microsoft-com:vml}"
+
+
+def word_markdown_with_pictures(body: bytes, keep=None, limit: int = 30) -> tuple[str, list[bytes]]:
+    """A .docx as ``word_markdown`` gives it, with ``[picture N]`` where each picture sits in the
+    text, and the pictures' own bytes in that order (Phase 162). ``keep`` says which pictures count
+    (a Word file can hold drawings no browser shows); the others leave no mark."""
+    from docx import Document
+
+    _check_package(body, "unreadable_word", _WORD_UNREADABLE)
+    pictures: list[bytes] = []
+    try:
+        document = Document(io.BytesIO(body))
+        root = document.element.body
+        for node in list(root.iter(_W + "drawing", _W + "pict")):
+            if len(pictures) >= limit:
+                break
+            if any(up.tag in _SILENT for up in node.iterancestors()):     # deleted text, or a shape's second copy
+                continue
+            blip = next(iter(node.iter(_A + "blip")), None)
+            rel = blip.get(_R + "embed") if blip is not None else None
+            if rel is None:
+                data = next(iter(node.iter(_V + "imagedata")), None)
+                rel = data.get(_R + "id") if data is not None else None
+            part = document.part.related_parts.get(rel) if rel else None
+            blob = getattr(part, "blob", None)
+            if not blob or (keep is not None and not keep(blob)):
+                continue
+            pictures.append(blob)
+            marker = node.makeelement(_W + "t", {})
+            marker.text = f" [picture {len(pictures)}] "
+            node.getparent().replace(node, marker)
+        text = "\n\n".join(_Word(document).lines(root))
+    except OfficeFileError:
+        raise
+    except Exception:
+        raise OfficeFileError("unreadable_word", _WORD_UNREADABLE) from None
+    if not text.strip():
+        raise OfficeFileError("unreadable_word", "Choose a Word file with text in it.")
+    return text, pictures
+
+
 # ---------------------------------------------------------------- Excel
 
 _EXCEL_UNREADABLE = "Choose an Excel file (.xlsx) that opens without a password."

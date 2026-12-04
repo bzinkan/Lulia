@@ -310,6 +310,53 @@ def looks_like_own_sheet(text: str) -> bool:
     return bool(_UPLOAD_RE.search(t)) and not _NOT_UPLOAD_RE.search(t)
 
 
+# A quiz the teacher already has in a file, wanted as a Google Form (Phase 162).
+FILE_QUIZ_ACTION = {"type": "file_quiz", "label": "Choose a PDF or Word file", "primary": True}
+_FILE_NOUN = (r"(?:pdfs?|word\s+(?:docs?|documents?|files?)|docx?|"
+              r"(?:a|an|my|this|the|that|our|some|existing|old)\s+(?:docs?|documents?|files?))")
+_FILE_ASK_RE = re.compile(
+    r"\b(?:upload|uploading|attach|import|convert|turn|use|using|from|have|got|take|bring|put|scan)\b[^.?!]{0,70}?\b" + _FILE_NOUN + r"\b"
+    r"|\b" + _FILE_NOUN + r"\b[^.?!]{0,70}?\b(?:into|to|as)\b", re.IGNORECASE)
+_FILE_QUIZ_WORDS = re.compile(r"\b(?:quiz(?:zes)?|tests?|exams?|work\s?sheets?|assessments?|questions)\b", re.IGNORECASE)
+_FILE_LIKE_RE = re.compile(r"\b(?:like|similar|based on|same as)\b", re.IGNORECASE)   # a new one shaped like it, not it
+
+
+def file_request(text: str, google_said: str | None) -> str | None:
+    """What a message asks to be done with a file the teacher has: "form" (make it a Google Form
+    quiz), "either" (a quiz in a file, with no word on where it is going), or None."""
+    t = text or ""
+    if not _FILE_ASK_RE.search(t) or _FILE_LIKE_RE.search(t):
+        return None
+    if google_said == "form":
+        return "form"
+    if google_said or not _FILE_QUIZ_WORDS.search(t) or looks_like_own_sheet(t):
+        return None
+    return "either"
+
+
+def file_quiz_reply(made: dict, drive_on: bool) -> str:
+    """What Lulia says about a quiz it read from the teacher's file: how many questions, whose answers
+    they are, what to look at first, and how it becomes a Form."""
+    count = int(made.get("questions") or 0)
+    many = count != 1
+    text = (f"I read {count} question{'s' if many else ''} from {made.get('file_name') or 'your file'} and kept "
+            f"{'them' if many else 'it'} as printed.")
+    text += {"file": " The answers are the ones in your file.",
+             "both": " Some answers are from your file and I worked out the rest."}.get(
+        made.get("key_from"), " It had no answer key, so I worked out the answers.")
+    pictures = int(made.get("pictures") or 0)
+    if pictures:
+        text += f" {pictures} picture{'s' if pictures != 1 else ''} came over with {'their questions' if pictures != 1 else 'its question'}."
+    numbers = [str(c.get("question")) for c in made.get("check_these") or []]
+    if numbers:
+        listed = numbers[0] if len(numbers) == 1 else ", ".join(numbers[:-1]) + " and " + numbers[-1]
+        text += f" Look at question{'s' if len(numbers) != 1 else ''} {listed} first: the note above the quiz says why."
+    text += " Click any question to change it."
+    if drive_on:
+        return text + " When it looks right, press Google Form and it goes into your Google Drive as a quiz that marks itself."
+    return text + " Google is not switched on here yet, so there is no Form, but it prints and has a Word file."
+
+
 def looks_like_shelf(text: str) -> bool:
     """The teacher wants to see ready-made sheets, not have one made."""
     return bool(_SHELF_RE.search(text or ""))
@@ -815,6 +862,7 @@ async def run_turn(
     illustrate_worksheet: bool = False,
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
+    upload: dict | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -844,6 +892,9 @@ async def run_turn(
         selected = artifact_id if artifact_id and str(artifact_id) in thread["artifact_ids"] else None
         current_id = selected or ctx.get("artifact_id")
         current = artifacts.get(str(current_id)) if current_id else None
+
+        if action == "from_file":       # a quiz the teacher already has, read from their file (Phase 162)
+            return await _file_quiz_turn(conn, cur, teacher_id, thread, ctx, artifacts, upload or {}, client=client)
 
         try:
             picture_ids = chat_pictures.clean_ids(pictures)
@@ -954,6 +1005,31 @@ async def run_turn(
             message = strip_google_words(message)
         google_only = bool(google_said) and only_google_request(message)
 
+        # A quiz the teacher already has in a file (Phase 162): the page opens the upload window. No model
+        # call here, and no grade or subject: the file says what it is.
+        file_ask = file_request(said, google_said) if said and not action and not picture_ids else None
+        if file_ask:
+            for key in ("pending", "pending_topic", "pending_template"):
+                ctx.pop(key, None)
+            if file_ask == "form":
+                text = ("Choose the quiz: a PDF, a Word file or photos of its pages, and its answer key if that is a "
+                        "separate file. I copy the questions as they are printed, take the answers from your key or "
+                        "work them out for you to check, and put the quiz here. From here it is one press to a Google "
+                        "Form that marks itself.")
+                if google_note:
+                    text = ("Choose the quiz: a PDF, a Word file or photos of its pages. I copy the questions as they "
+                            "are printed and put the quiz here to print or save as Word. " + google_note.split(". ")[0] + ".")
+                actions = [dict(FILE_QUIZ_ACTION)]
+            else:
+                text = ("I can do two things with a quiz or worksheet you already have. As a Google Form: I copy the "
+                        "questions and it marks itself online. On paper: it keeps its own look, and I grade it when you "
+                        "scan the stack.")
+                actions = [dict(FILE_QUIZ_ACTION, label="Make it a Google Form"),
+                           dict(OWN_SHEET_ACTION, label="Print and scan it", primary=False)]
+            reply = _message("lulia", text, kind="file_quiz", actions=actions)
+            thread["messages"].append(reply)
+            return _finish(conn, thread, ctx, reply, artifacts)
+
         # Slides (Phase 130): which kind the message asks for, or the one the page chose.
         sheet_named = template_from_text(message)
         slides_kind = create_slides.kind(said, sheet_named=bool(sheet_named)) if message or google_said else None
@@ -1004,7 +1080,8 @@ async def run_turn(
                 "Upload a blank copy, as a PDF or photos of the pages, and its answer key if you have one. It keeps "
                 "its own look. I read the questions, write the key for you to check, and add the code that lets a "
                 "scanned stack be graded.",
-                kind="own_sheet", actions=[dict(OWN_SHEET_ACTION)],
+                kind="own_sheet", actions=[dict(OWN_SHEET_ACTION),
+                                           dict(FILE_QUIZ_ACTION, label="Make it a Google Form instead", primary=False)],
             )
             thread["messages"].append(reply)
             return _finish(conn, thread, ctx, reply, artifacts)
@@ -1749,6 +1826,70 @@ async def run_turn(
         return _finish(conn, thread, ctx, reply, artifacts)
     finally:
         cur.close()
+
+
+async def _file_quiz_turn(conn, cur, teacher_id: str, thread: dict, ctx: dict, artifacts: dict, upload: dict, *,
+                          client=None) -> dict:
+    """A quiz the teacher already has, read from their file and kept as a quiz of this thread (Phase 162).
+    The questions are copied, never written again; a file with no questions gets an offer to write a quiz on
+    what it is about. A file Lulia cannot read is said in plain words, and nothing is stored."""
+    from src.lms_agents.tools import file_quiz
+    from src.lms_agents.tools.assignment_events import record as record_event
+    from src.lms_agents.tools.google_connections import provider_enabled
+
+    files = [(str(name), data) for name, data in upload.get("files") or []]
+    key_files = [(str(name), data) for name, data in upload.get("key_files") or []]
+    shown = ", ".join(name for name, _ in files[:3]) or "a file"
+    thread["messages"].append(_message("teacher", f"Uploaded {shown}", kind="upload"))
+    if not thread.get("title") and files:
+        thread["title"] = _title_for(re.sub(r"\.[A-Za-z0-9]{2,5}$", "", files[0][0]))
+    for key in ("pending", "pending_topic", "pending_template", "pending_picture", "pending_slides", "pending_slides_kind"):
+        ctx.pop(key, None)
+    drive_on = provider_enabled("drive")
+    try:
+        made = await asyncio.to_thread(
+            file_quiz.create, conn, teacher_id=teacher_id, class_id=thread.get("class_id"), files=files,
+            key_files=key_files, grade=str(ctx.get("grade") or ""), subject=str(ctx.get("subject") or ""), client=client)
+    except file_quiz.FileQuizError as exc:
+        reply = _message("lulia", str(exc), kind="info", actions=[dict(FILE_QUIZ_ACTION, label="Choose another file")])
+        thread["messages"].append(reply)
+        return _finish(conn, thread, ctx, reply, artifacts)
+
+    if not made.get("assignment_id"):
+        # Nothing to copy: the file is a reading, notes or a guide. Its topic, in the reader's own few words and
+        # with no student's name in it, is what a quiz can be written on.
+        about = await asyncio.to_thread(chat_pictures.without_names, teacher_id, str(made.get("about") or "")[:200])
+        text = f"I found no questions to copy in {made.get('file_name') or 'that file'}."
+        actions = [dict(FILE_QUIZ_ACTION, label="Choose another file", primary=False)]
+        if about:
+            ctx["topic"] = about
+            ctx["template_id"] = "quiz_test"
+            if drive_on:
+                ctx["google"] = "form"
+            text += f" It looks like it is about {about.rstrip('.')}. I can write a quiz on that, in my own words."
+            actions.insert(0, {"type": "make", "template_id": "quiz_test", "label": "Write a quiz on it", "primary": True})
+        else:
+            text += " Upload the quiz itself, or say what the quiz should be on."
+        reply = _message("lulia", text, kind="file_quiz", actions=actions)
+        thread["messages"].append(reply)
+        return _finish(conn, thread, ctx, reply, artifacts)
+
+    new_id = str(made["assignment_id"])
+    record_event("from_file", assignment_id=new_id, teacher_id=teacher_id, conn=conn, thread_id=thread["thread_id"],
+                 questions=made.get("questions"), key_from=made.get("key_from"), pictures=made.get("pictures"))
+    thread["artifact_ids"].append(new_id)
+    ctx["artifact_id"] = new_id
+    ctx["template_id"] = "quiz_test"
+    ctx["topic"] = made.get("title") or ctx.get("topic")
+    ctx.pop("file", None)
+    if drive_on:
+        ctx["google"] = "form"
+    actions = ([{"type": "google", "kind": "form", "assignment_id": new_id, "label": GOOGLE_BUTTONS["form"], "primary": True}]
+               if drive_on else [])
+    reply = _message("lulia", file_quiz_reply(made, drive_on), kind="from_file", artifact_id=new_id, actions=actions)
+    thread["messages"].append(reply)
+    artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+    return _finish(conn, thread, ctx, reply, artifacts)
 
 
 def _set_no_standards(ctx: dict, on: bool) -> None:

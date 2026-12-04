@@ -26,7 +26,7 @@ function Actions({ actions, busy, onAction }) {
           onClick={() => onAction(primary)}
           className="action-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
         >
-          {primary.type === 'own_sheet' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />} {primary.label}
+          {primary.type === 'own_sheet' || primary.type === 'file_quiz' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />} {primary.label}
         </button>
       )}
       {others.map((a) => (

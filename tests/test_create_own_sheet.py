@@ -45,7 +45,8 @@ def test_asking_to_upload_opens_the_window_and_makes_nothing(world, monkeypatch)
     monkeypatch.setattr(orch, "intent_llm", lambda *a, **k: pytest.fail("no model call is needed"))
     out = turn(message="upload my worksheet", class_id=CLASS_ID)
     msg = out["message"]
-    assert msg["kind"] == "own_sheet" and msg["actions"] == [orch.OWN_SHEET_ACTION]
+    assert msg["kind"] == "own_sheet" and msg["actions"][0] == orch.OWN_SHEET_ACTION
+    assert [a["type"] for a in msg["actions"]] == ["own_sheet", "file_quiz"]       # and the other road, to a Google Form (Phase 162)
     assert "blank copy" in msg["text"] and "keeps its own look" in msg["text"]
     assert not world["enqueued"] and not world["refined"] and not world["used"]
     assert "topic" not in out["context"] and out["artifact"] is None

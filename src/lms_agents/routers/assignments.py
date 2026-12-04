@@ -1264,7 +1264,8 @@ async def share_assignment(
     Unsharing flips it back to private (copies others already made are unaffected)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, status, title, questions, file_paths, output_template_id FROM assignments WHERE assignment_id = %s",
+        "SELECT teacher_id, status, title, questions, file_paths, output_template_id, work_order FROM assignments "
+        "WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1275,6 +1276,9 @@ async def share_assignment(
     if req.make_public and row.get("output_template_id") == "own_sheet":   # a teacher's own sheet may be bought: it stays theirs
         cur.close()
         return JSONResponse({"error": "Your own worksheets stay private to you."}, status_code=409)
+    if req.make_public and isinstance(row.get("work_order"), dict) and row["work_order"].get("source") == "teacher_file":
+        cur.close()                                 # read from a file the teacher uploaded: it may be a publisher's
+        return JSONResponse({"error": "A quiz read from your own file stays private to you."}, status_code=409)
     if req.make_public:
         if not req.owns_rights:
             cur.close()

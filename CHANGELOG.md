@@ -5,6 +5,32 @@
 - Review updates the displayed points and percentage when a teacher saves a different grade. In the Gradebook, Edit grades for the class can apply one score or full credit to every current student on an assignment.
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 162 — A PDF or Word quiz becomes a Google Form (2026-12-04)
+
+Brian, on Create: "I want to upload a pdf or word doc to create a google forms quiz." Lulia could not: a worksheet a teacher uploads is kept only to print and scan, and a Google Form could only be made from a sheet Lulia wrote. Typed into Create, his sentence made a quiz on the topic "upload a pdf or word doc".
+
+- **Where.** Under "Already have a worksheet or a quiz?" on Create's first screen: Make a Google Form from a file. A message that names a file and a Google Form opens the same window, with no model call (`create_orchestrator.file_request`). A quiz in a file with no word on where it is going gets both roads as buttons: a Google Form, or print and scan. The own-worksheet reply names the Form road too.
+- **What is read.** A PDF, a Word file (.docx) or photos of the pages, up to 10 pages and 20 MB, and an answer key if it is a separate file. One call copies the questions as printed (`tools/file_quiz.py`): words, choices, answers, points, and the picture or table a question needs. Matching becomes one question an item, lettered parts one question each, true or false a two-choice question, "select all that apply" its own kind. Nothing is rewritten.
+- **Whose answers.** The key in the file, the key file beside it, or Lulia's. Lulia's are checked once more by text, and what it doubts, a question with no answer, an answer that is not one of the choices and a picture it could not bring over are listed above the quiz and named in the reply. The trust line says "From your file · answers from its key" or "· Lulia worked out the answers".
+- **Pictures and tables.** A picture is cut from the page. The reader's box is only a guess, so the cut grows to hold every picture or drawing the box mostly covers. A Word file's picture is taken as it is, by the `[picture N]` mark its place gets in the text (`office_reader.word_markdown_with_pictures`). They are kept privately and drawn by a new `file_picture` visual, so the page, its PDF, Word and PowerPoint copies and the Form all show them. A Word table a question needs is drawn as a table.
+- **What it is afterwards.** An ordinary quiz of the thread (`quiz_test`, the whole content stored), with Google Form first under Save to. Click a question to change it, change it by message, check the key, print it. The Form is the Form any quiz gets.
+- **On the Form.** A question that asks for a sentence is always left for the teacher to mark. A select-all question is a checkbox question, marked only when the key names every right box (this holds for every Form, not only these). A key with no answer never marks a student wrong.
+- **A file with no questions** (notes, a reading) stores nothing. Lulia says so, says what it is about, and offers to write a quiz on that in its own words.
+
+What a reviewer should know:
+
+- The quiz is marked as the teacher's file (`work_order.source = 'teacher_file'`). It is never shared with other teachers (409, as for an own worksheet) and is not written into the class's history of what Lulia made.
+- Words from a file are stored the way typed words are (`sheet_editor.clean_text`), since the templates print question text as stored.
+- A refine may only copy a file picture the sheet already has; `picture_uri` reads only keys of its own shape.
+- `POST /create/turns/file` is a Create turn (action `from_file`): a file Lulia cannot read is a reply in the thread. A teacher has 25 readings a day (`FILE_QUIZ_DAILY_READS`).
+- No migration, no new job. One model call a file, and a second, small one when Lulia worked out answers.
+
+Checked: with the real model on a local stack, a two-page text PDF (12 questions and both pictures in 21 s), the same with a key page and with the key as a separate file (answers from the key), a crooked grey scan of it (same 12 questions, pictures cut from guessed boxes), a Word file with a picture and a table (7 questions in 13 s) and a page of notes (no questions, 2 s). Every answer was right. In a browser: the button, the typed request, both uploads, the quiz in the pane with Google Form first, a change by message that kept both pictures, and a refused share.
+
+Not checked: a real teacher's file; the Form in real Google (the local stack has no Google account); a file near the 10-page limit.
+
+Tests: `tests/test_file_quiz.py` (46), `dashboard/tests/fileQuiz.test.mjs` (4).
+
 ## Phase 161 — A change that is asked for is made, or the teacher is told it was not (2026-12-04)
 
 On Create, Brian pasted a picture of a coordinate grid from his sheet and wrote "use the full width of the sheet. make the grid and grid boxes bigger students should see all 4 quadrants with the origin centered". Lulia answered "Done. Changed question 4. This is v2", and v2 looked the same as v1. Three causes. A first pass fixed them for a coordinate grid only; Brian read its list of what was left and said it was not all fixed, so the same request now works for every drawing, for the page's print and for room to work.

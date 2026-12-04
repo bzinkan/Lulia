@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Send, Loader2, Plus, FileText, Upload, CalendarCheck, Presentation, LayoutGrid, ChevronDown } from 'lucide-react';
+import { Send, Loader2, Plus, FileText, FileUp, Upload, CalendarCheck, Presentation, LayoutGrid, ChevronDown } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
@@ -16,6 +16,8 @@ import { useClassroomDraftAvailability } from '@/components/integrations/Classro
 import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
+import FileQuizUpload from '@/components/create/FileQuizUpload';
+import { opensUpload } from '@/lib/fileQuiz.mjs';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
@@ -66,6 +68,8 @@ export default function CreatePage() {
   const [savingLevel, setSavingLevel] = useState(false);
   const [bringing, setBringing] = useState(false);
   const [brought, setBrought] = useState(null);
+  // Phase 162: a quiz the teacher already has in a file. It is read into this thread, for a Google Form.
+  const [fromFile, setFromFile] = useState(false);
   const listRef = useRef(null);
   const initialized = useRef(false);
   const selection = useRef(0);
@@ -246,6 +250,28 @@ export default function CreatePage() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [artifactId, artifacts[artifactId]?.status, statusRefresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What a turn answered with, put on the page: the thread, its reply and the thing it made.
+  function takeTurn(r) {
+    setThreadId(r.thread_id); setThreadTitle(r.title); setThreadClassId(r.class_id);
+    setContext(r.context || {});
+    setNoStandards(!!r.context?.no_standards);      // said in the message, or turned off by a code the teacher typed
+    setArtifacts((prev) => ({ ...prev, ...(r.artifacts || {}) }));
+    setMessages((prev) => [...prev, r.message]);
+    if (r.message?.artifact_id) {
+      setArtifactId(r.message.artifact_id);
+      setSheetOpen(true);
+    }
+  }
+
+  // The upload window read a file (Phase 162): its turn is taken like a typed one.
+  function takeFileTurn(r, names) {
+    setError(null);
+    setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'teacher', text: `Uploaded ${names}` }]);
+    takeTurn(r);
+    try { window.localStorage.setItem(LAST_THREAD_KEY, r.thread_id); } catch { /* ignore */ }
+    setRevision(n => n + 1);
+  }
+
   async function sendTurn(body) {
     if (operationBusy.current || opening) return;
     operationBusy.current = true;
@@ -264,16 +290,9 @@ export default function CreatePage() {
         }),
       });
       if (token !== selection.current) return;
-      setThreadId(r.thread_id); setThreadTitle(r.title); setThreadClassId(r.class_id);
-      setContext(r.context || {});
-      setNoStandards(!!r.context?.no_standards);      // said in the message, or turned off by a code the teacher typed
-      setArtifacts((prev) => ({ ...prev, ...(r.artifacts || {}) }));
-      setMessages((prev) => [...prev, r.message]);
-      if (r.message?.artifact_id) {
-        setArtifactId(r.message.artifact_id);
-        setSheetOpen(true);
-      }
+      takeTurn(r);
       if (r.message?.kind === 'own_sheet') setBringing(true);
+      if (opensUpload(r.message)) setFromFile(true);
       if (r.message?.kind === 'save_class' && r.class_id) {
         await refreshClasses?.();
         if (token !== selection.current) return;
@@ -338,6 +357,7 @@ export default function CreatePage() {
     if (action.type === 'slides' || action.type === 'student_slides') return sendTurn({ message: action.label, action: action.type });
     if (action.type === 'save_class') return sendTurn({ action: 'save_class' });
     if (action.type === 'own_sheet') { setBringing(true); return undefined; }
+    if (action.type === 'file_quiz') { setFromFile(true); return undefined; }
     // A Google button in the thread: open that material and press its Google button.
     if (action.type === 'google' && action.assignment_id) {
       setArtifactId(action.assignment_id);
@@ -569,10 +589,14 @@ export default function CreatePage() {
           {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
             <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
           </div>}
-          {fresh && <div className="cw-starters cw-own"><strong>Already have a worksheet?</strong>
+          {fresh && <div className="cw-starters cw-own"><strong>Already have a worksheet or a quiz?</strong>
             <div>
               <button type="button" disabled={busy} onClick={() => setBringing(true)}><Upload size={13} aria-hidden="true" /> Upload my own worksheet</button>
               <span>It keeps its look, and Lulia grades it when you scan the stack.</span>
+            </div>
+            <div>
+              <button type="button" disabled={busy} onClick={() => setFromFile(true)}><FileUp size={13} aria-hidden="true" /> {driveOn ? 'Make a Google Form from a file' : 'Bring in a quiz from a file'}</button>
+              <span>{driveOn ? 'A PDF or Word quiz becomes a Google Form that marks itself.' : 'Lulia copies the questions from a PDF or Word file.'}</span>
             </div>
           </div>}
         </section>
@@ -614,6 +638,11 @@ export default function CreatePage() {
           </section>
         </aside>
       </div>
+
+      {fromFile && (
+        <FileQuizUpload threadId={threadId} classId={(threadId ? threadClassId : activeClassId) || ''} googleOn={driveOn}
+          onClose={() => setFromFile(false)} onTurn={takeFileTurn} />
+      )}
 
       {bringing && (
         <OwnSheetUpload classId={(threadId ? threadClassId : activeClassId) || ''} chooseClass
