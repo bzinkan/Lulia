@@ -3,14 +3,16 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, Printer, ScanLine, Upload, Users,
+  ArrowLeft, CalendarDays, CheckCircle, ChevronRight, FileText, Loader2, ScanLine, Upload, Users,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { fromClassFolder } from '@/lib/materialView.mjs';
 import { useClassContext } from '@/components/ClassContext';
-import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import ClassListEditor from '@/components/classes/ClassListEditor';
+import ClassMaterials from '@/components/classes/ClassMaterials';
+import MaterialBadge from '@/components/MaterialBadge';
+import { inLessonOrder } from '@/lib/materialKinds.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
@@ -28,7 +30,6 @@ const TABS = [
   { id: 'reports', label: 'Reports', Icon: FileText },
   { id: 'students', label: 'Students', Icon: Users },
 ];
-const KINDS = [['all', 'All'], ['sheet', 'Sheets'], ['slides', 'Slides'], ['guide', 'Teacher guides'], ['activity', 'Activities']];
 const panel = { background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' };
 
 function Empty({ children, action }) {
@@ -80,13 +81,14 @@ function Week({ classId }) {
                   ? <p className="font-serif text-[14px] leading-tight mb-1.5" style={{ color: 'var(--text-dark)' }}>{day.lesson.title}</p>
                   : <p className="text-[12px] mb-1.5" style={{ color: 'var(--text-light)' }}>No lesson planned</p>}
                 <ul className="space-y-1">
-                  {day.materials.map((m) => {
-                    const [letter, colour] = materialKind(m.output_template_id, m.delivery);
+                  {inLessonOrder(day.materials).map((m) => {
+                    const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
                     return (
                       <li key={m.assignment_id}>
-                        <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'week')}`} className="flex items-center gap-1.5 text-[12px] hover:underline" style={{ color: 'var(--text-mid)' }}>
-                          <span aria-hidden="true" className="w-4 h-4 rounded flex items-center justify-center text-[9px] font-extrabold text-white shrink-0" style={{ background: colour }}>{letter}</span>
-                          <span className="truncate">{m.title}</span>
+                        <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'week')}`} title={m.title}
+                          className="flex items-center gap-1.5 text-[12px] font-semibold hover:underline" style={{ color: 'var(--text-mid)' }}>
+                          <MaterialBadge kind={kind} size={18} />
+                          <span className="truncate">{label}</span>
                         </Link>
                       </li>
                     );
@@ -101,64 +103,29 @@ function Week({ classId }) {
   );
 }
 
+/** A class's materials as lessons (Phase 154): a card a teaching day with every material of the lesson in it, named
+ * in words with its own icon. Sheets print from here, where the class's sheets are (Phase 153). */
 function Materials({ classId }) {
-  const { data, error, load } = useTabData(`/api/v1/class-folders/${classId}/materials`);
-  const [kind, setKind] = useState('all');
-  const [printing, setPrinting] = useState(null);
   const [bringing, setBringing] = useState(false);
-  if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
-  if (!data) return <Loading />;
-  const items = data.items.filter((i) => kind === 'all' || i.kind === kind);
+  const [changed, setChanged] = useState(0);      // a worksheet of the teacher's own came in: the list reads again
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-1.5 mb-3">
-        {KINDS.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setKind(id)} className="px-3 py-1 rounded-full text-[12.5px] font-bold"
-            style={kind === id ? { background: 'var(--teal)', color: 'white' } : { background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-            {label}
-          </button>
-        ))}
-        <button type="button" onClick={() => setBringing(true)} className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold"
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
+        <p className="flex-1 min-w-[240px] text-[13px]" style={{ color: 'var(--text-mid)' }}>
+          Every page prints with a small code that says which sheet, class and student it is, so a scanned stack grades itself.
+        </p>
+        <button type="button" onClick={() => setBringing(true)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold"
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
           <Upload className="w-3.5 h-3.5" /> Upload my own worksheet
         </button>
         <Link href="/create" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }}>Make something new &rsaquo;</Link>
       </div>
-      {items.length === 0 ? <Empty>Nothing here yet. Print a sheet for this class, or make one on Create.</Empty> : (
-        <ul className="rounded-card overflow-hidden" style={panel}>
-          {items.map((m, index) => {
-            const [letter, colour, label] = materialKind(m.output_template_id, m.delivery);
-            const printable = m.kind === 'sheet';
-            return (
-              <li key={m.assignment_id} className="flex flex-wrap items-center gap-3 px-4 py-2.5" style={index ? { borderTop: '1px solid var(--border)' } : undefined}>
-                <span aria-hidden="true" className="w-8 h-8 rounded-lg flex items-center justify-center text-[13px] font-extrabold text-white shrink-0" style={{ background: colour }}>{letter}</span>
-                <div className="flex-1 min-w-[200px]">
-                  <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'materials')}`} className="text-[14px] font-semibold hover:underline" style={{ color: 'var(--text-dark)' }}>{m.title}</Link>
-                  <div className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
-                    {label}{m.version > 1 ? ` · version ${m.version}` : ''} · {new Date(m.created_at).toLocaleDateString()}
-                    {m.printed ? ' · printed for this class' : ''}
-                  </div>
-                </div>
-                {m.papers > 0 && (
-                  <span className="text-[12px] font-semibold" style={{ color: m.waiting ? 'var(--amber)' : 'var(--green-text)' }}>
-                    {m.papers} {m.papers === 1 ? 'paper' : 'papers'}{m.waiting ? `, ${m.waiting} to approve` : ''}
-                  </span>
-                )}
-                {printable && (
-                  <button type="button" onClick={() => setPrinting(m)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-bold" style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
-                    <Printer className="w-3.5 h-3.5" /> Print
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+      <ClassMaterials classId={classId} reload={changed}
+        hrefFor={(m) => `/assignments/${m.assignment_id}${fromClassFolder(classId, 'materials')}`} />
+      {bringing && (
+        <OwnSheetUpload classId={classId} onClose={() => { setBringing(false); setChanged((n) => n + 1); }}
+          onDone={() => setChanged((n) => n + 1)} />
       )}
-      {printing && (
-        <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={classId}
-          onClose={() => { setPrinting(null); load(); }} />
-      )}
-      {bringing && <OwnSheetUpload classId={classId} onClose={() => { setBringing(false); load(); }} onDone={() => load()} />}
     </div>
   );
 }
@@ -169,7 +136,7 @@ function Scans({ classId }) {
   if (!data) return <Loading />;
   if (data.items.length === 0) {
     return (
-      <Empty action={<Link href="/grading/scan" className="action-primary inline-block mt-3 px-4 py-2 rounded-xl text-[13px] font-bold">Scan a stack</Link>}>
+      <Empty action={<Link href="/grading/scan" className="action-primary inline-block mt-3 px-4 py-2 rounded-xl text-[13px] font-bold">Scan &amp; Grade</Link>}>
         No stacks scanned for this class yet.
       </Empty>
     );
@@ -288,7 +255,7 @@ function Folder({id}) {
           </button>
         )}
         <Link href="/grading/scan" className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold">
-          <ScanLine className="w-4 h-4" /> Scan a stack
+          <ScanLine className="w-4 h-4" /> Scan &amp; Grade
         </Link>
       </header>
 

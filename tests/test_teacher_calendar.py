@@ -251,6 +251,80 @@ class TestDays:
 
         httpx.delete(f"{BASE}/items/{note['item_id']}", headers=_auth(a), timeout=15)
 
+    def test_a_days_sheets_say_whether_they_print_and_whether_they_were_printed(self, teachers, alice_week):
+        """A sheet prints from its day (Phase 153): slides do not, and a sheet printed for this class and then
+        refined still reads as printed. A copy printed for another class is not this class's."""
+        a, _ = teachers
+        tid, cid = a["teacher_id"], alice_week["class_id"]
+        slides = str(uuid.uuid4())
+
+        def run(sql, *args):
+            conn = get_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute(sql, args)
+                conn.commit()
+                cur.close()
+            finally:
+                conn.close()
+
+        def week():
+            r = httpx.get(f"{BASE}/days", headers=_auth(a), timeout=15,
+                          params={"start": MON, "end": FRI, "class_id": cid})
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        def code(assignment_id, class_id, when):
+            run("INSERT INTO sheet_codes (code, teacher_id, assignment_id, version, class_id, created_at) "
+                "VALUES (%s, %s::uuid, %s::uuid, 1, %s::uuid, %s)", uuid.uuid4().hex[:10].upper(), tid, assignment_id,
+                class_id, when)
+
+        run("""INSERT INTO assignments (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
+                                        status, assigned_date, version, work_order)
+               VALUES (%s, %s, %s::uuid, 'Fractions on a Chromebook', 'worksheet', 'html', 'complete', %s, 1, %s)""",
+            slides, cid, tid, TUE, Json({"delivery": "student_slides"}))
+
+        body = week()
+        mon = {m["output_template_id"]: m for m in _day(body, MON)["materials"]}
+        assert (mon["worksheet"]["printable"], mon["worksheet"]["printed_at"]) == (True, None)
+        assert (mon["slide_deck"]["printable"], mon["slide_deck"]["printed_at"]) == (False, None)
+        (tue,) = _day(body, TUE)["materials"]
+        assert (tue["assignment_id"], tue["delivery"], tue["printable"]) == (slides, "student_slides", False)
+
+        code(alice_week["sheet"], str(uuid.uuid4()), "2031-02-27 08:00")          # printed for another class
+        assert {m["output_template_id"]: m for m in _day(week(), MON)["materials"]}["worksheet"]["printed_at"] is None
+
+        code(alice_week["sheet"], cid, "2031-02-28 08:00")                        # the first version, for this class
+        code(alice_week["refined"], cid, "2031-03-02 08:00")                      # and its newest, later
+        sheet = {m["output_template_id"]: m for m in _day(week(), MON)["materials"]}["worksheet"]
+        assert (sheet["assignment_id"], sheet["printed_at"]) == (alice_week["refined"], "2031-02-28")
+
+    def test_student_slides_made_from_a_sheet_are_their_own_and_a_reteach_says_so(self, teachers, alice_week):
+        """Student slides made from a day's sheet are a material of their own, not a newer version of the worksheet,
+        and a worksheet with a job carries it so the day names it (Phase 154)."""
+        a, _ = teachers
+        tid, cid = a["teacher_id"], alice_week["class_id"]
+        slides, reteach = str(uuid.uuid4()), str(uuid.uuid4())
+        conn = get_connection()
+        try:
+            cur = conn.cursor()
+            ins = """INSERT INTO assignments (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
+                                              status, assigned_date, version, source_assignment_id, work_order)
+                     VALUES (%s, %s, %s::uuid, %s, 'worksheet', 'html', 'complete', %s, %s, %s, %s)"""
+            cur.execute(ins, (slides, cid, tid, "Equivalent Fractions", None, 3, alice_week["refined"],
+                              Json({"delivery": "student_slides"})))
+            cur.execute(ins, (reteach, cid, tid, "Reteach: Equivalent Fractions", WED, 1, None, Json({"sheet_job": "reteach"})))
+            conn.commit()
+            cur.close()
+        finally:
+            conn.close()
+        r = httpx.get(f"{BASE}/days", headers=_auth(a), timeout=15, params={"start": MON, "end": FRI, "class_id": cid})
+        assert r.status_code == 200, r.text
+        mon = {(m["output_template_id"], m["delivery"]): m["assignment_id"] for m in _day(r.json(), MON)["materials"]}
+        assert mon[("worksheet", None)] == alice_week["refined"] and mon[("worksheet", "student_slides")] == slides
+        (wed,) = _day(r.json(), WED)["materials"]
+        assert (wed["assignment_id"], wed["job"]) == (reteach, "reteach")
+
     def test_a_break_is_marked_in_one_save_and_weekends_are_left_alone(self, teachers):
         a, b = teachers
         url = f"{API}/api/v1/manager/school-calendar/range"

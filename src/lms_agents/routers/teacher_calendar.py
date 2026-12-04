@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.practice_sites import WEEKDAYS, for_weekday
+from src.lms_agents.tools.print_shelf import can_print
 
 router = APIRouter(prefix="/teacher-calendar", tags=["Teacher Calendar"])
 
@@ -191,28 +192,40 @@ async def calendar_days(
         # Materials dated to a day, plus what was made from them afterwards
         # (a refined version, a slide deck): those rows carry no date of their
         # own. Of each sheet's versions in one format, only the newest shows.
+        # Student slides made from a sheet are a material of their own, not a version of it (Phase 154): a row's
+        # delivery and job are its own, else its parent's of the same format, so a regenerated set stays slides.
+        # A sheet prints from its day (Phase 153): `printed_at` is the first time
+        # any version of it was printed for this class, the print shelf's rule,
+        # so a sheet printed and then edited still reads as printed.
         cur.execute(
             """WITH RECURSIVE fam AS (
-                   SELECT a.assignment_id, a.assignment_id AS root_id, a.assigned_date AS day, 0 AS depth
+                   SELECT a.assignment_id, a.assignment_id AS root_id, a.assigned_date AS day, 0 AS depth,
+                          a.output_template_id AS template,
+                          a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job
                    FROM assignments a
                    WHERE a.class_id = %s AND a.teacher_id = %s::uuid
                      AND a.assigned_date BETWEEN %s AND %s
                  UNION ALL
-                   SELECT c.assignment_id, fam.root_id, fam.day, fam.depth + 1
+                   SELECT c.assignment_id, fam.root_id, fam.day, fam.depth + 1, c.output_template_id,
+                          COALESCE(c.work_order->>'delivery', CASE WHEN c.output_template_id = fam.template THEN fam.delivery END),
+                          COALESCE(c.work_order->>'sheet_job', CASE WHEN c.output_template_id = fam.template THEN fam.job END)
                    FROM assignments c
                    JOIN fam ON c.source_assignment_id = fam.assignment_id
                    WHERE c.teacher_id = %s::uuid AND c.assigned_date IS NULL AND fam.depth < 25
                )
-               SELECT DISTINCT ON (fam.root_id, a.output_template_id)
+               SELECT DISTINCT ON (fam.root_id, a.output_template_id, COALESCE(fam.delivery, ''))
                       a.assignment_id, a.title, a.output_template_id, a.version,
-                      fam.day, a.created_at,
-                      COALESCE(a.work_order->>'delivery', CASE WHEN a.output_template_id = made.output_template_id
-                          THEN made.work_order->>'delivery' END) AS delivery
+                      fam.day, a.created_at, fam.delivery, fam.job,
+                      MIN(code.first) OVER (PARTITION BY fam.root_id, a.output_template_id, COALESCE(fam.delivery, '')) AS printed_at
                FROM fam JOIN assignments a ON a.assignment_id = fam.assignment_id
-               JOIN assignments made ON made.assignment_id = fam.root_id
+               LEFT JOIN LATERAL (
+                   SELECT MIN(sc.created_at) AS first FROM sheet_codes sc
+                   WHERE sc.assignment_id = a.assignment_id AND sc.teacher_id = %s::uuid
+                     AND (sc.class_id = %s OR sc.class_id IS NULL)
+               ) code ON TRUE
                WHERE a.status = 'complete'
-               ORDER BY fam.root_id, a.output_template_id, COALESCE(a.version, 1) DESC, a.created_at DESC""",
-            (str(class_id), teacher_id, first, last, teacher_id),
+               ORDER BY fam.root_id, a.output_template_id, COALESCE(fam.delivery, ''), COALESCE(a.version, 1) DESC, a.created_at DESC""",
+            (str(class_id), teacher_id, first, last, teacher_id, teacher_id, str(class_id)),
         )
         rows = sorted(cur.fetchall(), key=lambda r: r["created_at"])
         for row in rows:
@@ -222,6 +235,9 @@ async def calendar_days(
                 "output_template_id": row["output_template_id"],
                 "version": row["version"],
                 "delivery": row["delivery"],
+                "job": row["job"],      # a reteach, challenge or fluency sheet is named so (Phase 154)
+                "printable": can_print(row["output_template_id"], row["delivery"]),
+                "printed_at": row["printed_at"].date().isoformat() if row["printed_at"] else None,
             })
 
         # What the class's linked Classroom courses have due, as Lulia last read

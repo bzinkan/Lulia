@@ -7,6 +7,9 @@ which day a sheet was for or whether it had been printed. Brian, 2026-12-02: "ra
 Here a sheet is shown once, as its newest version (the calendar's rule: a refined or re-styled copy carries no date
 and belongs to the sheet it came from), the sheets made for one lesson are one line, and each says what has happened
 to it in this class: printed, how many papers are scanned, how many approved.
+
+Since Phase 153 the list is the Materials tab of the class folder, where a teacher looks for a sheet, and a day on the
+Calendar prints its own sheets (``can_print``). The Scan page only reads papers.
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
-# What a student hands in, so what can be printed with a scan code (the Scan page's own list).
+# What a student hands in, so what can be printed with a scan code.
 PRINTABLE = ("worksheet", "quiz_test", "homework_packet", "study_guide", "task_cards", "exit_ticket", "warm_up",
              "own_sheet")
 KIND = {"worksheet": "Worksheet", "exit_ticket": "Exit ticket", "warm_up": "Warm-up", "quiz_test": "Quiz",
@@ -24,6 +27,12 @@ ORDER = {kind: n for n, kind in enumerate(("worksheet", "own_sheet", "homework_p
                                            "quiz_test", "warm_up", "exit_ticket"))}
 _PREFIX = re.compile(r"^\s*(?:exit\s*ticket|warm[\s-]*up|quiz|homework(?:\s*packet)?|study\s*guide|task\s*cards)\s*[:\-–—]\s*",
                      re.I)
+
+
+def can_print(template: Optional[str], delivery: Optional[str] = None) -> bool:
+    """Whether a material shown on its own (a day on the Calendar) gets a Print button: a sheet a student hands in on
+    paper. Student slides are a worksheet given as slides, so they are opened, not printed (the class folder's rule)."""
+    return (template or "") in PRINTABLE and delivery != "student_slides"
 
 
 def topic_of(title: Optional[str]) -> str:

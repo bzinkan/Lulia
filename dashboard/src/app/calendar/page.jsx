@@ -7,13 +7,17 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { ChevronLeft, ChevronRight, Upload, Plus, CalendarX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Upload, Plus, CalendarX, Printer, Check } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { googleRequest, loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import { fromCalendar } from '@/lib/materialView.mjs';
 import { weekNamed } from '@/lib/schoolWeek.mjs';
 import { dayOf, lessonColour } from '@/lib/planAhead.mjs';
+import { dayWords } from '@/lib/printShelf.mjs';
+import MaterialBadge from '@/components/MaterialBadge';
+import { inLessonOrder } from '@/lib/materialKinds.mjs';
+import PrintDialog from '@/components/PrintDialog';
 import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal';
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
 import {
@@ -91,14 +95,47 @@ function LessonCard({ lesson, onOpen }) {
   );
 }
 
-function MaterialRow({ m, week }) {
-  const [letter, color, label] = materialKind(m.output_template_id, m.delivery);
+// A sheet a student hands in prints from its day (Phase 153): its name opens it, Print opens the same window every
+// print uses, and the line under the name says once it has been printed for this class.
+function PrintableRow({ m, week, onPrint }) {
+  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+  const printed = !!m.printed_at;
+  return (
+    <div className="cal-row rounded-[10px] px-2 py-1.5 mb-1.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
+      <Link href={`/assignments/${m.assignment_id}${fromCalendar(week)}`} title={`${label}: ${m.title || ''}`}
+        className="flex items-center gap-2 min-w-0" style={{ color: 'var(--text-dark)' }}>
+        <MaterialBadge kind={kind} size={22} />
+        <span className="min-w-0 flex-1 text-[12px] font-bold truncate hover:underline">{m.title || label}</span>
+      </Link>
+      {/* A day column is narrow beside Lulia's panel, so the line holds one thing: the kind, or that it is printed. */}
+      <div className="flex items-center justify-between gap-2 mt-1">
+        {printed ? (
+          <span className="flex-shrink-0 inline-flex items-center gap-0.5 text-[10px] font-bold" style={{ color: 'var(--green-text)' }}
+            title={`${label}, printed ${dayWords(m.printed_at)}`}>
+            <Check className="w-3 h-3" aria-hidden="true" /> Printed
+          </span>
+        ) : (
+          <span className="min-w-0 truncate text-[10px] font-semibold" style={{ color: 'var(--text-light)' }}>{label}</span>
+        )}
+        <button type="button" onClick={() => onPrint(m)} aria-label={`Print ${label}: ${m.title || ''}`}
+          title={printed ? `Printed ${dayWords(m.printed_at)}. Print it again` : 'Print it for the class'}
+          className="cal-print flex-shrink-0 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+          style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: printed ? 'var(--text-mid)' : 'var(--coral)', cursor: 'pointer' }}>
+          <Printer className="w-3 h-3" aria-hidden="true" /> Print
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function MaterialRow({ m, week, onPrint }) {
+  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+  if (m.printable && onPrint) return <PrintableRow m={m} week={week} onPrint={onPrint} />;
   return (
     <Link href={`/assignments/${m.assignment_id}${fromCalendar(week)}`} title={`${label}: ${m.title || ''}`}
       className="cal-row flex items-center gap-2 rounded-[10px] px-2 py-1.5 mb-1.5"
       style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
-      <span className="w-[22px] h-[22px] rounded-[7px] flex items-center justify-center text-[10px] font-extrabold text-white flex-shrink-0"
-        style={{ background: color }}>{letter}</span>
+      <MaterialBadge kind={kind} size={22} />
       <span className="min-w-0 flex-1">
         <span className="block text-[12px] font-bold truncate">{m.title || label}</span>
         <span className="block text-[10px] font-semibold" style={{ color: 'var(--text-light)' }}>{label}</span>
@@ -136,7 +173,7 @@ function OwnItem({ item, onClick }) {
   );
 }
 
-function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
+function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPrint }) {
   const d = fromIso(day.date);
   const off = day.school && !day.school.is_school_day;
   return (
@@ -183,7 +220,7 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson }) {
           <div className={LABEL} style={{ color: 'var(--text-light)' }}>Materials</div>
           {day.materials.length === 0
             ? <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>Nothing made for this day.</p>
-            : day.materials.map(m => <MaterialRow key={m.assignment_id} m={m} week={iso(mondayOf(d))} />)}
+            : inLessonOrder(day.materials).map(m => <MaterialRow key={m.assignment_id} m={m} week={iso(mondayOf(d))} onPrint={onPrint} />)}
         </div>
       )}
 
@@ -255,7 +292,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
         </div>
       )}
       <div className="flex flex-wrap gap-[3px] mt-1">
-        {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id, m.delivery)[1] }} />)}
+        {day.materials.map(m => <i key={m.assignment_id} className="w-[7px] h-[7px] rounded-full" style={{ background: materialKind(m.output_template_id, m.delivery, m.job)[1] }} />)}
         {day.items.map(it => <i key={it.item_id} className="w-[7px] h-[7px] rounded-full" style={{ background: (ITEM_KIND_BY_ID[it.kind] || ITEM_KIND_BY_ID.event).color }} />)}
         {(day.classroom || []).map((work, i) => <i key={`c${i}`} className="w-[7px] h-[7px] rounded-full" style={{ background: '#25A667' }} />)}
       </div>
@@ -284,6 +321,7 @@ function TeacherCalendar() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [modal, setModal] = useState(null);       // {type: 'item'|'day'|'lesson', day, item?}
+  const [printing, setPrinting] = useState(null); // the sheet whose Print window is open
   const [uploading, setUploading] = useState(false);
   const [parsedCalendar, setParsedCalendar] = useState(null);
   const calUploadRef = useRef(null);
@@ -414,8 +452,8 @@ function TeacherCalendar() {
       <style>{`
         .cal-row, .cal-lesson, .cal-add, .cal-quiet { transition: border-color .15s, box-shadow .15s, color .15s; }
         .cal-row:hover, .cal-lesson:hover { box-shadow: 0 2px 10px var(--shadow); }
-        .cal-add:hover, .cal-quiet:hover { color: var(--coral) !important; border-color: var(--coral) !important; }
-        .cal-row:focus-visible, .cal-lesson:focus-visible, .cal-add:focus-visible, .cal-quiet:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+        .cal-add:hover, .cal-quiet:hover, .cal-print:hover { color: var(--coral) !important; border-color: var(--coral) !important; }
+        .cal-row:focus-visible, .cal-lesson:focus-visible, .cal-add:focus-visible, .cal-quiet:focus-visible, .cal-print:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
       `}</style>
 
       {/* Header */}
@@ -518,7 +556,8 @@ function TeacherCalendar() {
               onAdd={() => setModal({ type: 'item', day })}
               onEditItem={item => setModal({ type: 'item', day, item })}
               onDayType={() => setModal({ type: 'day', day })}
-              onLesson={() => setModal({ type: 'lesson', day })} />
+              onLesson={() => setModal({ type: 'lesson', day })}
+              onPrint={setPrinting} />
           ))}
         </div>
       ) : (
@@ -561,6 +600,10 @@ function TeacherCalendar() {
       {modal?.type === 'lesson' && modal.day.lesson && (
         <LessonModal date={modal.day.date} lesson={modal.day.lesson} className={activeClass?.name} onClose={() => setModal(null)}
           guideId={modal.day.materials.find(m => m.output_template_id === 'teacher_guide')?.assignment_id || null} />
+      )}
+      {printing && (
+        <PrintDialog assignmentId={printing.assignment_id} title={printing.title} defaultClassId={activeClassId}
+          onClose={() => setPrinting(null)} onPrinted={load} />
       )}
       {parsedCalendar && (
         <SchoolCalendarPreviewModal parsed={parsedCalendar} teacherId={teacherId}
