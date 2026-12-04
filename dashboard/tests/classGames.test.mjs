@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  MAX_TEAMS, adjust, award, bingoLine, boardRows, canMake, cardCount, clampCards, cleanState, doneIds, gameLine, lastMove,
-  leaders, left, playAgain, readyFrom, renameTeam, resultLine, scores, setTeamCount, sheetReady, shortDay, stageWords,
-  startState, teamLabel, undo, wayLabel,
+  GAMES, MAX_TEAMS, adjust, award, bingoLine, bingoSize, boardRows, canMake, cardCount, clampCards, cleanState, doneIds,
+  freshCount, gameLine, gameName, gameOf, lastMove, leaders, left, loopCards, loopShare, playAgain, readyFrom, renameTeam,
+  resultLine, roomCards, scores, setTeamCount, sheetReady, shortDay, shownGames, stageWords, startState, stripCount,
+  teamLabel, topUp, totalWith, undo, wayLabel,
 } from '../src/lib/classGames.mjs';
 import { shownTopic } from '../src/lib/materialView.mjs';
 
@@ -130,30 +131,89 @@ const SHEETS = [
   { assignment_id: 'c', ready: 0, squares: 0 },
 ];
 
-test('what the ticked sheets offer is counted for the way the game is played', () => {
+test('the shelf has four games, and a filter leaves the ones it names', () => {
+  assert.deepEqual(GAMES.map((g) => g.id), ['board', 'bingo', 'loop', 'room']);
+  assert.deepEqual(shownGames('paper').map((g) => g.id), ['bingo', 'loop', 'room']);
+  assert.deepEqual(shownGames('laptop').map((g) => g.id), ['board']);
+  assert.deepEqual(shownGames('moving').map((g) => g.id), ['room']);
+  assert.equal(shownGames('all').length, 4);
+  for (const g of GAMES) assert.ok(g.steps.length === 3 && g.line && g.tags.length && g.prints && g.need >= 4, g.id);
+  // A game from before the shelf names only how it was played.
+  assert.equal(gameOf({ way: 'paper' }), 'bingo');
+  assert.equal(gameOf({ game: 'room', way: 'paper' }), 'room');
+  assert.equal(gameOf('laptop'), 'board');
+  assert.equal(gameOf('chess'), 'board');
+  assert.equal(gameName({ game: 'loop' }), 'Loop cards');
+});
+
+test('what the ticked sheets offer is counted for the game that is picked', () => {
+  assert.equal(readyFrom(SHEETS, ['a', 'b'], 'board'), 12);
+  assert.equal(readyFrom(SHEETS, ['a', 'b'], 'bingo'), 8);
+  assert.equal(readyFrom(SHEETS, ['a', 'b'], 'loop'), 8);
   assert.equal(readyFrom(SHEETS, ['a', 'b'], 'laptop'), 12);
-  assert.equal(readyFrom(SHEETS, ['a', 'b'], 'paper'), 8);
-  assert.equal(readyFrom(SHEETS, ['zzz'], 'laptop'), 0, 'a sheet that is not this class\'s counts for nothing');
-  assert.equal(sheetReady(SHEETS[0], 'laptop'), '9 questions');
-  assert.equal(sheetReady(SHEETS[1], 'paper'), '3 bingo squares');
-  assert.equal(sheetReady(SHEETS[2], 'laptop'), 'nothing to read aloud');
+  assert.equal(readyFrom(SHEETS, ['zzz'], 'board'), 0, 'a sheet that is not this class\'s counts for nothing');
+  assert.equal(sheetReady(SHEETS[0], 'board'), '9 questions');
+  assert.equal(sheetReady(SHEETS[1], 'bingo'), '3 bingo squares');
+  assert.equal(sheetReady(SHEETS[1], 'room'), '3 cards');
   assert.equal(sheetReady({ ready: 1, squares: 1 }, 'paper'), '1 bingo square');
+  // A sheet that gives a game nothing is still listed, with the reason the API gives.
+  assert.equal(sheetReady({ ...SHEETS[2], why: 'its questions need the drawing' }, 'board'), 'Nothing to use: its questions need the drawing');
+  assert.equal(sheetReady({ ready: 4, squares: 0 }, 'loop'), 'Nothing to use: its answers are too long for a card');
 });
 
 test('Make waits for something to make a game from, and says what is missing', () => {
-  assert.deepEqual(canMake({ source: 'sheets', way: 'laptop', sheets: SHEETS, picked: ['a'] }), { ok: true, why: '' });
-  assert.equal(canMake({ source: 'sheets', way: 'laptop', sheets: SHEETS, picked: [] }).why, 'Tick at least one sheet.');
-  assert.match(canMake({ source: 'sheets', way: 'laptop', sheets: SHEETS, picked: ['b'] }).why, /needs 4 questions.*have 3/);
-  assert.match(canMake({ source: 'sheets', way: 'paper', sheets: SHEETS, picked: ['a'] }).why, /Bingo needs 8.*have 5/);
-  assert.equal(canMake({ source: 'sheets', way: 'paper', sheets: SHEETS, picked: ['a', 'b'] }).ok, true);
-  assert.equal(canMake({ source: 'fresh', way: 'paper', topic: '  ' }).ok, false);
-  assert.equal(canMake({ source: 'fresh', way: 'paper', topic: 'ratios' }).ok, true, 'Lulia writes it: no sheet is needed');
+  assert.deepEqual(canMake({ source: 'sheets', game: 'board', sheets: SHEETS, picked: ['a'] }), { ok: true, why: '' });
+  assert.equal(canMake({ source: 'sheets', game: 'board', sheets: SHEETS, picked: [] }).why, 'Tick at least one sheet.');
+  assert.match(canMake({ source: 'sheets', game: 'board', sheets: SHEETS, picked: ['b'] }).why, /have 3 questions\. A quiz board needs 4\./);
+  assert.match(canMake({ source: 'sheets', game: 'bingo', sheets: SHEETS, picked: ['a'] }).why, /have 5 bingo squares\. Bingo needs 8\./);
+  assert.match(canMake({ source: 'sheets', game: 'loop', sheets: SHEETS, picked: ['a'] }).why, /have 5 cards\. Loop cards need 8\./);
+  assert.equal(canMake({ source: 'sheets', game: 'bingo', sheets: SHEETS, picked: ['a'], topup: true }).ok, true, 'Lulia writes the rest');
+  assert.equal(canMake({ source: 'sheets', game: 'room', sheets: SHEETS, picked: ['a', 'b'] }).ok, true);
+  assert.equal(canMake({ source: 'words', game: 'bingo', words: 0 }).why, 'Tick at least one word.');
+  assert.match(canMake({ source: 'words', game: 'bingo', words: 5 }).why, /These words make 5 bingo squares\. Bingo needs 8\./);
+  assert.equal(canMake({ source: 'words', game: 'board', words: 5 }).ok, true);
+  assert.equal(canMake({ source: 'fresh', game: 'loop', topic: '  ' }).ok, false);
+  assert.equal(canMake({ source: 'fresh', game: 'loop', topic: 'ratios' }).ok, true, 'Lulia writes it: no sheet is needed');
+});
+
+test('a top-up asks for the rest and never for one question, as the API counts it', () => {
+  assert.deepEqual([0, 7, 13, 15, 16, 30].map((n) => topUp('bingo', n)), [16, 9, 4, 4, 0, 0]);
+  assert.deepEqual([7, 16].map((n) => topUp('loop', n)), [9, 0]);
+  assert.deepEqual([7, 11, 12].map((n) => topUp('room', n)), [5, 4, 0]);
+  assert.deepEqual([0, 3, 11, 12].map((n) => topUp('board', n, 12)), [12, 9, 4, 0]);
+  assert.equal(topUp('board', 2, 99), 18);
+  assert.equal(topUp('board', 1), 11);
+  assert.equal(totalWith('bingo', 7, true), 16);
+  assert.equal(totalWith('bingo', 7, false), 7);
+  assert.equal(totalWith('bingo', 15, true), 19);
+});
+
+test('the cards of a paper game are counted for the class', () => {
+  assert.deepEqual([[30, 24], [16, 24], [40, 0], [40, 3], [40, 99], [8, 8]].map(([n, s]) => loopCards(n, s)), [24, 16, 30, 30, 30, 8]);
+  assert.equal(roomCards(20), 12);
+  assert.equal(roomCards(9), 9);
+  assert.equal(loopShare(16, 24), '16 cards for 24 students, so 8 pairs share a card.');
+  assert.equal(loopShare(23, 24), '23 cards for 24 students, so 1 pair shares a card.');
+  assert.equal(loopShare(24, 24), 'One card each for this class’s 24 students.');
+  assert.equal(loopShare(26, 24), '26 cards for 24 students, so 2 students hold two.');
+  assert.equal(loopShare(8, 30), '8 cards for 30 students, so students share a card in small groups.');
+  assert.match(loopShare(16, 0), /^16 cards\. With more students than cards/);
+  assert.deepEqual([24, 0, 99].map(stripCount), [24, 30, 60]);
+  assert.deepEqual([freshCount('bingo'), freshCount('loop', null, 24), freshCount('loop', null, 0), freshCount('loop', null, 9),
+    freshCount('room'), freshCount('board', 8), freshCount('board', 99)], [16, 20, 16, 12, 12, 8, 20]);
+  assert.deepEqual([7, 8, 16, 24].map(bingoSize), ['', '3 by 3', '4 by 4', '5 by 5']);
 });
 
 test('a game is one plain line in the class\'s list', () => {
-  assert.equal(gameLine({ way: 'laptop', status: 'ready', count: 12, from: 'sheets', sheets: 2 }), 'On my laptop · 12 questions · from 2 sheets');
-  assert.equal(gameLine({ way: 'paper', status: 'ready', count: 16, from: 'fresh' }), 'On paper · 16 questions · written by Lulia');
-  assert.equal(gameLine({ way: 'paper', status: 'writing' }), 'On paper · Lulia is writing the questions');
+  assert.equal(gameLine({ way: 'laptop', status: 'ready', count: 12, from: 'sheets', sheets: 2 }), 'Quiz board · 12 questions · from 2 sheets');
+  assert.equal(gameLine({ way: 'paper', status: 'ready', count: 16, from: 'fresh' }), 'Bingo · 16 questions · written by Lulia');
+  assert.equal(gameLine({ game: 'loop', way: 'paper', status: 'ready', count: 16, from: 'words', sheets: 3 }), 'Loop cards · 16 cards · from this class’s words');
+  assert.equal(gameLine({ game: 'room', status: 'ready', count: 12, from: 'sheets', sheets: 1, kept: 7, topup: 5 }),
+    'Around the room · 12 cards · from 1 sheet, and more Lulia wrote');
+  assert.equal(gameLine({ game: 'bingo', status: 'ready', count: 10, from: 'sheets', sheets: 1, kept: 10, topup: 6, note: 'Lulia couldn’t' }),
+    'Bingo · 10 questions · from 1 sheet', 'the extra questions were never written');
+  assert.equal(gameLine({ way: 'paper', status: 'writing' }), 'Bingo · Lulia is writing the questions');
+  assert.equal(gameLine({ game: 'loop', status: 'writing', topup: 9, kept: 7 }), 'Loop cards · Lulia is writing 9 more questions');
   assert.match(gameLine({ way: 'laptop', status: 'failed' }), /could not be written/);
   assert.equal(bingoLine({ size: 5, answers: 24, calls: 26 }), '5 by 5 cards, with a free square in the middle. 26 questions to call.');
   assert.equal(bingoLine({ size: 4, answers: 16, calls: 16 }), '4 by 4 cards. 16 questions to call.');
@@ -170,5 +230,7 @@ test('the note to the writer never shows on a topic line', () => {
     + 'question has one short answer, a number, a word or a short phrase, and no two questions share an answer; '
     + 'no drawing, table, passage or explain-your-thinking question)';
   assert.equal(shownTopic(`dividing fractions ${note}`), 'dividing fractions');
+  // A top-up names the answers that are taken inside the same brackets.
+  assert.equal(shownTopic(`Cell Theory ${note.slice(0, -1)}; none of these may be an answer again: 1400; nucleus)`), 'Cell Theory');
   assert.equal(shownTopic('dividing fractions'), 'dividing fractions');
 });
