@@ -16,3 +16,14 @@ export function markToSave(value, grade, { pressed = false } = {}) {
   if (pressed || waiting || n !== Number(grade.points_earned)) return n;
   return null;
 }
+
+/** The score shown above the paper, using the teacher's saved gradebook score when there is one. */
+export function reviewTotal({ gradebook, earned, possible, percentage }) {
+  if (gradebook?.status !== 'score') return { earned, possible, percentage };
+  const outOf = gradebook.possible ?? possible;
+  return {
+    earned: gradebook.points,
+    possible: outOf,
+    percentage: outOf > 0 ? Math.round(gradebook.points / outOf * 1000) / 10 : null,
+  };
+}

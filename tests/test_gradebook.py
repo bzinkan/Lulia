@@ -275,13 +275,13 @@ def test_a_paper_can_be_marked_missing_or_given_another_score_and_counted_again(
     kids = _roster(a, cid, [(1, "Ava"), (2, "Ben")])
     sheet = _sheet(a["teacher_id"], cid, "worksheet", "Producers", date(2026, 11, 20))
     blank = _paper(sheet, cid, kids[1], [(0, 9), (0, 9)], approved=True)          # Ava turned in an empty copy
-    draft = _paper(sheet, cid, kids[2], [(5, 9), (6, 9)], approved=False)         # Ben: 11 of 18, waiting in Review
+    draft = _paper(sheet, cid, kids[2], [(5, 8), (6, 8)], approved=False)         # an older copy with fewer points
     key = f"s:{sheet}"
     put = lambda body: httpx.put(f"{BASE}/classes/{cid}/marks", headers=_auth(a), json=body, timeout=15)  # noqa: E731
     review = lambda sid: httpx.get(f"{API}/api/v1/submissions/{sid}/review", headers=_auth(a), timeout=30).json()  # noqa: E731
 
     assert review(draft)["gradebook"] == {"class_id": cid, "column": key, "student_id": kids[2], "status": None,
-                                          "points": None, "possible": None}
+                                          "points": None, "possible": 18}
     assert put({"column": key, "student_id": kids[1], "status": "missing"}).status_code == 200
     assert put({"column": key, "student_id": kids[2], "status": "score", "points": 15}).status_code == 200
     assert put({"column": key, "student_id": kids[2], "status": "score", "points": 40}).status_code == 422   # twice 18 is 36
@@ -292,8 +292,10 @@ def test_a_paper_can_be_marked_missing_or_given_another_score_and_counted_again(
     assert ava["missing"] == [key] and ava["overall"] is None                      # missing counts only when the class says
     assert ben["cells"][key]["state"] == "typed" and ben["cells"][key]["earned"] == 15
     assert ben["cells"][key]["set_aside"]["earned"] == 11 and ben["overall"] == round(15 / 18 * 100, 1)
-    assert review(draft)["gradebook"]["status"] == "score" and review(draft)["gradebook"]["points"] == 15
-    assert review(draft)["earned"] == 11                                           # the paper's own marks are untouched
+    reviewed = review(draft)
+    assert reviewed["gradebook"]["status"] == "score"
+    assert (reviewed["gradebook"]["points"], reviewed["gradebook"]["possible"]) == (15, 18)
+    assert (reviewed["earned"], reviewed["possible"]) == (11, 16)               # the paper's own marks are untouched
     assert review(blank)["gradebook"]["status"] == "missing"
     # The mark was made before the paper came in, as when the student turns in new work: the paper shows.
     _sql("""UPDATE gradebook_marks SET updated_at = '2026-11-18' WHERE student_id = %s::uuid""", kids[1])

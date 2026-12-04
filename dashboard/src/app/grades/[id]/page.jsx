@@ -9,7 +9,7 @@ import { apiFetch } from '@/lib/api';
 import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
-import { markToSave } from '@/lib/reviewMarks.mjs';
+import { markToSave, reviewTotal } from '@/lib/reviewMarks.mjs';
 import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
 function errorText(err) {
@@ -230,12 +230,11 @@ function GradebookScore({ paper, onChanged }) {
   function submit(e) {
     e.preventDefault();
     const value = Number(points);
-    if (points.trim() === '' || Number.isNaN(value) || value < 0) { setError('Type the points, for example 15.'); return; }
+    if (points.trim() === '' || !Number.isFinite(value) || value < 0) { setError('Type the points, for example 15.'); return; }
     save('score', value);
   }
 
-  const said = book.status === 'score' ? <>Gradebook: <b style={{ color: 'var(--text-dark)' }}>{Number(book.points)} of {outOf}</b>, typed by you</>
-    : book.status === 'missing' ? 'Gradebook: marked missing'
+  const said = book.status === 'missing' ? 'Gradebook: marked missing'
       : book.status === 'excused' ? 'Gradebook: excused' : null;
   return (
     <div className="mt-1 text-[12px]" style={{ color: 'var(--text-mid)' }}>
@@ -333,6 +332,8 @@ export default function ReviewPaper() {
 
   const approved = paper.review_state === 'approved';
   const blocked = (paper.blockers || []).length > 0;
+  const total = reviewTotal(paper);
+  const overridden = paper.gradebook?.status === 'score';
   const next = () => router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
 
   return (
@@ -353,8 +354,11 @@ export default function ReviewPaper() {
           {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
         </div>
         <div className="text-right">
-          <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{paper.percentage == null ? '–' : `${paper.percentage}%`}</div>
-          <div className="text-[12px]" style={{ color: 'var(--text-light)' }}>{paper.earned} of {paper.possible} points</div>
+          <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{total.percentage == null ? '–' : `${total.percentage}%`}</div>
+          <div className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+            {total.earned} of {total.possible} points{overridden && ' · Gradebook score'}
+          </div>
+          {overridden && <div className="mt-1 text-[12px]" style={{ color: 'var(--text-mid)' }}>Paper marks · {paper.earned} of {paper.possible}</div>}
           <GradebookScore key={paper.submission_id} paper={paper} onChanged={load} />
         </div>
         <StatePill state={paper.review_state} />

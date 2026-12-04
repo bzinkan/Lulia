@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, storage
 from src.lms_agents.tools import trouble_notes
-from src.lms_agents.tools.gradebook import marks_on_papers, short_words
+from src.lms_agents.tools.gradebook import marks_on_papers, sheet_paper_possible, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
@@ -347,6 +347,8 @@ async def review_submission(
             pass
     # Where this paper's gradebook cell is, and a typed score, missing mark or excuse that covers it (Phase 149).
     book = marks_on_papers(cur, [sub["submission_id"]]).get(sub["submission_id"])
+    if book and book["possible"] is None:
+        book["possible"] = sheet_paper_possible(cur, book["class_id"], sub["assignment_id"])
     cur.close()
     earned = sum(float(q["points_earned"] or 0) for q in questions)
     possible = sum(float(q["points_possible"] or 0) for q in questions)
