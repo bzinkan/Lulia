@@ -697,6 +697,71 @@ _MEASURED_VISUALS = {"clock", "shapes", "pictures"}
 HALF_WIDTH_PX = 430
 TWO_COLUMN_MIN_QUESTIONS = 6
 TWO_COLUMN_MAX_STEM = 90
+# A drawing a teacher asked to be bigger (`visual.size`, Phase 161). It never changes whether a sheet prints two
+# across: on such a sheet a drawing wider than a cell holds takes a row of its own, and the rest stay in pairs.
+ROW_CELL_PX = 310
+# The first question of a sheet sits under the header and whatever prints before the questions (a worked example,
+# a word bank). A full-size drawing there is taller than the room left on page one, so the question would start on
+# page two and page one would be a header and a box. In print only, that one drawing is held to the height that is
+# left (`first_drawing_cap`, an <svg> keeps its shape under a max-height, as in a packet's boxes); on screen, and on
+# every other question, it is the size asked for. The room is worked out from the words, never measured: a Letter
+# page less the tallest header and name bar, the directions, each box by its lines, and the question's own stem and
+# answer line. (A flex column that lets the drawing shrink was tried first: Chromium does not shrink it across a
+# page break, and the drawing printed over the next question.)
+PAGE_PX = 970                   # a Letter page inside its print margins
+HEADER_PX = 170                 # the tallest look's header and name bar, with a title of two lines
+LINE_PX, LINE_CHARS = 21, 88    # a line of sheet text, and how many letters it holds
+BOX_PX = 120                    # a box's padding, title gap and margins, as the tallest look prints them
+QUESTION_PX = 96                # a question's stem, the gaps round its drawing and its answer line
+FIRST_DRAWING_MIN_PX = 300      # less room than this and the question starts on page two at its full size
+# What a teacher may ask of the page itself (`content.layout`, Phase 161): bigger print and room to work. Both are a
+# stylesheet added after the render, as the ink saver is, so every look takes them and no template changes.
+PAGE_LAYOUT_TEMPLATES = ("worksheet", "quiz_test")
+TEXT_SIZES = {"large": 1.2, "extra_large": 1.45}
+WORK_SPACES = {"medium": "1.1in", "large": "2.4in"}
+_LAYOUT_WORDS = {
+    "text_size": {"large": "large", "big": "large", "bigger": "large", "larger": "large",
+                  "extra_large": "extra_large", "extra large": "extra_large", "xl": "extra_large", "largest": "extra_large"},
+    "work_space": {"medium": "medium", "more": "medium", "some": "medium", "large": "large", "most": "large", "lots": "large"},
+}
+
+
+def page_layout(content, template_id: str = "worksheet") -> dict:
+    """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large}
+    with only the keys that are set. Empty for a template whose page has no room to give (a half-page ticket, a
+    packet's boxes, task cards) and for anything not on the lists."""
+    layout = content.get("layout") if isinstance(content, dict) else None
+    if not isinstance(layout, dict) or template_id not in PAGE_LAYOUT_TEMPLATES:
+        return {}
+    out = {}
+    for key, words in _LAYOUT_WORDS.items():
+        value = words.get(str(layout.get(key) or "").strip().lower().replace("-", "_"))
+        if value:
+            out[key] = value
+    return out
+
+
+def apply_page_layout(html_doc: str, content, template_id: str) -> str:
+    """Bigger print and room to work, on top of a rendered sheet. Last in <head>, so it wins in every look. The
+    print grows by zoom, which carries the number circle and the line height with the words."""
+    layout = page_layout(content, template_id)
+    if not layout or 'id="page-layout"' in html_doc:
+        return html_doc
+    rules = []
+    if layout.get("text_size"):
+        zoom = TEXT_SIZES[layout["text_size"]]
+        rules.append(
+            ".sheet .instructions, .sheet .passage, .sheet .word-bank, .sheet .scaffold, "
+            ".sheet .question > div:first-child, .sheet .question > .key-answer, .sheet .answer-key-answer "
+            f"{{ zoom: {zoom}; }}"
+        )
+    if layout.get("work_space"):
+        room = WORK_SPACES[layout["work_space"]]
+        rules.append(f".sheet .question > .answer-line {{ height: {room} !important; }}")
+        rules.append(f".sheet .question > .answer-lines-multi {{ padding-top: {room}; }}")
+        rules.append(f".sheet .question > .fraction-work {{ min-height: {room} !important; }}")
+    css = '\n<style id="page-layout">\n' + "\n".join(rules) + "\n</style>\n"
+    return html_doc.replace("</head>", css + "</head>", 1) if "</head>" in html_doc else css + html_doc
 
 
 def _visual_type(q) -> str:
@@ -731,7 +796,7 @@ def two_column(questions) -> bool:
             return False
         vtype = _visual_type(q)
         if vtype in _MEASURED_VISUALS:
-            width = _drawn_width(q["visual"])
+            width = _drawn_width({k: v for k, v in q["visual"].items() if k != "size"})
             if width is None or width > HALF_WIDTH_PX:
                 return False
         elif vtype and vtype not in _NARROW_VISUALS:
@@ -741,6 +806,44 @@ def two_column(questions) -> bool:
     return True
 
 
+def own_row(q) -> bool:
+    """On a sheet printed two across, a question whose drawing was made bigger than a cell holds: it takes the
+    full width, and the questions around it stay in pairs."""
+    from src.lms_agents.tools import visual_renderer
+    visual = q.get("visual") if isinstance(q, dict) else None
+    if not visual_renderer.drawing_size(visual):
+        return False
+    width = _drawn_width(visual)
+    return width is not None and width > ROW_CELL_PX
+
+
+def _lines(html_text: str) -> int:
+    """About how many printed lines a piece of sheet HTML takes: each run of text between tags, wrapped."""
+    runs = [run.strip() for run in re.split(r"<[^>]+>", html_text or "")]
+    return sum(-(-len(run) // LINE_CHARS) for run in runs if run)
+
+
+def first_drawing_cap(visual, directions: str, boxes: list[str], layout: dict | None = None) -> int | None:
+    """The height in px the first question's drawing may print at so its question shares page one with what prints
+    before it, or None to leave it alone: no bigger drawing, nothing before the questions but the directions (it
+    fits), room for it as it is, or so little room that the question is better whole on page two."""
+    from src.lms_agents.tools import visual_renderer
+    boxes = [b for b in boxes if b and b.strip()]
+    if not boxes or not visual_renderer.drawing_size(visual):
+        return None
+    size = visual_renderer.natural_size(visual)
+    if size is None:
+        return None
+    layout = layout or {}
+    zoom = TEXT_SIZES.get(layout.get("text_size"), 1)
+    work = {"medium": 76, "large": 200}.get(layout.get("work_space"), 0)     # what the answer line grows by
+    taken = HEADER_PX + (_lines(directions) * LINE_PX + 18) * zoom
+    taken += sum(_lines(box) * LINE_PX * zoom + BOX_PX * (len(re.findall(r'class="scaffold[ "]', box)) or 1)
+                 for box in boxes)
+    room = int(PAGE_PX - taken - QUESTION_PX * zoom - work - 12)
+    if room >= size[1] or room < FIRST_DRAWING_MIN_PX:
+        return None
+    return room
 def organizer_wants_lines(steps) -> bool:
     """A graphic organizer gets a write-on line under each step only when it
     asks questions (a story map: "Who is in the story?"). Most organizers are
@@ -1234,7 +1337,21 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         </div>""")
 
     if two_column(questions):
-        blocks = [f'<div class="q-row">{"".join(blocks[i:i + 2])}</div>' for i in range(0, len(blocks), 2)]
+        rows, pair = [], []
+        for q, block in zip(questions, blocks):
+            if own_row(q):                      # a drawing made bigger than a cell: the full width, on its own
+                if pair:
+                    rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+                    pair = []
+                rows.append(block)
+                continue
+            pair.append(block)
+            if len(pair) == 2:
+                rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+                pair = []
+        if pair:
+            rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+        blocks = rows
     footer = f'<div class="footer">Made with Lulia Lesson Lab · {standards_html}</div>'
     if blocks and "cer-row" not in scaffolds_bottom:
         questions_html = "".join(blocks[:-1]) + _keep(blocks[-1], scaffolds_bottom, footer)
@@ -1253,6 +1370,15 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
+    # A bigger drawing on the first question shares page one with the boxes before it: in print it is held to the
+    # height that is left (`first_drawing_cap`). Never under a passage or the fractions example, which take the page.
+    first = questions[0] if questions and isinstance(questions[0], dict) else {}
+    cap = None if (passage_html or fraction_example or not blocks or 'class="q-row"' in blocks[0]) else first_drawing_cap(
+        _visual_for(first, answer_key), directions, [word_bank_html, scaffolds_top], page_layout(content))
+    if cap:
+        questions_html = questions_html.replace('<div class="question">', '<div class="question first-fit">', 1)
+        css += (f'\n    <style id="first-fit">@media print {{ .sheet .question.first-fit > .question-visual > svg '
+                f'{{ max-height: {cap}px; width: auto; }} }}</style>\n')
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{marker}<title>{title}{ak_label}</title>{_base_css()}{_SHEET_PRINT_CSS}{looks.css()}{css}</head>
 <body class="sheet-body{looks.body_class()}"><div class="page sheet{layout_class}">
   {band_html}
@@ -2429,4 +2555,6 @@ def render_template(
         doc = renderer(content, config, answer_key)
     finally:
         looks.deactivate(token)
+    if template_id in SHEET_FAMILY:
+        doc = apply_page_layout(doc, content, template_id)
     return looks.apply_print_look(doc, print_look)

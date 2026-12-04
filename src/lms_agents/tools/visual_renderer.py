@@ -68,7 +68,7 @@ def render_visual(visual: Any) -> str:
 
     handler = VISUAL_HANDLERS.get(vtype, _render_placeholder)
     try:
-        body = handler(visual)
+        body = _sized(handler(visual), visual)
     except Exception as e:
         log.warning(f"[VisualRenderer] Failed to render {vtype}: {e}")
         body = _render_placeholder({"type": vtype, "label": f"({vtype})"})
@@ -175,6 +175,7 @@ VISUAL_CSS = """
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   text-align: center; break-inside: avoid; page-break-inside: avoid;
 }
+.sheet .vis-zoom { zoom: var(--vis-zoom, 1); }  /* picture cards a teacher asked to be bigger (`_sized`); sheets only */
 .pc-row.pc-wide { --pc-min: 116px; --pc-max: 138px; }
 .pc-row.pc-wider { --pc-min: 150px; --pc-max: 184px; }
 .pc-row.pc-drawn { --pc-min: 58px; }          /* drawings only: nothing to keep readable but the picture */
@@ -953,12 +954,137 @@ def _render_number_line(v: dict) -> str:
     )
 
 
+# A drawing a teacher asked to be bigger (Phase 161). Any drawing takes "size": "large" or "full"; with none it is
+# drawn as it always was. Both sizes come from the printed page, measured on a Letter sheet in the workbook look (a
+# question's column is 685 px wide and a page 970 px tall). A coordinate grid is drawn afresh at its size, so its
+# lines stay hairlines: "large" is the biggest that still prints two questions to a page, and "full" spans the column
+# while its question, with the stem and the answer line, still fits under the header on page one. Every other drawing
+# is the same drawing scaled by the same steps, and never wider than the grid's full size.
+GRID_SIDES = {"large": 380, "full": 640}
+GRID_MIN_BOX = 17       # px, a little over a sixth of an inch: about the 5 mm of squared paper
+SIZE_SCALE ={"large": 380 / 280, "full": 640 / 280}
+WIDEST_PX = 640
+_SIZE_WORDS = {
+    "large": "large", "big": "large", "bigger": "large", "larger": "large", "l": "large",
+    "full": "full", "full_width": "full", "full width": "full", "fullwidth": "full", "wide": "full",
+    "page": "full", "xl": "full", "extra_large": "full", "extra large": "full",
+}
+_GRID_TYPES = {"coordinate_grid", "coordinate_plane"}
+
+
+def drawing_size(v) -> str | None:
+    """"large", "full", or None for the usual size. Anything unknown is the usual size."""
+    if not isinstance(v, dict):
+        return None
+    return _SIZE_WORDS.get(str(v.get("size") or "").strip().lower())
+
+
+def layout_keys(visual) -> set[str]:
+    """The keys that change how a drawing sits on the page and never what it shows: its `size`, and a grid's range
+    (the window, not the points). A refine that changes only these has not changed any answer."""
+    vtype = str(visual.get("type") or "").strip().lower() if isinstance(visual, dict) else ""
+    return {"size", "x_min", "x_max", "y_min", "y_max"} if vtype in _GRID_TYPES else {"size"}
+
+
+_ROOT_SVG_RE = re.compile(r"\s*<svg\b[^>]*>")
+
+
+def _sized(body: str, visual: dict) -> str:
+    """A drawing at the size its visual asks for. A grid draws itself at its size; any other drawing that is one
+    <svg> with a width, a height and a viewBox is scaled through those (a bigger picture of the same drawing, never
+    wider than the column); a row of picture cards is zoomed on a sheet. Tables and Mermaid diagrams flow as text and
+    keep their size (`can_resize` says so)."""
+    size = drawing_size(visual)
+    if not size or str(visual.get("type") or "").strip().lower() in _GRID_TYPES:
+        return body
+    root = _ROOT_SVG_RE.match(body)
+    if root:
+        tag = root.group(0)
+        w = re.search(r'\swidth="([\d.]+)"', tag)
+        h = re.search(r'\sheight="([\d.]+)"', tag)
+        if not (w and h and "viewBox" in tag) or float(w.group(1)) <= 0:
+            return body
+        scale = min(SIZE_SCALE[size], WIDEST_PX / float(w.group(1)))
+        if scale < 1.05:
+            return body
+        tag = tag.replace(w.group(0), f' width="{float(w.group(1)) * scale:.0f}"', 1)
+        tag = tag.replace(h.group(0), f' height="{float(h.group(1)) * scale:.0f}"', 1)
+        if " style=" not in tag:       # scales down, square, inside a narrow box; a slide strips it (`_fit_svg`)
+            tag = tag[:-1].rstrip("/").rstrip() + ' style="max-width:100%;height:auto">'
+        return tag + body[root.end():]
+    if 'class="pc-row' in body:
+        cards = _choice_cards(visual)
+        longest = max((len(c["word"]) for c in cards), default=0)
+        each = 184 if longest > 26 else (138 if longest > 12 or any(c["wide"] for c in cards) else 104)
+        row = max(len(cards) * each + (len(cards) - 1) * 10, 1)
+        scale = min(SIZE_SCALE[size], WIDEST_PX / row)
+        if scale < 1.05:
+            return body
+        # Only a sheet zooms the row (`.sheet .vis-zoom`): a slide already enlarges picture cards its own way.
+        return f'<div class="vis-zoom" style="--vis-zoom:{scale:.2f}">{body}</div>'
+    return body
+
+
+def can_resize(visual) -> bool:
+    """Whether `size` would change how this drawing prints. False for a table, a Mermaid diagram, a labeling task
+    with no drawing and anything already as wide as the column, so nobody is told a drawing grew when it did not."""
+    if not isinstance(visual, dict):
+        return False
+    vtype = str(visual.get("type") or "").strip().lower()
+    if vtype in _GRID_TYPES:
+        return True
+    handler = VISUAL_HANDLERS.get(vtype)
+    if handler is None or handler is _render_mermaid_visual:
+        return False
+    try:
+        body = handler({k: v for k, v in visual.items() if k != "size"})
+        return _sized(body, {**visual, "size": "full"}) != body
+    except Exception:  # noqa: BLE001 - a drawing that cannot be drawn cannot be made bigger
+        return False
+
+
+def _grid_xy(pt) -> tuple[float, float] | None:
+    try:
+        if isinstance(pt, dict):
+            return float(pt.get("x", 0)), float(pt.get("y", 0))
+        return float(pt[0]), float(pt[1])
+    except Exception:  # noqa: BLE001 - a point the renderer would skip
+        return None
+
+
+def off_grid(visual) -> list[str]:
+    """Points and line ends a coordinate grid would draw outside its own range, as "(7, 3)". Empty for any other
+    visual, a bad range (the renderer says so itself) and a grid that holds everything. Never raises."""
+    if not isinstance(visual, dict) or str(visual.get("type") or "").strip().lower() not in _GRID_TYPES:
+        return []
+    try:
+        x_min, x_max = int(visual.get("x_min", -10)), int(visual.get("x_max", 10))
+        y_min, y_max = int(visual.get("y_min", -10)), int(visual.get("y_max", 10))
+    except Exception:  # noqa: BLE001
+        return []
+    if x_max <= x_min or y_max <= y_min:
+        return []
+    spots = list(visual.get("points") or [])
+    for line in visual.get("lines") or []:
+        if isinstance(line, dict):
+            spots += [line.get("from"), line.get("to")]
+    out: list[str] = []
+    for spot in spots:
+        xy = _grid_xy(spot)
+        if xy and not (x_min <= xy[0] <= x_max and y_min <= xy[1] <= y_max):
+            text = f"({xy[0]:g}, {xy[1]:g})"
+            if text not in out:
+                out.append(text)
+    return out
+
+
 def _render_coordinate_grid(v: dict) -> str:
     """
     Coordinate grid with optional points and lines.
     Optional: x_min, x_max, y_min, y_max (defaults -10..10),
               points (list of [x, y] or {x, y, label}),
-              lines (list of {from: [x,y], to: [x,y]}).
+              lines (list of {from: [x,y], to: [x,y]}),
+              size ("large" or "full": a bigger drawing; see GRID_SIDES).
     """
     x_min = int(v.get("x_min", -10))
     x_max = int(v.get("x_max", 10))
@@ -970,9 +1096,24 @@ def _render_coordinate_grid(v: dict) -> str:
     if x_max <= x_min or y_max <= y_min:
         return _render_placeholder({"type": "coordinate_grid", "label": "(bad range)"})
 
-    width = 280
-    height = 280
+    size = drawing_size(v)
     margin = 18
+    # A box a student counts is never smaller than GRID_MIN_BOX: a grid with many boxes (-10 to 10 is twenty across)
+    # grows from the usual 280 px to fit them, up to the "large" size, which still prints two questions to a page.
+    most = max(x_max - x_min, y_max - y_min)
+    side = min(max(280, most * GRID_MIN_BOX + margin * 2), GRID_SIDES["large"])
+    if size == "full":
+        side = GRID_SIDES["full"]
+    elif size == "large":       # always a real step up, also for a grid that had already grown to fit its boxes
+        side = max(GRID_SIDES["large"], min(round(side * SIZE_SCALE["large"]), GRID_SIDES["full"]))
+    # Boxes are square, because students count them: the longer axis takes the whole side and the other is as long
+    # as its own boxes need. (Until Phase 161 a grid was always a 280 px square, so 6 across and 5 up drew boxes
+    # taller than wide, and three units across looked shorter than three up.)
+    box = (side - margin * 2) / max(x_max - x_min, y_max - y_min)
+    width = round(box * (x_max - x_min)) + margin * 2
+    height = round(box * (y_max - y_min)) + margin * 2
+    # A bigger grid keeps hairline grid lines (the boxes are what grew) and gets dots and letters a size up.
+    dot, letter, nudge = (6.5, 15, 10) if size else (5, 12, 8)
     plot_w = width - margin * 2
     plot_h = height - margin * 2
 
@@ -1041,19 +1182,22 @@ def _render_coordinate_grid(v: dict) -> str:
                 label = ""
             sx, sy = to_px(px, py)
             pieces.append(
-                f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="5" '
+                f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{dot:g}" '
                 f'fill="{PRIMARY}" stroke="{TEXT}" stroke-width="1.5"/>'
             )
             if label:
                 pieces.append(
-                    f'<text x="{sx + 8:.1f}" y="{sy - 8:.1f}" font-size="12" '
+                    f'<text x="{sx + nudge:.1f}" y="{sy - nudge:.1f}" font-size="{letter}" '
                     f'fill="{TEXT}">{html.escape(str(label))}</text>'
                 )
         except Exception:
             continue
 
+    # A bigger grid never pushes past the box it sits in (a packet cell, a task card): it scales down, square.
+    # The style opens with max-width so a slide strips it the way it strips Mermaid's (`slide_html_builder._fit_svg`).
+    fit = ' style="max-width:100%;height:auto"' if size else ""
     return (
-        f'<svg width="{width}" height="{height}" '
+        f'<svg width="{width}" height="{height}"{fit} '
         f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(pieces)
         + "</svg>"
@@ -2854,12 +2998,29 @@ def natural_width(visual) -> float | None:
             cards = _choice_cards(visual)
             longest = max((len(c["word"]) for c in cards), default=0)
             each = 184 if longest > 26 else (138 if longest > 12 or any(c["wide"] for c in cards) else 104)
-            return float(len(cards) * each + (len(cards) - 1) * 10)
+            row = float(len(cards) * each + (len(cards) - 1) * 10)
+            zoom = re.search(r'--vis-zoom:([\d.]+)', _sized('<div class="pc-row', visual))
+            return row * float(zoom.group(1)) if zoom else row
+        size = natural_size(visual)
+        return size[0] if size else None
+    except Exception:  # noqa: BLE001 - a layout hint must never break a render
+        return None
+
+
+def natural_size(visual) -> tuple[float, float] | None:
+    """(width, height) in CSS px of a drawing that is one <svg>, at the size its visual asks for. None for picture
+    cards, tables, Mermaid diagrams and anything that cannot be drawn. Never raises."""
+    if not isinstance(visual, dict):
+        return None
+    vtype = str(visual.get("type") or "").strip().lower()
+    try:
         handler = VISUAL_HANDLERS.get(vtype)
-        if handler is None or handler is _render_mermaid_visual:
+        if handler is None or handler is _render_mermaid_visual or vtype in _CHOICE_TYPES:
             return None
-        m = re.match(r'\s*<svg\b[^>]*?\swidth="([\d.]+)"', handler(visual))
-        return float(m.group(1)) if m else None
+        root = _ROOT_SVG_RE.match(_sized(handler(visual), visual))
+        w = re.search(r'\swidth="([\d.]+)"', root.group(0)) if root else None
+        h = re.search(r'\sheight="([\d.]+)"', root.group(0)) if root else None
+        return (float(w.group(1)), float(h.group(1))) if w and h else None
     except Exception:  # noqa: BLE001 - a layout hint must never break a render
         return None
 

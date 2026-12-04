@@ -1030,7 +1030,8 @@ Generate a JSON object with this structure:
     "cer_frame": {"question": "the explain-or-argue prompt", "claim_starter": "...", "evidence_starter": "...", "reasoning_starter": "...", "exemplar": "a model answer, for the key only"}
   },
   "standards_glossary": {"<standard_code>": "one plain sentence a parent can read (at most 20 words)"},
-  "passage": {"title": "...", "text": "the reading itself, paragraphs separated by blank lines", "source": "optional author or source"}
+  "passage": {"title": "...", "text": "the reading itself, paragraphs separated by blank lines", "source": "optional author or source"},
+  "layout": {"text_size": "large", "work_space": "medium"}
 }
 
 `scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
@@ -1046,6 +1047,10 @@ text itself at the grade's length and make every question refer to it by paragra
 number (the renderer numbers the paragraphs). `scaffolds.cer_frame` is the claim /
 evidence / reasoning writing frame for a science or social studies sheet whose
 standard asks students to explain or argue; its `exemplar` appears only on the key.
+`layout` is OPTIONAL and only for what the teacher asks of the page itself; leave it out
+otherwise. "text_size": "large" (or "extra_large") prints the directions and questions
+bigger. "work_space": "medium" leaves about an inch of blank room over every answer line
+for showing work, "large" about two and a half inches. "normal" takes either off again.
 
 === STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
 
@@ -1053,6 +1058,11 @@ NEVER write image descriptions in brackets inside question_text. Instead,
 attach an OPTIONAL `visual` object to the question. The renderer will convert
 it into an actual SVG image. If a question doesn't need a visual, omit the
 field entirely.
+
+Any visual may carry "size", only when the teacher asks for bigger drawings:
+"size": "large" draws it about a third bigger, "size": "full" as wide as the page
+allows (at most a little over twice as big). Leave it out for the usual size.
+Tables and cycle / flow / timeline / concept-map diagrams have one size.
 
 If the Pedagogy Brief specifies "every_question_needs_image: true" (typical
 for K-2), every question MUST have a `visual` object.
@@ -1117,7 +1127,12 @@ K-2 math (use heavily for 1st-2nd grade math):
 6-12 math:
   coordinate_grid:  {"type": "coordinate_grid", "x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5,
                      "points": [{"x": 2, "y": 3, "label": "A"}], "lines": [{"from": [-3, -2], "to": [3, 4]}]}
-  function_table:   {"type": "function_table", "rows": [{"x": 1, "y": 3}, {"x": 2, "y": 5}], "x_label": "x", "y_label": "y"}
+                    The range is the window drawn: every point and line end must be inside it. All four quadrants with
+                    the origin in the middle: one whole number N on every side (x_min = y_min = -N, x_max = y_max = N),
+                    big enough for every point, and the same N on every grid of the sheet when it fits them all.
+                    With "size": "large" two grids still print to a page; "size": "full" is the full width of the page,
+                    with boxes over twice as big, one grid to a page.
+  function_table:  {"type": "function_table", "rows": [{"x": 1, "y": 3}, {"x": 2, "y": 5}], "x_label": "x", "y_label": "y"}
 
 Geometry (3-12):
   polygon:          {"type": "polygon", "sides": 6, "side_labels": ["5cm","5cm","5cm","5cm","5cm","5cm"], "label": "Regular hexagon"}

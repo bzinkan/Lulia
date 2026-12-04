@@ -50,12 +50,14 @@ from src.lms_agents.crews.assignment_crew import (
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
+    PAGE_LAYOUT_TEMPLATES,
     get_template_config,
     packet_day_plan,
+    page_layout,
     shape_brief,
     standards_glossary,
 )
-from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS
+from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS, can_resize, drawing_size, layout_keys, off_grid
 
 log = logging.getLogger(__name__)
 
@@ -110,8 +112,50 @@ _ADD_RE = re.compile(r"\b(?:add|another|extra|more|extend|additional|include|plu
 _ALL_RE = re.compile(
     r"\b(?:all|every|everything|whole|entire|each|rewrite|redo|translate|spanish|french)\b", re.IGNORECASE
 )
-_RANGE_RE = re.compile(r"\b(\d{1,2})\s*(?:-|–|to|through|thru)\s*(\d{1,2})\b", re.IGNORECASE)
-_NUMBER_RE = re.compile(r"(?<![\w/.])(\d{1,2})(?![\w/.%])")
+# A number is a question only when the words say so (Phase 161). "All 4 quadrants", "from -5 to 5" and "up to 10" name
+# amounts; read as questions they held a whole-sheet change to one question, and the reply still said "Done".
+_NUM_ITEM = r"#?\s*\d{1,2}(?![\w/.%])"
+_NUM_SEP = r"\s*(?:,\s*(?:and\s+|or\s+)?|and\s+|or\s+|&\s*|-\s*|–\s*|to\s+|through\s+|thru\s+)"
+_NUM_LIST = rf"{_NUM_ITEM}(?:{_NUM_SEP}{_NUM_ITEM})*"
+# "question 3", "problems 2-4 and #7", "number 5", "Q2", "#1": the words name questions.
+_REFERRED_RE = re.compile(
+    rf"(?:\b(?P<word>questions?|problems?|items?|cards?|numbers?|nos?\.|q|answers?\s+(?:to|for|on))\s*"
+    rf"|(?<![\w#])(?=#))(?P<list>{_NUM_LIST})",
+    re.IGNORECASE,
+)
+# A run of numbers with no such word ("make 2 and 5 easier"): questions unless the words around it count something.
+_BARE_LIST_RE = re.compile(rf"(?<![\w/.#])(?P<list>{_NUM_LIST})", re.IGNORECASE)
+_ENDS_RE = re.compile(
+    r"\b(?P<end>first|last|final)\s+(?P<n>\d{1,2})(?:\s+(?:questions?|problems?|items?|cards?|ones?))?(?![\w/.%])",
+    re.IGNORECASE,
+)
+# The word before a number that makes it an amount ("all 4", "up to 10", "the answer is 6").
+_AMOUNT_LEADS = frozenset(
+    "a an the all both each every any some only just exactly another extra within to upto from between by of than "
+    "least most about around under over below above past x times base top into in at is are was equals equal "
+    "plus minus".split()
+)
+# "Use numbers 1 to 20" is about the numbers on the sheet; "make numbers 3 and 4 easier" names questions.
+_NUMBERS_AS_AMOUNTS = frozenset(
+    "use uses using used with the of only whole keep these those bigger smaller larger friendlier easier harder "
+    "negative positive mixed even odd".split()
+)
+# The word after a question's number ("make 3 easier", "4 is wrong", "turn 2 into a word problem"). Any other word
+# after a number is the thing being counted ("4 quadrants", "2 decimal places"), so the number is not a question.
+_AFTER_QUESTION = frozenset(
+    "and or is are was were be should needs need has have had can could would will must so too also a an the into to "
+    "with without as like for on but instead please again only because since it its uses use looks look seems says "
+    "say asks ask does doesn't doesnt isn't isnt not gets get about more less much way really very sounds reads feels "
+    "now if when that which then easier harder simpler shorter longer clearer trickier tougher bigger smaller "
+    "friendlier cleaner quicker".split()
+)
+# The word before a question's number when nothing follows it ("fix 1 and 3", "a picture for 6"). A bare number with
+# neither this before it nor a word from the list above after it is left alone ("the answer is 12, not 10").
+_BEFORE_QUESTION = frozenset(
+    "make makes change fix reword rewrite redo remove delete drop cut replace swap simplify shorten edit update "
+    "check skip keep on for also".split()
+)
+_AMOUNT_SIGNS = "-−–+=×*/÷$<>^:"
 _GRADE_RE = re.compile(r"\b(?:grade|grades|gr\.?)\s*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+grade\b", re.IGNORECASE)
 _PASSAGE_RE = re.compile(r"\b(?:passage|text|story|article|reading|paragraph)s?\b", re.IGNORECASE)
 
@@ -177,20 +221,59 @@ def detect_profile(message: str) -> str | None:
     return None
 
 
+def _list_numbers(chunk: str, current_count: int) -> set[int]:
+    """The questions a run such as "3-5 and #1" names. A number or a range that leaves the sheet names nothing."""
+    nums: set[int] = set()
+    for part in re.split(r",|\band\b|\bor\b|&", chunk, flags=re.IGNORECASE):
+        found = [int(n) for n in re.findall(r"\d{1,2}", part)]
+        if len(found) == 1 and 1 <= found[0] <= current_count:
+            nums.add(found[0])
+        elif len(found) > 1 and 1 <= found[0] <= found[-1] <= current_count:
+            nums.update(range(found[0], found[-1] + 1))
+    return nums
+
+
+def _word_before(text: str, at: int) -> str:
+    m = re.search(r"([A-Za-z']+)\s*$", text[:at])
+    return m.group(1).lower() if m else ""
+
+
 def _expand_named_questions(text: str, current_count: int) -> list[int]:
+    """The questions the message names. Wrong either way costs differently: a question missed only drops a guard,
+    while an amount read as a question holds the whole change to that question. So a number counts only when the
+    words make it a question: after "question" / "#" / "number", or bare with nothing around it being counted."""
     nums: set[int] = set()
     scrubbed = _GRADE_RE.sub(" ", text)
+
+    def ends(m: re.Match) -> str:           # "the first 3", "the last 2 questions"
+        n = int(m.group("n"))
+        if 1 <= n <= current_count:
+            first = m.group("end").lower() == "first"
+            nums.update(range(1, n + 1) if first else range(current_count - n + 1, current_count + 1))
+        return " "
+
+    scrubbed = _ENDS_RE.sub(ends, scrubbed)
     scrubbed = _COUNT_RE.sub(" ", scrubbed)
     scrubbed = _MORE_RE.sub(" ", scrubbed)
-    for a, b in _RANGE_RE.findall(scrubbed):
-        lo, hi = int(a), int(b)
-        if 1 <= lo <= hi <= max(current_count, 1) and hi - lo < 50:
-            nums.update(range(lo, hi + 1))
-    scrubbed = _RANGE_RE.sub(" ", scrubbed)
-    for n in _NUMBER_RE.findall(scrubbed):
-        value = int(n)
-        if 1 <= value <= current_count:
-            nums.add(value)
+
+    def referred(m: re.Match) -> str:
+        word = (m.group("word") or "").lower()
+        if word == "numbers" and _word_before(scrubbed, m.start()) in _NUMBERS_AS_AMOUNTS:
+            return " "                       # "use numbers 1 to 20": amounts, and not left for the bare pass either
+        nums.update(_list_numbers(m.group("list"), current_count))
+        return " "
+
+    scrubbed = _REFERRED_RE.sub(referred, scrubbed)
+    for m in _BARE_LIST_RE.finditer(scrubbed):
+        before = scrubbed[:m.start()].rstrip()
+        lead = _word_before(scrubbed, m.start())
+        if (before and before[-1] in _AMOUNT_SIGNS) or lead in _AMOUNT_LEADS:
+            continue
+        after = re.match(r"[\s\-–]*([A-Za-z']+)", scrubbed[m.end():])
+        if after and after.group(1).lower() not in _AFTER_QUESTION:
+            continue
+        if after or lead in _BEFORE_QUESTION:
+            nums.update(_list_numbers(m.group("list"), current_count))
     return sorted(nums)
 
 
@@ -220,8 +303,9 @@ def parse_intent(
     if question_count is not None:
         intent.question_count = max(1, int(question_count))
     else:
-        m = _COUNT_RE.search(text)
-        more = _MORE_RE.search(text)
+        countable = _ENDS_RE.sub(" ", text)     # "make the first 3 questions easier" names three; it is not a count
+        m = _COUNT_RE.search(countable)
+        more = _MORE_RE.search(countable)
         if m and not more:
             intent.question_count = int(m.group(1) or m.group(2))
         elif more:
@@ -315,7 +399,20 @@ RULES
 7. Student-facing sentences stay at or below the grade band's sentence ceiling given below. Scaffold boxes and the answer key are exempt.
 8. Respect the banned terms, banned contexts and hard bans given below.
 9. Output ONLY the JSON object. No preamble, no markdown fences, no commentary.
+10. How the page looks can change only through the fields the schema above gives for it: a drawing's `size` (bigger drawings), a coordinate grid's x / y range, and `layout` (`text_size` for bigger print, `work_space` for room to show work). A request about the drawings in general ("make the grids bigger", "show all four quadrants") applies to every question that has that drawing; a request about one question's drawing applies to that question. Keep a `size` or a `layout` the sheet already has unless the request changes it. When the request asks only for something this JSON cannot hold (another font, colours, margins, columns, a sheet that fits one page), return the JSON exactly as it is. Never change something else instead.
 """
+
+# What the teacher is told when a change left the sheet as it was (Phase 161): no new version, and no "Done".
+NOTHING_CHANGED = (
+    "That did not change anything on the sheet, so there is no new version. I can change the questions, their "
+    "numbers and what a drawing shows, make drawings bigger, make the print bigger and leave more room to show "
+    "work. The font, the colours, the margins and how many columns a sheet has are set by the page."
+)
+# A packet's boxes, a half-page ticket and task cards hold a drawing at one size and have no room to give.
+FIXED_PAGE = (
+    "This kind of sheet keeps its drawings, its print and its spacing as they are. Turn it into a worksheet first, "
+    "then ask again."
+)
 
 
 def _constraints_block(constraints: dict, grade: str, subject: str) -> str:
@@ -537,7 +634,18 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
                 if vtype not in VISUAL_HANDLERS:
                     errors.append(f"question {i + 1} uses unknown visual type '{vtype}'")
                 else:
+                    visual = dict(visual)
                     visual["type"] = vtype
+                    if "size" in visual:
+                        # A size counts only where it changes the page: a known word, a drawing that can grow, a
+                        # template that prints drawings at their own size. Anything else is dropped, so a sheet
+                        # that looks the same is never reported as changed.
+                        size = drawing_size(visual) if intent.template_id in PAGE_LAYOUT_TEMPLATES else None
+                        if size and can_resize(visual):
+                            visual["size"] = size
+                        else:
+                            visual.pop("size")
+                    q["visual"] = visual
         clean.append(q)
 
     # Rule 1 enforced, not trusted: a question whose content matches an original
@@ -574,6 +682,14 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
     touched = set(diff.touched)
     for violation in _detect_missing_visuals({"questions": [q for q in clean if q["question_number"] in touched]}):
         errors.append(violation)
+    # A grid moved to "all four quadrants" must still hold what it draws: a point outside the range is not drawn.
+    for q in clean:
+        outside = off_grid(q.get("visual")) if q["question_number"] in touched else []
+        if outside:
+            errors.append(
+                f"question {q['question_number']}: {', '.join(outside)} is outside the grid's x / y range; "
+                "widen the range so every point and line end is on the grid"
+            )
     if intent.named_questions and not intent.switches_template and not intent.question_count:
         # The teacher named items; everything else must have survived untouched.
         stray = [n for n in diff.changed if n not in intent.named_questions]
@@ -585,12 +701,61 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
     for k in ("title", "instructions"):
         if k in content and content[k] is not None and not isinstance(content[k], str):
             content[k] = str(content[k])
+    # The page's own settings: what the sheet had stays unless the model set it again ("normal" takes one off), and
+    # only what this template can print is kept.
+    asked = content.get("layout") if isinstance(content.get("layout"), dict) else {}
+    merged = {**page_layout(old, intent.current_template), **asked}
+    layout = page_layout({"layout": merged}, intent.template_id)
+    content.pop("layout", None)
+    if layout:
+        content["layout"] = layout
     # The reading passage is copied through unless the request was about it
     # (chat-first Phase 4): a model that "tidies" the text changes what the
     # questions refer to.
     if old.get("passage") and not _PASSAGE_RE.search(intent.message or ""):
         content["passage"] = deepcopy(old["passage"])
     return content, diff, errors
+
+
+def nothing_changed(old: dict, new: dict, diff: Diff) -> bool:
+    """Whether the model handed the sheet back as it was: no question differs and nothing around them does either.
+    Compared as the model saw it (`text_model_content`), with empty values left out so `"word_bank": []` and no word
+    bank are the same sheet."""
+    if diff.changed or diff.added or diff.removed:
+        return False
+    from src.lms_agents.tools.slide_artwork import text_model_content
+
+    def rest(content: dict) -> str:
+        return json.dumps({k: v for k, v in text_model_content(content).items()
+                           if k != "questions" and v not in (None, "", [], {})}, sort_keys=True, default=str)
+
+    return rest(old) == rest(new)
+
+
+def _asks_of_the_page(candidate) -> bool:
+    """Whether the model's answer set a drawing's size or a page setting (before any of it was dropped)."""
+    if not isinstance(candidate, dict):
+        return False
+    if isinstance(candidate.get("layout"), dict) and any(candidate["layout"].values()):
+        return True
+    return any(isinstance(q, dict) and isinstance(q.get("visual"), dict) and q["visual"].get("size")
+               for q in candidate.get("questions") or [])
+
+
+def _layout_only(old_q: dict | None, new_q: dict) -> bool:
+    """Whether a changed question differs only in how its drawing sits on the page (`visual_renderer.layout_keys`:
+    its size, and a grid's range). Its stem, its answer and what the drawing shows are the same, so its answer is too."""
+    if not isinstance(old_q, dict):
+        return False
+    old_v, new_v = old_q.get("visual"), new_q.get("visual")
+    if not isinstance(old_v, dict) or not isinstance(new_v, dict):
+        return False
+    keys = layout_keys(new_v)
+
+    def shown(v: dict) -> dict:
+        return {k: val for k, val in v.items() if k not in keys}
+
+    return _sig({**old_q, "visual": shown(old_v)}) == _sig({**new_q, "visual": shown(new_v)})
 
 
 def _unique(seq) -> list[str]:
@@ -656,9 +821,12 @@ def study_guide_checks(content: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # Answer key: rebuild deterministically, check only what changed
 # ---------------------------------------------------------------------------
-def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict, diff: Diff) -> dict:
+def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict, diff: Diff,
+                   *, same_answer: set[int] | None = None) -> dict:
     """Carry the original key items for untouched questions (renumbered), write
-    fresh items for changed/added ones, drop removed ones, recompute the total."""
+    fresh items for changed/added ones, drop removed ones, recompute the total.
+    ``same_answer`` names changed questions whose answer cannot have changed (only
+    the drawing's size or range did): they keep their key item whole."""
     old_rubric = old_rubric if isinstance(old_rubric, dict) else {}
     old_items = {int(it.get("question_number")): it for it in (old_rubric.get("answer_key") or [])
                  if isinstance(it, dict) and str(it.get("question_number")).isdigit()}
@@ -672,6 +840,8 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
         if n not in touched and old_num is not None and old_num in old_items:
             item = dict(old_items[old_num])
             item["question_number"] = n
+        elif n in (same_answer or ()) and n in old_items:
+            item = dict(old_items[n])
         else:
             prior = old_items.get(n) if n in diff.changed else None
             item = {
@@ -757,16 +927,65 @@ def render_views(template_id: str, content: dict, rubric: dict, theme: str, work
     }
 
 
-def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int) -> str:
+_LAYOUT_SAID = {
+    ("text_size", "large"): "bigger print", ("text_size", "extra_large"): "much bigger print",
+    ("text_size", None): "print back to its usual size",
+    ("work_space", "medium"): "more room to show work", ("work_space", "large"): "a lot more room to show work",
+    ("work_space", None): "the usual room to write",
+}
+
+
+def _layout_bits(old: dict, new: dict, template_id: str, old_template: str) -> list[str]:
+    was, now = page_layout(old, old_template), page_layout(new, template_id)
+    return [_LAYOUT_SAID[(key, now.get(key))] for key in ("text_size", "work_space") if was.get(key) != now.get(key)]
+
+
+def _which(numbers: list[int], count: int) -> str:
+    """ "question 3", "questions 1, 2 and 4", or "all 10 questions"."""
+    if len(numbers) == count > 3:
+        return f"all {count} questions"
+    if len(numbers) == 1:
+        return f"question {numbers[0]}"
+    return "questions " + ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}"
+
+
+def _drawing_bits(old_by_num: dict, questions: list[dict], same_answer: set[int], count: int) -> list[str]:
+    """What happened to the drawings of the questions that changed in nothing else: said in words, because "changed
+    question 4" tells a teacher nothing about a grid that grew."""
+    _RANK = {None: 0, "large": 1, "full": 2}
+    bigger, smaller, redrawn = [], [], []
+    for q in questions:
+        n = q["question_number"]
+        if n not in same_answer:
+            continue
+        was = _RANK[drawing_size((old_by_num.get(n) or {}).get("visual"))]
+        now = _RANK[drawing_size(q.get("visual"))]
+        (bigger if now > was else smaller if now < was else redrawn).append(n)
     bits = []
-    if diff.changed:
-        bits.append("changed question" + ("s " if len(diff.changed) > 1 else " ") + ", ".join(map(str, diff.changed)))
+    for numbers, one, many in ((bigger, "made the drawing bigger", "made the drawings bigger"),
+                               (smaller, "made the drawing smaller", "made the drawings smaller"),
+                               (redrawn, "redrew the grid", "redrew the grids")):
+        if numbers:
+            bits.append(f"{one if len(numbers) == 1 else many} on {_which(numbers, count)}")
+    return bits
+
+
+def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, layout: list[str] | None = None,
+             drawings: list[str] | None = None, same_answer: set[int] | None = None) -> str:
+    bits = list(layout or []) + list(drawings or [])
+    changed = [n for n in diff.changed if n not in (same_answer or ())]     # those are said by `drawings`
+    if len(changed) == count > 3 and not diff.added:
+        bits.append(f"changed all {count} questions")
+    elif changed:
+        bits.append("changed question" + ("s " if len(changed) > 1 else " ") + ", ".join(map(str, changed)))
     if diff.added:
         bits.append(f"added {len(diff.added)}")
     if diff.removed:
         bits.append(f"removed {len(diff.removed)}")
     if not bits:
         bits.append("updated the sheet text")
+    if layout and len(bits) == len(layout):
+        bits = ["the page now has " + " and ".join(layout)]
     text = "; ".join(bits)
     if intent.switches_template:
         name = (get_template_config(template_id) or {}).get("name") or template_id
@@ -844,6 +1063,9 @@ def refine_assignment(
     new_content: dict = {}
     diff = Diff()
     key_check: dict = {}
+    same_answer: set[int] = set()
+    old_by_num = {int(q.get("question_number") or i + 1): q
+                  for i, q in enumerate(q for q in content["questions"] if isinstance(q, dict))}
     used_model = model
     with usage_context(agent="refine", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
         for attempt in range(MAX_ATTEMPTS):
@@ -858,11 +1080,34 @@ def refine_assignment(
                 raise RefineFailed(f"the model call failed: {exc}") from exc
             candidate = _extract_json(text)
             new_content, diff, errors = normalize_and_check(content, candidate, intent)
+            if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
+                # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
+                # instead of getting a second copy of the same sheet called "Done".
+                # A packet, a ticket or task cards asked for bigger drawings or print: this page cannot give them.
+                fixed_page = intent.template_id not in PAGE_LAYOUT_TEMPLATES and _asks_of_the_page(candidate)
+                if attempt + 1 < MAX_ATTEMPTS and not fixed_page:
+                    notes = ["you returned the sheet unchanged. Make the change the request asks for wherever the "
+                             "schema has a field for it (rule 10); return it unchanged again only if it has none"]
+                    log.info("[Refine] attempt 1 changed nothing; trying once more")
+                    continue
+                log.info(f"[Refine] {source_id}: nothing changed")
+                return {
+                    "applied": False, "unchanged": True, "assignment_id": source_id, "source_assignment_id": source_id,
+                    "version": version, "template": current_template,
+                    "note": FIXED_PAGE if fixed_page else NOTHING_CHANGED, "errors": [],
+                    "model": used_model, "intent": _intent_public(intent),
+                }
             if not errors:
                 touched = set(diff.touched)
+                # Only answers that could have changed are checked: a grid drawn bigger or over another range keeps
+                # its stem, its points and so its answer, and keeps its key item whole.
+                same_answer = {
+                    q["question_number"] for q in new_content["questions"]
+                    if q["question_number"] in diff.changed and _layout_only(old_by_num.get(q["question_number"]), q)
+                }
                 key_check = check_changed_answers(
-                    client, [q for q in new_content["questions"] if q["question_number"] in touched], grade, subject,
-                    video_sources=video_sources,
+                    client, [q for q in new_content["questions"] if q["question_number"] in touched - same_answer],
+                    grade, subject, video_sources=video_sources,
                 )
                 for p in key_check.get("problems", []):
                     errors.append(
@@ -887,7 +1132,7 @@ def refine_assignment(
             }
 
     template_id = intent.template_id
-    rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff)
+    rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff, same_answer=same_answer)
     for entry in rubric["answer_key"]:
         checked_ref = (key_check.get("source_refs") or {}).get(entry["question_number"])
         if checked_ref:
@@ -920,7 +1165,10 @@ def refine_assignment(
         new_work_order, new_content, rubric, qa_report, views,
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
-    summary = _summary(intent, diff, template_id, len(new_content["questions"]))
+    count = len(new_content["questions"])
+    summary = _summary(intent, diff, template_id, count,
+                       _layout_bits(content, new_content, template_id, current_template),
+                       _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer)
     log.info(f"[Refine] {source_id} -> {new_id} v{version + 1} ({used_model}): {summary}")
     return {
         "applied": True,
