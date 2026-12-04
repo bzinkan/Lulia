@@ -26,6 +26,28 @@ test('Google connection feedback names the permission or next step for each outc
   assert.equal(message('connected'), 'Google Classroom connected.');
 });
 
+test('Classroom consent returns to the selected Create preview', async (t) => {
+  const data = new Map();
+  const sessionStorage = {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { pathname: '/create', search: '', assign() {} }, sessionStorage };
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ authorization_url: 'https://accounts.google.com/' }));
+
+  const resume = { type: 'classroom_draft', assignment_id: 'slides-id' };
+  const returnPath = '/create?thread=thread-id&artifact=slides-id';
+  await google.connectAndReturn('classroom', { write: true, resume, returnPath });
+  assert.equal(google.takeGoogleReturn('connected'), returnPath);
+  assert.deepEqual(google.takeResume((step) => step.assignment_id === 'slides-id'), resume);
+});
+
 test('unsuccessful Google consent keeps the return link and clears pending retries', (t) => {
   const data = new Map();
   const sessionStorage = {

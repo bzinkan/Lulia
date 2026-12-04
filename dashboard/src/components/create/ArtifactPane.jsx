@@ -11,6 +11,7 @@ import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
+import ClassroomDraftButton from '@/components/integrations/ClassroomDraftButton';
 import { stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
@@ -203,7 +204,7 @@ function StageStrip({ artifact }) {
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
   onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
-  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null, fileTarget = null,
+  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null, fileTarget = null, classroom, classroomReturnPath,
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -484,6 +485,11 @@ export default function ArtifactPane({
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </Link>
+          {showSlides && (
+            <ClassroomDraftButton key={artifactId} assignmentId={artifactId} title={artifact.title}
+              classroom={classroom} returnPath={classroomReturnPath} label="Send to Google Classroom"
+              className={btn} style={btnStyle} disabled={sending} />
+          )}
           </>)}
         </div>
         {/* A fixed shelf copy has no stored questions to send to Google. */}
