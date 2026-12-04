@@ -320,7 +320,8 @@ def test_a_week_nobody_built_can_start_on_wednesday(room, monkeypatch):
 
 
 def test_ten_weeks_a_day_then_a_plain_message(room, monkeypatch):
-    monkeypatch.setenv("NEXT_WEEK_DAILY_PACK_CAP", "1")                # the fixture's week is today's first
+    monkeypatch.setenv("NEXT_WEEK_DAILY_PACK_CAP", "1")
+    room.plan("complete", [], minutes=0)                                # today's first, even just after midnight
     late = room.plan("suggested", ["mon"], week="2031-03-17")
     answer = room.approve(late)
     assert answer.status_code == 429 and "free-launch limit" in answer.json()["error"]
