@@ -22,6 +22,7 @@ import DrivePacingOffer from '@/components/integrations/DrivePacingOffer';
 import PracticeOnSites from '@/components/next-week/PracticeOnSites';
 import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOver';
 import ChangeBox from '@/components/next-week/ChangeBox';
+import MakeForLesson from '@/components/next-week/MakeForLesson';
 import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
 import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
@@ -32,7 +33,7 @@ import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandar
 import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
-import { LEVELS } from '@/lib/makeChoices.mjs';
+import { LEVELS, dayTarget } from '@/lib/makeChoices.mjs';
 import { firstPlanningDay, iso, mondayOf, planningWeek, schoolDay, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -1545,6 +1546,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 </span>
               ))}
             </div>
+            {/* What the plan has no sheet for, a teacher can still make: this lesson, on this day (Phase 159). */}
+            <MakeForLesson classId={activeClassId} className="mt-3" dayName={DAY_LABELS[shownDay.day]}
+              target={dayTarget(plan?.week_start_date || weekDate, shownDay, plan?.plan_id)} />
             {practiceFor(planPractice, shownDay).length > 0 && (
               <div className="mt-3 space-y-2" aria-label="Practice on your sites">
                 {practiceFor(planPractice, shownDay).map((line, idx) => (

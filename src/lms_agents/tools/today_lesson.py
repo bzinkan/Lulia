@@ -1,6 +1,7 @@
 """The lesson a class has on a day, for Create's Today card and "Use today's lesson" (Phase 140). No model call.
 
-An approved Next Week plan decides a day first, as the Calendar shows it (`teacher_calendar.lessons_by_date`). Else the
+An approved Next Week plan decides a day first, as the Calendar shows it (`teacher_calendar.lessons_by_date`), and so
+does the week a teacher has open on Next Week when a day of it is named, approved or not (Phase 159). Else the
 class's pacing map picks the day's lesson the way Next Week does: `pacing_week.pacing_options` over the week's school
 days, with the weeks before as the teacher answered them (`week_recap.with_answers`), then `resolve_pacing`.
 
@@ -27,18 +28,28 @@ def first_day(start: Optional[date], server: date) -> date:
     return start if start and -1 <= (start - server).days <= 4 else server
 
 
-def _plan_lessons(cur, teacher_id: str, class_id: str, first: date, last: date) -> dict[str, dict]:
-    """{iso date: lesson} from the class's approved plans, the newest plan of a day deciding."""
+def _plan_lessons(cur, teacher_id: str, class_id: str, first: date, last: date, plan_id: Optional[str] = None) -> dict[str, dict]:
+    """{iso date: lesson} from the class's approved plans, the newest plan of a day deciding. ``plan_id`` is the week the
+    teacher has open on Next Week (Phase 159): it decides its own days, even while it is still a preview, so what is
+    made is the lesson on screen. A plan of another teacher or class is never read, nor a week the teacher started over
+    or turned down (`discarded`), which an old tab may still name."""
     from src.lms_agents.routers.teacher_calendar import PLAN_STATUSES, lessons_by_date
     cur.execute(
         """SELECT plan_id, status, week_start_date, plan_data
              FROM lesson_plans
-            WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND status = ANY(%s)
+            WHERE class_id = %s::uuid AND teacher_id = %s::uuid
+              AND (status = ANY(%s) OR (plan_id = %s::uuid AND status <> 'discarded'))
               AND week_start_date IS NOT NULL AND week_start_date <= %s AND week_start_date >= %s
             ORDER BY COALESCE(approved_at, created_at) ASC, created_at ASC""",
-        (class_id, teacher_id, list(PLAN_STATUSES), last, first - timedelta(days=366)),
+        (class_id, teacher_id, list(PLAN_STATUSES), plan_id, last, first - timedelta(days=366)),
     )
-    return lessons_by_date([dict(row) for row in cur.fetchall()], first, last)
+    return lessons_by_date(named_last([dict(row) for row in cur.fetchall()], plan_id), first, last)
+
+
+def named_last(plans: list[dict], plan_id: Optional[str]) -> list[dict]:
+    """The plans in their order, the named one last: `lessons_by_date` lets a later plan decide a day."""
+    named = [plan for plan in plans if plan_id and str(plan.get("plan_id")) == str(plan_id)]
+    return [plan for plan in plans if plan not in named] + named
 
 
 def _pacing_map(teacher_id: str, class_id: str) -> Optional[dict]:
@@ -84,9 +95,9 @@ def _school_days(teacher_id: str, first: date, last: date) -> list[date]:
 class _Lessons:
     """One class's lessons, read once: its plans over a range and its pacing map week by week."""
 
-    def __init__(self, cur, teacher_id: str, class_id: str, first: date, last: date):
+    def __init__(self, cur, teacher_id: str, class_id: str, first: date, last: date, plan_id: Optional[str] = None):
         self.teacher_id, self.class_id = str(teacher_id), str(class_id)
-        self.plans = _plan_lessons(cur, self.teacher_id, self.class_id, first, last)
+        self.plans = _plan_lessons(cur, self.teacher_id, self.class_id, first, last, plan_id)
         self.pacing_map = _pacing_map(self.teacher_id, self.class_id)
         self._weeks: dict[date, Any] = {}
 
@@ -170,7 +181,8 @@ def _for_model(found: dict, roster) -> dict:
     publisher = _words(book.get("title"))[:300]
     if found.get("plan"):
         lesson = found["plan"]
-        topic = publisher or _safe(lesson.get("title"), roster)
+        # The day's plain topic, as the week's own sheets are written from (decision 47); its title when it has none.
+        topic = publisher or _safe(lesson.get("topic"), roster) or _safe(lesson.get("title"), roster)
         objective = _safe(next(iter(lesson.get("learning_objectives") or []), "") or lesson.get("objective"), roster)
         codes = lesson.get("standards") or []
         step = next((p.get("description") for p in lesson.get("procedures") or []
@@ -204,12 +216,14 @@ def _before(lessons: _Lessons, found: dict, roster) -> Optional[dict]:
     return _for_model({"source": found["source"], "date": found["date"], "ref": ref}, roster) if ref else None
 
 
-def for_create(cur, teacher_id: str, class_id: str, day: date, *, warm_up: bool = False) -> Optional[dict]:
+def for_create(cur, teacher_id: str, class_id: str, day: date, *, warm_up: bool = False,
+               plan_id: Optional[str] = None) -> Optional[dict]:
     """A day's lesson as Create makes something for it: {date, shown, topic, objective, codes, textbook, step}, or None
     when the day has none. ``topic`` is "" when no words may be sent; the codes then say what it is. A warm-up reviews
-    the lesson before (decision 60), else the earlier skills this one builds on, and is never the HMH lesson itself."""
+    the lesson before (decision 60), else the earlier skills this one builds on, and is never the HMH lesson itself.
+    ``plan_id`` is the week open on Next Week, whose day this is even before the week is approved (Phase 159)."""
     from src.lms_agents.tools.roster_privacy import load_roster
-    lessons = _Lessons(cur, teacher_id, class_id, day - timedelta(days=LOOK_BACK_DAYS), day)
+    lessons = _Lessons(cur, teacher_id, class_id, day - timedelta(days=LOOK_BACK_DAYS), day, plan_id)
     found = lessons.on(day)
     if not found:
         return None

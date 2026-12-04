@@ -144,7 +144,8 @@ export default function CreatePage() {
       openThread(browserThread);
       return;
     }
-    // What to make from a standard or an HMH lesson, chosen on Curriculum (Phase 132).
+    // What to make from a standard or an HMH lesson, chosen on Curriculum (Phase 132), or from a day's lesson, chosen
+    // in that day's window on Next Week or the Calendar (Phase 159).
     const asked = makeTurn(window.location.search);
     // A link to one conversation, such as a reteach started from a Classroom results card.
     const linked = query.get('thread');

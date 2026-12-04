@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  LEVELS, MAKE_GROUPS, SLIDE_KINDS, choiceHint, choiceTurn, fileShownFirst, filesFor, groupsFor, itemFor, levelOf, makeHref, makeTurn,
-  moreItems,
+  LEVELS, MAKE_GROUPS, SLIDE_KINDS, choiceHint, choiceTurn, dayTarget, fileShownFirst, filesFor, groupsFor, itemFor, levelOf, makeHref,
+  makeTurn, moreItems, quickMakes,
 } from '../src/lib/makeChoices.mjs';
 
 const ids = (files) => files.map((f) => f.id);
@@ -82,4 +82,47 @@ test('the line under the topic says what the topic makes', () => {
   assert.equal(choiceHint({ kind: 'warm_up' }, { day: 'today' }), 'Warm-up for today’s lesson, on your Calendar that day');
   assert.equal(choiceHint({ kind: 'worksheet' }, { day: 'Thursday' }), 'A worksheet for Thursday’s lesson, on your Calendar that day');
   assert.equal(choiceHint({ kind: 'slides' }, { noStandards: true }), 'Just your topic, at your grade level');
+});
+
+// --- A day's lesson, from its window on Next Week or the Calendar (Phase 159) --------------------------------------------
+const PLAN = '0b6f2f0e-6a52-4d0e-9f43-0a1b2c3d4e5f';
+
+test('a plan day is made on the date the Calendar puts it: the plan’s Monday plus the weekday', () => {
+  assert.deepEqual(dayTarget('2026-11-30', { day: 'fri', date: '2026-12-04' }, PLAN), { day: '2026-12-04', plan: PLAN });
+  assert.deepEqual(dayTarget('2026-11-30', { day: 'Wednesday' }, null), { day: '2026-12-02' }, 'no plan named: the class’s own');
+  assert.equal(dayTarget('2026-12-02', { day: 'mon' }, PLAN).day, '2026-11-30', 'a week given by any of its days');
+  assert.equal(dayTarget('2026-11-30', { day: 'fri', date: '2026-12-11' }, PLAN).day, '2026-12-04', 'the weekday decides, as on the server');
+  assert.equal(dayTarget(null, { date: '2026-12-04T00:00:00' }, PLAN).day, '2026-12-04', 'no weekday: the date it carries');
+  for (const none of [dayTarget('2026-11-30', {}, PLAN), dayTarget(null, { day: 'fri' }, PLAN), dayTarget('2026-11-30', null, PLAN)]) assert.equal(none, null);
+});
+
+test('a day’s address is read back as the turn that makes it from that day’s lesson', () => {
+  const turn = (target, item, file) => makeTurn(makeHref('c1', target, item, file).split('?')[1]);
+  const day = dayTarget('2026-11-30', { day: 'fri' }, PLAN);
+  assert.deepEqual(turn(day, 'worksheet', null),
+    { thread_id: null, class_id: 'c1', artifact_id: null, action: 'from_day', day: '2026-12-04', plan_id: PLAN, template_id: 'worksheet' });
+  assert.deepEqual(turn(day, 'slide_deck', 'slides'),
+    { thread_id: null, class_id: 'c1', artifact_id: null, action: 'from_day', day: '2026-12-04', plan_id: PLAN, template_id: 'slide_deck', google: 'slides' });
+  assert.deepEqual(turn({ day: '2026-12-04' }, 'exit_ticket', 'docx'),
+    { thread_id: null, class_id: 'c1', artifact_id: null, action: 'from_day', day: '2026-12-04', template_id: 'exit_ticket', file: 'docx' });
+  assert.equal(makeTurn('class=c1&day=2026-12-04').template_id, 'worksheet', 'a day’s lesson always names its kind');
+  assert.equal(makeTurn('class=c1&day=2026-12-04&plan=not-a-plan').plan_id, undefined, 'a plan that is not an id is left out');
+  assert.equal(makeTurn('class=c1&day=Friday'), null, 'a day that is not a date makes nothing');
+  assert.equal(makeTurn('class=c1&day=Friday&standard=6.G.3').action, 'from_standard', 'and the address may still name a standard');
+});
+
+test('one press makes a worksheet or slides, as Create’s first screen would', () => {
+  assert.deepEqual(quickMakes(false).map((m) => [m.id, m.label, m.file]),
+    [['worksheet', 'Worksheet', null], ['slide_deck', 'Slides to teach from', null], ['student_slides', 'Slides students fill in', null]]);
+  assert.deepEqual(quickMakes(true).map((m) => m.file), [null, 'slides', 'slides'], 'Google Slides when Drive is on');
+  // The address a button opens asks Create for the same thing its own first screen does.
+  const day = { day: '2026-12-04', plan: PLAN };
+  for (const driveOn of [true, false]) {
+    for (const make of quickMakes(driveOn)) {
+      const asked = makeTurn(makeHref('c1', day, make.id, make.file).split('?')[1]);
+      const first = make.id === 'worksheet' ? { template_id: 'worksheet' } : choiceTurn({ kind: 'slides', slides: make.id }, driveOn);
+      assert.deepEqual({ template_id: asked.template_id, ...(asked.google ? { google: asked.google } : {}) }, first, `${make.id} ${driveOn}`);
+      assert.equal(asked.file, undefined);
+    }
+  }
 });

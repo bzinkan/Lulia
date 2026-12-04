@@ -809,6 +809,7 @@ async def run_turn(
     standard_code: str | None = None,
     lesson_key: str | None = None,
     day: str | None = None,
+    plan_id: str | None = None,
     file: str | None = None,
     google: str | None = None,
     illustrate_worksheet: bool = False,
@@ -1152,6 +1153,7 @@ async def run_turn(
             decided, intent = "find", {"topic": topic, "template_id": template_id or "worksheet"}
 
         # A day's lesson from the Today card (Phase 140): the plan's or calendar's lesson, its standards, and its day.
+        # From a day's window on Next Week or the Calendar (Phase 159), ``plan_id`` names the week the day was read from.
         if decided == "from_day":
             if not cls:
                 raise CreateError("Choose a class first.")
@@ -1160,7 +1162,7 @@ async def run_turn(
             except ValueError:
                 raise CreateError("Choose a day.")
             kind = template_id or "worksheet"
-            found = today_lesson.for_create(cur, teacher_id, str(cls["class_id"]), on, warm_up=kind == WARM_UP)
+            found = today_lesson.for_create(cur, teacher_id, str(cls["class_id"]), on, warm_up=kind == WARM_UP, plan_id=plan_id)
             if not found:
                 raise CreateError("That day has no lesson in this class's plan or calendar.")
             pinned_codes = _codes_of(teacher_id, str(cls["class_id"]), found["codes"]) or None
