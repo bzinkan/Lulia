@@ -44,6 +44,7 @@ function cellStyle(cell, column, selected) {
     case 'ready': return { ...base, ...ring, color: 'var(--text-light)', fontStyle: 'italic', border: '1.5px dashed #D9CBB8', background: 'white' };
     case 'needs_you': return { ...base, ...ring, color: '#B7791F', border: '1.5px solid #B7791F', background: '#FFF7E6' };
     case 'missing': return { ...base, ...ring, color: '#C2412D', background: '#F8E1DA', fontSize: 11.5, fontWeight: 800 };
+    case 'turned_in': return { ...base, ...ring, color: 'var(--text-mid)', border: '1.5px dashed #D9CBB8', background: 'white', fontSize: 11.5, fontWeight: 700 };
     case 'excused': return { ...base, ...ring, color: 'var(--text-light)', background: '#F3EEE6', fontSize: 11.5, fontWeight: 800 };
     case 'approved':
     case 'typed': return { ...base, ...ring, color: isLow(cell, column) ? '#C2412D' : 'var(--text-dark)' };
@@ -130,7 +131,8 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                   </span>
                   <span className="block text-[11px] font-extrabold mt-1" style={{ color: 'var(--text-mid)' }}>
                     {c.hidden ? 'Hidden' : !c.counts ? 'Doesn’t count'
-                      : c.average != null ? `${Math.round(c.average)}% average` : c.waiting ? 'Waiting for you' : '–'}
+                      : c.average != null ? `${Math.round(c.average)}% average` : c.waiting ? 'Waiting for you'
+                        : c.to_grade ? `${c.to_grade} turned in to grade` : '–'}
                   </span>
                 </button>
               </th>

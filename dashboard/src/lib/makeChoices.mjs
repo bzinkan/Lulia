@@ -1,5 +1,5 @@
 // What a teacher can make from a standard, an HMH lesson or a day's lesson, and the file they want it as (Phase 132;
-// a day's lesson, Phase 159). Plain functions, so the Curriculum page, Next Week, the Calendar, Create and the tests
+// a day's lesson, Phase 160). Plain functions, so the Curriculum page, Next Week, the Calendar, Create and the tests
 // share them. Every file is made from one finished material: choosing one only says which button to show first.
 import { addDays, iso, mondayOf } from './schoolWeek.mjs';
 
@@ -129,7 +129,7 @@ export function choiceTurn(choice, driveOn) {
   return { template_id: item.template, ...(google ? { google } : {}) };
 }
 
-// A day's window on Next Week and the Calendar (Phase 159): the lesson on screen is what gets made.
+// A day's window on Next Week and the Calendar (Phase 160): the lesson on screen is what gets made.
 const PLAN_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
 
 /**

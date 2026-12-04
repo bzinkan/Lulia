@@ -84,7 +84,7 @@ test('the line under the topic says what the topic makes', () => {
   assert.equal(choiceHint({ kind: 'slides' }, { noStandards: true }), 'Just your topic, at your grade level');
 });
 
-// --- A day's lesson, from its window on Next Week or the Calendar (Phase 159) --------------------------------------------
+// --- A day's lesson, from its window on Next Week or the Calendar (Phase 160) --------------------------------------------
 const PLAN = '0b6f2f0e-6a52-4d0e-9f43-0a1b2c3d4e5f';
 
 test('a plan day is made on the date the Calendar puts it: the plan’s Monday plus the weekday', () => {

@@ -93,6 +93,7 @@ const STATE_WORDS = {
   needs_you: 'Waiting for you in Review.',
   typed: 'You typed this score.',
   excused: 'Excused. It does not count.',
+  turned_in: 'Turned in on Classroom, not graded yet. Grade it from Classroom.',
   empty: 'Nothing yet.',
 };
 

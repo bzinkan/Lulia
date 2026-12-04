@@ -4,7 +4,7 @@
 
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
-## Phase 159 — Make something from a day's lesson, in that day's window (2026-12-03)
+## Phase 160 — Make something from a day's lesson, in that day's window (2026-12-03)
 
 Brian opened Friday's lesson on Next Week (Find Distance on the Coordinate Plane, 6th grade math): "This tells me what to do and how to do it but doesnt give me any materials to create ... i wanted a work sheet, google slides or something for this lesson plan is there an easy way to make it happen?" The day had only a warm-up because his HMH book covers that lesson's worksheet and exit ticket, so Next Week makes neither, and slides are only made from a finished sheet. A sheet could be asked for in the change box under the pack, made from the HMH tab of Curriculum, or made from Create's lesson card on the right day, but the window he was reading had no button.
 
@@ -17,6 +17,15 @@ Brian opened Friday's lesson on Next Week (Find Distance on the Coordinate Plane
 No migration, no new model call.
 
 Checked in a browser on a throwaway stack with a made-up 6th grade math class and week: the row shows in Friday's window while the week is a preview and after it is approved, and in the Calendar's lesson window; More opens the Make window with the kinds, the file and the level; pressing Worksheet, then Slides to teach from, opened Create, which answered "Requested slides to teach from on Find Distance on the Coordinate Plane (6.NS.8, 6.G.3) ... It goes on your Calendar for Friday, Dec 4" and stored each request dated 2026-12-04 from the preview's own Friday. Against a real database, the week on screen decided its day over an approved one, another teacher naming it got nothing, and a week that was turned down was passed over. Not checked: a finished sheet from the press (that stack has no job runner or model keys; from there it is Create's existing path), Brian's own HMH class on the live site, and Google Slides with Drive connected. Tests: `tests/test_today_lesson.py` (20), `dashboard/tests/makeChoices.test.mjs` (10).
+
+## Phase 159 — On a Classroom assignment, only a student who did not turn it in is missing (2026-12-04)
+
+Brian's gradebook marked 20 of his 6th grade science students Missing on "Animal body systems", while Classroom showed 17 turned in and 6 not. A sheet's column marked every student with no Lulia paper Missing once it had any paper, which is right for a scanned stack, where the whole pile comes in at once. A Classroom assignment is graded a few copies at a time, and he had graded 3.
+
+- **Lulia keeps who turned it in.** Each time it asks Classroom (the assignment's copies on Grade from Classroom, or one student's copy from a gradebook cell), it stores each matched student's yes or no in `classroom_turn_ins`, by Lulia's own student id only: no name, no Google id, no file (alembic 0064). A student Classroom no longer lists is forgotten.
+- **The gradebook reads it.** On a column graded from Classroom, a student with no paper is Missing only when Classroom last said they had not turned it in; one who turned it in shows **Turned in** (graded from Classroom next), and one Lulia has not asked about shows nothing. The column heading counts the copies "turned in to grade", and the missing-work list and the school export say "Not turned in on Classroom". Scanned sheets keep their rule.
+
+Checked with a stand-in Classroom: before Lulia asks, nobody is missing; after, only the student who had not turned it in; a student who turns it in later, or leaves the course, changes on the next look; a graded copy takes the place of Turned in. Tests: `tests/test_classroom_work.py`, `tests/test_missing_work.py`, `dashboard/tests/gradebook.test.mjs`.
 
 ## Phase 158 — The version the class got, downloaded the way Google hands it over (2026-12-04)
 

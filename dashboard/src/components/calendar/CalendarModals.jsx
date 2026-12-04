@@ -266,7 +266,7 @@ export function LessonModal({ date, lesson, onClose, className, guideId = null, 
           <PacingLessonReference lesson={lesson.pacing_lesson} />
         </div>
       )}
-      {/* The lesson on screen is what gets made, on its own day (Phase 159). */}
+      {/* The lesson on screen is what gets made, on its own day (Phase 160). */}
       <MakeForLesson classId={classId} className="mb-3" dayName={fromIso(date).toLocaleDateString('en-US', { weekday: 'long' })}
         target={{ day: date, ...(lesson.plan_id ? { plan: lesson.plan_id } : {}) }} />
       {lesson.objective && (

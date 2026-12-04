@@ -59,7 +59,7 @@ class TurnRequest(BaseModel):
     no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
     lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
-    plan_id: Optional[UUID] = None          # from_day: the week open on Next Week, a preview included (Phase 159)
+    plan_id: Optional[UUID] = None          # from_day: the week open on Next Week, a preview included (Phase 160)
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
     pictures: Optional[List[UUID]] = Field(default=None, max_length=4)  # pictures pasted with the message (Phase 144)

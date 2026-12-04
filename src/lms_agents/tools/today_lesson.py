@@ -1,7 +1,7 @@
 """The lesson a class has on a day, for Create's Today card and "Use today's lesson" (Phase 140). No model call.
 
 An approved Next Week plan decides a day first, as the Calendar shows it (`teacher_calendar.lessons_by_date`), and so
-does the week a teacher has open on Next Week when a day of it is named, approved or not (Phase 159). Else the
+does the week a teacher has open on Next Week when a day of it is named, approved or not (Phase 160). Else the
 class's pacing map picks the day's lesson the way Next Week does: `pacing_week.pacing_options` over the week's school
 days, with the weeks before as the teacher answered them (`week_recap.with_answers`), then `resolve_pacing`.
 
@@ -30,7 +30,7 @@ def first_day(start: Optional[date], server: date) -> date:
 
 def _plan_lessons(cur, teacher_id: str, class_id: str, first: date, last: date, plan_id: Optional[str] = None) -> dict[str, dict]:
     """{iso date: lesson} from the class's approved plans, the newest plan of a day deciding. ``plan_id`` is the week the
-    teacher has open on Next Week (Phase 159): it decides its own days, even while it is still a preview, so what is
+    teacher has open on Next Week (Phase 160): it decides its own days, even while it is still a preview, so what is
     made is the lesson on screen. A plan of another teacher or class is never read, nor a week the teacher started over
     or turned down (`discarded`), which an old tab may still name."""
     from src.lms_agents.routers.teacher_calendar import PLAN_STATUSES, lessons_by_date
@@ -221,7 +221,7 @@ def for_create(cur, teacher_id: str, class_id: str, day: date, *, warm_up: bool 
     """A day's lesson as Create makes something for it: {date, shown, topic, objective, codes, textbook, step}, or None
     when the day has none. ``topic`` is "" when no words may be sent; the codes then say what it is. A warm-up reviews
     the lesson before (decision 60), else the earlier skills this one builds on, and is never the HMH lesson itself.
-    ``plan_id`` is the week open on Next Week, whose day this is even before the week is approved (Phase 159)."""
+    ``plan_id`` is the week open on Next Week, whose day this is even before the week is approved (Phase 160)."""
     from src.lms_agents.tools.roster_privacy import load_roster
     lessons = _Lessons(cur, teacher_id, class_id, day - timedelta(days=LOOK_BACK_DAYS), day, plan_id)
     found = lessons.on(day)

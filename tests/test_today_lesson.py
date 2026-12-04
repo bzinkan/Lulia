@@ -30,7 +30,7 @@ def _roster(*names):
 def days(monkeypatch):
     """The class's lessons as the test sets them: plans by date, a pacing map, the school days, a class list."""
     state = {"plans": {}, "previews": {}, "map": None, "off": set(), "roster": _roster("Maya Lopez")}
-    # "previews" are the days of a week named by its plan id (Phase 159): they decide over the approved plans.
+    # "previews" are the days of a week named by its plan id (Phase 160): they decide over the approved plans.
     monkeypatch.setattr(tl, "_plan_lessons", lambda cur, tid, cid, first, last, plan_id=None: {
         k: v for k, v in {**state["plans"], **state["previews"].get(plan_id, {})}.items()
         if first.isoformat() <= k <= last.isoformat()})
@@ -206,7 +206,7 @@ def test_a_warm_up_is_named_in_words():
     assert orch.strip_request_words("make a warm-up on adding fractions") == "adding fractions"
     assert "warm_up" in orch.MAKE_KINDS
 
-# --- A day of the week open on Next Week or the Calendar (Phase 159) ---------------------------------------------------
+# --- A day of the week open on Next Week or the Calendar (Phase 160) ---------------------------------------------------
 PREVIEW = "0b6f2f0e-6a52-4d0e-9f43-0a1b2c3d4e5f"
 DISTANCE_DAY = {**PLAN_DAY, "plan_id": PREVIEW, "plan_status": "suggested", "title": "Across the Axis: Map a Distance",
                 "standards": ["6.NS.8"], "learning_objectives": ["I can find a horizontal or vertical distance."]}

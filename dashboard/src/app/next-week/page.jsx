@@ -1546,7 +1546,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 </span>
               ))}
             </div>
-            {/* What the plan has no sheet for, a teacher can still make: this lesson, on this day (Phase 159). */}
+            {/* What the plan has no sheet for, a teacher can still make: this lesson, on this day (Phase 160). */}
             <MakeForLesson classId={activeClassId} className="mt-3" dayName={DAY_LABELS[shownDay.day]}
               target={dayTarget(plan?.week_start_date || weekDate, shownDay, plan?.plan_id)} />
             {practiceFor(planPractice, shownDay).length > 0 && (
