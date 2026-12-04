@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import {
-  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, columnType, copyScores, googleFileName, markedLine, shortDate, teacherMarkWords,
+  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, cellText, columnType, copyScores, googleFileName, markedLine, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { firstName } from '@/lib/printChoices.mjs';
@@ -202,7 +202,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
     <Floating rect={rect} onClose={onClose}>
       <h4 className="text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{student.name} · {column.title}</h4>
       <p className="text-[12px] mt-0.5 mb-2" style={{ color: 'var(--text-mid)' }}>
-        {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cell.earned} of ${cell.possible ?? column.possible ?? '?'} · ` : ''}{words}
+        {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cellText(cell, column).replace('/', ' of ')} · ` : ''}{words}
       </p>
       {copyNote && <p className="text-[11.5px] -mt-1 mb-2" style={{ color: 'var(--text-light)' }}>{copyNote}</p>}
       {paperId ? (
@@ -279,7 +279,7 @@ export function TroubleNote({ trouble, compact = false }) {
   );
 }
 
-/** A column's menu: open it, copy its scores, change its kind, hide or delete it. */
+/** A column's menu: open it, send its scores, edit its settings, hide or delete it. */
 export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, onToast, onSchool, onClassEdit }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -293,8 +293,24 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
     try {
       await apiFetch(url, { method: 'PATCH', body: JSON.stringify(body) });
       await onSaved();
-    } catch (e) { setError(problem(e)); }
-    setSaving(false);
+      return true;
+    } catch (e) {
+      setError(problem(e));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function savePoints(value) {
+    if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+      setError('Enter a number greater than 0.');
+      return;
+    }
+    if (await change({ points_possible: value })) {
+      onClose();
+      onToast(value === null ? 'Original points restored.' : `Points possible set to ${value}.`);
+    }
   }
 
   async function remove() {
@@ -333,15 +349,23 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
         className={input} style={inputStyle}>
         {CATEGORY_ORDER.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
       </select>
-      {column.kind === 'added' && (
-        <form className="flex items-end gap-2 mt-2.5" onSubmit={(e) => { e.preventDefault(); if (Number(possible) > 0) change({ points_possible: Number(possible) }); }}>
+      <form className="mt-2.5" onSubmit={(e) => { e.preventDefault(); savePoints(Number(possible)); }}>
+        <div className="flex items-end gap-2">
           <label className="block text-[11px] font-bold flex-1" style={{ color: 'var(--text-light)' }}>
-            Worth (points)
-            <input inputMode="decimal" value={possible} onChange={(e) => setPossible(e.target.value)} className={`${input} mt-1`} style={inputStyle} />
+            Points possible
+            <input inputMode="decimal" value={possible} disabled={saving}
+              onChange={(e) => setPossible(e.target.value)} className={`${input} mt-1 focus-visible:ring-2 focus-visible:ring-[var(--coral)]`} style={inputStyle} />
           </label>
-          <button type="submit" disabled={saving} className={pill} style={quiet}>Save</button>
-        </form>
-      )}
+          <button type="submit" disabled={saving} className={`${pill} action-primary`}>Save points</button>
+        </div>
+        {column.kind === 'sheet' && (
+          <p className="mt-1 text-[11px]" style={{ color: 'var(--text-mid)' }}>Paper scores keep their percentage.</p>
+        )}
+        {column.possible_override != null && (
+          <button type="button" disabled={saving} onClick={() => savePoints(null)} className="mt-1 text-[11px] font-bold hover:underline"
+            style={{ color: 'var(--coral)' }}>Restore original points</button>
+        )}
+      </form>
       <div className="flex flex-wrap gap-1.5 mt-3">
         {column.kind === 'sheet' ? (
           <button type="button" disabled={saving} onClick={() => change({ hidden: !column.hidden })} className={pill} style={quiet}>

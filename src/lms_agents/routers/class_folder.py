@@ -116,7 +116,8 @@ def lesson_now(lessons: dict[str, dict], off: set[str], today: date, monday: dat
     return {"when": when, "date": day, "title": lessons[day].get("title") or "Lesson"}
 
 
-def sheet_result(papers: list[dict], marks: dict[str, dict], possible: Optional[float]) -> Optional[dict]:
+def sheet_result(papers: list[dict], marks: dict[str, dict], possible: Optional[float],
+                 *, possible_override: Optional[float] = None) -> Optional[dict]:
     """How a class did on one sheet, by the gradebook's own rules (``gradebook.cell_for``):
     approved papers and typed scores count, an excuse or a draft does not. ``papers`` are
     every paper the class has for the sheet; ``marks`` is what the teacher typed, by student."""
@@ -127,7 +128,7 @@ def sheet_result(papers: list[dict], marks: dict[str, dict], possible: Optional[
     for paper in papers:
         by_student.setdefault(paper["student_id"], []).append(
             {**paper, "state": review_state(paper.get("status"), paper.get("approved_at"))})
-    column = {"kind": "sheet", "possible": possible, "scanned": True}
+    column = {"kind": "sheet", "possible": possible, "possible_override": possible_override, "scanned": True}
     shares = []
     for student in set(by_student) | set(marks):
         rows = by_student.get(student) or []
@@ -222,8 +223,9 @@ def _last_graded(cur, teacher_id: str, class_ids: list[str]) -> dict[str, dict]:
     out = {}
     for key, sheet in sheets.items():
         rows = papers.get(key) or []
-        possible = sheet["points_possible"] or max((float(r["possible"]) for r in rows if r.get("possible")), default=None)
-        result = sheet_result(rows, marks.get(key) or {}, float(possible) if possible else None)
+        override = float(sheet["points_possible"]) if sheet["points_possible"] is not None else None
+        possible = override or max((float(r["possible"]) for r in rows if r.get("possible")), default=None)
+        result = sheet_result(rows, marks.get(key) or {}, possible, possible_override=override)
         if result:
             # the column carries no zone and the database's clock is UTC: say so, and the browser shows the teacher's day
             out[key[0]] = {"assignment_id": key[1], "title": sheet["title"] or "Sheet",
