@@ -5,7 +5,7 @@
 // are kept here. No model call: the page only reads and shows.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, Download, Eye, FileSpreadsheet, FileUp, Loader2, Plus } from 'lucide-react';
+import { ChevronDown, Download, Eye, FileSpreadsheet, FileUp, Loader2, Pencil, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
 import { fileNote } from '@/lib/scoreFile.mjs';
@@ -114,7 +114,7 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
               <th key={c.key} className="text-left align-bottom px-2 py-2.5 min-w-[112px] max-w-[150px]"
                 style={{ opacity: c.hidden || !c.counts ? 0.72 : 1 }}>
                 <button type="button" onClick={(e) => onColumn(c, e.currentTarget.getBoundingClientRect())}
-                  className="text-left w-full" title="Open, copy scores, change kind or hide">
+                  className="group text-left w-full" title="Change points possible and other column settings">
                   {c.source?.provider === 'ixl' && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={IXL_ICON} alt="IXL" width={14} height={14} className="inline-block mr-1 mb-1 align-middle" />
@@ -126,8 +126,9 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                   <span className="inline-block text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-px rounded-[5px] mb-1 text-white"
                     style={{ background: colour }}>{label}</span>
                   <span className="block text-[12px] font-extrabold leading-tight line-clamp-2" style={{ color: 'var(--text-dark)' }}>{c.title}</span>
-                  <span className="block text-[10.5px] font-semibold mt-0.5" style={{ color: 'var(--text-light)' }}>
-                    {[shortDate(c.date), c.possible ? `${c.possible} pts` : null].filter(Boolean).join(' · ')}
+                  <span className="flex items-center gap-1 text-[10.5px] font-semibold mt-0.5" style={{ color: 'var(--text-light)' }}>
+                    {[shortDate(c.date), c.possible ? `${c.possible} pts` : 'Set points'].filter(Boolean).join(' · ')}
+                    <Pencil className="h-3 w-3 shrink-0 group-hover:text-[var(--coral)]" aria-hidden />
                   </span>
                   <span className="block text-[11px] font-extrabold mt-1" style={{ color: 'var(--text-mid)' }}>
                     {c.hidden ? 'Hidden' : !c.counts ? 'Doesn’t count'
@@ -431,7 +432,7 @@ export default function Gradebook({ classId, className, onReview }) {
               <i className="inline-block w-[22px] h-[14px] rounded" style={{ background: bg, border }} />{label}
             </span>
           ))}
-          <span>Newest work on the left. Click a score to change it, a name for the student, a column to copy its scores.</span>
+          <span>Newest work on the left. Click a score to change it, a name to open the student, or a column heading to edit its points or send its scores.</span>
         </div>
       )}
 

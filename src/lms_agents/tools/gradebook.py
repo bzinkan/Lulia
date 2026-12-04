@@ -132,19 +132,23 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_i
     Lulia has not asked), for a sheet graded from Classroom."""
     if mark and mark.get("status") == "excused":
         return {"state": "excused"}
-    # The student's own Google file, for a paper graded from Classroom (Phase 149).
-    link = {"file_url": paper["file_url"]} if paper and paper.get("file_url") else {}
-    if sets_aside(paper, mark):
-        aside = {"set_aside": {"submission_id": paper.get("submission_id"), "earned": _num(paper.get("earned")),
-                               "possible": _num(paper.get("possible")), **link}}
-        if mark["status"] == "missing":
-            return {"state": "missing", "auto": False, **aside}
-        return {"state": "typed", "earned": _num(mark.get("points")),
-                "possible": column.get("possible") or _num(paper.get("possible")), **aside}
     if paper:
+        # A class can give the sheet a different weight in its gradebook. Scale from the original marks each time.
+        earned, possible = _num(paper.get("earned")), _num(paper.get("possible"))
+        override = column.get("possible_override")
+        if override is not None and earned is not None and paper.get("possible"):
+            earned = float(paper["earned"]) / float(paper["possible"]) * override
+            possible = override
+        score = {"submission_id": paper.get("submission_id"), "earned": earned, "possible": possible}
+        if paper.get("file_url"):
+            score["file_url"] = paper["file_url"]
+        if sets_aside(paper, mark):
+            if mark["status"] == "missing":
+                return {"state": "missing", "auto": False, "set_aside": score}
+            return {"state": "typed", "earned": _num(mark.get("points")),
+                    "possible": column.get("possible") or possible, "set_aside": score}
         state = paper.get("state") or ("approved" if paper.get("approved_at") else "draft")
-        return {"state": state, "earned": _num(paper.get("earned")), "possible": _num(paper.get("possible")),
-                "submission_id": paper.get("submission_id"), **link}
+        return {"state": state, **score}
     ixl = mark.get("detail") if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "ixl" else None
     # A score imported from a site's report file (Phase 139): what the file said, for the cell's note.
     file = {k: mark["detail"].get(k) for k in ("site", "raw", "out_of", "read")} \
@@ -448,7 +452,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
 
     columns: list[dict] = []
     for row in sheets:
-        possible = row.get("possible_override") or max_possible.get(row["assignment_id"]) or _possible_from_key(row)
+        override = row["possible_override"]
+        possible = override or max_possible.get(row["assignment_id"]) or _possible_from_key(row)
         day = column_date(row)
         if not in_term(day, term):
             continue
@@ -457,7 +462,8 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                         "template": row.get("output_template_id"),
                         "category": row.get("category_override") or category_for(row.get("output_template_id")),
                         "date": day.isoformat() if day else None,
-                        "possible": float(possible) if possible else None, "hidden": bool(row.get("hidden")),
+                        "possible": float(possible) if possible else None,
+                        "possible_override": float(override) if override is not None else None, "hidden": bool(row.get("hidden")),
                         "scanned": int(row.get("papers") or 0) > 0, "classroom": bool(row.get("from_classroom")),
                         "turned_in": turn_ins.get(row["assignment_id"], {})})
     for row in added:
