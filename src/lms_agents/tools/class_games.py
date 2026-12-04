@@ -1,4 +1,4 @@
-"""A class's games (Phase 152; the shelf of games, words and the top-up are Phase 153). No model here.
+"""A class's games (Phase 152; the shelf of games, words and the top-up are Phase 157). No model here.
 
 Brian, 2026-12-03: "my 6th grade math class needs a break from lecture, worksheet, IXL's ... How can I play a game
 today", then: "each class environment [must] remain isolated ... a feature on the side panel where I can create a game
@@ -42,7 +42,7 @@ from src.lms_agents.tools import print_shelf
 from src.lms_agents.tools.answer_rules import grading_key, has_key, parse_number, second_ask
 
 WAYS = ("laptop", "paper")
-# The games on the shelf (Phase 153). Each is played one way: the quiz board on the teacher's laptop, the rest on paper.
+# The games on the shelf (Phase 157). Each is played one way: the quiz board on the teacher's laptop, the rest on paper.
 GAMES = ("board", "bingo", "loop", "room")
 GAME_WAY = {"board": "laptop", "bingo": "paper", "loop": "paper", "room": "paper"}
 GAME_OF_WAY = {"laptop": "board", "paper": "bingo"}     # a Phase 152 row or request names only its way

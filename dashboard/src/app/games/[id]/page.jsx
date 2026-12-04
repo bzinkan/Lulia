@@ -1,5 +1,5 @@
 'use client';
-// One game of a class (Phase 152; loop cards and around the room are Phase 153): its questions with their answers,
+// One game of a class (Phase 152; loop cards and around the room are Phase 157): its questions with their answers,
 // Play for the quiz board, the cards to print for a paper game. The teacher sees every question before the class
 // does and can take any out.
 import { useCallback, useEffect, useRef, useState } from 'react';

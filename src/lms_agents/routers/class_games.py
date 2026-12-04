@@ -1,4 +1,4 @@
-"""A class's games (Phase 152; the shelf of games, words and the top-up are Phase 153): the Games entry in the menu.
+"""A class's games (Phase 152; the shelf of games, words and the top-up are Phase 157): the Games entry in the menu.
 ``tools/class_games.py`` holds the rules.
 
 Every route is one class's or one game's of the signed-in teacher: a game of another class is never listed, and one

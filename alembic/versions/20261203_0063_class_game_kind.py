@@ -1,4 +1,4 @@
-"""Which game a class's game is (Phase 153).
+"""Which game a class's game is (Phase 157).
 
 `class_games.game` names the game on the shelf: the quiz board, bingo, loop cards or around the room. `way` still
 says where it is played. The column is empty on a row an older API writes while a release rolls out, and

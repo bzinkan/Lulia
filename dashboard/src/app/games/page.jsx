@@ -1,5 +1,5 @@
 'use client';
-// Games (Phase 152; the shelf is Phase 153): a quick game for the class that is open. The teacher picks a game from
+// Games (Phase 152; the shelf is Phase 157): a quick game for the class that is open. The teacher picks a game from
 // the shelf, then where its questions come from: the class's own sheets, the words on them, or a topic Lulia writes.
 // When the class's own are too few, Lulia can write only the rest. The grade and subject are the class's own, nothing
 // here is shown in another class, and no score reaches the gradebook.

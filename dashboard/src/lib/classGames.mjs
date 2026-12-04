@@ -1,4 +1,4 @@
-// A class's games (Phase 152; the shelf of games, words and the top-up are Phase 153): the quiz board a teacher runs
+// A class's games (Phase 152; the shelf of games, words and the top-up are Phase 157): the quiz board a teacher runs
 // from their own laptop, the games on the shelf, and the words the Games page uses.
 // The score is worked out from a log of what happened, so one mis-tap can be taken back and a page opened again
 // shows the same game. Teams only: nothing here knows a student, and nothing here is a grade.
@@ -17,7 +17,7 @@ export function wayLabel(way) {
   return (WAYS.find((w) => w.id === way) || {}).label || 'Game';
 }
 
-// The games on the shelf (Phase 153; `GAMES` in tools/class_games.py). `need` is the fewest questions a game can be
+// The games on the shelf (Phase 157; `GAMES` in tools/class_games.py). `need` is the fewest questions a game can be
 // played with and `best` what a top-up fills a paper game to: the same numbers as the API's, change both or neither.
 export const GAMES = [
   {

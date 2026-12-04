@@ -469,7 +469,7 @@ def test_the_table_is_in_the_fresh_schema_and_the_migration():
 
 
 # ---------------------------------------------------------------------------
-# Phase 153: the shelf of games, words and the top-up. The rules first, with no database.
+# Phase 157: the shelf of games, words and the top-up. The rules first, with no database.
 # ---------------------------------------------------------------------------
 WORDS = [("nucleus", "The part that controls what the cell does and holds its DNA."),
          ("cell membrane", "The thin layer that controls what goes in and out."),
@@ -628,7 +628,7 @@ def test_a_finished_top_up_keeps_the_teachers_own_first():
 
 
 # ---------------------------------------------------------------------------
-# Phase 153 through the API: a science class with word lists
+# Phase 157 through the API: a science class with word lists
 # ---------------------------------------------------------------------------
 def _vocabulary(sheet_id, words):
     _sql("UPDATE assignments SET content_json = content_json || %s::jsonb WHERE assignment_id = %s::uuid",

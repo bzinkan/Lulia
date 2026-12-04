@@ -1,5 +1,5 @@
 'use client';
-// The shelf of games on the Games page (Phase 153): a small drawing for each game, and an example of what the game
+// The shelf of games on the Games page (Phase 157): a small drawing for each game, and an example of what the game
 // prints or shows, so a teacher sees what a game is before making one. Nothing here is the class's own game: the
 // examples are fixed, or the class's ticked words when there are enough of them.
 

@@ -1435,7 +1435,7 @@ CREATE TABLE IF NOT EXISTS class_lesson_days (
 );
 
 -- A class's own games (Phase 152, alembic 0062): a set of questions for one class, played from the teacher's laptop
--- (a quiz board; `state` is the teams and the taps) or on paper. `game` (Phase 153, alembic 0063) says which game:
+-- (a quiz board; `state` is the teams and the taps) or on paper. `game` (Phase 157, alembic 0063) says which game:
 -- the board, bingo, loop cards or around the room; it is empty on a row an older API wrote, which reads by its way.
 -- A team's score is never a grade, and no student is named. Not the shelved live games (game_sessions, arcade_*).
 CREATE TABLE IF NOT EXISTS class_games (

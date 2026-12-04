@@ -1,4 +1,4 @@
-"""A paper game on paper (Phase 152; loop cards and around the room are Phase 153). No model.
+"""A paper game on paper (Phase 152; loop cards and around the room are Phase 157). No model.
 
 Each game is one HTML document, printed by the shared PDF path, with the teacher's own page first. Black on white,
 so it survives a copier; nothing here names a student or has a line for a name.
@@ -129,7 +129,7 @@ def bingo_html(game: dict, cards: int, class_name: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Loop cards and around the room (Phase 153)
+# Loop cards and around the room (Phase 157)
 # ---------------------------------------------------------------------------
 _MORE_CSS = """
 .times { display: flex; gap: 0.6in; margin: 0 0 10px; font-size: 13px; font-weight: 700; }
