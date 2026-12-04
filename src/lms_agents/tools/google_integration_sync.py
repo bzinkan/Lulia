@@ -268,6 +268,27 @@ def course_label(course: dict) -> str:
     return f"{course['name']} — {course['section']}" if course.get("section") else course["name"]
 
 
+def _google_error(status: int) -> SyncError:
+    code, message = {
+        400: ("google_invalid_request", "Google declined this request. Review the item or attachment."),
+        401: ("reconnect", "Reconnect your Google account."),
+        403: ("permission", "Google denied access. Check the sharing and school permissions."),
+        404: ("not_found", "This Google item is unavailable."),
+    }.get(status, ("google_unavailable", "Google could not finish the request."))
+    return SyncError(code, message, status if status in {400, 401, 403, 404} else 502)
+
+
+def google_file_host(url: str) -> bool:
+    """An address of Google's own that a file export link may lead to, so the token may be sent there."""
+    try:
+        parts = urlsplit(str(url or ""))
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host in {"docs.google.com", "drive.google.com", "www.googleapis.com"}
+                                       or host.endswith(".googleusercontent.com"))
+
+
 class GoogleAPI:
     """Small bounded transport so Google errors cannot leak payloads into logs."""
 
@@ -276,6 +297,38 @@ class GoogleAPI:
         self.check_current = None
         self.max_bytes = MAX_SOURCE_BYTES
 
+    async def google_file(self, url: str, *, timeout: float = 60, hops: int = 5) -> bytes:
+        """The file at a Google export link, such as an earlier version of a Slides file (Phase 158). Google
+        answers such a link with a redirect to another of its own addresses that still wants the token, which
+        httpx drops on any redirect to another host, so redirects are followed here and the token goes only
+        to Google's own addresses (``google_file_host``); a redirect anywhere else is refused."""
+        for _ in range(hops + 1):
+            if not google_file_host(url):
+                raise SyncError("not_google", "Lulia downloads this only from Google.", 502)
+            if self.check_current is not None and not await self.check_current():
+                raise SyncError("stale", "The Google connection changed.", 409)
+            try:
+                async with httpx.AsyncClient(timeout=timeout, headers={"Authorization": f"Bearer {self.token}"},
+                                             follow_redirects=False) as client:
+                    async with client.stream("GET", url) as response:
+                        if response.status_code in {301, 302, 303, 307, 308}:
+                            location = response.headers.get("location")
+                            if not location:
+                                raise SyncError("google_unavailable", "Google could not finish the request.", 502)
+                            url = str(httpx.URL(url).join(location))
+                            continue
+                        if response.status_code >= 400:
+                            raise _google_error(response.status_code)
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            body.extend(chunk)
+                            if len(body) > self.max_bytes:
+                                raise SyncError("too_large", "This Google source is too large to read.")
+                        return bytes(body)
+            except httpx.HTTPError:
+                raise SyncError("google_unavailable", "Google did not confirm the request.", 502) from None
+        raise SyncError("google_unavailable", "Google sent the download round too many times.", 502)
+
     async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
         if self.check_current is not None and not await self.check_current():
             raise SyncError("stale", "The Google connection changed.", 409)
@@ -283,13 +336,7 @@ class GoogleAPI:
             async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {self.token}"}) as client:
                 async with client.stream(method, url, **kwargs) as response:
                     if response.status_code >= 400:
-                        code, message = {
-                            400: ("google_invalid_request", "Google declined this request. Review the item or attachment."),
-                            401: ("reconnect", "Reconnect your Google account."),
-                            403: ("permission", "Google denied access. Check the sharing and school permissions."),
-                            404: ("not_found", "This Google item is unavailable."),
-                        }.get(response.status_code, ("google_unavailable", "Google could not finish the request."))
-                        raise SyncError(code, message, response.status_code if response.status_code in {400, 401, 403, 404} else 502)
+                        raise _google_error(response.status_code)
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
