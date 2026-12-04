@@ -22,7 +22,9 @@ export function useClassroomDraftAvailability() {
   return state;
 }
 
-export default function ClassroomDraftButton({ assignmentId, title, classroom, publication }) {
+export default function ClassroomDraftButton({
+  assignmentId, title, classroom, publication, returnPath, label, className = button, style, disabled = false,
+}) {
   const [open, setOpen] = useState(Boolean(publication && classroom?.connected));
   const [connecting, setConnecting] = useState(false);
 
@@ -35,23 +37,23 @@ export default function ClassroomDraftButton({ assignmentId, title, classroom, p
   if (!assignmentId || !classroom?.enabled) return null;
   if (!classroom.connected) {
     return (
-      <button type="button" className={button} disabled={connecting} onClick={() => {
+      <button type="button" className={className} style={style} disabled={disabled || connecting} onClick={() => {
         setConnecting(true);
-        connectAndReturn('classroom', { resume: { type: 'classroom_draft', assignment_id: assignmentId } })
+        connectAndReturn('classroom', { returnPath, resume: { type: 'classroom_draft', assignment_id: assignmentId } })
           .catch(() => setConnecting(false));
       }}>
-        <Send className="h-4 w-4" aria-hidden /> {connecting ? 'Opening Google…' : 'Send to Classroom'}
+        <Send className="h-4 w-4" aria-hidden /> {connecting ? 'Opening Google…' : (label || 'Send to Classroom')}
       </button>
     );
   }
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={button}>
-        <Send className="h-4 w-4" aria-hidden /> Send to Classroom as draft
+      <button type="button" onClick={() => setOpen(true)} className={className} style={style} disabled={disabled}>
+        <Send className="h-4 w-4" aria-hidden /> {label || 'Send to Classroom as draft'}
       </button>
       {open && <DraftReview key={assignmentId} assignmentId={assignmentId} initialTitle={title}
-        classroom={classroom} publication={publication} onClose={() => setOpen(false)} />}
+        classroom={classroom} publication={publication} returnPath={returnPath} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -75,7 +77,7 @@ export function LinkCourse({ courses, busy, onLink }) {
 }
 
 /** One material's draft. `initialCourse` and `uncertain` open it on a draft Google never confirmed. */
-export function DraftReview({ assignmentId, initialTitle, classroom, publication, initialCourse = null, uncertain = false, onClose }) {
+export function DraftReview({ assignmentId, initialTitle, classroom, publication, returnPath, initialCourse = null, uncertain = false, onClose }) {
   const dialog = useRef(null);
   const [courses, setCourses] = useState([]);
   const [attachments, setAttachments] = useState([]);
@@ -241,7 +243,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
     setBusy(true);
     setError(null);
     try {
-      await connectAndReturn('classroom', { write: true, resume: { type: 'classroom_draft', assignment_id: assignmentId } });
+      await connectAndReturn('classroom', { write: true, returnPath, resume: { type: 'classroom_draft', assignment_id: assignmentId } });
     } catch (cause) {
       setError(integrationError(cause));
       setBusy(false);

@@ -88,6 +88,8 @@ def _lesson_from_day(dp: dict, plan_id: str, status: str) -> dict:
         "plan_id": plan_id,
         "plan_status": status,
         "title": str(dp.get("title") or "Lesson"),
+        # The day's plain topic (decision 47): what its sheets are written from, so a sheet made for the day is too.
+        "topic": str(dp.get("topic") or ""),
         "objective": str(objective),
         "standards": [str(s) for s in (dp.get("standards") or []) if s],
         "procedures": procedures,

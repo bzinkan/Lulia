@@ -598,7 +598,7 @@ function TeacherCalendar() {
             : (month.getMonth() === new Date().getMonth() && month.getFullYear() === new Date().getFullYear() ? todayIso : iso(month))} />
       )}
       {modal?.type === 'lesson' && modal.day.lesson && (
-        <LessonModal date={modal.day.date} lesson={modal.day.lesson} className={activeClass?.name} onClose={() => setModal(null)}
+        <LessonModal date={modal.day.date} lesson={modal.day.lesson} className={activeClass?.name} classId={activeClassId} onClose={() => setModal(null)}
           guideId={modal.day.materials.find(m => m.output_template_id === 'teacher_guide')?.assignment_id || null} />
       )}
       {printing && (

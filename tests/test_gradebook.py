@@ -227,6 +227,47 @@ def test_a_typed_score_an_excuse_and_an_added_column(book):
     assert _student(_book(a, cid, term_id="all"), 3)["cells"][quiz]["state"] == "missing"
 
 
+def test_a_sheet_can_be_worth_different_points_in_each_class():
+    teacher = _register("bookworth")
+    cid, other_cid = _new_class(teacher), _new_class(teacher)
+    kids = _roster(teacher, cid, [(1, "Ava"), (2, "Ben"), (3, "Cy"), (4, "Dee")])
+    other_kids = _roster(teacher, other_cid, [(1, "Em")])
+    sheet = _sheet(teacher["teacher_id"], cid, "worksheet", "Animal body systems", date(2026, 11, 20))
+    paper = _paper(sheet, cid, kids[1], [(19.5, 37)], approved=True)
+    _paper(sheet, cid, kids[2], [(37, 37)], approved=True)
+    _paper(sheet, cid, kids[3], [(15, 37)], approved=False)
+    _paper(sheet, other_cid, other_kids[1], [(37, 37)], approved=True)
+    key = f"s:{sheet}"
+    headers = _auth(teacher)
+
+    r = httpx.patch(f"{BASE}/classes/{cid}/columns/{key}", headers=headers, json={"points_possible": 20}, timeout=15)
+    assert r.status_code == 200, r.text
+    data = _book(teacher, cid, term_id="all")
+    assert data["columns"][0]["possible"] == 20
+    assert data["columns"][0]["possible_override"] == 20
+    assert _student(data, 1)["cells"][key] == {
+        "state": "approved", "earned": pytest.approx(19.5 / 37 * 20), "possible": 20, "submission_id": paper,
+    }
+    assert _student(data, 1)["overall"] == 52.7
+    assert _student(data, 2)["cells"][key]["earned"] == 20
+    assert _student(data, 3)["cells"][key]["state"] == "ready"
+    assert _student(data, 3)["overall"] is None
+    assert _student(data, 4)["cells"][key] == {"state": "missing", "auto": True}
+
+    _, exported, _ = gb.export_rows(data)
+    assert [(row["earned"], row["possible"]) for row in exported] == [(pytest.approx(19.5 / 37 * 20), 20), (20, 20)]
+    assert _student(_book(teacher, other_cid, term_id="all"), 1)["cells"][key]["possible"] == 37
+
+    r = httpx.patch(f"{BASE}/classes/{cid}/columns/{key}", headers=headers, json={"points_possible": 0.1}, timeout=15)
+    assert r.status_code == 200, r.text
+    assert _student(_book(teacher, cid, term_id="all"), 1)["overall"] == 52.7
+
+    r = httpx.patch(f"{BASE}/classes/{cid}/columns/{key}", headers=headers, json={"points_possible": None}, timeout=15)
+    assert r.status_code == 200, r.text
+    cell = _student(_book(teacher, cid, term_id="all"), 1)["cells"][key]
+    assert (cell["earned"], cell["possible"]) == (19.5, 37)
+
+
 def test_a_paper_can_be_marked_missing_or_given_another_score_and_counted_again():
     """Phase 149: a blank copy turned in is marked missing, a grade is typed over Lulia's, and either can be undone."""
     a = _register("bookaside")

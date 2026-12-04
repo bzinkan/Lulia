@@ -39,6 +39,7 @@ export function cellText(cell, column, mode = 'points') {
     }
     case 'excused': return 'Ex';
     case 'missing': return 'Missing';
+    case 'turned_in': return 'Turned in';
     default: return '–';
   }
 }
@@ -57,7 +58,7 @@ export function teacherMarkWords(cell, column) {
   const aside = cell?.set_aside ? asideScore(cell, column) : null;
   const paper = aside ? ` (${aside})` : '';
   if (cell?.state === 'missing') {
-    if (cell.auto) return column?.classroom ? 'No copy graded from Classroom yet.' : 'Not in the scanned stack.';
+    if (cell.auto) return column?.classroom ? 'Not turned in on Classroom.' : 'Not in the scanned stack.';
     return aside != null ? `You marked it missing, so the paper Lulia graded${paper} is set aside and does not count.` : 'You marked it missing.';
   }
   if (cell?.state === 'typed') {

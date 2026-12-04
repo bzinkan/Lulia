@@ -12,6 +12,7 @@ import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
 import ArtifactPane from '@/components/create/ArtifactPane';
+import { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { generationDelayed, generationReadFailure, previewToggleText } from '@/lib/generationProgress.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
@@ -30,6 +31,7 @@ const LAST_THREAD_KEY = 'lulia.create.thread';
 export default function CreatePage() {
   const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses } = useClassContext();
   const classMenu = useContext(ClassMenuActions);
+  const classroom = useClassroomDraftAvailability();
   const [revision, setRevision] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -93,7 +95,7 @@ export default function CreatePage() {
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, [clearPictures]);
 
-  async function openThread(id, { restoring = false } = {}) {
+  async function openThread(id, { restoring = false, previewId = null } = {}) {
     const token = ++selection.current;
     setOpening(true); setError(null);
     try {
@@ -107,8 +109,9 @@ export default function CreatePage() {
       setMessages(t.messages || []); setContext(t.context || {}); setArtifacts(t.artifacts || {});
       setNoStandards(!!t.context?.no_standards);
       const ids = t.artifact_ids || [];
-      setArtifactId(t.context?.artifact_id || ids[ids.length - 1] || null);
-      setAssignment(null); setSheetOpen(false); setInput('');
+      const openedPreview = ids.includes(previewId) ? previewId : null;
+      setArtifactId(openedPreview || t.context?.artifact_id || ids[ids.length - 1] || null);
+      setAssignment(null); setSheetOpen(!!openedPreview); setInput('');
       clearPictures();
       try { window.localStorage.setItem(LAST_THREAD_KEY, t.thread_id); } catch { /* ignore */ }
       if (!restoring) requestAnimationFrame(() => heading.current?.focus());
@@ -138,21 +141,16 @@ export default function CreatePage() {
       setBringing(true);
       return;
     }
-    const browserThread = query.get('thread');
-    if (browserThread && /^[a-f\d-]{36}$/i.test(browserThread)) {
-      window.history.replaceState(window.history.state, '', '/create');
-      openThread(browserThread);
-      return;
-    }
-    // What to make from a standard or an HMH lesson, chosen on Curriculum (Phase 132).
-    const asked = makeTurn(window.location.search);
-    // A link to one conversation, such as a reteach started from a Classroom results card.
+    // A linked conversation, with a specific preview when returning from Google consent.
     const linked = query.get('thread');
     if (linked && /^[0-9a-f-]{36}$/i.test(linked)) {
       window.history.replaceState(null, '', '/create');
-      openThread(linked);
+      openThread(linked, { previewId: query.get('artifact') });
       return;
     }
+    // What to make from a standard or an HMH lesson, chosen on Curriculum (Phase 132), or from a day's lesson, chosen
+    // in that day's window on Next Week or the Calendar (Phase 160).
+    const asked = makeTurn(window.location.search);
     if (asked) {
       window.history.replaceState(null, '', '/create');
       resetThread();
@@ -602,6 +600,8 @@ export default function CreatePage() {
               onLook={(look) => sendTurn({ message: look.id === 'fraction_layout' ? look.label : `${look.label} look`, action: 'look', look: look.id })}
               googleTarget={context.google || null}
               googleRun={googleRun}
+              classroom={classroom}
+              classroomReturnPath={threadId ? `/create?${new URLSearchParams({ thread: threadId, artifact: artifactId })}` : undefined}
               fileTarget={context.file || null}
               onMakeSlidesForGoogle={makeSlidesForGoogle}
               onSend={onSend}
