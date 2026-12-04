@@ -105,9 +105,52 @@ class Answers:
 def _shape_text(shape) -> str:
     if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
         return shape.text_frame.text.replace("\x0b", "\n").strip()
-    if getattr(shape, "has_table", False) and shape.has_table:
-        return "\n".join(" ".join(cell.text for cell in row.cells) for row in shape.table.rows).strip()
     return ""
+
+
+# A table is read cell by cell, because teachers make answer boxes out of table cells (Phase 155): a cell is
+# its own shape, named after its table and its place in it, so a student's copy of the cell is found by name.
+_CELL = re.compile(r"^(.*) \[r(\d+)c(\d+)\]$")
+
+
+def cell_place(name: str) -> Optional[tuple[str, int, int]]:
+    """(the table's name, row, column) for a table cell, None for any other shape."""
+    match = _CELL.match(name or "")
+    return (match.group(1), int(match.group(2)), int(match.group(3))) if match else None
+
+
+def _edges(sizes: list[int], start: float, whole: float) -> list[float]:
+    """Where each row or column starts, and where the last one ends. Rows grow to fit their words, so when
+    the table is taller than its rows say, the extra is shared out among them."""
+    total = sum(sizes)
+    if total <= 0:                                       # no sizes given: equal shares of the table
+        sizes = [whole / max(len(sizes), 1)] * len(sizes)
+        total = sum(sizes)
+    stretch = whole / total if total and whole > total else 1.0
+    out, at = [start], start
+    for size in sizes:
+        at += size * stretch
+        out.append(at)
+    return out
+
+
+def _table_cells(shape, left: float, top: float, wide: float, tall: float, width: int, height: int,
+                 scale=(1.0, 1.0)) -> list[Shape]:
+    table = shape.table
+    xs = _edges([(column.width or 0) * scale[0] for column in table.columns], left, wide)
+    ys = _edges([(row.height or 0) * scale[1] for row in table.rows], top, tall)
+    out: list[Shape] = []
+    for r, row in enumerate(table.rows):
+        for c, cell in enumerate(row.cells):
+            if cell.is_spanned:                          # covered by a merged cell, which is read once
+                continue
+            down = r + (cell.span_height if cell.is_merge_origin else 1)
+            across = c + (cell.span_width if cell.is_merge_origin else 1)
+            down, across = min(down, len(ys) - 1), min(across, len(xs) - 1)
+            text = cell.text_frame.text.replace("\x0b", "\n").strip()
+            out.append(Shape(f"{shape.name or 'Table'} [r{r}c{c}]", text, xs[c] / width, ys[r] / height,
+                             (xs[across] - xs[c]) / width, (ys[down] - ys[r]) / height, "text"))
+    return out
 
 
 def _flatten(shapes, width: int, height: int, scale=(1.0, 1.0), offset=(0.0, 0.0)) -> list[Shape]:
@@ -128,6 +171,9 @@ def _flatten(shapes, width: int, height: int, scale=(1.0, 1.0), offset=(0.0, 0.0
                 inner_scale = (wide / xfrm.chExt.cx, tall / xfrm.chExt.cy)
                 inner_offset = (left - xfrm.chOff.x * inner_scale[0], top - xfrm.chOff.y * inner_scale[1])
             out += _flatten(shape.shapes, width, height, inner_scale, inner_offset)
+            continue
+        if getattr(shape, "has_table", False) and shape.has_table:
+            out += _table_cells(shape, left, top, wide, tall, width, height, scale)
             continue
         text = _shape_text(shape)
         if kind in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.LINKED_PICTURE):
@@ -280,6 +326,16 @@ def _pick(box: Shape, shapes: list[Shape], taken: set[int], own: set[str]) -> Op
     named = [i for i in open_ones if box.name and shapes[i].name == box.name]
     if len(named) == 1 and (_overlap(box, shapes[named[0]]) > 0.1 or _prompt_kind(shapes[named[0]].text)):
         return named[0]
+    if place := cell_place(box.name):
+        # A table cell is the same cell wherever its rows grew to, whatever was typed in it: its name, else its
+        # row and column when only one table on the slide has that cell.
+        cells = [i for i, shape in enumerate(shapes) if shape.kind == "text" and (other := cell_place(shape.name))
+                 and other[1:] == place[1:]]
+        mine = [i for i in cells if shapes[i].name == box.name]
+        if len(mine) == 1 and mine[0] not in taken:
+            return mine[0]
+        if not mine and len(cells) == 1 and cells[0] not in taken:
+            return cells[0]
     best = max(open_ones, key=lambda i: _overlap(box, shapes[i]), default=None)
     return best if best is not None and _overlap(box, shapes[best]) >= 0.45 else None
 
