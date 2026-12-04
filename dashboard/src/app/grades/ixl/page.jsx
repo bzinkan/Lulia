@@ -6,7 +6,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, Check, ExternalLink, FileUp, Loader2 } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, FileUp, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
@@ -18,7 +18,8 @@ import { standardsOf } from '@/lib/usStates';
 import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
-  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes, skillChoices, studentsFor,
+  IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, keptTicks, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes,
+  skillChoices, startingTicks, studentsFor,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -281,15 +282,22 @@ function AddFromIxl() {
   const counts = useMemo(() => ({ unit: skills.filter((k) => k.inUnit || k.starred || k.planned).length, all: skills.length }), [skills]);
 
   // Listed and ticked to begin with: the unit's skills when Lulia knows the unit and IXL's Standards view is on,
-  // otherwise everything practised. Ticked: what is starred in IXL or planned in Next Week; without that, the unit's
-  // skills the class practised. Nothing is ticked only because many students did it.
+  // otherwise everything practised; ticked, what startingTicks says. The list is worked out again whenever a name is
+  // matched or Next Week's tags arrive, so once the teacher ticks, unticks or picks a view for this reading in this
+  // class, theirs stands: a teacher who left out two of three skills must not find them ticked again.
+  const own = useRef({ grid: null, classId: null, ticks: false, view: false });
+  function owned() {
+    if (own.current.grid !== grid || own.current.classId !== classId) own.current = { grid, classId, ticks: false, view: false };
+    return own.current;
+  }
   useEffect(() => {
-    if (!skills.length) { setChosen([]); return; }
-    setView(canUnit && skills.some((k) => k.inUnit) ? 'unit' : 'all');
-    const marked = skills.filter((k) => k.starred || k.planned);
-    const tick = marked.length ? marked : canUnit ? skills.filter((k) => k.inUnit && k.count > 0) : [];
-    setChosen(tick.map((k) => k.skill).slice(0, 8));
-  }, [skills, canUnit]);
+    const mine = owned();
+    if (!mine.view) setView(canUnit && skills.some((k) => k.inUnit) ? 'unit' : 'all');
+    setChosen((now) => (mine.ticks ? keptTicks(now, skills) : startingTicks(skills, canUnit)));
+  }, [skills, canUnit]); // eslint-disable-line react-hooks/exhaustive-deps
+  function tick(next) { owned().ticks = true; setChosen(next); }
+  function leaveOut(skill) { tick(chosen.filter((x) => x !== skill)); }
+  function showList() { document.getElementById('ixl-skills')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
   async function readFile(file) {
     setError('');
@@ -316,7 +324,7 @@ function AddFromIxl() {
   async function add() {
     setBusy(true); setError('');
     try {
-      const body = ixlPayload(grid, chosen, matched.matches, rule, anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`);
+      const body = ixlPayload(grid, shown.map((k) => k.skill), matched.matches, rule, anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`);
       const filled = await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) });
       if (openClass.current === classId) setResult(filled);
       const done = [...new Set([...doneIds, classId])];
@@ -503,16 +511,16 @@ function AddFromIxl() {
           ) : <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />}
 
           {roster.length > 0 && (
-            <div className="rounded-2xl p-4 space-y-3" style={card}>
+            <div id="ixl-skills" className="rounded-2xl p-4 space-y-3 scroll-mt-4" style={card}>
               <div className="flex items-baseline gap-3 flex-wrap">
                 <h2 className="font-extrabold text-[15px]" style={{ color: 'var(--text-dark)' }}>Which skills?</h2>
                 {skills.length > 0 && (
                   <span className="text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>
                     {chosen.length} ticked ·{' '}
-                    <button type="button" onClick={() => setChosen([...new Set([...chosen, ...listed.map((k) => k.skill)])])} className="underline"
+                    <button type="button" onClick={() => tick([...new Set([...chosen, ...listed.map((k) => k.skill)])])} className="underline"
                       style={{ color: 'var(--coral)' }}>Tick all shown</button>
                     {' · '}
-                    <button type="button" onClick={() => setChosen([])} className="underline" style={{ color: 'var(--coral)' }}>Clear</button>
+                    <button type="button" onClick={() => tick([])} className="underline" style={{ color: 'var(--coral)' }}>Clear</button>
                   </span>
                 )}
               </div>
@@ -521,7 +529,7 @@ function AddFromIxl() {
                   {[['unit', canUnit ? `This unit (${counts.unit})` : 'This unit'], ['all', `Everything practised (${counts.all})`]].map(([id, label]) => {
                     const off = id === 'unit' && !canUnit;
                     return (
-                      <button key={id} type="button" onClick={() => !off && setView(id)} aria-pressed={!off && view === id} aria-disabled={off}
+                      <button key={id} type="button" onClick={() => { if (!off) { owned().view = true; setView(id); } }} aria-pressed={!off && view === id} aria-disabled={off}
                         className={`px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold ${off ? 'cursor-not-allowed opacity-55' : ''}`}
                         style={!off && view === id ? { background: 'var(--coral)', color: 'white' } : { background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
                         {label}
@@ -584,7 +592,7 @@ function AddFromIxl() {
                   {listed.map((k) => (
                     <label key={k.skill} className="flex items-start gap-2 text-[13px] cursor-pointer rounded-lg px-2 py-1 hover:bg-[var(--cream)]">
                       <input type="checkbox" className="mt-1" checked={chosen.includes(k.skill)}
-                        onChange={(e) => setChosen(e.target.checked ? [...chosen, k.skill] : chosen.filter((x) => x !== k.skill))} />
+                        onChange={(e) => tick(e.target.checked ? [...chosen, k.skill] : chosen.filter((x) => x !== k.skill))} />
                       <span>
                         <b style={{ color: 'var(--text-dark)' }}>{k.code} {k.name}</b>
                         <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
@@ -637,8 +645,17 @@ function AddFromIxl() {
                 <thead>
                   <tr style={{ background: 'var(--cream)' }}>
                     <th className="text-left px-3 py-2 font-extrabold" style={{ color: 'var(--text-dark)' }}>Student</th>
-                    {shown.map((k) => <th key={k.skill} className="text-left px-3 py-2 font-extrabold min-w-[150px]" style={{ color: 'var(--text-dark)' }}>
-                      {k.code} <span className="font-semibold">{k.name}</span></th>)}
+                    {shown.map((k) => (
+                      <th key={k.skill} className="text-left align-top px-3 py-2 font-extrabold min-w-[150px]" style={{ color: 'var(--text-dark)' }}>
+                        {k.code} <span className="font-semibold">{k.name}</span>
+                        {!result && <span className="block mt-0.5 text-[11.5px] font-bold" style={{ color: 'var(--coral)' }}>
+                          {shown.length > 1 && <><button type="button" onClick={() => tick([k.skill])} className="underline"
+                            aria-label={`Add only ${k.code} ${k.name}`}>Only this one</button>{' · '}</>}
+                          <button type="button" onClick={() => leaveOut(k.skill)} className="underline"
+                            aria-label={`Leave out ${k.code} ${k.name}`}>Leave out</button>
+                        </span>}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -693,6 +710,29 @@ function AddFromIxl() {
                 <b>{misplaced.message}</b>{' '}
                 {misplaced.reason === 'subject' ? <>Choose your {grid.subject} class at the top.</>
                   : <button type="button" onClick={() => setAnywayFor(misfitKey)} className="font-extrabold underline">Add them to {cls?.name} anyway</button>}
+              </p>
+            )}
+            {/* What the button adds, each with an ×, beside it: by now the list of skills is far up the page. */}
+            {shown.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+                <span className="font-extrabold mr-0.5" style={{ color: 'var(--text-dark)' }}>
+                  {shown.length === 1 ? 'Adding' : `Adding ${shown.length}, a column each`}:</span>
+                {shown.map((k) => (
+                  <span key={k.skill} className="inline-flex items-center gap-0.5 rounded-full pl-2.5 pr-1 py-0.5 font-bold"
+                    style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+                    {k.code} {k.name}
+                    <button type="button" onClick={() => leaveOut(k.skill)} aria-label={`Leave out ${k.code} ${k.name}`} title="Leave this skill out"
+                      className="w-5 h-5 rounded-full inline-flex items-center justify-center hover:bg-[var(--cream)]" style={{ color: 'var(--text-mid)' }}>
+                      <X className="w-3.5 h-3.5" /></button>
+                  </span>
+                ))}
+                <button type="button" onClick={showList} className="font-bold underline ml-1" style={{ color: 'var(--coral)' }}>Choose other skills</button>
+              </div>
+            ) : skills.length > 0 && (
+              <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                No skill is ticked.{' '}
+                <button type="button" onClick={showList} className="font-bold underline" style={{ color: 'var(--coral)' }}>Tick the ones to add</button>{' '}
+                under Which skills?
               </p>
             )}
             <div className="flex items-center gap-3">

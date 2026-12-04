@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
   skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor, scoreGridUrl,
-  subjectButtons, classNameFor, schoolYear,
+  subjectButtons, classNameFor, schoolYear, startingTicks, keptTicks,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -249,6 +249,26 @@ test('starred and planned skills come first, then the unit’s, then the most pr
   assert.deepEqual(by.ESA.unitStandards, ['5.NBT.1']);
   assert.equal(by['83P'].inUnit, false);
   assert.equal(by.DZS, undefined, 'starred only for another section and practised by none of this class');
+});
+
+test('Lulia ticks the starred and planned skills; a teacher who keeps one keeps one when the list is worked out again', () => {
+  const planned = [{ what: 'IXL A.3 by Friday', ref: null, date: '2026-11-25' }];
+  const grid = STARRED();
+  grid.skills.find((k) => k.skill === 'HU7').standards = ['5.NBT.3'];
+  const before = skillChoices(grid, { 1: 'a', 2: 'b', 3: 'c' }, planned, ['5.NBT.3']);
+  assert.deepEqual(startingTicks(before, true), ['83P', 'ESA', 'D9N'], 'starred or planned, never HU7 for being the most practised');
+  assert.deepEqual(startingTicks(skillChoices(grid, { 1: 'a', 2: 'b' }, [], ['5.NBT.3']).filter((k) => !k.starred), true), ['HU7'],
+    'with nothing starred or planned, the unit’s skills the class practised');
+  assert.deepEqual(startingTicks(skillChoices(grid, { 1: 'a', 2: 'b' }, [], []).filter((k) => !k.starred), false), [],
+    'and without a unit, nothing');
+
+  // The teacher leaves two of three out. A name matched by hand works the list out again: their one stays the only one.
+  const mine = ['83P'];
+  const after = skillChoices(grid, { 1: 'a', 2: 'b', 3: 'c', 4: 'd' }, planned, ['5.NBT.3']);
+  assert.ok(startingTicks(after, true).length > 1, 'Lulia’s own ticks would have put the others back');
+  assert.deepEqual(keptTicks(mine, after), ['83P']);
+  assert.deepEqual(keptTicks(['83P', 'GONE'], after), ['83P'], 'a skill no longer listed is not added behind the teacher’s back');
+  assert.deepEqual(keptTicks([], after), [], 'cleared stays cleared');
 });
 
 test('a standard’s code compares the way both sides write it', () => {

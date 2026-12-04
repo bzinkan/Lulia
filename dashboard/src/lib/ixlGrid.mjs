@@ -413,6 +413,22 @@ export function skillChoices(grid, matches, planned = [], unitCodes = []) {
       || Number(b.inUnit) - Number(a.inUnit) || b.count - a.count || a.order - b.order);
 }
 
+/** The skills ticked before the teacher touches the list: what is starred in IXL or planned in Next Week; without
+ * that, the unit's skills the class practised; at most 8. Nothing is ticked only because many students did it. Once
+ * the teacher ticks or unticks, their choice stands (``keptTicks``). */
+export function startingTicks(skills, canUnit) {
+  const marked = skills.filter((k) => k.starred || k.planned);
+  const tick = marked.length ? marked : canUnit ? skills.filter((k) => k.inUnit && k.count > 0) : [];
+  return tick.map((k) => k.skill).slice(0, 8);
+}
+
+/** The teacher's own ticks when the list is worked out again (a name matched by hand, Next Week's tags arriving): every
+ * tick kept while its skill is still listed, and nothing ticked for them. */
+export function keptTicks(chosen, skills) {
+  const listed = new Set(skills.map((k) => k.skill));
+  return chosen.filter((s) => listed.has(s));
+}
+
 /** Kept for callers that want only what the class practised. */
 export function practicedSkills(grid, matches) {
   return skillChoices(grid, matches).filter((k) => k.count > 0)
