@@ -2869,7 +2869,6 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     if accommodation_profiles:
         from src.lms_agents.tools import slide_artwork, student_slide_lesson
         from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
-        from src.lms_agents.tools.template_renderer import render_template
 
         template_id = work_order.get("output_template_id", "worksheet")
         theme = work_order.get("design_theme", "retro_earth")
@@ -2891,9 +2890,10 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                     student_slide_lesson.refresh(content_output, modified, work_order)
                 except Exception as exc:  # noqa: BLE001 - preserve the accommodation when the lesson service is unavailable
                     log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
-            from src.lms_agents.tools.sheet_looks import meta_from
-            mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
-            mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))
+            keep_rubric = modified.get("questions") == content_output.get("questions")
+            view_rubric = rubric_output if keep_rubric else None
+            mod_student = render_python_view(template_id, modified, view_rubric, theme, False, work_order)
+            mod_key = render_python_view(template_id, modified, view_rubric, theme, True, work_order)
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
                 modified, rubric_output, qa_output,
@@ -3123,7 +3123,6 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
     accommodation_profiles = work_order.get("accommodation_versions", [])
     if accommodation_profiles:
         from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
-        from src.lms_agents.tools.template_renderer import render_template
 
         template_id = work_order.get("output_template_id", "worksheet")
         theme = work_order.get("design_theme", "retro_earth")
@@ -3140,9 +3139,10 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
 
             log.info(f"[Accommodation] Generating {profile.get('name', profile_id)} version")
             modified = apply_modifications(content_output, profile, subject, grade)
-            from src.lms_agents.tools.sheet_looks import meta_from
-            mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
-            mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))
+            keep_rubric = modified.get("questions") == content_output.get("questions")
+            view_rubric = rubric_output if keep_rubric else None
+            mod_student = render_python_view(template_id, modified, view_rubric, theme, False, work_order)
+            mod_key = render_python_view(template_id, modified, view_rubric, theme, True, work_order)
 
             # Store as separate assignment
             mod_id = _store_assignment(

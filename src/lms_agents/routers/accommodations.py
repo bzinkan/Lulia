@@ -13,7 +13,8 @@ from pydantic import BaseModel
 from src.lms_agents.tools.accommodation_engine import (
     get_all_profiles, get_profile, apply_modifications, DEFAULT_PROFILES,
 )
-from src.lms_agents.tools.template_renderer import render_template
+from src.lms_agents.crews.assignment_crew import render_python_view
+from src.lms_agents.tools.answer_rules import grading_key
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 router = APIRouter(prefix="/accommodations", tags=["Accommodations"])
@@ -142,16 +143,17 @@ async def generate_accommodated(
 
     original_content = original["questions"] or []
     template_id = original["output_template_id"]
-    design_theme = original.get("design_theme", "modern_clean")
+    design_theme = original.get("design_theme") or "modern_clean"
     subject = ""  # Infer from standards
     grade = ""
 
-    # Reconstruct content dict from assignment
-    content = {
+    model_content = {
         "title": original["title"],
         "instructions": "",
         "questions": original_content if isinstance(original_content, list) else [],
     }
+    content = original.get("content_json") or model_content
+    work_order = original.get("work_order") or {}
 
     results = []
     for profile_id in req.profiles:
@@ -161,11 +163,15 @@ async def generate_accommodated(
             continue
 
         # Apply modifications via Claude
-        modified_content = apply_modifications(content, profile, subject, grade)
+        modified_content = apply_modifications(content, profile, subject, grade, model_content=model_content)
 
-        # Render with SAME template and theme (dignity principle)
-        student_html = render_template(template_id, modified_content, answer_key=False, theme=design_theme)
-        answer_key_html = render_template(template_id, modified_content, answer_key=True, theme=design_theme)
+        # A formatting-only adaptation keeps the teacher's saved answers and point values.
+        same_questions = modified_content.get("questions") == content.get("questions")
+        saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
+        corrections = (original.get("key_corrections") or {}) if same_questions else {}
+        rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")})} if same_questions else {}
+        student_html = render_python_view(template_id, modified_content, rubric, design_theme, False, work_order)
+        answer_key_html = render_python_view(template_id, modified_content, rubric, design_theme, True, work_order)
 
         # Store as new assignment
         new_id = str(uuid4())
@@ -174,11 +180,11 @@ async def generate_accommodated(
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 output_template_id, output_format, design_theme,
-                standards_ids, questions, answer_key, status, file_paths)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s)""",
+                standards_ids, questions, answer_key, status, file_paths, content_json, work_order, key_corrections)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, %s, %s, %s)""",
             (
                 new_id,
-                str(original["class_id"]),
+                original["class_id"],
                 str(original["teacher_id"]),
                 f"ACCOM-{profile_id}-{req.assignment_id[:8]}",
                 f"{original['title']} ({profile.get('name', profile_id)})",
@@ -187,8 +193,16 @@ async def generate_accommodated(
                 design_theme,  # SAME theme
                 Json(original.get("standards_ids", [])),
                 Json(modified_content.get("questions", [])),
-                Json({"accommodation": profile_id}),
-                Json({"parent_assignment_id": req.assignment_id, "accommodation_profile": profile_id}),
+                Json(saved_key),
+                Json({
+                    "parent_assignment_id": req.assignment_id,
+                    "accommodation_profile": profile_id,
+                    "student_html": student_html,
+                    "answer_key_html": answer_key_html,
+                }),
+                Json(modified_content),
+                Json(work_order),
+                Json(corrections),
             ),
         )
         conn.commit()

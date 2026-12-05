@@ -192,6 +192,8 @@ def apply_modifications(
     profile: dict,
     subject: str = "",
     grade: str = "",
+    *,
+    model_content: dict | None = None,
 ) -> dict:
     """
     Use Claude to apply accommodation modifications to content.
@@ -201,12 +203,18 @@ def apply_modifications(
     """
     profile_name = profile.get("name", "accommodation")
     content = deepcopy(original_content)
+    mods = profile.get("modifications") or {}
+    layout = {}
+    if mods.get("larger_font"):
+        layout["_font_size_min"] = mods.get("font_size_min", 14)
+    if mods.get("extra_answer_space"):
+        layout["_extra_answer_space"] = True
 
     # Build modification instructions for Claude
     instructions = modification_instructions(profile, grade)
 
     if not instructions:
-        return content  # No modifications needed
+        return {**content, **layout}  # Formatting alone needs no model call.
 
     client = get_client(api_key=llm_api_key())
 
@@ -223,7 +231,7 @@ MODIFICATIONS:
 {chr(10).join(f'- {inst}' for inst in instructions)}
 
 ORIGINAL CONTENT:
-{json.dumps(content, indent=2)}
+{json.dumps(content if model_content is None else model_content, indent=2)}
 
 Generate the modified version as a JSON object with the SAME structure:
 {{
@@ -287,16 +295,11 @@ Respond with ONLY the JSON object."""
                     if result:
                         break
 
-    if result is None:
+    if not isinstance(result, dict):
         log.warning(f"[Accommodation] Failed to parse modified content for {profile_name}")
-        return content
+        return {**content, **layout}
 
-    # Apply font size metadata
-    mods = profile.get("modifications") or {}
-    if mods.get("larger_font"):
-        result["_font_size_min"] = mods.get("font_size_min", 14)
-    if mods.get("extra_answer_space"):
-        result["_extra_answer_space"] = True
+    result.update(layout)
 
     log.info(f"[Accommodation] Modified content for {profile_name}: {len(result.get('questions', []))} questions")
     return result

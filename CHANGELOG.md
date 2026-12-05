@@ -12,6 +12,7 @@
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
+- Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
 ## Phase 164 — The rest of the year, planned unit by unit (2026-12-04)
 
