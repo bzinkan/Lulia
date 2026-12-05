@@ -292,6 +292,7 @@ Respond with ONLY the JSON object."""
         return content
 
     # Apply font size metadata
+    mods = profile.get("modifications") or {}
     if mods.get("larger_font"):
         result["_font_size_min"] = mods.get("font_size_min", 14)
     if mods.get("extra_answer_space"):

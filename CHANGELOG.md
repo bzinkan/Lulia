@@ -11,6 +11,8 @@
 - Review updates the displayed points and percentage when a teacher saves a different grade. In the Gradebook, Edit grades for the class can apply one score or full credit to every current student on an assignment.
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+- Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
+
 ## Phase 165 — Units of your own, with their lessons, in the year (2026-12-05)
 
 Brian looked at his 6th grade science class the morning after Phase 164 went live: "if i click over to Lessons and units on 6th grade science i dont see Rocks and soil", and a unit he added, Patterns in the Solar System, with its lessons typed into its description, "doesnt show up in the This Year plan. If i create a new unit have it automatically ask how many lessons, what those lessons are covering and have a taught or check mark system for those as well." Then: "when adding a unit and teacher has their textbook linked up they use any unit that is in the book to add even if it is not grade level ... give the teacher a warning of what grade level it is, they can hit accept, and then bam they have another unit".
