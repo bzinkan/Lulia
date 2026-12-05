@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Curriculum: the year (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --action-terracotta: #B24E39; --action-terracotta-hover: #9F422F; --action-focus: #275D63;
+    --sage: #6BA08A; --mustard: #DAB04E; --teal: #4E8C96; --deep-teal: #275D63;
+    --warm-bg: #F5EDE0; --warm-card: #FFFAF3;
+    --text-dark: #3D2B1F; --text-mid: #6B5344; --text-light: #9A8678;
+    --border: #E8DDD0; --amber-bg: #FEF3C7;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: 'Nunito', system-ui, sans-serif; color: var(--text-dark); background: var(--warm-bg); font-size: 14px; line-height: 1.45; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; }
+  h1, h2, h3 { font-family: 'DM Serif Display', Georgia, serif; font-weight: 400; margin: 0; }
+  :focus-visible { outline: 3px solid var(--action-focus); outline-offset: 2px; }
+
+  .mocknote { background: #3D2B1F; color: #FBF3E8; font-size: 12.5px; padding: 7px 16px; text-align: center; }
+  .mocknote b { color: #F2D58A; }
+  .tabs { display: flex; gap: 4px; padding: 0 18px; background: #FBF3E8; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tab { padding: 12px 14px 10px; font-size: 13px; color: var(--text-light); white-space: nowrap; border-bottom: 2px solid transparent; }
+  .tab.on { color: var(--text-dark); font-weight: 800; border-bottom-color: var(--action-terracotta); }
+  .tab.cls { margin-left: auto; color: var(--text-dark); font-weight: 800; }
+
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; }
+  .head h1 { font-size: 28px; line-height: 1.15; }
+  .sub { color: var(--text-mid); }
+  .subtabs { display: flex; gap: 6px; margin: 16px 0 12px; border-bottom: 1px solid var(--border); }
+  .st { background: none; border: 0; padding: 8px 12px; font-size: 13.5px; color: var(--text-light); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .st.on { color: var(--text-dark); font-weight: 800; border-bottom-color: var(--action-terracotta); }
+  .viewrow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .seg { display: inline-flex; background: #EFE6DA; border-radius: 12px; padding: 3px; }
+  .seg button { border: 0; background: none; border-radius: 9px; padding: 6px 14px; font-weight: 700; font-size: 13px; color: var(--text-mid); }
+  .seg button.on { background: #fff; color: var(--text-dark); box-shadow: 0 1px 2px rgba(61, 43, 31, 0.12); }
+  .new { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 1px 7px; background: var(--amber-bg); color: #78350F; border: 1px solid #F2D58A; margin-left: 4px; }
+  .scen { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: #756A5F; border: 1.5px dashed #C9B9A6; border-radius: 12px; padding: 5px 8px; }
+  .scen button { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 3px 11px; font-size: 12px; font-weight: 700; }
+  .scen button.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+
+  .card { background: var(--warm-card); border: 1px solid var(--border); border-radius: 20px; padding: 20px 22px; margin-top: 14px; }
+  .card > h2 { font-size: 20px; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+  .card-head .help { margin-left: auto; }
+  .help { font-size: 12.5px; color: var(--text-mid); }
+  .kicker { font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #756A5F; }
+
+  /* Setting it up */
+  .step { margin-top: 18px; }
+  .step-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; font-size: 13.5px; font-weight: 800; margin-bottom: 8px; }
+  .step-label .n { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--text-dark); color: #fff; font-size: 12px; align-items: center; justify-content: center; }
+  .codes { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+  .code { font-size: 11px; font-weight: 800; border-radius: 6px; padding: 1px 7px; background: #E0EEF0; color: #275D63; white-space: nowrap; }
+  .code.taught { background: #E3F0E9; color: #2F5E4C; }
+  .chiprow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chiprow .code { font-size: 12px; padding: 3px 9px; }
+  .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .choice { text-align: left; background: #fff; border: 2px solid var(--border); border-radius: 14px; padding: 10px 14px; }
+  .choice.on { border-color: var(--action-terracotta); }
+  .choice b { display: block; font-size: 14px; }
+  .choice span { display: block; font-size: 12.5px; color: var(--text-mid); margin-top: 2px; }
+  .choice.off { border-style: dashed; background: transparent; }
+  .choice.off b, .choice.off span { color: #756A5F; }
+  .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .field { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 800; margin-bottom: 5px; }
+  .field input[type=date] { font: inherit; border: 1px solid #C5B29D; border-radius: 9px; padding: 5px 8px; background: var(--warm-card); }
+  .field .help { margin-top: 5px; }
+  .radios label { display: flex; gap: 7px; align-items: center; font-size: 13px; font-weight: 600; margin: 3px 0; }
+  .radios input { accent-color: #B24E39; }
+  .offline { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; font-size: 13px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
+
+  .btn { border-radius: 12px; padding: 7px 14px; font-weight: 800; font-size: 13px; border: 1px solid #C5B29D; background: var(--warm-card); }
+  .btn:hover { background: #F4E9DC; }
+  .btn.small { padding: 4px 10px; font-size: 12px; border-radius: 9px; }
+  .primary { border-radius: 12px; padding: 10px 20px; font-weight: 800; font-size: 14.5px; border: 0; background: var(--action-terracotta); color: #fff; }
+  .primary:hover { background: var(--action-terracotta-hover); }
+  .link { background: none; border: 0; padding: 0; color: var(--action-terracotta); font-weight: 800; text-decoration: underline; font-size: 12.5px; }
+
+  /* The fit line */
+  .bar { margin-top: 0; border-radius: 14px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13.5px; }
+  .bar.ok { background: #E3F0E9; border: 1px solid #BFDCCD; }
+  .bar.ask { background: var(--amber-bg); border: 1px solid #F2D58A; }
+  .bar.quiet { background: #FBF3E8; border: 1px solid var(--border); }
+  .bar p { margin: 0; flex: 1 1 340px; }
+  .bar .fixes { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+  .bar .fixes .btn { background: #fff; }
+
+  /* The strip */
+  .stripwrap { margin-top: 14px; overflow-x: auto; overflow-y: hidden; padding: 6px 4px 4px; }
+  .before { font-size: 12px; color: var(--text-mid); margin-bottom: 6px; }
+  .months, .strip { display: flex; gap: 4px; width: max-content; }
+  .months div { width: 29px; font-size: 11px; font-weight: 800; color: #756A5F; height: 16px; white-space: nowrap; }
+  .week { display: flex; gap: 1px; }
+  .cell { width: 5px; height: 34px; border-radius: 1.5px; background: #E8DDD0; position: relative; }
+  .cell.off { background: repeating-linear-gradient(135deg, #E8DDD0 0 2px, #FBF3E8 2px 4px); }
+  .cell.spare { background: repeating-linear-gradient(0deg, #B9D7C8 0 3px, #fff 3px 5px); }
+  .cell.review { background: var(--action-terracotta); }
+  .cell.late { background: repeating-linear-gradient(135deg, #B24E39 0 2px, #F2C2B5 2px 4px); }
+  .cell.after { background: #D9CEBF; }
+  .cell.past { opacity: 0.45; }
+  .cell.today { outline: 2px solid var(--text-dark); outline-offset: 1px; z-index: 1; }
+  .cell.finish::after { content: ''; position: absolute; right: -3px; top: -6px; bottom: -6px; width: 2px; background: var(--text-dark); }
+  .flags { position: relative; height: 20px; width: max-content; margin-top: 6px; }
+  .flag { position: absolute; top: 0; font-size: 11px; font-weight: 800; white-space: nowrap; transform: translateX(-50%); }
+  .flag::before { content: '▲ '; font-size: 8px; }
+  .flag.today { color: var(--text-dark); }
+  .flag.finish { color: var(--action-terracotta); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 12px; color: var(--text-mid); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+
+  /* Units */
+  .units { margin-top: 6px; }
+  .unit { display: grid; grid-template-columns: 8px minmax(0, 1fr) 150px 132px 58px; gap: 4px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .unit:first-child { border-top: 0; }
+  .unit .sw { width: 8px; align-self: stretch; border-radius: 4px; }
+  .unit .name { font-weight: 800; font-size: 14.5px; }
+  .unit .name .codes { margin-left: 6px; }
+  .unit .status { font-size: 12.5px; color: var(--text-mid); margin-top: 2px; }
+  .unit .status b { color: var(--text-dark); }
+  .unit .when { font-size: 13px; font-weight: 700; }
+  .unit .when small { display: block; font-weight: 600; color: var(--text-mid); font-size: 12px; }
+  .unit.done, .unit.quietrow { color: var(--text-mid); }
+  .unit.done .name, .unit.quietrow .name { color: var(--text-mid); }
+  .unit.spare .sw { background: repeating-linear-gradient(0deg, #B9D7C8 0 3px, #fff 3px 5px); border: 1px solid #B9D7C8; }
+  .unit.spare .name { font-weight: 700; }
+  .unit.after .sw { background: #D9CEBF; }
+  .unit.late .when { color: var(--action-terracotta); }
+  .stepper { display: inline-flex; align-items: center; border: 1px solid #C5B29D; border-radius: 10px; background: #fff; overflow: hidden; }
+  .stepper button { border: 0; background: none; width: 28px; height: 28px; font-size: 16px; font-weight: 800; color: var(--action-terracotta); }
+  .stepper button:disabled { color: #CFC3B5; }
+  .stepper button:hover:not(:disabled) { background: #F4E9DC; }
+  .stepper span { min-width: 58px; text-align: center; font-size: 12.5px; font-weight: 800; }
+  .total { font-size: 12.5px; font-weight: 800; color: var(--text-mid); }
+  .move { display: flex; gap: 2px; }
+  .move button { border: 1px solid var(--border); background: #fff; border-radius: 7px; width: 26px; height: 26px; font-size: 12px; color: var(--text-mid); }
+  .move button:disabled { opacity: 0.35; }
+  .lessons { grid-column: 2 / -1; margin: 8px 0 2px; background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 4px 12px; }
+  .lesson { display: grid; grid-template-columns: 22px minmax(0, 1fr) 112px 132px 150px; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px dashed #EADFD2; font-size: 13px; }
+  .lesson:first-child { border-top: 0; }
+  .lesson .ln { font-weight: 800; color: #756A5F; font-size: 12px; text-align: right; }
+  .lesson .lt small { color: var(--text-light); font-weight: 700; margin-left: 6px; font-size: 11px; }
+  .lesson .ld { font-size: 12px; color: var(--text-mid); }
+  .lesson .ls { font-size: 12px; font-weight: 800; }
+  .lesson.done { color: var(--text-light); }
+  .lesson.done .ls { color: #2F5E4C; }
+  .lesson.now { background: #FFF6E5; margin: 0 -12px; padding: 6px 12px; }
+  .lesson.now .ls { color: var(--action-terracotta); }
+  .lesson .moved { color: #9F422F; }
+  .lcap { font-size: 12px; color: var(--text-mid); padding: 6px 0 4px; border-top: 1px dashed #EADFD2; }
+
+  .why ol { margin: 8px 0 0; padding-left: 0; list-style: none; }
+  .why li { display: grid; grid-template-columns: 92px minmax(0, 1fr) 70px; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .why li:first-child { border-top: 0; }
+  .why li b.plus { color: #9F422F; text-align: right; }
+  .why .date { color: var(--text-mid); font-weight: 700; }
+
+  .elsewhere { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+  .mini { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; font-size: 13px; }
+  .mini h3 { font-size: 16px; margin: 2px 0 6px; }
+  .mini ul { margin: 0; padding-left: 18px; }
+  .mini li { margin: 2px 0; }
+
+  .notes { margin-top: 26px; background: transparent; border: 1.5px dashed #C9B9A6; }
+  .notes h2 { font-size: 18px; }
+  .notes ul { margin: 8px 0 0; padding-left: 20px; font-size: 13px; color: var(--text-mid); }
+  .notes li { margin: 5px 0; }
+  .notes li b { color: var(--text-dark); }
+  [hidden] { display: none !important; }
+  @media (max-width: 820px) {
+    .choices, .fields, .elsewhere { grid-template-columns: 1fr; }
+    .unit { grid-template-columns: 8px minmax(0, 1fr); }
+    .unit > :nth-child(n+3) { grid-column: 2; }
+    .lesson { grid-template-columns: 22px minmax(0, 1fr); }
+    .lesson > :nth-child(n+3) { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<div class="mocknote"><b>Mockup.</b> Sample 5th Grade Science for 2026–27, with made-up days off and a made-up test date. Press − and + to see the year move. Nothing here is saved.</div>
+<div class="tabs" aria-hidden="true">
+  <span class="tab">Dashboard</span><span class="tab">Create</span><span class="tab">Next Week</span><span class="tab">Calendar</span>
+  <span class="tab on">Curriculum</span><span class="tab">Classes</span><span class="tab">Grades</span><span class="tab">Games</span>
+  <span class="tab cls">5th Grade Science</span>
+</div>
+
+<main>
+  <div class="head">
+    <h1>Curriculum</h1>
+    <div class="sub">5th Grade Science · Ohio's Learning Standards</div>
+  </div>
+  <div class="subtabs" aria-hidden="true">
+    <span class="st on">My Plan</span><span class="st">Ohio's standards</span><span class="st">My Standards</span>
+  </div>
+
+  <div class="viewrow">
+    <div class="seg" aria-hidden="true"><button tabindex="-1">This unit</button><button class="on" tabindex="-1">The year<span class="new">New</span></button></div>
+    <div class="scen" role="group" aria-label="Mockup: choose what to show">
+      <span>Mockup, show:</span>
+      <button type="button" data-s="setup">1 · Setting it up</button>
+      <button type="button" data-s="dec">2 · Dec 4, on track</button>
+      <button type="button" data-s="jan">3 · Jan 22, running behind</button>
+    </div>
+  </div>
+
+  <!-- 1. Setting it up -->
+  <section id="setup" hidden>
+    <div class="card">
+      <h2>Plan the rest of the year</h2>
+      <p class="help" style="margin:4px 0 0">Lulia plans the units you have left and puts them on your school days. Lessons come one unit at a time, so they are still right when the year moves.</p>
+
+      <div class="step">
+        <div class="step-label"><span class="n">1</span> What's left to teach <span class="help" style="font-weight:600">From your taught marks. Mark more on Ohio's standards.</span></div>
+        <div class="chiprow">
+          <span class="code taught">✓ 5.LS.1 taught</span><span class="code taught">✓ 5.LS.2 taught</span>
+          <span class="help" style="margin:0 4px">To plan:</span>
+          <span class="code">5.ESS.1</span><span class="code">5.ESS.2</span><span class="code">5.ESS.3</span><span class="code">5.PS.1</span><span class="code">5.PS.2</span>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-label"><span class="n">2</span> Units from</div>
+        <div class="choices">
+          <button type="button" class="choice on"><b>Ohio's topics</b><span>Lulia puts Ohio's 5th grade topics in an order and splits a big one.</span></button>
+          <button type="button" class="choice"><b>My own units</b><span>The units you made on Curriculum, in your order.</span></button>
+          <div class="choice off"><b>HMH</b><span>No HMH book for this class. 6th Grade Science would plan from its HMH modules.</span></div>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-label"><span class="n">3</span> The dates Lulia can't know</div>
+        <div class="fields">
+          <div class="field">
+            <label for="finish">Finish the tested units by</label>
+            <input id="finish" type="date" value="2027-04-09">
+            <p class="help">Ohio tests 5th grade science in the spring. Use the last school day before your test window.</p>
+          </div>
+          <div class="field">
+            <label for="last">Last day of school</label>
+            <input id="last" type="date" value="2027-05-27">
+            <p class="help">For the weeks after the test.</p>
+          </div>
+          <div class="field">
+            <label>Review before the test</label>
+            <span class="stepper"><button type="button" aria-label="One day fewer">−</button><span>5 days</span><button type="button" aria-label="One day more">+</button></span>
+            <div class="radios" style="margin-top:8px">
+              <span class="help" style="font-weight:800;color:var(--text-dark)">After the test</span>
+              <label><input type="radio" name="after" checked> Leave it open for now</label>
+              <label><input type="radio" name="after"> Lulia suggests something</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-label"><span class="n">4</span> Days off</div>
+        <div class="offline">
+          <span>Lulia skips the <b>18 days off</b> on your Calendar: winter break, MLK Day, Presidents' Day, Good Friday and spring break.</span>
+          <button type="button" class="link">Mark more days off</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="primary" id="plan-year">Plan the year</button>
+        <span class="help">Lulia suggests the units and how many days each needs. You can change any of it.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 and 3. The year -->
+  <section id="year" hidden>
+    <div id="fit" class="bar" role="status"></div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Rest of the year</h2>
+        <span class="help" id="range-line"></span>
+      </div>
+      <div class="stripwrap">
+        <div class="before">Aug – Nov: Interconnections within Ecosystems, taught (5.LS.1, 5.LS.2)</div>
+        <div class="months" id="months"></div>
+        <div class="strip" id="strip" role="img" aria-label="The school days from Nov 30 to May 28, coloured by unit"></div>
+        <div class="flags" id="flags"></div>
+      </div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Units</h2>
+        <span class="help">Lessons are written for the unit you are on and the next one. Change a lesson's days or a unit's, and everything after moves.</span>
+      </div>
+      <div class="units" id="units"></div>
+    </div>
+
+    <div class="card why" id="why" hidden>
+      <div class="card-head"><h2>Why the year moved</h2><span class="help">From How did this week go? on Next Week</span></div>
+      <ol id="why-list"></ol>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Where it shows</h2></div>
+      <div class="elsewhere">
+        <div class="mini">
+          <span class="kicker">Next Week</span>
+          <h3 id="nw-title"></h3>
+          <ul id="nw-list"></ul>
+        </div>
+        <div class="mini">
+          <span class="kicker">Calendar</span>
+          <h3>The month shows the unit</h3>
+          <p style="margin:0">Each week carries its unit across the top and its lessons on their days, from this week to the last day of school. A unit whose lessons aren't written yet shows as the unit alone.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card notes">
+    <h2>How this would work (for review, not on the page)</h2>
+    <ul>
+      <li><b>Lulia, one call:</b> which units, in what order, and about how many days each needs. One more call for a unit's lessons, when the unit before it is in its last week or the teacher presses Suggest its lessons now.</li>
+      <li><b>Code, no call:</b> every date, skipping days off; the review held to the finish date; the spare days; moving everything after a check-in or a − / +; the behind warning and the fixes it offers.</li>
+      <li><b>The teacher's word stays:</b> days set on a unit or a lesson, and an order changed with ↑ ↓, are kept. Weeks already built change only through How did this week go?, as now.</li>
+      <li><b>A class with its own calendar</b> (your math) gets the same view, read from the coach's calendar, with nothing for Lulia to plan. Where the calendar ends, the rest of the year shows as open.</li>
+      <li>No student data goes to Lulia for any of this.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+(() => {
+  // ---- Dates -------------------------------------------------------------------------------
+  const D = s => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+  const iso = d => d.toISOString().slice(0, 10);
+  const add = (d, n) => new Date(d.getTime() + n * 864e5);
+  const fmt = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const wd = d => d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const span = (a, b) => {
+    if (iso(a) === iso(b)) return fmt(a);
+    const sameMonth = a.getUTCMonth() === b.getUTCMonth();
+    return `${fmt(a)} – ${sameMonth ? b.getUTCDate() : fmt(b)}`;
+  };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  const OFF = new Map();
+  const offRange = (a, b, name) => { for (let d = D(a); d <= D(b); d = add(d, 1)) OFF.set(iso(d), name); };
+  offRange('2026-12-21', '2027-01-01', 'Winter break');
+  OFF.set('2027-01-18', 'MLK Day'); OFF.set('2027-02-15', "Presidents' Day"); OFF.set('2027-03-26', 'Good Friday');
+  offRange('2027-03-29', '2027-04-02', 'Spring break');
+
+  const START = D('2026-11-30'), FINISH = D('2027-04-09'), LAST = D('2027-05-27');
+  const isWeekday = d => d.getUTCDay() >= 1 && d.getUTCDay() <= 5;
+  const SCHOOL = [];
+  for (let d = START; d <= LAST; d = add(d, 1)) if (isWeekday(d) && !OFF.has(iso(d))) SCHOOL.push(d);
+  const INDEX = new Map(SCHOOL.map((d, i) => [iso(d), i]));
+  const TO_FINISH = SCHOOL.filter(d => d <= FINISH).length;
+  const dayAt = i => SCHOOL[Math.min(Math.max(i, 0), SCHOOL.length - 1)];
+
+  // ---- Sample plan -------------------------------------------------------------------------
+  const SUN = [
+    ['The sun and its planets', 3, '5.ESS.1'], ['Comparing the planets', 2, '5.ESS.1'],
+    ['Moons, asteroids and comets', 2, '5.ESS.1'], ['The sun is a star', 2, '5.ESS.2'],
+    ['Why the sun looks biggest', 2, '5.ESS.2'], ["Day and night: Earth's rotation", 3, '5.ESS.3'],
+    ['A year around the sun', 2, '5.ESS.3'], ['Why the sun, moon and stars seem to move', 3, '5.ESS.3'],
+    ['Patterns we can predict', 2, '5.ESS.3'], ['Review', 2, ''], ['Unit quiz', 1, ''],
+  ];
+  const FORCE = [
+    ['Forces are pushes and pulls', 2, '5.PS.1'], ['Motion and speed', 2, '5.PS.1'],
+    ['Finding speed: distance and time', 3, '5.PS.1'], ['Mass changes how things move', 3, '5.PS.1'],
+    ['More force, more change', 3, '5.PS.1'], ['Investigation: carts and ramps', 4, '5.PS.1'],
+    ['Review', 2, ''], ['Unit quiz', 1, ''],
+  ];
+  // What the check-ins said by Jan 22 (lesson index in SUN: extra days)
+  const JAN_MOVES = [
+    ['Fri Dec 4', 1, 'Comparing the planets needed another day'],
+    ['Fri Dec 11', 2, 'Moons, asteroids and comets needed another day'],
+    ['Fri Jan 8', 5, "Day and night: Earth's rotation needed two more days"],
+    ['Fri Jan 15', 7, 'Why the sun, moon and stars seem to move needed another day'],
+    ['Fri Jan 22', 8, 'Patterns we can predict needed another day'],
+  ];
+  const lessonsFrom = rows => rows.map(([t, d, c]) => ({ t, d, c, moved: 0, quiz: t === 'Unit quiz' }));
+
+  let S = null;
+  function fresh(scen) {
+    const sun = lessonsFrom(SUN);
+    if (scen === 'jan') for (const [, i] of JAN_MOVES) { const n = i === 5 ? 2 : 1; sun[i].d += n; sun[i].moved += n; }
+    return {
+      scen, today: D(scen === 'jan' ? '2027-01-22' : '2026-12-04'), review: 5, accepted: false, undo: null, open: {},
+      units: [
+        { id: 'sun', name: 'Cycles and Patterns in the Solar System', codes: ['5.ESS.1', '5.ESS.2', '5.ESS.3'], color: '#4E8C96', lessons: sun },
+        { id: 'force', name: 'Forces and Motion', codes: ['5.PS.1'], color: '#6BA08A', days: 20,
+          lessons: scen === 'jan' ? lessonsFrom(FORCE) : null, suggested: scen === 'jan' ? 'Jan 19' : null },
+        { id: 'light', name: 'Light and Sound', codes: ['5.PS.2'], color: '#C99A2E', days: 24, lessons: null },
+      ],
+    };
+  }
+  const daysOf = u => (u.lessons ? u.lessons.reduce((a, l) => a + l.d, 0) : u.days);
+
+  function layout() {
+    let i = 0;
+    const segs = S.units.map(u => { const n = daysOf(u); const s = { u, from: i, to: i + n - 1 }; i += n; return s; });
+    const unitsEnd = i;
+    const revStart = Math.max(unitsEnd, TO_FINISH - S.review);
+    const review = { from: revStart, to: revStart + S.review - 1 };
+    return {
+      segs, unitsEnd, review,
+      spare: revStart - unitsEnd,
+      spareRange: revStart > unitsEnd ? { from: unitsEnd, to: revStart - 1 } : null,
+      over: Math.max(0, unitsEnd + S.review - TO_FINISH),
+      after: { from: review.to + 1, to: SCHOOL.length - 1 },
+    };
+  }
+  const todayIndex = () => INDEX.get(iso(S.today));
+
+  // ---- Changes (with undo) ------------------------------------------------------------------
+  function change(msg, fn) {
+    const snap = structuredClone({ ...S, undo: null });
+    fn();
+    S.undo = { snap, msg };
+    render();
+  }
+  function takeDays(u, n) {
+    if (!u.lessons) { u.days -= n; return; }
+    for (let k = 0; k < n; k++) {
+      const pool = u.lessons.filter(l => !l.quiz && l.t !== 'Review' && l.d > 1);
+      if (!pool.length) break;
+      pool.sort((a, b) => b.d - a.d)[0].d -= 1;
+    }
+  }
+
+  // ---- Render -------------------------------------------------------------------------------
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function renderFit(L) {
+    const bar = $('fit');
+    const undo = S.undo ? ` <button type="button" class="link" id="undo">Undo</button> <span class="help">${esc(S.undo.msg)}</span>` : '';
+    const reviewEnd = dayAt(L.review.to);
+    if (L.over && !S.accepted) {
+      const moved = S.units[0].lessons.reduce((a, l) => a + l.moved, 0);
+      const why = moved ? `The solar system unit ran ${plural(moved, 'day')} longer than planned. ` : '';
+      bar.className = 'bar ask';
+      bar.innerHTML = `<p><b>Behind by ${plural(L.over, 'day')}.</b> ${why}The review would end ${fmt(reviewEnd)}, after your finish date of ${fmt(FINISH)}.${undo}</p><div class="fixes" id="fixes"></div>`;
+      const fixes = [];
+      const notStarted = L.segs.filter(s => s.from > todayIndex()).map(s => s.u).sort((a, b) => daysOf(b) - daysOf(a));
+      const longest = notStarted[0];
+      if (longest && daysOf(longest) - L.over >= 8) {
+        fixes.push([`Take ${plural(L.over, 'day')} from ${longest.name} (${daysOf(longest)} → ${daysOf(longest) - L.over})`,
+          `Took ${plural(L.over, 'day')} from ${longest.name}.`, () => takeDays(longest, L.over)]);
+      }
+      if (S.review - L.over >= 2) {
+        fixes.push([`Shorten the review to ${S.review - L.over} days`, `Review shortened to ${S.review - L.over} days.`, () => { S.review -= L.over; }]);
+      }
+      fixes.push([`Let the review run past ${fmt(FINISH)}`, `The review runs past ${fmt(FINISH)}.`, () => { S.accepted = true; }]);
+      const box = $('fixes');
+      for (const [label, msg, fn] of fixes) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small'; b.textContent = label;
+        b.onclick = () => change(msg, fn);
+        box.appendChild(b);
+      }
+    } else if (L.over) {
+      bar.className = 'bar quiet';
+      bar.innerHTML = `<p>The review runs to ${fmt(reviewEnd)}, ${plural(L.over, 'school day')} past ${fmt(FINISH)}. You chose this.${undo}</p>`;
+    } else {
+      bar.className = 'bar ok';
+      const planned = TO_FINISH - L.spare;
+      bar.innerHTML = `<p><b>On track.</b> ${planned} days planned for the ${TO_FINISH} school days before ${fmt(FINISH)}${L.spare ? `, so ${plural(L.spare, 'day')} to spare` : ', with none to spare'}.${undo}</p>`;
+    }
+    const u = $('undo');
+    if (u) u.onclick = () => { S = S.undo.snap; render(); };
+  }
+
+  function regionOf(i, L) {
+    for (const s of L.segs) if (i >= s.from && i <= s.to) return { kind: 'unit', u: s.u };
+    if (L.spareRange && i >= L.spareRange.from && i <= L.spareRange.to) return { kind: 'spare' };
+    if (i >= L.review.from && i <= L.review.to) return { kind: SCHOOL[i] > FINISH ? 'late' : 'review' };
+    return { kind: 'after' };
+  }
+
+  function renderStrip(L) {
+    const strip = $('strip'), months = $('months'), flags = $('flags');
+    strip.innerHTML = ''; months.innerHTML = ''; flags.innerHTML = '';
+    const WEEK_W = 29 + 4;
+    let lastMonth = -1, w = 0;
+    for (let mon = START; mon <= add(LAST, 1); mon = add(mon, 7), w++) {
+      const fri = add(mon, 4);
+      const m = document.createElement('div');
+      if (fri.getUTCMonth() !== lastMonth) { m.textContent = fri.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }); lastMonth = fri.getUTCMonth(); }
+      months.appendChild(m);
+      const week = document.createElement('div');
+      week.className = 'week';
+      for (let k = 0; k < 5; k++) {
+        const d = add(mon, k);
+        const c = document.createElement('div');
+        c.className = 'cell';
+        let title = `${wd(d)} ${fmt(d)}: `;
+        if (OFF.has(iso(d))) { c.classList.add('off'); title += OFF.get(iso(d)); }
+        else if (d > LAST) { c.classList.add('off'); title += 'after the last day of school'; }
+        else {
+          const i = INDEX.get(iso(d));
+          const r = regionOf(i, L);
+          if (r.kind === 'unit') { c.style.background = r.u.color; title += r.u.name; }
+          else { c.classList.add(r.kind); title += { spare: 'spare day', review: 'review for the test', late: 'review, after your finish date', after: 'after the test' }[r.kind]; }
+          if (d < S.today) c.classList.add('past');
+        }
+        if (iso(d) === iso(S.today)) c.classList.add('today');
+        if (iso(d) === iso(FINISH)) c.classList.add('finish');
+        c.title = title;
+        week.appendChild(c);
+        const x = w * WEEK_W + k * 6 + 2;
+        if (iso(d) === iso(S.today)) flags.insertAdjacentHTML('beforeend', `<span class="flag today" style="left:${x}px">Today</span>`);
+        if (iso(d) === iso(FINISH)) flags.insertAdjacentHTML('beforeend', `<span class="flag finish" style="left:${x + 4}px">Finish by ${fmt(FINISH)}</span>`);
+      }
+      strip.appendChild(week);
+    }
+    $('range-line').textContent = `${fmt(START)} – ${fmt(LAST)} · ${SCHOOL.length} school days, ${TO_FINISH} of them before ${fmt(FINISH)}`;
+    const legend = S.units.map(u => `<span><i style="background:${u.color}"></i>${esc(u.name)}</span>`).join('') +
+      `<span><i class="cell spare" style="width:14px;height:10px"></i>Spare</span>` +
+      `<span><i style="background:var(--action-terracotta)"></i>Review</span>` +
+      `<span><i style="background:#D9CEBF"></i>After the test</span>` +
+      `<span><i class="cell off" style="width:14px;height:10px"></i>No school</span>`;
+    $('legend').innerHTML = legend;
+  }
+
+  function stepper(label, value, onMinus, onPlus, minusOff, plusOff) {
+    const wrap = document.createElement('span');
+    wrap.className = 'stepper';
+    wrap.innerHTML = `<button type="button" aria-label="One day fewer for ${esc(label)}">−</button><span>${plural(value, 'day')}</span><button type="button" aria-label="One day more for ${esc(label)}">+</button>`;
+    const [m, p] = wrap.querySelectorAll('button');
+    m.disabled = minusOff; p.disabled = plusOff;
+    m.onclick = onMinus; p.onclick = onPlus;
+    return wrap;
+  }
+
+  function lessonList(seg, editableFrom) {
+    const box = document.createElement('div');
+    box.className = 'lessons';
+    let i = seg.from;
+    const t = todayIndex();
+    seg.u.lessons.forEach((l, n) => {
+      const a = i, b = i + l.d - 1; i += l.d;
+      const done = b < t, now = a <= t && t <= b;
+      const row = document.createElement('div');
+      row.className = `lesson${done ? ' done' : ''}${now ? ' now' : ''}`;
+      const status = done ? '✓ Taught' : now ? `Today · day ${t - a + 1} of ${l.d}` : '';
+      const moved = l.moved ? `<span class="moved"> · +${l.moved} at a check-in</span>` : '';
+      row.innerHTML = `<span class="ln">${n + 1}</span><span class="lt">${esc(l.t)}${l.c ? `<small>${l.c}</small>` : ''}</span>` +
+        `<span class="ld">${span(dayAt(a), dayAt(b))}</span><span class="stepcell"></span><span class="ls">${status}${moved}</span>`;
+      const minDays = now ? t - a + 1 : 1;
+      row.querySelector('.stepcell').appendChild(stepper(l.t, l.d,
+        () => change(`${l.t}: ${l.d - 1} days.`, () => { l.d -= 1; }),
+        () => change(`${l.t}: ${l.d + 1} days.`, () => { l.d += 1; }),
+        done || l.d <= minDays || a < editableFrom && !now, done || l.d >= 5));
+      box.appendChild(row);
+    });
+    box.insertAdjacentHTML('beforeend', `<div class="lcap">A taught lesson can't change. A lesson in a week already built changes through How did this week go?, as now.</div>`);
+    return box;
+  }
+
+  function renderUnits(L) {
+    const box = $('units');
+    box.innerHTML = '';
+    const t = todayIndex();
+    const add = (html, cls = '') => { const r = document.createElement('div'); r.className = `unit ${cls}`; r.innerHTML = html; box.appendChild(r); return r; };
+
+    add(`<span class="sw" style="background:#D9CEBF"></span><div><div class="name">Interconnections within Ecosystems <span class="codes"><span class="code taught">✓ 5.LS.1</span><span class="code taught">✓ 5.LS.2</span></span></div><div class="status">Taught before this plan</div></div><div class="when">Aug – Nov</div><div></div><div></div>`, 'done');
+
+    const movable = L.segs.filter(s => s.from > t).map(s => s.u);
+    L.segs.forEach((s, k) => {
+      const u = s.u;
+      const started = s.from <= t, finished = s.to < t, current = started && !finished;
+      const prev = L.segs[k - 1];
+      let status;
+      if (finished) status = 'Taught';
+      else if (current) {
+        let i = s.from, which = null;
+        u.lessons.forEach((l, n) => { if (!which && t >= i && t < i + l.d) which = `lesson ${n + 1} of ${u.lessons.length}, ${l.t}`; i += l.d; });
+        status = `<b>You are here:</b> ${esc(which || '')}`;
+      } else if (u.lessons) status = `Lulia suggested its ${u.lessons.length} lessons ${u.suggested === 'today' ? 'today' : `on ${u.suggested}`}. Look them over before Next Week uses them.`;
+      else if (prev && prev.from <= t) {
+        const lastWeek = dayAt(Math.max(prev.to - 4, prev.from));
+        status = `Lessons come when the unit before is in its last week (about ${fmt(lastWeek)}). <button type="button" class="link" data-suggest="${u.id}">Suggest its lessons now</button>`;
+      } else status = 'Lessons come later.';
+      const late = dayAt(s.to) > FINISH;
+      const row = add(`<span class="sw" style="background:${u.color}"></span>
+        <div><div class="name">${esc(u.name)}<span class="codes">${u.codes.map(c => `<span class="code">${c}</span>`).join('')}</span></div><div class="status">${status}</div></div>
+        <div class="when">${span(dayAt(s.from), dayAt(s.to))}<small>${plural(daysOf(u), 'school day')}</small></div>
+        <div class="stepcell"></div><div class="move"></div>`, late ? 'late' : '');
+      const cell = row.querySelector('.stepcell');
+      if (u.lessons) {
+        cell.innerHTML = `<span class="total">${plural(daysOf(u), 'day')}, set by its lessons</span>`;
+      } else {
+        cell.appendChild(stepper(u.name, u.days,
+          () => change(`${u.name}: ${u.days - 1} days.`, () => { u.days -= 1; }),
+          () => change(`${u.name}: ${u.days + 1} days.`, () => { u.days += 1; }),
+          u.days <= 5, u.days >= 45));
+      }
+      if (!started) {
+        const mv = row.querySelector('.move');
+        const idx = movable.indexOf(u);
+        for (const [sym, dir, label] of [['↑', -1, 'Move up'], ['↓', 1, 'Move down']]) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = sym; b.setAttribute('aria-label', `${label}: ${u.name}`);
+          b.disabled = idx + dir < 0 || idx + dir >= movable.length;
+          b.onclick = () => change(`Moved ${u.name} ${dir < 0 ? 'up' : 'down'}.`, () => {
+            const a = S.units.indexOf(u), other = S.units.indexOf(movable[idx + dir]);
+            [S.units[a], S.units[other]] = [S.units[other], S.units[a]];
+          });
+          mv.appendChild(b);
+        }
+      }
+      const showLessons = u.lessons && (current || S.open[u.id]);
+      if (u.lessons && !current) {
+        const tog = document.createElement('button');
+        tog.type = 'button'; tog.className = 'link'; tog.style.marginLeft = '6px';
+        tog.textContent = S.open[u.id] ? 'Hide its lessons' : 'Show its lessons';
+        tog.onclick = () => { S.open[u.id] = !S.open[u.id]; render(); };
+        row.querySelector('.status').appendChild(tog);
+      }
+      if (showLessons) row.appendChild(lessonList(s, t));
+    });
+    box.querySelectorAll('[data-suggest]').forEach(b => {
+      b.onclick = () => change('Lulia suggested the lessons for Forces and Motion.', () => {
+        const u = S.units.find(x => x.id === b.dataset.suggest);
+        const want = u.days;
+        u.lessons = lessonsFrom(u.id === 'force' ? FORCE : FORCE);
+        const inv = u.lessons[5];
+        inv.d = Math.max(1, inv.d + (want - 20));
+        u.suggested = 'today';
+        S.open[u.id] = true;
+      });
+    });
+
+    if (L.spareRange) {
+      add(`<span class="sw"></span><div><div class="name">Spare</div><div class="status">Room for a lesson that runs long. A check-in takes from here first.</div></div>
+        <div class="when">${span(dayAt(L.spareRange.from), dayAt(L.spareRange.to))}<small>${plural(L.spare, 'school day')}</small></div><div></div><div></div>`, 'spare quietrow');
+    }
+    const rev = add(`<span class="sw" style="background:var(--action-terracotta)"></span><div><div class="name">Review for the state test</div><div class="status">Held to end on your finish date, ${fmt(FINISH)}.</div></div>
+      <div class="when">${span(dayAt(L.review.from), dayAt(L.review.to))}<small>${plural(S.review, 'school day')}</small></div><div class="stepcell"></div><div></div>`, dayAt(L.review.to) > FINISH ? 'late' : '');
+    rev.querySelector('.stepcell').appendChild(stepper('the review', S.review,
+      () => change(`Review: ${S.review - 1} days.`, () => { S.review -= 1; }),
+      () => change(`Review: ${S.review + 1} days.`, () => { S.review += 1; }),
+      S.review <= 1, S.review >= 10));
+    const afterDays = Math.max(0, L.after.to - L.after.from + 1);
+    add(`<span class="sw"></span><div><div class="name">After the test</div><div class="status">Open. Choose a unit nearer the time, or let Lulia suggest one. <button type="button" class="link">Choose</button></div></div>
+      <div class="when">${afterDays ? `${span(dayAt(L.after.from), LAST)}<small>${plural(afterDays, 'school day')}</small>` : '—'}</div><div></div><div></div>`, 'after quietrow');
+  }
+
+  function renderWhy() {
+    const why = $('why');
+    why.hidden = S.scen !== 'jan';
+    if (why.hidden) return;
+    $('why-list').innerHTML = JAN_MOVES.map(([date, i, text]) =>
+      `<li><span class="date">${date}</span><span>${esc(text)}</span><b class="plus">+${i === 5 ? 2 : 1} ${i === 5 ? 'days' : 'day'}</b></li>`).join('') +
+      `<li><span class="date"></span><span class="help">A snow day marked on the Calendar moves the year the same way.</span><span></span></li>`;
+  }
+
+  function renderNextWeek(L) {
+    // The school days of the week after today
+    let mon = add(S.today, 1);
+    while (mon.getUTCDay() !== 1) mon = add(mon, 1);
+    const items = [];
+    for (let k = 0; k < 5; k++) {
+      const d = add(mon, k);
+      const i = INDEX.get(iso(d));
+      if (i === undefined) continue;
+      const r = regionOf(i, L);
+      let what;
+      if (r.kind === 'unit') {
+        const seg = L.segs.find(s => s.u === r.u);
+        if (r.u.lessons) {
+          let j = seg.from;
+          for (const l of r.u.lessons) { if (i < j + l.d) { what = `${l.t}${l.d > 1 ? `, day ${i - j + 1} of ${l.d}` : ''}`; break; } j += l.d; }
+        } else what = `${r.u.name} (lessons not written yet)`;
+      } else what = { spare: 'Spare day', review: 'Review for the test', late: 'Review for the test', after: 'After the test' }[r.kind];
+      items.push([d, what]);
+    }
+    $('nw-title').textContent = `Week of ${fmt(mon)}`;
+    $('nw-list').innerHTML = items.map(([d, w]) => `<li><b>${wd(d)}</b> ${esc(w)}</li>`).join('');
+  }
+
+  function render() {
+    const L = layout();
+    renderFit(L);
+    renderStrip(L);
+    renderUnits(L);
+    renderWhy();
+    renderNextWeek(L);
+  }
+
+  function show(scen) {
+    document.querySelectorAll('.scen button').forEach(b => b.classList.toggle('on', b.dataset.s === scen));
+    $('setup').hidden = scen !== 'setup';
+    $('year').hidden = scen === 'setup';
+    if (scen !== 'setup') { S = fresh(scen); render(); }
+  }
+  document.querySelectorAll('.scen button').forEach(b => { b.onclick = () => show(b.dataset.s); });
+  $('plan-year').onclick = () => show('dec');
+  show('dec');
+})();
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@ import StandardPanel from '@/components/curriculum/StandardPanel';
 import OwnStandards from '@/components/curriculum/OwnStandards';
 import StateStandards from '@/components/curriculum/StateStandards';
 import PacingMap from '@/components/curriculum/PacingMap';
+import YearPlan from '@/components/curriculum/YearPlan';
 import { latestFor } from '@/lib/latestFor.mjs';
 import { stateFor, stateKey } from '@/lib/standardsShelf.mjs';
 import { stateName } from '@/lib/usStates';
@@ -46,8 +47,17 @@ function Curriculum() {
   const { teacher } = useAuth();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
-  const asked = useSearchParams().get('tab');
+  const params = useSearchParams();
+  const asked = params.get('tab');
   const [tab, setTabState] = useState(TABS.includes(asked) ? asked : 'plan');
+  // My Plan shows its lessons and units, or the rest of the year (Phase 164); the choice is kept in the address.
+  const [view, setViewState] = useState(params.get('view') === 'year' ? 'year' : 'lessons');
+  function setView(next) {
+    setViewState(next);
+    const url = new URL(window.location.href);
+    if (next === 'year') url.searchParams.set('view', 'year'); else url.searchParams.delete('view');
+    window.history.replaceState(null, '', url);      // null so the router knows this address too
+  }
   function setTab(next) {
     setTabState(next);
     const url = new URL(window.location.href);
@@ -410,6 +420,17 @@ function Curriculum() {
 
       {/* My Plan stays in the page while another tab is open, so a pacing map being edited is not lost. */}
       <div id="curriculum-panel-plan" role="tabpanel" aria-labelledby="curriculum-tab-plan" hidden={tab !== 'plan'}>
+      <div className="inline-flex rounded-xl p-[3px] mb-4" role="group" aria-label="My Plan shows" style={{ background: '#EFE6DA' }}>
+        {[['lessons', 'Lessons and units'], ['year', 'The year']].map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}
+            className="rounded-[9px] px-3.5 py-1.5 text-[13px] font-bold"
+            style={view === id ? { background: 'white', color: 'var(--text-dark)', boxShadow: '0 1px 2px rgba(61, 43, 31, 0.12)' } : { color: 'var(--text-mid)' }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} />}
+      <div hidden={view === 'year'}>
       <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} />
 
       {loading && (
@@ -925,6 +946,7 @@ function Curriculum() {
           onSaved={afterOwnUnitsSaved}
         />
       )}
+      </div>
       </div>
 
       {openStandard && (

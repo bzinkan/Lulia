@@ -1434,6 +1434,22 @@ CREATE TABLE IF NOT EXISTS class_lesson_days (
     PRIMARY KEY (class_id, lesson_id)
 );
 
+-- The rest of a class's year (Phase 164, alembic 0065): the teacher's finish date and last day of school, the review's
+-- days, and the units Lulia planned (names, codes, days, in order; which are written into the pacing map). No unit's
+-- date is stored: tools/year_plan.py works them out each time. No student data.
+CREATE TABLE IF NOT EXISTS class_year_plans (
+    class_id UUID PRIMARY KEY REFERENCES classes(class_id) ON DELETE CASCADE,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    finish_date DATE,
+    last_day DATE,
+    review_days INTEGER NOT NULL DEFAULT 5,
+    late_ok BOOLEAN NOT NULL DEFAULT FALSE,
+    source VARCHAR(20),
+    units JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- A class's own games (Phase 152, alembic 0062): a set of questions for one class, played from the teacher's laptop
 -- (a quiz board; `state` is the teams and the taps) or on paper. `game` (Phase 157, alembic 0063) says which game:
 -- the board, bingo, loop cards or around the room; it is empty on a row an older API wrote, which reads by its way.
