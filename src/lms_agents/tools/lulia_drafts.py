@@ -167,9 +167,9 @@ def _use_shelf(conn, teacher_id: str, item: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Existing prepared drafts
 # ---------------------------------------------------------------------------
-def keep(conn, teacher_id: str, assignment_id: str) -> bool:
-    """The teacher keeps a prepared draft. Only now does it count."""
-    from src.lms_agents.crews.assignment_crew import record_made
+def keep_draft(conn, teacher_id: str, assignment_id: str) -> dict | None:
+    """Keep a prepared draft and charge for it in one transaction. Returns what
+    `record_kept_draft` needs, or None when there is no such prepared draft."""
     from src.lms_agents.tools.credit_manager import credits_enforced, debit_generated_material
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -183,13 +183,10 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         row = cur.fetchone()
         if not row:
             conn.rollback()
-            return False
-        work_order = {k: v for k, v in (row["work_order"] or {}).items() if k != "prepared"}
-        work_order.update(teacher_id=str(teacher_id), class_id=row["class_id"],
-                          output_template_id=row["output_template_id"])
+            return None
         if credits_enforced():
             with conn.cursor() as ledger:
-                debit_generated_material(ledger, work_order, str(assignment_id))
+                debit_generated_material(ledger, _kept_work_order(row, teacher_id), str(assignment_id))
         cur.execute(
             """UPDATE create_threads t SET context = t.context - 'prepared'
                FROM lulia_items i
@@ -203,8 +200,30 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         raise
     finally:
         cur.close()
-    record_made(work_order, str(assignment_id), [str(c) for c in (row["standards_ids"] or []) if c],
-                row["content_json"] or {})
+    return dict(row)
+
+
+def _kept_work_order(row: dict, teacher_id: str) -> dict:
+    work_order = {k: v for k, v in (row["work_order"] or {}).items() if k != "prepared"}
+    work_order.update(teacher_id=str(teacher_id), class_id=row["class_id"],
+                      output_template_id=row["output_template_id"])
+    return work_order
+
+
+def record_kept_draft(row: dict, teacher_id: str, assignment_id: str) -> None:
+    """Add a kept draft to the no-repeat history, after its transaction is committed."""
+    from src.lms_agents.crews.assignment_crew import record_made
+
+    record_made(_kept_work_order(row, teacher_id), str(assignment_id),
+                [str(c) for c in (row["standards_ids"] or []) if c], row["content_json"] or {})
+
+
+def keep(conn, teacher_id: str, assignment_id: str) -> bool:
+    """The teacher keeps a prepared draft. Only now does it count."""
+    row = keep_draft(conn, teacher_id, assignment_id)
+    if row is None:
+        return False
+    record_kept_draft(row, teacher_id, assignment_id)
     return True
 
 

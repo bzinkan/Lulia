@@ -19,7 +19,10 @@ import base64
 import json
 import logging
 import re
+from contextlib import contextmanager
 from uuid import uuid4
+
+from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.math_notation import has_math, plain_math
 from src.lms_agents.tools.google_integration_sync import DRIVE, SyncError, api_for, transaction
@@ -63,12 +66,23 @@ def drive_subject(teacher_id: str) -> str | None:
     return row["google_subject"] if row else None
 
 
+@contextmanager
+def _receipts(conn):
+    """Use the caller's upload claim when present, or a standalone transaction."""
+    if conn is None:
+        with transaction() as cur:
+            yield cur
+    else:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
+
+
 def existing(teacher_id: str, kind: str, *, subject: str | None, assignment_id: str | None = None,
              class_id: str | None = None, variant: str = "student", version: int | None = None,
-             plan_id: str | None = None, fingerprint: str | None = None) -> dict | None:
+             plan_id: str | None = None, fingerprint: str | None = None, conn=None) -> dict | None:
     """The file already saved for this sheet (or class, or week), version and Google account.
     A week's file also matches its fingerprint, so a changed week gets a new file."""
-    with transaction() as cur:
+    with _receipts(conn) as cur:
         cur.execute(
             """SELECT google_file_id, url, responder_url, created_at FROM google_exports
                WHERE teacher_id=%s AND kind=%s AND variant=%s
@@ -84,8 +98,8 @@ def existing(teacher_id: str, kind: str, *, subject: str | None, assignment_id: 
 
 def _record(teacher_id: str, kind: str, file_id: str, url: str, *, subject: str | None, assignment_id=None,
             class_id=None, variant="student", version=None, responder_url=None, plan_id=None,
-            fingerprint=None) -> None:
-    with transaction() as cur:
+            fingerprint=None, conn=None) -> None:
+    with _receipts(conn) as cur:
         cur.execute(
             """INSERT INTO google_exports (teacher_id, assignment_id, class_id, kind, variant, version,
                                            google_subject, google_file_id, url, responder_url, plan_id, fingerprint)
@@ -93,6 +107,8 @@ def _record(teacher_id: str, kind: str, file_id: str, url: str, *, subject: str 
             (str(teacher_id), assignment_id, class_id, kind, variant, version, subject, file_id, url, responder_url,
              plan_id, fingerprint),
         )
+    if conn is not None:
+        conn.commit()
 
 
 def _safe_name(name: str) -> str:
@@ -101,7 +117,7 @@ def _safe_name(name: str) -> str:
 
 async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes, *, assignment_id=None,
                              class_id=None, variant: str = "student", version=None, plan_id=None,
-                             fingerprint=None, drive_session=None) -> dict:
+                             fingerprint=None, drive_session=None, receipt_conn=None) -> dict:
     """Upload a Word, Excel or PowerPoint file and let Google convert it. Returns {url, name, existing}."""
     if kind not in GOOGLE_TYPES:
         raise SyncError("unsupported", "Lulia can save a Google Doc, Sheet or Slides here.")
@@ -126,7 +142,7 @@ async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes,
     url = result.get("webViewLink") or OPEN_URLS[kind].format(id=file_id)
     await asyncio.to_thread(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
                             class_id=class_id, variant=variant, version=version, plan_id=plan_id,
-                            fingerprint=fingerprint)
+                            fingerprint=fingerprint, **({"conn": receipt_conn} if receipt_conn is not None else {}))
     result = {"url": url, "name": _safe_name(name), "existing": False}
     if drive_session is not None:
         result["file_id"] = file_id
@@ -513,14 +529,15 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
     if not visuals or not storage.presigned_get(bucket_name(), "probe").startswith("https://"):
         return [None] * len(visuals)          # Google cannot fetch from a local address
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
-    css, body = sheet_css(looks.meta_from(work_order), row.get("design_theme"))
-    try:
-        warm({"questions": [{"visual": v} for v in visuals]}, tr._current_theme)
-    except Exception:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
-        pass
-    drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or ""
-                  if v.get("type") and v["type"] != PICTURE_TYPE else "" for v in visuals],
-                 css=css + SCREEN_CSS, body_class=body)
+    css, body, theme = sheet_css(looks.meta_from(work_order), row.get("design_theme"))
+    with tr.using_theme(theme):
+        try:
+            warm({"questions": [{"visual": v} for v in visuals]}, theme)
+        except Exception:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+            pass
+        drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or ""
+                      if v.get("type") and v["type"] != PICTURE_TYPE else "" for v in visuals],
+                     css=css + SCREEN_CSS, body_class=body)
     urls: list[str | None] = []
     batch = uuid4().hex[:10]
     for n, (visual, picture) in enumerate(zip(visuals, drawn, strict=True)):

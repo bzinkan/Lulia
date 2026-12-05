@@ -1886,18 +1886,22 @@ def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_ve
         _require_linked_course(cur, teacher_id, assignment_id, assignment["class_id"], course_id)
     return classroom, drive, assignment
 
-def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) -> dict | None:
+def _validate_draft_destination(cur, key, classroom, drive):
     teacher_id, _, course_id, assignment_id, version = key
+    assert_connection(cur, teacher_id, "classroom", classroom["revision"])
+    if drive:
+        assert_connection(cur, teacher_id, "drive", drive["revision"])
+    cur.execute("SELECT class_id,version FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR SHARE",
+                (assignment_id, teacher_id))
+    material = cur.fetchone()
+    if not material or material["version"] != version:
+        raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
+    _require_linked_course(cur, teacher_id, assignment_id, material["class_id"], course_id)
+
+
+def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) -> dict | None:
     with transaction() as cur:
-        assert_connection(cur, teacher_id, "classroom", classroom["revision"])
-        if drive:
-            assert_connection(cur, teacher_id, "drive", drive["revision"])
-        cur.execute("SELECT class_id,version FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR SHARE",
-                    (assignment_id, teacher_id))
-        material = cur.fetchone()
-        if not material or material["version"] != version:
-            raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
-        _require_linked_course(cur, teacher_id, assignment_id, material["class_id"], course_id)
+        _validate_draft_destination(cur, key, classroom, drive)
         cur.execute(
             """INSERT INTO google_classroom_draft_receipts
                (teacher_id,google_subject,course_id,assignment_id,version,status,attempt_id,title)
@@ -1918,6 +1922,21 @@ def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) ->
                 raise SyncError("draft_attachment_changed", "This version already has a Classroom draft in a different format.", 409)
             return {"id": existing["google_draft_id"], "url": existing["url"], "status": "existing"}
         raise SyncError("draft_uncertain", "Check the course in Classroom before retrying. A draft request may already have reached Google.", 409)
+
+
+def _refresh_prepared_pdf_draft(key, classroom, drive, attempt_id):
+    # A slow PDF render must neither send an old material version nor start
+    # uploading after the teacher reconciled an expired attempt.
+    with transaction() as cur:
+        _validate_draft_destination(cur, key, classroom, drive)
+        cur.execute(
+            """UPDATE google_classroom_draft_receipts SET created_at=NOW(),updated_at=NOW()
+               WHERE teacher_id=%s AND google_subject=%s AND course_id=%s AND assignment_id=%s
+                 AND version=%s AND attempt_id=%s AND status='creating'""",
+            (*key, attempt_id),
+        )
+        if not cur.rowcount:
+            raise SyncError("stale", "The Classroom draft attempt is no longer active.", 409)
 
 
 def _complete_draft(key, attempt_id, status, google_id=None, url=None):
@@ -2061,10 +2080,6 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
     if attachment == "pdf":
         drive_api = await api_for(teacher_id, "drive", expected_revision=drive["revision"])
         drive_api.check_current = lambda: asyncio.to_thread(_connection_is_current, teacher_id, "drive", drive["revision"])
-        try:
-            pdf = await asyncio.to_thread(_student_pdf, assignment_id, assignment)
-        except PdfUnavailable:
-            raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
         payload = None
     elif attachment == "slides":
         payload = None
@@ -2084,6 +2099,21 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
     existing = await asyncio.to_thread(_reserve_draft, *reservation, **({"attachment": "slides"} if attachment == "slides" else {}))
     if existing:
         return existing
+    if drive_api:
+        # Rendering can be slow. Only the request that reserved the draft
+        # needs a PDF; no Google file exists yet if preparation fails.
+        try:
+            pdf = await asyncio.to_thread(_student_pdf, assignment_id, assignment)
+            await asyncio.to_thread(_refresh_prepared_pdf_draft, key, classroom, drive, attempt_id)
+        except PdfUnavailable:
+            await asyncio.to_thread(_release_draft, key, attempt_id)
+            raise SyncError("pdf_unavailable", "This material has no student PDF yet.", 422) from None
+        except asyncio.CancelledError:
+            await asyncio.shield(asyncio.to_thread(_release_draft, key, attempt_id))
+            raise
+        except Exception:
+            await asyncio.to_thread(_release_draft, key, attempt_id)
+            raise
     file_id = None
     try:
         async with asyncio.timeout(90):

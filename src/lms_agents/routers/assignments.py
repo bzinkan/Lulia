@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import re
+from contextlib import closing
 from datetime import date
 from typing import Literal, Optional
 from uuid import UUID, uuid4
@@ -1276,34 +1277,45 @@ async def assignment_docx(
             "docx_url": info["url"], "cached": info["cached"]}
 
 
+def _pdf_source(assignment_id: str) -> tuple[dict | None, bool]:
+    """The row a PDF is drawn from, and whether its grids are drawn again (Phase 183), read on a
+    connection of its own that is returned before the PDF is drawn."""
+    from src.lms_agents.tools.sheet_codes import redraws_grids
+
+    with closing(_pool_get_connection()) as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(
+                # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
+                # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
+                "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
+                "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
+                "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
+                "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
+                "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
+                "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
+                "WHERE assignment_id = %s",
+                (assignment_id,),
+            )
+            row = cur.fetchone()
+        if not row:
+            return None, False
+        row = dict(row)
+        return row, redraws_grids(conn, assignment_id, row)     # the page its coded copies print (Phase 183)
+
+
 @router.get("/{assignment_id}/pdf")
 async def assignment_pdf(
     assignment_id: UUID,
     variant: str = "student",
     download: bool = False,
     teacher_id: str = Depends(require_teacher),
-    conn=Depends(get_db),
 ):
     """A real PDF of the stored copy (chat-first Phase 0). Rendered server-side
     with Playwright on first request, cached per (assignment, version, variant)
     in the generated bucket and served through a short-lived URL. The teacher
     variant (with the answer key) is owner-only; the student variant follows
     the assignment's visibility."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
-        # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
-        "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
-        "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
-        "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
-        "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
-        "WHERE assignment_id = %s",
-        (str(assignment_id),),
-    )
-    row = cur.fetchone()
-    cur.close()
+    row, redraw = await asyncio.to_thread(_pdf_source, str(assignment_id))
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     is_owner = str(teacher_id) == str(row["teacher_id"])
@@ -1319,11 +1331,9 @@ async def assignment_pdf(
         download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
         if row["output_template_id"] == "teacher_guide":
             download_name = f"{safe_title}.pdf"
-    from src.lms_agents.tools.sheet_codes import redraws_grids
-    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page its coded copies print (Phase 183)
     try:
         info = await asyncio.to_thread(
-            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name, redraw_grids=redraw
+            ensure_pdf, str(assignment_id), row, variant, download_name=download_name, redraw_grids=redraw
         )
     except PdfUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
@@ -1331,8 +1341,8 @@ async def assignment_pdf(
         log.error(f"[Assignments] PDF render failed for {assignment_id}: {exc}")
         return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
     from src.lms_agents.tools.assignment_events import record as record_event
-    record_event("pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
-                 variant=variant, download=bool(download), cached=info.get("cached"))
+    await asyncio.to_thread(record_event, "pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id),
+                            variant=variant, download=bool(download), cached=info.get("cached"))
     return {
         "assignment_id": str(assignment_id),
         "variant": info["variant"],

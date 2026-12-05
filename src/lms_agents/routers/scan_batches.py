@@ -12,6 +12,7 @@ import hashlib
 import logging
 import re
 import secrets
+from contextlib import closing
 from typing import Literal, Optional
 from uuid import UUID, uuid4
 
@@ -180,27 +181,18 @@ async def coded_pdf(
     spares: int = Query(0, ge=0, le=20),
     download: bool = False,
     teacher_id: str = Depends(require_teacher),
-    conn=Depends(get_db),
 ):
     """The student copy with scan codes. Without ``class_id``: one master to
     photocopy (students fill in their class number). With it: a personal copy
     for every student on that class list, then ``spares`` extra copies with the
     bubbles, for a student who lost theirs; or, with ``kind=master``, one master
     whose code carries the class. Owner only."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        "SELECT teacher_id, status, title, version, file_paths, output_template_id "
-        "FROM assignments WHERE assignment_id = %s",
-        (str(assignment_id),),
-    )
-    row = cur.fetchone()
-    cur.close()
-    if not row:
-        return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    assert_owner_or_403(teacher_id, row["teacher_id"])
-    if class_id:
-        _assert_class_owner(conn, str(class_id), teacher_id)
-    row = await _upright_sheet(conn, str(assignment_id), teacher_id)
+    try:
+        row = await asyncio.to_thread(_print_source, str(assignment_id), teacher_id, str(class_id) if class_id else None)
+    except HTTPException as exc:
+        if exc.status_code == 404 and exc.detail == "Assignment not found":
+            return JSONResponse({"error": exc.detail}, status_code=404)
+        raise
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
     name = None
     if download:
@@ -208,7 +200,7 @@ async def coded_pdf(
         name = f"{safe} - {'Class set' if class_id and kind != 'master' else 'Master'} with scan codes.pdf"
     try:
         info = await asyncio.to_thread(
-            sheet_codes.ensure_coded_pdf, conn, str(assignment_id), dict(row), teacher_id=str(teacher_id),
+            sheet_codes.ensure_coded_pdf, str(assignment_id), row, teacher_id=str(teacher_id),
             class_id=str(class_id) if class_id else None, kind=kind, duplex=duplex,
             spares=spares if class_id and kind != "master" else 0, download_name=name,
         )
@@ -252,20 +244,26 @@ def _sheet_for_print(conn, assignment_id: str, teacher_id: str) -> dict:
     return dict(row)
 
 
-async def _upright_sheet(conn, assignment_id: str, teacher_id: str) -> dict:
-    """The sheet to print, with a teacher's own sheet looked at first (Phase 128)."""
-    row = _sheet_for_print(conn, assignment_id, teacher_id)
+def _print_source(assignment_id: str, teacher_id: str, class_id: str | None = None) -> dict:
+    """Copy the authorized print source out of the pool."""
+    with closing(_pool_get_connection()) as conn:
+        row = _sheet_for_print(conn, assignment_id, teacher_id)
+        if class_id:
+            _assert_class_owner(conn, class_id, teacher_id)
     if row.get("output_template_id") == "own_sheet":
-        from src.lms_agents.tools.own_sheets import ensure_looked
-        if await asyncio.to_thread(ensure_looked, conn, assignment_id):
-            row = _sheet_for_print(conn, assignment_id, teacher_id)
+        from src.lms_agents.tools.own_sheets import ensure_looked, own_meta, prepare_look
+
+        if prepared := prepare_look(own_meta(row)):
+            with closing(_pool_get_connection()) as conn:
+                ensure_looked(conn, assignment_id, prepared=prepared)
+                row = _sheet_for_print(conn, assignment_id, teacher_id)
     return row
 
 
 @router.get("/assignments/{assignment_id}/print-options")
-async def print_options(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+def print_options(assignment_id: UUID, teacher_id: str = Depends(require_teacher)):
     """What the Print dialog needs to know before it asks anything."""
-    row = await _upright_sheet(conn, str(assignment_id), teacher_id)
+    row = _print_source(str(assignment_id), teacher_id)
     reason = sheet_codes.print_block(row)
     return {"assignment_id": str(assignment_id), "title": row.get("title"), "class_id": row.get("class_id"),
             "can_code": reason is None, "reason": reason,
@@ -283,63 +281,72 @@ def _plain_copy(row: dict, assignment_id: str, name: Optional[str]) -> Optional[
         return paths.get("pdf_url")
 
 
+def _prepare_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn) -> tuple:
+    row = _print_source(aid, teacher_id, class_id)
+    if row.get("status") == "prepared":     # printing a draft Lulia prepared is keeping it
+        from src.lms_agents.tools.lulia_drafts import keep_draft, record_kept_draft
+        with closing(_pool_get_connection()) as conn:
+            kept = keep_draft(conn, teacher_id, aid)
+        if kept:
+            record_kept_draft(kept, teacher_id, aid)
+        row["status"] = "complete"
+
+    with closing(_pool_get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if body.student_count and not sheet_codes.roster(conn, class_id):
+            for number in range(1, body.student_count + 1):
+                cur.execute(
+                    "INSERT INTO students (class_id, class_number, active) VALUES (%s::uuid, %s, true) "
+                    "ON CONFLICT (class_id, class_number) DO UPDATE SET active = true",
+                    (class_id, number),
+                )
+            conn.commit()
+        reason = sheet_codes.print_block(row)
+        if reason and row.get("output_template_id") == "own_sheet":     # a teacher's own sheet prints only with codes
+            raise HTTPException(status_code=409, detail=reason)
+        if reason is None and body.kind == "class_set" and not sheet_codes.roster(conn, class_id):
+            raise HTTPException(status_code=409, detail="This class has no students yet. Say how many, or print one master.")
+        chosen = list(dict.fromkeys(str(s) for s in body.student_ids))
+        if body.kind == "students":
+            listed = {s["student_id"] for s in sheet_codes.roster(conn, class_id)}
+            if not chosen:
+                raise HTTPException(status_code=422, detail="Choose the students to print for.")
+            if any(s not in listed for s in chosen):
+                raise HTTPException(status_code=422, detail="Choose students from this class's list.")
+        cur.execute("UPDATE assignments SET class_id = %s::uuid WHERE assignment_id = %s::uuid AND class_id IS NULL",
+                    (class_id, aid))
+        filed = cur.rowcount > 0
+        cur.execute("SELECT name FROM classes WHERE class_id = %s::uuid", (class_id,))
+        class_name = (cur.fetchone() or {}).get("name")
+        conn.commit()
+    return row, reason, chosen, filed, class_name
+
+
+def _record_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn, coded: bool, cached) -> None:
+    from src.lms_agents.tools.assignment_events import record as record_event
+
+    with closing(_pool_get_connection()) as conn:
+        record_event("pdf", assignment_id=aid, teacher_id=teacher_id, conn=conn, variant="student",
+                     download=bool(body.download), cached=cached, coded=coded,
+                     print_kind=body.kind if coded else "plain", class_id=class_id)
+        lulia_watchers.touch_quietly(conn, teacher_id)
+
+
 @router.post("/assignments/{assignment_id}/print")
-async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = Depends(require_teacher),
-                          conn=Depends(get_db)):
+async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = Depends(require_teacher)):
     """Print a sheet for one class. The code on the page carries that class, so the
     stack files itself when it is scanned. An unfiled sheet is filed in the class. A
     sheet that cannot carry a code prints plain, and the answer says why."""
     aid, class_id = str(assignment_id), str(body.class_id)
-    row = await _upright_sheet(conn, aid, teacher_id)
-    _assert_class_owner(conn, class_id, teacher_id)
-    from src.lms_agents.tools.assignment_events import record as record_event
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable
 
-    if row.get("status") == "prepared":     # printing a draft Lulia prepared is keeping it
-        from src.lms_agents.tools.lulia_drafts import keep
-        keep(conn, str(teacher_id), aid)
-        row["status"] = "complete"
-
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    if body.student_count and not sheet_codes.roster(conn, class_id):
-        for number in range(1, body.student_count + 1):
-            cur.execute(
-                "INSERT INTO students (class_id, class_number, active) VALUES (%s::uuid, %s, true) "
-                "ON CONFLICT (class_id, class_number) DO UPDATE SET active = true",
-                (class_id, number),
-            )
-        conn.commit()
-    reason = sheet_codes.print_block(row)
-    if reason and row.get("output_template_id") == "own_sheet":     # a teacher's own sheet prints only with codes
-        cur.close()
-        raise HTTPException(status_code=409, detail=reason)
-    if reason is None and body.kind == "class_set" and not sheet_codes.roster(conn, class_id):
-        cur.close()
-        raise HTTPException(status_code=409, detail="This class has no students yet. Say how many, or print one master.")
-    chosen = list(dict.fromkeys(str(s) for s in body.student_ids))
-    if body.kind == "students":
-        listed = {s["student_id"] for s in sheet_codes.roster(conn, class_id)}
-        if not chosen:
-            cur.close()
-            raise HTTPException(status_code=422, detail="Choose the students to print for.")
-        if any(s not in listed for s in chosen):
-            cur.close()
-            raise HTTPException(status_code=422, detail="Choose students from this class's list.")
-    cur.execute("UPDATE assignments SET class_id = %s::uuid WHERE assignment_id = %s::uuid AND class_id IS NULL",
-                (class_id, aid))
-    filed = cur.rowcount > 0
-    cur.execute("SELECT name FROM classes WHERE class_id = %s::uuid", (class_id,))
-    class_name = (cur.fetchone() or {}).get("name")
-    conn.commit()
-    cur.close()
-
+    row, reason, chosen, filed, class_name = await asyncio.to_thread(_prepare_class_print, aid, class_id, teacher_id, body)
     safe = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "assignment").strip()[:80]
     info: dict = {}
     if reason is None:
         label = {"class_set": "Class set", "students": "Chosen students"}.get(body.kind, "Master")
         try:
             info = await asyncio.to_thread(
-                sheet_codes.ensure_coded_pdf, conn, aid, row, teacher_id=str(teacher_id), class_id=class_id,
+                sheet_codes.ensure_coded_pdf, aid, row, teacher_id=str(teacher_id), class_id=class_id,
                 kind=body.kind, duplex=body.duplex, spares=body.spares if body.kind == "class_set" else 0,
                 download_name=f"{safe} - {label}.pdf" if body.download else None,
                 student_ids=chosen if body.kind == "students" else None,
@@ -356,10 +363,7 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
         if not url:
             return JSONResponse({"error": "This sheet has no printable copy yet."}, status_code=409)
         info = {"url": url, "copies": 1, "spares": 0, "cached": None}
-    record_event("pdf", assignment_id=aid, teacher_id=str(teacher_id), conn=conn, variant="student",
-                 download=bool(body.download), cached=info.get("cached"), coded=reason is None,
-                 print_kind=body.kind if reason is None else "plain", class_id=class_id)
-    lulia_watchers.touch_quietly(conn, teacher_id)
+    await asyncio.to_thread(_record_class_print, aid, class_id, teacher_id, body, reason is None, info.get("cached"))
     return {"assignment_id": aid, "class_id": class_id, "class_name": class_name, "coded": reason is None,
             "reason": reason, "kind": body.kind if reason is None else "plain", "filed": filed,
             "copies": info.get("copies"), "spares": info.get("spares", 0), "pdf_url": info["url"]}
