@@ -27,10 +27,10 @@ def test_each_site_comes_from_what_the_teacher_already_did():
     assert bookmark_sites.sites_used(cur, "t-1") == {"ixl": True, "hmh": False, "optionc": False}
     assert cur.params == {"t": "t-1"}
     for source in ("practice_sites", "gradebook_columns", "ixl_rule", "class_textbook_lessons", "class_textbook_pages",
-                   "school_gradebook_classes", "'optionc'", '"hmhed"', '"ixl"'):
+                   "school_gradebook_classes", "'optionc'", "source->>'site' = 'OptionC'", '"hmhed"', '"ixl"'):
         assert source in cur.sql
     # every lookup is this teacher's own
-    assert cur.sql.count("teacher_id = %(t)s::uuid") == 7
+    assert cur.sql.count("teacher_id = %(t)s::uuid") == 8
 
 
 def test_a_plain_row_and_no_row_both_read():

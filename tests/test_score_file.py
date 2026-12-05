@@ -6,7 +6,9 @@ docker compose exec api pytest tests/test_score_file.py -v
 """
 from __future__ import annotations
 
+import csv
 import io
+import json
 
 import httpx
 import pytest
@@ -213,6 +215,27 @@ Skill,Jordan Reed,Maya Flint
         sf.read_scores(b"", "x.csv", ROSTER)
     with pytest.raises(FileProblem, match=".xls"):
         sf.read_scores(b"\xd0\xcf\x11\xe0old", "scores.xls", ROSTER)
+
+
+def test_optionc_bookmark_uses_assignment_dates_and_points():
+    data = io.StringIO()
+    csv.writer(data).writerows([
+        ["Student Name", json.dumps(["Test Date", 20, "2026-11-13"]),
+         json.dumps(["Decimals (out of 10) [2026-11-13]", None, None])],
+        ["Rivera Mia", "75%", "0.5"],
+        ["Chen Sam", "14", "1"],
+    ])
+    report = sf.read_scores(data.getvalue().encode(), "OptionC bookmark grades.csv", [])
+    assert report["site"] == "OptionC"
+    test, decimals = report["columns"]
+    assert (test["title"], test["date"], test["worth"], test["out_of"]) == ("Test Date", "2026-11-13", 20, 20)
+    assert decimals["title"] == "Decimals (out of 10) [2026-11-13]"
+    assert decimals["date"] is None and decimals["out_of"] is None and not decimals["sure"]
+    assert decimals["values"] == {"p1": "0.5", "p2": "1"}
+    assert all(column["default"] for column in report["columns"])
+    earlier = [{"key": "c:decimals", "site": "OptionC", "heading": decimals["heading"]},
+               {"key": "c:test", "site": "OptionC", "heading": "[2026-11-13] Test Date"}]
+    assert sf.matches(earlier, report["site"], report["columns"], optionc_bookmark=True) == {test["id"]: "c:test"}
 
 
 def test_the_site_is_known_from_the_file_name():

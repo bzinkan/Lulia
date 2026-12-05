@@ -19,6 +19,7 @@ and the class list: no model sees them, and the import itself carries only Lulia
 from __future__ import annotations
 
 import io
+import json
 import math
 import re
 from collections import Counter
@@ -85,7 +86,8 @@ SITES = (("iready", "i-Ready"), ("i ready", "i-Ready"), ("quizlet", "Quizlet"), 
          ("commonlit", "CommonLit"), ("lexia", "Lexia"), ("dreambox", "DreamBox"), ("mathia", "MATHia"),
          ("schoology", "Schoology"), ("canvas", "Canvas"), ("powerschool", "PowerSchool"), ("savvas", "Savvas"),
          ("mcgraw", "McGraw Hill"), ("hmh", "HMH"), ("form responses", "Google Forms"), ("google form", "Google Forms"),
-         ("google classroom", "Google Classroom"))
+         ("google classroom", "Google Classroom"), ("optionc", "OptionC"))
+OPTIONC_BOOKMARK = "optionc bookmark grades.csv"
 
 
 def _words(head: str) -> list[str]:
@@ -394,6 +396,7 @@ def title_for(heading: str, filename: str) -> str:
 
 
 def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optional[int]) -> dict:
+    optionc = filename.casefold() == OPTIONC_BOOKMARK
     header = rows[where["header"]]
     heads = [fold(c) for c in header]
     width = max((len(r) for r in rows[where["header"]:]), default=0)
@@ -404,6 +407,10 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
     activity_col = next((i for i, h in enumerate(heads) if i not in named and h in ACTIVITY_HEADS
                          and _lettered(body, i) and not any(_DATEISH.match(r[i]) for r in body[:20] if i < len(r))), None)
     skip = named | {c for c in (id_col, date_col, activity_col) if c is not None}
+    if optionc:
+        # The bookmark already selected the visible grade columns and put the student name first.
+        id_col = date_col = activity_col = None
+        skip = named
 
     people: dict[str, dict] = {}
     lines: list[tuple[str, list[str]]] = []
@@ -415,6 +422,8 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
             continue                                    # a line under the table: a note, a date, nothing else
         ident = row[id_col].strip() if id_col is not None and id_col < len(row) else ""
         key = "id:" + fold(ident) if ident else "name:" + " ".join(sorted(sg.name_words(name)))
+        if optionc and key in people:
+            raise FileProblem("Two names in OptionC look the same. Check the class gradebook and try again.")
         if key not in people:
             if len(people) >= MAX_PEOPLE:
                 raise FileProblem("That file has more than 300 students in it. Download the report for one class and "
@@ -430,7 +439,23 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
     for i in range(width):
         if i in skip:
             continue
-        found = profile(head_of(i), [cell(i)(row) for _, row in lines])
+        values = [cell(i)(row) for _, row in lines]
+        found = profile("Score" if optionc else head_of(i), values)
+        if found and optionc:
+            try:
+                title, points, written_date = json.loads(head_of(i))
+                if not isinstance(title, str) or not title.strip() or len(title) > 120:
+                    raise ValueError("assignment title")
+                due = day_of(written_date)
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise FileProblem("Lulia couldn't read the assignment details. Click the OptionC bookmark again.") from exc
+            if type(points) in (int, float) and 0 < points <= MAX_POINTS:
+                found.update(out_of=points, sure=True, worth=points)
+            elif found["plain"]:
+                found.update(out_of=None, sure=False)
+            # Keep the same source heading when the assignment's points change.
+            heading = f"[{due.isoformat() if due else 'Undated'}] {title}"
+            found.update(heading=heading, title=title, date=due.isoformat() if due else None, default=True)
         if found:
             candidates.append((i, found))
 
@@ -471,8 +496,8 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
             out["more_columns"] += 1
             continue
         values, tries = _best(lines, cell(i), found["out_of"])
-        out["columns"].append({"id": f"c{i}", "heading": head_of(i), "title": title_for(head_of(i), filename), **found,
-                               "values": values, "tries": tries, "date": _latest(lines, date_col)})
+        out["columns"].append({"id": f"c{i}", "heading": head_of(i), "title": title_for(head_of(i), filename),
+                               "values": values, "tries": tries, "date": _latest(lines, date_col), **found})
     if out["columns"] and not any(c["default"] for c in out["columns"]) and len(out["columns"]) == 1:
         out["columns"][0]["default"] = True
     return out
@@ -520,10 +545,18 @@ def source_for(site: Optional[str], heading: str, out_of: float, today: date) ->
     return {"provider": "file", "site": site, "heading": heading[:200], "out_of": out_of, "read": today.isoformat()}
 
 
-def matches(existing: list[dict], site: Optional[str], columns: list[dict]) -> dict:
+def matches(existing: list[dict], site: Optional[str], columns: list[dict], *, optionc_bookmark: bool = False) -> dict:
     """{column id: the key of the gradebook column an earlier import of the same heading from the same site made}."""
     out = {}
     for column in columns:
+        if optionc_bookmark:
+            # Assignment titles can repeat across terms. Without a date, let the teacher choose the destination.
+            if not column.get("date"):
+                continue
+            same = [e for e in existing if e.get("site") == site and e.get("heading") == column["heading"]]
+            if len(same) == 1:
+                out[column["id"]] = same[0]["key"]
+            continue
         want = (fold(column["heading"]), fold(site or ""))
         hit = next((e for e in existing if (fold(e.get("heading") or ""), fold(e.get("site") or "")) == want), None)
         if hit:

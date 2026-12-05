@@ -1,12 +1,11 @@
 // "🟧 Lulia": the one bookmark a teacher keeps on the bookmarks bar (Phase 104). It used to be two, 🟧 Lulia Fill
 // (Phase 101: Lulia's scores into OptionC's grades page) and 🟧 Lulia IXL (IXL's Score Grid into Lulia). Clicked, it
 // looks at the page it is on: on IXL it reads the Score Grid (ixlGrid.mjs, IXL_READER_SOURCE); on HMH Ed it reads a
-// program's lessons or a lesson's I Can and standards (hmhContents.mjs, HMH_READER_SOURCE, Phase 106); anywhere else
-// it is Lulia Fill (schoolFill.mjs, FILL_SOURCE), which fills a grades page or says what page it needs. Each part keeps
-// its own rules: the IXL and HMH parts hand their reading only to the Lulia window they open, and Fill never presses
-// Save Grades.
+// program's lessons or a lesson's I Can and standards. On OptionC it reads the class gradebook or opens Fill on
+// the assignment entry page. Readers hand results to the Lulia window they open. Fill never presses Save Grades.
 import { HMH_READER_SOURCE } from './hmhContents.mjs';
 import { IXL_READER_SOURCE } from './ixlGrid.mjs';
+import { OPTIONC_READER_SOURCE } from './optioncImport.mjs';
 import { FILL_SOURCE } from './schoolFill.mjs';
 
 export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
@@ -14,8 +13,9 @@ export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
 export const LULIA_BOOKMARK_READY = 'lulia.bookmark';
 // Raised when the bookmark's own code changes in a way a teacher should have; Settings always holds the newest, and says
 // what is new since the one this computer has (BOOKMARK_CHANGES).
-export const LULIA_BOOKMARK_VERSION = 6;
+export const LULIA_BOOKMARK_VERSION = 7;
 export const BOOKMARK_CHANGES = [
+  [7, 'It brings scores from your OptionC class gradebook into Lulia for you to review.'],
   [6, 'It tells Lulia which version you have, so Lulia can say when there is a newer one.'],
   [5, 'It checks that OptionC is on the right class before it fills, and a second click in HMH replaces the first.'],
   [4, 'In HMH it reads each lesson’s printable pieces and your student book’s page numbers.'],
@@ -65,10 +65,10 @@ export const newSince = (version) => BOOKMARK_CHANGES.filter(([v]) => v > versio
 export const BOOKMARK_SITES = [
   ['ixl', 'IXL scores'],
   ['hmh', 'HMH lessons and student book pages'],
-  ['optionc', 'filling OptionC'],
+  ['optionc', 'OptionC grades'],
 ];
 
-/** "One bookmark for IXL scores and filling OptionC." for the sites this teacher uses; all of them when none is known. */
+/** Describes the sites this teacher uses, or all supported sites when none is known. */
 export function bookmarkPurpose(sites) {
   const used = BOOKMARK_SITES.filter(([id]) => sites?.[id]);
   const words = (used.length ? used : BOOKMARK_SITES).map(([, w]) => w);
@@ -90,9 +90,13 @@ export function bookmarkCard({ sites, here, cameFor = false, opened = false }) {
 const WRAPPER = String.raw`function lulia() {
   var readIxl = __IXL__;
   var readHmh = __HMH__;
+  var readOptionC = __OPTIONC__;
   var fillScores = __FILL__;
   if (/(^|\.)ixl\.com$/.test(location.hostname)) { readIxl(); return; }
   if (/(^|\.)hmhco\.com$/.test(location.hostname)) { readHmh(); return; }
+  if (location.protocol === 'https:' && /(^|\.)optionc\.com$/.test(location.hostname) && !document.querySelector('#tblAssignmentGrades')) {
+    readOptionC(); return;
+  }
   fillScores();
 }`;
 
@@ -102,6 +106,7 @@ export function luliaBookmarkHref(origin) {
   const code = WRAPPER
     .replace('__IXL__', () => IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
+    .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__FILL__', () => FILL_SOURCE);
   const line = ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)) + ')()').replace(/\s+/g, ' ');
   return 'javascript:' + line.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');

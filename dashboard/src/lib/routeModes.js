@@ -65,7 +65,7 @@ export function isClassScopedRoute(pathname = '') {
 // The Create page asks grade and subject in the chat and offers to save them
 // as a class, so a teacher who skipped the onboarding class step can still work.
 // /classes lists every class's folder and offers to add one when there are none.
-const CLASS_OPTIONAL_PREFIXES = ['/create', '/classes'];
+const CLASS_OPTIONAL_PREFIXES = ['/create', '/classes', '/grades/optionc'];
 
 export function isClassOptionalRoute(pathname = '') {
   return CLASS_OPTIONAL_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));

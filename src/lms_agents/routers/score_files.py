@@ -66,7 +66,8 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         reading = sf.read_scores(content, file.filename or "", roster, score_column)
     except sf.FileProblem as problem:
         raise HTTPException(status_code=422, detail=str(problem)) from problem
-    same = sf.matches(earlier, reading["site"], reading["columns"])
+    same = sf.matches(earlier, reading["site"], reading["columns"],
+                      optionc_bookmark=(file.filename or "").casefold() == sf.OPTIONC_BOOKMARK)
     for column in reading["columns"]:
         column["match"] = same.get(column["id"])
     return {

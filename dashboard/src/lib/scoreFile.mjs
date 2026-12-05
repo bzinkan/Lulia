@@ -7,7 +7,7 @@ const FRACTION = /^(\d+(?:\.\d+)?)\s*(?:\/|out of|of)\s*(\d+(?:\.\d+)?)$/;
 const NUMBER = /^\d+(?:\.\d+)?$/;
 
 export const SITES = ['i-Ready', 'Quizlet', 'Khan Academy', 'DeltaMath', 'Zearn', 'Google Forms', 'Kahoot!', 'Blooket',
-  'Gimkit', 'Quizizz', 'Edpuzzle', 'Newsela', 'Freckle', 'Prodigy', 'Nearpod', 'Formative', 'CommonLit', 'ReadWorks'];
+  'Gimkit', 'Quizizz', 'Edpuzzle', 'Newsela', 'Freckle', 'Prodigy', 'Nearpod', 'Formative', 'CommonLit', 'ReadWorks', 'OptionC'];
 
 /** ['percent', 85] / ['fraction', 8, 10] / ['number', 8], or null when it is not a score. */
 export function parseScore(raw) {
@@ -47,6 +47,8 @@ export function pointsFor(raw, outOf, worth) {
  * (a site's percent, as Add a grade suggests), or the points of the gradebook column it fills. */
 function startingWorth(column, fill) {
   if (fill?.points_possible) return String(fill.points_possible);
+  if (column.worth) return String(column.worth);
+  if (column.out_of == null) return '';
   if (column.kind === 'fraction' || (column.kind === 'number' && column.sure && column.out_of > 1)) return String(column.out_of);
   return '100';
 }
@@ -58,7 +60,7 @@ export function startingColumns(reading) {
   return (reading.columns || []).map((c) => {
     const fill = c.match && fillable[c.match] ? c.match : '';
     const named = site && !c.title.toLowerCase().includes(site.toLowerCase()) ? `${site} ${c.title}` : c.title;
-    return { id: c.id, on: Boolean(c.default), title: named.slice(0, 120), outOf: String(c.out_of), worth: startingWorth(c, fillable[fill]), fill };
+    return { id: c.id, on: Boolean(c.default), title: named.slice(0, 120), outOf: String(c.out_of ?? ''), worth: startingWorth(c, fillable[fill]), fill };
   });
 }
 

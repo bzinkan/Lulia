@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The 🟧 Lulia bookmark imports visible assignment scores from an OptionC class gradebook. Choose the destination class, check student matches, scores, points, and dates, then import the assignments you want. Click the bookmark on an OptionC assignment entry page to fill grades from Lulia.
+
 - Add from IXL adds only the skills the teacher keeps (2026-12-04; Brian saw "Add 3 skills to the gradebook" under three starred skills and wanted one). Beside the button, each skill it will add is named with an × to leave it out, and Choose other skills goes up to the list; each column of the preview has Only this one and Leave out. Once the teacher ticks or unticks, Lulia's own picks no longer come back when the list is worked out again (a name matched by hand, Next Week's tags arriving): `ixlGrid.startingTicks` / `keptTicks`. The server is sent exactly the skills the button counts. Checked in a browser with made-up students against a local API. Tests: `dashboard/tests/ixlGrid.test.mjs`.
 - Review updates the displayed points and percentage when a teacher saves a different grade. In the Gradebook, Edit grades for the class can apply one score or full credit to every current student on an assignment.
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.

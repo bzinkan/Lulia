@@ -3,6 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { FILL_SOURCE } from '../src/lib/schoolFill.mjs';
 import { IXL_READER_SOURCE } from '../src/lib/ixlGrid.mjs';
+import { OPTIONC_READER_SOURCE } from '../src/lib/optioncImport.mjs';
 import {
   BOOKMARK_CHANGES, BOOKMARK_VERSION_KEY, LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark,
   bookmarkCard, bookmarkPurpose, luliaBookmarkHref, newSince, sawBookmark,
@@ -11,7 +12,7 @@ import {
 const LULIA = 'https://lulialessonlab.com';
 const code = (href) => decodeURIComponent(href.slice('javascript:'.length));
 
-test('one bookmark, one line of code, carrying both the IXL reader and Lulia Fill', () => {
+test('one bookmark, one line of code, carrying the readers and Lulia Fill', () => {
   const href = luliaBookmarkHref(LULIA);
   assert.equal(LULIA_BOOKMARK_NAME, '🟧 Lulia');
   assert.ok(href.startsWith('javascript:(function lulia() {'));
@@ -19,9 +20,10 @@ test('one bookmark, one line of code, carrying both the IXL reader and Lulia Fil
   assert.doesNotThrow(() => new Function(code(href)));
   assert.ok(code(href).includes("var LULIA = 'https://lulialessonlab.com'"), 'the reading goes to this Lulia only');
   assert.ok(code(href).includes('function fillFromLulia()') && code(href).includes('function luliaIxl()'));
-  assert.doesNotMatch(FILL_SOURCE + IXL_READER_SOURCE, /\.submit\(|\bfetch\(|XMLHttpRequest/, 'it saves nothing and sends nothing but the hand-over');
+  assert.ok(code(href).includes('function luliaOptionC()'));
+  assert.doesNotMatch(FILL_SOURCE + IXL_READER_SOURCE + OPTIONC_READER_SOURCE, /\.submit\(|\bfetch\(|XMLHttpRequest/, 'it saves nothing and sends nothing but the hand-over');
   // Chrome keeps a bookmark address up to 2 MB; this only catches the bookmark growing by accident.
-  assert.ok(href.length < 32000, `the bookmark is ${href.length} characters`);
+  assert.ok(href.length < 36000, `the bookmark is ${href.length} characters`);
   assert.ok(code(href).includes('function luliaHmh()'), 'it reads HMH Ed too (Phase 106)');
   assert.throws(() => luliaBookmarkHref('javascript:alert(1)'));
 });
@@ -30,7 +32,7 @@ const storage = (items = {}) => ({ items, getItem: (k) => (k in items ? items[k]
 
 test('the bookmark carries its own version to Lulia, and each version says what is new in it', () => {
   const js = code(luliaBookmarkHref(LULIA));
-  assert.equal((js.match(new RegExp(`Number\\('${LULIA_BOOKMARK_VERSION}'\\)`, 'g')) || []).length, 3, 'HMH, IXL and OptionC');
+  assert.equal((js.match(new RegExp(`Number\\('${LULIA_BOOKMARK_VERSION}'\\)`, 'g')) || []).length, 4, 'HMH, IXL and both OptionC paths');
   assert.ok(!js.includes('__LULIA_VERSION__') && !js.includes('__LULIA_ORIGIN__'));
   assert.ok(js.includes("type: 'lulia-hmh-hello', version: 3, bookmark: VERSION") && js.includes("type: 'lulia-ixl-grid', bookmark: VERSION"));
   assert.equal(BOOKMARK_CHANGES[0][0], LULIA_BOOKMARK_VERSION, 'the newest version says what is new');
@@ -74,7 +76,7 @@ function run(hostname, { grades = false } = {}) {
   };
   const window = { open: (url) => { opened.push(url); return { postMessage() {} }; }, addEventListener() {}, removeEventListener() {},
     alert: (m) => alerts.push(m) };
-  const context = vm.createContext({ window, document, location: { hostname, pathname: '/analytics/score-grid' }, navigator: {},
+  const context = vm.createContext({ window, document, location: { protocol: 'https:', hostname, pathname: '/analytics/score-grid' }, navigator: {},
     setTimeout: () => 0, Event: class {} });
   vm.runInContext(code(luliaBookmarkHref(LULIA)), context);
   return { opened, appended, alerts };
@@ -88,6 +90,7 @@ test('on IXL the bookmark reads; on a grades page it fills; elsewhere it says wh
   const optionc = run('school.optionc.com', { grades: true });
   assert.deepEqual(optionc.opened, [], 'a grades page opens nothing');
   assert.match(optionc.appended[0].said, /Paste the scores you copied in Lulia/);
+  assert.match(run('school.optionc.com').alerts[0], /class Gradebook in OptionC/);
 
   const hmh = run('www.hmhco.com');
   assert.equal(hmh.appended.some((el) => /Lulia/.test(el.said || '')), false, 'HMH never gets the fill panel');
@@ -99,9 +102,9 @@ test('on IXL the bookmark reads; on a grades page it fills; elsewhere it says wh
 
 test('the card names only the sites this teacher uses, and all of them when none is known', () => {
   assert.equal(bookmarkPurpose({ ixl: true, hmh: false, optionc: false }), 'One bookmark for IXL scores.');
-  assert.equal(bookmarkPurpose({ ixl: true, hmh: false, optionc: true }), 'One bookmark for IXL scores and filling OptionC.');
+  assert.equal(bookmarkPurpose({ ixl: true, hmh: false, optionc: true }), 'One bookmark for IXL scores and OptionC grades.');
   assert.equal(bookmarkPurpose({ ixl: false, hmh: true, optionc: false }), 'One bookmark for HMH lessons and student book pages.');
-  const all = 'One bookmark for IXL scores, HMH lessons and student book pages, and filling OptionC.';
+  const all = 'One bookmark for IXL scores, HMH lessons and student book pages, and OptionC grades.';
   assert.equal(bookmarkPurpose({ ixl: true, hmh: true, optionc: true }), all);
   for (const unknown of [null, false, undefined, { ixl: false, hmh: false, optionc: false }]) assert.equal(bookmarkPurpose(unknown), all);
 });
