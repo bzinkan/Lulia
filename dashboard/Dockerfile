@@ -12,6 +12,7 @@
 # ---------------------------------------------------------------------------
 FROM node:20-slim AS builder
 
+ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 
 # Install deps first for layer caching

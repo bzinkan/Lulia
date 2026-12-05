@@ -49,10 +49,12 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Test Lulia for Chrome
         run: node --test ../extension/tests/*.test.mjs
-      - run: npm run build
-        env:
-          NEXT_PUBLIC_API_URL: https://api.lulialessonlab.com
-          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Build the production dashboard image
+        run: |
+          docker build --pull --tag lulia-dashboard-ci \
+            --build-arg NEXT_PUBLIC_API_URL=https://api.lulialessonlab.com \
+            --build-arg NEXT_PUBLIC_S3_PUBLIC_URL=https://files.lulialessonlab.com/lulia-generated \
+            .
 
   infrastructure:
     name: Terraform and file gate
