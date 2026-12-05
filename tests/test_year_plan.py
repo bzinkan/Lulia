@@ -346,3 +346,217 @@ def test_dates_are_checked_and_another_teacher_sees_nothing(science):
     assert other.get("/api/v1/year-plan", params={"class_id": class_id}).status_code == 403
     assert other.put("/api/v1/year-plan/settings", json={"class_id": class_id, "finish": FINISH.isoformat(),
                                                          "last_day": LAST.isoformat()}).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# The teacher's own units (Phase 165)
+# ---------------------------------------------------------------------------
+def test_a_teachers_unit_goes_where_they_put_it_and_takes_its_standards():
+    units = [{"key": "w", "name": "Written", "written": True}, {"key": "a", "name": "A", "codes": ["5.PS.1"], "days": 18},
+             {"key": "b", "name": "B", "codes": ["5.PS.2", "5.ESS.1"], "days": 20},
+             {"key": "t", "name": "T", "codes": [], "days": 5, "after_test": True}]
+    mine = {"key": "m", "name": "Mine", "codes": ["5.PS.1", "5.ess.1"], "days": 4, "calendar_id": "c"}
+    assert [u["key"] for u in year_plan.place_unit(units, dict(mine), "next")] == ["w", "m", "a", "b", "t"]
+    assert [u["key"] for u in year_plan.place_unit(units, dict(mine), "after:a")] == ["w", "a", "m", "b", "t"]
+    last = year_plan.place_unit(units, dict(mine), None)
+    assert [u["key"] for u in last] == ["w", "a", "b", "t", "m"] and last[-1]["after_test"] is False
+    assert year_plan.place_of(last, last[-1]) == "after:b"
+    after = year_plan.place_unit(units, dict(mine), "after_test")
+    assert after[-1]["after_test"] is True and year_plan.place_of(after, after[-1]) == "after_test"
+    placed = year_plan.place_unit(units, dict(mine), "after:a")
+    year_plan.take_codes(placed, placed[2])
+    # Each standard is planned once: A had only 5.PS.1, so it is set aside; B keeps half its days for 5.PS.2.
+    assert placed[1]["removed"] is True and (placed[3]["codes"], placed[3]["days"]) == (["5.PS.2"], 10)
+
+
+def test_a_teachers_lessons_are_held_to_plain_words_and_days():
+    lessons = year_plan.clean_lessons([{"title": "  The Earth-Sun-Moon\n System ", "days": 3}, {"title": "  "},
+                                       {"title": "Seasons", "days": 40}, {"title": "Tides", "days": True}, "no"], ["8.ESS.1"])
+    assert lessons == [{"title": "The Earth-Sun-Moon System", "days": 3, "standards": ["8.ESS.1"]},
+                       {"title": "Seasons", "days": 10, "standards": ["8.ESS.1"]},
+                       {"title": "Tides", "days": 2, "standards": ["8.ESS.1"]}]
+    plan = {"units": [{"lessons": [{"periods": 3}, {"periods": 2}, {"periods": 3}, {"periods": 1, "title": "Unit quiz"},
+                                   {"periods": 4, "archived": True}]}]}
+    assert year_plan.typical_lesson_days(plan) == 3 and year_plan.typical_lesson_days({"units": []}) == 2
+
+
+@pytest.fixture
+def own(science, monkeypatch):
+    every = [{"code": c} for g in GROUPS for c in g["codes"]]
+    monkeypatch.setattr("src.lms_agents.tools.custom_units.unit_catalog", lambda class_id: {"standards": every, "state_units": []})
+    # The class's list: grade 5's codes are its own, another grade's only something a lesson reviews.
+    monkeypatch.setattr("src.lms_agents.tools.class_pacing._standards", lambda cur, info, codes, *, target: {
+        c: {"code": c, "description": f"About {c}.", "grade_level": c.split(".")[0]} for c in codes
+        if c[:2] in ("5.", "8.") and (not target or c.startswith("5."))})
+    return science
+
+
+PATTERNS = {"name": "Patterns in the Solar System", "summary": "Earth, sun and moon",
+            "lessons": [{"title": "The Earth-Sun-Moon System", "days": 3}, {"title": "Seasons", "days": 2}]}
+
+
+def test_a_unit_with_lessons_joins_the_year_and_its_plan_when_its_turn_comes(own):
+    teacher, class_id, headers = own
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    force, light = year["units"][1]["key"], year["units"][2]["key"]
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
+    assert options["can_take_lessons"] and options["planned"] and options["lesson_days"] == 4
+    assert [p["label"] for p in options["places"]] == ["Next, after The Solar System", "After Forces and Motion",
+                                                       "After Light and Sound", "After the test"]
+    assert options["default_place"] == f"after:{light}"
+
+    r = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": f"after:{force}"})
+    assert r.status_code == 200, r.text
+    added = r.json()
+    assert added["in_plan"] and added["said"] == ("Patterns in the Solar System is in the year, after Forces and Motion. "
+                                                  "Its lessons join your plan when its turn comes.")
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    assert [(u["name"], u["written"], u["days"]) for u in year["units"]] == [
+        ("The Solar System", True, 22), ("Forces and Motion", False, 18), ("Patterns in the Solar System", False, 5),
+        ("Light and Sound", False, 20)]
+    patterns = year["units"][2]
+    assert patterns["mine"] and patterns["calendar_id"] == added["calendar_id"] and patterns["can_write"] is False
+    assert [(l["title"], l["from"], l["to"]) for l in patterns["lessons"]] == [
+        ("The Earth-Sun-Moon System", "2027-02-17", "2027-02-19"), ("Seasons", "2027-02-22", "2027-02-23")]
+    # The unit is on Curriculum too, and the Lessons and units list shows what is still to come.
+    gaps = client.get(f"/api/v1/classes/{class_id}/intelligence/curriculum/gaps").json()
+    assert "Patterns in the Solar System" in [u["unit_name"] for u in gaps["units"]]
+    coming = client.get("/api/v1/year-plan/coming", params={"class_id": class_id}).json()
+    assert [u["name"] for u in coming["units"]] == ["Forces and Motion", "Patterns in the Solar System", "Light and Sound"]
+
+    # Forces and Motion's lessons are written, and the teacher's lessons follow it into the plan with no model call.
+    year = year_plan.write_unit(class_id, teacher["teacher_id"], force, FRIDAY, client=_Model(FORCE_LESSONS))
+    assert [(u["name"], u["written"]) for u in year["units"]] == [
+        ("The Solar System", True), ("Forces and Motion", True), ("Patterns in the Solar System", True), ("Light and Sound", False)]
+    from src.lms_agents.tools.class_pacing import load_pacing
+    plan = load_pacing(class_id)
+    assert [u["name"] for u in plan["units"]] == ["The Solar System", "Forces and Motion", "Patterns in the Solar System"]
+    assert [(l["title"], l["periods"]) for l in plan["units"][2]["lessons"]] == [("The Earth-Sun-Moon System", 3), ("Seasons", 2)]
+    edit = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id, "calendar_id": added["calendar_id"]}).json()
+    assert edit["unit"]["written"] is True and edit["unit"]["place"] is None
+
+    # Planning the units again keeps a unit of the teacher's still to come, after Lulia's.
+    client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, "name": "Tides", "lessons": [{"title": "Tides", "days": 2}]})
+    again = year_plan.plan_year(class_id, teacher["teacher_id"], "state", FINISH, LAST, 5, FRIDAY,
+                                client=_Model(json.dumps({"units": [{"name": "Light and Sound", "standards": ["5.PS.2"], "days": 20}]})))
+    names = [(u["name"], u["written"]) for u in again["units"]]
+    assert ("Light and Sound", False) in names and names[-1] == ("Tides", False)
+
+
+def test_a_unit_put_next_joins_the_plan_at_once_and_takes_lulias_unit_with_its_standard(own):
+    teacher, class_id, headers = own
+    _plan(teacher, class_id)
+    client = _client(headers)
+    r = client.post("/api/v1/year-plan/own-units", json={
+        "class_id": class_id, "name": "Pushes and Pulls", "standards": ["5.PS.1"], "place": "next",
+        "lessons": [{"title": "Pushes and pulls", "days": 3}, {"title": "Speed", "days": 3}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["said"] == "Pushes and Pulls and its 2 lessons are in your plan."
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    # Forces and Motion had only 5.PS.1, so it is set aside; the teacher's unit is written straight after the first.
+    assert [(u["name"], u["written"]) for u in year["units"]] == [
+        ("The Solar System", True), ("Pushes and Pulls", True), ("Light and Sound", False)]
+    lessons = year["units"][1]["lessons"]
+    assert [l["standards"] for l in lessons] == [["5.PS.1"], ["5.PS.1"]] and lessons[0]["from"] == "2027-01-21"
+
+    # A lesson the teacher ticks is taught, and the lessons after it move up.
+    from src.lms_agents.tools import class_pacing
+    plan = class_pacing.load_pacing(class_id)
+    first = plan["units"][0]["lessons"][0]
+    class_pacing.save_progress(class_id, teacher["teacher_id"], first["id"],
+                               {"revision": plan["revision"], "periods_taught": 0, "status": "completed"})
+    ticked = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    sun = ticked["units"][0]["lessons"]
+    assert (sun[0]["state"], sun[0]["checked"]) == ("taught", True) and sun[1]["from"] == "2026-12-07"
+
+
+def test_an_hmh_unit_from_another_grade_comes_with_its_lessons(own, monkeypatch):
+    teacher, class_id, headers = own
+    _plan(teacher, class_id)
+    shelf = {"class_grade": "5", "units": [{
+        "key": "Into Science|Earth|Unit 2|Patterns in the Solar System", "program": "Into Science", "group": "Earth",
+        "label": "Unit 2", "name": "Patterns in the Solar System", "number": 2, "lessons": [
+            {"key": "hmh-1", "label": "Lesson 1", "title": "The Earth-Sun-Moon System",
+             "standards": [{"code": "8.ESS.1", "grade": "8"}], "grades": ["8"], "place": "other"},
+            {"key": "hmh-2", "label": "Lesson 2", "title": "Seasons",
+             "standards": [{"code": "8.ESS.1", "grade": "8"}, {"code": "8.ESS.2", "grade": "8"}], "grades": ["8"], "place": "other"}]}]}
+    monkeypatch.setattr("src.lms_agents.tools.textbook_shelf.shelf", lambda class_id, teacher_id, **kw: shelf)
+    client = _client(headers)
+    body = {"class_id": class_id, "unit_key": shelf["units"][0]["key"], "lesson_days": 3, "place": "next"}
+    r = client.post("/api/v1/year-plan/hmh-units", json=body)
+    assert r.status_code == 200, r.text
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    unit = year["units"][1]
+    assert (unit["name"], unit["written"], unit["mine"], unit["days"]) == ("Patterns in the Solar System", True, True, 6)
+    # Another grade's codes reach a lesson from its HMH match when the plan is read, as on a calendar the teacher matched.
+    assert [l["title"] for l in unit["lessons"]] == ["Lesson 1: The Earth-Sun-Moon System", "Lesson 2: Seasons"]
+    from src.lms_agents.tools import textbook_match
+    from src.lms_agents.tools.class_pacing import _cursor
+    with _cursor() as cur:
+        links = textbook_match.links_for(cur, class_id)
+    kept = {key: link for key, link in links.items() if link["source"] == "teacher"}
+    assert sorted(k for link in kept.values() for k in link["keys"]) == ["hmh-1", "hmh-2"]
+    gaps = client.get(f"/api/v1/classes/{class_id}/intelligence/curriculum/gaps").json()
+    assert any(u["unit_name"] == "Patterns in the Solar System" and u["standards_total"] == 2 for u in gaps["units"])
+    again = client.post("/api/v1/year-plan/hmh-units", json=body)
+    assert again.status_code == 409 and "in your plan already" in again.json()["detail"]
+    missing = client.post("/api/v1/year-plan/hmh-units", json={**body, "unit_key": "Into Science|Nothing"})
+    assert missing.status_code == 404
+
+
+def test_with_no_year_a_units_lessons_start_the_classs_plan(own):
+    teacher, class_id, headers = own
+    client = _client(headers)
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
+    assert options["can_take_lessons"] and options["places"] == [] and not options["planned"]
+    r = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS})
+    assert r.status_code == 200 and r.json()["in_plan"] is True, r.text
+    from src.lms_agents.tools.class_pacing import load_pacing
+    plan = load_pacing(class_id)
+    assert plan["lulia_source"] == {"made": True} and [u["name"] for u in plan["units"]] == ["Patterns in the Solar System"]
+    # A unit with no lessons is the unit on Curriculum alone, as before.
+    plain = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, "name": "Rocks", "standards": ["5.ESS.2"]})
+    assert plain.status_code == 200 and plain.json()["in_plan"] is False
+    assert [u["name"] for u in load_pacing(class_id)["units"]] == ["Patterns in the Solar System"]
+
+
+def test_a_unit_waiting_in_the_year_changes_and_leaves_with_its_unit(own):
+    teacher, class_id, headers = own
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    light = year["units"][2]["key"]
+    added = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS}).json()
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id, "calendar_id": added["calendar_id"]}).json()
+    assert options["unit"]["place"] == f"after:{light}" and len(options["unit"]["lessons"]) == 2
+    assert [p["id"] for p in options["places"]][-2:] == [f"after:{light}", "after_test"]
+    changed = client.put(f"/api/v1/year-plan/own-units/{added['calendar_id']}", json={
+        "class_id": class_id, "name": "Sun, Earth and Moon", "place": "after_test",
+        "lessons": [{"title": "Day and night", "days": 2}, {"title": "Seasons", "days": 2}, {"title": "Moon phases", "days": 3}]})
+    assert changed.status_code == 200, changed.text
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    mine = year["units"][-1]
+    assert (mine["name"], mine["after_test"], mine["days"], len(mine["lessons"])) == ("Sun, Earth and Moon", True, 7, 3)
+    gone = client.delete(f"/api/v1/classes/{class_id}/intelligence/curriculum/own-units/{added['calendar_id']}")
+    assert gone.status_code == 200
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    assert "Sun, Earth and Moon" not in [u["name"] for u in year["units"]]
+
+
+def test_a_unit_made_before_takes_its_lessons_through_edit(own):
+    teacher, class_id, headers = own
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    # A unit saved the old way, its lessons typed into What's in it?, is on Curriculum but not in the year.
+    old = client.post(f"/api/v1/classes/{class_id}/intelligence/curriculum/own-units", json={"units": [{
+        "name": "Patterns in the Solar System", "summary": "Lesson 1 The Earth-Sun-Moon System Lesson 2 Seasons", "standards": []}]})
+    calendar_id = old.json()["units"][0]["calendar_id"]
+    assert "Patterns in the Solar System" not in [u["name"] for u in client.get("/api/v1/year-plan", params={"class_id": class_id}).json()["units"]]
+    edit = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id, "calendar_id": calendar_id}).json()
+    assert edit["unit"] is None and edit["can_take_lessons"]
+    r = client.put(f"/api/v1/year-plan/own-units/{calendar_id}", json={"class_id": class_id, **PATTERNS, "place": "after_test"})
+    assert r.status_code == 200 and r.json()["calendar_id"] == calendar_id, r.text
+    after = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()["units"][-1]
+    assert (after["name"], after["after_test"], after["calendar_id"], len(after["lessons"])) == (
+        "Patterns in the Solar System", True, calendar_id, 2)
+
