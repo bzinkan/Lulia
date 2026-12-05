@@ -297,9 +297,10 @@ def _checked_unit(unit: dict, allowed: set[str], roster) -> dict:
     return {"name": name, "summary": summary, "standards": codes}
 
 
-def save_units(class_id: str, teacher_id: str, units: list[dict]) -> list[dict]:
-    """Adds the teacher's units after the class's existing ones."""
-    allowed = {s["code"] for s in unit_catalog(class_id)["standards"]}
+def save_units(class_id: str, teacher_id: str, units: list[dict], *, extra_allowed: frozenset = frozenset()) -> list[dict]:
+    """Adds the teacher's units after the class's existing ones. ``extra_allowed`` are codes an HMH unit of the class's
+    own book brings from a grade further away (Phase 165): the teacher was told its grade and chose it."""
+    allowed = {s["code"] for s in unit_catalog(class_id)["standards"]} | set(extra_allowed)
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:

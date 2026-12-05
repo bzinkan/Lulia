@@ -147,8 +147,10 @@ function Curriculum() {
   const [markingCode, setMarkingCode] = useState(null);
   const [standardError, setStandardError] = useState('');
 
-  // The teacher's own units: null, or { mode, unit }
+  // The teacher's own units: null, or { mode, unit, place }
   const [ownUnits, setOwnUnits] = useState(null);
+  const [planNotice, setPlanNotice] = useState('');     // what adding a unit did, said once (Phase 165)
+  const addUnit = (place = null) => { setPlanNotice(''); setOwnUnits({ mode: 'one', unit: null, place }); };
   const [movingUnit, setMovingUnit] = useState(null);
 
   // Generate form state
@@ -315,9 +317,12 @@ function Curriculum() {
     }
   }
 
-  async function afterOwnUnitsSaved() {
+  async function afterOwnUnitsSaved(said = '') {
     await loadData({ quiet: true });
     setOwnUnits(null);
+    setPlanNotice(said);
+    setPlanVersion(n => n + 1);        // the plan list and the year read again: a unit may have joined them
+    setMarks(n => n + 1);
   }
 
   if (!activeClassId && !classesLoading) {
@@ -429,9 +434,12 @@ function Curriculum() {
           </button>
         ))}
       </div>
-      {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} />}
+      {planNotice && (
+        <p role="status" className="mb-3 text-[13px] rounded-lg px-3 py-2" style={{ background: '#E3F0E9', color: 'var(--text-dark)' }}>{planNotice}</p>
+      )}
+      {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={addUnit} />}
       <div hidden={view === 'year'}>
-      <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} />
+      <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={() => addUnit(null)} />
 
       {loading && (
         <div className="flex items-center justify-center py-12" role="status" aria-label="Loading your curriculum">
@@ -701,6 +709,10 @@ function Curriculum() {
               {standardError}
             </p>
           )}
+          <div className="flex flex-wrap items-baseline gap-x-3 pt-1">
+            <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Standards by unit</h2>
+            <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>Mark a standard taught when your class has learned it.</span>
+          </div>
           {coverage.units.map((unit, i) => {
             const isExpanded = expandedUnit === unit.calendar_id;
             const isCurrent = position?.has_curriculum &&
@@ -916,7 +928,7 @@ function Curriculum() {
           <div className="flex flex-wrap gap-3 mt-4">
             <button
               type="button"
-              onClick={() => setOwnUnits({ mode: 'one', unit: null })}
+              onClick={() => addUnit(null)}
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
               style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}
             >
@@ -940,7 +952,10 @@ function Curriculum() {
           classId={activeClassId}
           classLabel={activeClass?.name}
           startMode={ownUnits.mode}
+          startPlace={ownUnits.place || null}
           unit={ownUnits.unit}
+          hmh={hmh.shelf}
+          stateLabel={stateName(teacher?.state_code) || 'Your state'}
           knownStandards={standards}
           onClose={() => setOwnUnits(null)}
           onSaved={afterOwnUnitsSaved}

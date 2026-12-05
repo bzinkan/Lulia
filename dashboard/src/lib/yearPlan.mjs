@@ -138,6 +138,11 @@ export function unitStatus(unit) {
     return `${unit.lessons.length} lessons written${longer}`;
   }
   if (unit.beyond) return 'Past the last day of school';
+  const mine = (unit.lessons || []).length;
+  if (unit.mine && mine) {
+    const what = unit.from_hmh ? `${mine} HMH ${mine === 1 ? 'lesson' : 'lessons'}` : `Your ${mine} ${mine === 1 ? 'lesson' : 'lessons'}`;
+    return `${what}. ${mine === 1 ? 'It joins' : 'They join'} your plan when this unit comes up.`;
+  }
   if (unit.state === 'next') return 'Its lessons are written when Next Week reaches it, or now.';
   return 'Its lessons come later.';
 }
