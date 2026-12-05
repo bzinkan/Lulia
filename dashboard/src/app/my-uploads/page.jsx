@@ -174,7 +174,7 @@ export default function MyUploadsPage() {
             <div className="flex-1 overflow-auto p-1">
               {previewLoading
                 ? <div className="flex items-center gap-2 text-gray-500 p-6"><Loader2 className="w-5 h-5 animate-spin" /> Loading…</div>
-                : <iframe srcDoc={preview.html} className="w-full min-h-[60vh] rounded-lg" title="Preview" />}
+                : <iframe sandbox="" srcDoc={preview.html} className="w-full min-h-[60vh] rounded-lg" title="Preview" />}
             </div>
           </div>
         </div>
