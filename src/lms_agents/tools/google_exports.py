@@ -15,6 +15,7 @@ Form's student link.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -221,10 +222,10 @@ def _points(value) -> int:
 
 
 def form_plan(row: dict) -> dict:
-    """What the Form holds, in order: {title, description, items, pictures, graded, manual}.
-    ``pictures`` lists (question position, visual) for drawings added afterwards."""
+    """What the Form holds, in order, with image sources keyed by question position."""
     from src.lms_agents.tools.answer_rules import grading_key
     from src.lms_agents.tools.assignment_docx import check_exportable
+    from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.template_renderer import passage_paragraphs
 
     content = check_exportable(row)
@@ -258,7 +259,7 @@ def form_plan(row: dict) -> dict:
         if answer.lower() in NO_ANSWER:
             answer = ""
         points = _points(entry.get("points", 1))
-        stem = " ".join(str(q.get("question_text") or "").split())
+        stem = " ".join(str(q.get("question_text") or q.get("text") or "").split())
         kind = str(q.get("question_type") or "")
         options = _choices(q)
         if options:      # choices a sheet printed inside the question's own words are the Form's choices, once
@@ -303,19 +304,24 @@ def form_plan(row: dict) -> dict:
         boxed_choices = from_file and bool(options) and visual.get("type") == "picture_choice"
         if visual.get("type") and not boxed_choices:
             pictures.append((len(items), visual))
+        elif art := question_art(content, number):
+            pictures.append((len(items), {"artwork": art}))
         items.append(item)
     return {"title": title, "description": str(content.get("instructions") or "").strip()[:TEXT_LIMIT],
             "items": items, "pictures": pictures, "graded": graded, "manual": manual}
 
 
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
-    """Each drawing as a PNG at a short-lived address Google can fetch while it builds
+    """Each visual at a short-lived address Google can fetch while it builds
     the Form. SYNC: call via asyncio.to_thread."""
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools import storage
     from src.lms_agents.tools import template_renderer as tr
     from src.lms_agents.tools.assignment_pdf import bucket_name
+    from src.lms_agents.tools.file_quiz import PICTURE_TYPE, picture_uri
     from src.lms_agents.tools.mermaid_renderer import warm
+    from src.lms_agents.tools.slide_artwork import encoded_art
+    from src.lms_agents.tools.student_slides import SCREEN_CSS
     from src.lms_agents.tools.visual_images import draw, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
@@ -327,15 +333,28 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
         warm({"questions": [{"visual": v} for v in visuals]}, tr._current_theme)
     except Exception:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
         pass
-    drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or "" for v in visuals], css=css, body_class=body)
+    drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or ""
+                  if v.get("type") and v["type"] != PICTURE_TYPE else "" for v in visuals],
+                 css=css + SCREEN_CSS, body_class=body)
     urls: list[str | None] = []
     batch = uuid4().hex[:10]
-    for n, picture in enumerate(drawn):
-        if picture is None:
+    for n, (visual, picture) in enumerate(zip(visuals, drawn, strict=True)):
+        artwork = encoded_art(visual, "artwork") if not picture else ""
+        if visual.get("type") == PICTURE_TYPE:
+            uri = picture_uri(visual.get("key"))
+            if not uri:
+                urls.append(None)
+                continue
+            image, extension, mime = base64.b64decode(uri.split(",", 1)[1]), "jpg", "image/jpeg"
+        elif picture:
+            image, extension, mime = picture.png, "png", "image/png"
+        elif artwork:
+            image, extension, mime = base64.b64decode(artwork), "jpg", "image/jpeg"
+        else:
             urls.append(None)
             continue
-        key = f"google-forms/{assignment_id}/{batch}/{n}.png"
-        storage.put_bytes(bucket_name(), key, picture.png, content_type="image/png")
+        key = f"google-forms/{assignment_id}/{batch}/{n}.{extension}"
+        storage.put_bytes(bucket_name(), key, image, content_type=mime)
         urls.append(storage.presigned_get(bucket_name(), key, expires=900))
     return urls
 
@@ -343,9 +362,12 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
     """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, pictures_missing}."""
     plan = await asyncio.to_thread(form_plan, row)
+    drawing_positions = {position for position, visual in plan["pictures"] if visual.get("type")}
     subject = await asyncio.to_thread(drive_subject, teacher_id)
     api = await api_for(teacher_id, "drive")
-    created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}})
+    publication = {"params": {"unpublished": "true"}} if drawing_positions else {}
+    created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}},
+                             **publication)
     form_id = created.get("formId")
     if not form_id:
         raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
@@ -359,29 +381,41 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
     await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": requests})
 
     missing = 0
+    attached = set()
     if plan["pictures"]:
-        urls = await asyncio.to_thread(_picture_urls, assignment_id, row, [v for _, v in plan["pictures"]])
+        try:
+            urls = await asyncio.to_thread(_picture_urls, assignment_id, row, [v for _, v in plan["pictures"]])
+        except Exception as exc:  # noqa: BLE001 - the quiz is already in Drive; report the unavailable visuals
+            log.warning("[google_exports] Form images could not be prepared (%s)", type(exc).__name__)
+            urls = []
         added = [(position, url) for (position, _), url in zip(plan["pictures"], urls) if url]
         missing = len(plan["pictures"]) - len(added)
-        # Each drawing goes just above its question, from the last to the first, so an
-        # insert never moves a position that is still to come.
-        pictures = [{"createItem": {"item": {"imageItem": {"image": {"sourceUri": url}}},
-                                    "location": {"index": position}}}
-                    for position, url in sorted(added, key=lambda p: -p[0])]
+        pictures = []
+        for position, url in added:
+            item = plan["items"][position]
+            question_item = {**item["questionItem"], "image": {
+                "sourceUri": url, "altText": "Reference image for this question"}}
+            pictures.append({"updateItem": {"item": {**item, "questionItem": question_item},
+                                            "location": {"index": position}, "updateMask": "questionItem.image"}})
         if pictures:
             try:
                 await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
+                attached.update(position for position, _ in added)
             except SyncError as exc:
                 log.warning(f"[google_exports] drawings not added to form: {exc.code}")
                 missing = len(plan["pictures"])
-    try:   # some accounts create a Form closed to answers; open it
-        await api.json("POST", f"{FORMS}/{form_id}:setPublishSettings", json={
-            "publishSettings": {"publishState": {"isPublished": True, "isAcceptingResponses": True}},
-            "updateMask": "publishState"})
-    except SyncError:
-        pass
+    drawings_pending = bool(drawing_positions - attached)
+    if not drawings_pending:
+        try:
+            await api.json("POST", f"{FORMS}/{form_id}:setPublishSettings", json={
+                "publishSettings": {"publishState": {"isPublished": True, "isAcceptingResponses": True}},
+                "updateMask": "publishState"})
+        except SyncError:
+            pass
+    else:
+        responder = None
     url = OPEN_URLS["form"].format(id=form_id)
     await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
                             version=row.get("version"), responder_url=responder)
     return {"url": url, "responder_url": responder, "graded": plan["graded"], "manual": plan["manual"],
-            "pictures_missing": missing, "existing": False}
+            "pictures_missing": missing, "drawings_pending": drawings_pending, "existing": False}

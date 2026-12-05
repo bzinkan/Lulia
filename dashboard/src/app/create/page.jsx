@@ -21,7 +21,7 @@ import { opensUpload } from '@/lib/fileQuiz.mjs';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
-import { LEVELS, SLIDE_KINDS, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
+import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 import useChatPictures from '@/components/chat/useChatPictures';
@@ -519,8 +519,19 @@ export default function CreatePage() {
             <div>{SLIDE_KINDS.map(k => (
               <label key={k.id}>
                 <input type="radio" name="cw-slides" value={k.id} checked={choice.slides === k.id} disabled={busy}
-                  onChange={() => setChoice({ kind: 'slides', slides: k.id })} />
+                  onChange={() => setChoice((current) => ({ ...current, slides: k.id }))} />
                 <span><strong>{k.label}</strong><small>{k.hint}</small></span>
+              </label>
+            ))}</div>
+          </fieldset>}
+          {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
+            <legend>Image style</legend>
+            <div>{SLIDE_IMAGE_STYLES.map(style => (
+              <label key={style.id}>
+                <input type="radio" name="cw-slide-image-style" value={style.id} disabled={busy}
+                  checked={(choice.imageStyle || 'standard') === style.id}
+                  onChange={() => setChoice((current) => ({ ...current, imageStyle: style.id }))} />
+                <span><strong>{style.label}</strong></span>
               </label>
             ))}</div>
           </fieldset>}

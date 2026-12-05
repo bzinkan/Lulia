@@ -19,6 +19,7 @@ from copy import deepcopy
 from typing import Any, Optional
 
 from src.lms_agents.tools import deck_check, deck_patch, grade_line, sheet_level
+from src.lms_agents.tools.slide_artwork import TEACHING_IMAGE_RULE
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ RULES
 8. The grade band constraints below are authoritative for slide text, the objective and the questions (notes are exempt).
 9. Write exactly as many teach slides and questions as HOW MANY says.
 10. Output ONLY the JSON object. No preamble, no markdown fences, no commentary.
-"""
+""" + "\n" + TEACHING_IMAGE_RULE
 
 
 _PLAIN_RULES = """You write slides on a TOPIC that a teacher shows to students. They are not a lesson: there is no goal, no standard and no
@@ -131,7 +132,7 @@ RULES
 7. The grade band constraints below set the reading level of the slides.
 8. Write exactly as many slides and questions as HOW MANY says.
 9. Output ONLY the JSON object. No preamble, no markdown fences, no commentary.
-"""
+""" + "\n" + TEACHING_IMAGE_RULE
 
 
 def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings: dict[str, str], plans: list[dict],

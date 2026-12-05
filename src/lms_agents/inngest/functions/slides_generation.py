@@ -60,13 +60,25 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.crews.assignment_crew import set_stage
         from src.lms_agents.tools import slide_artwork
         set_stage(aid, "rendering")
-        return slide_artwork.make_cover_art(wo["teacher_id"], read["content"]["deck"]["title"])
+        return slide_artwork.make_cover_art(wo["teacher_id"], read["content"]["deck"]["title"],
+                                            image_style=wo.get("slide_image_style"))
 
     cover = await step.run("illustrate", _illustrate)
 
     @in_thread
+    def _illustrate_instruction():
+        from src.lms_agents.tools import slide_artwork
+
+        return slide_artwork.make_teaching_art(wo, read["content"])
+
+    teaching_art = await step.run("illustrate-instruction", _illustrate_instruction)
+
+    @in_thread
     def _store():
-        return topic_deck.store(wo, read["content"], read["report"], cover, aid)
+        from src.lms_agents.tools.slide_artwork import TEACHING_FIELD
+
+        content = {**read["content"], TEACHING_FIELD: teaching_art} if teaching_art else read["content"]
+        return topic_deck.store(wo, content, read["report"], cover, aid)
 
     await step.run("store", _store)
     return {"assignment_id": aid, "status": "complete"}

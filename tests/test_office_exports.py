@@ -297,6 +297,8 @@ def drive_on(monkeypatch):
     async def api(_teacher, _provider, **_kwargs):
         return fake
     monkeypatch.setattr(google_exports, "api_for", api)
+    monkeypatch.setattr(google_exports, "_picture_urls",
+                        lambda assignment_id, row, visuals: ["https://example.test/image.png"] * len(visuals))
     return fake
 
 

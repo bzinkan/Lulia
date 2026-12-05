@@ -320,6 +320,14 @@ def test_the_pages_slides_choice_makes_that_kind(science):
     assert order["delivery"] == "student_slides" and order["standards_ids"] == ["6.LS.4"] and out["message"]["kind"] == "make"
 
 
+@pytest.mark.parametrize("template_id", ["slide_deck", "student_slides"])
+def test_the_pages_photorealistic_choice_reaches_the_slides_job(science, template_id):
+    turn(message="Animal Body Systems 6.LS.4", class_id=CLASS_ID, template_id=template_id,
+         slide_image_style="photorealistic")
+    (_, order), = science["enqueued"]
+    assert order["slide_image_style"] == "photorealistic"
+
+
 def test_a_teacher_with_no_class_is_asked_grade_and_subject_and_keeps_their_code(science):
     asked = turn(message="make a presentation on body systems 6.LS.4")
     assert asked["message"]["pending"] == "grade_subject" and science["enqueued"] == []

@@ -1,12 +1,39 @@
-import base64
 import asyncio
+import base64
 import io
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 from PIL import Image
 from pptx import Presentation
 
 from src.lms_agents.tools import google_integration_sync as sync, student_slides
+
+
+def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork(monkeypatch):
+    import openai
+    from src.lms_agents.tools import roster_privacy, slide_artwork
+
+    image = io.BytesIO()
+    Image.new("RGB", (32, 32), "white").save(image, format="JPEG")
+    data = SimpleNamespace(b64_json=base64.b64encode(image.getvalue()).decode("ascii"))
+    prompts = []
+
+    def generate(**kwargs):
+        assert kwargs["model"] == slide_artwork.MODEL
+        prompts.append(kwargs["prompt"])
+        return SimpleNamespace(data=[data])
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: SimpleNamespace(images=SimpleNamespace(generate=generate)))
+    monkeypatch.setattr(sync, "transaction", lambda: nullcontext(None))
+    monkeypatch.setattr(roster_privacy, "load_roster", lambda *_: roster_privacy.Roster([]))
+    assert slide_artwork.make_cover_art("teacher", "Soil erosion")
+    assert slide_artwork.make_cover_art("teacher", "Soil erosion", image_style="photorealistic")
+    assert slide_artwork.make_cover_art("teacher", "Soil erosion", printable=True, image_style="photorealistic")
+    standard, photo, worksheet = prompts
+    assert "editorial illustration" in standard and "photorealistic photograph" in photo
+    assert "black-and-white copier" in worksheet and "photorealistic" not in worksheet
 
 
 def test_classroom_uses_a_student_copy_of_the_presentation():
@@ -42,6 +69,122 @@ def test_student_slide_preview_and_editable_export_use_the_same_artwork():
     variant = student_slides.drive_variant(row)
     assert len(variant) <= 16
     assert variant != student_slides.drive_variant({**row, "content_json": {}})
+
+
+def test_student_tutorial_and_question_images_survive_google_slides_source_export():
+    image = io.BytesIO()
+    Image.new("RGB", (32, 32), "orange").save(image, format="JPEG")
+    art = base64.b64encode(image.getvalue()).decode("ascii")
+    row = {"title": "Erosion", "output_template_id": "worksheet", "work_order": {"subject": "Science"},
+           "content_json": {"title": "Erosion", "questions": [{"question_number": 1, "question_text": "Explain erosion."}],
+                            "instructional_image": {"question_number": 1, "description": "A riverbank after a flood"},
+                            "question_artwork": art, "tutorial_artwork": art,
+                            "student_slide_lesson": {"tutorial": ["Watch how flowing water moves soil."],
+                                                     "image_description": "A muddy stream moving loose soil"}}}
+    html, preview_count = student_slides.student_slides_html(row)
+    raw, slide_count = student_slides.build_student_slides_bytes(row, pictures=False)
+    deck = Presentation(io.BytesIO(raw))
+    assert preview_count == slide_count == 4
+    assert html.count("data:image/jpeg;base64,") == 2
+    assert all(any(s.shape_type == 13 for s in deck.slides[i].shapes) for i in (1, 2))
+
+
+def test_a_form_attaches_context_artwork_to_the_matching_question_only():
+    from src.lms_agents.tools.google_exports import form_plan
+
+    image = io.BytesIO()
+    Image.new("RGB", (32, 32), "orange").save(image, format="JPEG")
+    art = base64.b64encode(image.getvalue()).decode("ascii")
+    row = {"title": "History", "output_template_id": "quiz_test",
+           "content_json": {"title": "History", "instructional_image": {
+               "question_number": 2, "description": "An old railway station and platform"},
+               "question_artwork": art, "questions": [
+                   {"question_number": 1, "question_text": "Put these events in order.",
+                    "visual": {"type": "timeline", "events": []}},
+                   {"question_number": 2, "question_text": "How did railways change trade?"}]}}
+    pictures = form_plan(row)["pictures"]
+    assert [position for position, _ in pictures] == [1, 2]
+    assert pictures[0][1]["type"] == "timeline" and pictures[1][1]["artwork"] == art
+
+
+def test_google_form_updates_the_image_inside_the_graded_question(monkeypatch):
+    from src.lms_agents.tools import google_exports
+
+    row = {"title": "Erosion", "output_template_id": "quiz_test", "version": 1,
+           "content_json": {"title": "Erosion", "questions": [{"question_number": 1,
+               "question_text": "What moves the soil?", "answer": "Water", "visual": {"type": "pictures"}}]}}
+    sent = []
+    recorded = []
+
+    async def request(method, url, *, json, params=None):
+        sent.append((url, json, params))
+        return {"formId": "form"}
+
+    async def api_for(*args):
+        return SimpleNamespace(json=request)
+
+    monkeypatch.setattr(google_exports, "api_for", api_for)
+    monkeypatch.setattr(google_exports, "drive_subject", lambda *_: "account")
+    monkeypatch.setattr(google_exports, "_record", lambda *args, **kwargs: recorded.append(kwargs))
+    monkeypatch.setattr(google_exports, "_picture_urls", lambda *args: ["https://images.example/erosion.png"])
+    result = asyncio.run(google_exports.make_form("teacher", "assignment", row))
+    assert sent[0][2] == {"unpublished": "true"}
+    create = sent[1][1]["requests"][-1]["createItem"]
+    patch = sent[2][1]["requests"][0]["updateItem"]
+    assert patch["location"] == create["location"] == {"index": 1}
+    assert patch["updateMask"] == "questionItem.image"
+    assert patch["item"]["questionItem"]["question"] == create["item"]["questionItem"]["question"]
+    assert patch["item"]["questionItem"]["image"]["sourceUri"].endswith("erosion.png")
+    assert result["pictures_missing"] == 0
+    assert sent[-1][0].endswith(":setPublishSettings") and recorded[-1]["responder_url"]
+
+    sent.clear()
+    monkeypatch.setattr(google_exports, "_picture_urls", lambda *args: [None])
+    result = asyncio.run(google_exports.make_form("teacher", "assignment", row))
+    assert result["pictures_missing"] == 1 and result["drawings_pending"]
+    assert result["responder_url"] is None and recorded[-1]["responder_url"] is None
+    assert sent[0][2] == {"unpublished": "true"} and len(sent) == 2
+
+
+def test_a_missing_teacher_file_picture_is_not_uploaded_as_a_placeholder(monkeypatch):
+    from src.lms_agents.tools import file_quiz, google_exports, storage
+
+    monkeypatch.setattr(storage, "presigned_get", lambda *args, **kwargs: "https://example.test/image.jpg")
+    monkeypatch.setattr(file_quiz, "picture_uri", lambda key: None)
+    writes = []
+    monkeypatch.setattr(storage, "put_bytes", lambda *args, **kwargs: writes.append(args))
+
+    assert google_exports._picture_urls("assignment", {}, [{"type": "file_picture", "key": "missing"}]) == [None]
+    assert writes == []
+
+
+def test_teaching_scene_uses_selected_style_and_is_embedded_in_export(monkeypatch):
+    from src.lms_agents.tools import slide_artwork
+    from src.lms_agents.tools.assignment_pptx import build_editable_pptx_bytes
+    from src.lms_agents.tools.slide_html_builder import deck_slides
+
+    image = io.BytesIO()
+    Image.new("RGB", (32, 32), "orange").save(image, format="JPEG")
+    art = base64.b64encode(image.getvalue()).decode("ascii")
+    stop = {"title": "A rail depot", "bullets": ["Goods moved quickly."],
+            "image_description": "A nineteenth-century freight depot with crates"}
+    content = {"title": "Railways", "deck": {"title": "Railways", "teach": [stop]}}
+    work_order = {"teacher_id": "teacher", "subject": "Social Studies", "slide_image_style": "photorealistic"}
+
+    def make(teacher_id, scene, *, image_style, instructional):
+        assert teacher_id == "teacher" and scene == stop["image_description"]
+        assert image_style == "photorealistic" and instructional
+        return art
+
+    monkeypatch.setattr(slide_artwork, "make_cover_art", make)
+    content[slide_artwork.TEACHING_FIELD] = slide_artwork.make_teaching_art(work_order, content)
+    row = {"title": "Railways", "output_template_id": "slide_deck", "work_order": work_order, "content_json": content}
+    slides = deck_slides(content, work_order)
+    assert "data:image/jpeg;base64," in [s["body"] for s in slides if s["kind"] == "teach"][0]
+    raw, _ = build_editable_pptx_bytes(row, pictures=False)
+    assert any(s.shape_type == 13 for s in Presentation(io.BytesIO(raw)).slides[1].shapes)
+    assert slide_artwork.teaching_art(content, {**stop, "title": "Freight by rail"}) == art
+    assert not slide_artwork.teaching_art(content, {**stop, "image_description": "A different teaching scene"})
 
 
 def test_only_selected_next_week_worksheets_receive_artwork():

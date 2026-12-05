@@ -36,7 +36,8 @@ export function googleResult(kind, r = {}) {
       const manual = Number(r.manual || 0);
       parts.push(`${graded === 1 ? '1 question marks itself' : `${graded} questions mark themselves`}${manual ? `, ${manual} for you to mark in Forms` : ''}.`);
       const missing = Number(r.pictures_missing || 0);
-      if (missing) parts.push(`${missing} drawing${missing === 1 ? '' : 's'} could not go in; check the Form.`);
+      if (r.drawings_pending) parts.push('The Form is unpublished. Add the missing question visuals before sharing.');
+      else if (missing) parts.push(`${missing} image${missing === 1 ? '' : 's'} could not go in. Check the Form.`);
     }
     return { message: parts.join(' '), url: r.url || null, link: 'Open the Form' };
   }

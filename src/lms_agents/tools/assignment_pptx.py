@@ -122,6 +122,7 @@ def _plain_visual(visual):
 def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> list[dict]:
     """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
     import re
+    from src.lms_agents.tools.slide_artwork import question_art, teaching_art
     from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, shown_subject
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
@@ -178,7 +179,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"
         add("teach", title=t.get("title") or f"Teach {i}", chip=f"{label} · {chip_meta}".strip(" ·"),
             heading=str(t.get("title") or ""), bullets=[str(b) for b in (t.get("bullets") or []) if b],
-            visual=_plain_visual(t.get("visual")), notes=t.get("notes") or "")
+            visual=_plain_visual(t.get("visual")), artwork=teaching_art(content, t), notes=t.get("notes") or "")
 
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
     if we.get("problem"):
@@ -196,7 +197,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
             note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
         add("practice", title=f"Practice {n}", chip=f"Practice {n} · {chip_meta}".strip(" ·"),
             text=str(q.get("question_text") or q.get("text") or ""), answer=str(q.get("answer") or "") if teacher else "",
-            visual=_practice_visual(q.get("visual"), teacher), notes=note.strip())
+            visual=_practice_visual(q.get("visual"), teacher), artwork=question_art(content, n), notes=note.strip())
 
     closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
     prompt = closing.get("prompt") or ""
@@ -324,6 +325,16 @@ def _place_picture(slide, picture, x, y, w, h) -> None:
                              Inches(pw), Inches(ph))
 
 
+def _place_art(slide, art: str, x: float, y: float, w: float, h: float) -> None:
+    import base64
+    import io
+    from pptx.util import Inches
+
+    side = min(w, h)
+    slide.shapes.add_picture(io.BytesIO(base64.b64decode(art)), Inches(x + (w - side) / 2),
+                             Inches(y + (h - side) / 2), width=Inches(side))
+
+
 def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
     """{slide index: Picture} for every slide with a drawing, in one browser."""
     from src.lms_agents.tools import template_renderer as tr
@@ -389,12 +400,13 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
         if s["chip"]:
             _textbox(slide, margin, 0.3, width, 0.5, [(s["chip"], 14, True, GREY)])
         picture = drawn.get(index)
-        text_w = width * 0.52 if picture else width
+        art = s.get("artwork")
+        text_w = width * 0.52 if picture or art else width
         kind = s["kind"]
         show_work = math_work and kind in ("practice", "closing")
 
         if show_work:
-            text_w = practice.math_prompt_width(width, s["text"], picture is not None)
+            text_w = practice.math_prompt_width(width, s["text"], bool(picture or art))
             layout = practice.math_work_layout(s["text"], content.get("title") or "", grade=work_order["grade_level"])
             question_height = layout.question_bottom - top
             size = practice.math_prompt_size(s["text"], text_w, question_height)
@@ -456,9 +468,12 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
                     size = _size_for(" ".join(a for _, a in chunk), ((200, 22), (380, 18), (600, 15), (9999, 12)))
                     _textbox(slide, margin + col * width / 2, top, width / 2 - 0.2, SLIDE_H - top - 0.4,
                              [(f"{n}.  {a}", size, False, INK) for n, a in chunk])
-        if picture is not None:
+        if picture or art:
             bottom = layout.question_bottom if show_work else SLIDE_H - 0.4
-            _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
+            if picture:
+                _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
+            else:
+                _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
         if teacher and s["notes"]:
             slide.notes_slide.notes_text_frame.text = s["notes"]
 
