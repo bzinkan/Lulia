@@ -1,5 +1,6 @@
 """Readiness and application connection pool regressions."""
 import asyncio
+from concurrent.futures import Future
 from contextlib import ExitStack, closing
 from threading import Event, Lock
 
@@ -178,6 +179,43 @@ def test_slow_readiness_keeps_health_responsive_and_shares_the_probe(monkeypatch
             assert (await client.get("/ready")).status_code == 200
 
     asyncio.run(run())
+
+
+def test_readiness_reuses_the_waiter_per_loop_and_replaces_it_after_recovery(monkeypatch):
+    class ObservedProbe(Future):
+        callbacks_added = 0
+
+        def add_done_callback(self, callback):
+            self.callbacks_added += 1
+            return super().add_done_callback(callback)
+
+    stalled, recovered = ObservedProbe(), ObservedProbe()
+    recovered.set_result(True)
+    submissions = iter((stalled, recovered))
+
+    class ProbeExecutor:
+        def submit(self, check):
+            return next(submissions)
+
+    monkeypatch.setattr("src.lms_agents.main._readiness_check", None)
+    monkeypatch.setattr("src.lms_agents.main._readiness_executor", ProbeExecutor())
+    monkeypatch.setattr("src.lms_agents.main._READINESS_RESPONSE_TIMEOUT", 0.1)
+
+    async def run(*, recover=False):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            replies = await asyncio.gather(*(client.get("/ready") for _ in range(12)))
+            assert all(reply.status_code == 503 and reply.json() == {"status": "not_ready"} for reply in replies)
+            if recover:
+                stalled.set_result(False)
+                ready = await client.get("/ready")
+                assert ready.status_code == 200
+                assert ready.json() == {"status": "ready"}
+
+    asyncio.run(run())
+    assert stalled.callbacks_added == 1
+    asyncio.run(run(recover=True))
+    assert stalled.callbacks_added == 2
+    assert recovered.callbacks_added == 1
 
 
 def test_pool_samples_occupancy_and_reports_exhaustion(application_pool, monkeypatch, caplog):

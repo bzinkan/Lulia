@@ -182,6 +182,7 @@ _READINESS_RESPONSE_TIMEOUT = 4.0
 _readiness_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="db-readiness")
 _readiness_lock = threading.Lock()
 _readiness_check: Future[bool] | None = None
+_readiness_waiters: dict[asyncio.AbstractEventLoop, asyncio.Future[bool]] = {}
 
 
 def _check_readiness() -> bool:
@@ -197,13 +198,19 @@ def _check_readiness() -> bool:
 async def readiness_check():
     """Check the database even when all application connections are in use."""
     global _readiness_check
+    loop = asyncio.get_running_loop()
     with _readiness_lock:
         if _readiness_check is None or _readiness_check.done():
             _readiness_check = _readiness_executor.submit(_check_readiness)
-        check = _readiness_check
+            _readiness_waiters.clear()
+        waiter = _readiness_waiters.get(loop)
+        if waiter is None:
+            # Each wrapper adds a callback retained by the worker until it finishes.
+            waiter = asyncio.wrap_future(_readiness_check, loop=loop)
+            _readiness_waiters[loop] = waiter
     try:
-        # A timed-out request leaves the check in flight for other callers.
-        if await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(check)), _READINESS_RESPONSE_TIMEOUT):
+        # Each request has its own deadline and leaves the shared wait intact.
+        if await asyncio.wait_for(asyncio.shield(waiter), _READINESS_RESPONSE_TIMEOUT):
             return {"status": "ready"}
     except TimeoutError:
         log.warning("readiness_timed_out", extra={"timeout_seconds": _READINESS_RESPONSE_TIMEOUT})
