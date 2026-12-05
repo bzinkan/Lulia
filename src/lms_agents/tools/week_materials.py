@@ -59,10 +59,13 @@ def without_retired_orders(days: list[dict]) -> list[dict]:
 def preview_without_retired_orders(data: dict) -> dict:
     """Read a suggested plan and its Undo snapshots without retired sheet orders."""
     preview = dict(data)
-    if preview.get("daily_plans"):
-        preview["daily_plans"] = without_retired_orders(preview["daily_plans"])
-    if preview.get("undo"):
-        preview["undo"] = [without_retired_orders(week) for week in preview["undo"]]
+    days = preview.get("daily_plans")
+    if isinstance(days, list):
+        preview["daily_plans"] = without_retired_orders(days)
+    snapshots = preview.get("undo")
+    if isinstance(snapshots, list):
+        # Some older plans kept individual day records here.
+        preview["undo"] = [without_retired_orders(week) if isinstance(week, list) else week for week in snapshots]
     return preview
 
 
