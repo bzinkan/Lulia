@@ -2,7 +2,7 @@
 import json
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -86,9 +86,6 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
     monkeypatch.setattr(accommodations, "get_profile", lambda *_: {
         "name": "Larger, simpler text", "modifications": {"simplify_language": True, "larger_font": True},
     })
-    render = Mock(wraps=accommodations.render_template)
-    monkeypatch.setattr(accommodations, "render_template", render)
-
     with _client(accommodations.router, owner) as client:
         response = client.post("/api/v1/accommodations/generate", json={
             "assignment_id": original_id, "profiles": ["reading"],
@@ -96,20 +93,16 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
 
     assert response.status_code == 200, response.text
     model.assert_called_once()
-    expected = {**adapted, "_font_size_min": 14}
-    assert render.call_args_list == [
-        call("exit_ticket", expected, answer_key=False, theme="modern_clean"),
-        call("exit_ticket", expected, answer_key=True, theme="modern_clean"),
-    ]
+    expected = {**adapted, "instructions": "", "_font_size_min": 14}
     version = response.json()["accommodation_versions"][0]
     assert version["status"] == "complete"
     assert "Add the numbers." in version["student_html"]
     with closing(get_connection()) as conn, conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT teacher_id, output_template_id, design_theme FROM assignments WHERE assignment_id = %s",
+            "SELECT teacher_id, output_template_id, design_theme, content_json FROM assignments WHERE assignment_id = %s",
             (version["assignment_id"],),
         )
-        assert cur.fetchone() == (owner, "exit_ticket", "modern_clean")
+        assert cur.fetchone() == (owner, "exit_ticket", "modern_clean", expected)
 
 
 def test_format_only_profile_skips_model(monkeypatch):
@@ -121,3 +114,72 @@ def test_format_only_profile_skips_model(monkeypatch):
 
     assert result["questions"] == content["questions"]
     get_client.assert_not_called()
+
+
+def test_layout_only_accommodation_saves_printable_variants_for_a_classless_sheet(teaching_data, monkeypatch):
+    owner, _, _ = teaching_data
+    original_id = str(uuid4())
+    content = {"title": "Addition", "instructions": "Show your thinking.", "questions": [
+        {"question_number": 1, "question_text": "Add the numbers.", "answer": "7"},
+    ]}
+    key = {"answer_key": [{"question_number": 1, "correct_answer": "seven", "points": 3}]}
+    work_order = {"grade_level": "4", "subject": "Math", "teacher_id": owner}
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO assignments (assignment_id, teacher_id, title, output_template_id, output_format,
+                                        design_theme, content_json, work_order, questions, answer_key, status)
+               VALUES (%s, %s, 'Addition', 'worksheet', 'html', 'retro_earth', %s, %s, %s, %s, 'complete')""",
+            (original_id, owner, Json(content), Json(work_order), Json(content["questions"]), Json(key)),
+        )
+
+    get_client = Mock()
+    monkeypatch.setattr(accommodation_engine, "get_client", get_client)
+    monkeypatch.setattr(accommodations, "get_profile", lambda *_: {
+        "name": "Larger print", "modifications": {"larger_font": True, "font_size_min": 18},
+    })
+    with _client(accommodations.router, owner) as client:
+        response = client.post("/api/v1/accommodations/generate", json={
+            "assignment_id": original_id, "profiles": ["larger-print"],
+        })
+
+    assert response.status_code == 200, response.text
+    get_client.assert_not_called()
+    version = response.json()["accommodation_versions"][0]
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT class_id, content_json, work_order, answer_key, file_paths FROM assignments WHERE assignment_id = %s",
+            (version["assignment_id"],),
+        )
+        class_id, stored, stored_order, stored_key, paths = cur.fetchone()
+    assert class_id is None
+    assert stored == {**content, "_font_size_min": 18}
+    assert stored_order == work_order
+    assert stored_key == key
+    assert paths["parent_assignment_id"] == original_id
+    assert paths["student_html"] == version["student_html"]
+    assert paths["answer_key_html"] == version["answer_key_html"]
+    assert ">seven<" in paths["answer_key_html"] and ">seven<" not in paths["student_html"]
+
+
+def test_generate_accommodation_refuses_legacy_html_without_editable_questions(teaching_data, monkeypatch):
+    owner, _, _ = teaching_data
+    original_id = str(uuid4())
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO assignments (assignment_id, teacher_id, title, output_template_id, output_format, file_paths)
+               VALUES (%s, %s, 'Old worksheet', 'worksheet', 'html', %s)""",
+            (original_id, owner, Json({"student_html": "<p>Read the story.</p>"})),
+        )
+
+    get_client = Mock()
+    monkeypatch.setattr(accommodation_engine, "get_client", get_client)
+    with _client(accommodations.router, owner) as client:
+        response = client.post("/api/v1/accommodations/generate", json={
+            "assignment_id": original_id, "profiles": ["iep_reading_reduced"],
+        })
+
+    assert response.status_code == 409, response.text
+    get_client.assert_not_called()
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM assignments WHERE teacher_id = %s", (owner,))
+        assert cur.fetchone()[0] == 1
