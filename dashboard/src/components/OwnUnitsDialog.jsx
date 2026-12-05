@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Check, Loader2, Minus, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { clampDays, hmhChoices, hmhGrade, lessonRows, lessonsReady, totalDays } from '@/lib/unitLessons.mjs';
 
 function plainError(error) {
   const fallback = "Lulia couldn't do that. Check your connection and try again.";
@@ -123,8 +124,78 @@ export function StandardPicker({ codes, offered, onChange, catalog, known, disab
   );
 }
 
-/** Add one unit, paste a whole list, or edit a unit. Nothing is stored until Save. */
-export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one', unit = null, knownStandards = {}, onClose, onSaved }) {
+function Stepper({ value, label, min = 0, max = 20, disabled, onChange }) {
+  return (
+    <span className="inline-flex items-center rounded-lg bg-white" style={{ border: '1px solid var(--border)' }}>
+      <button type="button" aria-label={`Fewer ${label}`} disabled={disabled || value <= min} onClick={() => onChange(value - 1)}
+        className="w-7 h-7 inline-flex items-center justify-center disabled:opacity-35" style={{ color: 'var(--text-mid)' }}>
+        <Minus className="w-3.5 h-3.5" />
+      </button>
+      <span className="min-w-[24px] text-center text-[13px] font-extrabold" style={{ color: 'var(--text-dark)' }} aria-live="polite">{value}</span>
+      <button type="button" aria-label={`More ${label}`} disabled={disabled || value >= max} onClick={() => onChange(value + 1)}
+        className="w-7 h-7 inline-flex items-center justify-center disabled:opacity-35" style={{ color: 'var(--text-mid)' }}>
+        <Plus className="w-3.5 h-3.5" />
+      </button>
+    </span>
+  );
+}
+
+/** How many lessons the unit has, what each covers and its days. */
+function LessonsBox({ rows, setRows, days, disabled }) {
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span id="own-unit-lesson-count" className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>How many lessons?</span>
+        <Stepper value={rows.length} label="lessons" disabled={disabled} onChange={n => setRows(lessonRows(rows, n, days))} />
+        {rows.length > 0 && (
+          <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>{totalDays(rows)} {totalDays(rows) === 1 ? 'day' : 'days'} in all</span>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <ol className="mt-2 space-y-1.5">
+          {rows.map((row, index) => (
+            <li key={index} className="flex items-center gap-2">
+              <span className="w-[62px] flex-shrink-0 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Lesson {index + 1}</span>
+              <input value={row.title} maxLength={160} disabled={disabled} aria-label={`What lesson ${index + 1} covers`}
+                placeholder={index === 0 ? 'What it covers, like The Earth-Sun-Moon System' : 'What it covers'}
+                onChange={e => setRows(rows.map((r, i) => (i === index ? { ...r, title: e.target.value } : r)))}
+                className="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-[13px]" style={inputStyle} />
+              <Stepper value={clampDays(row.days)} label={`days for lesson ${index + 1}`} min={1} max={10} disabled={disabled}
+                onChange={n => setRows(rows.map((r, i) => (i === index ? { ...r, days: n } : r)))} />
+              <span className="text-[11px] w-[28px]" style={{ color: 'var(--text-light)' }}>{clampDays(row.days) === 1 ? 'day' : 'days'}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function PlaceSelect({ places, value, onChange, disabled }) {
+  if (!places?.length) return null;
+  return (
+    <div>
+      <label htmlFor="own-unit-place" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>Where in the year?</label>
+      <select id="own-unit-place" value={value} disabled={disabled} onChange={e => onChange(e.target.value)}
+        className="w-full rounded-xl px-3 py-2 text-[14px]" style={inputStyle}>
+        {places.map(place => <option key={place.id} value={place.id}>{place.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function today() {
+  const now = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/**
+ * Add a unit (your own with its lessons, one from HMH, or a pasted list) or edit one. Nothing is stored until Save. In a
+ * class whose lessons Lulia keeps, a unit's lessons join the plan when its turn comes (Phase 165).
+ */
+export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one', startPlace = null, unit = null, hmh = null,
+  stateLabel = 'Your state', knownStandards = {}, onClose, onSaved }) {
   const isEdit = Boolean(unit);
   const base = `/api/v1/classes/${classId}/intelligence/curriculum`;
   const [mode, setMode] = useState(isEdit ? 'one' : startMode);
@@ -140,6 +211,19 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   const [about, setAbout] = useState(unit?.topic || '');
   const [codes, setCodes] = useState(startCodes);
   const [offered, setOffered] = useState(startCodes);
+
+  // Its lessons and its place in the year: what the class's plan can take, as the server says.
+  const [options, setOptions] = useState(null);
+  const [optionsFailed, setOptionsFailed] = useState(false);
+  const [rows, setRows] = useState([]);
+  const [place, setPlace] = useState('');
+
+  // An HMH unit
+  const choices = useMemo(() => hmhChoices(hmh), [hmh]);
+  const [hmhKey, setHmhKey] = useState('');
+  const [hmhDays, setHmhDays] = useState(2);
+  const picked = choices.find(choice => choice.key === hmhKey) || null;
+  const pickedGrade = picked ? hmhGrade(picked.unit, hmh?.class_grade, stateLabel) : null;
 
   // A pasted list
   const [listText, setListText] = useState('');
@@ -164,12 +248,33 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   }, [base]);
 
   useEffect(() => {
+    let stale = false;
+    const linked = unit?.calendar_id ? `&calendar_id=${encodeURIComponent(unit.calendar_id)}` : '';
+    apiFetch(`/api/v1/year-plan/unit-options?class_id=${classId}&today=${today()}${linked}`)
+      .then(data => {
+        if (stale) return;
+        setOptions(data);
+        setHmhDays(data.lesson_days || 2);
+        const ids = (data.places || []).map(p => p.id);
+        const mine = data.unit && !data.unit.written ? data.unit : null;
+        setPlace(ids.includes(startPlace) ? startPlace : ids.includes(mine?.place) ? mine.place : data.default_place || ids[0] || '');
+        if (mine) setRows(mine.lessons.map(l => ({ title: l.title, days: l.days })));
+      })
+      .catch(() => { if (!stale) setOptionsFailed(true); });
+    return () => { stale = true; };
+  }, [classId, unit, startPlace]);
+
+  useEffect(() => {
     function onKey(event) {
       if (event.key === 'Escape' && !busy) onClose();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [busy, onClose]);
+
+  const takesLessons = Boolean(options?.can_take_lessons);
+  const inPlan = Boolean(options?.unit?.written);
+  const canHmh = takesLessons && choices.length > 0 && !isEdit;
 
   async function suggestForOne() {
     if (busy || (!name.trim() && !about.trim())) return;
@@ -240,7 +345,21 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
     if (busy) return;
     setBusy('save'); setError('');
     try {
-      if (isEdit) {
+      let result = null;
+      if (mode === 'hmh') {
+        result = await apiFetch('/api/v1/year-plan/hmh-units', {
+          method: 'POST',
+          body: JSON.stringify({ class_id: classId, unit_key: hmhKey, lesson_days: clampDays(hmhDays), place: place || null, today: today() }),
+        });
+      } else if (mode === 'one' && takesLessons) {
+        const body = {
+          class_id: classId, name: name.trim(), summary: about.trim(), standards: codes, place: place || null, today: today(),
+          lessons: inPlan ? [] : rows.map(r => ({ title: r.title.trim(), days: clampDays(r.days) })),
+        };
+        result = await apiFetch(isEdit ? `/api/v1/year-plan/own-units/${unit.calendar_id}` : '/api/v1/year-plan/own-units', {
+          method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(body),
+        });
+      } else if (isEdit) {
         await apiFetch(`${base}/own-units/${unit.calendar_id}`, {
           method: 'PUT',
           body: JSON.stringify({ name: name.trim(), summary: about.trim(), standards: codes }),
@@ -251,7 +370,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
           : drafts.map(d => ({ name: d.name.trim(), summary: d.summary.trim(), standards: d.codes }));
         await apiFetch(`${base}/own-units`, { method: 'POST', body: JSON.stringify({ units }) });
       }
-      await onSaved();
+      await onSaved(result?.said || '');
     } catch (e) {
       setError(plainError(e));
       setBusy('');
@@ -263,7 +382,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
     setBusy('delete'); setError('');
     try {
       await apiFetch(`${base}/own-units/${unit.calendar_id}`, { method: 'DELETE' });
-      await onSaved();
+      await onSaved('');
     } catch (e) {
       setError(plainError(e));
       setBusy('');
@@ -271,10 +390,18 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   }
 
   const reviewing = mode === 'list' && drafts !== null;
+  const waitingForOptions = mode === 'one' && !options && !optionsFailed;
   const canSave = !busy && (mode === 'one'
-    ? name.trim().length > 0
-    : Boolean(drafts?.length) && drafts.every(d => d.name.trim().length > 0));
-  const title = isEdit ? 'Edit unit' : reviewing ? 'Review your units' : 'Add your own units';
+    ? name.trim().length > 0 && !waitingForOptions && (!takesLessons || inPlan || lessonsReady(rows))
+    : mode === 'hmh' ? Boolean(picked)
+      : Boolean(drafts?.length) && drafts.every(d => d.name.trim().length > 0));
+  const title = isEdit ? 'Edit unit' : reviewing ? 'Review your units' : 'Add a unit';
+  const kindWord = options?.kind === 'hmh' ? 'HMH' : 'your calendar';
+  const modes = [
+    { id: 'one', label: 'My own unit', desc: 'Name it, its lessons and standards' },
+    ...(canHmh ? [{ id: 'hmh', label: 'From HMH', desc: 'Any unit in your HMH book' }] : []),
+    { id: 'list', label: 'Paste my list', desc: 'Lulia drafts all of them' },
+  ];
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => { if (!busy) onClose(); }}>
@@ -296,10 +423,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
 
         {!isEdit && !reviewing && (
           <div className="flex gap-3 mt-4">
-            {[
-              { id: 'one', label: 'One unit', desc: 'Name it and choose its standards' },
-              { id: 'list', label: 'Paste my list', desc: 'Lulia drafts all of them' },
-            ].map(option => (
+            {modes.map(option => (
               <button key={option.id} type="button" aria-pressed={mode === option.id} disabled={Boolean(busy)}
                 onClick={() => { setMode(option.id); setError(''); }}
                 className="flex-1 p-3 rounded-xl text-left"
@@ -307,14 +431,17 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
                   border: mode === option.id ? '2px solid var(--coral)' : '1px solid var(--border)',
                   background: mode === option.id ? 'var(--cream)' : 'white',
                 }}>
-                <div className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{option.label}</div>
+                <div className="text-[13px] font-bold flex items-center gap-1.5" style={{ color: 'var(--text-dark)' }}>
+                  {option.id === 'hmh' && <BookOpen className="w-3.5 h-3.5" style={{ color: '#2F6B4F' }} aria-hidden="true" />}
+                  {option.label}
+                </div>
                 <div className="text-[11px]" style={{ color: 'var(--text-light)' }}>{option.desc}</div>
               </button>
             ))}
           </div>
         )}
 
-        {note && (
+        {note && mode !== 'hmh' && (
           <p className="text-[12px] rounded-lg px-3 py-2 mt-4" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>{note}</p>
         )}
 
@@ -325,6 +452,45 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
               <input id="own-unit-name" value={name} maxLength={120} disabled={Boolean(busy)} onChange={e => setName(e.target.value)}
                 placeholder="Module 6: Fractions" className="w-full rounded-xl px-3 py-2 text-[14px]" style={inputStyle} />
             </div>
+
+            <div className="rounded-xl p-3" style={{ background: 'white', border: '1px solid var(--border)' }}>
+              <div className="text-[13px] font-extrabold mb-2" style={{ color: 'var(--text-dark)' }}>Lessons</div>
+              {waitingForOptions && <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--coral)' }} aria-label="Loading your plan" />}
+              {optionsFailed && (
+                <p role="alert" className="text-[12.5px]" style={{ color: 'var(--red, #B91C1C)' }}>
+                  Lulia couldn&apos;t load your plan, so lessons can&apos;t be added right now. You can still save the unit and its standards.
+                </p>
+              )}
+              {options && !takesLessons && (
+                <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                  This class&apos;s lessons come from {kindWord}, so add lessons there. This unit keeps its standards.
+                </p>
+              )}
+              {takesLessons && inPlan && (
+                <div className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+                  <p>Its lessons are in your plan. Tick them as you teach them, or change them with Edit pacing map.</p>
+                  <ol className="mt-1 list-decimal pl-5">
+                    {options.unit.lessons.map((lesson, index) => <li key={index}>{lesson.title}</li>)}
+                  </ol>
+                </div>
+              )}
+              {takesLessons && !inPlan && (
+                <div className="space-y-3">
+                  <LessonsBox rows={rows} setRows={setRows} days={options.lesson_days || 2} disabled={Boolean(busy)} />
+                  {rows.length === 0 && (
+                    <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                      {options.planned
+                        ? 'With no lessons, Lulia writes them from the unit’s standards when the unit comes up.'
+                        : 'With no lessons, the unit holds its standards only.'}
+                    </p>
+                  )}
+                  {(rows.length > 0 || codes.length > 0) && (
+                    <PlaceSelect places={options.places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
+                  )}
+                </div>
+              )}
+            </div>
+
             <div>
               <label htmlFor="own-unit-about" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>What&apos;s in it?</label>
               <textarea id="own-unit-about" value={about} maxLength={300} rows={2} disabled={Boolean(busy)} onChange={e => setAbout(e.target.value)}
@@ -342,6 +508,61 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
               <StandardPicker codes={codes} offered={offered} catalog={catalog} known={knownStandards} disabled={Boolean(busy)}
                 onChange={(nextCodes, nextOffered) => { setCodes(nextCodes); setOffered(nextOffered); }} />
             </div>
+          </div>
+        )}
+
+        {mode === 'hmh' && !picked && (
+          <div className="mt-4">
+            <p className="text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
+              Every unit the bookmark saved from your HMH book, whatever grade. Choose one to see its lessons.
+            </p>
+            <div className="space-y-1.5 max-h-[360px] overflow-y-auto pr-1">
+              {choices.map(choice => {
+                const grade = hmhGrade(choice.unit, hmh?.class_grade, stateLabel);
+                return (
+                  <button key={choice.key} type="button" onClick={() => setHmhKey(choice.key)} disabled={Boolean(busy)}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-black/5"
+                    style={{ background: 'white', border: '1px solid var(--border)' }}>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[13.5px] font-bold" style={{ color: 'var(--text-dark)' }}>{choice.title}</span>
+                      <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+                        {[choice.program, choice.group, choice.under].filter(Boolean).join(' · ')} · {choice.count} {choice.count === 1 ? 'lesson' : 'lessons'}
+                      </span>
+                    </span>
+                    {grade?.other && <GradeTag grade={grade.grades[0]} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {mode === 'hmh' && picked && (
+          <div className="mt-4 space-y-3">
+            <div className="rounded-xl p-3" style={{ background: 'white', border: '1px solid var(--border)' }}>
+              <div className="text-[15px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{picked.title}</div>
+              <div className="text-[12px]" style={{ color: 'var(--text-light)' }}>{[picked.program, picked.group, picked.under].filter(Boolean).join(' · ')}</div>
+              <ol className="mt-2 space-y-0.5 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+                {picked.unit.lessons.map(lesson => (
+                  <li key={lesson.key}>{[lesson.label, lesson.title].filter(Boolean).join(': ')}</li>
+                ))}
+              </ol>
+            </div>
+            {pickedGrade && (
+              <p role={pickedGrade.other ? 'alert' : 'status'} className="text-[13px] rounded-lg px-3 py-2 flex items-start gap-2"
+                style={{ background: pickedGrade.other ? 'var(--amber-bg, #FEF3C7)' : 'var(--cream)', color: 'var(--text-dark)' }}>
+                {pickedGrade.other && <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: '#B45309' }} aria-hidden="true" />}
+                <span>{pickedGrade.text}</span>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Days for each lesson</span>
+              <Stepper value={clampDays(hmhDays)} label="days for each lesson" min={1} max={10} disabled={Boolean(busy)} onChange={setHmhDays} />
+              <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                {clampDays(hmhDays) * picked.count} days in all. Change one lesson later on your plan.
+              </span>
+            </div>
+            <PlaceSelect places={options?.places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
           </div>
         )}
 
@@ -395,7 +616,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
         {isEdit && confirmDelete && (
           <div className="rounded-xl px-3 py-3 mt-4" style={{ background: 'var(--red-bg, #FEF2F2)' }}>
             <p className="text-[13px] mb-2" style={{ color: 'var(--text-dark)' }}>
-              Delete this unit? Your sheets and taught marks stay.
+              Delete this unit? Your sheets and taught marks stay{inPlan ? ', and so do its lessons in your plan' : ''}.
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={removeUnit} disabled={Boolean(busy)}
@@ -417,15 +638,16 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
               {busy === 'draft' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {busy === 'draft' ? 'Drafting your units...' : 'Draft my units'}
             </button>
-          ) : (
+          ) : mode === 'hmh' && !picked ? null : (
             <button type="button" onClick={save} disabled={!canSave}
               className="action-primary flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold text-[14px]">
               {busy === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {isEdit ? 'Save changes' : reviewing ? `Save ${drafts.length} ${drafts.length === 1 ? 'unit' : 'units'}` : 'Save unit'}
+              {mode === 'hmh' ? (pickedGrade?.other ? 'Accept and add it' : 'Add it')
+                : isEdit ? 'Save changes' : reviewing ? `Save ${drafts.length} ${drafts.length === 1 ? 'unit' : 'units'}` : 'Save unit'}
             </button>
           )}
-          {reviewing && (
-            <button type="button" disabled={Boolean(busy)} onClick={() => setDrafts(null)}
+          {(reviewing || (mode === 'hmh' && picked)) && (
+            <button type="button" disabled={Boolean(busy)} onClick={() => (reviewing ? setDrafts(null) : setHmhKey(''))}
               className="px-4 py-2.5 rounded-xl font-semibold text-[14px]" style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
               Back
             </button>
