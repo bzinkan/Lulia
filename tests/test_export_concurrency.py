@@ -473,3 +473,44 @@ def test_print_checks_empty_roster_under_authorized_class_lock(monkeypatch):
     body = scan_batches.PrintIn(class_id=class_id, kind="master", student_count=2)
     scan_batches._prepare_class_print(MATERIAL, class_id, TEACHER, body)
     assert seeded == [1, 2]
+
+
+def test_missing_work_download_closes_lease_before_xlsx_and_checks_owner(monkeypatch):
+    from src.lms_agents.routers import gradebook
+    from src.lms_agents.tools import office_sheets
+
+    class_id = "00000000-0000-4000-a000-000000000003"
+    row = {"teacher_id": TEACHER, "name": "Example class"}
+    leases = []
+    renders = []
+
+    def lookup():
+        lease = Connection(row)
+        leases.append(lease)
+        return lease
+
+    def render(name, rows, term):
+        assert all(lease.closed for lease in leases)
+        renders.append((name, rows, term))
+        return b"fixture xlsx"
+
+    monkeypatch.setattr(gradebook, "_pool_get_connection", lookup)
+    monkeypatch.setattr(gradebook.gb, "terms_for", lambda cur, teacher: [{"term_id": "fall", "name": "Fall"}])
+    monkeypatch.setattr(gradebook.gb, "load", lambda *args: {"snapshot": True})
+    monkeypatch.setattr(gradebook.gb, "missing_rows", lambda snapshot: [{"assignment": "Reading"}])
+    monkeypatch.setattr(office_sheets, "missing_work_xlsx", render)
+
+    async def request():
+        path = f"/gradebook/classes/{class_id}/missing.xlsx?term_id=fall"
+        async with client_for(gradebook) as client:
+            response = await client.get(path)
+            assert response.status_code == 200
+            assert response.content == b"fixture xlsx"
+            assert response.headers["content-type"] == gradebook.XLSX_MIME
+            assert response.headers["content-disposition"] == 'attachment; filename="Example class missing work - Fall.xlsx"'
+            row["teacher_id"] = "someone-else"
+            assert (await client.get(path)).status_code == 403
+
+    asyncio.run(request())
+    assert renders == [("Example class", [{"assignment": "Reading"}], "Fall")]
+    assert all(lease.closed for lease in leases)
