@@ -1,5 +1,5 @@
 'use client';
-// The welcome steps (Phase 166): who you are and your state, then every class you teach on one screen, then Lulia.
+// The welcome steps (Phase 167): who you are and your state, then every class you teach on one screen, then Lulia.
 // A class is what the rest of Lulia hangs on (its standards, plans, materials and grades), so the classes come first
 // and nothing else is asked here. The step can be skipped, quietly: Create works without a class.
 

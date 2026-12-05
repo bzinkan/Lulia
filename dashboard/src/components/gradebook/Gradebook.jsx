@@ -99,7 +99,7 @@ function CountsLine({ settings, onEdit }) {
   );
 }
 
-// The summary stays in view while the work scrolls sideways (Phase 166): the student's name, then Overall and Missing,
+// The summary stays in view while the work scrolls sideways (Phase 167): the student's name, then Overall and Missing,
 // each at a fixed width so the next one knows where to stop. On a phone only the name stays, or nothing else would fit.
 const NAME_COL = 'sticky left-0 sm:w-[200px] sm:min-w-[200px] sm:max-w-[200px]';
 const OVERALL_COL = 'sm:sticky sm:left-[200px] sm:w-[84px] sm:min-w-[84px]';

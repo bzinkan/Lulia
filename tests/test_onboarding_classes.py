@@ -1,4 +1,4 @@
-"""The welcome steps add every class a teacher has on one screen (Phase 166)."""
+"""The welcome steps add every class a teacher has on one screen (Phase 167)."""
 from __future__ import annotations
 
 from uuid import uuid4

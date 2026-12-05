@@ -1,4 +1,4 @@
-// The Today page (Phase 166): which day its lesson card is about, which sheet to print next, and what each day of
+// The Today page (Phase 167): which day its lesson card is about, which sheet to print next, and what each day of
 // the week strip says. It reads the same days the Calendar reads (GET /teacher-calendar/days), so the two agree.
 import { inLessonOrder } from './materialKinds.mjs';
 

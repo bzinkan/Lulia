@@ -45,7 +45,7 @@ class OnboardingStepRequest(BaseModel):
     data: dict
 
 
-# The welcome steps add every class a teacher has on one screen (Phase 166; Brian, 2026-12-05: "adding the teachers
+# The welcome steps add every class a teacher has on one screen (Phase 167; Brian, 2026-12-05: "adding the teachers
 # classes first is the way to go"). All of them are saved or none, and a class the teacher already has by that name is
 # kept as it is, so pressing the button twice or coming back to the step never makes a second copy.
 MAX_CLASSES = 8

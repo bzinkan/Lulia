@@ -60,7 +60,7 @@ export function fromCalendar(week) {
   return `?from=calendar&week=${week}`;
 }
 
-/** The same for the Today page (Phase 166). */
+/** The same for the Today page (Phase 167). */
 export function fromToday() {
   return '?from=today';
 }

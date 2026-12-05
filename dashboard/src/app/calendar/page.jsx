@@ -505,7 +505,7 @@ function TeacherCalendar() {
           {view === 'week' ? 'This week' : 'This month'}
         </button>
         {loading && <span className="text-[11px]" style={{ color: 'var(--text-light)' }}>Loading…</span>}
-        {/* The week on screen, where it is planned and changed (Phase 166). */}
+        {/* The week on screen, where it is planned and changed (Phase 167). */}
         {view === 'week' && activeClassId && (
           <Link href={`/next-week?week=${startIso}`} className="text-[12px] font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
             Plan or change this week in Next Week ›

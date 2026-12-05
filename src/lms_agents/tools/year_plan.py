@@ -27,6 +27,12 @@ teacher typed or an HMH unit's lessons. Its lessons join the class's plan, with 
 (``settle``): at once when it is the next unit, else when the units before it are written. With no lessons, a unit with
 standards in a planned year is written by Lulia like any other. It takes its standards out of Lulia's units still to come,
 so each standard is planned once.
+
+A unit the class was taught before the year was planned is marked taught from the year (Phase 166; Brian, 2026-12-05: "I
+already taught Rocks and Soil this year. probably went too fast on it"). Already taught marks its standards taught by the
+teacher's tap (decision 46) and takes it out of the units still to come; a unit of Lulia's whose standards are each marked
+taught on a standards tab is taught too. A review of it may wait in the year where the teacher puts it, which Lulia writes
+when its turn comes. Put it back takes off the marks Already taught made.
 """
 from __future__ import annotations
 
@@ -50,7 +56,10 @@ MAX_MOVED = 12
 MAX_OWN_LESSONS = 20
 MAX_OWN_LESSON_DAYS = 10
 DEFAULT_LESSON_DAYS = 2
+MAX_REVIEW_UNIT_DAYS = 10
 SOURCES = ("state", "curriculum")
+REVIEW_NOTE = ("These days review standards the class was taught earlier this year. Go back over the ideas students most "
+               "need again, with practice and short checks; plan no new content.")
 _REVIEWISH = re.compile(r"\b(review|quiz|test|assessment)\b", re.I)
 
 
@@ -243,9 +252,37 @@ def fit_lessons(lessons: list[dict], days: int) -> list[dict]:
     return out
 
 
-def waiting_units(units: list[dict]) -> list[dict]:
-    """The units not written yet, in the order the year teaches them: those before the test, then those after it."""
-    return sorted((u for u in units if not u.get("written") and not u.get("removed")), key=lambda u: bool(u.get("after_test")))
+def is_taught(unit: dict, taught: Optional[set[str]] = None) -> bool:
+    """A unit not written yet that the class was taught: by Already taught, or, for a unit of Lulia's, by every one of its
+    standards being marked taught (``taught``, the class's marks; decision 46). A unit of the teacher's own and a review
+    are taught only by Already taught, because their standards may be marked taught already on purpose."""
+    if unit.get("written") or unit.get("removed"):
+        return False
+    if unit.get("taught"):
+        return True
+    if taught is None or unit.get("calendar_id") or unit.get("review_of"):
+        return False
+    codes = {_norm(code) for code in unit.get("codes") or []}
+    return bool(codes) and codes <= {_norm(code) for code in taught}
+
+
+def waiting_units(units: list[dict], taught: Optional[set[str]] = None) -> list[dict]:
+    """The units not written yet and not taught, in the order the year teaches them: those before the test, then those
+    after it. ``taught`` (the class's marks) also leaves out a unit of Lulia's whose standards are all marked taught."""
+    return sorted((u for u in units if not u.get("written") and not u.get("removed") and not is_taught(u, taught)),
+                  key=lambda u: bool(u.get("after_test")))
+
+
+def taught_list(units: list[dict], taught: Optional[set[str]]) -> list[dict]:
+    """The units not written that the class was taught, for the year's Already taught line."""
+    out = []
+    for unit in units:
+        if not is_taught(unit, taught):
+            continue
+        review = next((u for u in waiting_units(units, taught) if u.get("review_of") == unit["key"]), None)
+        out.append({"key": unit["key"], "name": unit.get("name") or "Unit", "codes": list(unit.get("codes") or []),
+                    "by_marks": not unit.get("taught"), "review": review["name"] if review else None})
+    return out
 
 
 def clean_lessons(raw: Any, codes: list[str]) -> list[dict]:
@@ -269,7 +306,7 @@ def place_unit(units: list[dict], unit: dict, place: Optional[str]) -> list[dict
     after a unit still to come, on its side of the test), ``after_test`` (the last unit after the test), anything else
     the last unit before the test."""
     out = [u for u in units if u["key"] != unit["key"]]
-    waiting = [u for u in out if not u.get("written") and not u.get("removed")]
+    waiting = [u for u in out if not u.get("written") and not u.get("removed") and not u.get("taught")]
     before = next((u for u in waiting if place and place == f"after:{u['key']}"), None)
     if place == "next":
         unit["after_test"] = False
@@ -522,11 +559,13 @@ def year(class_id: str, teacher_id: str, today: date) -> dict:
     from src.lms_agents.tools.class_pacing import _class_info, _cursor, _load
     from src.lms_agents.tools.plan_ahead import _school_days, lengths_for
     from src.lms_agents.tools.week_recap import recaps_for
+    from src.lms_agents.tools.class_intelligence import _taught_codes
     monday = monday_of(today)
     with _cursor() as cur:
         _class_info(cur, class_id, teacher_id)
         row = _row(cur, class_id)
         stored = _load(cur, class_id)
+        taught = _taught_codes(cur, class_id)
     settings = _settings(row)
     kind = _kind(stored, teacher_id)
     base = {"kind": kind, "can_plan": kind in ("none", "lulia"), "settings": settings, "today": today.isoformat(),
@@ -548,7 +587,7 @@ def year(class_id: str, teacher_id: str, today: date) -> dict:
     written_end = _written_end(school, cells, start)
     plan_units = _units(row)
     # A class that plans from its own calendar or HMH shows that plan alone.
-    waiting = waiting_units(plan_units) if kind in ("none", "lulia") else []
+    waiting = waiting_units(plan_units, taught) if kind in ("none", "lulia") else []
     review = settings["review_days"]
     if finish < today:                   # the test is behind: the rest of the year runs to the last day
         finish, review = last, 0
@@ -624,6 +663,7 @@ def year(class_id: str, teacher_id: str, today: date) -> dict:
     segment = {seg["key"]: seg for seg in laid["segments"]}
     first_waiting = next((u["key"] for u in waiting if not u.get("after_test")), None) or \
         next((u["key"] for u in waiting), None)
+    names = {u["key"]: u.get("name") for u in plan_units}
     for unit in waiting:
         seg = segment[unit["key"]]
         # The teacher's own lessons, each on the school days it would take where the unit falls.
@@ -642,6 +682,7 @@ def year(class_id: str, teacher_id: str, today: date) -> dict:
             "can_write": unit["key"] == first_waiting and kind in ("none", "lulia"),
             "mine": bool(unit.get("calendar_id")), "calendar_id": unit.get("calendar_id"), "lessons": lessons,
             "from_hmh": bool(unit.get("hmh")),
+            "review_of": names.get(unit["review_of"]) or "a unit taught earlier" if unit.get("review_of") else None,
         })
     # Every weekday from this Monday to the last day's Friday.
     seg_at: dict[int, str] = {}
@@ -688,6 +729,7 @@ def year(class_id: str, teacher_id: str, today: date) -> dict:
         **base, "planned": True, "school_days": len(school) - begin, "to_finish": laid["to_finish"] - begin,
         "from": when(begin),
         "units": units_out, "earlier": earlier,
+        "taught_units": taught_list(plan_units, taught) if kind in ("none", "lulia") else [],
         "spare": {"from": when(laid["spare"]["from"]), "to": when(laid["spare"]["to"]), "days": laid["spare"]["days"]}
         if laid["spare"] else None,
         "review": review_out,
@@ -801,8 +843,10 @@ def plan_year(class_id: str, teacher_id: str, source: str, finish: date, last_da
     kind = _kind(stored, teacher_id)
     if kind not in ("none", "lulia"):
         raise YearPlanProblem("This class plans from its own calendar or HMH, so Lulia shows that plan and plans no units of its own.")
-    # The teacher's own units stay in the year, after Lulia's, and their standards are not planned again.
+    # The teacher's own units stay in the year, after Lulia's, and their standards are not planned again. So do the
+    # reviews the teacher asked for, and a unit marked taught stays taught.
     mine = _mine(row)
+    reviews = [u for u in waiting_units(_units(row), taught) if u.get("review_of") and not u.get("calendar_id")]
     groups = _groups(class_id, info, source, taught | _mine_codes(row) | (_written_codes(stored) if kind == "lulia" else set()))
     if not groups:
         raise YearPlanProblem("Every standard of this class is taught or planned already.", 400)
@@ -813,19 +857,19 @@ def plan_year(class_id: str, teacher_id: str, source: str, finish: date, last_da
     filled = bool(written["cells"])
     written_end = _written_end(school, written["cells"], start)
     to_finish = sum(1 for day in school if day <= finish)
-    target = slack(to_finish - written_end - review - sum(int(u["days"]) for u in mine if not u.get("after_test")))
+    target = slack(to_finish - written_end - review - sum(int(u["days"]) for u in mine + reviews if not u.get("after_test")))
     raw = _ask_units(info, groups, target, source == "curriculum", teacher_id, client=client)
     if raw is None:
         raise YearPlanProblem("Lulia couldn't plan the year just now. Try again.", 502)
     settled = settle_units(raw, groups, target, fixed=source == "curriculum")
-    kept = [u for u in _units(row) if u.get("written")]
+    kept = [u for u in _units(row) if u.get("written") or is_taught(u, taught)]
     new = [{"key": str(uuid4()), "name": u["name"], "codes": u["codes"], "days": u["days"], "planned_days": u["days"],
             "after_test": False, "written": False} for u in settled]
     with _cursor() as cur:
         _class_info(cur, class_id, teacher_id, lock=True)
         _row(cur, class_id, lock=True)
         _save(cur, class_id, teacher_id, finish=finish, last_day=last_day, review=review, late_ok=False, source=source,
-              units=kept + new + mine)
+              units=kept + new + reviews + mine)
     note = None
     if not filled and new:
         try:
@@ -842,6 +886,7 @@ def plan_year(class_id: str, teacher_id: str, source: str, finish: date, last_da
 def change_units(class_id: str, teacher_id: str, wanted: list[dict], today: date) -> dict:
     """The units not written yet as the teacher left them: their order, days and side of the test. A unit left out of
     the list is set aside (and comes back when the list names it again, which is how Undo works). No model call."""
+    from src.lms_agents.tools.class_intelligence import _taught_codes
     from src.lms_agents.tools.class_pacing import _class_info, _cursor
     with _cursor() as cur:
         _class_info(cur, class_id, teacher_id, lock=True)
@@ -849,7 +894,8 @@ def change_units(class_id: str, teacher_id: str, wanted: list[dict], today: date
         if row is None:
             raise YearPlanProblem("Plan the year first.", 404)
         units = _units(row)
-        waiting = {u["key"]: u for u in units if not u.get("written")}
+        taught = _taught_codes(cur, class_id)
+        waiting = {u["key"]: u for u in units if not u.get("written") and not is_taught(u, taught)}
         named = [str(item.get("key")) for item in wanted]
         if set(named) - waiting.keys() or len(set(named)) != len(named):
             raise YearPlanProblem("The year changed. Reload the page.", 409)
@@ -857,15 +903,16 @@ def change_units(class_id: str, teacher_id: str, wanted: list[dict], today: date
         for item in wanted:
             unit = dict(waiting[str(item["key"])])
             if not unit.get("lessons"):          # a unit of the teacher's own lessons takes its days from them
-                unit["days"] = max(MIN_UNIT_DAYS, min(MAX_UNIT_DAYS, int(item.get("days") or unit["days"])))
+                low, high = (1, MAX_REVIEW_UNIT_DAYS) if unit.get("review_of") else (MIN_UNIT_DAYS, MAX_UNIT_DAYS)
+                unit["days"] = max(low, min(high, int(item.get("days") or unit["days"])))
             unit["after_test"] = bool(item.get("after_test", unit.get("after_test")))
             unit["removed"] = False
             listed.append(unit)
         aside = [{**u, "removed": True} for key, u in waiting.items() if key not in named]
-        written = [u for u in units if u.get("written")]
+        kept = [u for u in units if u.get("written") or is_taught(u, taught)]
         settings = _settings(row)
         _save(cur, class_id, teacher_id, finish=row["finish_date"], last_day=row["last_day"], review=settings["review_days"],
-              late_ok=settings["late_ok"], source=settings["source"], units=written + listed + aside)
+              late_ok=settings["late_ok"], source=settings["source"], units=kept + listed + aside)
     settle(class_id, teacher_id, today)
     return year(class_id, teacher_id, today)
 
@@ -925,19 +972,23 @@ def _write(class_id: str, teacher_id: str, key: str, today: date, *, client=None
     """The lessons of the next unit not written yet, added to the class's plan. A unit of the teacher's own lessons
     takes them as they are, with no model call; any other is written by Lulia, one model call (and one retry), and
     fitted to its days. Only the next unit may be written, so the plan keeps the year's order."""
+    from src.lms_agents.tools.class_intelligence import _taught_codes
     from src.lms_agents.tools.class_pacing import _class_info, _cursor
     from src.lms_agents.tools.curriculum_units import standard_wordings
     from src.lms_agents.tools.plan_ahead import PlanAheadProblem, write_lessons
     with _cursor() as cur:
         info = dict(_class_info(cur, class_id, teacher_id))
         row = _row(cur, class_id)
+        taught = _taught_codes(cur, class_id)
     units = _units(row)
-    waiting = waiting_units(units)
+    waiting = waiting_units(units, taught)
     unit = next((u for u in units if u["key"] == key), None)
     if unit is None or unit.get("removed"):
         raise YearPlanProblem("That unit is no longer in the year. Reload the page.", 404)
     if unit.get("written"):
         return
+    if is_taught(unit, taught):
+        raise YearPlanProblem(f"{unit['name']} is marked taught. Put it back in the year to write its lessons.")
     if waiting and waiting[0]["key"] != key:
         raise YearPlanProblem(f"{waiting[0]['name']} comes first. Its lessons are written before this unit's.")
     if unit.get("lessons"):
@@ -959,9 +1010,12 @@ def _write(class_id: str, teacher_id: str, key: str, today: date, *, client=None
         words = standard_wordings(unit.get("codes") or [], info.get("state_code"), info.get("grade_level"),
                                   info.get("subject"), teacher_id)
         chosen = [{"code": code, "description": words.get(code, "")} for code in unit.get("codes") or []]
+        note = lessons_note(info, unit.get("codes") or [])
+        if unit.get("review_of"):
+            note = f"{REVIEW_NOTE} {note}"
         try:
             lessons = write_lessons(info, unit["name"], chosen, "", int(unit["days"]), teacher_id, client=client,
-                                    agent="year_plan_lessons", planning_note=lessons_note(info, unit.get("codes") or []))
+                                    agent="year_plan_lessons", planning_note=note)
         except PlanAheadProblem as exc:
             raise YearPlanProblem(str(exc), exc.status_code) from exc
         lessons = fit_lessons(lessons, int(unit["days"]))
@@ -1008,12 +1062,14 @@ def _link_hmh(class_id: str, teacher_id: str, map_unit_id: str, lessons: list[di
 def settle(class_id: str, teacher_id: str, today: date) -> list[str]:
     """Units of the teacher's own lessons whose turn has come join the class's plan, with no model call: the next unit
     still to come, while it is one of them. Returns their names."""
+    from src.lms_agents.tools.class_intelligence import _taught_codes
     from src.lms_agents.tools.class_pacing import _cursor
     added: list[str] = []
     for _ in range(MAX_UNITS + 20):
         with _cursor() as cur:
             row = _row(cur, class_id)
-        waiting = waiting_units(_units(row))
+            taught = _taught_codes(cur, class_id)
+        waiting = waiting_units(_units(row), taught)
         if not waiting or not waiting[0].get("lessons"):
             break
         _write(class_id, teacher_id, waiting[0]["key"], today)
@@ -1033,14 +1089,14 @@ def write_unit(class_id: str, teacher_id: str, key: str, today: date, *, client=
 # The teacher's own units
 # ---------------------------------------------------------------------------
 def _places(units: list[dict], stored: dict, planned: bool, finish: Optional[date], today: date,
-            leave_out: Optional[str] = None) -> list[dict]:
+            leave_out: Optional[str] = None, taught: Optional[set[str]] = None) -> list[dict]:
     """Where a unit of the teacher's can go in the year: next, after any unit still to come before the test, or after
     the test. Empty when the class has no year planned, where a unit goes at the end of the plan."""
     if not planned:
         return []
     written = [unit.get("name") for unit in stored.get("units") or []
                if any(not lesson.get("archived") for lesson in unit.get("lessons") or [])]
-    waiting = [u for u in waiting_units(units) if not u.get("after_test") and u["key"] != leave_out]
+    waiting = [u for u in waiting_units(units, taught) if not u.get("after_test") and u["key"] != leave_out]
     out = [{"id": "next", "label": f"Next, after {written[-1]}" if written else "Next"}]
     out += [{"id": f"after:{u['key']}", "label": f"After {u['name']}"} for u in waiting]
     if finish and finish > today:
@@ -1052,18 +1108,21 @@ def unit_options(class_id: str, teacher_id: str, today: date, calendar_id: Optio
     """What adding (or changing) a unit of the teacher's offers: whether the class's plan can take lessons, where in the
     year it can go, how many days a lesson usually takes, and, for a unit already linked, its lessons and place. No
     model call."""
+    from src.lms_agents.tools.class_intelligence import _taught_codes
     from src.lms_agents.tools.class_pacing import _class_info, _cursor, _load
     with _cursor() as cur:
         info = dict(_class_info(cur, class_id, teacher_id))
         stored = _load(cur, class_id)
         row = _row(cur, class_id)
+        taught = _taught_codes(cur, class_id)
     kind = _kind(stored, teacher_id)
     units = _units(row)
     settings = _settings(row)
     planned = bool(settings["finish"] and settings["last_day"])
     finish = date.fromisoformat(settings["finish"]) if settings["finish"] else None
     linked = next((u for u in units if calendar_id and u.get("calendar_id") == calendar_id and not u.get("removed")), None)
-    places = _places(units, stored, planned, finish, today, linked["key"] if linked else None) if kind in ("none", "lulia") else []
+    places = _places(units, stored, planned, finish, today, linked["key"] if linked else None, taught) \
+        if kind in ("none", "lulia") else []
     befores = [p["id"] for p in places if p["id"] != "after_test"]
     unit = None
     if linked:
@@ -1191,6 +1250,84 @@ def save_hmh_unit(class_id: str, teacher_id: str, unit_key: str, lesson_days: in
                          extra_allowed=frozenset(codes))
 
 
+# ---------------------------------------------------------------------------
+# Already taught (Phase 166)
+# ---------------------------------------------------------------------------
+def mark_taught(class_id: str, teacher_id: str, key: str, taught: bool, today: date, *, review_days: int = 0,
+                review_place: Optional[str] = None) -> dict:
+    """Already taught: a unit still to come that the class was taught before the year was planned. Its standards are
+    marked taught by the teacher's tap (decision 46), it leaves the units still to come, and with ``review_days`` a review
+    of it waits in the year where the teacher put it (``place_unit``), which Lulia writes when its turn comes. ``taught``
+    False puts it back: the marks Already taught made come off, and a unit of Lulia's taught by its marks alone has all
+    its marks taken off, or it would stay taught. No model call."""
+    from src.lms_agents.tools.class_intelligence import _taught_codes
+    from src.lms_agents.tools.class_pacing import _class_info, _cursor, _load
+    from src.lms_agents.tools.class_standards import set_standard_taught
+    with _cursor() as cur:
+        _class_info(cur, class_id, teacher_id)
+        row = _row(cur, class_id)
+        stored = _load(cur, class_id)
+        before = _taught_codes(cur, class_id)
+    if _kind(stored, teacher_id) not in ("none", "lulia"):
+        raise YearPlanProblem("This class plans from its own calendar or HMH. Mark its standards taught on the standards tabs.")
+    unit = next((u for u in _units(row) if u["key"] == key and not u.get("written") and not u.get("removed")), None)
+    if unit is None:
+        raise YearPlanProblem("That unit is no longer in the year. Reload the page.", 404)
+    if unit.get("review_of"):
+        raise YearPlanProblem("A review is taken out of the year with its ×.", 400)
+    codes = list(unit.get("codes") or [])
+    held = {_norm(code) for code in before}
+    marked: list[str] = []
+    if taught:
+        if is_taught(unit, before):
+            raise YearPlanProblem(f"{unit['name']} is marked taught already. Reload the page.")
+        for code in codes:
+            if _norm(code) in held:
+                continue
+            try:
+                set_standard_taught(class_id, teacher_id, code, True)
+            except LookupError:            # a code the class's lists no longer hold: the unit is taught all the same
+                continue
+            marked.append(code)
+            held.add(_norm(code))
+    else:
+        if not is_taught(unit, before):
+            return year(class_id, teacher_id, today)
+        drop = list(unit.get("taught_marked") or [])
+        left = held - {_norm(code) for code in drop}
+        if is_taught({k: v for k, v in unit.items() if k != "taught"}, left):
+            drop = codes                     # taught by its marks alone: it comes back only with them off
+        for code in drop:
+            try:
+                set_standard_taught(class_id, teacher_id, code, False)
+            except LookupError:
+                continue
+    days = max(0, min(MAX_REVIEW_UNIT_DAYS, int(review_days or 0)))
+    # Only the year's row is locked: a unit whose turn comes joins the plan on its own connection (``settle``).
+    with _cursor() as cur:
+        _class_info(cur, class_id, teacher_id)
+        row = _row(cur, class_id, lock=True)
+        units = _units(row)
+        unit = next((u for u in units if u["key"] == key and not u.get("written") and not u.get("removed")), None)
+        if unit is None:
+            raise YearPlanProblem("The year changed. Reload the page.", 409)
+        if taught:
+            unit.update(taught=True, taught_on=today.isoformat(), taught_marked=marked)
+            if days:
+                review = {"key": str(uuid4()), "name": _clean_name(f"Review: {unit['name']}"), "codes": codes,
+                          "days": days, "planned_days": days, "after_test": False, "written": False, "review_of": key}
+                units = place_unit(units, review, review_place)
+        else:
+            for field in ("taught", "taught_on", "taught_marked"):
+                unit.pop(field, None)
+            units = [u for u in units if not (u.get("review_of") == key and not u.get("written"))]
+        settings = _settings(row)
+        _save(cur, class_id, teacher_id, finish=row["finish_date"], last_day=row["last_day"], review=settings["review_days"],
+              late_ok=settings["late_ok"], source=settings["source"], units=units)
+    settle(class_id, teacher_id, today)
+    return year(class_id, teacher_id, today)
+
+
 def forget_unit(class_id: str, calendar_id: str) -> None:
     """A unit of the teacher's was deleted on Curriculum: it leaves the year if its lessons are not in the plan yet.
     Lessons in the plan stay there. Never raises."""
@@ -1220,11 +1357,14 @@ def coming(class_id: str, teacher_id: str, today: date) -> dict:
         _class_info(cur, class_id, teacher_id)
         row = _row(cur, class_id)
     settings = _settings(row)
-    if not (settings["finish"] and settings["last_day"]) or not waiting_units(_units(row)):
-        return {"planned": bool(settings["finish"] and settings["last_day"]), "units": []}
+    if not (settings["finish"] and settings["last_day"]) or \
+            not any(not u.get("written") and not u.get("removed") for u in _units(row)):
+        return {"planned": bool(settings["finish"] and settings["last_day"]), "units": [], "taught": []}
     got = year(class_id, teacher_id, today)
-    return {"planned": bool(got.get("planned")), "can_plan": bool(got.get("can_plan")),
-            "units": [u for u in got.get("units") or [] if not u.get("written")] if got.get("can_plan") else []}
+    can = bool(got.get("can_plan"))
+    return {"planned": bool(got.get("planned")), "can_plan": can,
+            "units": [u for u in got.get("units") or [] if not u.get("written")] if can else [],
+            "taught": got.get("taught_units") or [] if can else []}
 
 
 # ---------------------------------------------------------------------------
@@ -1238,12 +1378,14 @@ def due(class_id: str, teacher_id: str, week_days: Optional[list[dict]]) -> Opti
         return None
     try:
         from src.lms_agents.tools.class_pacing import _cursor, _load
+        from src.lms_agents.tools.class_intelligence import _taught_codes
         with _cursor() as cur:
             row = _row(cur, class_id)
             stored = _load(cur, class_id)
+            taught = _taught_codes(cur, class_id)
         if row is None or str(row["teacher_id"]) != str(teacher_id) or _kind(stored, teacher_id) not in ("none", "lulia"):
             return None
-        waiting = waiting_units(_units(row))
+        waiting = waiting_units(_units(row), taught)
     except Exception as exc:  # noqa: BLE001
         log.warning("[year-plan] due unit skipped for %s: %s", class_id, exc)
         return None

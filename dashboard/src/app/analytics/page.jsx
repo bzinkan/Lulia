@@ -108,7 +108,7 @@ export default function AnalyticsPage() {
           {/* Report preview */}
           {reportHtml && (
             <div className="bg-white rounded-[14px] p-1 mb-6" style={{ border: '1px solid #E7E5E4' }}>
-              <iframe srcDoc={reportHtml} className="w-full min-h-[600px] rounded-lg" title="Report" />
+              <iframe sandbox="" srcDoc={reportHtml} className="w-full min-h-[600px] rounded-lg" title="Report" />
             </div>
           )}
         </>

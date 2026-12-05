@@ -1,5 +1,5 @@
 'use client';
-// Today's lesson and its sheets, at the top of the Today page (Phase 166). It reads the days the Calendar reads, so
+// Today's lesson and its sheets, at the top of the Today page (Phase 167). It reads the days the Calendar reads, so
 // the lesson, the sheets and their Printed marks are the Calendar's. A sheet prints through the same Print window
 // every print uses (decision 39). A class with nothing planned gets its first steps here, never an empty box.
 import { useCallback, useEffect, useMemo, useState } from 'react';

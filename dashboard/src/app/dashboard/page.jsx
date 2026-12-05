@@ -1,5 +1,5 @@
 'use client';
-// Today (Phase 166): the page a teacher opens each morning. Lulia's note, then today's lesson with its sheets and
+// Today (Phase 167): the page a teacher opens each morning. Lulia's note, then today's lesson with its sheets and
 // their Print buttons beside what is waiting. What the class has done so far is folded underneath; the running
 // totals that used to lead the page (students, assignments, credits, a week's activity) are gone, because a count
 // of what is stored tells a teacher nothing to do.

@@ -40,7 +40,7 @@ def _home(two, class_id=None):
 
 
 def _marks(tid, class_id):
-    """What the menu marks for the open class (Phase 166), read the way the page reads it."""
+    """What the menu marks for the open class (Phase 167), read the way the page reads it."""
     _sql("UPDATE teachers SET lulia_checked_at = NULL WHERE teacher_id = %s::uuid", tid)
     conn = get_connection()
     try:
@@ -170,7 +170,7 @@ def test_retired_evidence_loop_routes_are_unavailable(two):
 
 
 # ---------------------------------------------------------------------------
-# The menu's marks (Phase 166)
+# The menu's marks (Phase 167)
 # ---------------------------------------------------------------------------
 def test_the_menu_counts_the_papers_to_review_in_the_open_class_only(two):
     aid = _new_assignment(two["tid"], two["math"])

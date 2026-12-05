@@ -53,7 +53,7 @@ function SheetFrame({ title, html }) {
 
 // Suggestion chips under a finished sheet. Each is a plain refine message; a
 // chip that switches to a template is hidden while that template is on screen.
-// `first` marks the changes that stay in view; the rest open under More changes (Phase 166).
+// `first` marks the changes that stay in view; the rest open under More changes (Phase 167).
 const CHIPS = [
   { text: 'Make it easier', first: true },
   { text: 'Make it harder', first: true },

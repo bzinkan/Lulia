@@ -26,7 +26,7 @@ const FEATURES = [
   },
 ];
 
-// A sheet Lulia made (Phase 166): a visiting teacher sees what they would print before signing up. The three pictures
+// A sheet Lulia made (Phase 167): a visiting teacher sees what they would print before signing up. The three pictures
 // are one stored grade 4 sheet drawn by the same templates that print it: the top of page 1 of the student copy, of the
 // first page of answers in its key, and of page 1 in Ink saver. Replace all three together (dashboard/public/samples/).
 const SAMPLE_VIEWS = [
@@ -101,7 +101,7 @@ export default function LandingPage() {
         </Link>
       </header>
 
-      {/* Hero: the words beside a sheet Lulia made (Phase 166). On a narrow screen the sheet goes under the buttons. */}
+      {/* Hero: the words beside a sheet Lulia made (Phase 167). On a narrow screen the sheet goes under the buttons. */}
       <section className="px-6 md:px-10 max-w-6xl mx-auto pt-10 md:pt-14 pb-14 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] gap-10 lg:gap-12 items-center">
         <div className="text-center lg:text-left">
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl mb-6 text-[12px] font-bold"

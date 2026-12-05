@@ -1,5 +1,6 @@
 """The rest of a class's year (Phase 164): units on school days to the last day of school, the review held to the
-finish date, spare days and what to do when the year runs behind; lessons written one unit at a time."""
+finish date, spare days and what to do when the year runs behind; lessons written one unit at a time. A unit the class
+was taught before the year was planned is marked Already taught (Phase 166)."""
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -559,4 +560,115 @@ def test_a_unit_made_before_takes_its_lessons_through_edit(own):
     after = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()["units"][-1]
     assert (after["name"], after["after_test"], after["calendar_id"], len(after["lessons"])) == (
         "Patterns in the Solar System", True, calendar_id, 2)
+
+
+# ---------------------------------------------------------------------------
+# Already taught (Phase 166)
+# ---------------------------------------------------------------------------
+def test_a_unit_is_taught_by_the_button_or_by_every_one_of_its_marks():
+    lulia = {"key": "a", "codes": ["6.ESS.1", "6.ESS.2"]}
+    assert not year_plan.is_taught(lulia, {"6.ESS.1"}) and year_plan.is_taught(lulia, {"6.ess.1", "6.ESS.2 "})
+    assert year_plan.is_taught({**lulia, "taught": True}) and not year_plan.is_taught({**lulia, "taught": True, "removed": True})
+    # A unit of the teacher's own and a review may hold standards taught on purpose: only the button makes them taught.
+    assert not year_plan.is_taught({**lulia, "calendar_id": "c"}, {"6.ESS.1", "6.ESS.2"})
+    assert not year_plan.is_taught({**lulia, "review_of": "x"}, {"6.ESS.1", "6.ESS.2"})
+    assert not year_plan.is_taught({"key": "b", "codes": []}, set())
+    units = [{"key": "a", "codes": ["X.1"], "days": 5}, {"key": "b", "codes": ["X.2"], "days": 5, "taught": True},
+             {"key": "c", "codes": ["X.3"], "days": 5, "after_test": True}]
+    assert [u["key"] for u in year_plan.waiting_units(units)] == ["a", "c"]
+    assert [u["key"] for u in year_plan.waiting_units(units, {"X.1"})] == ["c"]
+
+
+@pytest.fixture
+def marks(science, monkeypatch):
+    # The made-up codes are the class's own, so a tap can mark them taught.
+    monkeypatch.setattr("src.lms_agents.tools.class_standards._known", lambda cur, class_id, info, code: True)
+    return science
+
+
+def _taught(class_id):
+    from tests.test_print_for_class import _sql
+    return {row[0] for row in _sql("SELECT standard_code FROM class_standards_taught WHERE class_id = %s::uuid", class_id)}
+
+
+def test_a_unit_already_taught_leaves_the_year_with_its_standards_marked_and_a_review_later(marks):
+    teacher, class_id, headers = marks
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    force, light = year["units"][1]["key"], year["units"][2]["key"]
+    r = client.put(f"/api/v1/year-plan/units/{force}/taught", json={
+        "class_id": class_id, "review_days": 3, "review_place": f"after:{light}"})
+    assert r.status_code == 200, r.text
+    year = r.json()
+    # Light and Sound takes Forces and Motion's days, and the review waits after it.
+    assert [(u["name"], u["written"], u["days"], u["from"], u["to"]) for u in year["units"]] == [
+        ("The Solar System", True, 22, "2026-12-07", "2027-01-20"),
+        ("Light and Sound", False, 20, "2027-01-21", "2027-02-18"),
+        ("Review: Forces and Motion", False, 3, "2027-02-19", "2027-02-23")]
+    review = year["units"][2]
+    assert year["units"][1]["can_write"] is True and review["can_write"] is False
+    assert (review["review_of"], review["codes"]) == ("Forces and Motion", ["5.PS.1"])
+    assert year["taught_units"] == [{"key": force, "name": "Forces and Motion", "codes": ["5.PS.1"], "by_marks": False,
+                                     "review": "Review: Forces and Motion"}]
+    assert "5.PS.1" in _taught(class_id)
+    # Lessons and units says the same, Next Week's next unit is Light and Sound, and the taught one is not written.
+    coming = client.get("/api/v1/year-plan/coming", params={"class_id": class_id}).json()
+    assert [u["name"] for u in coming["units"]] == ["Light and Sound", "Review: Forces and Motion"]
+    assert [t["name"] for t in coming["taught"]] == ["Forces and Motion"]
+    assert year_plan.due(class_id, teacher["teacher_id"], None)["name"] == "Light and Sound"
+    with pytest.raises(year_plan.YearPlanProblem, match="marked taught"):
+        year_plan.write_unit(class_id, teacher["teacher_id"], force, FRIDAY, client=_Model())
+    assert client.put(f"/api/v1/year-plan/units/{force}/taught", json={"class_id": class_id}).status_code == 409
+    assert client.put(f"/api/v1/year-plan/units/{review['key']}/taught", json={"class_id": class_id}).status_code == 400
+    # A review may be short, and moving the units leaves the taught one taught.
+    moved = client.put("/api/v1/year-plan/units", json={"class_id": class_id, "units": [
+        {"key": review["key"], "days": 2}, {"key": light, "days": 20}]})
+    assert moved.status_code == 200, moved.text
+    moved = moved.json()
+    assert [(u["name"], u["days"]) for u in moved["units"][1:]] == [("Review: Forces and Motion", 2), ("Light and Sound", 20)]
+    assert [t["name"] for t in moved["taught_units"]] == ["Forces and Motion"]
+    # Put it back: the mark it made comes off, its review goes, and it is the next unit again.
+    back = client.put(f"/api/v1/year-plan/units/{force}/taught", json={"class_id": class_id, "taught": False}).json()
+    assert [u["name"] for u in back["units"]] == ["The Solar System", "Forces and Motion", "Light and Sound"]
+    assert back["taught_units"] == [] and back["units"][1]["can_write"] is True
+    assert "5.PS.1" not in _taught(class_id)
+
+
+def test_a_unit_whose_standards_are_all_marked_taught_leaves_the_year_and_planning_again_keeps_it(marks):
+    from src.lms_agents.tools.class_standards import set_standard_taught
+    teacher, class_id, headers = marks
+    year, _ = _plan(teacher, class_id)
+    light = year["units"][2]["key"]
+    set_standard_taught(class_id, teacher["teacher_id"], "5.PS.2", True)
+    year = year_plan.year(class_id, teacher["teacher_id"], FRIDAY)
+    assert [u["name"] for u in year["units"]] == ["The Solar System", "Forces and Motion"]
+    assert year["taught_units"] == [{"key": light, "name": "Light and Sound", "codes": ["5.PS.2"], "by_marks": True,
+                                     "review": None}]
+    # Planning the units again plans its standard nowhere and keeps it taught.
+    again = year_plan.plan_year(class_id, teacher["teacher_id"], "state", FINISH, LAST, 5, FRIDAY, client=_Model(json.dumps(
+        {"units": [{"name": "Forces and Motion", "standards": ["5.PS.1"], "days": 18}]})))
+    assert "Forces and Motion" in [u["name"] for u in again["units"]]
+    assert not any("5.PS.2" in u["codes"] for u in again["units"] if not u["written"])
+    assert [t["name"] for t in again["taught_units"]] == ["Light and Sound"]
+    # Put it back takes its mark off, or it would stay taught.
+    back = year_plan.mark_taught(class_id, teacher["teacher_id"], light, False, FRIDAY)
+    assert "Light and Sound" in [u["name"] for u in back["units"] if not u["written"]]
+    assert back["taught_units"] == [] and "5.PS.2" not in _taught(class_id)
+
+
+def test_a_teachers_unit_already_taught_never_joins_the_plan(own):
+    teacher, class_id, headers = own
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    force = year["units"][1]["key"]
+    added = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": f"after:{force}"})
+    assert added.status_code == 200, added.text
+    mine = next(u for u in client.get("/api/v1/year-plan", params={"class_id": class_id}).json()["units"]
+                if u["name"] == "Patterns in the Solar System")
+    taught = client.put(f"/api/v1/year-plan/units/{mine['key']}/taught", json={"class_id": class_id}).json()
+    assert [t["name"] for t in taught["taught_units"]] == ["Patterns in the Solar System"]
+    # Forces and Motion is written; the teacher's taught unit, next after it, does not follow it into the plan.
+    year_plan.write_unit(class_id, teacher["teacher_id"], force, FRIDAY, client=_Model(FORCE_LESSONS))
+    from src.lms_agents.tools.class_pacing import load_pacing
+    assert [u["name"] for u in load_pacing(class_id)["units"]] == ["The Solar System", "Forces and Motion"]
 

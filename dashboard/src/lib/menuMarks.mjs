@@ -1,4 +1,4 @@
-// The small marks beside a menu entry (Phase 166): what is waiting in the class that is open, never a running total.
+// The small marks beside a menu entry (Phase 167): what is waiting in the class that is open, never a running total.
 // `waiting` is what GET /lulia/today counts for the open class: { papers, draft_week }.
 
 /** The mark for a menu entry, or null: `text` is what shows and `label` is what it means, in words. */

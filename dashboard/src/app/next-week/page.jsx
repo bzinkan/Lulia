@@ -976,7 +976,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
             {activeClass?.name} · {weekLabel} · {usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}
           </p>
-          {/* The same week as the Calendar shows it: its lessons, what is made and what is printed (Phase 166). */}
+          {/* The same week as the Calendar shows it: its lessons, what is made and what is printed (Phase 167). */}
           <Link href={`/calendar?week=${weekDate}`} className="inline-block mt-1 text-[13px] font-bold underline underline-offset-2"
             style={{ color: 'var(--coral)' }}>
             See this week on the Calendar ›

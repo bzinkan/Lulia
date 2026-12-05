@@ -1,4 +1,4 @@
-// The classes a new teacher lists in the welcome steps (Phase 166): one row a class, all saved together.
+// The classes a new teacher lists in the welcome steps (Phase 167): one row a class, all saved together.
 // A row's name follows its grade and subject until the teacher types their own.
 import { defaultClassName } from './classNames.mjs';
 

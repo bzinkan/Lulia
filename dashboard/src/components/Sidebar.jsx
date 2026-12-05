@@ -14,7 +14,7 @@ import { menuMark } from '../lib/menuMarks.mjs';
 // mode. In launch mode (default) they are hidden, not removed. Flip the backend
 // LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
-  // The page a teacher opens each morning (Phase 166): today's lesson, its sheets, and what is waiting.
+  // The page a teacher opens each morning (Phase 167): today's lesson, its sheets, and what is waiting.
   { label: 'Today',       icon: 'dashboard.png',  href: '/dashboard' },
   // A folder for each class (Phase 56): its sheets, scans, grades and students.
   { label: 'Classes',     icon: 'classes.png',    href: '/classes' },
@@ -44,7 +44,7 @@ export default function Sidebar() {
   const [open, setOpen] = useState(false);
   const mode = useProductMode();
   const worksheetLibraryOn = useWorksheetLibraryEnabled();
-  // What waits in the open class (Phase 166): papers to review beside Grades, an unapproved preview beside Next Week.
+  // What waits in the open class (Phase 167): papers to review beside Grades, an unapproved preview beside Next Week.
   const waiting = useLulia()?.today?.waiting || null;
 
   // Don't show sidebar on admin pages

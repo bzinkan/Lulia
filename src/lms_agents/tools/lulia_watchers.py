@@ -459,7 +459,7 @@ def item_view(row: dict) -> dict:
 
 
 def waiting_counts(cur, teacher_id: str, class_id: str, today: date) -> dict:
-    """What the menu marks for the open class (Phase 166), counted afresh so waving an item off never hides it.
+    """What the menu marks for the open class (Phase 167), counted afresh so waving an item off never hides it.
 
     `papers` is the papers Grades lists as not approved yet, by the paper's own class (decision 39). `draft_week` is a
     week from this one on whose newest plan is still a preview: its lessons are not approved and its sheets not made."""
