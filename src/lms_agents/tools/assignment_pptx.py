@@ -345,20 +345,21 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
     wanted = [(i, s["visual"]) for i, s in enumerate(outline) if s.get("visual")]
     if not wanted:
         return {}
-    css, body = sheet_css({"grade": work_order.get("grade_level")}, row.get("design_theme"))
+    css, body, theme = sheet_css({"grade": work_order.get("grade_level")}, row.get("design_theme"))
     css += ("<style>.library-diagram .diagram-colour{display:inline!important;}"
             ".library-diagram .diagram-ink{display:none!important;}</style>")
-    try:
-        warm({"questions": [{"visual": v} for _, v in wanted]}, tr._current_theme)
-    except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
-        log.warning(f"[assignment_pptx] diagrams not warmed: {exc}")
-    htmls = []
-    for _, visual in wanted:
+    with tr.using_theme(theme):
         try:
-            htmls.append(render_visual(visual) or "")
-        except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
-            log.warning(f"[assignment_pptx] drawing failed: {exc}")
-            htmls.append("")
+            warm({"questions": [{"visual": v} for _, v in wanted]}, theme)
+        except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+            log.warning(f"[assignment_pptx] diagrams not warmed: {exc}")
+        htmls = []
+        for _, visual in wanted:
+            try:
+                htmls.append(render_visual(visual) or "")
+            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+                log.warning(f"[assignment_pptx] drawing failed: {exc}")
+                htmls.append("")
     drawn = draw(htmls, css=css, body_class=body, width_px=560)
     return {i: pic for (i, _), pic in zip(wanted, drawn) if pic is not None}
 

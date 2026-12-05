@@ -24,6 +24,8 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
@@ -35,8 +37,21 @@ log = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 THEMES_DIR = TEMPLATES_DIR / "shared_themes"
 
-# Module-level theme state — set by render_template(), read by _base_css()
-_current_theme = "retro_earth"
+_current_theme = ContextVar("template_theme", default="retro_earth")
+
+
+def current_theme() -> str:
+    return _current_theme.get()
+
+
+@contextmanager
+def using_theme(theme: str):
+    """Set the palette for this render and restore the caller's palette afterward."""
+    token = _current_theme.set(theme)
+    try:
+        yield
+    finally:
+        _current_theme.reset(token)
 
 
 def get_template_config(template_id: str) -> dict:
@@ -152,7 +167,7 @@ THEMES = {
 
 def _base_css(theme: str | None = None) -> str:
     """Shared CSS for all templates with theme support via CSS custom properties."""
-    t = THEMES.get(theme or _current_theme, THEMES["modern_clean"])
+    t = THEMES.get(theme or current_theme(), THEMES["modern_clean"])
     css_vars = (
         f"@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600;700&family=Fredoka:wght@400;500;600&family=Nunito:wght@400;700;800&display=swap');\n"
         f":root {{\n"
@@ -2337,9 +2352,6 @@ def render_lab_report(content: dict, config: dict, answer_key: bool = False) -> 
 
 def render_lesson_plan(plan_data: dict, preset: str = "standard", theme: str = "modern_clean") -> str:
     """Render a lesson plan as HTML. Supports presets: minimal, standard, detailed, full_compliance."""
-    global _current_theme
-    _current_theme = theme
-
     rationale = plan_data.get("rationale", "")
     daily_plans = plan_data.get("daily_plans", [])
 
@@ -2384,7 +2396,7 @@ def render_lesson_plan(plan_data: dict, preset: str = "standard", theme: str = "
           <div style="margin-top:6px;">{wo_html}</div>
         </div>"""
 
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css(theme)}</head>
 <body><div class="page">
   <div class="header"><div class="header-left"><h1>Weekly Lesson Plan</h1><div class="subtitle">{rationale}</div></div></div>
   {days_html}
@@ -2407,7 +2419,7 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
         "subject": meta.get("subject") or "",
         "standards_ids": meta.get("codes") or _codes_in(content.get("questions") or []),
     }
-    theme = _current_theme
+    theme = current_theme()
     band = band_for(work_order["grade_level"])
     slides = deck_slides(content, work_order, theme, teacher=answer_key)
     title = content.get("title") or deck.get("title") or "Slides"
@@ -2523,7 +2535,6 @@ def render_template(
     Returns:
         Complete HTML string
     """
-    global _current_theme
     # Ink saver (the "Change look" chip) is the grade's own page with its fills
     # and colour taken out afterwards. A deck is shown on a screen: no ink saver.
     # Full colour (Phase 86) is the same page with drawings in colour, for a colour printer.
@@ -2538,7 +2549,6 @@ def render_template(
     else:
         look = looks.look_for(meta, theme) if template_id in SHEET_FAMILY else None
     theme = look or theme
-    _current_theme = theme
 
     renderer = RENDERERS.get(template_id)
     if not renderer:
@@ -2549,12 +2559,13 @@ def render_template(
     # Draw every Mermaid diagram of the sheet in one browser session up front
     # (cached afterwards, so a re-render needs no browser).
     from src.lms_agents.tools.mermaid_renderer import warm
-    warm(content, theme)
-    token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
-    try:
-        doc = renderer(content, config, answer_key)
-    finally:
-        looks.deactivate(token)
+    with using_theme(theme):
+        warm(content, theme)
+        token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
+        try:
+            doc = renderer(content, config, answer_key)
+        finally:
+            looks.deactivate(token)
     if template_id in SHEET_FAMILY:
         doc = apply_page_layout(doc, content, template_id)
     return looks.apply_print_look(doc, print_look)

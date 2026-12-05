@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import re
+from contextlib import closing
 from typing import Optional
 from uuid import UUID, uuid4
 
@@ -1190,27 +1191,30 @@ async def assignment_docx(
             "docx_url": info["url"], "cached": info["cached"]}
 
 
+def _pdf_source(assignment_id: str) -> dict | None:
+    with closing(_pool_get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id "
+            "FROM assignments WHERE assignment_id = %s",
+            (assignment_id,),
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
 @router.get("/{assignment_id}/pdf")
 async def assignment_pdf(
     assignment_id: UUID,
     variant: str = "student",
     download: bool = False,
     teacher_id: str = Depends(require_teacher),
-    conn=Depends(get_db),
 ):
     """A real PDF of the stored copy (chat-first Phase 0). Rendered server-side
     with Playwright on first request, cached per (assignment, version, variant)
     in the generated bucket and served through a short-lived URL. The teacher
     variant (with the answer key) is owner-only; the student variant follows
     the assignment's visibility."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id "
-        "FROM assignments WHERE assignment_id = %s",
-        (str(assignment_id),),
-    )
-    row = cur.fetchone()
-    cur.close()
+    row = await asyncio.to_thread(_pdf_source, str(assignment_id))
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     is_owner = str(teacher_id) == str(row["teacher_id"])
@@ -1228,7 +1232,7 @@ async def assignment_pdf(
             download_name = f"{safe_title}.pdf"
     try:
         info = await asyncio.to_thread(
-            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+            ensure_pdf, str(assignment_id), row, variant, download_name=download_name
         )
     except PdfUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
@@ -1236,8 +1240,8 @@ async def assignment_pdf(
         log.error(f"[Assignments] PDF render failed for {assignment_id}: {exc}")
         return JSONResponse({"error": f"PDF render failed: {exc}"}, status_code=502)
     from src.lms_agents.tools.assignment_events import record as record_event
-    record_event("pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
-                 variant=variant, download=bool(download), cached=info.get("cached"))
+    await asyncio.to_thread(record_event, "pdf", assignment_id=str(assignment_id), teacher_id=str(teacher_id),
+                            variant=variant, download=bool(download), cached=info.get("cached"))
     return {
         "assignment_id": str(assignment_id),
         "variant": info["variant"],
