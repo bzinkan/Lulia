@@ -428,7 +428,7 @@ export default function NewAssignment() {
             <h2 className="text-xl font-semibold text-gray-900 mb-3">Student Version</h2>
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-1">
               <iframe
-                srcDoc={result.student_html}
+                sandbox="" srcDoc={result.student_html}
                 className="w-full min-h-[600px] rounded-lg"
                 title="Student Version"
               />
@@ -440,7 +440,7 @@ export default function NewAssignment() {
             <h2 className="text-xl font-semibold text-gray-900 mb-3">Answer Key</h2>
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-1">
               <iframe
-                srcDoc={result.answer_key_html}
+                sandbox="" srcDoc={result.answer_key_html}
                 className="w-full min-h-[600px] rounded-lg"
                 title="Answer Key"
               />
