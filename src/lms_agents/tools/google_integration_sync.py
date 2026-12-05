@@ -927,7 +927,9 @@ def recommendations(teacher_id: str, class_id: str | None) -> list[dict]:
         if row["kind"] == "reteach":
             row["kind"] = "performance"
             row["counts"] = {key: value for key, value in row["counts"].items() if not key.startswith("reteach_")}
-            row["detail"] = grade_recommendation(row["counts"]) or "Review class performance in Google Classroom."
+            detail, retired_action, _ = row["detail"].partition(" Make a reteach for it, or review the assignment first.")
+            row["detail"] = (f"{detail} Review the assignment in Google Classroom." if retired_action else
+                             grade_recommendation(row["counts"]) or "Review class performance in Google Classroom.")
         row["planner_note"] = planner_note(row["kind"], row["counts"])
         if row["provider"] != "drive" or row["kind"] != "pacing":
             continue

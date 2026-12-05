@@ -32,6 +32,75 @@ def test_retired_reteach_is_ignored_in_textbook_matches_and_existing_plans():
     assert "reteach" not in week_materials.named("add a reteach worksheet on Monday")
 
 
+def test_a_prepared_legacy_plan_reuses_its_original_assignments():
+    from src.lms_agents.crews.assignment_crew import create_pending_assignment
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _new_class, _register
+
+    teacher = _register("old-reteach-retry")
+    teacher_id, class_id = teacher["teacher_id"], _new_class(teacher)
+    data = {
+        "grade_level": "6",
+        "subject": "Mathematics",
+        "day_shape": {"counts": {"reteach": 8, "worksheet": 10}, "level": "easier"},
+        "daily_plans": [{
+            "day": "mon", "date": "2026-12-07", "topic": TITLE,
+            "pacing_lesson": {"hmh_own": ["reteach"]},
+            "work_orders": [{"output_template_id": "reteach"}, {"output_template_id": "worksheet"}],
+        }],
+    }
+    plan_id, = _sql(
+        """INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data)
+           VALUES (%s, %s, 'week', '2026-12-07', 'generating', %s) RETURNING plan_id::text""",
+        class_id, teacher_id, json.dumps(data),
+    )[0]
+    built = planning_crew._build_plan_work_orders(plan_id, data, class_id, teacher_id, "Mathematics", "6")
+    # An order prepared before retirement used the old count, job and textbook origin.
+    legacy, ordinary = built
+    legacy["work_order"].pop("level", None)
+    legacy["work_order"].update(
+        question_count=8, difficulty_distribution={"easy": 6, "medium": 2, "hard": 0},
+        sheet_job="reteach", own_of_textbook=True,
+    )
+    entries = []
+    for material in (legacy, ordinary):
+        aid = create_pending_assignment(material["work_order"], assigned_date="2026-12-07")
+        entries.append({"assignment_id": aid, "day": "mon", "template": material["template"], "source": "generate"})
+    progress = {"materials": entries, "build_sig": planning_crew.build_signature(built)}
+    _sql("UPDATE lesson_plans SET plan_data = plan_data || %s::jsonb WHERE plan_id = %s",
+         json.dumps({"generation_progress": progress}), plan_id)
+
+    retry = planning_crew.prepare_plan_materials(plan_id)
+    assert [material["assignment_id"] for material in retry["materials"]] == [entry["assignment_id"] for entry in entries]
+    assert _sql("SELECT COUNT(*) FROM assignments WHERE plan_id = %s", plan_id) == [(2,)]
+
+
+def test_old_preview_edits_and_undo_omit_retired_orders():
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _new_class, _register
+
+    teacher = _register("old-reteach-preview")
+    teacher_id, class_id = teacher["teacher_id"], _new_class(teacher)
+    days = [{"day": "mon", "topic": TITLE, "work_orders": [
+        {"output_template_id": "reteach", "question_count": 6},
+        {"output_template_id": "worksheet", "question_count": 10},
+    ]}]
+    data = {"day_shape": {"by_lesson": True}, "daily_plans": days, "undo": [days, days]}
+    plan_id, = _sql(
+        """INSERT INTO lesson_plans (class_id, teacher_id, duration_type, week_start_date, status, plan_data)
+           VALUES (%s, %s, 'week', '2026-12-07', 'suggested', %s) RETURNING plan_id::text""",
+        class_id, teacher_id, json.dumps(data),
+    )[0]
+
+    restored = plan_reviser.undo_preview(plan_id, teacher_id)
+    assert _kinds(restored["daily_plans"]) == [["worksheet"]]
+    updated = plan_reviser.set_question_counts(plan_id, teacher_id, {"worksheet": 12})
+    assert _kinds(updated["daily_plans"]) == [["worksheet"]]
+    undone = plan_reviser.undo_preview(plan_id, teacher_id)
+    assert _kinds(undone["daily_plans"]) == [["worksheet"]]
+    assert undone["daily_plans"][0]["work_orders"][0]["question_count"] == 12
+
+
 def _units():
     return [{"name": "Module 6: Understand +,- fractions", "lessons": [
         {"title": "L1 · Fraction sums", "target_standards": []}, {"title": "L2 · Different sizes", "target_standards": []}]}]

@@ -33,6 +33,18 @@ COMPONENTS = {
 ORDER = ("warm_up", "worksheet", "challenge", "fluency", "exit_ticket")
 EVERY_DAY = ("warm_up", "exit_ticket")       # the others are once per lesson
 
+# Preserve the original instructions for an existing work order.
+_RETIRED_RETEACH = {
+    "label": "reteach sheet", "title": "Step by Step",
+    "brief": (
+        "THIS SHEET'S JOB: a second way into the TOPIC for students who did not get it the first time. Same skill, "
+        "same grade, smaller steps. Supply scaffolds.worked_example: one problem solved in short numbered steps, with "
+        "numbers no practice question uses. Start with questions that ask for one step of the method, then whole "
+        "problems with friendly numbers. Use a drawing wherever one carries the idea. Never call the student behind, "
+        "and never print the word Reteach."
+    ),
+}
+
 # The kinds that are built as a worksheet with a job of their own.
 JOBS: dict[str, dict[str, str]] = {
     "challenge": {
@@ -123,17 +135,19 @@ def split(kind: str, count: int) -> dict[str, int]:
 
 def mark(work_order: dict, kind: str, paced: Any) -> dict:
     """A work order with its job, and with the rule that nothing of the textbook's is copied."""
-    if kind in JOBS:
+    if kind in JOBS or kind == "reteach":
         work_order["sheet_job"] = kind
         work_order["difficulty_distribution"] = split(kind, work_order.get("question_count") or 0)
-    if kind in of_lesson(paced):
+    retired_textbook_order = kind == "reteach" and isinstance(paced, dict) and kind in (paced.get("hmh_own") or [])
+    if kind in of_lesson(paced) or retired_textbook_order:
         work_order["own_of_textbook"] = True
     return work_order
 
 
 def writer_block(work_order: dict) -> str:
     """What the writer is told about a sheet with a job, or one that stands in a textbook piece's place."""
-    job = JOBS.get(str(work_order.get("sheet_job") or ""))
+    kind = work_order.get("sheet_job")
+    job = _RETIRED_RETEACH if kind == "reteach" else JOBS.get(str(kind or ""))
     block = ""
     if job:
         block += f"\n{job['brief']} Title: the TOPIC in a few words, then \": {job['title']}\"."

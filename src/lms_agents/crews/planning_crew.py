@@ -1069,6 +1069,9 @@ def _build_plan_work_orders(
             accommodation_profiles = [
                 _ACCOMMODATION_PROFILE_MAP.get(a, a) for a in wo_accommodations
             ]
+            count = (sheet_counts.for_retired_reteach(wo, counts, plan_grade, plan_subject) if template == "reteach"
+                     else sheet_counts.for_order(
+                         wo, template if template in textbook_sheets.JOBS else effective_template, counts, plan_grade, plan_subject))
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
                 "plan_id": plan_id,
@@ -1081,8 +1084,7 @@ def _build_plan_work_orders(
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
-                "question_count": sheet_counts.for_order(
-                    wo, template if template in textbook_sheets.JOBS else effective_template, counts, plan_grade, plan_subject),
+                "question_count": count,
                 "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
                 "has_kb_coverage": True,
                 "variant": variant,

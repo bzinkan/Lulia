@@ -64,14 +64,17 @@ def test_a_cached_reteach_card_is_read_only_class_performance(monkeypatch):
         """INSERT INTO google_integration_recommendations
            (id,source_id,teacher_id,class_id,provider,dedupe_key,kind,title,detail,url,counts)
            VALUES (gen_random_uuid(),%s,%s,%s,'classroom','results:work-9','reteach','Review class performance',
-                   'Make a reteach','https://classroom.google.com/c/x',%s) RETURNING id::text""",
+                   %s,'https://classroom.google.com/c/x',%s) RETURNING id::text""",
         source, teacher["teacher_id"], class_id,
+        "3 of 6 returned grades on your Lulia sheet “Comparing fractions” (5.NF.2) are below 70%. "
+        "Make a reteach for it, or review the assignment first.",
         Json({"graded": 6, "below_70": 3, "assignment_id": sheet, "reteach_thread_id": "t-1"}),
     )[0][0]
 
     cards = sync.recommendations(teacher["teacher_id"], class_id)
     assert len(cards) == 1 and str(cards[0]["id"]) == rec
     assert cards[0]["kind"] == "performance" and "3 of 6 returned grades" in cards[0]["detail"]
+    assert "“Comparing fractions” (5.NF.2)" in cards[0]["detail"] and "reteach" not in cards[0]["detail"].lower()
     assert cards[0]["counts"] == {"graded": 6, "below_70": 3, "assignment_id": sheet}
     client = TestClient(app, headers=_auth(teacher))
     assert client.post(f"/api/v1/integrations/google/recommendations/{rec}/reteach").status_code == 404
