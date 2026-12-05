@@ -22,6 +22,7 @@ import re
 from contextlib import contextmanager
 from uuid import uuid4
 
+from anyio import CancelScope
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.google_integration_sync import SyncError, api_for, transaction
@@ -59,6 +60,25 @@ def drive_subject(teacher_id: str) -> str | None:
                        WHERE teacher_id=%s AND provider='drive' AND status='connected'""", (str(teacher_id),))
         row = cur.fetchone()
     return row["google_subject"] if row else None
+
+
+async def finish_receipt_call(call, *args, release_on_cancel=None, **kwargs):
+    """Join work involving the upload lease before cancellation releases it."""
+    worker = asyncio.create_task(asyncio.to_thread(call, *args, **kwargs))
+    with CancelScope(shield=True):
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Task.cancel() bypasses an AnyIO scope. Keep joining even if the
+            # caller cancels again, so no worker can touch a returned socket.
+            while not worker.done():
+                try:
+                    await asyncio.wait([worker])
+                except asyncio.CancelledError:
+                    continue
+            if not worker.cancelled() and worker.exception() is None and release_on_cancel is not None:
+                await finish_receipt_call(release_on_cancel, worker.result())
+            raise
 
 
 @contextmanager
@@ -135,9 +155,10 @@ async def upload_office_file(teacher_id: str, kind: str, name: str, data: bytes,
     if not file_id:
         raise SyncError("upload_unconfirmed", "Google did not confirm the upload. Check your Drive before trying again.", 502)
     url = result.get("webViewLink") or OPEN_URLS[kind].format(id=file_id)
-    await asyncio.to_thread(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
-                            class_id=class_id, variant=variant, version=version, plan_id=plan_id,
-                            fingerprint=fingerprint, **({"conn": receipt_conn} if receipt_conn is not None else {}))
+    persist = asyncio.to_thread if receipt_conn is None else finish_receipt_call
+    await persist(_record, teacher_id, kind, file_id, url, subject=subject, assignment_id=assignment_id,
+                  class_id=class_id, variant=variant, version=version, plan_id=plan_id,
+                  fingerprint=fingerprint, **({"conn": receipt_conn} if receipt_conn is not None else {}))
     result = {"url": url, "name": _safe_name(name), "existing": False}
     if drive_session is not None:
         result["file_id"] = file_id

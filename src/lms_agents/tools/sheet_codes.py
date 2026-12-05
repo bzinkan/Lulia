@@ -666,7 +666,6 @@ def ensure_coded_pdf(assignment_id: str, row: dict, *, teacher_id: str,
         from src.lms_agents.tools.own_sheets import name_boxes, own_meta
         pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex,
                               name_box=name_boxes(own_meta(row)) if template == "own_sheet" else None)
-        storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json
         with closing(get_connection()) as conn, conn.cursor() as cur:
@@ -674,6 +673,8 @@ def ensure_coded_pdf(assignment_id: str, row: dict, *, teacher_id: str,
                         (pages, Json({"name_rect": meta["name_rect"], "name_rects": meta["name_rects"], "tops": meta["tops"]}),
                          [c["code"] for c in copies]))
             conn.commit()
+        # A cache hit is usable only after the code has its scan/redaction metadata.
+        storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")
     url = storage.presigned_get(bucket, key, download_name=download_name)
     return {"key": key, "bucket": bucket, "url": url, "cached": cached, "variant": variant, "version": version,
