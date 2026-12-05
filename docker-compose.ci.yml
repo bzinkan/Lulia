@@ -86,6 +86,6 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/ready"]
       interval: 3s
-      timeout: 3s
+      timeout: 5s
       retries: 60
       start_period: 15s
