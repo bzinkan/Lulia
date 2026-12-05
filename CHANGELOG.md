@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gradebook Excel exports and account checks run off the API event loop. The export returns its database connection before building the workbook, and an exhausted pool returns a temporary error.
+
 - Reteach has been retired from Grades, Lulia suggestions, Classroom recommendations, and automatic weekly materials. Old Reteach links open Grades. Billing is available from the account menu.
 - The dashboard isolates embedded HTML previews for Community, uploads, analytics, the legacy assignment form, and prebuilt activities. Dashboard images install the locked dependencies and no longer ship the retired report OCR assets.
 - Create offers standard Lulia images or photorealistic Sunburst images. Generated student slides start with a tutorial and include worked examples in math or an opening reading in other subjects.
