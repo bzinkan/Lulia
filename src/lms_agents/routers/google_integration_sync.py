@@ -104,6 +104,13 @@ async def copy_class_lists(teacher_id: Teacher, request: ClassListRequest | None
         return {"classes": await sync.copy_class_lists(teacher_id, class_ids)}
 
 
+@router.get("/classroom/class-lists/{class_id}")
+async def classroom_class_list(class_id: UUID, teacher_id: Teacher):
+    """The linked courses' students for one class, to set beside its list before the teacher saves. Writes nothing."""
+    with service_errors():
+        return await sync.classroom_class_list(teacher_id, str(class_id))
+
+
 @router.delete("/sources/{source_id}", status_code=204)
 async def remove_source(source_id: UUID, teacher_id: Teacher):
     with service_errors():

@@ -170,3 +170,64 @@ def test_the_class_list_permission_is_checked_before_reading(monkeypatch):
     with pytest.raises(connections.GoogleConnectionError) as refused:
         asyncio.run(connections.get_access_token(teacher["teacher_id"], "classroom", require_roster=True))
     assert refused.value.code == "roster_required"
+
+
+def test_the_class_list_page_reads_classroom_names_and_writes_nothing(monkeypatch):
+    """Update from Google Classroom (Phase 163): the page gets the linked courses' names, A to Z by last name and
+    each once, and sets them beside its own list; nothing is saved until the teacher saves."""
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class
+
+    teacher = _teacher(monkeypatch)
+    math, lonely = _new_class(teacher), _new_class(teacher)
+    for course in ("math", "math4"):
+        _sql("""INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url)
+                VALUES (gen_random_uuid(), %s, 'classroom', %s, %s, %s, 'https://classroom.google.com/c/x')""",
+             teacher["teacher_id"], math, course, course)
+    classroom = FakeClassroom()
+
+    async def fake_api(teacher_id, provider, **kwargs):
+        assert provider == "classroom" and kwargs.get("require_roster") is True
+        return classroom
+
+    monkeypatch.setattr(sync, "api_for", fake_api)
+    from src.lms_agents.tools import google_connections as gc
+    monkeypatch.setattr(gc, "provider_enabled", lambda provider: provider == "classroom")
+    client = TestClient(app, headers=_auth(teacher))
+    read = client.get(f"{BASE}/classroom/class-lists/{math}")
+    assert read.status_code == 200, read.text
+    assert [s["name"] for s in read.json()["students"]] == ["Cara Ames", "Dev Bose", "Ben Cole", "Ana Diaz"]
+    assert read.json()["courses"] == 2
+    assert _sql("SELECT count(*) FROM students WHERE class_id = %s", math) == [(0,)]
+    missing = client.get(f"{BASE}/classroom/class-lists/{lonely}")
+    assert missing.status_code == 409 and missing.json()["detail"]["code"] == "no_linked_courses"
+
+
+def test_a_copy_brings_back_a_student_whose_number_went_to_another_child(monkeypatch):
+    """A student retired below zero (Phase 163 renumbering, or a new child on their number) comes back from Classroom
+    with their own record on a free number, never as a new student."""
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class
+
+    teacher = _teacher(monkeypatch)
+    room = _new_class(teacher)
+    _sql("""INSERT INTO google_integration_sources (id, teacher_id, provider, class_id, external_id, name, url)
+            VALUES (gen_random_uuid(), %s, 'classroom', %s, 'homeroom', 'homeroom', 'https://classroom.google.com/c/x')""",
+         teacher["teacher_id"], room)
+    _sql("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, -1, 'Eli Fox', false)", room)
+    _sql("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, 1, 'Gia Hale', true)", room)
+    (eli,) = _sql("SELECT student_id::text FROM students WHERE class_id = %s AND display_name = 'Eli Fox'", room)[0]
+
+    async def fake_api(*_args, **_kwargs):
+        return FakeClassroom()
+
+    monkeypatch.setattr(sync, "api_for", fake_api)
+    from src.lms_agents.tools import google_connections as gc
+    monkeypatch.setattr(gc, "provider_enabled", lambda provider: provider == "classroom")
+    result = TestClient(app, headers=_auth(teacher)).post(f"{BASE}/classroom/class-lists", json={"class_id": room})
+    (summary,) = result.json()["classes"]
+    assert (summary["added"], summary["returned"]) == (0, 1)
+    assert _sql("SELECT student_id::text, class_number, active FROM students WHERE class_id = %s AND display_name = 'Eli Fox'",
+                room) == [(eli, 2, True)]

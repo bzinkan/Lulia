@@ -5,6 +5,7 @@
 // and students never reach a model). Names are matched to the class list here, in the teacher's browser; the server
 // gets Lulia's own student IDs.
 import { csvRows } from '../components/report-share/reportImport.mjs';
+import { byLikeness, nearPairs } from './nameMatch.mjs';
 
 // The one 🟧 Lulia bookmark reads IXL and fills OptionC (luliaBookmark.mjs); this is its name everywhere.
 export const IXL_BOOKMARK_NAME = '🟧 Lulia';
@@ -362,6 +363,22 @@ export function matchStudents(students, roster, saved = {}) {
     unmatched: students.filter((s) => !matches[s.id]),
     unused: roster.filter((r) => !taken.has(r.student_id)),
   };
+}
+
+/** For each student of the class IXL did not find, the one IXL name left over that is nearly theirs (IXL's
+ * "Kae'den Boykins" for "Kay'den Boykins"), to ask the teacher about: nothing is paired until they say it is the same
+ * child. An IXL name the teacher marked as not in this class is never offered, nor a pair they said is two children
+ * (``refused``: Lulia student id to the IXL ids). */
+export function nearMatches(matched, saved = {}, refused = {}) {
+  const open = matched.unmatched.filter((s) => saved[s.id] !== 'skip');
+  const named = matched.unused.filter((r) => r.display_name);
+  return nearPairs(named, open, (r) => r.display_name, (s) => s.name, (r, s) => (refused[r.student_id] || []).includes(s.id))
+    .map(([r, s]) => ({ student_id: r.student_id, name: r.display_name, ixl_id: s.id, ixl_name: s.name }));
+}
+
+/** The IXL names left over, to choose a student's from: the ones nearly theirs first, then by last name. */
+export function ixlChoicesFor(student, matched) {
+  return byLikeness(student.display_name || '', matched.unmatched, (s) => s.name);
 }
 
 const codeTail = (code) => String(code || '').toUpperCase().replace(/\s+/g, '').replace(/^\d{1,2}-|^[A-Z]{1,3}-(?=[A-Z]{1,2}\.)/, '');

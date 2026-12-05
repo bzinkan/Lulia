@@ -10,6 +10,31 @@
 - Review updates the displayed points and percentage when a teacher saves a different grade. In the Gradebook, Edit grades for the class can apply one score or full credit to every current student on an assignment.
 - Next Week chat proposes new dates for requests like “Start Wednesday and plan three days.” Applying the schedule rebuilds the draft from its planning settings and shows the previous and new dates. Requests that need manual changes link to Pack setup, Lessons by day, or Calendar.
 
+## Phase 163 — Names IXL spells differently, and a class list that renumbers without moving anyone's work (2026-12-04)
+
+Brian imported an IXL skill and two students who had done it got nothing. IXL spells them "Kae'den" and "Nicole"; his class list has "Kay'den" and "Nichole". Add from IXL pairs a name only when it is spelled the same, and the two were in a folded list of every unmatched IXL name, mixed with his other class. He then asked for suggestions, a way to update the class numbers (he had removed his first student, so the list ran 2 to 24), and a clear-the-class or reload-from-Classroom.
+
+- **Add from IXL asks about a near spelling.** For each student of the class IXL did not find, Lulia names the one leftover IXL name spelled nearly the same (the same last name and a first name a letter or two off or a short form, or the same first name and a last name a letter or two off) and asks "Same student?". Yes pairs them on this computer, as a hand pick always did; No is remembered so it is not asked again. A name with two possible matches is never suggested. The rest are listed from the class's side, each with a choice of IXL's leftover names, nearest first. "Paired by you" lists each hand pick with Undo (`lib/nameMatch.mjs`, `ixlGrid.nearMatches`).
+- **A student keeps their record when their number changes.** The class list page sends each student's id with their number (`keeps_ids`), and the server moves numbers, not records (`tools/class_list.py`). Before this, changing a number box and saving gave the student's papers and marks to whoever had held the new number. A new row is a new child, unless it is spelled the same as a student who left the list: then that student comes back with their own record, on whatever number.
+- **Renumber 1 to N**: in the list's own order (closing gaps) or A to Z by last name. Each moved student shows "was #N", and the page says that on a master or spare copy, where students fill in their number, they use the new one.
+- **Remove everyone** takes every student off the draft, with Put them back.
+- **Update from Google Classroom** (in place of Copy) reads the linked courses' names (`GET /integrations/google/classroom/class-lists/{class_id}`, which writes nothing) and sets them beside the list: everyone in both keeps their record and number, new names get the next free numbers, students Classroom does not have come off, and a name spelled nearly the same as one of yours is a question that must be answered before saving. After Remove everyone it brings each student back with their own record.
+- Nothing on the page is saved until Save list. A student taken off is retired, never deleted: their papers and grades stay, and they come back with them when added again by the same name.
+
+What a reviewer should know:
+
+- Without `keeps_ids` (a page from before this, Add from IXL's "add the students") the route behaves as it did: a number keeps its student when only the name changes, and `new_student` gives the number to someone else.
+- Numbers move in one transaction with the class row locked first, as a Classroom copy does. A student in the way of a number the list gives someone else is retired below zero, as a replaced child always was.
+- A Classroom copy (Settings, Lulia's list) now brings back a student retired below zero with their own record on a free number, where it used to add them again as someone new.
+- The class number matters only to bubbles on a master or spare copy and to sort order: personal copies carry the student, never the number (decision 37).
+- No migration, no model call.
+
+Checked in a browser with made-up students on a clean local stack: renumbering 2-24 to 1-23 kept all 23 records; Update from Classroom (a stand-in course) added one, took one off and asked about one spelling; Remove everyone then Update brought all 23 back with no new record; Add from IXL with a Score Grid file asked about both spellings, paired one and undid it.
+
+Not checked: a real Classroom course, and Brian's own class.
+
+Tests: `tests/test_class_list.py` (5), `tests/test_google_class_lists.py` (2 new), `dashboard/tests/classList.test.mjs` (8), `dashboard/tests/ixlGrid.test.mjs` (1 new).
+
 ## Phase 162 — A PDF or Word quiz becomes a Google Form (2026-12-04)
 
 Brian, on Create: "I want to upload a pdf or word doc to create a google forms quiz." Lulia could not: a worksheet a teacher uploads is kept only to print and scan, and a Google Form could only be made from a sheet Lulia wrote. Typed into Create, his sentence made a quiz on the topic "upload a pdf or word doc".
