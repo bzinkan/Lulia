@@ -28,8 +28,8 @@ class Picture:
     height_in: float
 
 
-def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
-    """(the <style> blocks, the body class) a sheet of this grade and theme renders
+def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str, str]:
+    """(the <style> blocks, body class, diagram theme) a sheet of this grade and theme renders
     its drawings with: the same look rule as ``template_renderer.render_template``."""
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools import template_renderer as tr
@@ -38,14 +38,13 @@ def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
     base = looks.base_theme(theme or "retro_earth")
     look = looks.look_for(meta, base)
     current = look or base
-    tr._current_theme = current
     token = looks.activate(meta, "retro_earth" if look else base)
     try:
         css = tr._base_css(current) + looks.css()
         body = "sheet-body" + looks.body_class()
     finally:
         looks.deactivate(token)
-    return looks.apply_print_look(css, print_look), body
+    return looks.apply_print_look(css, print_look), body, current
 
 
 def _document(htmls: list[str], css: str, body_class: str, width_px: int) -> str:

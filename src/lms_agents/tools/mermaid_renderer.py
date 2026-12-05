@@ -375,7 +375,7 @@ def enabled() -> bool:
 def current_theme() -> str:
     try:
         from src.lms_agents.tools import template_renderer
-        return template_renderer._current_theme or "retro_earth"
+        return template_renderer.current_theme()
     except Exception:  # noqa: BLE001
         return "retro_earth"
 

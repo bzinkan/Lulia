@@ -167,9 +167,8 @@ def _use_shelf(conn, teacher_id: str, item: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Existing prepared drafts
 # ---------------------------------------------------------------------------
-def keep(conn, teacher_id: str, assignment_id: str) -> bool:
-    """The teacher keeps a prepared draft. Only now does it count."""
-    from src.lms_agents.crews.assignment_crew import record_made
+def keep_draft(conn, teacher_id: str, assignment_id: str) -> dict | None:
+    """Commit the change and return the data that records the kept draft."""
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -182,7 +181,7 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         row = cur.fetchone()
         if not row:
             conn.rollback()
-            return False
+            return None
         cur.execute(
             """UPDATE create_threads t SET context = t.context - 'prepared'
                FROM lulia_items i
@@ -193,11 +192,26 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         conn.commit()
     finally:
         cur.close()
+    return dict(row)
+
+
+def record_kept_draft(row: dict, teacher_id: str, assignment_id: str) -> None:
+    from src.lms_agents.crews.assignment_crew import record_made
+
     work_order = {k: v for k, v in (row["work_order"] or {}).items() if k != "prepared"}
     work_order.update(teacher_id=str(teacher_id), class_id=row["class_id"],
                       output_template_id=row["output_template_id"])
     record_made(work_order, str(assignment_id), [str(c) for c in (row["standards_ids"] or []) if c],
                 row["content_json"] or {})
+
+
+
+def keep(conn, teacher_id: str, assignment_id: str) -> bool:
+    """The teacher keeps a prepared draft. Only now does it count."""
+    row = keep_draft(conn, teacher_id, assignment_id)
+    if row is None:
+        return False
+    record_kept_draft(row, teacher_id, assignment_id)
     return True
 
 
