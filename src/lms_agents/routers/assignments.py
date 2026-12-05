@@ -1370,7 +1370,7 @@ async def use_community_assignment(
         """SELECT teacher_id, visibility, title, output_template_id, output_format,
                   design_theme, standards_ids, standards_tier, questions, answer_key,
                   rubric, qa_report, file_paths
-           FROM assignments WHERE assignment_id = %s""",
+           FROM assignments WHERE assignment_id = %s FOR UPDATE""",
         (str(assignment_id),),
     )
     src = cur.fetchone()
@@ -1425,43 +1425,47 @@ async def delete_assignment(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Hard-delete an assignment the caller OWNS (generated or uploaded). Removes
-    the row, any moderation flag, and — for an uploaded resource — the stored file
-    (only if no copy another teacher made still references the same blob). Copies
-    others already made are independent rows and are unaffected."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        "SELECT teacher_id, file_paths FROM assignments WHERE assignment_id = %s",
-        (str(assignment_id),),
-    )
-    row = cur.fetchone()
-    if not row:
-        cur.close()
-        return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    assert_owner_or_403(teacher_id, row["teacher_id"])
+    """Delete the caller's saved assignment and the Lulia records attached to it."""
+    from src.lms_agents.tools import saved_work, storage
 
-    # Delete the stored upload file, but only if no other assignment row (a copy)
-    # still points at the same blob — otherwise we'd break their preview/download.
-    fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
-    key = (fp or {}).get("original_file")
-    if key:
+    aid = str(assignment_id)
+    uploads = []
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("SELECT teacher_id FROM assignments WHERE assignment_id = %s", (aid,))
+        owner = cur.fetchone()
+        if not owner:
+            return JSONResponse({"error": "Assignment not found"}, status_code=404)
+        assert_owner_or_403(teacher_id, owner["teacher_id"])
+        # Pack edits lock the plan before its sheets. Use that order here too.
+        if not saved_work.remove_from_plans(cur, teacher_id, aid):
+            return JSONResponse({"error": "Wait for Lulia to finish making this week's materials."}, status_code=409)
         cur.execute(
-            "SELECT COUNT(*) AS n FROM assignments "
-            "WHERE assignment_id <> %s AND file_paths->>'original_file' = %s",
-            (str(assignment_id), key),
+            "SELECT file_paths, output_format FROM assignments WHERE assignment_id = %s AND teacher_id = %s FOR UPDATE",
+            (aid, teacher_id),
         )
-        if (cur.fetchone() or {}).get("n", 0) == 0:
-            try:
-                from src.lms_agents.tools import storage
-                storage.delete("lulia-generated", key)
-            except Exception as e:
-                log.warning(f"[Assignments] upload blob delete failed for {key}: {e}")
-
-    cur.execute(
-        "DELETE FROM content_flags WHERE content_type='assignment' AND content_id = %s::uuid",
-        (str(assignment_id),),
-    )
-    cur.execute("DELETE FROM assignments WHERE assignment_id = %s", (str(assignment_id),))
+        row = cur.fetchone()
+        if not row:
+            return JSONResponse({"error": "Assignment not found"}, status_code=404)
+        activity_ids = saved_work.delete_assignment_links(cur, teacher_id, aid, row["output_format"] == "interactive")
+        uploads.extend((os.environ.get("S3_BUCKET_ACTIVITIES", "lulia-activities"), f"activities/{item}/index.html")
+                       for item in activity_ids)
+        cur.execute("DELETE FROM content_flags WHERE content_type = 'assignment' AND content_id = %s", (aid,))
+        cur.execute("DELETE FROM assignments WHERE assignment_id = %s", (aid,))
+        paths = row["file_paths"] if isinstance(row["file_paths"], dict) else {}
+        if key := paths.get("original_file"):
+            cur.execute("SELECT 1 FROM assignments WHERE file_paths->>'original_file' = %s LIMIT 1", (key,))
+            if not cur.fetchone():
+                uploads.append(("lulia-generated", key))
+        if own := paths.get("own_sheet"):
+            key = own.get("pdf_key") if isinstance(own, dict) else None
+            if key:
+                cur.execute("SELECT 1 FROM assignments WHERE file_paths #>> '{own_sheet,pdf_key}' = %s LIMIT 1", (key,))
+                if not cur.fetchone():
+                    uploads.append((os.environ.get("S3_BUCKET_UPLOADS", "lulia-uploads"), key))
     conn.commit()
-    cur.close()
-    return {"deleted": True, "assignment_id": str(assignment_id)}
+    for bucket, key in uploads:
+        try:
+            storage.delete(bucket, key)
+        except Exception as exc:
+            log.warning("[Assignments] File cleanup failed after deleting %s: %s", aid, exc)
+    return {"deleted": True, "assignment_id": aid}

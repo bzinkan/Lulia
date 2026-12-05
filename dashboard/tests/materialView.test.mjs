@@ -60,3 +60,10 @@ test('slides say the steps slides have while they are made', () => {
   assert.equal(stagesFor({ delivery: 'student_slides' }).at(-1).label, 'Laying out the slides');
   assert.equal(stagesFor({ output_template_id: 'worksheet' }), SHEET_STAGES);
 });
+test('a reprinted sheet opened from the Library keeps the class that opened it', () => {
+  const id = '22222222-2222-4222-8222-222222222222';
+  const view = backLink(`?from=library&class=${id}`);
+  assert.equal(view.href, '/library');
+  assert.equal(view.classId, id);
+  assert.equal(new URLSearchParams(view.search).get('class'), id);
+});

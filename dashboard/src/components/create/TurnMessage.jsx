@@ -96,7 +96,9 @@ export default function TurnMessage({
   const material = slides ? 'Slides' : 'Worksheet';
   const codes = message.codes || [];
   const cards = message.cards || [];
-  const actions = message.actions || [];
+  const actions = (message.actions || []).filter(action => (
+    artifact || !message.artifact_id || action.assignment_id !== message.artifact_id
+  ));
   // A made sheet comes first; the ready-made sheets that match it and its other formats are notes under it (Phase 130).
   const made = message.kind === 'make' && !!message.artifact_id;
   const shelf = { cards, busy, onPreview, onUse, onDownload, onPrint };
@@ -130,7 +132,7 @@ export default function TurnMessage({
         {!made && cards.length > 0 && <ShelfCards {...shelf} />}
         {!made && <Actions actions={actions} busy={busy} onAction={onAction} />}
 
-        {message.artifact_id && (
+        {artifact && (
           <button
             type="button"
             disabled={!!busy}
