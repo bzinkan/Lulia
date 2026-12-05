@@ -107,10 +107,6 @@ export function LuliaProvider({ enabled = true, children }) {
     done: (id) => post(`/items/${id}/done`),
     discard: (id) => post(`/items/${id}/discard`),
     keep: (assignmentId) => post(`/drafts/${assignmentId}/keep`),
-    saveSettings: async (settings) => {
-      await apiFetch('/api/v1/lulia/settings', { method: 'PUT', body: JSON.stringify(settings) });
-      await refresh();
-    },
   }), [today, failed, refresh, post, copyClassList]);
 
   return <LuliaCtx.Provider value={value}>{children}</LuliaCtx.Provider>;

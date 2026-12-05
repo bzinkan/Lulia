@@ -9,8 +9,6 @@ from src.lms_agents.crews.planning_crew import _quality_progress_summary
 from src.lms_agents.routers.assignments import REVISION_ACTIONS, build_revision_work_order
 from src.lms_agents.routers.next_week import _merge_progress_metadata
 from src.lms_agents.tools.content_quality_gate import score_assignment_payload
-from src.lms_agents.tools.misconception_analyzer import serialize_recommendation
-from src.lms_agents.tools.reteach_generator import build_reteach_artifacts
 
 
 def _assignment(**overrides):
@@ -66,35 +64,6 @@ def test_quality_gate_flags_duplicate_history():
 
     assert score["status"] == "failed"
     assert any(i["code"] == "duplicate_content" for i in score["issues"])
-
-
-def test_reteach_artifacts_follow_subject_patterns():
-    science = build_reteach_artifacts("weathering and erosion", [], "science")
-    math = build_reteach_artifacts("fractions", [], "math")
-
-    assert science[1]["type"] == "claim_evidence_reasoning_frame"
-    assert math[1]["type"] == "worked_example_sort"
-
-
-def test_evidence_loop_serializer_matches_frontend_contract():
-    row = {
-        "recommendation_id": "33333333-3333-3333-3333-333333333333",
-        "teacher_status": "draft",
-        "summary": "Main reteach need: fractions.",
-        "student_groups_json": [{"label": "fraction_part_whole_confusion", "count": 3}],
-        "recommended_artifacts_json": [
-            {"type": "mini_lesson", "title": "15-minute reteach", "moves": ["Model the whole first."]},
-            {"type": "exit_ticket", "title": "Quick check"},
-        ],
-        "evidence_json": [{"label": "fraction_part_whole_confusion", "evidence": ["1/4"]}],
-    }
-
-    serialized = serialize_recommendation(row)
-
-    assert serialized["status"] == "draft"
-    assert serialized["recommendation_json"]["class_need"]["students_needing_support"] == 3
-    assert serialized["recommendation_json"]["reteach_plan"]["mini_lesson"] == "Model the whole first."
-    assert serialized["recommendation_json"]["generated_practice"][1]["type"] == "exit_ticket"
 
 
 def _source_assignment(**overrides):

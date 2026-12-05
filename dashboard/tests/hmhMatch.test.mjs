@@ -74,7 +74,7 @@ test('a kept choice that means nothing any more is left out, and broken storage 
 
 test('the sheets Lulia makes in place of the textbook are named in the order of a lesson', () => {
   assert.deepEqual(ownKinds(['exit_ticket', 'warm_up', 'warm_up', 'poster']), ['warm_up', 'exit_ticket']);
-  assert.equal(ownWords(['exit_ticket', 'reteach', 'warm_up']), 'a warm-up, a reteach sheet and an exit ticket');
+  assert.equal(ownWords(['exit_ticket', 'reteach', 'warm_up']), 'a warm-up and an exit ticket');
   assert.equal(ownWords(['exit_ticket']), 'an exit ticket');
   assert.equal(ownWords(undefined), '');
   const part = { book_pages: null, hmh_pieces: [], hmh_url: null };

@@ -1069,6 +1069,9 @@ def _build_plan_work_orders(
             accommodation_profiles = [
                 _ACCOMMODATION_PROFILE_MAP.get(a, a) for a in wo_accommodations
             ]
+            count = (sheet_counts.for_retired_reteach(wo, counts, plan_grade, plan_subject) if template == "reteach"
+                     else sheet_counts.for_order(
+                         wo, template if template in textbook_sheets.JOBS else effective_template, counts, plan_grade, plan_subject))
             work_order = {
                 "work_order_id": f"WO-{plan_id[:8]}-{day}-{i+1:02d}",
                 "plan_id": plan_id,
@@ -1081,8 +1084,7 @@ def _build_plan_work_orders(
                 "subject": plan_subject,
                 "grade_level": plan_grade,
                 "standards_ids": wo.get("standards_ids", []),
-                "question_count": sheet_counts.for_order(
-                    wo, template if template in textbook_sheets.JOBS else effective_template, counts, plan_grade, plan_subject),
+                "question_count": count,
                 "difficulty_distribution": wo.get("difficulty_distribution", {"easy": 3, "medium": 4, "hard": 3}),
                 "has_kb_coverage": True,
                 "variant": variant,
@@ -1204,6 +1206,14 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         ]
         return {"materials": materials, "total": len(materials)}
 
+    daily_plans = plan_data.get("daily_plans") or []
+    active_days = week_materials.without_retired_orders(daily_plans)
+    plan_update = {}
+    if active_days != daily_plans:
+        plan_update = {"daily_plans": active_days}
+        built = _build_plan_work_orders(plan_id, {**plan_data, **plan_update}, class_id, teacher_id, plan_subject, plan_grade)
+        build_sig = build_signature(built)
+
     from src.lms_agents.crews.assignment_crew import create_pending_assignment
 
     materials, slim = [], []
@@ -1272,9 +1282,9 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         cur.execute(
             """UPDATE lesson_plans
                SET status = 'generating', approved_at = NOW(),
-                   plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
+                   plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb) || %s::jsonb
                WHERE plan_id = %s""",
-            (json.dumps(progress, default=str), plan_id),
+            (json.dumps(progress, default=str), Json(plan_update), plan_id),
         )
         conn.commit()
     finally:
@@ -1657,6 +1667,10 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
         return {"error": "Plan not found"}
 
     plan_data = plan["plan_data"]
+    daily_plans = plan_data.get("daily_plans") or []
+    active_days = week_materials.without_retired_orders(daily_plans)
+    plan_update = {"daily_plans": active_days} if active_days != daily_plans else {}
+    plan_data = {**plan_data, **plan_update}
     teacher_id = str(plan["teacher_id"])
     class_id = str(plan["class_id"])
 
@@ -1673,8 +1687,9 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
     conn = get_connection()
     cur = conn.cursor()
     cur.execute(
-        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
-        (plan_id,),
+        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW(), "
+        "plan_data = plan_data || %s::jsonb WHERE plan_id = %s",
+        (Json(plan_update), plan_id),
     )
     conn.commit()
     cur.close()

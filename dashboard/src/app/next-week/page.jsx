@@ -76,7 +76,7 @@ const HMH_USE_HINTS = {
   print: 'Students use HMH’s printed pages. Lulia makes no sheet HMH already has.',
   online: 'Students work in HMH online. Lulia makes no sheet HMH already has.',
   both: 'Students use HMH’s printed and online pieces. Lulia makes no sheet HMH already has.',
-  lulia: 'Lulia makes its own warm-up, worksheet, reteach, challenge and exit ticket wherever HMH has one for the lesson. Nothing to find or print in HMH.',
+  lulia: 'Lulia makes its own warm-up, worksheets, challenge sheets, fluency sheets, and exit tickets where HMH lists them for the lesson. Nothing to find or print in HMH.',
 };
 
 const ARTIFACT_ACTIONS = [
@@ -108,7 +108,7 @@ const TEMPLATE_LABELS = {
 
 // How many questions each material has (Phase 109), kept on the class and set by code, never by the planner.
 const COUNT_LABELS = { warm_up: 'Warm-up', worksheet: 'Worksheet', quiz_test: 'Quiz', exit_ticket: 'Exit ticket', student_slides: 'Student slides',
-  reteach: 'Reteach sheet', challenge: 'Challenge sheet', fluency: 'Fluency sheet' };
+  challenge: 'Challenge sheet', fluency: 'Fluency sheet' };
 const COUNTS_FOR = { warm_up: ['warm_up'], worksheet: ['worksheet'], quiz_test: ['exit_ticket', 'quiz_test'], student_slides: ['student_slides'] };
 
 function orderLabel(order) {

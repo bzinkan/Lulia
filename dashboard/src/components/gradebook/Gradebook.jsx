@@ -376,8 +376,7 @@ export default function Gradebook({ classId, className, onReview }) {
             : 'Every scanned sheet came back.'}
         </Card>
         <Card label="Under 70%" value={`${summary.under.length} ${summary.under.length === 1 ? 'student' : 'students'}`}>
-          {weakest ? <>Weakest: {weakest.code} ({Math.round(weakest.percent)}%) · <Link href="/reteach" className="font-extrabold"
-            style={{ color: 'var(--coral)' }}>Make a reteach ›</Link></> : summary.under.length ? names(summary.under) : 'Nobody yet.'}
+          {weakest ? `Weakest: ${weakest.code} (${Math.round(weakest.percent)}%)` : summary.under.length ? names(summary.under) : 'Nobody yet.'}
         </Card>
       </div>
 

@@ -120,3 +120,13 @@ def for_order(order: dict, template: str, counts: dict | None, grade: Any = None
     if count and (asked or count >= FEWEST_UNASKED):
         return min(count, MOST)
     return count_for(template, counts if counts is not None else clean_counts(None, grade, subject))
+
+
+def for_retired_reteach(order: dict, counts: dict | None, grade: Any, subject: Any) -> int:
+    """Reconstruct the saved count when retrying a pack built before retirement."""
+    if counts is None:
+        default = 5 if _young(grade) else 6
+        counts = {**clean_counts(None, grade, subject), "reteach": min(default, _cap(grade, subject) or default)}
+    else:
+        counts = {"reteach": 6, **counts}
+    return for_order(order, "reteach", counts, grade, subject)

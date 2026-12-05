@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
@@ -28,37 +28,15 @@ def get_db():
         conn.close()
 
 
-def _settings(cur, teacher_id: str) -> dict:
-    cur.execute("SELECT lulia_prepare_drafts FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
-    row = cur.fetchone() or {}
-    week = lulia_drafts.week_start(lulia_drafts.local_today(cur, teacher_id))
-    return {"prepare_drafts": bool(row.get("lulia_prepare_drafts")), "weekly_cap": lulia_drafts.weekly_cap(),
-            "used_this_week": lulia_drafts.used(cur, teacher_id, "prepared", week)}
-
-
 @router.get("/today")
 def today(
-    background: BackgroundTasks,
     tz: Optional[str] = Query(None, max_length=64),
     class_id: Optional[UUID] = Query(None),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """The note and the list, of the class that is open. A plain route, so the watchers never block other requests."""
-    teacher_id = str(teacher_id)
-    view = lulia_watchers.today_view(conn, teacher_id, tz, class_id=str(class_id) if class_id else None)
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        view["settings"] = _settings(cur, teacher_id)
-        conn.rollback()
-    finally:
-        cur.close()
-    mistakes = view.pop("mistakes")
-    if mistakes:
-        background.add_task(lulia_drafts.name_open_mistakes, teacher_id)
-        if view["settings"]["prepare_drafts"] and any(not i["draft"] for i in mistakes):
-            background.add_task(lulia_drafts.prepare_drafts, teacher_id)
-    return view
+    return lulia_watchers.today_view(conn, str(teacher_id), tz, class_id=str(class_id) if class_id else None)
 
 
 def _set_status(conn, teacher_id: str, item_id: UUID, status: str, snooze=None) -> dict:
@@ -131,24 +109,6 @@ def keep(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=D
     if not lulia_drafts.keep(conn, str(teacher_id), str(assignment_id)):
         raise HTTPException(status_code=404, detail="There is no prepared draft to keep.")
     return {"assignment_id": str(assignment_id), "kept": True}
-
-
-class SettingsIn(BaseModel):
-    prepare_drafts: bool
-
-
-@router.put("/settings")
-def save_settings(body: SettingsIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute("UPDATE teachers SET lulia_prepare_drafts = %s WHERE teacher_id = %s::uuid",
-                    (body.prepare_drafts, str(teacher_id)))
-        conn.commit()
-        out = _settings(cur, str(teacher_id))
-        conn.rollback()
-    finally:
-        cur.close()
-    return out
 
 
 class AskIn(BaseModel):

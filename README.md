@@ -15,7 +15,6 @@
 | **Print & Go** | One-shot worksheet generator with live standards auto-match. |
 | **Library** | Teacher-uploaded curriculum and exemplar materials for reference-grounded generation. |
 | **Grades** | Claude vision OCR + 5 grading methods + mastery tracking, surfaced in the unified Grades tab. |
-| **Reteach** | The launch path for evidence-loop recommendations after exit tickets and reviewed work. |
 | **Accommodations** | Same-design IEP/504/ELL/Gifted versions attached to generated lesson-pack artifacts. |
 
 Retained secondary surfaces still exist in the codebase behind product-mode/config gates: interactives, video library, short clips, community sharing, design studio, Canva, admin tooling, analytics, and games backend.
@@ -85,7 +84,7 @@ LULIA_MATERIAL_SOURCE=library
 LULIA_BILLING_ENABLED=0
 ```
 
-Launch mode shows the core teacher loop: Dashboard, Curriculum, Next Week, Print & Go, Grades, Reteach, Library, and Billing. Set `LULIA_PRODUCT_MODE=full` to reveal retained secondary surfaces such as videos, community, design studio, and broad tool-menu pages.
+Launch mode shows the core teacher loop: Dashboard, Curriculum, Next Week, Print & Go, Grades, and Library. Billing is in the account menu. Set `LULIA_PRODUCT_MODE=full` to reveal retained secondary surfaces such as videos, community, design studio, and broad tool-menu pages.
 
 ## Project structure
 

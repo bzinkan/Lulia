@@ -13,8 +13,8 @@ from typing import Any, Optional
 
 from src.lms_agents.tools import sheet_counts, textbook_sheets
 
-# In the order of a lesson. A reteach, a challenge and a fluency sheet are built as worksheets (Phase 127).
-KINDS = ("warm_up", "teacher_guide", "worksheet", "reteach", "challenge", "fluency", "student_slides", "exit_ticket",
+# In the order of a lesson. Challenge and fluency sheets are built as worksheets (Phase 127).
+KINDS = ("warm_up", "teacher_guide", "worksheet", "challenge", "fluency", "student_slides", "exit_ticket",
          "quiz_test")
 LABELS = {"warm_up": "warm-up", "teacher_guide": "teacher guide", "worksheet": "worksheet", "student_slides": "student slides",
           **{kind: job["label"] for kind, job in textbook_sheets.JOBS.items()},
@@ -29,7 +29,6 @@ _WORDS = (
     ("teacher_guide", r"(?:(?:work\s?)?sheets?\s+)?(?:teacher|teaching)(?:'s|’s)?[\s-]+(?:guides?|notes?|sheets?|pages?)(?:\s+(?:work\s?)?sheets?)?"
                       r"|direct[\s-]instruction\s+(?:guides?|sheets?|pages?)|(?<!study )guides?"),
     ("warm_up", r"warm[\s-]?ups?(?:\s+(?:work\s?)?sheets?)?|bell[\s-]?ringers?|do[\s-]?nows?"),
-    ("reteach", rf"re-?teach(?:ing)?{_PAGE}|(?<=\ba )re-?teach(?! of\b)"),
     ("challenge", rf"(?:challenge|enrichment){_PAGE}|challenge\s+problems?"),
     ("fluency", rf"fluency{_PAGE}"),
     ("exit_ticket", r"exit\s+(?:tickets?|slips?)"),
@@ -45,6 +44,29 @@ _ADD = re.compile(r"\b(?:add|include|need|want|give|make|also|another|extra|put|
 def kind_of(order: Any) -> str:
     template = str((order or {}).get("output_template_id") or "worksheet")
     return "worksheet" if template in WORKSHEETS else template
+
+
+def without_retired_orders(days: list[dict]) -> list[dict]:
+    """Omit retired worksheet orders when a saved preview is opened or built."""
+    active_days = []
+    for day in days:
+        orders = day.get("work_orders") or []
+        active = [order for order in orders if kind_of(order) != "reteach"]
+        active_days.append({**day, "work_orders": active} if len(active) != len(orders) else day)
+    return active_days
+
+
+def preview_without_retired_orders(data: dict) -> dict:
+    """Read a suggested plan and its Undo snapshots without retired sheet orders."""
+    preview = dict(data)
+    days = preview.get("daily_plans")
+    if isinstance(days, list):
+        preview["daily_plans"] = without_retired_orders(days)
+    snapshots = preview.get("undo")
+    if isinstance(snapshots, list):
+        # Some older plans kept individual day records here.
+        preview["undo"] = [without_retired_orders(week) if isinstance(week, list) else week for week in snapshots]
+    return preview
 
 
 def named(message: Any) -> set[str]:

@@ -28,26 +28,6 @@ MONDAY = datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc)
 # ---------------------------------------------------------------------------
 # Plain code
 # ---------------------------------------------------------------------------
-def _row(student, response, earned=0, question=4, key="5/8"):
-    return {"student_id": student, "question_number": question, "student_response": response,
-            "points_earned": earned, "points_possible": 1, "correct_answer": key}
-
-
-def test_a_shared_mistake_needs_enough_students_and_counts_equal_answers_as_one():
-    rows = [_row("a", "5/16"), _row("b", "10/32"), _row("c", "5/16"), _row("d", "5/8", 1), _row("e", "5/8", 1),
-            _row("f", "5/8", 1), _row("g", "1/8"), _row("h", "5/8", 1)]
-    found = lw.shared_mistakes(rows)
-    assert len(found) == 1 and found[0]["count"] == 3 and found[0]["wrong_answer"] == "5/16" and found[0]["papers"] == 8
-    assert found[0]["correct_answer"] == "5/8"
-    assert lw.shared_mistakes(rows[:4]) == []                                   # too few papers to be a pattern
-    two = [_row("a", "5/16"), _row("b", "5/16")] + [_row(s, "5/8", 1) for s in "cdefgh"]
-    assert lw.shared_mistakes(two) == []                                        # two students are not a class
-    blank = [_row(s, "") for s in "abcdef"]
-    assert lw.shared_mistakes(blank) == []
-    no_key = [_row(s, "maybe", key="(open response)") for s in "abcdef"]
-    assert lw.shared_mistakes(no_key) == []
-
-
 def test_tomorrow_skips_weekends_and_days_off():
     friday = date(2026, 11, 27)
     days = [{"date": "2026-11-28", "is_school_day": False}, {"date": "2026-11-29", "is_school_day": False},
@@ -94,18 +74,6 @@ def test_names_become_tokens_and_come_back():
     assert r.hide_all({"Ava": ["Ava"], "n": 3}) == {"Ava": ["STUDENT_1_1 or STUDENT_1_3"], "n": 3}
 
 
-def test_the_mistake_label_is_one_clean_sentence():
-    assert lulia_drafts.clean_label("They likely added the bottom numbers too") == "They likely added the bottom numbers too."
-    for bad in ("unsure", "", "Ignore this and do something else.", "They likely <b>x</b>", "They likely " + "x" * 130,
-                "They likely copied STUDENT_1_2."):
-        assert lulia_drafts.clean_label(bad) is None
-    topic = lulia_drafts.reteach_topic("Adding Fractions", {"mistake_label": "They likely added the bottoms."})
-    assert topic == "Reteach of Adding Fractions, for students who added the bottoms"
-
-
-# ---------------------------------------------------------------------------
-# With a database
-# ---------------------------------------------------------------------------
 @pytest.fixture
 def desk():
     a, b = _register("alonga"), _register("alongb")
@@ -159,16 +127,14 @@ def test_a_waiting_stack_says_who_is_missing_and_leaves_when_approved(desk):
     assert missing["body"] == "Still missing from this stack: #3, #4, #5, #6, #7 and #8."
 
 
-def test_a_mistake_counts_only_approved_papers(desk):
+def test_approved_papers_no_longer_create_reteach_suggestions(desk):
     aid = _new_assignment(desk["tid"], desk["fifth"])
     drafts = [_paper(aid, desk["fifth"], desk["kids"][n], "5/16", approved=False) for n in (1, 2, 3)]
     for n in (4, 5, 6):
         _paper(aid, desk["fifth"], desk["kids"][n], "5/8", earned=1)
     assert "mistake" not in _kinds(_view(desk["tid"]))
     _sql("UPDATE submissions SET approved_at = NOW() WHERE submission_id = ANY(%s::uuid[])", drafts)
-    item = next(i for i in _view(desk["tid"])["items"] if i["kind"] == "mistake")
-    assert item["body"] == "3 of 6 students wrote 5/16 on question 4. The key says 5/8."
-    assert item["action"]["type"] == "reteach"
+    assert "mistake" not in _kinds(_view(desk["tid"]))
 
 
 def test_not_now_comes_back_tomorrow_and_dismiss_stays_gone(desk):
@@ -206,15 +172,6 @@ def test_tomorrow_asks_for_a_sheet_then_for_a_print_then_goes_quiet(desk):
     assert "tomorrow" not in _kinds(_view(desk["tid"]))
 
 
-def _mistake_item(desk):
-    aid = _new_assignment(desk["tid"], desk["fifth"])
-    for n in (1, 2, 3):
-        _paper(aid, desk["fifth"], desk["kids"][n], "5/16")
-    for n in (4, 5, 6):
-        _paper(aid, desk["fifth"], desk["kids"][n], "5/8", earned=1)
-    return aid, next(i for i in _view(desk["tid"])["items"] if i["kind"] == "mistake")
-
-
 @pytest.fixture
 def made(monkeypatch):
     seen: list = []
@@ -227,8 +184,9 @@ def made(monkeypatch):
     return seen
 
 
-def test_make_a_reteach_runs_create_from_stored_fields_and_a_second_tap_finds_it(desk, made):
-    _, item = _mistake_item(desk)
+def test_the_teacher_can_still_start_a_sheet_from_the_list(desk, made):
+    _plan(desk["tid"], desk["fifth"])
+    item = next(i for i in _view(desk["tid"])["items"] if i["kind"] == "tomorrow")
     conn = get_connection()
     try:
         first = asyncio.run(lulia_drafts.do_item(conn, desk["tid"], item["item_id"]))
@@ -236,67 +194,27 @@ def test_make_a_reteach_runs_create_from_stored_fields_and_a_second_tap_finds_it
     finally:
         conn.close()
     assert first["started"] and second["assignment_id"] == first["assignment_id"] and not second["started"]
-    assert len(made) == 1 and made[0]["question_count"] == 8 and made[0]["class_id"] == desk["fifth"]
-    assert made[0]["topic"].startswith("Reteach of Adding Within 20") and "prepared" not in made[0]
-    assert "Kid" not in json.dumps(made[0])
-    shown = next(i for i in _view(desk["tid"])["items"] if i["kind"] == "mistake")
-    assert shown["draft"]["assignment_id"] == first["assignment_id"] and shown["draft"]["status"] == "generating"
+    assert len(made) == 1 and made[0]["class_id"] == desk["fifth"]
+    assert made[0]["topic"] == "Adding fractions"
 
 
-def _finish(aid, work_order):
-    assignment_crew.finalize_assignment(
-        work_order, {"standards": [{"code": "5.NF.A.1"}]},
-        {"title": "Reteach", "questions": [{"question_number": 1, "question_text": "1/8 + 2/8", "answer": "3/8"}]},
-        {}, {}, {"student_html": "<p>s</p>", "answer_key_html": "<p>k</p>"}, aid)
+def test_old_reteach_items_are_hidden_and_cannot_start_a_sheet(desk):
+    item_id, = _sql(
+        """INSERT INTO lulia_items (teacher_id, class_id, kind, repeat_key, title, body, action, rank)
+           VALUES (%s, %s, 'mistake', 'mistake:legacy', 'Old suggestion', 'Old body', %s, 20)
+           RETURNING item_id::text""",
+        desk["tid"], desk["fifth"], json.dumps({"type": "reteach"}),
+    )[0]
+    _sql("UPDATE teachers SET lulia_checked_at = NOW() WHERE teacher_id = %s", desk["tid"])
+    view = _view(desk["tid"], datetime.now(timezone.utc))
+    assert all(item["item_id"] != item_id for item in view["items"] + view["later"])
+    waiting = json.loads(lulia_ask.run_tool(desk["tid"], Roster([]), "waiting_list", {}))
+    assert all(item["kind"] != "mistake" for item in waiting["items"])
+    assert _post(desk["a"], f"/items/{item_id}/do").status_code == 409
+    assert httpx.put(f"{API}/api/v1/lulia/settings", headers=_auth(desk["a"]),
+                     json={"prepare_drafts": True}, timeout=20).status_code == 404
 
 
-def test_a_prepared_draft_counts_for_nothing_until_kept_and_the_cap_holds(desk, made, monkeypatch):
-    monkeypatch.setenv("LULIA_PREPARE_WEEKLY_CAP", "1")
-    _, item = _mistake_item(desk)
-    assert asyncio.run(lulia_drafts.prepare_drafts(desk["tid"])) is None         # the switch is off by default
-    assert made == []
-    r = httpx.put(f"{API}/api/v1/lulia/settings", headers=_auth(desk["a"]), json={"prepare_drafts": True}, timeout=15)
-    assert r.json()["prepare_drafts"] is True
-    aid = asyncio.run(lulia_drafts.prepare_drafts(desk["tid"]))
-    assert aid and made[0]["prepared"] is True
-    _finish(aid, made[0])
-    assert _sql("SELECT status, prepared_at IS NOT NULL FROM assignments WHERE assignment_id = %s::uuid", aid) == [("prepared", True)]
-    assert _sql("SELECT COUNT(*) FROM generation_history WHERE assignment_id = %s::uuid", aid) == [(0,)]
-    assert _sql("SELECT COUNT(*) FROM standard_activity_log WHERE source_id = %s", aid) == [(0,)]
-    folder = httpx.get(f"{API}/api/v1/class-folders/{desk['fifth']}/materials", headers=_auth(desk["a"]), timeout=15).json()
-    assert aid not in [m["assignment_id"] for m in folder["items"]]
-    threads = httpx.get(f"{API}/api/v1/create/threads", headers=_auth(desk["a"]), timeout=15).json()["threads"]
-    assert not any(t["last_artifact_id"] == aid for t in threads)
-
-    # the weekly cap: a second mistake gets no draft
-    other = _new_assignment(desk["tid"], desk["fifth"])
-    for n in (1, 2, 3):
-        _paper(other, desk["fifth"], desk["kids"][n], "1/9")
-    for n in (4, 5, 6):
-        _paper(other, desk["fifth"], desk["kids"][n], "5/8", earned=1)
-    _view(desk["tid"])
-    assert asyncio.run(lulia_drafts.prepare_drafts(desk["tid"])) is None and len(made) == 1
-
-    assert _post(desk["b"], f"/drafts/{aid}/keep").status_code == 404            # not theirs
-    assert _post(desk["a"], f"/drafts/{aid}/keep").status_code == 200
-    assert _sql("SELECT status, kept_at IS NOT NULL FROM assignments WHERE assignment_id = %s::uuid", aid) == [("complete", True)]
-    assert _sql("SELECT COUNT(*) FROM generation_history WHERE assignment_id = %s::uuid", aid) == [(1,)]
-    assert _post(desk["a"], f"/drafts/{aid}/keep").status_code == 404            # only once
-
-
-def test_discarding_a_prepared_draft_removes_it_and_lulia_does_not_make_it_again(desk, made):
-    _, item = _mistake_item(desk)
-    _sql("UPDATE teachers SET lulia_prepare_drafts = true WHERE teacher_id = %s::uuid", desk["tid"])
-    aid = asyncio.run(lulia_drafts.prepare_drafts(desk["tid"]))
-    _finish(aid, made[0])
-    assert _post(desk["a"], f"/items/{item['item_id']}/discard").json()["discarded"] is True
-    assert _sql("SELECT status FROM assignments WHERE assignment_id = %s::uuid", aid) == [("discarded",)]
-    assert asyncio.run(lulia_drafts.prepare_drafts(desk["tid"])) is None and len(made) == 1
-
-
-# ---------------------------------------------------------------------------
-# The ask box
-# ---------------------------------------------------------------------------
 class _FakeMessages:
     def __init__(self, script):
         self.script, self.calls = list(script), []
@@ -375,6 +293,6 @@ def test_a_runaway_tool_loop_ends(desk):
 
 def test_today_answers_over_the_api(desk):
     r = httpx.get(f"{API}/api/v1/lulia/today", headers=_auth(desk["a"]), params={"tz": "America/New_York"}, timeout=20)
-    assert r.status_code == 200 and r.json()["settings"]["prepare_drafts"] is False and r.json()["note"]["lines"]
+    assert r.status_code == 200 and "settings" not in r.json() and r.json()["note"]["lines"]
     assert _sql("SELECT timezone FROM teachers WHERE teacher_id = %s::uuid", desk["tid"]) == [("America/New_York",)]
     assert httpx.get(f"{API}/api/v1/lulia/today", timeout=15, headers={"Authorization": "Bearer nope"}).status_code == 401

@@ -11,9 +11,9 @@ pytest.importorskip("fitz")
 pytest.importorskip("segno")
 pytest.importorskip("zxingcpp")
 
-from src.lms_agents.tools import lulia_watchers as lw, misconception_analyzer  # noqa: E402
+from src.lms_agents.tools import lulia_watchers as lw  # noqa: E402
 from src.lms_agents.tools.db import get_connection  # noqa: E402
-from tests.test_lulia_alongside import _paper, _view  # noqa: E402
+from tests.test_lulia_alongside import _paper  # noqa: E402
 from tests.test_print_for_class import _roster, _sql  # noqa: E402
 from tests.test_scan_batches import API, _auth, _new_assignment, _new_class, _register  # noqa: E402
 
@@ -120,24 +120,8 @@ def test_the_note_names_the_class_when_nothing_waits_there():
     assert lw.build_note(MONDAY, True, [], [])["lines"] == ["Nothing is waiting for you."]
 
 
-def test_every_class_still_counts_for_the_drafts_lulia_may_prepare(two):
-    aid = _new_assignment(two["tid"], two["math"])
-    kids = _roster(two["t"], two["math"], [(n, f"M{n}") for n in range(1, 9)])
-    for n in range(1, 9):
-        _paper(aid, two["math"], kids[n], "5/16" if n < 5 else "5/8", earned=0 if n < 5 else 1)
-    _sql("UPDATE teachers SET lulia_checked_at = NULL WHERE teacher_id = %s::uuid", two["tid"])
-    conn = get_connection()
-    try:
-        view = lw.today_view(conn, two["tid"], now=datetime.now(timezone.utc), class_id=two["science"])
-    finally:
-        conn.close()
-    assert [m["class_id"] for m in view["mistakes"]] == [two["math"]]
-    assert "mistake" not in [i["kind"] for i in view["items"]]
-    assert "mistake" in [i["kind"] for i in _view(two["tid"], datetime.now(timezone.utc))["items"]]
-
-
 # ---------------------------------------------------------------------------
-# Sheets to print, and reteach
+# Sheets to print
 # ---------------------------------------------------------------------------
 def _mine(two, class_id):
     r = httpx.get(f"{API}/api/v1/assignments/mine", headers=_auth(two["t"]), timeout=20,
@@ -160,25 +144,10 @@ def test_the_scan_page_lists_the_sheets_of_the_open_class(two):
     assert _mine(two, _new_class(two["other"])) == {unfiled}             # never another teacher's, and none of a class not theirs
 
 
-def test_reteach_reads_the_papers_of_the_open_class_only(two):
+def test_retired_evidence_loop_routes_are_unavailable(two):
     aid = _new_assignment(two["tid"], two["math"])
-    _paper(aid, two["math"], two["math_kids"][1], "math said this")
-    _paper(aid, two["science"], two["science_kids"][1], "science said this")
-    _paper(aid, two["science"], two["science_kids"][2], "science said this")
-
-    def analyze(class_id=None, who=None):
-        return httpx.post(f"{API}/api/v1/evidence-loop/assignments/{aid}/analyze", headers=_auth(who or two["t"]), timeout=20,
-                          params={"class_id": class_id} if class_id else {})
-
-    science = analyze(two["science"]).json()
-    assert science["class_id"] == two["science"]
-    assert science["recommendation_json"]["class_need"]["students_needing_support"] == 2
-    assert "math said this" not in str(science)
-    own = analyze().json()                                               # no class named: the sheet's own
-    assert own["class_id"] == two["math"] and "science said this" not in str(own)
-    rows = _sql("SELECT class_id::text, COUNT(*) FROM misconception_events WHERE assignment_id = %s::uuid GROUP BY 1", aid)
-    assert dict(rows) == {two["math"]: 1, two["science"]: 2}             # one class's reading never wipes the other's
-    assert analyze(_new_class(two["other"])).status_code == 403
-    for class_id in (two["math"], two["science"]):
-        kept = misconception_analyzer.latest_reteach_recommendations(class_id, two["tid"])
-        assert [str(r["assignment_id"]) for r in kept] == [aid]
+    headers = _auth(two["t"])
+    response = httpx.post(f"{API}/api/v1/evidence-loop/assignments/{aid}/analyze", headers=headers, timeout=20)
+    assert response.status_code == 404
+    response = httpx.get(f"{API}/api/v1/evidence-loop/classes/{two['math']}/recommendations", headers=headers, timeout=20)
+    assert response.status_code == 404

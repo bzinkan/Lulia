@@ -197,7 +197,7 @@ def _load_plan(plan_id: str, teacher_id: str) -> dict:
         raise LookupError("Plan not found")
     if row["status"] != "suggested":
         raise PlanProblem("This week is already being built, so the preview can't change.")
-    return dict(row)
+    return {**row, "plan_data": week_materials.preview_without_retired_orders(row["plan_data"] or {})}
 
 
 def _save(plan_id: str, teacher_id: str, seen_revision: int, updates: dict) -> None:
@@ -283,7 +283,7 @@ THE TEACHER SAYS:
 Each day's sheets are its work_orders. Code makes and counts them, so never change them inside "days": list a sheet
 to add, drop, recount or reformat under "materials", only when the teacher asks for it. The kinds of sheet are
 warm_up (a short review sheet for the Warm-up), teacher_guide (the teacher's own page for direct instruction, with board
-pictures), worksheet, reteach (a step-by-step sheet for students who need another way in), challenge (a harder sheet on the
+pictures), worksheet, challenge (a harder sheet on the
 same skill), fluency (quick practice), student_slides, exit_ticket and quiz_test. A worksheet's format can be worksheet, morning_work or homework_packet. A "warm-up worksheet" is a warm_up, not a worksheet.
 {pacing_rule}
 If the request needs a different unit or standard, change nothing and say they can choose it under "What are we covering?".

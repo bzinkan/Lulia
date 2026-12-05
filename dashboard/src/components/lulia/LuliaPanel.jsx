@@ -16,7 +16,6 @@ const DOCK_FROM = 1280;         // narrower than this, the panel opens over the 
 const OPEN_FROM = 1440;         // wide enough to start open
 const QUESTIONS = [
   'Who is missing from my last stack?',
-  'What should I reteach this week?',
   'Which class needs a sheet for tomorrow?',
 ];
 
@@ -105,37 +104,6 @@ function AskBox() {
           {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
         </Primary>
       </form>
-      {error && <p role="alert" className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>}
-    </div>
-  );
-}
-
-function PrepareSwitch({ settings }) {
-  const lulia = useLulia();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  if (!settings) return null;
-
-  async function change(e) {
-    setBusy(true); setError(null);
-    try {
-      await lulia.saveSettings({ prepare_drafts: e.target.checked });
-    } catch (err) {
-      setError(problemText(err));
-    }
-    setBusy(false);
-  }
-
-  return (
-    <div className="space-y-1 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
-      <label className="flex items-center gap-2.5 min-h-[44px] text-[13.5px] font-extrabold cursor-pointer" style={{ color: 'var(--text-dark)' }}>
-        <input type="checkbox" checked={settings.prepare_drafts} disabled={busy} onChange={change} className="w-5 h-5" style={{ accentColor: '#38707B' }} />
-        Let Lulia prepare reteach drafts
-      </label>
-      <p className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
-        Off unless you turn it on. At most {settings.weekly_cap} drafts a week
-        {settings.prepare_drafts ? ` (${settings.used_this_week} so far)` : ''}. Nothing prints, files or counts as taught until you keep it.
-      </p>
       {error && <p role="alert" className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>}
     </div>
   );
@@ -245,7 +213,6 @@ export default function LuliaPanel() {
           <Quiet aria-pressed={usingSite} onClick={() => setUsingSite(true)}>Work with a site</Quiet>
         </div>}
         {browser && usingSite ? <BrowserTaskView key={browser.scope} /> : <AskBox />}
-        <PrepareSwitch settings={lulia.today?.settings} />
         <p className="text-[12.5px] pb-2" style={{ color: 'var(--text-mid)' }}>
           Lulia reads your classes and suggests. Printing, filing and changing a grade always take your tap.
         </p>

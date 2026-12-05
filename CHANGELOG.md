@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reteach has been retired from Grades, Lulia suggestions, Classroom recommendations, and automatic weekly materials. Old Reteach links open Grades. Billing is available from the account menu.
 - Create offers standard Lulia images or photorealistic Sunburst images. Generated student slides start with a tutorial and include worked examples in math or an opening reading in other subjects.
 - Teaching slides, student slides and Google Forms quizzes place instructional visuals alongside the learning or question they support.
 - The 🟧 Lulia bookmark imports visible assignment scores from an OptionC class gradebook. Choose the destination class, check student matches, scores, points, and dates, then import the assignments you want. Click the bookmark on an OptionC assignment entry page to fill grades from Lulia.

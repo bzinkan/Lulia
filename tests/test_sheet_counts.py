@@ -34,9 +34,9 @@ def test_whatever_the_planner_writes_the_sheets_have_the_classs_counts():
 
 def test_the_grade_decides_the_defaults_and_the_ceiling():
     assert sheet_counts.clean_counts(None, "5", "Mathematics") == {
-        "warm_up": 4, "worksheet": 10, "exit_ticket": 4, "quiz_test": 10, "student_slides": 8, "reteach": 6, "challenge": 4, "fluency": 12}
+        "warm_up": 4, "worksheet": 10, "exit_ticket": 4, "quiz_test": 10, "student_slides": 8, "challenge": 4, "fluency": 12}
     young = sheet_counts.clean_counts({"worksheet": 20}, "1", "Mathematics")
-    assert young == {"warm_up": 3, "worksheet": 8, "exit_ticket": 3, "quiz_test": 8, "student_slides": 6, "reteach": 5, "challenge": 3, "fluency": 8}
+    assert young == {"warm_up": 3, "worksheet": 8, "exit_ticket": 3, "quiz_test": 8, "student_slides": 6, "challenge": 3, "fluency": 8}
     assert sheet_counts.clean_counts({"worksheet": 24}, "5", "Math")["worksheet"] == 16         # the grade band's ceiling
     assert sheet_counts.clean_counts({"worksheet": "lots", "exit_ticket": 99}, "6", "Math")["exit_ticket"] == 5
     assert max(sheet_counts.choices("1", "Math")["worksheet"]) == 8 and max(sheet_counts.choices("6", "Math")["worksheet"]) == 24
@@ -111,7 +111,7 @@ def test_the_class_keeps_its_counts_and_a_preview_takes_them(monkeypatch):
     client = TestClient(app, headers=_auth(teacher))
     put = lambda body: client.put("/api/v1/next-week/class-settings", json={"class_id": class_id, **body})    # noqa: E731
     assert put({"question_counts": {"worksheet": 12}}).json()["question_counts"] == {"warm_up": 4,
-        "worksheet": 12, "exit_ticket": 4, "quiz_test": 10, "student_slides": 8, "reteach": 6, "challenge": 4, "fluency": 12}
+        "worksheet": 12, "exit_ticket": 4, "quiz_test": 10, "student_slides": 8, "challenge": 4, "fluency": 12}
     saved = put({"question_counts": {"exit_ticket": 3}}).json()
     assert saved["question_counts"]["worksheet"] == 12 and saved["question_counts"]["exit_ticket"] == 3      # one choice at a time
     assert put({"print_look": "ink_saver"}).json()["question_counts"]["worksheet"] == 12
