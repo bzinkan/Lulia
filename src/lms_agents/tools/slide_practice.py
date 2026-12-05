@@ -30,7 +30,7 @@ _MATH_STANDARD = re.compile(
     re.I,
 )
 _MATH_TOPIC = re.compile(
-    r"\b(?:arithmetic|algebra|geometry|integers?|place value|multiplication|division|"
+    r"\b(?:arithmetic|algebra|geometry|integers?|decimals?|place value|addition|subtraction|multiplication|division|"
     r"equivalent ratios?|linear equations?|coordinate planes?|percentages?|perimeter)\b",
     re.I,
 )

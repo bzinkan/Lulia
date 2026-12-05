@@ -50,6 +50,7 @@ class TurnRequest(BaseModel):
     template_id: Optional[str] = None       # for make / refine; slide_deck or student_slides for slides (Phase 130)
     question_count: Optional[int] = None
     illustrate_worksheet: bool = False
+    slide_image_style: Optional[Literal["standard", "photorealistic"]] = None
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
     shaped_like: Optional[str] = None       # make: a sheet whose structure the fresh one should match (shelf copy without source)
     diagram_id: Optional[str] = None        # diagram_activity: the library drawing to label online
@@ -139,6 +140,7 @@ async def post_turn(
             lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
             plan_id=str(req.plan_id) if req.plan_id else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
+            slide_image_style=req.slide_image_style,
             pictures=[str(p) for p in req.pictures or []],
         )
     except orch.CreateError as exc:

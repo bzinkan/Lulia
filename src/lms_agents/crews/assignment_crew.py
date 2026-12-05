@@ -1696,6 +1696,18 @@ def run_content_agent(
                 'for cover art, decorative pictures, arithmetic, scientific labels, or anything that can use '
                 'an existing structured visual. Describe the scene without numbers, letters, or the answer.\n'
             )
+    if work_order.get("delivery") == "student_slides" or work_order.get("google_quiz"):
+        worksheet_guidance += (
+            "- These questions will be shown on a screen. Include a structured visual on every question "
+            "whose reasoning depends on one, and wherever it materially helps students understand the question. "
+            "For example use an accurate science diagram, an evidence or story-sequence chart for reading, "
+            "a timeline for history, or a number line or graph for math. A student-facing visual must leave "
+            "the assessed answer blank. For one question with no structured visual where an observable scene "
+            "or object makes it easier to understand, optionally add a top-level "
+            '"instructional_image": {"question_number": 1, "description": "specific visible scene"}. '
+            "Keep its question answerable from the text alone. Never specify letters, labels, exact quantities, "
+            "the answer, invented maps, or decorative cover art for that image.\n"
+        )
     user = f"""Create educational content for the following assignment:
 
 TEMPLATE: {template_id}{shape_hint}{shape_ref_block}{step_block}
@@ -2855,6 +2867,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     # work order requests them; each becomes its own stored assignment row.
     accommodation_profiles = work_order.get("accommodation_versions", [])
     if accommodation_profiles:
+        from src.lms_agents.tools import slide_artwork, student_slide_lesson
         from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
         from src.lms_agents.tools.template_renderer import render_template
 
@@ -2869,9 +2882,15 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             if not profile:
                 log.warning(f"[Accommodation] Profile not found: {profile_id}")
                 continue
-            from src.lms_agents.tools.slide_artwork import carry_worksheet_artwork, text_model_content
-            modified = apply_modifications(text_model_content(content_output), profile, subject, grade)
-            carry_worksheet_artwork(content_output, modified)
+            modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade)
+            slide_artwork.carry_worksheet_artwork(content_output, modified)
+            if work_order.get("delivery") == "student_slides":
+                if cover := slide_artwork.encoded_art(content_output):
+                    modified[slide_artwork.FIELD] = cover
+                try:
+                    student_slide_lesson.refresh(content_output, modified, work_order)
+                except Exception as exc:  # noqa: BLE001 - preserve the accommodation when the lesson service is unavailable
+                    log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
             from src.lms_agents.tools.sheet_looks import meta_from
             mod_student = render_template(template_id, modified, answer_key=False, theme=theme, meta=meta_from(work_order))
             mod_key = render_template(template_id, modified, answer_key=True, theme=theme, meta=meta_from(work_order))

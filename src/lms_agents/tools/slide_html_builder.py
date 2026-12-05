@@ -332,6 +332,11 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
 
+def _art_col(art: str) -> str:
+    return (f'<div class="vcol"><img alt="Instructional illustration" '
+            f'src="data:image/jpeg;base64,{art}" style="width:100%;max-height:100%;object-fit:contain"></div>') if art else ""
+
+
 _VIEWBOX_RE = re.compile(r'viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"')
 WIDE_DIAGRAM = 3.2   # width / height past which a diagram (a chain of boxes) goes under the text
 
@@ -447,7 +452,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         slides.append(slide)
 
     # Title
-    from src.lms_agents.tools.slide_artwork import encoded_art
+    from src.lms_agents.tools.slide_artwork import encoded_art, question_art, teaching_art
     art = encoded_art(content)
     cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
              'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
@@ -501,7 +506,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
         bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
-        vcol = _visual_col(t.get("visual"))
+        vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t))
         text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"      # slides that are not a lesson (Phase 130)
         body = (f'<div class="wrap">{_chip(label, chip_meta)}'
@@ -533,7 +538,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     for q in questions:
         n = q.get("question_number")
         prompt = _esc(q.get("question_text") or "")
-        vcol = _visual_col(q.get("visual"), reveal=teacher, task=True)
+        vcol = _visual_col(q.get("visual"), reveal=teacher, task=True) or _art_col(question_art(content, n))
         if teacher:
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:

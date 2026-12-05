@@ -136,8 +136,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
         # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
         # The class's level and the textbook lesson it is for stay too (Phase 132).
-        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "no_standards",
-                                                      "level", "textbook_lesson")
+        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count",
+                                                      "no_standards", "slide_image_style", "google_quiz", "level", "textbook_lesson")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),

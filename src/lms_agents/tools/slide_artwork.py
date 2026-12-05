@@ -10,6 +10,9 @@ import re
 MODEL = "gpt-image-2.6-sunburst"
 FIELD = "slide_artwork"
 WORKSHEET_FIELD = "worksheet_artwork"
+QUESTION_FIELD = "question_artwork"
+TUTORIAL_FIELD = "tutorial_artwork"
+TEACHING_FIELD = "teaching_artwork"
 log = logging.getLogger(__name__)
 _JPEG_DATA = re.compile(r"[A-Za-z0-9+/]+={0,2}\Z")
 
@@ -20,44 +23,88 @@ def encoded_art(content: dict | None, field: str = FIELD) -> str:
                      and _JPEG_DATA.fullmatch(value)) else ""
 
 
-def worksheet_image_request(content: dict) -> dict | None:
+def image_description(value) -> str:
+    return " ".join(value.split()) if isinstance(value, str) and 16 <= len(value.strip()) <= 320 else ""
+
+
+def worksheet_image_request(content: dict, *, digital: bool = False) -> dict | None:
     """Accept a specific image for a question with room for an illustration."""
     from src.lms_agents.tools.fraction_worksheet import uses_fraction_layout
 
     brief = content.get("instructional_image")
-    if not isinstance(brief, dict) or uses_fraction_layout(content):
+    if not isinstance(brief, dict) or (not digital and uses_fraction_layout(content)):
         return None
     number, description = brief.get("question_number"), brief.get("description")
-    if type(number) is not int or not isinstance(description, str) or not 16 <= len(description.strip()) <= 320:
+    if type(number) is not int or not (description := image_description(description)):
         return None
     question = next((q for q in content.get("questions") or [] if isinstance(q, dict)
                      and str(q.get("question_number")) == str(number)), {})
-    if not question.get("question_text") or question.get("visual"):
+    if not (question.get("question_text") or question.get("text")) or question.get("visual"):
         return None
     return {"question_number": number, "description": description.strip()}
 
 
+def question_art(content: dict, number) -> str:
+    brief = worksheet_image_request(content, digital=True)
+    if brief and str(brief["question_number"]) == str(number):
+        return encoded_art(content, QUESTION_FIELD) or encoded_art(content, WORKSHEET_FIELD)
+    return ""
+
+
+TEACHING_IMAGE_RULE = (
+    'When a real scene, object, setting, or historical reconstruction strengthens the instruction and an exact diagram '
+    'is not needed, add an "image_description" to the most useful teach slide without a structured visual. Describe '
+    'one specific scene with no text, labels, maps, exact measurements, or answers. Use structured diagrams, '
+    'charts, timelines, and mathematical models whenever accuracy depends on the details.'
+)
+
+
+def teaching_art(content: dict, slide: dict) -> str:
+    art = content.get(TEACHING_FIELD)
+    if (isinstance(art, dict) and not slide.get("visual")
+            and art.get("description") == image_description(slide.get("image_description"))):
+        return encoded_art(art, "image")
+    return ""
+
+
+def make_teaching_art(work_order: dict, content: dict) -> dict:
+    """Illustrate the first suitable teaching slide, using the chosen cover style."""
+    for slide in content.get("deck", {}).get("teach") or []:
+        if not isinstance(slide, dict) or slide.get("visual"):
+            continue
+        if description := image_description(slide.get("image_description")):
+            image = make_cover_art(work_order["teacher_id"], description,
+                                   image_style=work_order.get("slide_image_style"), instructional=True)
+            return {"description": description, "image": image} if image else {}
+    return {}
+
+
 def text_model_content(content: dict) -> dict:
-    return {key: value for key, value in content.items() if key not in {FIELD, WORKSHEET_FIELD}}
+    from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
+
+    media = {FIELD, WORKSHEET_FIELD, QUESTION_FIELD, TUTORIAL_FIELD, TEACHING_FIELD, LESSON_FIELD}
+    return {key: value for key, value in content.items() if key not in media}
 
 
 def carry_worksheet_artwork(original: dict, revised: dict) -> None:
     """Keep the illustration only while its original question still uses it."""
     revised.pop(WORKSHEET_FIELD, None)
+    revised.pop(QUESTION_FIELD, None)
     revised.pop("instructional_image", None)
-    art = encoded_art(original, WORKSHEET_FIELD)
-    brief = worksheet_image_request(original)
-    if not art or not brief or not worksheet_image_request({**revised, "instructional_image": brief}):
+    artwork = {field: art for field in (WORKSHEET_FIELD, QUESTION_FIELD) if (art := encoded_art(original, field))}
+    brief = worksheet_image_request(original, digital=True)
+    if not artwork or not brief or not worksheet_image_request({**revised, "instructional_image": brief}, digital=True):
         return
     number = str(brief["question_number"])
     previous = next(q for q in original["questions"] if isinstance(q, dict) and str(q.get("question_number")) == number)
     updated = next(q for q in revised["questions"] if isinstance(q, dict) and str(q.get("question_number")) == number)
     if previous.get("question_text") == updated.get("question_text"):
         revised["instructional_image"] = brief
-        revised[WORKSHEET_FIELD] = art
+        revised.update(artwork)
 
 
-def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False) -> str:
+def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, image_style: str | None = None,
+                   instructional: bool = False) -> str:
     if not (topic and os.environ.get("OPENAI_API_KEY")):
         return ""
     try:
@@ -75,12 +122,19 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False) -> s
         )
         job = ("Create a clear teaching illustration of the described scene to place beside a worksheet question."
                if printable else "Create one polished editorial illustration for the cover of a school lesson.")
+        if not printable and image_style == "photorealistic":
+            job = "Create one photorealistic photograph for the cover of a school lesson."
+            style = "Use natural lighting, realistic materials and a simple composition, like a school textbook photograph."
+        if instructional:
+            medium = "photorealistic photograph" if image_style == "photorealistic" else "clear educational illustration"
+            job = f"Create one {medium} that students can observe while learning. Focus on the requested subject."
+            style += " For a historical setting recreate the stated place and period. Avoid modern objects unless requested."
         result = OpenAI(timeout=75, max_retries=0).images.generate(
             model=MODEL, n=1, size="1024x1024", quality="high", prompt=(
                 job + " Depict recognizable objects with clear shapes. " + style +
                 " Use a square, composed scene "
                 "with a quiet background. No letters, text, numerals, equations, labels, student likenesses, "
-                "answers or watermarks. The subject of the illustration is: " + topic
+                "answers or watermarks. The subject of the image is: " + topic
             ),
         )
         with Image.open(io.BytesIO(base64.b64decode(result.data[0].b64_json))) as image:
@@ -101,7 +155,8 @@ def ensure_saved_cover(teacher_id: str, row: dict) -> dict:
     content = row.get("content_json") or {}
     if encoded_art(content) or not content.get("questions"):
         return row
-    artwork = make_cover_art(teacher_id, content.get("title") or row.get("title"))
+    artwork = make_cover_art(teacher_id, content.get("title") or row.get("title"),
+                             image_style=(row.get("work_order") or {}).get("slide_image_style"))
     if not artwork:
         return row
     with transaction() as cur:

@@ -126,3 +126,13 @@ test('one press makes a worksheet or slides, as Create’s first screen would', 
     }
   }
 });
+
+test('both types of slides can explicitly request the Sunburst photo style or the standard style', () => {
+  for (const slides of ['slide_deck', 'student_slides']) {
+    for (const imageStyle of ['photorealistic', 'standard']) {
+      assert.deepEqual(choiceTurn({ kind: 'slides', slides, imageStyle }, true),
+        { template_id: slides, google: 'slides', slide_image_style: imageStyle });
+    }
+  }
+  assert.deepEqual(choiceTurn({ kind: 'worksheet', imageStyle: 'photorealistic' }, true), {});
+});

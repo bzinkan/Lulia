@@ -176,7 +176,7 @@ def _common_code(content: dict) -> str | None:
 def _keep_artwork(content: dict, new_content: dict, moved: dict[int, int]) -> None:
     """The sheet's illustration belongs to one question: it follows it, or goes when that question
     was removed or reworded. ``moved`` maps untouched questions to their new numbers."""
-    from src.lms_agents.tools.slide_artwork import WORKSHEET_FIELD
+    from src.lms_agents.tools.slide_artwork import QUESTION_FIELD, WORKSHEET_FIELD
     brief = content.get("instructional_image")
     if not isinstance(brief, dict):
         return
@@ -184,6 +184,7 @@ def _keep_artwork(content: dict, new_content: dict, moved: dict[int, int]) -> No
     if number is None:
         new_content.pop("instructional_image", None)
         new_content.pop(WORKSHEET_FIELD, None)
+        new_content.pop(QUESTION_FIELD, None)
     else:
         new_content["instructional_image"] = {**brief, "question_number": number}
 
@@ -335,6 +336,11 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     work_order = _work_order_from_row(source)
     template_id = source.get("output_template_id") or work_order.get("output_template_id") or "worksheet"
     theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
+    from src.lms_agents.tools import student_slide_lesson
+    try:
+        student_slide_lesson.refresh(source["content_json"], content, work_order, client=client)
+    except ValueError as exc:
+        raise EditProblem(str(exc)) from exc
     views = render_views(template_id, content, rubric, theme, work_order=work_order)
     new_work_order = {**work_order, "work_order_id": f"EDIT-{source_id[:8]}-{uuid4().hex[:6]}",
                       "output_template_id": template_id, "question_count": len(content["questions"]),

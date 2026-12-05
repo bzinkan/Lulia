@@ -1,5 +1,6 @@
 """A sheet as student slides for Chromebooks, and once a lesson in Next Week (Phase 85)."""
 import io
+import json
 import uuid
 
 from src.lms_agents.tools import day_shape
@@ -60,6 +61,133 @@ def test_a_deck_or_a_fixed_copy_has_no_student_slides():
     import pytest
     with pytest.raises(StudentSlidesUnavailable):
         build_student_slides_bytes(_row(content_json={"title": "Fixed", "questions": []}), pictures=False)
+
+
+def test_math_tutorial_and_parallel_examples_precede_their_questions_in_both_formats():
+    from src.lms_agents.tools.slide_answers import template_questions
+    from src.lms_agents.tools.student_slides import drive_variant, slides_key, student_slides_html
+
+    content = {**CONTENT, "student_slide_lesson": {
+        "tutorial": ["Use the signs of the coordinates to find the quadrant."],
+        "examples": {"1": ["Try (3, 4). Both values are positive, so it is in Quadrant I."],
+                     "2": ["From (1, 0) to (1, 5), count 5 spaces up."]},
+    }}
+    row = _row(content_json=content)
+    raw, count = build_student_slides_bytes(row, pictures=False)
+    slides = _texts(raw)
+    expected = ["Lesson tutorial", "Worked example", "Question 1", "Worked example", "Question 2"]
+    assert count == 8
+    assert all(label in slide for label, slide in zip(expected, slides[2:7], strict=True))
+    html, preview_count = student_slides_html(row)
+    assert preview_count == count
+    assert html.index("Lesson tutorial") < html.index("Try (3, 4)") < html.index("Question 1")
+    assert html.index("Question 1") < html.index("count 5 spaces up") < html.index("Question 2")
+    assert "Quadrant II" not in html and "Quadrant II" not in " ".join(slides)
+    assert [question.number for question in template_questions(raw, [1, 2])] == [1, 2]
+    legacy = {**row, "content_json": CONTENT}
+    assert drive_variant(row) != drive_variant(legacy) and len(drive_variant(row)) <= 16
+    assert slides_key("sheet", row) != slides_key("sheet", legacy)
+
+
+def test_non_math_shows_reading_then_tutorial_then_questions_in_both_formats():
+    from src.lms_agents.tools.student_slides import student_slides_html
+
+    content = {**CONTENT, "passage": None, "student_slide_lesson": {
+        "reading": {"title": "Water moves downhill", "paragraphs": ["Water carries some loose soil as it moves."]},
+        "tutorial": ["Look for the cause and its effect."],
+        "examples": {"1": ["This example should not appear in science."]},
+    }}
+    row = _row(content_json=content, work_order={"grade_level": "5", "subject": "Science"})
+    raw, count = build_student_slides_bytes(row, pictures=False)
+    slides = _texts(raw)
+    assert count == 6 and "Water moves downhill" in slides[1] and "Lesson tutorial" in slides[2]
+    assert "Question 1" in slides[3] and "Question 2" in slides[4]
+    html, preview_count = student_slides_html(row)
+    assert preview_count == count and html.index("Water moves downhill") < html.index("Lesson tutorial") < html.index("Question 1")
+    assert "This example should not appear" not in html and "This example should not appear" not in " ".join(slides)
+
+
+def test_the_lesson_writer_retries_a_copied_problem_and_never_sends_the_answer_key(monkeypatch):
+    from contextlib import nullcontext
+
+    from src.lms_agents.crews import assignment_crew
+    from src.lms_agents.tools import google_integration_sync, roster_privacy, student_slide_lesson
+
+    example = ["Which quadrant contains (3, 4)?", "Both coordinates are positive, so it is in Quadrant I."]
+    name = 'Ari "J" Lee'
+    questions = [{"question_number": 1, "question_text": f"{name} marks (-4, 2). What quadrant is it in?",
+                  "answer": "Quadrant II"}]
+    responses = iter([
+        {"tutorial": ["Look at the signs."], "examples": {"1": ["Which quadrant contains (-4, 2)?", "Quadrant II."]}},
+        {"tutorial": ["Look at the signs."], "examples": {"1": example}},
+    ])
+    seen = []
+
+    def call(_client, _model, system, user, **kwargs):
+        seen.append((system, user))
+        return json.dumps(next(responses))
+
+    roster = roster_privacy.Roster([{"class_id": "class", "class_number": 1, "display_name": name}])
+    monkeypatch.setattr(google_integration_sync, "transaction", lambda: nullcontext(None))
+    monkeypatch.setattr(roster_privacy, "load_roster", lambda *_: roster)
+    monkeypatch.setattr(assignment_crew, "_call_claude", call)
+    lesson = student_slide_lesson.write({"teacher_id": "teacher", "subject": "Mathematics", "grade_level": 6},
+                                      {"questions": questions}, client=object())
+    assert lesson == {"tutorial": ["Look at the signs."], "examples": {"1": example}}
+    assert len(seen) == 2
+    assert all("Quadrant II" not in user and 'a student marks' in user and 'Ari' not in user for _, user in seen)
+
+
+def test_a_false_equation_in_a_worked_example_is_rejected():
+    from src.lms_agents.tools.student_slide_lesson import _lesson
+
+    raw = {"tutorial": ["Combine the two groups."], "examples": {"1": ["Combine 3 and 4.", "3 + 4 = 9"]}}
+    assert _lesson(raw, {"1": "What is 5 + 6?"}, math=True, need_reading=False) == {}
+    raw["examples"]["1"] = ["3+4", "3 + 4 = 7"]
+    assert _lesson(raw, {"1": "What is the sum of 3 and 4?"}, math=True, need_reading=False) == {}
+
+
+def test_decimals_without_a_standard_still_get_math_slides():
+    from src.lms_agents.tools.slide_practice import uses_math_work
+
+    assert uses_math_work({"title": "Adding and subtracting decimals"},
+                          {"subject": "General", "no_standards": True})
+
+
+def test_the_science_lesson_writer_only_adds_a_reading_when_one_is_missing(monkeypatch):
+    from src.lms_agents.crews import assignment_crew
+    from src.lms_agents.tools import student_slide_lesson
+
+    order = {"teacher_id": "teacher", "subject": "Science", "grade_level": 5}
+    content = {"questions": [{"question_number": 1, "question_text": "What happens when rain hits loose soil?"}]}
+    reading = {"title": "Moving soil", "paragraphs": ["Rain can carry loose soil downhill."]}
+    lesson = {"reading": reading, "tutorial": ["Find what caused the soil to move."]}
+    monkeypatch.setattr(student_slide_lesson, "_hide_source", lambda _teacher, source: source)
+    monkeypatch.setattr(assignment_crew, "_call_claude", lambda *args, **kwargs: json.dumps(lesson))
+    assert student_slide_lesson.write(order, content, client=object()) == lesson
+    assert student_slide_lesson.write(order, {**content, "passage": {"title": "My reading", "text": "Keep this."}},
+                                      client=object()) == {"tutorial": lesson["tutorial"]}
+
+
+def test_a_lesson_is_kept_on_an_instruction_edit_and_refreshed_for_different_questions(monkeypatch):
+    from src.lms_agents.tools import student_slide_lesson as lesson
+
+    work_order = {"delivery": "student_slides"}
+    saved = {"tutorial": ["Look at the signs."]}
+    original = {**CONTENT, lesson.FIELD: saved}
+    calls = []
+
+    def write(_work_order, content, *, client):
+        calls.append(content["questions"])
+        return {"tutorial": ["Count the spaces."]}
+
+    monkeypatch.setattr(lesson, "write", write)
+    revised = {**CONTENT, "instructions": "Read before you type."}
+    lesson.refresh(original, revised, work_order)
+    assert revised[lesson.FIELD] == saved and calls == []
+    revised["questions"] = [CONTENT["questions"][1]]
+    lesson.refresh(original, revised, work_order)
+    assert revised[lesson.FIELD] == {"tutorial": ["Count the spaces."]} and calls == [revised["questions"]]
 
 
 def test_student_slides_come_once_a_lesson_beside_the_worksheet():

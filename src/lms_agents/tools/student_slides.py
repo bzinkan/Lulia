@@ -3,9 +3,10 @@
 Brian gives his class a slides assignment in Google Classroom, separate from the
 worksheet, that students work through on their Chromebooks. This turns any sheet's
 stored content into that file with no model call: a cover with a box for the
-student's name and the directions, the reading passage when there is one, one slide
-a question with its drawing and a box to type the answer in, and a last slide that
-says to turn it in. It never carries an answer. Students type; nothing is dragged.
+student's name and the directions, the reading and tutorial when supplied, one
+slide a question with its drawing and a box to type the answer in, and a last
+slide that says to turn it in. Math examples use separate practice problems.
+Students type; nothing is dragged.
 
 The file is a PowerPoint; "Save to Google Slides" uploads it to the teacher's Drive,
 where Google turns it into Google Slides for Classroom's "Make a copy for each student".
@@ -19,17 +20,21 @@ import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
-from src.lms_agents.tools.slide_artwork import encoded_art
+from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, encoded_art, question_art
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
+from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
 from src.lms_agents.tools.assignment_pptx import (
-    CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL, _answer_box, _place_picture, _size_for, _textbox, add_math_work,
+    CORAL, GREY, INK, PPTX_MIME, SLIDE_H, SLIDE_W, TEAL,
+    _answer_box, _place_art, _place_picture, _size_for, _textbox, add_math_work,
 )
 
 log = logging.getLogger(__name__)
 
 LAYOUT = 1                 # raise when the layout changes, so cached files are built again
 PASSAGE_CHARS = 900        # about what one slide holds at a readable size
+LESSON_LAYOUT_OFFSET = 10
+ARTWORK_LAYOUT_OFFSET = 20
 
 
 # Told to the writer after the Topic, so every question can be answered by typing. Never shown to a teacher
@@ -119,7 +124,27 @@ def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
     content = row.get("content_json") or {}
+    if content.get(LESSON_FIELD):
+        layout += LESSON_LAYOUT_OFFSET
+    if encoded_art(content, TUTORIAL_FIELD) or any(
+        question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
+    ):
+        layout += ARTWORK_LAYOUT_OFFSET
     return layout + practice.MATH_STUDENT_LAYOUT_OFFSET if practice.uses_math_work(content, row.get("work_order") or {}) else layout
+
+
+def _lesson(parts: dict, row: dict, math: bool) -> tuple[dict | None, list[str], dict]:
+    lesson = (row.get("content_json") or {}).get(LESSON_FIELD) or {}
+    passage = parts.get("passage") or (None if math else lesson.get("reading"))
+    return passage, lesson.get("tutorial") or [], (lesson.get("examples") or {}) if math else {}
+
+
+def _lesson_text(lines: list[str]) -> list[tuple]:
+    return [(line, _size_for(line, ((65, 28), (110, 24), (999, 20))), False, INK) for line in lines]
+
+
+def _html_art(art: str, label: str) -> str:
+    return f'<img alt="{label}" src="data:image/jpeg;base64,{art}" style="object-fit:contain">' if art else ""
 
 
 def drive_variant(row: dict) -> str:
@@ -179,7 +204,7 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math:
     if parts.get("word_bank"):
         _textbox(cover, 0.6, 5.9, cover_width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
 
-    passage = parts.get("passage")
+    passage, tutorial, examples = _lesson(parts, row, math_work)
     if passage and passage.get("paragraphs"):
         for chunk in _passage_chunks(passage["paragraphs"]):
             slide = prs.slides.add_slide(blank)
@@ -188,23 +213,39 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math:
             paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
             _textbox(slide, 0.6, 0.9, width, SLIDE_H - 1.3, paragraphs)
 
+    def teaching_slide(label: str, lines: list[str], art: str = "") -> None:
+        page = prs.slides.add_slide(blank)
+        _band(page, prs, label)
+        text_w = width * 0.56 if art else width
+        _textbox(page, 0.6, 1.05, text_w, SLIDE_H - 1.55, _lesson_text(lines))
+        if art:
+            _place_art(page, art, 0.9 + text_w, 1.05, width - text_w - 0.3, SLIDE_H - 1.55)
+
+    content = row["content_json"]
+    if tutorial:
+        teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD))
     for q in questions:
+        if example := examples.get(str(q.get("number"))):
+            teaching_slide("Worked example", example)
         slide = prs.slides.add_slide(blank)
         _band(slide, prs, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
         text = q.get("text") or ""
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
+        scene = question_art(content, q.get("number"))
         if math_work:
-            text_w = practice.math_prompt_width(width, text, picture is not None)
+            text_w = practice.math_prompt_width(width, text, bool(picture or scene))
             layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
             question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
         else:
-            text_w = width * (0.55 if picture else 1.0)
+            text_w = width * (0.55 if picture or scene else 1.0)
             size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
             question_height = 3.4
         _textbox(slide, 0.6, 0.9, text_w, question_height, [(text, size, False, INK)])
         if picture:
             _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height)
+        elif scene:
+            _place_art(slide, scene, 0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         if math_work:
             add_math_work(slide, layout, legacy=legacy_math == "steps")
         else:
@@ -250,7 +291,7 @@ def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
 def student_slides_html(row: dict) -> tuple[str, int]:
     """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
     preview on the material's page (Phase 105): the same parts in the same places, drawings
-    in colour, never an answer. No model; a diagram may be drawn once by the Mermaid browser."""
+    in colour. No model; a diagram may be drawn once by the Mermaid browser."""
     from html import escape
 
     from src.lms_agents.tools import sheet_looks as looks
@@ -305,20 +346,35 @@ def student_slides_html(row: dict) -> tuple[str, int]:
         cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
     slide(cover)
 
-    passage = parts.get("passage")
+    passage, tutorial, examples = _lesson(parts, row, math_work)
     if passage and passage.get("paragraphs"):
         for chunk in _passage_chunks(passage["paragraphs"]):
             paragraphs = [(passage.get("title") or "Reading", 24, True, INK)] if chunk[0][0] == 1 else []
             paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
             slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(paragraphs)), "Read")
 
+    def teaching_slide(label: str, lines: list[str], art: str = "") -> None:
+        text_w = width * 0.56 if art else width
+        inner = _html_box(0.6, 1.05, text_w, SLIDE_H - 1.55, _html_text(_lesson_text(lines)))
+        if art:
+            inner += _html_box(0.9 + text_w, 1.05, width - text_w - 0.3, SLIDE_H - 1.55,
+                               _html_art(art, "Illustration for this lesson"), "ss-pic")
+        slide(inner, label)
+
+    content = row["content_json"]
+    if tutorial:
+        teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD))
     for q in questions:
+        if example := examples.get(str(q.get("number"))):
+            teaching_slide("Worked example", example)
         drawing = ""
         if q.get("visual"):
             try:
                 drawing = render_visual(q["visual"]) or ""
             except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
+        if not drawing:
+            drawing = _html_art(question_art(content, q.get("number")), "Illustration for this question")
         text = q.get("text") or ""
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(drawing))

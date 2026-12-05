@@ -860,6 +860,7 @@ async def run_turn(
     file: str | None = None,
     google: str | None = None,
     illustrate_worksheet: bool = False,
+    slide_image_style: str | None = None,
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
     upload: dict | None = None,
@@ -873,6 +874,8 @@ async def run_turn(
     try:
         thread = load_thread(cur, teacher_id, thread_id) if thread_id else new_thread(teacher_id, None)
         ctx = thread["context"]
+        if slide_image_style in ("standard", "photorealistic"):
+            ctx["slide_image_style"] = slide_image_style
 
         # 1. Context: the class (request wins, then the thread's), the teacher's state.
         cls = load_class(cur, teacher_id, class_id or thread.get("class_id"))
@@ -1491,8 +1494,12 @@ async def run_turn(
                 payload["question_count"] = int(count)
                 slide_total = topic_deck.plan(wanted, int(count) if asked_count else None, plain=plain)["total"]
                 payload.update(deck_from="topic", slide_count=wanted, count_asked=bool(asked_count), original_prompt=topic)
+            if slides in create_slides.KINDS and ctx.get("slide_image_style"):
+                payload["slide_image_style"] = ctx["slide_image_style"]
             if tid == "worksheet" and illustrate_worksheet:
                 payload["illustrate_worksheet"] = True
+            if ctx.get("google") == "form" and not slides:
+                payload["google_quiz"] = True
             if picture_notes:       # what the teacher showed, in words, for the writer (Phase 144)
                 payload["picture_notes"] = picture_notes
             if prepared:      # Lulia is preparing this one: it counts for nothing until kept

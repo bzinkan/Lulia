@@ -194,6 +194,16 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     from src.lms_agents.tools import slide_artwork
 
     student_slides = wo.get("delivery") == "student_slides"
+    slide_lesson = {}
+    if student_slides:
+        from src.lms_agents.tools import student_slide_lesson
+
+        @in_thread
+        def _teach():
+            with _usage(wo, aid):
+                return student_slide_lesson.write(eff_wo, best["content"])
+
+        slide_lesson = await step.run("teach-student-slides", _teach)
     worksheet_image = None
     if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
         worksheet_image = slide_artwork.worksheet_image_request(best["content"])
@@ -203,13 +213,35 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
         @in_thread
         def _illustrate():
-            return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image))
+            return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image),
+                                                image_style=wo.get("slide_image_style"))
 
         if cover := await step.run("illustrate-material", _illustrate):
             if worksheet_image:
                 best["content"][slide_artwork.WORKSHEET_FIELD] = cover
             else:
                 slide_cover = cover
+
+    digital_question = (slide_artwork.worksheet_image_request(best["content"], digital=True)
+                        if student_slides or wo.get("google_quiz") else None)
+    tutorial_scene = slide_lesson.get("image_description")
+    if digital_question or tutorial_scene:
+        @in_thread
+        def _illustrate_instruction():
+            pictures = {}
+            targets = {
+                slide_artwork.QUESTION_FIELD: digital_question["description"] if digital_question else None,
+                slide_artwork.TUTORIAL_FIELD: tutorial_scene,
+            }
+            for field, scene in targets.items():
+                if scene and (picture := slide_artwork.make_cover_art(
+                        wo["teacher_id"], scene, image_style=wo.get("slide_image_style"), instructional=True)):
+                    pictures[field] = picture
+            return pictures
+
+        digital_images = await step.run("illustrate-instruction", _illustrate_instruction)
+    else:
+        digital_images = {}
 
     # Phase 3: render the worksheet HTML. The student view and the answer key are
     # rendered as SEPARATE steps — each is a large Gemini call, and the two
@@ -238,6 +270,9 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     fmt_key = await step.run("format-key", _format_key)
     if slide_cover:
         best["content"][slide_artwork.FIELD] = slide_cover
+    if slide_lesson:
+        best["content"][student_slide_lesson.FIELD] = slide_lesson
+    best["content"].update(digital_images)
     format_output = {
         "student_html": fmt_student.get("student_html", ""),
         "answer_key_html": fmt_key.get("answer_key_html", ""),

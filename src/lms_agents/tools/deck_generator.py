@@ -31,6 +31,7 @@ from src.lms_agents.crews.assignment_crew import SONNET, _CONTENT_STATIC_RULES, 
 from src.lms_agents.tools.assignment_refiner import _constraints_block, _work_order_from_row, pack_constraints
 from src.lms_agents.tools import deck_check, deck_patch
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.slide_artwork import TEACHING_IMAGE_RULE
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS
 
 log = logging.getLogger(__name__)
@@ -87,7 +88,7 @@ RULES
 6. The grade band constraints below are authoritative for slide text and the objective (notes are exempt): sentence ceiling, banned terms, banned contexts.
 7. practice_notes covers at most 6 questions, one sentence each, keyed by question_number as a string.
 8. Output ONLY the JSON object. No preamble, no markdown fences, no commentary.
-"""
+""" + "\n" + TEACHING_IMAGE_RULE
 
 
 def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision_notes: list[str] | None = None) -> tuple[list[dict], str]:
@@ -389,6 +390,8 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         deck = new_content["deck"]
         if cover:
             new_content[slide_artwork.FIELD] = cover
+        if teaching_art := slide_artwork.make_teaching_art(work_order, new_content):
+            new_content[slide_artwork.TEACHING_FIELD] = teaching_art
 
     from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
     from src.lms_agents.tools.slide_html_builder import deck_slides

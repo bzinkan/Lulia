@@ -732,7 +732,8 @@ def nothing_changed(old: dict, new: dict, diff: Diff) -> bool:
 
     def rest(content: dict) -> str:
         return json.dumps({k: v for k, v in text_model_content(content).items()
-                           if k != "questions" and v not in (None, "", [], {})}, sort_keys=True, default=str)
+                           if k not in ("questions", "instructional_image") and v not in (None, "", [], {})},
+                          sort_keys=True, default=str)
 
     return rest(old) == rest(new)
 
@@ -1143,9 +1144,14 @@ def refine_assignment(
         if checked_ref:
             entry["source_ref"] = checked_ref
     theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
-    if template_id == "worksheet":
-        from src.lms_agents.tools.slide_artwork import carry_worksheet_artwork
+    from src.lms_agents.tools.slide_artwork import QUESTION_FIELD, carry_worksheet_artwork
+    if template_id == "worksheet" or content.get(QUESTION_FIELD):
         carry_worksheet_artwork(content, new_content)
+    from src.lms_agents.tools import student_slide_lesson
+    try:
+        student_slide_lesson.refresh(content, new_content, work_order, client=client)
+    except ValueError as exc:
+        raise RefineUnavailable(str(exc)) from exc
     views = render_views(template_id, new_content, rubric, theme, work_order=work_order)
 
     new_work_order = dict(work_order)

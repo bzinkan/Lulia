@@ -105,6 +105,10 @@ export const SLIDE_KINDS = [
   { id: 'slide_deck', label: 'Slides to teach from', hint: 'You show them to the class' },
   { id: 'student_slides', label: 'Slides students fill in', hint: 'An assignment they type into' },
 ];
+export const SLIDE_IMAGE_STYLES = [
+  { id: 'standard', label: 'Standard Lulia images' },
+  { id: 'photorealistic', label: 'Photorealistic Sunburst images' },
+];
 const ON_FIRST_SCREEN = new Set(['worksheet', 'slide_deck', 'student_slides']);
 
 /** What More lists: everything else to make, Google's own only when Google Drive is on. */
@@ -121,7 +125,9 @@ export function choiceTurn(choice, driveOn) {
   if (!choice || choice.kind === 'worksheet') return {};
   if (choice.kind === 'slides') {
     if (!SLIDE_KINDS.some((k) => k.id === choice.slides)) return null;
-    return { template_id: choice.slides, ...(driveOn ? { google: 'slides' } : {}) };
+    const style = SLIDE_IMAGE_STYLES.find((item) => item.id === choice.imageStyle)?.id;
+    return { template_id: choice.slides, ...(driveOn ? { google: 'slides' } : {}),
+      ...(style ? { slide_image_style: style } : {}) };
   }
   const item = itemFor(choice.kind);
   if (!item || ON_FIRST_SCREEN.has(item.id)) return {};
