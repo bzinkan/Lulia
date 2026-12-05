@@ -27,6 +27,7 @@ import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
 import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
 import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
+import YearDue from '@/components/next-week/YearDue';
 import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
@@ -1066,6 +1067,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           </p>
         )}
         <DrivePacingOffer offer={focus?.drive_pacing} disabled={planningBusy} onUsed={() => setFocusRefresh(n => n + 1)} />
+        <YearDue classId={activeClassId} due={focus?.year_due} disabled={planningBusy} onWritten={() => setFocusRefresh(n => n + 1)} />
 
         {focus && (
           <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">

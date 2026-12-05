@@ -13,7 +13,7 @@ export function keepsItsPlace(pathname = '') {
 // What of an address says which part of a page is showing. Everything else names something of the class before.
 const PART_OF_PAGE = {
   '/calendar': ['week', 'view'],
-  '/curriculum': ['tab'],
+  '/curriculum': ['tab', 'view'],
   '/grades': ['view'],
   '/next-week': ['week'],
 };

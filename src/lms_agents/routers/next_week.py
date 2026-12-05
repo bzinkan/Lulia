@@ -475,6 +475,10 @@ def next_week_focus(
                    if item["source"] is None or (item["source"] == "suggested" and item["keys"])} if matches["hmh"] else set()
         options["pacing"] = {**pacing, "standards": lesson_standards.public(str(class_id), teacher_id)["standards"],
                              "hmh_open": len(waiting & {day["lesson_id"] for day in pacing["days"]})}
+    # A week that reaches past the lessons written so far names the year's next unit, whose lessons come first.
+    from src.lms_agents.tools import year_plan
+    if school_dates and (due := year_plan.due(str(class_id), teacher_id, pacing["days"] if pacing else None)):
+        options["year_due"] = due
     from src.lms_agents.tools.google_integration_sync import drive_pacing_offer
     if offer := drive_pacing_offer(teacher_id, str(class_id), week_start):
         options["drive_pacing"] = offer
