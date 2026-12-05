@@ -89,12 +89,42 @@ export function fixLabel(fix, year) {
 
 /** The units not written yet, as the server takes them back: in order, with their days and side of the test. */
 export function waitingUnits(year) {
-  return (year?.units || []).filter(unit => !unit.written).map(unit => ({ key: unit.key, days: unit.days, after_test: unit.after_test }));
+  return (year?.units || []).filter(unit => !unit.written)
+    .map(unit => ({ key: unit.key, days: unit.days, after_test: unit.after_test, review: Boolean(unit.review_of) }));
+}
+
+/** The fewest and most days a unit not written yet may have: a review of a unit taught earlier may be short. */
+export function unitDayRange(unit) {
+  return unit?.review || unit?.review_of ? { min: 1, max: 10 } : { min: 3, max: 60 };
 }
 
 /** One more or one fewer day for a unit not written yet. */
 export function stepUnit(units, key, step) {
-  return units.map(unit => (unit.key === key ? { ...unit, days: Math.max(3, Math.min(60, unit.days + step)) } : unit));
+  return units.map(unit => {
+    if (unit.key !== key) return unit;
+    const { min, max } = unitDayRange(unit);
+    return { ...unit, days: Math.max(min, Math.min(max, unit.days + step)) };
+  });
+}
+
+/**
+ * Where a review of the unit `key` can wait in the year (Phase 166): after any other unit still to come before the
+ * test, or after the test. It starts after the last of them, so the review comes late in the year.
+ */
+export function reviewPlaces(units, key, hasTest = true) {
+  const before = (units || []).filter(unit => !unit.written && !unit.after_test && unit.key !== key);
+  const options = before.map(unit => ({ id: `after:${unit.key}`, label: `After ${unit.name}` }));
+  if (!options.length) options.push({ id: 'next', label: 'Next' });
+  if (hasTest) options.push({ id: 'after_test', label: 'After the test' });
+  const last = before.length ? `after:${before[before.length - 1].key}` : 'next';
+  return { options, initial: last };
+}
+
+/** What Already taught will do to a unit, said before the teacher presses it. */
+export function taughtText(unit) {
+  const n = (unit?.codes || []).length;
+  const marks = n ? `Its ${n === 1 ? 'standard is' : `${n} standards are`} marked taught, and it` : 'It';
+  return `${marks} leaves the units still to come, so the units after it move up.`;
 }
 
 /** A unit moved up or down among the units on its side of the test. */
@@ -138,6 +168,9 @@ export function unitStatus(unit) {
     return `${unit.lessons.length} lessons written${longer}`;
   }
   if (unit.beyond) return 'Past the last day of school';
+  if (unit.review_of) {
+    return `A review of ${unit.review_of}, taught earlier. ${unit.state === 'next' ? 'Its lessons are written when Next Week reaches it, or now.' : 'Lulia writes its lessons when its turn comes.'}`;
+  }
   const mine = (unit.lessons || []).length;
   if (unit.mine && mine) {
     const what = unit.from_hmh ? `${mine} HMH ${mine === 1 ? 'lesson' : 'lessons'}` : `Your ${mine} ${mine === 1 ? 'lesson' : 'lessons'}`;
