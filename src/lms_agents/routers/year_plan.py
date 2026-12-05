@@ -83,6 +83,14 @@ class WriteUnitRequest(BaseModel):
     today: date | None = None
 
 
+class TaughtRequest(BaseModel):
+    class_id: UUID
+    taught: bool = True
+    review_days: int = Field(0, ge=0, le=year_plan.MAX_REVIEW_UNIT_DAYS)
+    review_place: str | None = Field(None, max_length=120)
+    today: date | None = None
+
+
 def _today(asked: date | None) -> date:
     """The teacher's own date, within a day of the server's: their Friday evening is the server's Saturday."""
     server = date.today()
@@ -146,6 +154,14 @@ def post_unit(req: AddUnitRequest, teacher_id: str = Depends(require_teacher)):
 def post_unit_lessons(request: Request, key: str, req: WriteUnitRequest, teacher_id: str = Depends(require_teacher)):
     """Write the next unit's lessons now. One model call."""
     return _run(year_plan.write_unit, str(req.class_id), teacher_id, key[:80], _today(req.today))
+
+
+@router.put("/units/{key}/taught")
+def put_unit_taught(key: str, req: TaughtRequest, teacher_id: str = Depends(require_teacher)):
+    """Already taught (Phase 166): the unit's standards are marked taught and it leaves the units still to come, with a
+    review of it later when asked for; ``taught`` False puts it back. No model call."""
+    return _run(year_plan.mark_taught, str(req.class_id), teacher_id, key[:80], req.taught, _today(req.today),
+                review_days=req.review_days, review_place=req.review_place)
 
 
 @router.get("/unit-options")

@@ -52,8 +52,12 @@ function Curriculum() {
   const [tab, setTabState] = useState(TABS.includes(asked) ? asked : 'plan');
   // My Plan shows its lessons and units, or the rest of the year (Phase 164); the choice is kept in the address.
   const [view, setViewState] = useState(params.get('view') === 'year' ? 'year' : 'lessons');
+  // Lessons and units stays on the page under The year, so it reads the plan again when it is shown: a unit marked
+  // taught or a lesson ticked on The year changes what it lists (Phase 166).
+  const [lessonsShown, setLessonsShown] = useState(0);
   function setView(next) {
     setViewState(next);
+    if (next !== 'year') setLessonsShown(n => n + 1);
     const url = new URL(window.location.href);
     if (next === 'year') url.searchParams.set('view', 'year'); else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);      // null so the router knows this address too
@@ -439,7 +443,7 @@ function Curriculum() {
       )}
       {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={addUnit} />}
       <div hidden={view === 'year'}>
-      <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={() => addUnit(null)} />
+      <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={() => addUnit(null)} shown={lessonsShown} />
 
       {loading && (
         <div className="flex items-center justify-center py-12" role="status" aria-label="Loading your curriculum">
