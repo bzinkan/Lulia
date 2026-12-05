@@ -17,7 +17,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from src.lms_agents.routers.google_integration_sync import service_errors
 from src.lms_agents.tools import google_connections as connections
@@ -100,18 +99,19 @@ async def _save_student_slides(teacher_id: str, aid: str, row: dict, deck: bool,
     lock_key = f"student-slides:{aid}:{row.get('version')}:{variant}"
     subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
     drive_session = (await exports.api_for(teacher_id, "drive"), subject)
-    conn = await run_in_threadpool(_student_slides_lock, lock_key)
+    conn = await exports.finish_receipt_call(_student_slides_lock, lock_key,
+                                             release_on_cancel=lambda lease: lease.close())
     try:
         # Another request may have completed the upload while we rendered.
         if not again:
-            found = await asyncio.to_thread(exports.existing, teacher_id, "slides", subject=subject, assignment_id=aid,
-                                             variant=variant, version=row.get("version"), conn=conn)
+            found = await exports.finish_receipt_call(exports.existing, teacher_id, "slides", subject=subject,
+                                                      assignment_id=aid, variant=variant, version=row.get("version"), conn=conn)
             if found:
                 return {"kind": "slides", "url": found["url"], "existing": True}
         result = await exports.upload_office_file(teacher_id, "slides", name, data, assignment_id=aid, variant=variant,
                                                   version=row.get("version"), drive_session=drive_session, receipt_conn=conn)
     finally:
-        await asyncio.to_thread(conn.close)
+        await exports.finish_receipt_call(conn.close)
     await asyncio.to_thread(record_event, "drive_save", assignment_id=aid, teacher_id=teacher_id,
                             made="student_slides", variant="chromebook")
     result.pop("file_id", None)
@@ -157,10 +157,13 @@ def _class_sheet(req: ExportRequest, teacher_id: str) -> tuple[bytes, str]:
     from src.lms_agents.tools import sheet_codes
     from src.lms_agents.tools.office_sheets import class_list_xlsx, gradebook_xlsx
     class_id = str(req.class_id)
+    if req.sheet == "missing":
+        from src.lms_agents.routers.gradebook import missing_work_snapshot, render_missing_workbook
+
+        with closing(get_connection()) as conn:
+            snapshot = missing_work_snapshot(conn, teacher_id, class_id, req.term_id)
+        return render_missing_workbook(*snapshot)
     with closing(get_connection()) as conn:
-        if req.sheet == "missing":
-            from src.lms_agents.routers.gradebook import missing_workbook
-            return missing_workbook(conn, teacher_id, class_id, req.term_id)
         cls, roster, papers, overall = _gradebook_data(conn, class_id, teacher_id)
         students = sheet_codes.roster(conn, class_id) if req.sheet == "class_list" else None
 

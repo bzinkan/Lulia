@@ -76,11 +76,13 @@ async def scan_actor(
     return {"teacher_id": await require_teacher(request, creds), "device_id": None}
 
 
-def _assert_class_owner(conn, class_id: str, teacher_id: str) -> None:
-    cur = conn.cursor()
-    cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s::uuid", (str(class_id),))
-    row = cur.fetchone()
-    cur.close()
+def _assert_class_owner(conn, class_id: str, teacher_id: str, *, lock: bool = False) -> None:
+    query = "SELECT teacher_id FROM classes WHERE class_id = %s::uuid"
+    if lock:
+        query += " FOR NO KEY UPDATE"
+    with conn.cursor() as cur:
+        cur.execute(query, (str(class_id),))
+        row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Class not found")
     assert_owner_or_403(teacher_id, row[0])
@@ -292,13 +294,15 @@ def _prepare_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn
         row["status"] = "complete"
 
     with closing(_pool_get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-        if body.student_count and not sheet_codes.roster(conn, class_id):
-            for number in range(1, body.student_count + 1):
-                cur.execute(
-                    "INSERT INTO students (class_id, class_number, active) VALUES (%s::uuid, %s, true) "
-                    "ON CONFLICT (class_id, class_number) DO UPDATE SET active = true",
-                    (class_id, number),
-                )
+        if body.student_count:
+            _assert_class_owner(conn, class_id, teacher_id, lock=True)
+            if not sheet_codes.roster(conn, class_id):
+                for number in range(1, body.student_count + 1):
+                    cur.execute(
+                        "INSERT INTO students (class_id, class_number, active) VALUES (%s::uuid, %s, true) "
+                        "ON CONFLICT (class_id, class_number) DO UPDATE SET active = true",
+                        (class_id, number),
+                    )
             conn.commit()
         reason = sheet_codes.print_block(row)
         if reason and row.get("output_template_id") == "own_sheet":     # a teacher's own sheet prints only with codes
@@ -324,11 +328,14 @@ def _prepare_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn
 def _record_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn, coded: bool, cached) -> None:
     from src.lms_agents.tools.assignment_events import record as record_event
 
-    with closing(_pool_get_connection()) as conn:
-        record_event("pdf", assignment_id=aid, teacher_id=teacher_id, conn=conn, variant="student",
-                     download=bool(body.download), cached=cached, coded=coded,
-                     print_kind=body.kind if coded else "plain", class_id=class_id)
-        lulia_watchers.touch_quietly(conn, teacher_id)
+    try:
+        with closing(_pool_get_connection()) as conn:
+            record_event("pdf", assignment_id=aid, teacher_id=teacher_id, conn=conn, variant="student",
+                         download=bool(body.download), cached=cached, coded=coded,
+                         print_kind=body.kind if coded else "plain", class_id=class_id)
+            lulia_watchers.touch_quietly(conn, teacher_id)
+    except Exception as exc:  # Monitoring cannot undo a completed print.
+        log.warning("[scan] print receipt metrics unavailable for %s: %s", aid, exc)
 
 
 @router.post("/assignments/{assignment_id}/print")

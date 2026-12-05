@@ -1,6 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 
 from fastapi import FastAPI
 import httpx
@@ -163,8 +163,10 @@ def test_parallel_worksheet_renders_keep_their_own_theme(monkeypatch):
     assert "--t-primary: #059669" in green.result()
 
 
-@pytest.mark.parametrize("class_print", [False, True])
-def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, class_print):
+@pytest.mark.parametrize("class_print,metrics_checkout_fails,metadata_checkout_fails", [
+    (False, False, False), (True, False, False), (True, True, False), (False, False, True),
+])
+def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, class_print, metrics_checkout_fails, metadata_checkout_fails):
     from src.lms_agents.routers import scan_batches
     from src.lms_agents.tools import lulia_watchers, sheet_codes, storage
 
@@ -172,8 +174,14 @@ def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, cla
            "file_paths": {"student_html": "<p>Question</p>"}, "output_template_id": "worksheet"}
     class_id = "00000000-0000-4000-a000-000000000003"
     leases, steps = [], []
+    handed_off = False
+    publication_attempted = False
 
     def lookup():
+        if metrics_checkout_fails and handed_off:
+            raise RuntimeError("pool exhausted after PDF storage")
+        if metadata_checkout_fails and "render" in steps:
+            raise RuntimeError("pool exhausted before PDF metadata")
         lease = Connection(row)
         leases.append(lease)
         return lease
@@ -193,13 +201,18 @@ def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, cla
         return pdf, {"pages": 1, "name_rect": None, "name_rects": {}, "tops": {}}
 
     def upload(*args, **kwargs):
+        nonlocal publication_attempted
+        publication_attempted = True
+        assert not metadata_checkout_fails, "must not publish a PDF without scan metadata"
         assert all(lease.closed for lease in leases)
         steps.append("upload")
 
     def presign(*args, **kwargs):
-        expected = ["reserve", "render", "upload", "commit"]
+        nonlocal handed_off
+        expected = ["reserve", "render", "commit", "upload"]
         assert steps == (["commit"] + expected if class_print else expected)
         assert all(lease.closed for lease in leases)
+        handed_off = True
         return "https://example.test/coded.pdf"
 
     monkeypatch.setattr(Connection, "commit", lambda self: steps.append("commit"), raising=False)
@@ -222,8 +235,12 @@ def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, cla
                 response = await client.post(f"/assignments/{MATERIAL}/print", json={"class_id": class_id, "kind": "master"})
             else:
                 response = await client.get(f"/assignments/{MATERIAL}/coded-pdf")
-            assert response.status_code == 200
-            assert response.json()["pdf_url"] == "https://example.test/coded.pdf"
+            if metadata_checkout_fails:
+                assert response.status_code == 502
+                assert not publication_attempted and not handed_off
+            else:
+                assert response.status_code == 200
+                assert response.json()["pdf_url"] == "https://example.test/coded.pdf"
 
     asyncio.run(request())
 
@@ -340,3 +357,119 @@ def test_pdf_draft_revalidates_version_and_destination_after_render_before_uploa
         asyncio.run(google_integration_sync.create_draft(TEACHER, MATERIAL, "course", "Title", "pdf"))
     assert exc.value.code == "material_changed"
     assert steps == ["render", "recheck", "release"]
+
+
+@pytest.mark.parametrize("pause_at", ["acquire", "record"])
+def test_cancelling_student_slides_joins_the_lease_worker(monkeypatch, pause_at):
+    from src.lms_agents.tools import slide_artwork, student_slides
+
+    entered, finish = Event(), Event()
+    lease = Connection(None)
+
+    def hold_connection():
+        entered.set()
+        assert finish.wait(3)
+        assert not lease.closed, "the worker still owns this database connection"
+
+    def acquire(key):
+        if pause_at == "acquire":
+            hold_connection()
+        return lease
+
+    def persist(*args, conn, **kwargs):
+        assert conn is lease
+        if pause_at == "record":
+            hold_connection()
+
+    class Drive:
+        async def json(self, *args, **kwargs):
+            return {"id": "private-document"}
+
+    async def drive_api(*args):
+        return Drive()
+
+    monkeypatch.setattr(google_exports, "_student_slides_lock", acquire)
+    monkeypatch.setattr(google_exports.exports, "existing", lambda *args, **kwargs: None)
+    monkeypatch.setattr(google_exports.exports, "drive_subject", lambda teacher: "account")
+    monkeypatch.setattr(google_exports.exports, "api_for", drive_api)
+    monkeypatch.setattr(google_exports.exports, "_record", persist)
+    monkeypatch.setattr(slide_artwork, "ensure_saved_cover", lambda teacher, row: row)
+    monkeypatch.setattr(student_slides, "drive_variant", lambda row: "chromebook")
+    monkeypatch.setattr(student_slides, "student_slides_bytes", lambda *args: b"pptx")
+
+    async def cancel_request():
+        requested = asyncio.create_task(google_exports._save_student_slides(
+            TEACHER, MATERIAL, {"title": "Slides", "version": 2}, False, again=False,
+        ))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            requested.cancel()
+            await asyncio.wait({requested}, timeout=0.05)
+            assert not requested.done(), "cancellation returned before the database worker finished"
+            assert not lease.closed
+        finally:
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await requested
+        assert lease.closed
+
+    asyncio.run(cancel_request())
+
+
+
+def test_drive_missing_work_releases_the_snapshot_lease_before_writing_xlsx(monkeypatch):
+    from src.lms_agents.routers import gradebook
+    from src.lms_agents.tools import office_sheets
+
+    lease = Connection({"name": "Example class"})
+    class_id = "00000000-0000-4000-a000-000000000003"
+    rows = [{"assignment": "Reading"}]
+
+    def write(name, snapshot, term):
+        assert lease.closed
+        assert (name, snapshot, term) == ("Example class", rows, "Fall")
+        return b"xlsx"
+
+    monkeypatch.setattr(google_exports, "get_connection", lambda: lease)
+    monkeypatch.setattr(gradebook, "_class", lambda *args: {"name": "Example class"})
+    monkeypatch.setattr(gradebook, "_term", lambda *args: ([], {"name": "Fall"}))
+    monkeypatch.setattr(gradebook.gb, "load", lambda *args: {"fixture": "snapshot"})
+    monkeypatch.setattr(gradebook.gb, "missing_rows", lambda snapshot: rows)
+    monkeypatch.setattr(office_sheets, "missing_work_xlsx", write)
+    request = google_exports.ExportRequest(kind="sheet", sheet="missing", class_id=class_id)
+    assert google_exports._class_sheet(request, TEACHER) == (b"xlsx", "Example class missing work - Fall")
+
+
+def test_print_checks_empty_roster_under_authorized_class_lock(monkeypatch):
+    from src.lms_agents.routers import scan_batches
+    from src.lms_agents.tools import sheet_codes
+
+    row = {"teacher_id": TEACHER, "status": "complete", "name": "Example class"}
+    lease = Connection(row)
+    class_id = "00000000-0000-4000-a000-000000000003"
+    seeded, locked = [], False
+
+    def owner(conn, requested_class, teacher, *, lock=False):
+        nonlocal locked
+        assert (conn, requested_class, teacher, lock) == (lease, class_id, TEACHER, True)
+        locked = True
+
+    def roster(conn, requested_class):
+        assert locked
+        return []
+
+    def query(self, sql, params):
+        if "INSERT INTO students" in sql:
+            assert locked
+            seeded.append(params[1])
+
+    monkeypatch.setattr(scan_batches, "_print_source", lambda *args: row)
+    monkeypatch.setattr(scan_batches, "_pool_get_connection", lambda: lease)
+    monkeypatch.setattr(scan_batches, "_assert_class_owner", owner)
+    monkeypatch.setattr(sheet_codes, "roster", roster)
+    monkeypatch.setattr(sheet_codes, "print_block", lambda row: None)
+    monkeypatch.setattr(Connection, "commit", lambda self: None, raising=False)
+    monkeypatch.setattr(Cursor, "execute", query)
+    body = scan_batches.PrintIn(class_id=class_id, kind="master", student_count=2)
+    scan_batches._prepare_class_print(MATERIAL, class_id, TEACHER, body)
+    assert seeded == [1, 2]

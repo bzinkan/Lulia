@@ -80,10 +80,8 @@ def class_gradebook(class_id: UUID, term_id: Optional[str] = None, teacher_id: s
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def missing_workbook(conn, teacher_id: str, class_id: str, term_id: Optional[str]) -> tuple[bytes, str]:
-    """(the Excel file, its name) for the class's missing work in the term the page shows,
-    built from the same cells as the Missing card (``gb.missing_rows``). No model."""
-    from src.lms_agents.tools.office_sheets import missing_work_xlsx
+def missing_work_snapshot(conn, teacher_id: str, class_id: str, term_id: Optional[str]) -> tuple[str, list[dict], str | None]:
+    """Read the same missing-work rows the teacher sees for the selected term."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cls = _class(cur, class_id, teacher_id)
@@ -91,16 +89,22 @@ def missing_workbook(conn, teacher_id: str, class_id: str, term_id: Optional[str
     finally:
         cur.close()
     rows = gb.missing_rows(gb.load(conn, teacher_id, class_id, term))
-    name = cls.get("name") or "Class"
-    title = f"{name} missing work" + (f" - {term['name']}" if term else "")
-    return missing_work_xlsx(name, rows, term["name"] if term else None), title
+    return cls.get("name") or "Class", rows, term["name"] if term else None
+
+
+def render_missing_workbook(name: str, rows: list[dict], term_name: str | None) -> tuple[bytes, str]:
+    """Render the workbook from the detached snapshot."""
+    from src.lms_agents.tools.office_sheets import missing_work_xlsx
+
+    title = f"{name} missing work" + (f" - {term_name}" if term_name is not None else "")
+    return missing_work_xlsx(name, rows, term_name), title
 
 
 @router.get("/classes/{class_id}/missing.xlsx")
 def missing_excel(class_id: UUID, term_id: Optional[str] = None, teacher_id: str = Depends(require_teacher),
                   conn=Depends(get_db)):
     """Who is missing what, as an Excel file: one row a missing piece of work, and a tab by student."""
-    data, title = missing_workbook(conn, teacher_id, str(class_id), term_id)
+    data, title = render_missing_workbook(*missing_work_snapshot(conn, teacher_id, str(class_id), term_id))
     file_name = re.sub(r"[^A-Za-z0-9 _.-]+", " ", title).strip()[:80] or "missing work"
     return Response(data, media_type=XLSX_MIME, headers={"Content-Disposition": f'attachment; filename="{file_name}.xlsx"'})
 
