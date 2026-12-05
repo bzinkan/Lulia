@@ -102,7 +102,7 @@ class ClassroomAggregation(TestCase):
 
         _, data, recs = run_fake_io(sync._read_classroom(FakeAPI(), {"external_id": "course"}, date(2026, 11, 24)))
         self.assertEqual(data["assignments"][0]["counts"], {"graded": 5, "below_70": 2})
-        self.assertEqual([rec["kind"] for rec in recs], ["upcoming", "reteach"])
+        self.assertEqual([rec["kind"] for rec in recs], ["upcoming", "performance"])
         self.assertNotIn("unexpected-identifier", repr((data, recs)))
         self.assertNotIn("Fractions", sync.planner_note("upcoming", {}))
 

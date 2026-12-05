@@ -16,8 +16,20 @@ ALL = PIECES + [
     {"group": "Independent Activities", "title": f"Challenge: {TITLE}", "component": "Differentiation: Challenge"},
     {"group": "Answer Keys", "title": f"Fluency: {TITLE} - Answer Key", "component": "Differentiation: Fluency"},
 ]
-OWN = ["warm_up", "worksheet", "reteach", "challenge", "exit_ticket"]
+OWN = ["warm_up", "worksheet", "challenge", "exit_ticket"]
 COUNTS = sheet_counts.clean_counts(None, "6", "Mathematics")
+
+
+def test_retired_reteach_is_ignored_in_textbook_matches_and_existing_plans():
+    assert "reteach" not in textbook_sheets.kinds_for(ALL)
+    assert textbook_sheets.of_lesson({"hmh_own": ["reteach", "challenge"]}) == ["challenge"]
+    assert "reteach" not in COUNTS
+    older = _week(hmh_own=["reteach", "challenge"])
+    older[0]["work_orders"] = [{"output_template_id": "reteach"}, {"output_template_id": "challenge"}]
+    active = week_materials.without_retired_orders(older)
+    assert _kinds(active)[0] == ["challenge"]
+    assert _kinds(older)[0] == ["reteach", "challenge"]
+    assert "reteach" not in week_materials.named("add a reteach worksheet on Monday")
 
 
 def _units():
@@ -97,11 +109,11 @@ def test_a_lesson_of_two_hmh_lessons_has_each_days_own_sheets():
 # ---------------------------------------------------------------------------
 def test_the_weeks_sheets_follow_hmhs_list_whatever_pack_setup_ticks():
     settled = day_shape.settle_materials(_week(), ["student_slides"], COUNTS)
-    assert _kinds(settled) == [["warm_up", "worksheet", "reteach", "challenge", "student_slides", "exit_ticket"],
+    assert _kinds(settled) == [["warm_up", "worksheet", "challenge", "student_slides", "exit_ticket"],
                                ["warm_up", "exit_ticket"],        # the lesson's second day shares its sheets
                                []]                                # a test day has no sheets of the textbook's
     counts = {o["output_template_id"]: o["question_count"] for o in settled[0]["work_orders"]}
-    assert counts == {"warm_up": 4, "worksheet": 10, "reteach": 6, "challenge": 4, "student_slides": 8, "exit_ticket": 4}
+    assert counts == {"warm_up": 4, "worksheet": 10, "challenge": 4, "student_slides": 8, "exit_ticket": 4}
     assert all("hmh_covers" not in d for d in settled)
     again = day_shape.settle_materials(settled, ["student_slides"], COUNTS)
     assert _kinds(again) == _kinds(settled)                       # settling twice adds nothing
@@ -117,19 +129,19 @@ def test_a_class_that_uses_hmhs_own_gets_no_such_sheet():
 def test_a_second_hmh_lesson_in_one_calendar_lesson_gets_its_sheets_too():
     week = _week()[:2]
     week[1]["pacing_lesson"]["textbook"] = {"label": "Lesson 2"}
-    assert _kinds(day_shape.settle_materials(week, ["worksheet"], COUNTS))[1] == ["warm_up", "worksheet", "reteach", "challenge", "exit_ticket"]
+    assert _kinds(day_shape.settle_materials(week, ["worksheet"], COUNTS))[1] == ["warm_up", "worksheet", "challenge", "exit_ticket"]
 
 
 def test_a_teacher_can_drop_one_and_it_stays_dropped():
     days = day_shape.settle_materials(_week(), ["worksheet"], COUNTS)
     changes = week_materials.clean_changes([{"day": "mon", "kind": "challenge", "do": "drop"}], "take the challenge sheet off Monday", days, {"mon"})
     dropped = day_shape.settle_materials(week_materials.apply(days, changes), ["worksheet"], COUNTS)
-    assert "challenge" not in _kinds(dropped)[0] and "reteach" in _kinds(dropped)[0]
+    assert "challenge" not in _kinds(dropped)[0] and "worksheet" in _kinds(dropped)[0]
     assert week_materials.described(days, dropped) == "Took the challenge sheet off Monday."
 
 
 @pytest.mark.parametrize("message, kinds", [
-    ("add a reteach sheet on Tuesday", {"reteach"}), ("add a reteach on Tuesday", {"reteach"}), ("a re-teach worksheet", {"reteach"}),
+    ("add a reteach sheet on Tuesday", set()), ("add a reteach on Tuesday", set()), ("a re-teach worksheet", {"worksheet"}),
     ("do a reteach of fractions", set()), ("make Wednesday more of a challenge", set()), ("add a challenge worksheet", {"challenge"}),
     ("add an enrichment page", {"challenge"}), ("a fluency page for Friday", {"fluency"}), ("add a worksheet", {"worksheet"}),
 ])
@@ -139,12 +151,12 @@ def test_the_words_a_teacher_uses(message, kinds):
 
 def test_any_class_can_ask_for_one_by_message():
     days = [{"day": "mon", "topic": "Sums", "standards": ["5.NF.1"], "work_orders": []}]
-    changes = week_materials.clean_changes([{"day": "mon", "kind": "reteach", "do": "add", "questions": 40}],
-                                           "add a reteach sheet with 40 questions on Monday", days, {"mon"})
+    changes = week_materials.clean_changes([{"day": "mon", "kind": "challenge", "do": "add", "questions": 40}],
+                                           "add a challenge sheet with 40 questions on Monday", days, {"mon"})
     out = day_shape.settle_materials(week_materials.apply(days, changes), ["quiz_test"], COUNTS)
-    order = next(o for o in out[0]["work_orders"] if o["output_template_id"] == "reteach")
-    assert order["question_count"] == 12                          # held to what a sheet of its kind prints
-    assert "reteach (" in plan_reviser._prompts({"daily_plans": []}, [], "x", set(), {"standards": []}, "")[1]
+    order = next(o for o in out[0]["work_orders"] if o["output_template_id"] == "challenge")
+    assert order["question_count"] == 8                          # held to what a sheet of its kind prints
+    assert "challenge (" in plan_reviser._prompts({"daily_plans": []}, [], "x", set(), {"standards": []}, "")[1]
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +166,7 @@ def test_the_planner_is_told_lulias_sheets_and_nothing_of_the_publishers():
     ref = {"date": "2026-12-07", "title": "L1", "objective": "L1", "kind": "lesson", "period_number": 1, "estimated_periods": 1,
            "book_pages": "129–132", "hmh_own": list(OWN), "textbook": {"title": TITLE}, "i_can": "I can add."}
     day = pacing_week.pacing_model_days({"mon": ref}, lambda t: t)["mon"]
-    assert "from_textbook" not in day and len(day["lulia_sheets"]) == 5 and day["lulia_sheets"][2].startswith("reteach sheet (")
+    assert "from_textbook" not in day and len(day["lulia_sheets"]) == 4 and day["lulia_sheets"][2].startswith("challenge sheet (")
     assert day["title"] == TITLE and day["objective"] == "I can add."      # the facts are what the week is planned from
     assert "129" not in json.dumps(day) and "HMH" not in json.dumps(day)
     plain = pacing_week.pacing_model_days({"mon": {**ref, "hmh_own": []}}, lambda t: t)["mon"]
@@ -165,14 +177,14 @@ def test_each_sheet_is_built_as_a_worksheet_with_its_own_job():
     data = {"daily_plans": day_shape.settle_materials(_week(), ["worksheet"], COUNTS), "day_shape": {"counts": COUNTS}}
     built = planning_crew._build_plan_work_orders("12345678-plan", data, "class", "teacher", "Mathematics", "6")
     by_kind = {b["template"]: b for b in built if b["day"] == "mon"}
-    assert list(by_kind) == ["warm_up", "worksheet", "reteach", "challenge", "exit_ticket"]
-    reteach, challenge, sheet = (by_kind[k]["work_order"] for k in ("reteach", "challenge", "worksheet"))
-    assert reteach["output_template_id"] == challenge["output_template_id"] == sheet["output_template_id"] == "worksheet"
-    assert (reteach["sheet_job"], reteach["question_count"], reteach["difficulty_distribution"]) == ("reteach", 6, {"easy": 4, "medium": 2, "hard": 0})
+    assert list(by_kind) == ["warm_up", "worksheet", "challenge", "exit_ticket"]
+    challenge, sheet = (by_kind[k]["work_order"] for k in ("challenge", "worksheet"))
+    assert challenge["output_template_id"] == sheet["output_template_id"] == "worksheet"
+    assert challenge["sheet_job"] == "challenge"
     assert (challenge["question_count"], challenge["difficulty_distribution"]) == (4, {"easy": 0, "medium": 1, "hard": 3})
     assert "sheet_job" not in sheet and all(b["fresh"] for b in built)
     assert all(b["work_order"]["own_of_textbook"] for b in built if b["day"] != "wed")
-    assert reteach["topic"].startswith(TITLE) and "I can add fractions." in reteach["topic"]
+    assert challenge["topic"].startswith(TITLE) and "I can add fractions." in challenge["topic"]
     other = {"daily_plans": day_shape.settle_materials(_week(hmh_own=[]), ["worksheet"], COUNTS), "day_shape": {"counts": COUNTS}}
     assert all("own_of_textbook" not in b["work_order"] and "sheet_job" not in b["work_order"]
                for b in planning_crew._build_plan_work_orders("12345678-plan", other, "class", "teacher", "Mathematics", "6"))
@@ -181,7 +193,6 @@ def test_each_sheet_is_built_as_a_worksheet_with_its_own_job():
 def test_the_writer_is_told_the_job_and_to_write_it_all_itself():
     block = textbook_sheets.writer_block({"sheet_job": "challenge", "own_of_textbook": True})
     assert "same grade-level content" in block and "Never copy" in block and '": Challenge"' in block
-    assert "never print the word Reteach" in textbook_sheets.writer_block({"sheet_job": "reteach"})
     assert textbook_sheets.writer_block({}) == "" and textbook_sheets.writer_block({"sheet_job": "nonsense"}) == ""
     warm = textbook_sheets.writer_block({"own_of_textbook": True})
     assert "THIS SHEET'S JOB" not in warm and "Never copy" in warm
@@ -189,8 +200,8 @@ def test_the_writer_is_told_the_job_and_to_write_it_all_itself():
 
 def test_the_job_reaches_the_writers_prompt(monkeypatch):
     from tests.test_topic_boundary import MATCHED, WO, _content_prompt
-    reteach = _content_prompt(monkeypatch, {**WO, "sheet_job": "reteach", "own_of_textbook": True}, MATCHED)["user"]
-    assert "a second way into the TOPIC" in reteach and "WRITE IT ALL YOURSELF" in reteach
+    challenge = _content_prompt(monkeypatch, {**WO, "sheet_job": "challenge", "own_of_textbook": True}, MATCHED)["user"]
+    assert "deeper thinking about the TOPIC" in challenge and "WRITE IT ALL YOURSELF" in challenge
     plain = _content_prompt(monkeypatch, dict(WO), MATCHED)["user"]
     assert "THIS SHEET'S JOB" not in plain and "WRITE IT ALL YOURSELF" not in plain
 
@@ -205,11 +216,11 @@ def test_made_again_it_keeps_its_job():
 
 
 def test_counts_for_the_new_sheets_are_the_classes():
-    assert (COUNTS["reteach"], COUNTS["challenge"], COUNTS["fluency"]) == (6, 4, 12)
+    assert (COUNTS["challenge"], COUNTS["fluency"]) == (4, 12)
     young = sheet_counts.clean_counts(None, "1", "Mathematics")
-    assert (young["reteach"], young["challenge"], young["fluency"]) == (5, 3, 8)
-    settled = day_shape.settle_materials(_week(), ["worksheet"], {**COUNTS, "reteach": 8})
-    assert next(o for o in settled[0]["work_orders"] if o["output_template_id"] == "reteach")["question_count"] == 8
+    assert (young["challenge"], young["fluency"]) == (3, 8)
+    settled = day_shape.settle_materials(_week(), ["worksheet"], {**COUNTS, "challenge": 6})
+    assert next(o for o in settled[0]["work_orders"] if o["output_template_id"] == "challenge")["question_count"] == 6
     assert sheet_counts.for_order({"output_template_id": "challenge"}, "challenge", COUNTS) == 4
 
 
@@ -230,7 +241,7 @@ def test_the_choice_is_kept_on_the_class():
     assert client.get(f"/api/v1/textbook/classes/{class_id}").json()["hmh_use"] == "lulia"
     assert client.get("/api/v1/next-week/focus", params={"class_id": class_id}).json()["class_settings"]["hmh_use"] == "lulia"
     kept = put(question_counts={"reteach": 8, "challenge": 5})
-    assert kept.status_code == 200 and kept.json()["question_counts"]["reteach"] == 8 and kept.json()["hmh_use"] == "lulia"
+    assert kept.status_code == 200 and kept.json()["question_counts"]["challenge"] == 5 and "reteach" not in kept.json()["question_counts"] and kept.json()["hmh_use"] == "lulia"
     assert put(question_counts={"challenge": 99}).status_code == 422 and put(hmh_use="theirs").status_code == 422
     assert put(hmh_use="print").json()["hmh_use"] == "print"
     assert TestClient(app, headers=_auth(other)).put(
@@ -242,7 +253,7 @@ def test_nothing_of_hmhs_pages_is_kept_or_sent():
     piece = ct.clean_pieces([{"title": "Reteach: X", "component": "Differentiation: Reteach", "group": "G",
                               "text": "Plot (3, -2) on the grid.", "url": "https://www.hmhco.com/x.pdf"}])
     assert piece == [{"title": "Reteach: X", "component": "Differentiation: Reteach", "group": "G"}]
-    order = textbook_sheets.mark({"question_count": 6, "topic": TITLE}, "reteach", {"hmh_own": deepcopy(OWN)})
+    order = textbook_sheets.mark({"question_count": 6, "topic": TITLE}, "challenge", {"hmh_own": deepcopy(OWN)})
     assert set(order) == {"question_count", "topic", "sheet_job", "difficulty_distribution", "own_of_textbook"}
 
 
@@ -312,12 +323,17 @@ def test_a_week_planned_from_hmh_makes_lulias_own_sheets(monkeypatch):
     plan = made.json()
     plan = plan.get("plan") or plan
     daily = plan.get("daily_plans") or plan["plan_data"]["daily_plans"]
-    assert _kinds(daily) == [["warm_up", "worksheet", "reteach", "challenge", "exit_ticket"], ["warm_up", "exit_ticket"],
+    assert _kinds(daily) == [["warm_up", "worksheet", "challenge", "exit_ticket"], ["warm_up", "exit_ticket"],
                              ["warm_up", "worksheet", "exit_ticket"], ["warm_up", "exit_ticket"]]
     assert "lulia_sheets" in seen["prompt"] and textbook_sheets.PLANNER_RULE in seen["prompt"] and "WARM-UP SHEET" in seen["prompt"]
     assert "from_textbook\":" not in seen["prompt"] and "Problem of the Day:" not in seen["prompt"]
 
+    daily[0]["work_orders"].append({"output_template_id": "reteach"})
+    _sql("UPDATE lesson_plans SET plan_data = jsonb_set(plan_data, '{daily_plans}', %s::jsonb) WHERE plan_id = %s::uuid",
+         json.dumps(daily), plan["plan_id"])
     rows = planning_crew.prepare_plan_materials(str(plan["plan_id"]))
-    assert rows["total"] == 12 and all(m["dispatch"] for m in rows["materials"])
+    assert rows["total"] == 11 and all(m["dispatch"] for m in rows["materials"])
     stored = _sql("SELECT output_template_id, COUNT(*) FROM assignments WHERE plan_id = %s::uuid GROUP BY 1", plan["plan_id"])
-    assert dict(stored) == {"warm_up": 4, "worksheet": 4, "exit_ticket": 4}      # a reteach and a challenge are worksheets
+    assert dict(stored) == {"warm_up": 4, "worksheet": 3, "exit_ticket": 4}      # the challenge is a worksheet
+    retry = planning_crew.prepare_plan_materials(str(plan["plan_id"]))
+    assert [m["assignment_id"] for m in retry["materials"]] == [m["assignment_id"] for m in rows["materials"]]

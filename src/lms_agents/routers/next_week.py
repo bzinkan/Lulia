@@ -73,7 +73,6 @@ class QuestionCounts(BaseModel):
     exit_ticket: int | None = Field(default=None, ge=sheet_counts.BOUNDS["exit_ticket"][0], le=sheet_counts.BOUNDS["exit_ticket"][1])
     quiz_test: int | None = Field(default=None, ge=sheet_counts.BOUNDS["quiz_test"][0], le=sheet_counts.BOUNDS["quiz_test"][1])
     student_slides: int | None = Field(default=None, ge=sheet_counts.BOUNDS["student_slides"][0], le=sheet_counts.BOUNDS["student_slides"][1])
-    reteach: int | None = Field(default=None, ge=sheet_counts.BOUNDS["reteach"][0], le=sheet_counts.BOUNDS["reteach"][1])
     challenge: int | None = Field(default=None, ge=sheet_counts.BOUNDS["challenge"][0], le=sheet_counts.BOUNDS["challenge"][1])
     fluency: int | None = Field(default=None, ge=sheet_counts.BOUNDS["fluency"][0], le=sheet_counts.BOUNDS["fluency"][1])
 
@@ -854,6 +853,10 @@ def reopened_preview(row: dict) -> dict:
     """A stored week shaped as the preview the page showed when it was built (Phase 105), with
     its conversation and whether a change can be undone; the stored undo copy stays on the server."""
     data = dict(row.get("plan_data") or {})
+    if row["status"] == "suggested" and data.get("daily_plans"):
+        from src.lms_agents.tools.week_materials import without_retired_orders
+
+        data["daily_plans"] = without_retired_orders(data["daily_plans"])
     undo = data.pop("undo", None)
     data.pop("pack_changes", None)
     week = row.get("week_start_date")

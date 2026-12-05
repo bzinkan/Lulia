@@ -81,7 +81,7 @@ export default function BrowserTaskView() {
     <form onSubmit={e => { e.preventDefault(); if (message.trim() && !busy) { setPracticePanel(''); task.command(message); setMessage(''); } }} className="space-y-2">
       <label htmlFor="browser-command" className="font-semibold">What would you like Lulia to do?</label>
       <textarea id="browser-command" rows={2} maxLength={800} value={message} onChange={e => setMessage(e.target.value)}
-        placeholder="Make a Friday reteach from my IXL results" className="w-full rounded-lg border border-[var(--border)] p-2" />
+        placeholder="Make a Friday practice sheet from my IXL results" className="w-full rounded-lg border border-[var(--border)] p-2" />
       <div className="flex gap-2 flex-wrap"><Primary type="submit" disabled={busy || !message.trim()}>Ask Lulia</Primary>
         {!showImport && providers.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setImporting(true)}>Use class results</Quiet>}
         {!reviewingStudent && growthProviders.length > 0 && <Quiet type="button" disabled={busy} onClick={() => setPracticePanel('student')}>Review student practice</Quiet>}

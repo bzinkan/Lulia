@@ -35,7 +35,6 @@ test('the same part of the page opens in the new class, and nothing that names t
   assert.equal(classAddress('/calendar', '?view=month&week=2026-12-14&drive_calendar=x', SCIENCE), '/calendar?week=2026-12-14&view=month');
   assert.equal(classAddress('/library/worksheets', '?standard_code=3-ESS3-1&grade_level=3', SCIENCE), '/library/worksheets');
   assert.equal(classAddress('/dashboard', `?browser=1&class=${MATH}&coaching=z`, SCIENCE), '/dashboard');
-  assert.equal(classAddress('/reteach', '', SCIENCE), '/reteach');
 });
 
 test('the address of a class folder is the class that was clicked', () => {

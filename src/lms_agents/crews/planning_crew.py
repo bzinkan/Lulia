@@ -1204,6 +1204,14 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         ]
         return {"materials": materials, "total": len(materials)}
 
+    daily_plans = plan_data.get("daily_plans") or []
+    active_days = week_materials.without_retired_orders(daily_plans)
+    plan_update = {}
+    if active_days != daily_plans:
+        plan_update = {"daily_plans": active_days}
+        built = _build_plan_work_orders(plan_id, {**plan_data, **plan_update}, class_id, teacher_id, plan_subject, plan_grade)
+        build_sig = build_signature(built)
+
     from src.lms_agents.crews.assignment_crew import create_pending_assignment
 
     materials, slim = [], []
@@ -1272,9 +1280,9 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         cur.execute(
             """UPDATE lesson_plans
                SET status = 'generating', approved_at = NOW(),
-                   plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
+                   plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb) || %s::jsonb
                WHERE plan_id = %s""",
-            (json.dumps(progress, default=str), plan_id),
+            (json.dumps(progress, default=str), Json(plan_update), plan_id),
         )
         conn.commit()
     finally:
@@ -1657,6 +1665,10 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
         return {"error": "Plan not found"}
 
     plan_data = plan["plan_data"]
+    daily_plans = plan_data.get("daily_plans") or []
+    active_days = week_materials.without_retired_orders(daily_plans)
+    plan_update = {"daily_plans": active_days} if active_days != daily_plans else {}
+    plan_data = {**plan_data, **plan_update}
     teacher_id = str(plan["teacher_id"])
     class_id = str(plan["class_id"])
 
@@ -1673,8 +1685,9 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
     conn = get_connection()
     cur = conn.cursor()
     cur.execute(
-        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW() WHERE plan_id = %s",
-        (plan_id,),
+        "UPDATE lesson_plans SET status = 'generating', approved_at = NOW(), "
+        "plan_data = plan_data || %s::jsonb WHERE plan_id = %s",
+        (Json(plan_update), plan_id),
     )
     conn.commit()
     cur.close()

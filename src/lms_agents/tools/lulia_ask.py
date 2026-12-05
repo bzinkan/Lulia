@@ -130,7 +130,7 @@ def _my_classes(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
 
 
 def _waiting_list(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
-    cur.execute("SELECT kind, title, body, facts FROM lulia_items WHERE teacher_id = %s::uuid AND status = 'open' "
+    cur.execute("SELECT kind, title, body, facts FROM lulia_items WHERE teacher_id = %s::uuid AND status = 'open' AND kind <> 'mistake' "
                 "ORDER BY rank, created_at LIMIT 12", (teacher_id,))
     items = []
     for row in cur.fetchall():

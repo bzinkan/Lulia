@@ -4,13 +4,13 @@ Brian's plan said "Students complete the HMH print Problem of the Day", and the 
 find and print. A class may now have Lulia make its own (`hmh_use` = "lulia", beside Print, Online and Both). For a
 lesson matched to an HMH lesson, code reads which pieces HMH lists (its own labels, kept by the bookmark since Phase
 108) and plans a Lulia sheet for each: a warm-up for the Problem of the Day, a worksheet for the practice pages, a
-reteach, a challenge and a fluency sheet for the differentiation pieces, an exit ticket.
+challenge and fluency sheets for the differentiation pieces, and an exit ticket.
 
 What these sheets are made from is facts: the lesson's title, its I Can, its standards, and which kinds of piece it
 has. HMH's problems, pages and wording are never read, stored or sent (decision 56), and the writer is told to write
 every problem itself (`writer_block`).
 
-Three kinds of sheet exist only for this and for a teacher who asks by message: `reteach`, `challenge` and `fluency`.
+The challenge and fluency sheets can also be requested by message.
 Each is planned under its own name and built as a worksheet, so it prints, scans, grades, edits and refines like one.
 """
 from __future__ import annotations
@@ -25,27 +25,16 @@ COMPONENTS = {
     "Problem of the Day": "warm_up",
     "Practice and Homework Journal": "worksheet",
     "Student Edition": "worksheet",
-    "Differentiation: Reteach": "reteach",
     "Differentiation: Challenge": "challenge",
     "Differentiation: Fluency": "fluency",
     "Exit Ticket": "exit_ticket",
     "Quick Check": "exit_ticket",
 }
-ORDER = ("warm_up", "worksheet", "reteach", "challenge", "fluency", "exit_ticket")
+ORDER = ("warm_up", "worksheet", "challenge", "fluency", "exit_ticket")
 EVERY_DAY = ("warm_up", "exit_ticket")       # the others are once per lesson
 
 # The kinds that are built as a worksheet with a job of their own.
 JOBS: dict[str, dict[str, str]] = {
-    "reteach": {
-        "label": "reteach sheet", "title": "Step by Step",
-        "brief": (
-            "THIS SHEET'S JOB: a second way into the TOPIC for students who did not get it the first time. Same skill, "
-            "same grade, smaller steps. Supply scaffolds.worked_example: one problem solved in short numbered steps, with "
-            "numbers no practice question uses. Start with questions that ask for one step of the method, then whole "
-            "problems with friendly numbers. Use a drawing wherever one carries the idea. Never call the student behind, "
-            "and never print the word Reteach."
-        ),
-    },
     "challenge": {
         "label": "challenge sheet", "title": "Challenge",
         "brief": (
@@ -64,9 +53,9 @@ JOBS: dict[str, dict[str, str]] = {
         ),
     },
 }
-JOB_DEFAULTS = {"reteach": (5, 6), "challenge": (3, 4), "fluency": (8, 12)}       # (K-2, 3rd grade and up)
-JOB_BOUNDS = {"reteach": (3, 12), "challenge": (2, 8), "fluency": (6, 24)}
-JOB_CHOICES = {"reteach": (3, 4, 5, 6, 8, 10, 12), "challenge": (2, 3, 4, 5, 6, 8), "fluency": (6, 8, 10, 12, 16, 20, 24)}
+JOB_DEFAULTS = {"challenge": (3, 4), "fluency": (8, 12)}       # (K-2, 3rd grade and up)
+JOB_BOUNDS = {"challenge": (2, 8), "fluency": (6, 24)}
+JOB_CHOICES = {"challenge": (2, 3, 4, 5, 6, 8), "fluency": (6, 8, 10, 12, 16, 20, 24)}
 
 ORIGINAL = (
     "\nWRITE IT ALL YOURSELF: this class uses a published textbook, and this sheet stands where the textbook has one of its "
@@ -109,7 +98,6 @@ def label(kind: str) -> str:
 def planner_lines(ref: Any) -> list[str]:
     """A lesson's Lulia sheets as the planner is told them."""
     used_by = {"warm_up": "every student, in the Warm-up", "worksheet": "every student, in independent practice",
-               "reteach": "students who need another way in, during guided or independent practice",
                "challenge": "students who are ready for more", "fluency": "every student, a few minutes of quick practice",
                "exit_ticket": "every student, at the close"}
     return [f"{label(kind)} ({used_by[kind]})" for kind in of_lesson(ref)]
@@ -118,7 +106,7 @@ def planner_lines(ref: Any) -> list[str]:
 PLANNER_RULE = (
     "When a day lists lulia_sheets, the teacher has Lulia print those sheets for that lesson in place of the textbook's "
     "own: build the day around them, name each one in the phase where students use it, and plan no other paper. Once-per-"
-    "lesson sheets (worksheet, reteach sheet, challenge sheet, fluency sheet) are used across all the days of their lesson. "
+    "lesson sheets (worksheet, challenge sheet, fluency sheet) are used across all the days of their lesson. "
     "On such a day never name a textbook, its pages or a publisher's piece."
 )
 

@@ -25,11 +25,9 @@ const navItems = [
   { label: 'Games',       icon: 'gamepad.png',    href: '/games' },
   // Scan & Grade is a button on Grades and in each class folder, so its page lights up Grades.
   { label: 'Grades',      icon: 'check.png',      href: '/grades', match: ['/grades', '/grading'] },
-  { label: 'Reteach',     icon: 'reteach.svg',    href: '/reteach' },
   { label: 'Library',     icon: 'library.png',    href: '/library' },
   // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
   { label: 'Worksheets',  iconComponent: FileText, href: '/library/worksheets', flag: 'worksheet_library' },
-  { label: 'Billing',     icon: 'calculator.png', href: '/billing' },
   { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
   { label: 'Prebuilt',    iconComponent: NotebookPen, href: '/prebuilt', full: true },
   { label: 'Community',   iconComponent: Users,  href: '/community', full: true },

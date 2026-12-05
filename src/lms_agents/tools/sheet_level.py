@@ -6,7 +6,7 @@ a level (`template_prefs.level`), chosen in the Make window, on Create or in Nex
 
 A level says how hard the work is, never what it is about: the Topic is still the boundary, and no level brings in a
 later grade's content or drops to an earlier one's. On grade is the split every sheet had before, so a class that never
-chose is made as it always was. A sheet with a job of its own (reteach, challenge, fluency) keeps that job's split.
+chose is made as it always was. A sheet with a job of its own (challenge, fluency) keeps that job's split.
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """Lulia's list and the morning note (Phase 57). No model is called here.
 
 Watchers read what is already stored and say what needs the teacher: a stack waiting
-for approval, students missing from one, a mistake a class shares, a lesson with no
+for approval, students missing from one, a lesson with no
 sheet or one not printed, next week not planned, a class with no list. They run after
 a scan, a print or an approval (``touch`` marks the list stale) and on the first open
 of the teacher's day. Each finding has a ``repeat_key``, so a thing the teacher dealt
@@ -20,17 +20,11 @@ from zoneinfo import ZoneInfo
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.routers.teacher_calendar import PLAN_STATUSES, lessons_by_date
-from src.lms_agents.tools.answer_rules import has_key, parse_number, tidy
-from src.lms_agents.tools.grade_review import CREDIT_LINE
 from src.lms_agents.tools.school_calendar import get_school_days
 
 log = logging.getLogger(__name__)
 
-RANKS = {"stack": 10, "mistake": 20, "tomorrow": 30, "missing": 40, "next_week": 50, "no_list": 60}
-MIN_PAPERS = 5                  # fewer approved papers than this is not a class pattern
-MIN_SAME = 3                    # students who must share the same wrong answer
-MIN_SHARE = 0.25                # and the part of the class they must be
-MISTAKE_DAYS = 21
+RANKS = {"stack": 10, "tomorrow": 30, "missing": 40, "next_week": 50, "no_list": 60}
 MISSING_DAYS = 7
 STALE_AFTER = timedelta(minutes=5)
 NOTE_LINES = 5
@@ -77,43 +71,6 @@ def next_school_day(days: list[dict], after: date) -> Optional[date]:
         if when > after and day.get("is_school_day"):
             return when
     return None
-
-
-def _answer_group(text: str) -> str:
-    number = parse_number(text)
-    if number is not None:
-        return f"n:{number.value}:{number.unit or ''}"
-    return "t:" + " ".join(text.casefold().split())
-
-
-def shared_mistakes(rows: list[dict], *, min_papers: int = MIN_PAPERS, min_same: int = MIN_SAME,
-                    min_share: float = MIN_SHARE) -> list[dict]:
-    """Questions where enough of a class gave the same wrong answer. 2/4 and 1/2 are one answer."""
-    papers = {r["student_id"] for r in rows}
-    if len(papers) < min_papers:
-        return []
-    by_question: dict[int, dict[str, dict[str, str]]] = defaultdict(lambda: defaultdict(dict))
-    keys: dict[int, str] = {}
-    for row in rows:
-        number = row["question_number"]
-        if has_key(row.get("correct_answer")):
-            keys[number] = tidy(row["correct_answer"])
-        if float(row.get("points_earned") or 0) >= float(row.get("points_possible") or 1) * CREDIT_LINE:
-            continue
-        text = tidy(row.get("student_response"))
-        if not has_key(text) or text.casefold() in ("blank", "no answer"):
-            continue
-        by_question[number][_answer_group(text)][row["student_id"]] = text
-    out = []
-    for number, groups in by_question.items():
-        if number not in keys:
-            continue
-        group, students = max(groups.items(), key=lambda kv: (len(kv[1]), kv[0]))
-        if len(students) >= min_same and len(students) / len(papers) >= min_share:
-            shown = Counter(students.values()).most_common(1)[0][0]
-            out.append({"question_number": number, "wrong_answer": shown, "group": group, "count": len(students),
-                        "papers": len(papers), "correct_answer": keys[number]})
-    return sorted(out, key=lambda m: (-m["count"], m["question_number"]))
 
 
 def build_note(now: datetime, school_today: bool, lessons: list[dict], items: list[dict],
@@ -210,44 +167,6 @@ def _stack_items(cur, teacher_id: str, rosters: dict) -> list[dict]:
                 "action": {"type": "link", "label": "Open the grades", "href": f"/classes/{row['class_id']}?tab=grades"},
                 "facts": facts,
             })
-    return out
-
-
-def _mistake_items(cur, teacher_id: str) -> list[dict]:
-    cur.execute(
-        """SELECT s.assignment_id::text AS assignment_id, c.class_id::text AS class_id, c.name AS class_name, a.title,
-                  s.student_id::text AS student_id, g.question_number, g.student_response,
-                  g.points_earned, g.points_possible, g.correct_answer
-           FROM grades g
-           JOIN submissions s ON s.submission_id = g.submission_id
-           JOIN assignments a ON a.assignment_id = s.assignment_id
-           JOIN classes c ON c.class_id = COALESCE(s.class_id, a.class_id)
-           WHERE a.teacher_id = %s::uuid AND c.teacher_id = %s::uuid AND c.archived_at IS NULL
-             AND s.approved_at IS NOT NULL AND s.approved_at >= NOW() - make_interval(days => %s)
-             AND s.student_id IS NOT NULL""",
-        (teacher_id, teacher_id, MISTAKE_DAYS),
-    )
-    sheets: dict[tuple, list[dict]] = defaultdict(list)
-    for row in cur.fetchall():
-        sheets[(row["assignment_id"], row["class_id"], row["class_name"], row["title"])].append(dict(row))
-    found = []
-    for (assignment_id, class_id, class_name, sheet), rows in sheets.items():
-        mistakes = shared_mistakes(rows)
-        if mistakes:
-            found.append((assignment_id, class_id, class_name, sheet, mistakes[0]))
-    found.sort(key=lambda f: -f[4]["count"] / f[4]["papers"])
-    out = []
-    for assignment_id, class_id, class_name, sheet, m in found[:3]:
-        n, wrong, key = m["question_number"], m["wrong_answer"], m["correct_answer"]
-        out.append({
-            "kind": "mistake", "key": f"mistake:{assignment_id}:{class_id}:{n}:{m['group']}",
-            "class_id": class_id, "title": f"{class_name}, {sheet}",
-            "body": f"{m['count']} of {m['papers']} students wrote {wrong} on question {n}. The key says {key}.",
-            "note_line": f"{m['count']} of {m['papers']} students wrote {wrong} on question {n} of {sheet}.",
-            "action": {"type": "reteach", "label": "Make a reteach"},
-            "facts": {"assignment_id": assignment_id, "question_number": n, "wrong_answer": wrong,
-                      "correct_answer": key, "count": m["count"], "papers": m["papers"], "sheet": sheet},
-        })
     return out
 
 
@@ -445,7 +364,6 @@ def watch(conn, cur, teacher_id: str, today: date) -> list[dict]:
     rosters = _rosters(cur, [c["class_id"] for c in classes])
     found: list[dict] = []
     for run in (lambda: _stack_items(cur, teacher_id, rosters),
-                lambda: _mistake_items(cur, teacher_id),
                 lambda: _tomorrow_items(conn, cur, teacher_id, classes, today),
                 lambda: _next_week_items(cur, teacher_id, classes, today),
                 lambda: _no_list_items(cur, teacher_id, classes, rosters)):
@@ -533,19 +451,15 @@ def _draft(row: dict) -> Optional[dict]:
 
 
 def item_view(row: dict) -> dict:
-    facts = row.get("facts") or {}
-    body = row["body"]
-    if facts.get("mistake_label"):
-        body = f"{body} {facts['mistake_label']}"
     return {"item_id": str(row["item_id"]), "kind": row["kind"],
             "class_id": str(row["class_id"]) if row.get("class_id") else None,
-            "title": row["title"], "body": body, "note_line": row.get("note_line"),
+            "title": row["title"], "body": row["body"], "note_line": row.get("note_line"),
             "action": row.get("action") or {}, "draft": _draft(row),
             "snooze_until": row["snooze_until"].isoformat() if row.get("snooze_until") else None}
 
 
 def teacher_settings(cur, teacher_id: str) -> dict:
-    cur.execute("SELECT timezone, lulia_checked_at, lulia_prepare_drafts FROM teachers WHERE teacher_id = %s::uuid",
+    cur.execute("SELECT timezone, lulia_checked_at FROM teachers WHERE teacher_id = %s::uuid",
                 (teacher_id,))
     return dict(cur.fetchone() or {})
 
@@ -555,7 +469,7 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
     """The morning note and the list. Never raises for a watcher's sake.
 
     With `class_id` both are that class's (Phase 129): an environment shows its own class, and what waits in the others is
-    only how many (`elsewhere`), for their tabs. `mistakes` is every class's, for the drafts Lulia may prepare."""
+    only how many (`elsewhere`), for their tabs."""
     from src.lms_agents.config.feature_flags import browser_assistant_enabled, browser_report_providers
 
     teacher_id = str(teacher_id)
@@ -580,7 +494,7 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         cur.execute(
             """SELECT i.*, a.status AS draft_status, a.title AS draft_title, a.stage AS draft_stage
                FROM lulia_items i LEFT JOIN assignments a ON a.assignment_id = i.draft_assignment_id
-               WHERE i.teacher_id = %s::uuid AND i.status IN ('open', 'snoozed')
+               WHERE i.teacher_id = %s::uuid AND i.status IN ('open', 'snoozed') AND i.kind <> 'mistake'
                  AND (i.kind <> 'browser_coaching' OR (%s AND i.facts->>'source' = ANY(%s) AND EXISTS
                     (SELECT 1 FROM classes c WHERE c.class_id=i.class_id AND c.teacher_id=i.teacher_id
                        AND c.archived_at IS NULL)))
@@ -591,7 +505,6 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         items = [item_view(r) for r in rows if r["status"] == "open"]
         later = [item_view(r) for r in rows if r["status"] == "snoozed"]
         classes = _classes(cur, teacher_id)
-        mistakes = [i for i in items if i["kind"] == "mistake"]
         elsewhere, class_name = [], None
         if class_id:
             waiting = Counter(i["class_id"] for i in items)
@@ -604,6 +517,6 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         school_today = bool(get_school_days(teacher_id, today, today)[0]["is_school_day"])
         lessons = lessons_on(cur, teacher_id, classes, today) if school_today else []
         return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items, class_name),
-                "items": items, "later": later, "elsewhere": elsewhere, "mistakes": mistakes}
+                "items": items, "later": later, "elsewhere": elsewhere}
     finally:
         cur.close()

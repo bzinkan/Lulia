@@ -87,8 +87,8 @@ export function partsForDay(parts, period, periods) {
 }
 
 /** The sheets Lulia makes in place of the textbook's, in the order of a lesson (textbook_sheets.ORDER, Phase 127). */
-const OWN_ORDER = ['warm_up', 'worksheet', 'reteach', 'challenge', 'fluency', 'exit_ticket'];
-const OWN_NAMES = { warm_up: 'warm-up', worksheet: 'worksheet', reteach: 'reteach sheet', challenge: 'challenge sheet',
+const OWN_ORDER = ['warm_up', 'worksheet', 'challenge', 'fluency', 'exit_ticket'];
+const OWN_NAMES = { warm_up: 'warm-up', worksheet: 'worksheet', challenge: 'challenge sheet',
   fluency: 'fluency sheet', exit_ticket: 'exit ticket' };
 
 export function ownKinds(kinds) {

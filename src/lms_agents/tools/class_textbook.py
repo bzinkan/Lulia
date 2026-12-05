@@ -134,7 +134,7 @@ def _match(unit_name: str, title: str, rows: list[dict]) -> dict | None:
 # (`hmh_use`: print, online, both, or lulia when Lulia makes its own, kept on the class). Pieces for the teacher (plans, guides, answer keys,
 # small-group lessons) are never suggested as student work.
 PRINT_COMPONENTS = {"Practice and Homework Journal", "Student Edition", "Exit Ticket", "Problem of the Day",
-                    "Differentiation: Reteach", "Differentiation: Challenge", "Differentiation: Fluency", "Are You Ready?"}
+                    "Differentiation: Challenge", "Differentiation: Fluency", "Are You Ready?"}
 ONLINE_COMPONENTS = {"Interactive Lesson", "Student eBook", "Quick Check"}
 HMH_USES = ("print", "online", "both", "lulia")     # "lulia": Lulia makes its own sheets (Phase 127, textbook_sheets)
 MAX_PIECES = 40

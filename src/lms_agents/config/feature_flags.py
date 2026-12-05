@@ -3,13 +3,13 @@
 PRODUCT MODE SWITCH
 -------------------
 Lulia launches as a focused personal curriculum engine: curriculum/material
-upload, Next Week planning, Print & Go, grades, reteach, library, and billing.
+upload, Next Week planning, Print & Go, grades, library, and billing.
 Everything outside that core loop (video, design studio, community, Canva, broad
 tool menus, and other experiments) stays fully in the codebase but hidden from
 the launch UX unless the full product is explicitly enabled.
 
   * "launch" (DEFAULT) — the focused teacher workflow:
-    Upload -> Learn -> Plan -> Generate -> Approve -> Teach -> Grade -> Reteach.
+    Upload -> Learn -> Plan -> Generate -> Approve -> Teach -> Grade.
   * "full" — the complete product: experimental/content surfaces and generation
     all come back. NOTHING is deleted to get to launch mode; it is gated.
 

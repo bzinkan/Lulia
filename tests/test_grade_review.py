@@ -197,16 +197,6 @@ def test_the_key_fix_is_used_for_papers_scanned_later():
     assert item["correct_answer"] == "12"
 
 
-def test_reteach_only_sees_approved_papers(room, answers):
-    from src.lms_agents.tools.misconception_analyzer import _fetch_low_scoring_grades
-    a = room["a"]
-    answers.append({"1": "1", "2": "11", "3": "12"})
-    aid, _, copies = _papers(room, [3])
-    assert _fetch_low_scoring_grades(aid) == []
-    assert _post(a, f"submissions/{copies[0]['submission_id']}/approve").status_code == 200
-    assert [r["question_number"] for r in _fetch_low_scoring_grades(aid)] == [1]
-
-
 def test_another_teacher_cannot_see_or_change_a_paper(room, answers):
     a, b = room["a"], room["b"]
     _, batch, copies = _papers(room, [1])

@@ -206,7 +206,7 @@ from src.lms_agents.routers import (
     auth, plans, upload, upload_validate, assignments, activities, student_auth,
     grading, analytics, classroom, calendar, credits, google_connections, google_integration_sync, google_exports, browser_coaching,
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
-    canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
+    canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
     class_games, library,
@@ -278,7 +278,6 @@ app.include_router(class_intelligence.router, prefix="/api/v1")
 app.include_router(teacher_dna.router, prefix="/api/v1")
 app.include_router(next_week.router, prefix="/api/v1")
 app.include_router(quality.router, prefix="/api/v1")
-app.include_router(evidence_loop.router, prefix="/api/v1")
 app.include_router(google_generate.router, prefix="/api/v1")
 app.include_router(canva.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")

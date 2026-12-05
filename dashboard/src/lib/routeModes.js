@@ -51,7 +51,7 @@ export function launchReplacement(pathname = '') {
 const CLASS_SCOPED_PREFIXES = [
   '/dashboard', '/curriculum', '/next-week', '/planner', '/print-go', '/calendar',
   '/interactive', '/prebuilt', '/community', '/my-uploads', '/videos',
-  '/analytics', '/grades', '/reteach', '/assignments', '/library', '/clips',
+  '/analytics', '/grades', '/assignments', '/library', '/clips',
   '/grading', '/slides', '/forms', '/design',
   // A class's own games (Phase 152). Not the shelved live games: /join and /play stay as they were.
   '/games',

@@ -231,8 +231,7 @@ async def list_submissions(
         params.append(class_id)
     where = f"WHERE {' AND '.join(conditions)}"
     params.append(limit)
-    # assignment_title + percentage are what the Reteach page keys on. The
-    # percentage is earned/possible across the submission's grades (NULL until
+    # Percentage is earned/possible across the submission's grades (NULL until
     # something is graded). GROUP BY the PK so `s.*` is legal in Postgres.
     cur.execute(
         f"SELECT s.*, a.title AS assignment_title, "

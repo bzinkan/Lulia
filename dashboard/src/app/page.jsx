@@ -22,12 +22,6 @@ const FEATURES = [
     title: 'Your teaching style',
     body: 'Upload curriculum and past materials so new lesson packs match the structure, scaffolds, and tone your classroom already uses.',
   },
-  {
-    icon: 'reteach.svg',
-    accent: 'var(--mustard)',
-    title: 'Reteach loop',
-    body: 'Grades and exit tickets feed class intelligence, helping Lulia spot misconceptions and prepare tomorrow’s reteach materials.',
-  },
 ];
 
 export default function LandingPage() {
@@ -74,7 +68,7 @@ export default function LandingPage() {
         </h1>
         <p className="text-[17px] md:text-[19px] mb-8 max-w-2xl mx-auto leading-relaxed"
           style={{ color: 'var(--text-mid, #78716C)' }}>
-          Upload your curriculum, standards, and past materials. Lulia creates ready-to-teach lesson packs, activities, exit tickets, and reteach materials.
+          Upload your curriculum, standards, and past materials. Lulia creates ready-to-teach lesson packs, activities, and exit tickets.
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
           <Link href="/login?mode=register"
@@ -92,7 +86,7 @@ export default function LandingPage() {
 
       {/* Features */}
       <section className="px-6 md:px-10 max-w-5xl mx-auto pb-20">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {FEATURES.map(({ icon, accent, title, body }) => (
             <div key={title} className="hover-lift icon-hover rounded-card p-6"
               style={{ background: 'var(--warm-card, white)', border: '1px solid var(--border, #E7E5E4)' }}>
