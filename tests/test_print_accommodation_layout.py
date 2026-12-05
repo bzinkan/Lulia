@@ -55,6 +55,8 @@ def browser():
 ])
 def test_accommodated_sheet_enlarges_text_and_existing_writing_space(browser, template, count, minimum_pages):
     original = _sheet(count)
+    if template == "worksheet":
+        original["passage"] = {"title": "The wetland", "text": "A class planted trees by the river."}
     adapted = {**original, "_font_size_min": 18, "_extra_answer_space": True}
     page = browser.new_page()
     try:
@@ -66,7 +68,10 @@ def test_accommodated_sheet_enlarges_text_and_existing_writing_space(browser, te
 
         page.set_content(render_template(template, adapted))
         assert writing_area.evaluate("(el) => el.getBoundingClientRect().height") > old_height
-        for selector in (".instructions", ".question-text"):
+        selectors = [".instructions", ".question-text"]
+        if "passage" in original:
+            selectors.append(".passage.reading p")
+        for selector in selectors:
             sizes = page.locator(selector).evaluate_all("(els) => els.map(el => parseFloat(getComputedStyle(el).fontSize))")
             assert sizes and min(sizes) >= 24  # 18 pt equals 24 CSS px.
         assert page.locator(".question-text").count() == count
@@ -126,3 +131,54 @@ def test_work_order_accommodation_formats_the_sheet_and_preserves_its_graded_key
     assert stored_rubric == rubric
     assert 'id="accommodation-layout"' in stored_render["student_html"]
     assert ">eight<" in stored_render["answer_key_html"] and ">eight<" not in stored_render["student_html"]
+
+
+def test_work_order_grades_rewritten_questions_against_the_adapted_key(monkeypatch):
+    from src.lms_agents.crews import assignment_crew
+    from src.lms_agents.tools.answer_rules import grading_key
+
+    original = _sheet(2)
+    modified = {**original, "questions": [
+        {**original["questions"][1], "question_number": 1},
+    ]}
+    work_order = {
+        "work_order_id": "base", "teacher_id": "teacher", "prepared": True, "output_template_id": "worksheet",
+        "accommodation_versions": ["reduced"],
+    }
+    original_rubric = {"answer_key": [{"question_number": 1, "correct_answer": "8", "points": 2}]}
+    save = Mock(side_effect=["base-id", "adapted-id"])
+    monkeypatch.setattr(assignment_crew, "_store_assignment", save)
+    monkeypatch.setattr(accommodation_engine, "get_profile", lambda *_: {"name": "Reduced"})
+    monkeypatch.setattr(accommodation_engine, "apply_modifications", lambda *_: modified)
+
+    assignment_crew.finalize_assignment(work_order, {}, original, original_rubric, {}, {})
+
+    _, stored_content, stored_rubric, _, stored_render = save.call_args.args
+    actual_key = grading_key({"content_json": stored_content, "answer_key": stored_rubric})
+    assert [item["correct_answer"] for item in actual_key] == ["9"]
+    assert ">9<" in stored_render["answer_key_html"]
+
+
+@pytest.mark.parametrize("model_questions", [
+    [{"question_number": 1, "question_text": "Find the total in the story.", "answer": "8"}],
+    None,
+])
+def test_mixed_accommodation_keeps_source_reading_context(monkeypatch, model_questions):
+    import json
+    from types import SimpleNamespace
+
+    content = {**_sheet(1), "passage": {"title": "A field trip", "text": "Eight students planted trees."}}
+    response = {"title": content["title"], "questions": model_questions}
+    messages = SimpleNamespace(create=lambda **_: SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=json.dumps(response))],
+    ))
+    monkeypatch.setattr(accommodation_engine, "get_client", lambda **_: SimpleNamespace(messages=messages))
+    monkeypatch.setattr(accommodation_engine, "llm_api_key", lambda: "stub")
+
+    adapted = accommodation_engine.apply_modifications(content, {
+        "modifications": {"simplify_language": True, "larger_font": True},
+    })
+
+    assert adapted["passage"] == content["passage"]
+    assert adapted["questions"] == (content["questions"] if model_questions is None else model_questions)
+    assert adapted["_font_size_min"] == 14

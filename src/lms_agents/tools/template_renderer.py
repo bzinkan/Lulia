@@ -465,7 +465,7 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .packet-grid .answer-line { margin: auto 0 0; height: 26px; }
       /* Reading passage and the claim / evidence / reasoning frame (Phase 4). */
       .sheet .passage.reading { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; padding: 14px 18px;
-        margin: 0 0 16px; font-size: 14px; line-height: 1.7; }
+        margin: 0 0 16px; font-size: max(14px, var(--accommodation-font-min, 0pt)); line-height: 1.7; }
       .sheet .passage-title { font-family: var(--t-heading-font); font-size: 18px; color: var(--t-band); margin-bottom: 8px; }
       .sheet .passage.reading p { margin: 0 0 8px; }
       .sheet .pnum { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;

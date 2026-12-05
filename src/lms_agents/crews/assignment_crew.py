@@ -2891,12 +2891,12 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 except Exception as exc:  # noqa: BLE001 - preserve the accommodation when the lesson service is unavailable
                     log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
             keep_rubric = modified.get("questions") == content_output.get("questions")
-            view_rubric = rubric_output if keep_rubric else None
-            mod_student = render_python_view(template_id, modified, view_rubric, theme, False, work_order)
-            mod_key = render_python_view(template_id, modified, view_rubric, theme, True, work_order)
+            version_rubric = rubric_output if keep_rubric else {}
+            mod_student = render_python_view(template_id, modified, version_rubric, theme, False, work_order)
+            mod_key = render_python_view(template_id, modified, version_rubric, theme, True, work_order)
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                modified, rubric_output, qa_output,
+                modified, version_rubric, qa_output,
                 {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
                 pedagogy_brief=pedagogy_brief,
             )
@@ -3140,14 +3140,14 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
             log.info(f"[Accommodation] Generating {profile.get('name', profile_id)} version")
             modified = apply_modifications(content_output, profile, subject, grade)
             keep_rubric = modified.get("questions") == content_output.get("questions")
-            view_rubric = rubric_output if keep_rubric else None
-            mod_student = render_python_view(template_id, modified, view_rubric, theme, False, work_order)
-            mod_key = render_python_view(template_id, modified, view_rubric, theme, True, work_order)
+            version_rubric = rubric_output if keep_rubric else {}
+            mod_student = render_python_view(template_id, modified, version_rubric, theme, False, work_order)
+            mod_key = render_python_view(template_id, modified, version_rubric, theme, True, work_order)
 
             # Store as separate assignment
             mod_id = _store_assignment(
                 {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                modified, rubric_output, qa_output,
+                modified, version_rubric, qa_output,
                 {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
                 pedagogy_brief=pedagogy_brief,
             )

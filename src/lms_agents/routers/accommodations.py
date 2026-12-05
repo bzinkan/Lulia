@@ -15,6 +15,7 @@ from src.lms_agents.tools.accommodation_engine import (
 )
 from src.lms_agents.crews.assignment_crew import render_python_view
 from src.lms_agents.tools.answer_rules import grading_key
+from src.lms_agents.tools.slide_artwork import carry_worksheet_artwork
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 router = APIRouter(prefix="/accommodations", tags=["Accommodations"])
@@ -152,7 +153,13 @@ async def generate_accommodated(
         "instructions": "",
         "questions": original_content if isinstance(original_content, list) else [],
     }
-    content = original.get("content_json") or model_content
+    saved_content = original.get("content_json")
+    content = {**model_content, **saved_content} if isinstance(saved_content, dict) else model_content
+    questions = content.get("questions") or model_content["questions"]
+    if not isinstance(questions, list) or not questions or not all(isinstance(item, dict) for item in questions):
+        return JSONResponse({"error": "This assignment has no editable questions."}, status_code=409)
+    content["questions"] = questions
+    model_content = {**model_content, "questions": model_content["questions"] or questions}
     work_order = original.get("work_order") or {}
 
     results = []
@@ -166,7 +173,9 @@ async def generate_accommodated(
         modified_content = apply_modifications(content, profile, subject, grade, model_content=model_content)
 
         # A formatting-only adaptation keeps the teacher's saved answers and point values.
-        same_questions = modified_content.get("questions") == content.get("questions")
+        same_questions = modified_content.get("questions") == questions
+        if not same_questions:
+            carry_worksheet_artwork(content, modified_content)
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
         rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")})} if same_questions else {}

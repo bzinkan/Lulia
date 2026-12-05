@@ -93,7 +93,7 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
 
     assert response.status_code == 200, response.text
     model.assert_called_once()
-    expected = {**adapted, "_font_size_min": 14}
+    expected = {**adapted, "instructions": "", "_font_size_min": 14}
     version = response.json()["accommodation_versions"][0]
     assert version["status"] == "complete"
     assert "Add the numbers." in version["student_html"]
@@ -159,3 +159,27 @@ def test_layout_only_accommodation_saves_printable_variants_for_a_classless_shee
     assert paths["student_html"] == version["student_html"]
     assert paths["answer_key_html"] == version["answer_key_html"]
     assert ">seven<" in paths["answer_key_html"] and ">seven<" not in paths["student_html"]
+
+
+def test_generate_accommodation_refuses_legacy_html_without_editable_questions(teaching_data, monkeypatch):
+    owner, _, _ = teaching_data
+    original_id = str(uuid4())
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO assignments (assignment_id, teacher_id, title, output_template_id, output_format, file_paths)
+               VALUES (%s, %s, 'Old worksheet', 'worksheet', 'html', %s)""",
+            (original_id, owner, Json({"student_html": "<p>Read the story.</p>"})),
+        )
+
+    get_client = Mock()
+    monkeypatch.setattr(accommodation_engine, "get_client", get_client)
+    with _client(accommodations.router, owner) as client:
+        response = client.post("/api/v1/accommodations/generate", json={
+            "assignment_id": original_id, "profiles": ["iep_reading_reduced"],
+        })
+
+    assert response.status_code == 409, response.text
+    get_client.assert_not_called()
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM assignments WHERE teacher_id = %s", (owner,))
+        assert cur.fetchone()[0] == 1

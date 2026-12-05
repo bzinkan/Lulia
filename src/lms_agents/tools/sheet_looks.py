@@ -359,7 +359,7 @@ body.look-cut_paper .sheet .word-bank { border: 3px solid #3b2a1e; border-radius
 body.look-cut_paper .sheet .scaffold { font-size: 12.5pt; }
 body.look-cut_paper .sheet .scaffold-title, body.look-cut_paper .sheet .study-box .box-title, body.look-cut_paper .sheet .passage-title,
 body.look-cut_paper .sheet .week-title, body.look-cut_paper .sheet .try-label { font-family: 'Baloo 2', sans-serif; font-weight: 800; color: #3b2a1e; }
-body.look-cut_paper .sheet .passage.reading { font-size: 14pt; }
+body.look-cut_paper .sheet .passage.reading { font-size: max(14pt, var(--accommodation-font-min, 0pt)); }
 body.look-cut_paper .sheet .pnum { background: #E7B53C; color: #3b2a1e; }
 body.look-cut_paper .sheet .day-head { background: #FFF1BF; border: 2.5px solid #3b2a1e; border-radius: 14px; }
 body.look-cut_paper .sheet .day-head .day-name { font-family: 'Baloo 2', sans-serif; font-weight: 800; color: #3b2a1e; }
@@ -422,7 +422,7 @@ body.look-workbook .sheet .pts { font: 600 8.5pt 'Lexend', sans-serif; margin: 4
 body.look-workbook .sheet .scaffold, body.look-workbook .sheet .study-box { background: #DCEDEF; border: none; border-left: 7px solid #2F7F8C; border-radius: 0;
   padding: 10px 16px 10px; font: 300 10.5pt/1.5 'Lexend', sans-serif; }
 body.look-workbook .sheet .scaffold-title, body.look-workbook .sheet .study-box .box-title { font: 800 12pt/1.2 'Lexend', sans-serif; color: #111; }
-body.look-workbook .sheet .passage.reading { border: 1.4px solid #A9D1D6; border-radius: 6px; font: 300 11pt/1.65 'Lexend', sans-serif; }
+body.look-workbook .sheet .passage.reading { border: 1.4px solid #A9D1D6; border-radius: 6px; font: 300 max(11pt, var(--accommodation-font-min, 0pt))/1.65 'Lexend', sans-serif; }
 body.look-workbook .sheet .passage-title, body.look-workbook .sheet .week-title, body.look-workbook .sheet .try-label { font: 800 13pt 'Lexend', sans-serif; color: #111; }
 body.look-workbook .sheet .pnum { background: #2F7F8C; color: #fff; }
 body.look-workbook .sheet .word-bank { border: 1.4px solid #2F7F8C; border-radius: 6px; background: #fff; }
@@ -491,7 +491,7 @@ body.look-field_notes .sheet .key-answer { margin: 6px 0 0 34px; font: 600 10.5p
 body.look-field_notes .sheet .scaffold, body.look-field_notes .sheet .study-box { background: #FFF7F2; border: none; border-left: 5px solid #D9622B;
   border-radius: 0; padding: 10px 14px; font: 400 10pt/1.5 'Inter', sans-serif; }
 body.look-field_notes .sheet .scaffold-title, body.look-field_notes .sheet .study-box .box-title { font: 700 11pt 'Space Grotesk', sans-serif; color: #151515; }
-body.look-field_notes .sheet .passage.reading { background: #fff; border: 1px solid #DADADA; border-radius: 6px; font: 400 10.5pt/1.65 'Inter', sans-serif; }
+body.look-field_notes .sheet .passage.reading { background: #fff; border: 1px solid #DADADA; border-radius: 6px; font: 400 max(10.5pt, var(--accommodation-font-min, 0pt))/1.65 'Inter', sans-serif; }
 body.look-field_notes .sheet .passage-title, body.look-field_notes .sheet .week-title, body.look-field_notes .sheet .try-label {
   font: 700 12pt 'Space Grotesk', sans-serif; color: #151515; }
 body.look-field_notes .sheet .pnum { background: #D9622B; color: #fff; }

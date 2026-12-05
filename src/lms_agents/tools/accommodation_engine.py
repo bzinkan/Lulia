@@ -295,11 +295,10 @@ Respond with ONLY the JSON object."""
                     if result:
                         break
 
-    if not isinstance(result, dict):
+    questions = result.get("questions") if isinstance(result, dict) else None
+    if not isinstance(questions, list) or not questions or not all(isinstance(item, dict) for item in questions):
         log.warning(f"[Accommodation] Failed to parse modified content for {profile_name}")
         return {**content, **layout}
 
-    result.update(layout)
-
-    log.info(f"[Accommodation] Modified content for {profile_name}: {len(result.get('questions', []))} questions")
-    return result
+    log.info(f"[Accommodation] Modified content for {profile_name}: {len(questions)} questions")
+    return {**content, **result, **layout}
