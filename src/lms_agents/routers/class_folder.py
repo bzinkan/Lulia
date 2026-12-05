@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools import sheet_codes
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
+from src.lms_agents.tools.db import PoolExhausted
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
 router = APIRouter(prefix="/class-folders", tags=["Class folders"])
@@ -525,10 +526,17 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @router.get("/{class_id}/gradebook.xlsx")
-async def gradebook_excel(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+def gradebook_excel(class_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The gradebook as an Excel file (approved papers only), the same rows as the CSV."""
     from src.lms_agents.tools.office_sheets import gradebook_xlsx
-    cls, roster, papers, overall = _gradebook_data(conn, str(class_id), teacher_id)
+    try:
+        conn = _pool_get_connection()
+    except PoolExhausted as exc:
+        raise HTTPException(status_code=503, detail="database_busy") from exc
+    try:
+        cls, roster, papers, overall = _gradebook_data(conn, str(class_id), teacher_id)
+    finally:
+        conn.close()
     head, rows = gradebook_table(roster, papers, overall)
     name = _file_name(cls)
     return Response(gradebook_xlsx(cls.get("name") or "Class", head, rows), media_type=XLSX_MIME,

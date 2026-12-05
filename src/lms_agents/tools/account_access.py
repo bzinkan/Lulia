@@ -15,7 +15,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.db import PoolExhausted, get_connection
 
 log = logging.getLogger(__name__)
 
@@ -31,21 +31,39 @@ class AccountState:
 
 _UNKNOWN = AccountState(None)
 _cache: dict[str, tuple[float, AccountState]] = {}
+_pending_reads: dict[str, object] = {}
 _lock = threading.Lock()
 
 
 def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
-    """The account's status and session cutoff.
+    """Read the account's status and session cutoff without caching a stale lookup."""
+    while True:
+        now = clock()
+        with _lock:
+            hit = _cache.get(teacher_id)
+            if hit and hit[0] > now:
+                return hit[1]
+            read = _pending_reads.setdefault(teacher_id, object())
 
-    A database failure is not treated as a suspension: every route behind this check
-    needs the same database and will report the outage itself.
-    """
-    now = clock()
-    with _lock:
-        hit = _cache.get(teacher_id)
-        if hit and hit[0] > now:
-            return hit[1]
+        state = None
+        try:
+            state = _read_account_state(teacher_id)
+        finally:
+            with _lock:
+                # A forgotten or superseded lookup must read again or use a newer cached answer.
+                current = _pending_reads.get(teacher_id) is read
+                if current:
+                    del _pending_reads[teacher_id]
+                    if state is not None:
+                        if len(_cache) >= MAX_CACHED:
+                            _cache.clear()
+                        _cache[teacher_id] = (now + CACHE_SECONDS, state)
+        if current:
+            return state if state is not None else _UNKNOWN
 
+
+def _read_account_state(teacher_id: str) -> AccountState | None:
+    """An ordinary database outage leaves the state unknown and uncached."""
     conn = None
     try:
         conn = get_connection()
@@ -63,6 +81,8 @@ def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
         row = cur.fetchone()
         conn.commit()
         cur.close()
+    except PoolExhausted:
+        raise
     except Exception as exc:  # noqa: BLE001 - see the docstring
         log.warning("account_status_unavailable", extra={"error": type(exc).__name__})
         if conn is not None:
@@ -70,22 +90,20 @@ def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
                 conn.rollback()
             except Exception:  # noqa: BLE001
                 pass
-        return _UNKNOWN
+        return None
     finally:
         if conn is not None:
             conn.close()
 
-    state = AccountState(row[0], int(row[1]) if row[1] is not None else None) if row else _UNKNOWN
-    with _lock:
-        if len(_cache) >= MAX_CACHED:
-            _cache.clear()
-        _cache[teacher_id] = (now + CACHE_SECONDS, state)
-    return state
+    return AccountState(row[0], int(row[1]) if row[1] is not None else None) if row else _UNKNOWN
 
 
 def account_status(teacher_id: str, *, clock=time.monotonic) -> str | None:
     """'active', 'suspended', or None when the row is missing or the database cannot say."""
-    return account_state(teacher_id, clock=clock).status
+    try:
+        return account_state(teacher_id, clock=clock).status
+    except PoolExhausted:
+        return None
 
 
 def session_is_current(state: AccountState, issued_at) -> bool:
@@ -101,10 +119,13 @@ def session_is_current(state: AccountState, issued_at) -> bool:
 def forget(teacher_id: str) -> None:
     """Drop the held answer, so a suspension or a password change takes effect at once
     on this server. Other servers catch up within CACHE_SECONDS."""
+    teacher_id = str(teacher_id)
     with _lock:
-        _cache.pop(str(teacher_id), None)
+        _cache.pop(teacher_id, None)
+        _pending_reads.pop(teacher_id, None)
 
 
 def clear() -> None:
     with _lock:
         _cache.clear()
+        _pending_reads.clear()

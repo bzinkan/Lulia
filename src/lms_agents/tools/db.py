@@ -43,6 +43,10 @@ from psycopg2.extras import RealDictCursor
 log = logging.getLogger(__name__)
 
 
+class PoolExhausted(_psycopg_pool.PoolError):
+    """The shared pool has no connection available to borrow."""
+
+
 def _db_kwargs() -> dict[str, Any]:
     kwargs: dict[str, Any] = dict(
         host=os.environ.get("DB_HOST", "db"),
@@ -199,6 +203,9 @@ def get_connection(cursor_factory=None):
         log.warning("db_pool_checkout_failed", extra={
             "error_type": type(exc).__name__, "duration_ms": round((time.monotonic() - started) * 1000, 1),
         })
+        # psycopg2 also raises PoolError for a closed pool. That is an outage.
+        if isinstance(exc, _psycopg_pool.PoolError) and str(exc) == "connection pool exhausted":
+            raise PoolExhausted(str(exc)) from exc
         raise
     lease = _PooledConnection(p, conn)
     _sample_pool("db_pool_checkout", 1, started)
