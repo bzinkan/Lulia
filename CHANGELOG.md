@@ -14,6 +14,29 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 166 — Already taught: a unit the class had before the year was planned (2026-12-05)
+
+Brian, the day Phase 165 went live: "I already taught Rocks and Soil this year. probably went too fast on it. I am on Cellular to Multicellular...we just covered and went over cells and organelles." His year still listed Rocks, Minerals and Soil as a unit to come. The only way out was its ×, which sets a unit aside without marking it taught, so Plan the units again put it back. He said yes to an Already taught button.
+
+- **Already taught** on every unit still to come, on The year and on Lessons and units. It says what it does first ("Its 5 standards are marked taught, and it leaves the units still to come, so the units after it move up"), then Mark it taught ticks each of the unit's standards taught, as a tap on a standards tab does (decision 46), and the units after it move up. The year shows it on an Already taught line with Put it back, and the change has Undo.
+- **Review it later.** The same window can keep 1 to 10 days for a review of the unit, after any unit still to come or after the test (after the last unit by default). The review is a unit of the year like any other, named "Review: Rocks, Minerals and Soil": it can be moved, given days (down to 1) or taken out, and Lulia writes its lessons when its turn comes, told that they review standards taught earlier and add nothing new.
+- **Ticks on a standards tab count too.** A unit of Lulia's whose standards are each marked taught leaves the units still to come by itself, and shows on the same line. A unit of the teacher's own and a review leave only by the button, because their standards may be taught on purpose.
+- **Put it back** takes off the marks Already taught made and the review not written yet. A unit taught by its marks alone has its marks taken off, or it would stay taught.
+- Planning the units again keeps the taught units and the reviews, and plans no taught standard again. Next Week's year card, the units' places in the Add a unit window, and the lessons that join the plan by themselves all skip a taught unit.
+- Fixed: Lessons and units kept the list it first loaded while The year was open, so a unit marked taught or a lesson ticked there still showed as before. It reads the plan again each time it is shown.
+
+What a reviewer should know:
+
+- `year_plan.is_taught` decides it: the unit's `taught` flag, or for a unit of Lulia's (no `calendar_id`, no `review_of`) every code in `class_standards_taught`. `waiting_units(units, taught)` leaves them out wherever the class's marks are read (`year`, `coming`, `due`, `settle`, `_write`, `_places`, `change_units`, `plan_year`); without the marks it leaves out flagged units only.
+- `PUT /year-plan/units/{key}/taught` (`mark_taught`) marks each code through `class_standards.set_standard_taught`, so the marks are the same rows a standards tab writes, and keeps the codes it marked in `taught_marked` for Put it back. A review is a unit with `review_of`. No migration; the units live in `class_year_plans.units` as before.
+- No model call, except the review's lessons when Lulia writes them.
+
+Checked in a browser with the dev models on the local stack, on a made-up 6th Grade Science class, with Ohio's grade 6 to 8 science standards copied in for the check and taken out after. Lulia planned Matter and Motion first, split Rocks, Minerals and Soil into Rocks and Minerals and Soil and Earth Material Uses, and put Cellular to Multicellular last (14 seconds). Already taught on Rocks and Minerals, with a 3-day review after Cellular to Multicellular, showed 6.ESS.1 to 6.ESS.3 as Taught on the Ohio tab and moved the later units up 22 school days. Ticking 6.ESS.4 and 6.ESS.5 on the Ohio tab took Soil and Earth Material Uses out too. Put it back on Lessons and units brought it back, and Undo took it out again. Cellular to Multicellular's 11 lessons were then written, and the review's: 3 one-day lessons, one for each standard.
+
+Not checked: Brian's own class, and Plan ahead making a week by itself when the next unit is taught (it uses the same `due`).
+
+Tests: `tests/test_year_plan.py` (30), `dashboard/tests/yearPlan.test.mjs` (9).
+
 ## Phase 165 — Units of your own, with their lessons, in the year (2026-12-05)
 
 Brian looked at his 6th grade science class the morning after Phase 164 went live: "if i click over to Lessons and units on 6th grade science i dont see Rocks and soil", and a unit he added, Patterns in the Solar System, with its lessons typed into its description, "doesnt show up in the This Year plan. If i create a new unit have it automatically ask how many lessons, what those lessons are covering and have a taught or check mark system for those as well." Then: "when adding a unit and teacher has their textbook linked up they use any unit that is in the book to add even if it is not grade level ... give the teacher a warning of what grade level it is, they can hit accept, and then bam they have another unit".
