@@ -56,6 +56,16 @@ def without_retired_orders(days: list[dict]) -> list[dict]:
     return active_days
 
 
+def preview_without_retired_orders(data: dict) -> dict:
+    """Read a suggested plan and its Undo snapshots without retired sheet orders."""
+    preview = dict(data)
+    if preview.get("daily_plans"):
+        preview["daily_plans"] = without_retired_orders(preview["daily_plans"])
+    if preview.get("undo"):
+        preview["undo"] = [without_retired_orders(week) for week in preview["undo"]]
+    return preview
+
+
 def named(message: Any) -> set[str]:
     """The kinds of sheet a message names. Empty when it names none."""
     text, found = str(message or ""), set()

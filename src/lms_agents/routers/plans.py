@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.crews.planning_crew import run_planner, approve_plan
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
+from src.lms_agents.tools.week_materials import preview_without_retired_orders
 
 log = logging.getLogger(__name__)
 
@@ -286,6 +287,8 @@ async def get_plan(
     if not row:
         return JSONResponse({"error": "Plan not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
+    if row["status"] == "suggested":
+        return {**row, "plan_data": preview_without_retired_orders(row["plan_data"] or {})}
     return dict(row)
 
 

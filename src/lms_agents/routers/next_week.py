@@ -19,7 +19,7 @@ from src.lms_agents.routers.plans import start_plan_generation
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
     lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
-    week_recap, week_replace,
+    week_materials, week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
@@ -853,10 +853,8 @@ def reopened_preview(row: dict) -> dict:
     """A stored week shaped as the preview the page showed when it was built (Phase 105), with
     its conversation and whether a change can be undone; the stored undo copy stays on the server."""
     data = dict(row.get("plan_data") or {})
-    if row["status"] == "suggested" and data.get("daily_plans"):
-        from src.lms_agents.tools.week_materials import without_retired_orders
-
-        data["daily_plans"] = without_retired_orders(data["daily_plans"])
+    if row["status"] == "suggested":
+        data = week_materials.preview_without_retired_orders(data)
     undo = data.pop("undo", None)
     data.pop("pack_changes", None)
     week = row.get("week_start_date")
@@ -936,6 +934,8 @@ async def get_next_week(
             # a background refresh misses; Inngest will retry the same refresh.
             pass
     pdata = plan.get("plan_data") or {}
+    if plan["status"] == "suggested":
+        pdata = week_materials.preview_without_retired_orders(pdata)
     changes = pack_changes.shown(pdata)
     pdata.pop("pack_changes", None)         # the copies Undo goes back to stay on the server
     assignments = _merge_progress_metadata(pdata)

@@ -76,8 +76,10 @@ def test_a_prepared_legacy_plan_reuses_its_original_assignments():
 
 
 def test_old_preview_edits_and_undo_omit_retired_orders():
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
     from tests.test_print_for_class import _sql
-    from tests.test_scan_batches import _new_class, _register
+    from tests.test_scan_batches import _auth, _new_class, _register
 
     teacher = _register("old-reteach-preview")
     teacher_id, class_id = teacher["teacher_id"], _new_class(teacher)
@@ -91,6 +93,12 @@ def test_old_preview_edits_and_undo_omit_retired_orders():
            VALUES (%s, %s, 'week', '2026-12-07', 'suggested', %s) RETURNING plan_id::text""",
         class_id, teacher_id, json.dumps(data),
     )[0]
+
+    client = TestClient(app, headers=_auth(teacher))
+    for route in ("next-week", "plans"):
+        response = client.get(f"/api/v1/{route}/{plan_id}")
+        assert response.status_code == 200
+        assert _kinds(response.json()["plan_data"]["daily_plans"]) == [["worksheet"]]
 
     restored = plan_reviser.undo_preview(plan_id, teacher_id)
     assert _kinds(restored["daily_plans"]) == [["worksheet"]]

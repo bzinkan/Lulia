@@ -197,12 +197,7 @@ def _load_plan(plan_id: str, teacher_id: str) -> dict:
         raise LookupError("Plan not found")
     if row["status"] != "suggested":
         raise PlanProblem("This week is already being built, so the preview can't change.")
-    data = dict(row["plan_data"] or {})
-    if data.get("daily_plans"):
-        data["daily_plans"] = week_materials.without_retired_orders(data["daily_plans"])
-    if data.get("undo"):
-        data["undo"] = [week_materials.without_retired_orders(week) for week in data["undo"]]
-    return {**row, "plan_data": data}
+    return {**row, "plan_data": week_materials.preview_without_retired_orders(row["plan_data"] or {})}
 
 
 def _save(plan_id: str, teacher_id: str, seen_revision: int, updates: dict) -> None:
