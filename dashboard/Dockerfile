@@ -15,8 +15,8 @@ FROM node:20-slim AS builder
 WORKDIR /app
 
 # Install deps first for layer caching
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
 # Bake the API URL into the client bundle at build time
 ARG NEXT_PUBLIC_API_URL=http://localhost:8000

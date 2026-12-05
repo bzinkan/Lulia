@@ -365,7 +365,7 @@ export default function PrebuiltActivitiesPage() {
           ) : (
             <iframe
               title={`Preview: ${selected.title}`}
-              srcDoc={previewHtml}
+              sandbox="allow-scripts" srcDoc={previewHtml}
               className="w-full h-[720px] bg-white"
               style={{ border: 0 }}
             />
