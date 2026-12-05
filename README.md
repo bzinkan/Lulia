@@ -2,42 +2,40 @@
 
 **Personal curriculum engine for individual K-12 teachers.** Upload your curriculum, standards, and past materials; Lulia learns your classroom and builds next week's ready-to-teach lesson pack.
 
-> Pre-production. Phases 1–30 complete. Runs locally via Docker Compose and in a live Azure dev environment. Production target is Azure; legacy AWS service calls remain only where the runtime still depends on Bedrock, Polly, or Transcribe.
+> Lulia runs on AWS at [lulialessonlab.com](https://lulialessonlab.com). Docker Compose runs the local development stack.
 
 ---
 
 ## What it does
 
-| Launch Surface | What it does |
+| Launch page | What it does |
 |---|---|
-| **Curriculum** | Upload pacing guides, standards, and teaching materials so each class has its own context. |
-| **Next Week** | A weekly plan from your curriculum + state standards, with per-day refinement before generation. |
-| **Print & Go** | One-shot worksheet generator with live standards auto-match. |
-| **Library** | Teacher-uploaded curriculum and exemplar materials for reference-grounded generation. |
-| **Grades** | Claude vision OCR + 5 grading methods + mastery tracking, surfaced in the unified Grades tab. |
-| **Accommodations** | Same-design IEP/504/ELL/Gifted versions attached to generated lesson-pack artifacts. |
+| **Dashboard** | See the current class and jump to common tasks. |
+| **Classes** | Open a class to see its students, materials, and grades. |
+| **Curriculum** | Set up pacing, standards, and teaching materials by class. |
+| **Next Week** | Build lesson plans and materials from the class's curriculum and calendar. |
+| **Calendar** | See lessons, materials, and days off in the class schedule. |
+| **Create** | Make and revise worksheets, lesson plans, slides, and other teaching materials. |
+| **Games** | Run a class quiz board or print games from the class's questions. |
+| **Grades** | Scan worksheets, review marks, and manage the class gradebook. |
+| **Library** | Find work created in Lulia and upload reference materials. |
 
-Retained secondary surfaces still exist in the codebase behind product-mode/config gates: interactives, video library, short clips, community sharing, design studio, Canva, admin tooling, analytics, and games backend.
-
-> ⚠ **Live Games / Arcade is shelved** for the initial launch (Phase 28). The 16 game shells, the `/games` / `/play` / `/join` UI, and the Arcade tab are removed from the dashboard. The backend (`routers/games.py`, `websocket/game_server.py`, `tools/game_session_manager.py`, the `/api/v1/games/*` endpoints, the `arcade_*` and `game_*` tables) stays intentionally intact because the feature may be reused later; re-enabling is a frontend-first effort.
+Teachers can install the Lulia bookmark from Settings for supported school sites. The separate Chrome extension pilot is paused. Accommodated versions keep the same student-facing template.
 
 ## Tech stack
 
 | Component | Technology |
 |---|---|
-| Orchestration | 5 agent crews (Assignment, Planning, Grading, Analytics, Video) — direct Anthropic SDK chain, no CrewAI dependency |
-| LLM providers | Claude (reasoning, content, vision OCR), Gemini 2.5 Pro (interactive content + artifact HTML + image captioning), Gemini 2.5 Flash Image (diagrams), AWS Bedrock Titan v2 (embedding) |
-| Backend | FastAPI (Python 3.12+), 30+ routers, shared psycopg2 connection pool |
-| Auth | bcrypt + JWT (HS256). `Depends(require_teacher)` on protected routes; `DEV_AUTH_BYPASS=1` keeps the legacy `?teacher_id=…` query/form/json fallback working in dev. |
-| Database | PostgreSQL 16 + pgvector + pg_trgm (40+ tables; alembic migrations from a stamped baseline) |
-| Dashboard | Next.js 14 App Router, Retro Earth design system (DM Serif Display + Nunito, coral/sage/teal/mustard palette, 3D Pillow nav icons) |
-| Real-time | FastAPI WebSocket (game backend, currently dormant); Redis for game session state |
-| Storage | MinIO in dev, Azure Blob in Azure via `tools/storage.py`; S3-compatible fallback retained |
-| Workflows | Inngest dev container (8288) — durable plan-approval, video upload processing |
-| Rate limiting | slowapi (in-memory in dev, Redis-backed in cloud via `RATE_LIMIT_STORAGE_URI`) |
-| Payments | Stripe subscriptions + credit packs, atomic charging via `SELECT FOR UPDATE` |
-| Production target | Azure Container Apps, PostgreSQL Flexible Server + pgvector, Blob Storage, Key Vault, Container Registry, App Insights |
-| Still using AWS APIs | Bedrock Titan v2 embeddings, Polly TTS, Transcribe, and some boto3-compatible paths until migrated |
+| AI providers | Anthropic Claude or OpenAI for supported text calls, Gemini for Google formats, AWS Bedrock for embeddings |
+| Backend | FastAPI with Python 3.12 and a shared psycopg2 connection pool |
+| Auth | Google and email/password sign-in, with JWT-authenticated API requests |
+| Database | PostgreSQL 16 with pgvector and Alembic migrations |
+| Dashboard | Next.js App Router with the Retro Earth design system |
+| Storage | MinIO for local development and Amazon S3 in production |
+| Jobs | Inngest in local development and the production ECS job runner |
+| Production | AWS ECS Fargate, RDS PostgreSQL, ElastiCache Redis, S3, CloudFront, and SSM Parameter Store |
+
+See the [AWS deployment runbook](docs/AWS_DEPLOYMENT_PLAN.md) for production setup and releases.
 
 ## Quick start (development)
 
@@ -84,7 +82,7 @@ LULIA_MATERIAL_SOURCE=library
 LULIA_BILLING_ENABLED=0
 ```
 
-Launch mode shows the core teacher loop: Dashboard, Curriculum, Next Week, Print & Go, Grades, and Library. Billing is in the account menu. Set `LULIA_PRODUCT_MODE=full` to reveal retained secondary surfaces such as videos, community, design studio, and broad tool-menu pages.
+The Worksheets page also depends on the worksheet library flag. The account menu has Accommodations, Billing, and Settings. Set `LULIA_PRODUCT_MODE=full` to reveal additional pages such as Interactive, Prebuilt, Community, and Video Library. The live Arcade remains shelved.
 
 ## Project structure
 
@@ -106,7 +104,10 @@ dashboard/
 
 scripts/                 DB init, standards import, seed data, alembic baseline, content ingestion CLIs
 tests/                   pytest critical-path + tenant-isolation + html-security tests
-docs/                    DEVELOPMENT.md, STRIPE_SETUP.md, PRE_AWS_CHECKLIST.md, CHANGELOG.md
+extension/               Retained Chrome extension code
+infra/                   AWS Terraform and release tooling
+docs/                    Development and AWS deployment guides
+CHANGELOG.md             Release history
 data/content/            Local OER content (gitignored; object storage in cloud)
 ```
 
@@ -132,8 +133,8 @@ Active framework joins use `is_active=true` so a single chunk gets codes from ev
 - **Worksheet / lesson plan / quiz / video** — full Sonnet crew (Curriculum → Pedagogy Director → Content → Rubric → QA → Format).
 - **Interactive activities** — Gemini-only fast path:
   - **Structured templates** (crossword, word_search, flashcards, timeline, number_line, fill_in_blank) — Gemini emits a small JSON of words/cards/events/sentences; the React engine is in `src/lms_agents/tools/structured_*.py`. Word-bank toggle on crossword + fill-in-blank for younger / scaffolded use.
-  - **Artifact mode** — Gemini 2.5 Pro emits a complete self-contained HTML file when no structured template fits. Validated for balanced JSX braces + suspicious patterns (external scripts, document.cookie, eval) + 1-shot retry on failure.
-- **Hotspot diagrams** — Gemini 2.5 Flash Image generates the diagram, Gemini 2.5 Pro vision annotates pixel-perfect click regions; a curated SVG path is preferred for canonical anatomy where the model knows the structure cold.
+  - **Artifact mode** — Gemini emits a complete self-contained HTML file when no structured template fits. Validated for balanced JSX braces + suspicious patterns (external scripts, document.cookie, eval) + 1-shot retry on failure.
+- **Hotspot diagrams** — Gemini generates the diagram and annotates click regions; a curated SVG path is preferred for canonical anatomy where the model knows the structure cold.
 
 ## Common operations
 
@@ -159,12 +160,12 @@ docker compose exec api python scripts/ingest.py status
 
 ## Documentation
 
-- [`CLAUDE.md`](CLAUDE.md) — Architectural decisions, build phases, "do not change" rules
+- [`CLAUDE.md`](CLAUDE.md) — Project guide and architectural decisions
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — local setup, project structure, adding templates/pages
 - [`docs/STRIPE_SETUP.md`](docs/STRIPE_SETUP.md) — Stripe products, webhook setup, test cards
-- [`docs/PRE_AWS_CHECKLIST.md`](docs/PRE_AWS_CHECKLIST.md) — legacy AWS checklist retained for unmigrated service-call notes; Azure is the current deployment target
-- [`CHANGELOG.md`](CHANGELOG.md) — every phase documented
+- [`docs/AWS_DEPLOYMENT_PLAN.md`](docs/AWS_DEPLOYMENT_PLAN.md) — infrastructure and production releases
+- [`CHANGELOG.md`](CHANGELOG.md) — release and phase history
 
 ## License
 
-All rights reserved. Pre-launch / private.
+All rights reserved.
