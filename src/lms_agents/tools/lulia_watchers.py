@@ -458,6 +458,29 @@ def item_view(row: dict) -> dict:
             "snooze_until": row["snooze_until"].isoformat() if row.get("snooze_until") else None}
 
 
+def waiting_counts(cur, teacher_id: str, class_id: str, today: date) -> dict:
+    """What the menu marks for the open class (Phase 167), counted afresh so waving an item off never hides it.
+
+    `papers` is the papers Grades lists as not approved yet, by the paper's own class (decision 39). `draft_week` is a
+    week from this one on whose newest plan is still a preview: its lessons are not approved and its sheets not made."""
+    cur.execute(
+        """SELECT COUNT(*) AS n FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.approved_at IS NULL""",
+        (teacher_id, class_id))
+    papers = int(cur.fetchone()["n"])
+    monday = today - timedelta(days=today.weekday())
+    cur.execute(
+        """SELECT EXISTS (
+               SELECT 1 FROM (
+                   SELECT DISTINCT ON (week_start_date) status FROM lesson_plans
+                   WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND duration_type = 'week'
+                     AND week_start_date >= %s AND status <> 'discarded'
+                   ORDER BY week_start_date, created_at DESC) newest
+               WHERE status = 'suggested') AS draft""",
+        (teacher_id, class_id, monday))
+    return {"papers": papers, "draft_week": bool(cur.fetchone()["draft"])}
+
+
 def teacher_settings(cur, teacher_id: str) -> dict:
     cur.execute("SELECT timezone, lulia_checked_at FROM teachers WHERE teacher_id = %s::uuid",
                 (teacher_id,))
@@ -505,8 +528,13 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         items = [item_view(r) for r in rows if r["status"] == "open"]
         later = [item_view(r) for r in rows if r["status"] == "snoozed"]
         classes = _classes(cur, teacher_id)
-        elsewhere, class_name = [], None
+        elsewhere, class_name, marks = [], None, None
         if class_id:
+            try:
+                marks = waiting_counts(cur, teacher_id, class_id, today)
+            except Exception:          # the menu's marks are never worth losing the note for
+                conn.rollback()
+                log.warning("lulia: the menu's marks could not be counted", exc_info=True)
             waiting = Counter(i["class_id"] for i in items)
             elsewhere = [{"class_id": c["class_id"], "count": waiting[c["class_id"]]} for c in classes
                          if c["class_id"] != class_id and waiting[c["class_id"]]]
@@ -517,6 +545,6 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         school_today = bool(get_school_days(teacher_id, today, today)[0]["is_school_day"])
         lessons = lessons_on(cur, teacher_id, classes, today) if school_today else []
         return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items, class_name),
-                "items": items, "later": later, "elsewhere": elsewhere}
+                "items": items, "later": later, "elsewhere": elsewhere, "waiting": marks}
     finally:
         cur.close()

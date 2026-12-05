@@ -7,12 +7,15 @@ import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'luci
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
+import { useLulia } from './lulia/LuliaContext';
+import { menuMark } from '../lib/menuMarks.mjs';
 
 // `full: true` marks non-launch surfaces that only appear in "full" product
 // mode. In launch mode (default) they are hidden, not removed. Flip the backend
 // LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
-  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
+  // The page a teacher opens each morning (Phase 167): today's lesson, its sheets, and what is waiting.
+  { label: 'Today',       icon: 'dashboard.png',  href: '/dashboard' },
   // A folder for each class (Phase 56): its sheets, scans, grades and students.
   { label: 'Classes',     icon: 'classes.png',    href: '/classes' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
@@ -41,6 +44,8 @@ export default function Sidebar() {
   const [open, setOpen] = useState(false);
   const mode = useProductMode();
   const worksheetLibraryOn = useWorksheetLibraryEnabled();
+  // What waits in the open class (Phase 167): papers to review beside Grades, an unapproved preview beside Next Week.
+  const waiting = useLulia()?.today?.waiting || null;
 
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
@@ -122,6 +127,7 @@ export default function Sidebar() {
             {items.map((item) => {
               const matches = item.match || [item.href];
               const isActive = matches.includes(activeHref);
+              const mark = menuMark(item.href, waiting);
 
               return (
                 <Link
@@ -183,6 +189,13 @@ export default function Sidebar() {
                     </span>
                   ) : null}
                   {item.label}
+                  {mark && (
+                    <span className="ml-auto flex-shrink-0 rounded-full px-2 py-[1px] text-[11px] font-extrabold" title={mark.label}
+                      style={{ background: '#FBEBC8', color: '#7A5410', border: '1px solid #E9D08F' }}>
+                      <span aria-hidden="true">{mark.text}</span>
+                      <span className="sr-only">, {mark.label}</span>
+                    </span>
+                  )}
                 </Link>
               );
             })}

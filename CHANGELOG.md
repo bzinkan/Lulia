@@ -15,6 +15,24 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 167 — Today, classes first, and a real sheet on the front page (2026-12-05)
+
+Brian asked for feedback on a redesign another agent had proposed for the whole teacher flow ("I dont want to implement 100 percent of this"). About a third of it was worth building; the rest undid things he had asked for by name (class tabs, Games in the menu, Curriculum's own page, Reteach retired the day before) or showed things Lulia does not do. On the welcome steps he chose: "adding the teachers classes first is the way to go."
+
+- **The Dashboard is Today.** The page opens with Lulia's note, then the day's lesson: its title, I can line and standards, each sheet made for it with a Print button (the same Print window as everywhere, and Printed once it was), slides and guides to open, and the week underneath. On a weekend it shows the coming Monday and says so. Beside it is Waiting for you. The tiles for total students, assignments, mastery and credits and the weekly activity chart are gone; mastery by standard, recent activity and what is coming up are folded under More about this class. It reads the days the Calendar reads, so the two never disagree (`components/dashboard/TodayLesson.jsx`, `lib/todayPage.mjs`).
+- **A class with nothing planned gets its first steps.** In place of "No lessons planned for today": Make something now, Plan a week, Set up what you teach from. A week that could not be loaded says so, with Try again.
+- **The menu marks what is waiting.** A number beside Grades for the papers not approved yet in the open class, and Draft beside Next Week while a week's preview is not approved. Counted with `GET /lulia/today` (`lulia_watchers.waiting_counts`), by the paper's own class.
+- **The welcome steps add every class.** Three steps in place of four: About you (with the welcome), Your classes, Done. Each class is a row with its grade, subject and a name Lulia fills in; Add another class keeps the grade and offers the next subject; two classes with one name are asked to differ. They are saved together (`classes` step: all or none, never a second copy, the plan's class limit held once billing is on). Skip is still there, small. The older one-class step still works for a page loaded before a release.
+- **The landing page shows a sheet Lulia made.** Beside the headline: the top of a real grade 4 fractions sheet, with tabs for the student copy, the answer key and Ink saver (`dashboard/public/samples/`, 23 to 36 KB each), drawn from a stored, checker-approved sheet by today's templates. Three short promises under the buttons, each true of the live site.
+- **Gradebook.** Overall and Missing stay beside the student's name while the columns scroll sideways; a long name is cut with its full text on hover. On a phone only the name stays.
+- **Create.** With a sheet open, the sheet takes about two thirds of the page (it had a little over half). Four changes stay in view (easier, harder, add 2 word problems, slides to teach this, and Label it online when it applies) and the rest are under More changes.
+- **Calendar and Next Week link to each other** for the week on screen. They are still two pages.
+
+No migration and no model call. Removed: `StatsGrid`, `WeeklyActivityChart`, `TodaySchedule` and two hooks only they used.
+
+Checked in a browser on a clean throwaway stack with two made-up teachers: sign-up, the welcome steps with three classes and with Skip, Today empty and with a made-up week (lesson, four sheets, a Printed mark, the Print window, the lesson window), both menu marks, the gradebook scrolled sideways across twelve sheets, the Calendar and Next Week links, Create with a copied real sheet open, and the landing page with its three views, at 1366 by 768 and at phone width. Not checked: the live site, Brian's own classes, and a newly made sheet opening on Create (that stack has no job runner).
+
+Tests: `tests/test_onboarding_classes.py` (14), `tests/test_class_environments.py` (5 added), `dashboard/tests/todayPage.test.mjs` (8), `dashboard/tests/onboardingClasses.test.mjs` (6).
 ## Phase 166 — Already taught: a unit the class had before the year was planned (2026-12-05)
 
 Brian, the day Phase 165 went live: "I already taught Rocks and Soil this year. probably went too fast on it. I am on Cellular to Multicellular...we just covered and went over cells and organelles." His year still listed Rocks, Minerals and Soil as a unit to come. The only way out was its ×, which sets a unit aside without marking it taught, so Plan the units again put it back. He said yes to an Already taught button.

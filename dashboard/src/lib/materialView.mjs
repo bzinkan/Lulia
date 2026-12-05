@@ -60,6 +60,11 @@ export function fromCalendar(week) {
   return `?from=calendar&week=${week}`;
 }
 
+/** The same for the Today page (Phase 167). */
+export function fromToday() {
+  return '?from=today';
+}
+
 /** How a class folder links to a material. A sheet printed for two classes is in both folders, so the address says which
  * class the teacher opened it in. */
 export function fromClassFolder(classId, tab) {
@@ -92,6 +97,9 @@ export function backLink(search) {
     const viewedClass = CLASS_ID.test(classId) ? classId : null;
     const search = new URLSearchParams({ from, ...(viewedClass && { class: viewedClass }) });
     return { from, classId: viewedClass, href: '/library', label: 'Back to the Library', search: `?${search}` };
+  }
+  if (from === 'today') {
+    return { from, classId: null, href: '/dashboard', label: 'Back to Today', search: fromToday() };
   }
   if (from === 'calendar') {
     const week = weekNamed(params.get('week'));
