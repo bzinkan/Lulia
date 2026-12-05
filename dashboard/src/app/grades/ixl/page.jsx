@@ -19,13 +19,15 @@ import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
   GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
   IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, keptTicks, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes,
-  skillChoices, startingTicks, studentsFor,
+  skillChoices, startingTicks, studentsFor, nearMatches, ixlChoicesFor, nameKey,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 const field = 'rounded-lg px-2 py-1.5 text-[13px] font-bold w-[84px]';
 const KINDS = [['classwork', 'Classwork'], ['homework', 'Homework'], ['quiz', 'Quiz'], ['test', 'Test']];
 const matchKey = (classId) => `lulia.ixl.match.${classId}`;
+// Pairs the teacher said are two different children, so Lulia does not ask about them again.
+const notSameKey = (classId) => `lulia.ixl.notsame.${classId}`;
 
 function IxlMark({ size = 18 }) {
   // eslint-disable-next-line @next/next/no-img-element
@@ -104,8 +106,7 @@ function Setup({ onFile }) {
   );
 }
 
-function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
-  const unmatched = matched.unmatched;
+function Matching({ grid, roster, matched, saved, refused, onPick, onUnpick, onRefuse, onAddAll, adding }) {
   const [open, setOpen] = useState(false);
   const found = Object.keys(matched.matches).length;
   if (!roster.length) {
@@ -122,32 +123,74 @@ function Matching({ grid, roster, matched, onPick, onAddAll, adding }) {
       </div>
     );
   }
+  // From the class's side: each of the teacher's students IXL did not find, with IXL's nearly-same name to confirm.
+  const asks = nearMatches(matched, saved, refused);
+  const asked = new Set(asks.map((a) => a.student_id));
+  const rest = matched.unused.filter((r) => !asked.has(r.student_id));
+  const label = (r) => r.display_name || `#${r.class_number}`;
+  const ixlName = Object.fromEntries(grid.students.map((s) => [s.id, s.name]));
+  const byHand = Object.entries(saved)
+    .filter(([ixl, sid]) => sid !== 'skip' && matched.matches[ixl] === sid)
+    .map(([ixl, sid]) => ({ ixl, student: roster.find((r) => r.student_id === sid) }))
+    .filter((p) => p.student && nameKey(label(p.student)) !== nameKey(ixlName[p.ixl]));
+  const showRest = open || rest.length <= 4;
   return (
     <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
       <p style={{ color: 'var(--text-dark)' }}>
         <b>{found} of your {roster.length} students</b> found in IXL.
-        {matched.unused.length > 0 && <> Not in this IXL reading: {matched.unused.map((r) => r.display_name || `#${r.class_number}`).join(', ')}.</>}
+        {matched.unused.length > 0 && <> Lulia pairs a name only when it is spelled the same in both; you pair the rest.</>}
       </p>
-      {unmatched.length > 0 && (
+      {asks.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {asks.map((a) => (
+            <li key={a.student_id} className="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2"
+              style={{ background: '#FFF8E6', border: '1px solid #E8D3A0' }}>
+              <span style={{ color: 'var(--text-dark)' }}>
+                <b>{a.name}</b> isn&apos;t in IXL by that spelling. IXL has <b>{a.ixl_name}</b>. Same student?
+              </span>
+              <button type="button" onClick={() => onPick(a.ixl_id, a.student_id)}
+                className="action-primary px-2.5 py-1 rounded-lg text-[12.5px] font-extrabold">Yes, same student</button>
+              <button type="button" onClick={() => onRefuse(a.student_id, a.ixl_id)}
+                className="px-2.5 py-1 rounded-lg text-[12.5px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+                No, different students
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
         <div className="mt-2">
-          <button type="button" onClick={() => setOpen(!open)} className="font-extrabold text-[12.5px]" style={{ color: 'var(--coral)' }}>
-            {open ? 'Hide' : 'Show'} {unmatched.length} IXL {unmatched.length === 1 ? 'name' : 'names'} not matched
-          </button>
-          {open && (
-            <ul className="mt-2 space-y-1.5">
-              {unmatched.map((s) => (
-                <li key={s.id} className="flex items-center gap-2">
-                  <span className="min-w-[180px] font-bold" style={{ color: 'var(--text-dark)' }}>{s.name}</span>
-                  <select className="rounded-lg px-2 py-1 text-[12.5px]" style={{ border: '1px solid var(--border)' }}
-                    value="" onChange={(e) => onPick(s.id, e.target.value)}>
-                    <option value="">Not in this class</option>
-                    {matched.unused.map((r) => <option key={r.student_id} value={r.student_id}>{r.display_name || `#${r.class_number}`}</option>)}
+          {rest.length > 4 && (
+            <button type="button" onClick={() => setOpen(!open)} className="font-extrabold text-[12.5px]" style={{ color: 'var(--coral)' }}>
+              {open ? 'Hide' : 'Show'} the {rest.length} students not found in IXL
+            </button>
+          )}
+          {showRest && (
+            <ul className="mt-1 space-y-1.5">
+              {rest.map((r) => (
+                <li key={r.student_id} className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-[180px] font-bold" style={{ color: 'var(--text-dark)' }}>{label(r)}</span>
+                  <select aria-label={`${label(r)} in IXL`} className="rounded-lg px-2 py-1 text-[12.5px]" style={{ border: '1px solid var(--border)' }}
+                    value="" onChange={(e) => { if (e.target.value) onPick(e.target.value, r.student_id); }}>
+                    <option value="">Not in this IXL reading</option>
+                    {ixlChoicesFor(r, matched).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </li>
               ))}
             </ul>
           )}
         </div>
+      )}
+      {byHand.length > 0 && (
+        <p className="mt-2 text-[12px]" style={{ color: 'var(--text-light)' }}>
+          Paired by you:{' '}
+          {byHand.map((p, i) => (
+            <span key={p.ixl}>
+              {i > 0 && ' · '}{label(p.student)} is {ixlName[p.ixl]} in IXL{' '}
+              <button type="button" onClick={() => onUnpick(p.ixl)} className="font-bold underline">Undo</button>
+            </span>
+          ))}
+        </p>
       )}
     </div>
   );
@@ -166,6 +209,7 @@ function AddFromIxl() {
   const [setup, setSetup] = useState(null);
   const [roster, setRoster] = useState([]);
   const [saved, setSaved] = useState({});
+  const [refused, setRefused] = useState({});
   const [chosen, setChosen] = useState([]);
   const [rule, setRule] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -225,6 +269,7 @@ function AddFromIxl() {
       .then((d) => { if (seq === rosterSeq.current) setRoster((d.students || []).filter((s) => s.class_number >= 0)); })
       .catch(() => { if (seq === rosterSeq.current) setRoster([]); });
     try { setSaved(JSON.parse(window.localStorage.getItem(matchKey(classId)) || '{}')); } catch { setSaved({}); }
+    try { setRefused(JSON.parse(window.localStorage.getItem(notSameKey(classId)) || '{}')); } catch { setRefused({}); }
     return () => { current = false; };
   }, [classId]);
 
@@ -304,10 +349,16 @@ function AddFromIxl() {
     try { setGrid(gridFromCsv(await file.text())); setResult(null); } catch (e) { setError(plainError(e, 'Lulia could not read that file.')); }
   }
 
-  function pick(ixlId, studentId) {
-    const next = { ...saved, [ixlId]: studentId || 'skip' };
+  function keepPicks(next) {
     setSaved(next);
     try { window.localStorage.setItem(matchKey(classId), JSON.stringify(next)); } catch { /* private mode */ }
+  }
+  function pick(ixlId, studentId) { keepPicks({ ...saved, [ixlId]: studentId || 'skip' }); }
+  function unpick(ixlId) { const { [ixlId]: _gone, ...next } = saved; keepPicks(next); }
+  function refuse(studentId, ixlId) {
+    const next = { ...refused, [studentId]: [...new Set([...(refused[studentId] || []), ixlId])] };
+    setRefused(next);
+    try { window.localStorage.setItem(notSameKey(classId), JSON.stringify(next)); } catch { /* private mode */ }
   }
 
   async function addAll() {
@@ -508,7 +559,8 @@ function AddFromIxl() {
               <b>{misplaced?.message || `Nothing was added. Your IXL Score Grid shows ${grid.subject}, and this class is ${cls?.subject}.`}</b> Its students are not added here.{' '}
               {noClassForReading ? <>Use <b>Make a {classNameFor(ixlGrade, readingKind)} class</b> above.</> : <>Choose your {grid.subject} class at the top.</>}
             </p>
-          ) : <Matching grid={grid} roster={roster} matched={matched} onPick={pick} onAddAll={addAll} adding={adding} />}
+          ) : <Matching grid={grid} roster={roster} matched={matched} saved={saved} refused={refused}
+              onPick={pick} onUnpick={unpick} onRefuse={refuse} onAddAll={addAll} adding={adding} />}
 
           {roster.length > 0 && (
             <div id="ixl-skills" className="rounded-2xl p-4 space-y-3 scroll-mt-4" style={card}>

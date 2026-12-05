@@ -3,6 +3,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
+  nearMatches, ixlChoicesFor,
   skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor, scoreGridUrl,
   subjectButtons, classNameFor, schoolYear, startingTicks, keptTicks,
 } from '../src/lib/ixlGrid.mjs';
@@ -355,4 +356,20 @@ test('a class made from an IXL reading is named and dated for it', () => {
   assert.equal(classNameFor('K', 'math'), 'K Math');
   assert.equal(schoolYear(new Date(2026, 10, 29)), '2026-2027');
   assert.equal(schoolYear(new Date(2027, 2, 1)), '2026-2027');
+});
+
+test('a name IXL spells differently is asked about, never paired by itself', () => {
+  const ixl = [{ id: '1', name: "Kae'den Parks" }, { id: '2', name: 'Nicole Wills' }, { id: '3', name: 'Ava Gray' },
+    { id: '4', name: 'Ayden Gray' }, { id: '5', name: 'Rowan Hill' }];
+  const roster = [{ student_id: 'a', display_name: "Kay'den Parks", class_number: 1 },
+    { student_id: 'b', display_name: 'Nichole Wills', class_number: 2 },
+    { student_id: 'c', display_name: 'Avah Gray', class_number: 3 }, { student_id: 'd', display_name: 'Rowan Hill', class_number: 4 }];
+  const m = matchStudents(ixl, roster);
+  assert.deepEqual(m.matches, { 5: 'd' });
+  assert.deepEqual(nearMatches(m).map((x) => [x.student_id, x.ixl_id]), [['a', '1'], ['b', '2'], ['c', '3']]);
+  assert.deepEqual(nearMatches(m, { 2: 'skip' }, { a: ['1'] }).map((x) => x.student_id), ['c'],
+    'a name marked not in this class, or a pair called two children, is not asked again');
+  assert.deepEqual(ixlChoicesFor(roster[2], m).map((s) => s.name).slice(0, 1), ['Ava Gray']);
+  const paired = matchStudents(ixl, roster, { 1: 'a', 2: 'b' });
+  assert.deepEqual(paired.matches, { 1: 'a', 2: 'b', 5: 'd' }, 'the teacher said yes');
 });

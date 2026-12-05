@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import grade_review, lulia_watchers, scan_check, scan_ingest, sheet_codes, storage
+from src.lms_agents.tools import class_list, grade_review, lulia_watchers, scan_check, scan_ingest, sheet_codes, storage
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -129,11 +129,13 @@ def _batch_for(conn, batch_id: str, actor: dict) -> dict:
 class StudentIn(BaseModel):
     class_number: int = Field(ge=0, le=99)
     display_name: Optional[str] = Field(None, max_length=80)
+    student_id: Optional[UUID] = None       # the student this row is: their number may change, their record never
     new_student: bool = False               # this number now belongs to a different child
 
 
 class RosterIn(BaseModel):
     students: list[StudentIn] = Field(max_length=99)
+    keeps_ids: bool = False                 # every student kept carries their id; a row without one is new here
 
 
 @router.get("/classes/{class_id}/students")
@@ -143,36 +145,23 @@ async def list_students(class_id: UUID, teacher_id: str = Depends(require_teache
 
 
 @router.put("/classes/{class_id}/students")
-async def save_students(class_id: UUID, body: RosterIn, teacher_id: str = Depends(require_teacher),
-                        conn=Depends(get_db)):
-    """Save the whole class list. A number keeps its student (and so its scan codes
-    and mastery) when only the name changes; a number left out is retired, not
-    deleted. ``new_student`` gives the number to a different child: the old student
-    keeps their record and codes under a retired number. A name is optional: a
-    class can run on numbers alone."""
+def save_students(class_id: UUID, body: RosterIn, teacher_id: str = Depends(require_teacher),
+                  conn=Depends(get_db)):
+    """Save the whole class list (``tools/class_list.py``). A student keeps their record, and so their scan codes,
+    papers and marks, whatever number they are given; a student left off is retired, not deleted. Without
+    ``keeps_ids`` a number keeps its student when only the name changes, and ``new_student`` gives the number to a
+    different child. A name is optional: a class can run on numbers alone."""
     _assert_class_owner(conn, str(class_id), teacher_id)
-    numbers = [s.class_number for s in body.students]
-    if len(set(numbers)) != len(numbers):
-        raise HTTPException(status_code=422, detail="Two students have the same class number.")
-    cur = conn.cursor()
-    for s in body.students:
-        name = (s.display_name or "").strip() or None
-        if s.new_student:
-            cur.execute(
-                "UPDATE students SET active = false, class_number = (SELECT COALESCE(MIN(class_number), 0) - 1 "
-                "FROM students WHERE class_id = %s::uuid AND class_number < 0) "
-                "WHERE class_id = %s::uuid AND class_number = %s",
-                (str(class_id), str(class_id), s.class_number),
-            )
-        cur.execute(
-            "INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s::uuid, %s, %s, true) "
-            "ON CONFLICT (class_id, class_number) DO UPDATE SET display_name = EXCLUDED.display_name, active = true",
-            (str(class_id), s.class_number, name),
-        )
-    cur.execute("UPDATE students SET active = false WHERE class_id = %s::uuid AND NOT (class_number = ANY(%s))",
-                (str(class_id), numbers))
-    conn.commit()
-    cur.close()
+    rows = [s.model_dump(mode="json") for s in body.students]
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        class_list.save(cur, str(class_id), rows, keeps_ids=body.keeps_ids)
+        conn.commit()
+    except class_list.ClassListError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        cur.close()
     lulia_watchers.touch_quietly(conn, teacher_id)   # a list is in: Lulia's list looks again at once
     return {"class_id": str(class_id), "students": sheet_codes.roster(conn, str(class_id))}
 

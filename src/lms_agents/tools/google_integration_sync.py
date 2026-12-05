@@ -580,6 +580,39 @@ def _free_numbers(used: set[int], count: int) -> list[int]:
     return (after + gaps)[:count]
 
 
+async def _course_people(api, course_id: str) -> list[tuple[str, str, str]]:
+    """A course's students as (full name, family name, given name), from Classroom's own list."""
+    rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/students", "students", {
+        "pageSize": 100, "fields": "nextPageToken,students(profile(name(fullName,givenName,familyName)))",
+    })
+    return [person for person in map(_student_name, rows) if person[0]]
+
+
+async def classroom_class_list(teacher_id: str, class_id: str) -> dict:
+    """The students of the Classroom courses linked to one class, A to Z by last name, for the class list page to
+    set beside its own list (Phase 163). The page shows what would change and saves only when the teacher does, so
+    nothing is written here. Names go only to the teacher's own browser and never reach a model (decision 10)."""
+    with transaction() as cur:
+        state = connection_state(cur, teacher_id, "classroom")
+        cur.execute(
+            """SELECT s.external_id FROM google_integration_sources s
+                 JOIN classes c ON c.class_id = s.class_id AND c.teacher_id = s.teacher_id
+                WHERE s.teacher_id = %s AND s.provider = 'classroom' AND s.class_id = %s
+                ORDER BY s.name, s.external_id""",
+            (teacher_id, class_id),
+        )
+        courses = list(dict.fromkeys(row["external_id"] for row in cur.fetchall()))
+    if not courses:
+        raise SyncError("no_linked_courses", "Link a Classroom course to this class first.", 409)
+    api = await api_for(teacher_id, "classroom", expected_revision=state["revision"], require_roster=True)
+    people: dict[str, tuple[str, str, str]] = {}
+    for course_id in courses:
+        for person in await _course_people(api, course_id):
+            people.setdefault(_name_key(person[0]), person)
+    ordered = sorted(people.values(), key=lambda p: (p[1], p[2], p[0].casefold()))
+    return {"class_id": class_id, "courses": len(courses), "students": [{"name": p[0]} for p in ordered]}
+
+
 async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) -> list[dict]:
     """Add the students of each linked Classroom course to its Lulia class list.
 
@@ -605,10 +638,7 @@ async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) 
     api = await api_for(teacher_id, "classroom", expected_revision=state["revision"], require_roster=True)
     roster: dict[str, list[tuple[str, str, str]]] = {}
     for course_id in dict.fromkeys(link["external_id"] for link in links):
-        rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/students", "students", {
-            "pageSize": 100, "fields": "nextPageToken,students(profile(name(fullName,givenName,familyName)))",
-        })
-        roster[course_id] = [person for person in map(_student_name, rows) if person[0]]
+        roster[course_id] = await _course_people(api, course_id)
     classes: dict[str, dict] = {}
     for link in links:
         classes.setdefault(link["class_id"], {"name": link["class_name"], "courses": []})["courses"].append(link["external_id"])
@@ -626,7 +656,10 @@ async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) 
             cur.execute("SELECT class_number, display_name, active FROM students WHERE class_id = %s", (class_id,))
             existing = cur.fetchall()
             used = {row["class_number"] for row in existing}
-            listed = {_name_key(row["display_name"]): row for row in existing if row["display_name"]}
+            listed = {}
+            for row in sorted(existing, key=lambda r: r["active"]):     # an active student wins over a retired one
+                if row["display_name"]:
+                    listed[_name_key(row["display_name"])] = row
             already = returning = 0
             new = []
             for key, person in sorted(people.items(), key=lambda item: (item[1][1], item[1][2], item[1][0].casefold())):
@@ -638,14 +671,22 @@ async def copy_class_lists(teacher_id: str, class_ids: list[str] | None = None) 
                                 (class_id, row["class_number"]))
                     returning += 1
                 else:
-                    new.append(person[0])
+                    # A student retired below zero (their number went to another child) comes back with their own
+                    # record on a free number, like a new name (Phase 163).
+                    new.append((person[0], row))
             numbers = _free_numbers(used, len(new))
-            for number, name in zip(numbers, new):
-                cur.execute("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, %s, %s, true)",
-                            (class_id, number, name))
+            for number, (name, row) in zip(numbers, new):
+                if row:
+                    cur.execute("UPDATE students SET class_number = %s, active = true WHERE class_id = %s AND class_number = %s",
+                                (number, class_id, row["class_number"]))
+                    returning += 1
+                else:
+                    cur.execute("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, %s, %s, true)",
+                                (class_id, number, name))
+            added = sum(1 for _, row in new[:len(numbers)] if not row)
             results.append({
                 "class_id": class_id, "class_name": info["name"], "courses": len(info["courses"]),
-                "added": len(numbers), "returned": returning, "already": already, "skipped": len(new) - len(numbers),
+                "added": added, "returned": returning, "already": already, "skipped": len(new) - len(numbers),
             })
         from src.lms_agents.tools.lulia_watchers import touch
         touch(cur, teacher_id)   # Lulia's list looks again at once (Phase 78)
