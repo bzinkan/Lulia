@@ -404,11 +404,14 @@ def update_own_unit_endpoint(
 
 @router.delete("/curriculum/own-units/{calendar_id}")
 def delete_own_unit_endpoint(class_id: str, calendar_id: UUID):
-    """Removes a unit. Sheets and taught marks stay."""
+    """Removes a unit. Sheets and taught marks stay, and so do its lessons already in the plan."""
     try:
-        return delete_unit(class_id, str(calendar_id))
+        result = delete_unit(class_id, str(calendar_id))
     except LookupError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+    from src.lms_agents.tools.year_plan import forget_unit
+    forget_unit(class_id, str(calendar_id))
+    return result
 
 
 class GenerateCurriculumRequest(BaseModel):

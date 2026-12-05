@@ -13,6 +13,30 @@
 
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 
+## Phase 165 — Units of your own, with their lessons, in the year (2026-12-05)
+
+Brian looked at his 6th grade science class the morning after Phase 164 went live: "if i click over to Lessons and units on 6th grade science i dont see Rocks and soil", and a unit he added, Patterns in the Solar System, with its lessons typed into its description, "doesnt show up in the This Year plan. If i create a new unit have it automatically ask how many lessons, what those lessons are covering and have a taught or check mark system for those as well." Then: "when adding a unit and teacher has their textbook linked up they use any unit that is in the book to add even if it is not grade level ... give the teacher a warning of what grade level it is, they can hit accept, and then bam they have another unit".
+
+- **Lessons and units shows the whole year.** Under the units whose lessons are written, the pacing map lists the year's units still to come (Still to come this year), each with its dates, days and standards, the teacher's own lessons where it has them, and Write its lessons now for the next one (`GET /year-plan/coming`).
+- **A tick on every lesson.** Each lesson on Lessons and units has a round tick for taught in place of Mark complete, and a unit says how many of its lessons are taught. The year's lesson rows have the same tick. A ticked lesson is done: the lessons after it move up, and a unit with every lesson ticked goes to Earlier this year.
+- **Add a unit asks for its lessons.** The window (Add a unit on the plan, on The year, and Add my own unit under the standards) asks How many lessons?, what each covers and its days, and where in the year it goes (next, after any unit still to come, or after the test). The unit is the unit on Curriculum, as before, and a unit of the year with those lessons. When it is the next unit its lessons join the plan at once, with no model call; otherwise they join when the units before it are written (`year_plan.settle`). With no lessons, a unit with standards in a planned year is one Lulia writes when its turn comes. It takes its standards out of Lulia's units still to come, so each standard is planned once.
+- **Any HMH unit.** In a class whose bookmark saved HMH lessons, the window has From HMH: every unit the bookmark saved, whatever grade, with a tag on a unit the state teaches in another grade. Choosing one shows its lessons; one from another grade says so ("Ohio teaches this unit in 7th grade. Your class is 6th grade. You can still add it.") and the button reads Accept and add it. Its lessons take HMH's titles and the days the teacher gives each, and once in the plan each is matched to its HMH lesson as the teacher's own (decision 56), so its link, I Can and standards come with it.
+- **Edit keeps the lessons.** Edit on a unit shows its lessons and place while they wait in the year, and the lessons in the plan once they are there. A unit made before this (Brian's Patterns in the Solar System) gets lessons and a place through Edit. Deleting a unit takes it out of the year; lessons already in the plan stay.
+- The list under the plan is headed Standards by unit, so it reads as the standards tracker it is.
+
+What a reviewer should know:
+
+- A unit of the teacher's is linked to its Curriculum unit by `calendar_id` in `class_year_plans.units`, with its lessons (`title`, `days`, `standards`, an HMH lesson's `hmh_key` and I Can). No migration. A class with no year planned keeps the units in a year row with no dates, so a unit's lessons go to the end of its plan, and a class with no plan gets one of Lulia's (`lulia_source`, as Plan ahead's suggested lessons do). A class that plans from its own calendar or HMH keeps units of standards only, and the window says where its lessons come from.
+- A lesson's target standards stay the class's own grade, as the plan's save requires. Another grade's codes on an HMH lesson reach it from its HMH match when the plan is read (`class_textbook.enrich_units`), as on a calendar the teacher matched; a typed lesson's other-grade codes go in as review. `custom_units.save_units` takes an HMH unit's codes beyond the grades beside the class (`extra_allowed`).
+- Plan the units again keeps the teacher's units still to come after Lulia's new ones, and does not plan their standards again. Their days come from their lessons, so the − / + and the shorten-a-unit fix leave them alone.
+- Lesson words reach the planner, so a lesson naming a student on the class list is refused (decision 10).
+
+Checked in a browser with the dev models on a clean stack, with Ohio's grade 6 to 8 science standards copied in for the check and taken out after, and a made-up 6th Grade Science class with five made-up HMH lessons: the year planned in 11 seconds; Still to come this year listed its three unwritten units; From HMH listed both units with a 7th grade tag on one, warned, and Accept and add it put Patterns in the Solar System after the first unit with both lessons ticked as the teacher's; a typed unit of two lessons went after Soil and Earth Materials and the later units moved; ticks on both views moved the year; Edit showed the lessons and place.
+
+Not checked: Brian's own class, a real HMH page, and Next Week's card when the next unit is one of the teacher's (it joins the plan before a week is planned, so the card should not appear).
+
+Tests: `tests/test_year_plan.py` (26), `dashboard/tests/unitLessons.test.mjs` (4).
+
 ## Phase 164 — The rest of the year, planned unit by unit (2026-12-04)
 
 Brian's math coach fills in a calendar that Lulia follows, and nobody does that for his science. He asked what Lulia could plan, then what a whole year would look like, approved a mockup (`docs/mockups/year-plan.html`) and said "Yes, build it".
