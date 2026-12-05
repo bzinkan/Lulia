@@ -53,18 +53,19 @@ function SheetFrame({ title, html }) {
 
 // Suggestion chips under a finished sheet. Each is a plain refine message; a
 // chip that switches to a template is hidden while that template is on screen.
+// `first` marks the changes that stay in view; the rest open under More changes (Phase 166).
 const CHIPS = [
-  { text: 'Make it easier' },
-  { text: 'Make it harder' },
-  { text: 'Add 2 word problems' },
+  { text: 'Make it easier', first: true },
+  { text: 'Make it harder', first: true },
+  { text: 'Add 2 word problems', first: true },
   { text: 'Exit ticket version', template: 'exit_ticket' },
   { text: 'Spanish version' },
   { text: 'Turn this into a homework packet', template: 'homework_packet' },
   { text: 'Study guide version', template: 'study_guide' },
-  { text: 'Slides to teach this', action: 'slides', template: 'slide_deck' },
+  { text: 'Slides to teach this', action: 'slides', template: 'slide_deck', first: true },
   { text: 'Slides students fill in', action: 'student_slides', template: 'student_slides' },
   // Phase 49: only on a sheet whose diagram is a library drawing (GET /assignments/{id} says so).
-  { text: 'Label it online', action: 'diagram_activity', needs: 'label_online' },
+  { text: 'Label it online', action: 'diagram_activity', needs: 'label_online', first: true },
 ];
 export const REFINE_CHIPS = CHIPS.map((c) => c.text);
 
@@ -82,6 +83,12 @@ function chipsFor(templateId, assignment, delivery) {
   if (templateId === 'slide_deck') return DECK_CHIPS.filter((text) => assignment?.question_count !== 0 || !/questions/.test(text)).map((text) => ({ text }));
   if (templateId === ACTIVITY_TEMPLATE) return [];
   return CHIPS.filter((c) => (!c.template || (c.template !== templateId && c.template !== delivery)) && (!c.needs || assignment?.[c.needs]));
+}
+
+/** The chips in view and the ones under More changes. A short list (a deck's, a guide's) is all in view. */
+export function splitChips(chips) {
+  const lead = chips.some((c) => c.first) ? chips.filter((c) => c.first) : chips;
+  return [lead, chips.filter((c) => !lead.includes(c))];
 }
 
 // What the pane says under the title: format, version, count, and for a
@@ -215,6 +222,7 @@ export default function ArtifactPane({
   const [reportQ, setReportQ] = useState('');
   const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
   const [slidesView, setSlidesView] = useState(null); // student slides as a page: { id, html } or { id, error }
+  const [moreChips, setMoreChips] = useState(false);  // the lesser change chips, shown under More changes
 
   const artifactId = artifact?.assignment_id || null;
   // Slides students fill in (Phase 85, on Create since Phase 130): a sheet that opens on its slides.
@@ -307,6 +315,7 @@ export default function ArtifactPane({
   // tab, no edits; the student link is the thing to hand out.
   const isActivity = artifact?.output_template_id === ACTIVITY_TEMPLATE;
   const activityUrl = assignment?.file_paths?.activity_url || artifact?.activity_url || null;
+  const [leadChips, restChips] = splitChips(artifact ? chipsFor(artifact.output_template_id, assignment, artifact.delivery) : []);
 
   // A guide's pictures for the board, as slides.
   async function guidePictures() {
@@ -560,7 +569,7 @@ export default function ArtifactPane({
             <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
               Built from Lulia&apos;s drawing library; nothing is generated. For other parts, ask for a new one and list them.
             </span>
-          ) : chipsFor(artifact.output_template_id, assignment, artifact.delivery).map((chip) => (
+          ) : [...leadChips, ...(moreChips ? restChips : [])].map((chip) => (
             <button
               key={chip.text}
               type="button"
@@ -573,6 +582,13 @@ export default function ArtifactPane({
             </button>
           ))}
           {!isDeck && !isGuide && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
+          {!isActivity && restChips.length > 0 && (
+            <button type="button" aria-expanded={moreChips} onClick={() => setMoreChips((open) => !open)}
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-bold underline underline-offset-2"
+              style={{ background: 'none', border: 'none', color: 'var(--coral)' }}>
+              {moreChips ? 'Fewer changes' : `More changes (${restChips.length})`}
+            </button>
+          )}
           {assignment?.can_refresh_fraction_layout && onLook && (
             <button type="button" disabled={sending}
               onClick={() => onLook({ id: 'fraction_layout', label: 'Refresh fraction layout' })}

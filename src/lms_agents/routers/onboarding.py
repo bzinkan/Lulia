@@ -2,7 +2,7 @@
 import os
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -41,8 +41,79 @@ async def onboarding_status(
 
 class OnboardingStepRequest(BaseModel):
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
-    step: str  # about_you, first_class, preferences
+    step: str  # about_you, classes, first_class, preferences
     data: dict
+
+
+# The welcome steps add every class a teacher has on one screen (Phase 166; Brian, 2026-12-05: "adding the teachers
+# classes first is the way to go"). All of them are saved or none, and a class the teacher already has by that name is
+# kept as it is, so pressing the button twice or coming back to the step never makes a second copy.
+MAX_CLASSES = 8
+GRADES = {"K", *(str(n) for n in range(1, 13))}
+SCHOOL_YEAR = "2026-2027"
+
+
+def clean_classes(rows) -> list[dict]:
+    """The classes a teacher listed, checked: 1 to 8, each with a grade, a subject and its own name."""
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(status_code=400, detail="Add at least one class, or skip this step.")
+    if len(rows) > MAX_CLASSES:
+        raise HTTPException(status_code=400, detail=f"Add up to {MAX_CLASSES} classes here. You can add more later.")
+    out, seen = [], set()
+    for row in rows:
+        row = row if isinstance(row, dict) else {}
+        grade = str(row.get("grade_level") or "").strip().upper()
+        subject = " ".join(str(row.get("subject") or "").split())[:60]
+        name = " ".join(str(row.get("name") or "").split())[:80]
+        if grade not in GRADES or not subject:
+            raise HTTPException(status_code=400, detail="Each class needs a grade and a subject.")
+        if not name:
+            raise HTTPException(status_code=400, detail="Each class needs a name.")
+        if name.lower() in seen:
+            raise HTTPException(status_code=400, detail=f"Two classes are named {name}. Give one of them another name.")
+        seen.add(name.lower())
+        out.append({"name": name, "subject": subject, "grade_level": grade})
+    return out
+
+
+def class_limit(cur, teacher_id: str) -> int | None:
+    """How many classes the teacher's plan allows, or None for no limit (always None while billing is off)."""
+    from src.lms_agents.config.feature_flags import billing_enabled
+    from src.lms_agents.config.pricing import TIERS
+
+    if not billing_enabled():
+        return None
+    cur.execute("SELECT COALESCE(tier, 'free') FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
+    row = cur.fetchone()
+    limit = (TIERS.get((row[0] if row else None) or "free") or TIERS["free"]).get("max_classes", 1)
+    return limit if isinstance(limit, int) and limit >= 0 else None
+
+
+def add_classes(cur, teacher_id: str, classes: list[dict]) -> dict:
+    """Add the classes in the caller's transaction. Returns the ids made and the names already there."""
+    cur.execute("SELECT lower(name) FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL", (teacher_id,))
+    have = {r[0] for r in cur.fetchall()}
+    # The plan's class limit, the same one POST /classes/ holds a teacher to once billing is on.
+    limit = class_limit(cur, teacher_id)
+    new = [c for c in classes if c["name"].lower() not in have]
+    if limit is not None and len(have) + len(new) > limit:
+        raise HTTPException(
+            status_code=402,
+            detail=f"Your plan includes {limit} {'class' if limit == 1 else 'classes'}. "
+                   f"Keep {limit} here; you can add more after you upgrade.")
+    created, kept = [], []
+    for cls in classes:
+        if cls["name"].lower() in have:
+            kept.append(cls["name"])
+            continue
+        class_id = str(uuid4())
+        cur.execute(
+            """INSERT INTO classes (class_id, teacher_id, name, subject, grade_level, school_year)
+               VALUES (%s, %s::uuid, %s, %s, %s, %s)""",
+            (class_id, teacher_id, cls["name"], cls["subject"], cls["grade_level"], SCHOOL_YEAR),
+        )
+        created.append(class_id)
+    return {"created": created, "kept": kept}
 
 
 @router.post("/step")
@@ -53,6 +124,18 @@ async def save_step(
 ):
     """Save progress for an onboarding step."""
     req.teacher_id = teacher_id
+    if req.step == "classes":
+        classes = clean_classes(req.data.get("classes"))
+        cur = conn.cursor()
+        try:
+            added = add_classes(cur, teacher_id, classes)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.close()
+        return {"status": "saved", "step": req.step, **added}
     cur = conn.cursor()
     if req.step == "about_you":
         cur.execute(
