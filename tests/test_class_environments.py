@@ -39,6 +39,22 @@ def _home(two, class_id=None):
     return r.json()
 
 
+def _marks(tid, class_id):
+    """What the menu marks for the open class (Phase 167), read the way the page reads it."""
+    _sql("UPDATE teachers SET lulia_checked_at = NULL WHERE teacher_id = %s::uuid", tid)
+    conn = get_connection()
+    try:
+        return lw.today_view(conn, tid, now=MONDAY, class_id=class_id)["waiting"]
+    finally:
+        conn.close()
+
+
+def _plan(two, class_id, status, week, minutes_ago=0):
+    _sql("INSERT INTO lesson_plans (plan_id, class_id, teacher_id, duration_type, status, plan_data, week_start_date, created_at) "
+         "VALUES (%s::uuid, %s::uuid, %s::uuid, 'week', %s, '{}', %s, NOW() - make_interval(mins => %s))",
+         str(uuid.uuid4()), class_id, two["tid"], status, week, minutes_ago)
+
+
 def _master(sid, percent):
     _sql("INSERT INTO student_mastery (student_id, standard_id, mastery_percentage) VALUES (%s::uuid, '5.NF.A.1', %s)", sid, percent)
 
@@ -151,3 +167,48 @@ def test_retired_evidence_loop_routes_are_unavailable(two):
     assert response.status_code == 404
     response = httpx.get(f"{API}/api/v1/evidence-loop/classes/{two['math']}/recommendations", headers=headers, timeout=20)
     assert response.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# The menu's marks (Phase 167)
+# ---------------------------------------------------------------------------
+def test_the_menu_counts_the_papers_to_review_in_the_open_class_only(two):
+    aid = _new_assignment(two["tid"], two["math"])
+    _paper(aid, two["math"], two["math_kids"][1], "5/8", approved=False)
+    _paper(aid, two["math"], two["math_kids"][2], "3/8", approved=False, status="needs_review")
+    _paper(aid, two["math"], two["math_kids"][3], "5/8", approved=True)
+    assert _marks(two["tid"], two["math"]) == {"papers": 2, "draft_week": False}
+    assert _marks(two["tid"], two["science"]) == {"papers": 0, "draft_week": False}
+
+
+def test_a_paper_counts_in_the_class_it_was_printed_for(two):
+    """One sheet printed for two classes (decision 39): the paper's own class decides, not the sheet's."""
+    aid = _new_assignment(two["tid"], two["math"])
+    _paper(aid, two["science"], two["science_kids"][1], "5/8", approved=False)
+    assert _marks(two["tid"], two["math"])["papers"] == 0
+    assert _marks(two["tid"], two["science"])["papers"] == 1
+
+
+def test_a_week_still_in_preview_marks_next_week_until_it_is_approved(two):
+    _plan(two, two["science"], "suggested", "2026-11-23", minutes_ago=10)          # MONDAY's own week
+    assert _marks(two["tid"], two["science"])["draft_week"] is True
+    assert _marks(two["tid"], two["math"])["draft_week"] is False
+    _plan(two, two["science"], "approved", "2026-11-23")                           # the newer plan for that week
+    assert _marks(two["tid"], two["science"])["draft_week"] is False
+
+
+def test_an_old_or_turned_down_preview_never_marks_next_week(two):
+    _plan(two, two["math"], "suggested", "2026-11-16")       # last week's, never approved
+    _plan(two, two["math"], "discarded", "2026-11-30")       # next week's, turned down
+    assert _marks(two["tid"], two["math"])["draft_week"] is False
+    _plan(two, two["math"], "suggested", "2026-11-30")       # a preview of next week
+    assert _marks(two["tid"], two["math"])["draft_week"] is True
+
+
+def test_with_no_class_open_the_menu_has_no_marks(two):
+    _sql("UPDATE teachers SET lulia_checked_at = NULL WHERE teacher_id = %s::uuid", two["tid"])
+    conn = get_connection()
+    try:
+        assert lw.today_view(conn, two["tid"], now=MONDAY)["waiting"] is None
+    finally:
+        conn.close()

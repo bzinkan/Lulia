@@ -1,4 +1,8 @@
 'use client';
+// Today (Phase 167): the page a teacher opens each morning. Lulia's note, then today's lesson with its sheets and
+// their Print buttons beside what is waiting. What the class has done so far is folded underneath; the running
+// totals that used to lead the page (students, assignments, credits, a week's activity) are gone, because a count
+// of what is stored tells a teacher nothing to do.
 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -6,25 +10,21 @@ import { useAuth } from '@/components/AuthContext';
 import { useBrowserTask } from '@/components/lulia/BrowserTaskContext';
 import GoogleRecommendations from '@/components/integrations/GoogleRecommendations';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
-import { useScrollReveal } from '@/lib/useScrollReveal';
 import { useDashboardHome } from '@/lib/useDashboardHome';
 import { useClassContext } from '@/components/ClassContext';
 import HeroBanner from '@/components/dashboard/HeroBanner';
-import StatsGrid from '@/components/dashboard/StatsGrid';
-import TodaySchedule from '@/components/dashboard/TodaySchedule';
+import TodayLesson from '@/components/dashboard/TodayLesson';
 import QuickActions from '@/components/dashboard/QuickActions';
-import WeeklyActivityChart from '@/components/dashboard/WeeklyActivityChart';
 import ClassMastery from '@/components/dashboard/ClassMastery';
 import RecentActivity from '@/components/dashboard/RecentActivity';
 import UpcomingCard from '@/components/dashboard/UpcomingCard';
 import ReadyMadeThisWeek from '@/components/dashboard/ReadyMadeThisWeek';
-import LuliaToday from '@/components/lulia/LuliaToday';
+import { MorningNote, WaitingList } from '@/components/lulia/LuliaToday';
 import { useLulia } from '@/components/lulia/LuliaContext';
 
 export default function DashboardPage() {
-  useScrollReveal();
   const { data, loading } = useDashboardHome();
-  const { activeClass, activeClassId } = useClassContext();
+  const { activeClassId } = useClassContext();
   const { teacher } = useAuth();
   const router = useRouter();
   const lulia = useLulia();
@@ -38,21 +38,21 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto">
-      {/* Lulia's morning note and what is waiting */}
-      <LuliaToday />
+      {/* Lulia's morning note. The older greeting shows only when the note could not load: never two greetings. */}
+      <MorningNote />
+      {!lulia?.today && lulia?.failed && <HeroBanner data={data} loading={loading} />}
 
-      {/* Active environment header */}
-      {activeClass && (
-        <div className="reveal">
-          <h1 className="text-xl font-semibold" style={{ color: 'var(--text-dark)' }}>
-            {activeClass.name}{' '}
-            <span style={{ color: 'var(--text-light)', fontWeight: 400 }}>— Overview</span>
-          </h1>
-          <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
-            Grade {activeClass.grade_level} · {activeClass.subject}
-          </p>
+      {/* Today's lesson beside what is waiting. The two sit side by side when the page is wide enough for both, and the
+          lesson comes first when it is not (Lulia's panel takes its width from the page, so this follows the room left). */}
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="min-w-0" style={{ flex: '3 1 440px' }}>
+          <TodayLesson key={activeClassId || 'none'} />
         </div>
-      )}
+        <div className="min-w-0 space-y-6" style={{ flex: '1 1 300px' }}>
+          <WaitingList />
+          <QuickActions />
+        </div>
+      </div>
 
       {activeClassId && browser?.growthProviders.includes('ixl') && (
         <Link href="/dashboard/growth-reports" className="text-sm font-semibold underline">IXL class growth reports</Link>
@@ -60,53 +60,22 @@ export default function DashboardPage() {
       {activeClassId && (
         <GoogleRecommendations key={activeClassId} classId={activeClassId} onAddToNextWeek={useInNextWeek} />
       )}
+      {/* Flag-gated; renders nothing when there is no plan this week. */}
+      <ReadyMadeThisWeek />
 
-      {/* The older greeting, only when Lulia's note could not load: never two greetings. */}
-      {!lulia?.today && lulia?.failed && (
-        <div className="reveal">
-          <HeroBanner data={data} loading={loading} />
-        </div>
-      )}
-
-      {/* Stats grid */}
-      <div className="reveal">
-        <StatsGrid data={data} loading={loading} />
-      </div>
-
-      {/* Main content: 2-column layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-        {/* Left column */}
-        <div className="space-y-6">
-          <div className="reveal">
-            <TodaySchedule data={data} loading={loading} />
-          </div>
-          <div className="reveal">
-            <QuickActions />
-          </div>
-        </div>
-
-        {/* Right column */}
-        <div className="space-y-6">
-          <div className="reveal">
-            <WeeklyActivityChart data={data} loading={loading} />
-          </div>
-          {/* Flag-gated; renders nothing when there is no plan this week. */}
-          <ReadyMadeThisWeek />
-        </div>
-      </div>
-
-      {/* Bottom grid: 3-column layout */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <div className="reveal">
+      <details className="today-more rounded-card" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+        <summary className="cursor-pointer select-none px-5 py-3.5 text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
+          More about this class
+          <span className="ml-2 text-[13px] font-semibold" style={{ color: 'var(--text-light)' }}>Mastery by standard, recent activity and what is coming up</span>
+        </summary>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 px-5 pb-5">
           <ClassMastery data={data} loading={loading} />
-        </div>
-        <div className="reveal">
           <RecentActivity data={data} loading={loading} />
+          <div className="md:col-span-2 lg:col-span-1">
+            <UpcomingCard data={data} loading={loading} />
+          </div>
         </div>
-        <div className="reveal md:col-span-2 lg:col-span-1">
-          <UpcomingCard data={data} loading={loading} />
-        </div>
-      </div>
+      </details>
     </div>
   );
 }

@@ -18,7 +18,9 @@
   padding: clamp(12px, 1.5vw, 24px); border-top: 1px solid var(--border); border-radius: 0 0 20px 20px;
   background: radial-gradient(ellipse at top right, #e0e8db, transparent 65%), #f3ecdf;
 }
-.cw-viewing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+/* With a sheet open the sheet gets about two thirds of the page and the conversation a readable column (Phase 167). */
+.cw-viewing { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.9fr); }
+.cw-viewing .cw-chat h1 { font-size: clamp(19px, 1.6vw, 22px); }
 .cw-side, .cw-sheet { display: grid; gap: 12px; min-width: 0; }
 .cw-viewing .cw-sheet { order: -1; }
 .cw-panel { border: 1px solid var(--border); border-radius: 16px; background: var(--warm-card); min-width: 0; }

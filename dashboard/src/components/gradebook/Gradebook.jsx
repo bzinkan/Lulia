@@ -99,15 +99,36 @@ function CountsLine({ settings, onEdit }) {
   );
 }
 
+// The summary stays in view while the work scrolls sideways (Phase 167): the student's name, then Overall and Missing,
+// each at a fixed width so the next one knows where to stop. On a phone only the name stays, or nothing else would fit.
+const NAME_COL = 'sticky left-0 sm:w-[200px] sm:min-w-[200px] sm:max-w-[200px]';
+const OVERALL_COL = 'sm:sticky sm:left-[200px] sm:w-[84px] sm:min-w-[84px]';
+const MISSING_COL = 'sm:sticky sm:left-[284px] sm:w-[96px] sm:min-w-[96px]';
+const RAIL_EDGE = '1px 0 0 var(--border)';      // the line where the frozen part ends
+
+function StudentName({ s, onStudent }) {
+  return (
+    <span className="flex items-center min-w-0">
+      <span className="flex-shrink-0 inline-block w-[22px] mr-1.5 text-right text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{s.class_number ?? ''}</span>
+      <button type="button" onClick={() => onStudent(s.student_id)} title={s.name}
+        className="min-w-0 truncate font-bold text-left hover:underline" style={{ color: 'var(--text-dark)' }}>
+        {s.name}{s.former ? <span className="ml-1 text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>(left)</span> : null}
+      </button>
+    </span>
+  );
+}
+
 function AssignmentGrid({ data, columns, students, mode, selected, onCell, onColumn, onStudent }) {
   return (
     <table className={`${columns.length ? 'w-full' : 'w-auto'} text-[13px] border-collapse`}>
       <thead>
         <tr style={{ background: 'var(--cream)' }}>
-          <th className="sticky left-0 z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]"
+          <th className={`${NAME_COL} z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]`}
             style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>Student</th>
-          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Overall</th>
-          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Missing</th>
+          <th className={`${OVERALL_COL} z-[2] text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold`}
+            style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>Overall</th>
+          <th className={`${MISSING_COL} z-[2] text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold`}
+            style={{ background: 'var(--cream)', color: 'var(--text-dark)', boxShadow: RAIL_EDGE }}>Missing</th>
           {columns.map((c) => {
             const [label, colour] = columnType(c);
             return (
@@ -144,15 +165,12 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
       <tbody>
         {students.map((s) => (
           <tr key={s.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
-            <td className="sticky left-0 z-[1] px-2 py-1.5 whitespace-nowrap" style={{ background: 'var(--warm-card)' }}>
-              <span className="inline-block w-[22px] mr-1.5 text-right text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{s.class_number ?? ''}</span>
-              <button type="button" onClick={() => onStudent(s.student_id)} className="font-bold text-left whitespace-nowrap hover:underline"
-                style={{ color: 'var(--text-dark)' }}>
-                {s.name}{s.former ? <span className="ml-1 text-[11px] font-semibold" style={{ color: 'var(--text-light)' }}>(left)</span> : null}
-              </button>
+            <td className={`${NAME_COL} z-[1] px-2 py-1.5 whitespace-nowrap`} style={{ background: 'var(--warm-card)' }}>
+              <StudentName s={s} onStudent={onStudent} />
             </td>
-            <td className="px-2"><Overall value={s.overall} /></td>
-            <td className="px-2 text-[12px] font-extrabold whitespace-nowrap" style={{ color: '#C2412D' }}>
+            <td className={`${OVERALL_COL} z-[1] px-2`} style={{ background: 'var(--warm-card)' }}><Overall value={s.overall} /></td>
+            <td className={`${MISSING_COL} z-[1] px-2 text-[12px] font-extrabold whitespace-nowrap`}
+              style={{ background: 'var(--warm-card)', color: '#C2412D', boxShadow: RAIL_EDGE }}>
               {s.missing.length ? `${s.missing.length} missing` : ''}
             </td>
             {columns.map((c) => {
@@ -187,9 +205,10 @@ function StandardsGrid({ data, students, onStudent }) {
     <table className="w-full text-[13px] border-collapse">
       <thead>
         <tr style={{ background: 'var(--cream)' }}>
-          <th className="sticky left-0 z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]"
+          <th className={`${NAME_COL} z-[2] text-left pl-9 pr-2 py-2.5 align-bottom text-[12px] font-extrabold min-w-[180px]`}
             style={{ background: 'var(--cream)', color: 'var(--text-dark)' }}>Student</th>
-          <th className="text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold" style={{ color: 'var(--text-dark)' }}>Overall</th>
+          <th className={`${OVERALL_COL} z-[2] text-left px-2 py-2.5 align-bottom text-[12px] font-extrabold`}
+            style={{ background: 'var(--cream)', color: 'var(--text-dark)', boxShadow: RAIL_EDGE }}>Overall</th>
           {codes.map((code) => (
             <th key={code} className="text-left align-bottom px-2 py-2.5 min-w-[120px] max-w-[170px]">
               <span className="block text-[12.5px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{code}</span>
@@ -204,12 +223,10 @@ function StandardsGrid({ data, students, onStudent }) {
       <tbody>
         {students.map((s) => (
           <tr key={s.student_id} style={{ borderTop: '1px solid #F1E8DC' }}>
-            <td className="sticky left-0 z-[1] px-2 py-1.5 whitespace-nowrap" style={{ background: 'var(--warm-card)' }}>
-              <span className="inline-block w-[22px] mr-1.5 text-right text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{s.class_number ?? ''}</span>
-              <button type="button" onClick={() => onStudent(s.student_id)} className="font-bold text-left whitespace-nowrap hover:underline"
-                style={{ color: 'var(--text-dark)' }}>{s.name}</button>
+            <td className={`${NAME_COL} z-[1] px-2 py-1.5 whitespace-nowrap`} style={{ background: 'var(--warm-card)' }}>
+              <StudentName s={s} onStudent={onStudent} />
             </td>
-            <td className="px-2"><Overall value={s.overall} /></td>
+            <td className={`${OVERALL_COL} z-[1] px-2`} style={{ background: 'var(--warm-card)', boxShadow: RAIL_EDGE }}><Overall value={s.overall} /></td>
             {codes.map((code) => {
               const c = (cells[s.student_id] || {})[code];
               const lv = c && LEVELS[c.level];
