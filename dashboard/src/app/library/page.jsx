@@ -7,6 +7,7 @@ import { apiFetch, apiUpload } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { uploadText } from '@/lib/standardsShelf.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
+import CreatedWork from '@/components/library/CreatedWork';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
 import { plainError } from '@/lib/plainError.mjs';
@@ -221,9 +222,11 @@ export default function ContentLibrary() {
           Content Library
         </h1>
         <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-          Upload standards, curriculum guides, and teaching materials
+          Find your created work, uploads, and teaching references
         </p>
       </div>
+
+      <CreatedWork key={activeClassId} classId={activeClassId} className={activeClass?.name} />
 
       {/* Upload cards */}
       {reportFolders.length > 0 && <details className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-4"

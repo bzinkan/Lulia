@@ -88,6 +88,11 @@ export function backLink(search) {
       search: week ? fromNextWeek(iso(week)) : '?from=next-week',
     };
   }
+  if (from === 'library') {
+    const viewedClass = CLASS_ID.test(classId) ? classId : null;
+    const search = new URLSearchParams({ from, ...(viewedClass && { class: viewedClass }) });
+    return { from, classId: viewedClass, href: '/library', label: 'Back to the Library', search: `?${search}` };
+  }
   if (from === 'calendar') {
     const week = weekNamed(params.get('week'));
     return {

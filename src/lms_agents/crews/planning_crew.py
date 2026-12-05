@@ -1301,31 +1301,34 @@ def count_plan_terminal(plan_id: str) -> dict:
         progress = (row["plan_data"] or {}).get("generation_progress") or {}
         materials = progress.get("materials") or []
         ids = [m["assignment_id"] for m in materials]
-        total = len(ids)
         if not ids:
             return {"done": 0, "total": 0, "complete": 0, "failed": 0}
 
         cur.execute(
-            "SELECT assignment_id, status, title FROM assignments WHERE assignment_id::text = ANY(%s)",
-            (ids,),
+            "SELECT assignment_id, status, title FROM assignments WHERE assignment_id::text = ANY(%s) "
+            "AND teacher_id IS NOT DISTINCT FROM %s::uuid",
+            (ids, plan_teacher_id),
         )
         live = {str(r["assignment_id"]): r for r in cur.fetchall()}
     finally:
         cur.close()
         conn.close()
 
-    complete = failed = done = 0
+    complete = failed = done = total = 0
     assignments = []
     updated_materials = []
     for m in materials:
         aid = m["assignment_id"]
         r = live.get(str(aid))
-        status = r["status"] if r else "generating"
+        if not r:
+            continue
+        total += 1
+        status = r["status"]
         title = m.get("title", "Generating…")
         if r and r.get("title") and r["title"] != "Generating…":
             title = r["title"]
         quality = None
-        if status == "complete":
+        if status in ("complete", "ready"):
             # Scores are computed once per assignment; reuse the summary stored
             # on a previous poll instead of re-querying content_quality_scores.
             # A guide has no questions to score; its own checks are on it (Phase 119).
@@ -1354,8 +1357,8 @@ def count_plan_terminal(plan_id: str) -> dict:
         cur.execute(
             """UPDATE lesson_plans
                SET plan_data = jsonb_set(plan_data, '{generation_progress}', %s::jsonb)
-               WHERE plan_id = %s""",
-            (json.dumps(new_progress, default=str), plan_id),
+               WHERE plan_id = %s AND plan_data->'generation_progress' = %s::jsonb""",
+            (json.dumps(new_progress, default=str), plan_id, json.dumps(progress, default=str)),
         )
         conn.commit()
     finally:

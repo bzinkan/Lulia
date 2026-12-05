@@ -209,7 +209,7 @@ from src.lms_agents.routers import (
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, evidence_loop, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
-    class_games,
+    class_games, library,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -263,6 +263,7 @@ app.include_router(bookmark.router, prefix="/api/v1")  # Phase 142: which of the
 app.include_router(own_sheets.router, prefix="/api/v1")  # Phase 103: a teacher's own worksheet, scanned and graded
 app.include_router(chat_pictures.router, prefix="/api/v1")  # Phase 144: pictures pasted into a chat
 app.include_router(class_games.router, prefix="/api/v1")  # Phase 152: a class's own games (laptop quiz board, paper bingo)
+app.include_router(library.router, prefix="/api/v1")
 app.include_router(onboarding.router, prefix="/api/v1")
 app.include_router(admin_extended.router, prefix="/api/v1")
 app.include_router(support.router, prefix="/api/v1")

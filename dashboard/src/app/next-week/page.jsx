@@ -162,6 +162,7 @@ function NextWeek() {
   // The page opens on the week it is time to plan, or on the week its address names: a material's back link, the
   // browser's Back, a reload and the return from Google's permission screen all come back to the week left.
   const params = useSearchParams();
+  const savedPlan = params.get('plan');
   const cameBackTo = useRef(weekNamed(params.get('week')));
   const [weekStart, setWeekStart] = useState(() => cameBackTo.current || planningWeek());
   // The first day the week plans (Phase 138): any weekday of it. In the week under way it is the day still to plan,
@@ -191,10 +192,10 @@ function NextWeek() {
 
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
-    days={days} setDays={setDays} include={include} setInclude={setInclude} />;
+    days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude }) {
+function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -381,8 +382,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     reopenAsked.current = true;
     const cameBack = cameBackTo.current && iso(cameBackTo.current) === weekDate;
     cameBackTo.current = null;
-    reopenWeek(cameBack ? { week_start: weekDate } : { from_week: weekDate });
-  }, [activeClassId]);
+    reopenWeek(savedPlan ? { plan_id: savedPlan } : cameBack ? { week_start: weekDate } : { from_week: weekDate });
+  }, [activeClassId, savedPlan]);
 
   const dnaSummary = dna?.summary_json;
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
@@ -513,6 +514,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   }
 
   function resetPreview() {
+    if (savedPlan) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('plan');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
     setScheduleFeedback(null);
     setIllustratedDays([]);
     planRef.current = null;

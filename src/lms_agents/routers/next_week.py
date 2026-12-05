@@ -876,12 +876,13 @@ async def latest_next_week(
     week_start: date | None = None,
     from_week: date | None = None,
     teacher_id: str = Depends(require_teacher),
+    plan_id: UUID | None = None,
 ):
     """The teacher's newest week for a class, so leaving Next Week and coming back shows it
     again (Phase 105): ``week_start`` for one week, else the newest from ``from_week`` on.
     A suggested week comes back as its preview; an approved one with its pack. A week that was
     started over, or a preview the teacher turned down, is gone (Phase 111)."""
-    if week_start is None and from_week is None:
+    if week_start is None and from_week is None and plan_id is None:
         raise HTTPException(status_code=400, detail="Say which week.")
     conn = get_connection()
     try:
@@ -897,9 +898,11 @@ async def latest_next_week(
                   AND week_start_date IS NOT NULL AND status <> 'discarded'
                   AND (%s::date IS NULL OR week_start_date = %s::date)
                   AND (%s::date IS NULL OR week_start_date >= %s::date)
+                  AND (%s::uuid IS NULL OR plan_id = %s::uuid)
                 ORDER BY created_at DESC
                 LIMIT 1""",
-            (teacher_id, str(class_id), week_start, week_start, from_week, from_week),
+            (teacher_id, str(class_id), week_start, week_start, from_week, from_week,
+             str(plan_id) if plan_id else None, str(plan_id) if plan_id else None),
         )
         row = cur.fetchone()
         cur.close()
