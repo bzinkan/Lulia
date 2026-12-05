@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
+import { luliaBookmarkHref } from '../src/lib/luliaBookmark.mjs';
 import { optioncCsv, optioncMessage } from '../src/lib/optioncImport.mjs';
 
 const destination = {};
@@ -33,4 +35,45 @@ test('accepts only the expected OptionC opener, channel and bounded score data',
     { ...event, data: { ...event.data, report: { ...report, rows: [{ name: 'Mia', scores: ['0'] }] } } },
     { ...event, data: { ...event.data, report: { ...report, rows: [{ name: 'Mia', scores: ['4', '=A1'] }] } } },
   ]) assert.equal(optioncMessage(changed, destination, nonce), null);
+});
+
+test('reads visible students and leaves hidden or conflicting assignment metadata unconfirmed', () => {
+  function cell(innerText, dataset = {}, { hidden = false, children } = {}) {
+    return {
+      innerText, dataset, colSpan: 1, rowSpan: 1, nodeType: 1,
+      childNodes: children ?? [{ nodeType: 3, nodeValue: innerText }],
+      getClientRects: () => hidden ? [] : [{}],
+      closest: () => hidden ? {} : null,
+      getAttribute: () => null,
+      querySelector: () => children?.find((child) => child.nodeType === 1 && child.closest()) ?? null,
+      querySelectorAll: () => [],
+    };
+  }
+  const student = cell('Mia Rivera Hidden', {}, {
+    children: [{ nodeType: 3, nodeValue: 'Mia Rivera' }, cell('Hidden', {}, { hidden: true })],
+  });
+  const row = (cells) => Object.assign(cell(''), { cells });
+  const table = Object.assign(cell(''), { id: 'tblGradebook', rows: [
+    row([
+      cell('Student'), cell('Quiz (20 pts)', { assignmentTitle: 'Quiz', pointsPossible: '10' }),
+      cell('Counting out of 10', { assignmentTitle: 'Counting out of 10' }),
+    ]),
+    row([cell('Points possible'), cell('20'), cell('10', {}, { hidden: true })]),
+    row([student, cell('75%'), cell('0')]),
+  ] });
+  const origin = 'https://lulialessonlab.com';
+  let accept, received;
+  const popup = { postMessage: (message) => { received = JSON.parse(JSON.stringify(message.report)); } };
+  vm.runInNewContext(decodeURIComponent(luliaBookmarkHref(origin).slice('javascript:'.length)), {
+    document: { querySelector: () => null, querySelectorAll: (selector) => selector === 'table' ? [table] : [] },
+    location: { hostname: 'nextgensms.optionc.com', protocol: 'https:' },
+    window: { open: () => popup, addEventListener: (_, handler) => { accept = handler; }, removeEventListener() {} },
+    getComputedStyle: () => ({ visibility: 'visible' }), crypto: { randomUUID: () => nonce },
+    setTimeout: () => 1, clearTimeout() {},
+  });
+  accept({ source: popup, origin, data: { type: 'lulia-optionc-ready', nonce } });
+  assert.deepEqual(received.columns, [
+    { title: 'Quiz', points: null, date: null }, { title: 'Counting out of 10', points: null, date: null },
+  ]);
+  assert.deepEqual(received.rows, [{ name: 'Mia Rivera', scores: ['75%', '0'] }]);
 });

@@ -47,7 +47,7 @@ export function pointsFor(raw, outOf, worth) {
  * (a site's percent, as Add a grade suggests), or the points of the gradebook column it fills. */
 function startingWorth(column, fill) {
   if (fill?.points_possible) return String(fill.points_possible);
-  if (column.worth) return String(column.worth);
+  if (column.worth !== undefined) return String(column.worth ?? '');
   if (column.out_of == null) return '';
   if (column.kind === 'fraction' || (column.kind === 'number' && column.sure && column.out_of > 1)) return String(column.out_of);
   return '100';

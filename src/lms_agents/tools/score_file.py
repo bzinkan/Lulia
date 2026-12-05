@@ -453,6 +453,8 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
                 found.update(out_of=points, sure=True, worth=points)
             elif found["plain"]:
                 found.update(out_of=None, sure=False)
+            elif found["kind"] == "percent":
+                found["worth"] = None
             # Keep the same source heading when the assignment's points change.
             heading = f"[{due.isoformat() if due else 'Undated'}] {title}"
             found.update(heading=heading, title=title, date=due.isoformat() if due else None, default=True)
@@ -531,8 +533,13 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
     if not found["columns"]:
         raise FileProblem(NO_SCORES)
     paired = sg.pair([{"position": n, "name": p["name"]} for n, p in enumerate(found["people"], start=1)], roster)
-    found["people"] = [{**person, "student_id": row["student_id"], "how": row["how"]}
-                       for person, row in zip(found["people"], paired)]
+    optionc_bookmark = filename.casefold() == OPTIONC_BOOKMARK
+    found["people"] = [
+        {**person, "student_id": None, "how": None}
+        if optionc_bookmark and row["how"] == "close"
+        else {**person, "student_id": row["student_id"], "how": row["how"]}
+        for person, row in zip(found["people"], paired)
+    ]
     found["hint"] = hint
     found["site"] = site_from(filename)
     return found

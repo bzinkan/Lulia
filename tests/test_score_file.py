@@ -238,6 +238,19 @@ def test_optionc_bookmark_uses_assignment_dates_and_points():
     assert sf.matches(earlier, report["site"], report["columns"], optionc_bookmark=True) == {test["id"]: "c:test"}
 
 
+def test_optionc_close_names_and_unknown_percent_weight_need_review():
+    data = io.StringIO()
+    csv.writer(data).writerows([
+        ["Student Name", json.dumps(["Fractions", None, None])],
+        ["Mia A Rivera", "75%"], ["Chen, Sam", "90%"],
+    ])
+    roster = [{"student_id": "s1", "display_name": "Mia B Rivera"}, {"student_id": "s2", "display_name": "Sam Chen"}]
+    report = sf.read_scores(data.getvalue().encode(), sf.OPTIONC_BOOKMARK, roster)
+    assert [(p["student_id"], p["how"]) for p in report["people"]] == [(None, None), ("s2", "same")]
+    column = report["columns"][0]
+    assert column["out_of"] == 100 and column["worth"] is None
+
+
 def test_the_site_is_known_from_the_file_name():
     assert sf.site_from("iReady_Lesson_Quiz.csv") == "i-Ready"
     assert sf.site_from("quizlet-export.xlsx") == "Quizlet"

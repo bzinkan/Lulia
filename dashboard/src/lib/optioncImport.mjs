@@ -34,9 +34,19 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
   const LULIA = '__LULIA_ORIGIN__';
   const VERSION = Number('__LULIA_VERSION__');
   const text = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+  const hidden = '[hidden], [aria-hidden="true"], [inert]';
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible'
-    && !el.closest('[hidden], [aria-hidden="true"], [inert]');
+    && !el.closest(hidden);
   const firstVisible = (root, selector) => [...root.querySelectorAll(selector)].find(visible);
+  function shown(el) {
+    if (!el || !visible(el)) return '';
+    if (!el.querySelector(hidden)) return text(el.innerText);
+    return text([...el.childNodes].map((node) => {
+      if (node.nodeType === 3) return node.nodeValue;
+      return node.nodeType === 1 ? shown(node) : '';
+    }).join(' '));
+  }
+  const agreed = (values) => values.length && values.every((value) => value === values[0]) ? values[0] : null;
   const nameHeader = /^(?:student(?:s| name| names)?|name|last name,\s*first name)$/i;
   const totals = /^(?:(?:class|student|term|quarter|trimester|semester|final|overall|running|current|cumulative|category|total|weighted)\s*)?(?:avg|average|grade|grades|total|totals|percentage|percent|points|score|scores|weight|missing|comment|comments|rank)(?:\s*(?:earned|possible|average|grade|score|points|%))?$/i;
   const summaryColumn = /^(?:student\b|grade level$|(?:class|term|quarter|trimester|semester)\s+(?:avg|average|total|\d)|total\b|id$|#|attendance\b)|\b(?:avg\.?|average|subtotal)\s*$/i;
@@ -55,41 +65,43 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
     if (!visible(cell) || [cell.dataset.status, cell.title, cell.getAttribute('aria-label')].some((label) => status.test(label || ''))) return '';
     const inputs = [...cell.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')].filter(visible);
     if (inputs.length > 1 || inputs.some((input) => input.value !== input.defaultValue)) return '';
-    const value = text(inputs.length ? inputs[0].value : cell.innerText);
+    const value = inputs.length ? text(inputs[0].value) : shown(cell);
     return value.length <= 40 && scorePattern.test(value) ? value : '';
   }
   function readGrid(table, gradeHeading) {
     if (!visible(table) || (!gradeHeading && !/grade.?book|class.?grades/i.test(table.id + ' ' + (table.getAttribute('aria-label') || '')))) return null;
     const rows = [...table.rows].filter(visible);
-    const header = rows.slice(0, 8).find((row) => [...row.cells].some((cell) => visible(cell) && nameHeader.test(text(cell.innerText))));
+    const header = rows.slice(0, 8).find((row) => [...row.cells].some((cell) => nameHeader.test(shown(cell))));
     if (!header) return null;
     const heads = [...header.cells];
-    const student = heads.findIndex((cell) => visible(cell) && nameHeader.test(text(cell.innerText)));
+    const student = heads.findIndex((cell) => nameHeader.test(shown(cell)));
     if (heads.some((cell) => cell.colSpan !== 1 || cell.rowSpan !== 1)) return null;
     const body = rows.slice(rows.indexOf(header) + 1).filter((row) => row.cells.length === heads.length
       && [...row.cells].every((cell) => cell.colSpan === 1 && cell.rowSpan === 1));
-    const pointsRow = body.find((row) => /^(?:points possible|possible points|max points)$/i.test(text(row.cells[student].innerText)));
-    const datesRow = body.find((row) => /^(?:due date|date due)$/i.test(text(row.cells[student].innerText)));
+    const pointsRow = body.find((row) => /^(?:points possible|possible points|max points)$/i.test(shown(row.cells[student])));
+    const datesRow = body.find((row) => /^(?:due date|date due)$/i.test(shown(row.cells[student])));
     const columns = [];
     for (let index = student + 1; index < heads.length; index++) {
       const cell = heads[index];
       if (!visible(cell)) continue;
-      const raw = text(cell.innerText);
+      const raw = shown(cell);
       const assignment = firstVisible(cell, '[data-assignment-title], a[href*="assignment" i], button[data-assignment-id]');
       const explicitTitle = cell.dataset.assignmentTitle || assignment?.dataset.assignmentTitle;
-      const pointsLabel = /(?:\(?\b(?:out of|points possible|max points)\s*:?\s*(\d+(?:\.\d+)?)\)?|\((\d+(?:\.\d+)?)\s*(?:pts?|points)\.?\))/i.exec(raw);
-      const dueLabel = /\bdue(?: date)?\s*:?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/i.exec(raw);
-      const title = text(explicitTitle || assignment?.innerText || raw.replace(pointsLabel?.[0] || '', '').replace(dueLabel?.[0] || '', ''));
-      const points = Number(cell.dataset.pointsPossible || pointsLabel?.[1] || pointsLabel?.[2] || text(pointsRow?.cells[index].innerText));
-      const date = dateOf(cell.dataset.dueDate || dueLabel?.[1] || datesRow?.cells[index].innerText);
-      const possible = points > 0 && points <= 1000 ? points : null;
+      const knownTitle = text(explicitTitle) || shown(assignment);
+      const details = knownTitle ? text(raw.replace(knownTitle, '')) : raw;
+      const pointsLabel = /(?:^|\()\s*out of\s+(\d+(?:\.\d+)?)\)?|\((\d+(?:\.\d+)?)\s*(?:pts?|points)\.?\)|\b(?:points possible|max points)\s*:\s*(\d+(?:\.\d+)?)/i.exec(details);
+      const dueLabel = /\bdue(?: date)?\s*:?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/i.exec(details);
+      const title = knownTitle || text(raw.replace(pointsLabel?.[0] || '', '').replace(dueLabel?.[0] || '', ''));
+      const points = [cell.dataset.pointsPossible, pointsLabel?.[1] ?? pointsLabel?.[2] ?? pointsLabel?.[3], shown(pointsRow?.cells[index])]
+        .map(Number).filter((value) => value > 0 && value <= 1000);
+      const dates = [cell.dataset.dueDate, dueLabel?.[1], shown(datesRow?.cells[index])].map(dateOf).filter(Boolean);
       if (!title || (!explicitTitle && (totals.test(title) || summaryColumn.test(title)))) continue;
-      if (!explicitTitle && !assignment && !possible && !date) continue;
-      columns.push({ index, title: title.slice(0, 120), points: possible, date });
+      if (!knownTitle && !points.length && !dates.length) continue;
+      columns.push({ index, title: title.slice(0, 120), points: agreed(points), date: agreed(dates) });
     }
     const people = body.flatMap((row) => {
       const label = row.cells[student];
-      const name = visible(label) ? text(firstVisible(label, 'a')?.innerText || label.innerText) : '';
+      const name = visible(label) ? shown(firstVisible(label, 'a')) || shown(label) : '';
       if (!name || !/\p{L}/u.test(name) || summary.test(name)) return [];
       return [{ name: name.slice(0, 120), scores: columns.map(({ index }) => readScore(row.cells[index])) }];
     });
@@ -105,7 +117,7 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
     };
   }
 
-  const headings = [...document.querySelectorAll('h1, h2, h3')].filter(visible).map((el) => text(el.innerText));
+  const headings = [...document.querySelectorAll('h1, h2, h3')].map(shown).filter(Boolean);
   const gradeHeading = headings.find((heading) => /\bgrade\s*book\b|\bclass grades\b/i.test(heading));
   const grids = [...document.querySelectorAll('table')].flatMap((table) => {
     const grid = readGrid(table, gradeHeading);
