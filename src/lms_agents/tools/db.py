@@ -22,20 +22,22 @@ Caller contract is UNCHANGED — existing code that does:
 
 Sizing
 ------
-Pool bounds are env-driven. Defaults (5-min / 20-max) are conservative for local
-Docker. In prod, set DB_POOL_MIN=5 and DB_POOL_MAX=25 per-task so that
-tasks × max stays well under RDS `max_connections` (default 100 on small
-instances).
+The local defaults are 2 minimum and 20 maximum connections. ECS sets
+DB_POOL_MIN and DB_POOL_MAX per task. Allow for overlapping tasks and one
+separate readiness connection per process when budgeting RDS connections.
 """
 from __future__ import annotations
 
 import logging
 import os
 import threading
+import time
+from contextlib import closing
 from typing import Any
 
 import psycopg2
 from psycopg2 import pool as _psycopg_pool
+from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from psycopg2.extras import RealDictCursor
 
 log = logging.getLogger(__name__)
@@ -58,8 +60,34 @@ def _db_kwargs() -> dict[str, Any]:
     return kwargs
 
 
+def check_database() -> None:
+    """Run a short probe without borrowing an application pool slot."""
+    params = _db_kwargs()
+    params.update(connect_timeout=2, options="-c statement_timeout=1000")
+    with closing(psycopg2.connect(**params)) as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        cursor.fetchone()
+
+
 _pool: _psycopg_pool.ThreadedConnectionPool | None = None
 _pool_lock = threading.Lock()
+_pool_metrics_lock = threading.Lock()
+_connections_in_use = 0
+_last_pool_sample: dict[str, float] = {}
+_POOL_SAMPLE_INTERVAL_SECONDS = 15
+
+
+def _sample_pool(event: str, change: int, started: float) -> None:
+    global _connections_in_use
+    now = time.monotonic()
+    with _pool_metrics_lock:
+        _connections_in_use += change
+        occupancy = _connections_in_use
+        last = _last_pool_sample.get(event)
+        if last is not None and now - last < _POOL_SAMPLE_INTERVAL_SECONDS:
+            return
+        _last_pool_sample[event] = now
+    log.info(event, extra={"connections_in_use": occupancy, "duration_ms": round((now - started) * 1000, 1)})
 
 
 def _get_or_create_pool() -> _psycopg_pool.ThreadedConnectionPool:
@@ -94,21 +122,21 @@ class _PooledConnection:
     semantics (`with conn:` opens an implicit transaction block).
     """
 
-    __slots__ = ("_pool", "_conn", "_released")
+    __slots__ = ("_pool", "_conn", "_released", "_checked_out_at")
 
     def __init__(self, owning_pool: _psycopg_pool.ThreadedConnectionPool, conn) -> None:
         self._pool = owning_pool
         self._conn = conn
         self._released = False
+        self._checked_out_at = time.monotonic()
 
     def __getattr__(self, name: str):
         # Called only if the attribute is NOT on _PooledConnection itself.
         return getattr(self._conn, name)
 
     def __setattr__(self, name: str, value) -> None:
-        # The wrapper's own slots (_pool, _conn, _released) must be set on the
-        # wrapper itself. Everything else — autocommit, isolation_level,
-        # cursor_factory, etc. — is forwarded to the underlying psycopg2
+        # Store the wrapper's own slots here. Forward autocommit,
+        # isolation_level, cursor_factory, etc. to the underlying psycopg2
         # connection so the caller contract in the module docstring (which
         # explicitly lists `autocommit`) actually holds. Without this, a plain
         # `conn.autocommit = False` raises AttributeError because __slots__
@@ -123,22 +151,28 @@ class _PooledConnection:
             return
         self._released = True
         try:
-            # If the connection entered a broken state, discard it rather than
-            # poisoning the pool. psycopg2's putconn(close=True) closes it.
-            if self._conn.closed:
-                self._pool.putconn(self._conn, close=True)
-            elif getattr(self._conn, "info", None) and self._conn.info.transaction_status not in (0, 1):
-                # In a failed/unknown tx — roll back before releasing.
-                try:
-                    self._conn.rollback()
-                except Exception:
-                    self._pool.putconn(self._conn, close=True)
-                    return
-                self._pool.putconn(self._conn)
-            else:
-                self._pool.putconn(self._conn)
-        except Exception:  # pragma: no cover — defensive
-            log.exception("pool_release_failed")
+            self._pool.putconn(self._conn, close=self._discard_on_release())
+        except Exception as exc:  # pragma: no cover — defensive
+            log.error("pool_release_failed", extra={"error_type": type(exc).__name__})
+        else:
+            _sample_pool("db_pool_release", -1, self._checked_out_at)
+
+    def _discard_on_release(self) -> bool:
+        if self._conn.closed:
+            return True
+        try:
+            if self._conn.info.transaction_status != TRANSACTION_STATUS_IDLE:
+                self._conn.rollback()
+                # psycopg2's rollback can leave an explicit BEGIN in autocommit open.
+                if self._conn.info.transaction_status != TRANSACTION_STATUS_IDLE:
+                    log.warning("db_pool_transaction_still_open")
+                    return True
+            self._conn.cursor_factory = None
+            self._conn.autocommit = False
+        except Exception as exc:
+            log.warning("db_pool_reset_failed", extra={"error_type": type(exc).__name__})
+            return True
+        return False
 
     # psycopg2 connections support `with conn:` for transactions. Preserve that
     # by delegating to the underlying connection's context manager and keeping
@@ -157,11 +191,24 @@ def get_connection(cursor_factory=None):
     expect to be able to use `conn.cursor()` without explicitly passing the
     factory. We set it on the borrowed connection.
     """
-    p = _get_or_create_pool()
-    conn = p.getconn()
+    started = time.monotonic()
+    try:
+        p = _get_or_create_pool()
+        conn = p.getconn()
+    except Exception as exc:
+        log.warning("db_pool_checkout_failed", extra={
+            "error_type": type(exc).__name__, "duration_ms": round((time.monotonic() - started) * 1000, 1),
+        })
+        raise
+    lease = _PooledConnection(p, conn)
+    _sample_pool("db_pool_checkout", 1, started)
     if cursor_factory is not None:
-        conn.cursor_factory = cursor_factory
-    return _PooledConnection(p, conn)
+        try:
+            conn.cursor_factory = cursor_factory
+        except Exception:
+            lease.close()
+            raise
+    return lease
 
 
 def get_dict_cursor(conn):
