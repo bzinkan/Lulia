@@ -1,10 +1,13 @@
 """Run auth and the XLSX export through ASGI without an external database."""
+import asyncio
 import io
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, get_ident
+from threading import Barrier, Event, Lock, get_ident
 
+import httpx
 import pytest
+from anyio import to_thread
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -19,7 +22,7 @@ XLSX_URL = "/class-folders/00000000-0000-0000-0000-000000000002/gradebook.xlsx"
 
 
 @pytest.fixture
-def client():
+def app():
     account_access.clear()
     app = FastAPI()
     app.include_router(class_folder.router)
@@ -28,9 +31,14 @@ def client():
     async def teacher_route(teacher_id: str = Depends(auth.require_teacher)):
         return {"teacher_id": teacher_id, "event_loop_thread": get_ident()}
 
+    yield app
+    account_access.clear()
+
+
+@pytest.fixture
+def client(app):
     with TestClient(app, raise_server_exceptions=False) as test_client:
         yield test_client
-    account_access.clear()
 
 
 @pytest.fixture
@@ -110,6 +118,74 @@ class AccountLookup:
 
     def close(self):
         pass
+
+
+@pytest.mark.parametrize(("state", "expected"), [("active", 200), ("suspended", 403)])
+def test_warm_account_check_runs_when_all_worker_slots_are_held(app, bearer, monkeypatch, state, expected):
+    def read_account():
+        return AccountLookup((state, None), None, None)
+
+    monkeypatch.setattr(account_access, "get_connection", read_account)
+    assert account_access.account_state(TEACHER).status == state
+
+    async def request():
+        limiter = to_thread.current_default_thread_limiter()
+        borrowers = [object() for _ in range(limiter.total_tokens)]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for borrower in borrowers:
+                limiter.acquire_on_behalf_of_nowait(borrower)
+            try:
+                response = await asyncio.wait_for(client.get("/teacher", headers=bearer), timeout=1)
+            finally:
+                for borrower in borrowers:
+                    limiter.release_on_behalf_of(borrower)
+        assert response.status_code == expected
+
+    asyncio.run(request())
+
+
+def test_invalidated_warm_account_offloads_the_lookup_and_reports_saturation(client, bearer, monkeypatch):
+    def read_active():
+        return AccountLookup(("active", None), None, None)
+
+    monkeypatch.setattr(account_access, "get_connection", read_active)
+    assert account_access.account_state(TEACHER).status == "active"
+    event_loop_thread = client.get("/teacher", headers=bearer).json()["event_loop_thread"]
+    account_access.forget(TEACHER)
+    monkeypatch.setattr(account_access, "get_connection", db.get_connection)
+    lookup_threads = []
+
+    class ExhaustedPool:
+        def getconn(self):
+            lookup_threads.append(get_ident())
+            raise PoolError("connection pool exhausted")
+
+    monkeypatch.setattr(db, "_pool", ExhaustedPool())
+    response = client.get("/teacher", headers=bearer)
+    assert response.status_code == 503
+    assert lookup_threads and lookup_threads[0] != event_loop_thread
+
+
+def test_concurrent_account_outage_does_not_restart_other_readers(app, monkeypatch):
+    readers = 8
+    first_reads = Barrier(readers)
+    lock = Lock()
+    attempts = 0
+
+    def unavailable():
+        nonlocal attempts
+        with lock:
+            attempts += 1
+            is_first_read = attempts <= readers
+        if is_first_read:
+            first_reads.wait(timeout=5)
+        raise OperationalError("database unreachable")
+
+    monkeypatch.setattr(account_access, "get_connection", unavailable)
+    with ThreadPoolExecutor(max_workers=readers) as threads:
+        lookups = [threads.submit(account_access.account_state, TEACHER) for _ in range(readers)]
+        assert [lookup.result(timeout=5) for lookup in lookups] == [account_access.AccountState(None)] * readers
+    assert attempts == readers
 
 
 @pytest.mark.parametrize("invalidate_all", [False, True])

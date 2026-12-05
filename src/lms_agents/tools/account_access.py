@@ -29,10 +29,27 @@ class AccountState:
     sessions_valid_after: int | None = None  # epoch seconds; older session tokens are void
 
 
+@dataclass
+class _PendingRead:
+    readers: int = 0
+
+
 _UNKNOWN = AccountState(None)
 _cache: dict[str, tuple[float, AccountState]] = {}
-_pending_reads: dict[str, object] = {}
+_pending_reads: dict[str, _PendingRead] = {}
 _lock = threading.Lock()
+
+
+def _fresh_cached_state(teacher_id: str, now: float) -> AccountState | None:
+    # Call under _lock so a concurrent invalidation cannot race this lookup.
+    hit = _cache.get(teacher_id)
+    return hit[1] if hit and hit[0] > now else None
+
+
+def cached_account_state(teacher_id: str) -> AccountState | None:
+    """Return a fresh cached state without taking a database connection."""
+    with _lock:
+        return _fresh_cached_state(teacher_id, time.monotonic())
 
 
 def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
@@ -40,26 +57,33 @@ def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
     while True:
         now = clock()
         with _lock:
-            hit = _cache.get(teacher_id)
-            if hit and hit[0] > now:
-                return hit[1]
-            read = _pending_reads.setdefault(teacher_id, object())
+            cached = _fresh_cached_state(teacher_id, now)
+            if cached is not None:
+                return cached
+            read = _pending_reads.setdefault(teacher_id, _PendingRead())
+            read.readers += 1
 
-        state = None
         try:
             state = _read_account_state(teacher_id)
+            observed_at = clock()
+            with _lock:
+                # Only an explicit invalidation changes the marker for an active reader.
+                if _pending_reads.get(teacher_id) is not read:
+                    continue
+                cached = _fresh_cached_state(teacher_id, observed_at)
+                if cached is not None:
+                    return cached
+                if state is None:
+                    return _UNKNOWN
+                if len(_cache) >= MAX_CACHED:
+                    _cache.clear()
+                _cache[teacher_id] = (now + CACHE_SECONDS, state)
+                return state
         finally:
             with _lock:
-                # A forgotten or superseded lookup must read again or use a newer cached answer.
-                current = _pending_reads.get(teacher_id) is read
-                if current:
+                read.readers -= 1
+                if not read.readers and _pending_reads.get(teacher_id) is read:
                     del _pending_reads[teacher_id]
-                    if state is not None:
-                        if len(_cache) >= MAX_CACHED:
-                            _cache.clear()
-                        _cache[teacher_id] = (now + CACHE_SECONDS, state)
-        if current:
-            return state if state is not None else _UNKNOWN
 
 
 def _read_account_state(teacher_id: str) -> AccountState | None:

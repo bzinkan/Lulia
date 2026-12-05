@@ -31,7 +31,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from starlette.concurrency import run_in_threadpool
 
-from src.lms_agents.tools.account_access import account_state, session_is_current
+from src.lms_agents.tools.account_access import account_state, cached_account_state, session_is_current
 from src.lms_agents.tools.db import PoolExhausted
 
 log = logging.getLogger(__name__)
@@ -186,12 +186,14 @@ async def require_teacher(
         if claims and claims.get("sub"):
             teacher_id = str(claims["sub"])
             # A session token outlives a suspension or a password change unless it is checked here.
-            try:
-                state = await run_in_threadpool(account_state, teacher_id)
-            except PoolExhausted as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database_busy"
-                ) from exc
+            state = cached_account_state(teacher_id)
+            if state is None:
+                try:
+                    state = await run_in_threadpool(account_state, teacher_id)
+                except PoolExhausted as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database_busy"
+                    ) from exc
             if state.status == "suspended":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account_suspended")
             if not session_is_current(state, claims.get("iat")):
