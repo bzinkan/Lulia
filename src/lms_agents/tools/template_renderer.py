@@ -22,6 +22,7 @@ packet have the same shape.
 """
 import json
 import logging
+import math
 import os
 import re
 from pathlib import Path
@@ -241,7 +242,7 @@ def _base_css(theme: str | None = None) -> str:
         background: var(--t-primary-bg);
         border-left: 3px solid var(--t-primary);
         padding: 8px 12px;
-        font-size: 12px;
+        font-size: max(12px, var(--accommodation-font-min, 0pt));
         color: var(--t-primary-darkest);
         margin-bottom: 16px;
         border-radius: 0 8px 8px 0;
@@ -272,7 +273,7 @@ def _base_css(theme: str | None = None) -> str:
         color: var(--t-primary);
         margin-right: 6px;
       }
-      .question-text { font-size: 13px; color: var(--t-text); }
+      .question-text { font-size: max(13px, var(--accommodation-font-min, 0pt)); color: var(--t-text); }
       .answer-line {
         border-bottom: 1px solid var(--t-border);
         height: 24px;
@@ -347,13 +348,13 @@ def _base_css(theme: str | None = None) -> str:
         font-weight: 800; font-size: 14px; }
       .sheet-namebar .fill { flex: 1; border-bottom: 2px dotted currentColor; min-width: 80px; }
       .sheet .instructions { background: #fff; border-left: 5px solid var(--t-primary); border-radius: 6px;
-        padding: 11px 16px; font-size: 14.5px; color: var(--t-text); margin-bottom: 18px; }
+        padding: 11px 16px; font-size: max(14.5px, var(--accommodation-font-min, 0pt)); color: var(--t-text); margin-bottom: 18px; }
       .sheet .question { margin: 0 0 10px; padding: 0 0 10px; border-bottom: 1px dashed var(--t-border); }
       .sheet .question:last-of-type { border-bottom: none; }
       .sheet .qnum { display: inline-flex; align-items: center; justify-content: center;
         width: 29px; height: 29px; border-radius: 50%; background: var(--t-primary); color: #fff;
         font-weight: 800; font-size: 15px; margin-right: 9px; vertical-align: middle; }
-      .sheet .question-text { font-size: 14.5px; font-weight: 700; }
+      .sheet .question-text { font-size: max(14.5px, var(--accommodation-font-min, 0pt)); font-weight: 700; }
       .sheet .answer-line { height: 30px; border-bottom: 2px solid var(--t-border); margin: 10px 0 0 38px; }
       .sheet .question-visual { margin: 6px 0 6px 38px; padding: 2px 0; }
       .sheet .word-bank { background: #fff; border: 2px solid var(--t-accent2); border-radius: 12px; }
@@ -376,9 +377,9 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .ticket .sheet-band.slim .meta { font-size: 10px; }
       .sheet .ticket .sheet-band.slim .chip { padding: 1px 8px; }
       .sheet .ticket .sheet-namebar.slim { margin: 0 0 8px; padding: 5px 16px; font-size: 12px; }
-      .sheet .ticket .instructions { padding: 6px 12px; font-size: 12.5px; margin-bottom: 8px; }
+      .sheet .ticket .instructions { padding: 6px 12px; font-size: max(12.5px, var(--accommodation-font-min, 0pt)); margin-bottom: 8px; }
       .sheet .ticket .question { margin: 0 0 6px; padding: 0 0 6px; }
-      .sheet .ticket .question-text { font-size: 13.5px; }
+      .sheet .ticket .question-text { font-size: max(13.5px, var(--accommodation-font-min, 0pt)); }
       .sheet .ticket .qnum { width: 25px; height: 25px; font-size: 13px; }
       .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
       .sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }
@@ -440,7 +441,7 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .packet-grid.one { grid-template-columns: 1fr; }
       .sheet .packet-grid .question { display: flex; flex-direction: column; margin: 0; padding: 10px 12px 12px;
         border: 2px solid var(--t-border); border-radius: 12px; background: #fff; min-height: 2.45in; break-inside: avoid; }
-      .sheet .packet-grid .question-text { font-size: 14px; }
+      .sheet .packet-grid .question-text { font-size: max(14px, var(--accommodation-font-min, 0pt)); }
       .sheet .packet-grid .question-visual { margin: 8px 0 4px; padding: 2px 0; align-self: center; max-width: 100%; }
       .sheet .packet-grid .question-visual svg { max-width: 100%; max-height: 2.1in; width: auto; height: auto; }
       /* The last night also carries the self-check and the signature. */
@@ -464,7 +465,7 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .packet-grid .answer-line { margin: auto 0 0; height: 26px; }
       /* Reading passage and the claim / evidence / reasoning frame (Phase 4). */
       .sheet .passage.reading { background: #fff; border: 2px solid var(--t-border); border-radius: 12px; padding: 14px 18px;
-        margin: 0 0 16px; font-size: 14px; line-height: 1.7; }
+        margin: 0 0 16px; font-size: max(14px, var(--accommodation-font-min, 0pt)); line-height: 1.7; }
       .sheet .passage-title { font-family: var(--t-heading-font); font-size: 18px; color: var(--t-band); margin-bottom: 8px; }
       .sheet .passage.reading p { margin: 0 0 8px; }
       .sheet .pnum { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
@@ -762,6 +763,32 @@ def apply_page_layout(html_doc: str, content, template_id: str) -> str:
         rules.append(f".sheet .question > .fraction-work {{ min-height: {room} !important; }}")
     css = '\n<style id="page-layout">\n' + "\n".join(rules) + "\n</style>\n"
     return html_doc.replace("</head>", css + "</head>", 1) if "</head>" in html_doc else css + html_doc
+
+
+def _accommodation_font_min(content: dict) -> float | None:
+    try:
+        points = float(content.get("_font_size_min") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return points if math.isfinite(points) and points > 0 else None
+
+
+def _apply_accommodation_layout(html_doc: str, content: dict) -> str:
+    rules = []
+    points = _accommodation_font_min(content)
+    if points:
+        rules.append(f":root {{ --accommodation-font-min: {points:g}pt; }}")
+    if content.get("_extra_answer_space"):
+        rules.extend((
+            ".sheet .answer-line { min-height: .52in; }",
+            ".sheet .answer-lines-multi .line { min-height: .46in; }",
+            ".sheet .fraction-work { min-height: 1.23in; }",
+            ".sheet .rec-box { min-height: .60in; }",
+        ))
+    if not rules:
+        return html_doc
+    css = '\n<style id="accommodation-layout">\n' + "\n".join(rules) + "\n</style>\n"
+    return html_doc.replace("</head>", css + "</head>", 1)
 
 
 def _visual_type(q) -> str:
@@ -1458,6 +1485,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     chips = _code_chips(codes, [f"{len(questions)} questions"])
     # The K-2 look prints large: one ticket to a page there.
     twice = (not answer_key and looks.current() != "cut_paper"
+             and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
              and ticket_fits_twice(questions, has_passage=bool(content.get("passage"))))
 
     def ticket(is_key: bool) -> str:
@@ -2557,4 +2585,6 @@ def render_template(
         looks.deactivate(token)
     if template_id in SHEET_FAMILY:
         doc = apply_page_layout(doc, content, template_id)
+        if not answer_key:
+            doc = _apply_accommodation_layout(doc, content)
     return looks.apply_print_look(doc, print_look)

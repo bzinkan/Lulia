@@ -6,7 +6,7 @@ import re
 from typing import Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
