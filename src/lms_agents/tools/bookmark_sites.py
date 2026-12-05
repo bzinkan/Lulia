@@ -6,7 +6,7 @@ the card out of the way for everyone else. Nothing is asked: each answer comes f
 
 - IXL: IXL is on their practice sites (Next Week), they imported IXL scores, or a class has an IXL grading rule.
 - HMH: HMH Ed is on their practice sites, or a class holds lessons or student book pages read from HMH.
-- OptionC: a class sends its grades to OptionC.
+- OptionC: a class sends grades to OptionC or has imported OptionC grades.
 
 No model call, and nothing about a student.
 """
@@ -22,7 +22,9 @@ SELECT
   EXISTS (SELECT 1 FROM teachers WHERE teacher_id = %(t)s::uuid AND practice_sites @> '[{"id": "hmhed"}]'::jsonb)
   OR EXISTS (SELECT 1 FROM class_textbook_lessons WHERE teacher_id = %(t)s::uuid AND publisher = 'hmh')
   OR EXISTS (SELECT 1 FROM class_textbook_pages WHERE teacher_id = %(t)s::uuid) AS hmh,
-  EXISTS (SELECT 1 FROM school_gradebook_classes WHERE teacher_id = %(t)s::uuid AND system = 'optionc') AS optionc
+  EXISTS (SELECT 1 FROM school_gradebook_classes WHERE teacher_id = %(t)s::uuid AND system = 'optionc')
+  OR EXISTS (SELECT 1 FROM gradebook_columns WHERE teacher_id = %(t)s::uuid
+             AND source->>'provider' = 'file' AND source->>'site' = 'OptionC') AS optionc
 """
 
 

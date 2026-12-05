@@ -1,0 +1,99 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useAuth } from '@/components/AuthContext';
+import { useClassContext } from '@/components/ClassContext';
+import ScoreFileImport from '@/components/gradebook/ScoreFileImport';
+import { sawBookmark } from '@/lib/luliaBookmark.mjs';
+import { OPTIONC_NONCE, OPTIONC_READY, optioncCsv, optioncMessage } from '@/lib/optioncImport.mjs';
+
+export default function OptionCImportPage() {
+  const { teacher } = useAuth();
+  const { classes, setActiveClassId } = useClassContext();
+  const [incoming, setIncoming] = useState(false);
+  const [report, setReport] = useState(null);
+  const [classId, setClassId] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const nonce = window.location.hash.slice(1);
+    const opener = window.opener;
+    if (!teacher?.onboarding_complete || !opener || !OPTIONC_NONCE.test(nonce)) return;
+    setIncoming(true);
+    const timer = window.setTimeout(() => setIncoming(false), 10000);
+    function receive(event) {
+      const message = optioncMessage(event, opener, nonce);
+      if (!message) return;
+      window.clearTimeout(timer);
+      window.removeEventListener('message', receive);
+      sawBookmark(window.localStorage, message.bookmark);
+      setReport(message.report);
+      setIncoming(false);
+    }
+    window.addEventListener('message', receive);
+    // This contains only a nonce. The OptionC tab checks the exact Lulia origin and window before replying.
+    opener.postMessage({ type: OPTIONC_READY, nonce }, '*');
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('message', receive);
+    };
+  }, [teacher?.onboarding_complete]);
+
+  const file = useMemo(() => report
+    ? new File([optioncCsv(report)], 'OptionC bookmark grades.csv', { type: 'text/csv' }) : null, [report]);
+  const destination = classes.find((cls) => cls.class_id === classId);
+
+  return (
+    <div className="mx-auto max-w-xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">
+      <h1 className="font-serif text-[26px]">Import from OptionC</h1>
+      {saved ? (
+        <div className="mt-3 space-y-3">
+          <p role="status">Scores imported into <strong>{destination?.name}</strong>.</p>
+          <Link href="/grades?view=gradebook" className="font-bold text-[var(--coral)] underline">Open gradebook</Link>
+        </div>
+      ) : report ? (
+        <div className="mt-3 space-y-4">
+          <p>
+            {report.className && <><strong>{report.className}</strong><br /></>}
+            {report.columns.length} {report.columns.length === 1 ? 'assignment' : 'assignments'} from OptionC.
+          </p>
+          {classes.length ? (
+            <form className="space-y-3" onSubmit={(event) => {
+              event.preventDefault();
+              if (destination) setPreview(true);
+            }}>
+              <label className="block text-sm font-bold">
+                Import into this Lulia class
+                <select className="mt-1 block w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2"
+                  value={classId} onChange={(event) => setClassId(event.target.value)} required>
+                  <option value="">Choose a class</option>
+                  {classes.map((cls) => <option key={cls.class_id} value={cls.class_id}>{cls.name}</option>)}
+                </select>
+              </label>
+              <button type="submit" disabled={!destination}
+                className="action-primary rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-60">Review scores</button>
+            </form>
+          ) : <p>Add a class in Lulia, then click the bookmark again.</p>}
+        </div>
+      ) : incoming ? (
+        <p className="mt-3" role="status">Reading your OptionC gradebook…</p>
+      ) : (
+        <div className="mt-3 space-y-3">
+          <p>Sign in to Lulia, open a class gradebook in OptionC, then click the 🟧 Lulia bookmark.</p>
+          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Get the latest bookmark</Link>
+        </div>
+      )}
+      {preview && destination && (
+        <ScoreFileImport key={classId} classId={classId} initialFile={file} optioncClass={destination.name}
+          onClose={() => setPreview(false)} onSaved={() => {
+            setPreview(false);
+            setReport(null);
+            setSaved(true);
+            setActiveClassId(classId);
+          }} />
+      )}
+    </div>
+  );
+}
