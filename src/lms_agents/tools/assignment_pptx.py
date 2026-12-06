@@ -105,12 +105,13 @@ TEAL, INK, GREY, CORAL, PAPER = "2F6F78", "2B2622", "6B625B", "C4553F", "F4EEE4"
 def _practice_visual(visual, teacher: bool):
     """The drawing a practice slide shows, as ``slide_html_builder._visual_col`` does:
     a labeling task for students, the answers on the teacher's deck."""
+    from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
     from src.lms_agents.tools.visual_renderer import for_answer_key
     if not isinstance(visual, dict) or not visual.get("type"):
         return None
     if not teacher and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") and visual.get("labels"):
         return {**visual, "hide_labels": True}
-    if teacher and visual.get("blanks"):
+    if teacher and visual.get("blanks") and str(visual.get("type") or "").lower() in MERMAID_TYPES:
         return {**visual, "reveal": True}
     return for_answer_key(visual) if teacher else visual
 

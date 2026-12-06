@@ -37,7 +37,11 @@ class MathFiguresTest(unittest.TestCase):
         self.assertNotIn("reveal", grid)
 
     def test_stored_reveal_never_selects_the_teacher_copy(self):
-        stored = {"type": "coordinate_plane", "reveal": True, "answer_points": [{"x": 1, "y": 2, "label": "KEY_ONLY"}]}
+        stored = {
+            "type": "coordinate_plane",
+            "reveal": True,
+            "answer_points": [{"x": 1, "y": 2, "label": "KEY_ONLY"}],
+        }
         self.assertNotIn("KEY_ONLY", texts(svg(stored)))
         self.assertIn("KEY_ONLY", texts(svg(stored, key=True)))
         for kind in ("shape", "polygon"):
@@ -58,7 +62,10 @@ class MathFiguresTest(unittest.TestCase):
             grid, triangle = [q["visual"] for q in display_content(content, grade)["questions"]]
             self.assertEqual(texts(svg(grid)), [])
             self.assertIn("90°", texts(svg(triangle)))
-            pts = [tuple(map(float, s.split(","))) for s in svg(triangle).find("{*}polygon").get("points").split()]
+            pts = [
+                tuple(map(float, s.split(",")))
+                for s in svg(triangle).find("{*}polygon").get("points").split()
+            ]
             self.assertGreater(pts[2][1], pts[0][1])
         secondary = display_content(content, "9")["questions"]
         self.assertIn("x", texts(svg(secondary[0]["visual"])))
@@ -66,6 +73,19 @@ class MathFiguresTest(unittest.TestCase):
         self.assertNotIn("show_axis_labels", old_grid)
         self.assertEqual(vr.render_visual({"type": None}), "")
         self.assertEqual(vr.off_grid({"type": "coordinate_grid", "points": 42, "lines": 42}), [])
+
+    def test_stored_point_defaults_and_unrenderable_polygon_validation(self):
+        from src.lms_agents.tools.math_figures import math_visual_issues
+
+        grid = {"type": "coordinate_grid", "points": [{"x": 2, "label": "A"}]}
+        self.assertIn("A", texts(svg(grid)))
+        self.assertEqual(
+            vr.render_visual(grid), vr.render_visual({**grid, "points": [{"x": 2, "y": 0, "label": "A"}]})
+        )
+        for vertices in ([[0, 0], [1, 1]], [[0, 0], [1, 1], [float("nan"), 2]], [[0, 0], [1, 1], [2, 2]]):
+            bad = {"type": "polygon", "vertices": vertices}
+            self.assertTrue(math_visual_issues({"questions": [{"visual": bad}]}))
+            self.assertIn("visual-placeholder", vr.render_visual(bad))
 
     def test_quadratic_geometry_and_reveal(self):
         spec = {
@@ -105,9 +125,9 @@ class MathFiguresTest(unittest.TestCase):
         grid = {"type": "coordinate_grid", "answer_functions": [spec]}
         content = {"questions": [{"question_text": "Graph the ball's path for 0 ≤ x ≤ 8.", "visual": grid}]}
         self.assertTrue(math_visual_issues(content, require_geometry=True))
-        from src.lms_agents.tools.math_figures import with_stated_domain
+        from src.lms_agents.tools.math_figures import secondary_math_question
 
-        displayed = with_stated_domain(content["questions"][0])
+        displayed = secondary_math_question(content["questions"][0])
         self.assertEqual(displayed["visual"]["answer_functions"][0]["domain"], [0, 8])
         self.assertNotIn("domain", spec)
         spec["domain"] = [0, 8]

@@ -29,6 +29,13 @@ def point(value):
     raise ValueError("expected [x,y]")
 
 
+def grid_point(value):
+    """A stored point on a grid defaults an omitted x or y to zero."""
+    if isinstance(value, dict):
+        return number(value.get("x", 0)), number(value.get("y", 0))
+    return point(value)
+
+
 def bounds(grid):
     result = tuple(
         number(grid.get(name, fallback))

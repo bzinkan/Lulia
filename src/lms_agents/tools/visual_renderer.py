@@ -1053,9 +1053,7 @@ def can_resize(visual) -> bool:
 
 def _grid_xy(pt) -> tuple[float, float] | None:
     try:
-        if isinstance(pt, dict):
-            return float(pt.get("x", 0)), float(pt.get("y", 0))
-        return float(pt[0]), float(pt[1])
+        return function_graphs.grid_point(pt)
     except Exception:  # noqa: BLE001 - a point the renderer would skip
         return None
 
@@ -1195,7 +1193,7 @@ def _render_coordinate_grid(v: dict) -> str:
     # Points
     for pt in points:
         try:
-            px, py = function_graphs.point(pt)
+            px, py = function_graphs.grid_point(pt)
             label = pt.get("label", "") if isinstance(pt, dict) else ""
             sx, sy = to_px(px, py)
             pieces.append(
@@ -2609,7 +2607,7 @@ def _render_polygon(v: dict) -> str:
         up = bool(v.get("cartesian") or v.get("vertex_labels") or any(
             isinstance(label, str) and re.fullmatch("[A-Z]", label) for label in v.get("angle_labels") or ()
         ))
-        coords = [function_graphs.point(p) for p in function_graphs.sequence(vertices, 32)]
+        coords = math_figures.polygon_points(vertices)
         xs, ys = zip(*coords)
         min_x, max_x = min(xs), max(xs)
         min_y, max_y = min(ys), max(ys)
@@ -3006,8 +3004,10 @@ def for_answer_key(visual):
     """The visual as the answer key (and the teacher deck) shows it. Returns a
     copy carrying `reveal` for the types in KEY_REVEAL_TYPES and the visual
     itself otherwise; the stored content is never mutated."""
-    if isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in KEY_REVEAL_TYPES:
-        return _AnswerKeyVisual(visual, reveal=True)
+    if isinstance(visual, dict):
+        vtype = str(visual.get("type") or "").strip().lower()
+        if vtype in KEY_REVEAL_TYPES or (visual.get("blanks") and VISUAL_HANDLERS.get(vtype) is _render_mermaid_visual):
+            return _AnswerKeyVisual(visual, reveal=True)
     return visual
 
 

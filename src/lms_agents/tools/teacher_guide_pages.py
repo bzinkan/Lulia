@@ -16,7 +16,7 @@ from typing import Optional
 from src.lms_agents.tools import sheet_looks
 from src.lms_agents.tools.fraction_worksheet import fraction_text as _t
 from src.lms_agents.tools.teacher_guide import MAX_STRIP, slide_artwork_ok
-from src.lms_agents.tools.visual_renderer import get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual
 
 TEAL, DARK, CORAL, INK = "#2F7F8C", "#12414B", "#D86C52", "#111"
 W, H = 1280, 720
@@ -115,7 +115,7 @@ def picture_html(picture: Optional[dict], art: dict, denominators: set[int] = fr
         zoom = 2.4 if rows <= 4 else 1.8 if rows <= 6 else 1.35
         zoom = min(zoom, 1.5) if beside else zoom          # it shares the slide with another picture
         return f'<div style="zoom:{zoom}">{render_visual(picture)}</div>'
-    return render_visual({**picture, "reveal": not large})      # the teacher's copy names what the board only shows
+    return render_visual(picture if large else for_answer_key(picture))      # the teacher's copy names what the board only shows
 
 
 def _result(statement: str) -> str:

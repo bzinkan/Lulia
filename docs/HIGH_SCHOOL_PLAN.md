@@ -110,7 +110,7 @@ The biology review used a candidate-only catalog in the disposable stack. Sheet 
 
 All 24 K–5 fixtures were compared as both student and key, using the same available inputs on each revision. Their historical separate rubrics were unavailable, so this comparison cannot establish the historical quiz points. Saved sheets 02 and 06 were also checked in native Word and PowerPoint files and in recorded Google Docs, Slides and Forms requests. The Google service itself was outside this offline export check.
 
-The run directory on Brian’s workstation is `D:\Codex\Staging\Lulia\high-school-20261206`. It contains `render-base/` and `render-candidate/` for identical inputs, `eight-candidate/` and `quality-review/` for the additional outputs, `office-check/` for exports, `biology-art/anchor-review.png` for checking the proposed anchors, and `gate-a/` for the regenerated worksheet and key packets. The original packets remain the inputs to the early review.
+The run directory on Brian’s workstation is `D:\Codex\Staging\Lulia\high-school-20261206`. It contains `pinned-base/` and `pinned-candidate/` for the final fixed-font comparison, `eight-candidate/` and `quality-review/` for the additional outputs, `office-check/` for exports, `biology-art/anchor-review.png` for checking the proposed anchors, and `gate-a/Gate-A-student.pdf` (39 pages) and `gate-a/Gate-A-key.pdf` (36 pages) for the regenerated packets. Each packet has nine bookmarks and matching sheet numbers. The original packets remain the inputs to the early review. The final 07 and 09 reprints used the same content and answers in an equivalent disposable Biology class after the initial review login expired.
 
 ## Part 2: builds
 
@@ -219,7 +219,7 @@ Written so another agent or a person can start without the conversation this pla
 **Rules**
 
 - Read `CLAUDE.md` first. Decisions 21, 27, 28, 33, 34 and 35 bind every fix in Part 1: drawings are structured JSON drawn by code, a look reaches a drawing only through CSS, layout is a function of the content, a new field needs its schema line and its place in `printed_view` and the judge's list, and a mechanical defect is a fixed rule.
-- Work in a new worktree from `origin/main`. `C:\GitHub\lulia` is behind `origin/main` and holds other sessions' uncommitted files: do not switch its branch, pull into it or commit there. This plan was written there as an untracked file; copy it into your branch.
+- Work in a new worktree from `origin/main`. `C:\GitHub\lulia` is behind `origin/main` and holds other sessions' uncommitted files: do not switch its branch, pull into it or commit there. This plan first existed there as an untracked file. The high-school print PR includes the revised copy. The original local evidence and tools are still outside git.
 - The repository is public. Open a pull request; never push to `main`. Brian starts every release himself.
 - Each phase gets tests in `tests/`, a row in `CLAUDE.md`'s phase table and an entry in `CHANGELOG.md`. Take the next free phase number from `CHANGELOG.md` when you start (167 was the newest on 2026-12-05).
 - Do not write to the main local database (`lulia-db-1`; it is at alembic 0018 and its API is stopped). Leave the other running stacks alone (`lulia-ci-plan-*`, `lulia-browser-preview-091-*`).

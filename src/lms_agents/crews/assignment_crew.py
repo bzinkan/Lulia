@@ -1186,7 +1186,8 @@ Science (any grade):
   data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
   labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
                     A supported library subject and its named parts print a drawing. Set hide_labels true
-                    when learners must supply the labels. Other subjects use a teacher-supplied picture.
+                    when learners must supply the labels. An unsupported subject or part draws no picture and needs
+                    a teacher-supplied image. Use clock for telling time, never a description of a clock here.
   punnett_square:   {"type": "punnett_square", "parents": ["Aa", "aa"]}
                     One gene, two alleles per parent. Parents label the edges; only the key fills the four cells.
 

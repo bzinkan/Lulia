@@ -82,12 +82,12 @@ def display_content(content, grade):
             return {k: words(v) if k in _PRINT_FIELDS and k != "questions" else v for k, v in value.items()}
         return value
 
-    from src.lms_agents.tools.math_figures import with_stated_domain
+    from src.lms_agents.tools.math_figures import secondary_math_question
     shown = words(content)
     shown["questions"] = []
     for q in content.get("questions") or ():
         if isinstance(q, dict):
-            q = dict(with_stated_domain(q))
+            q = dict(secondary_math_question(q))
             key = "question_text" if q.get("question_text") else "text"
             if q.get(key):
                 q[key] = question_lines(q[key], q.get("options"))

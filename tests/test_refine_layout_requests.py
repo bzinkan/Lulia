@@ -144,12 +144,10 @@ def test_a_request_about_every_grid_is_a_whole_sheet_change():
 # ---------------------------------------------------------------------------
 # 2. A grid: the same drawing as before when its ranges match, square boxes always, bigger when asked
 # ---------------------------------------------------------------------------
-def test_unresized_grid_keeps_its_original_lines_and_points():
+def test_a_square_grid_with_no_size_draws_exactly_as_it_did():
     grid = {"type": "coordinate_plane", "x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5, "points": [[2, 3], [-4, -1]]}
-    # Numbered axes were added later; all pre-existing strokes and dot positions stay identical.
-    drawing = visual_renderer.render_visual(grid)
-    original_strokes = re.sub(r"<text\b[^>]*>.*?</text>", "", drawing)
-    assert hashlib.md5(original_strokes.encode()).hexdigest() == "1edada50982266200d3a39ce6e474e5c"
+    # md5 of the drawing as origin/main drew it before `size` existed
+    assert hashlib.md5(visual_renderer.render_visual(grid).encode()).hexdigest() == "1edada50982266200d3a39ce6e474e5c"
     # a size nobody defined is the usual size
     assert visual_renderer.render_visual({**grid, "size": "medium"}) == visual_renderer.render_visual(grid)
 

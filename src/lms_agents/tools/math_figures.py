@@ -42,6 +42,20 @@ construction lengths/positions stay hidden. Check that the marks, positions, poi
 with the stem and solution. In a polygon corner names, angle measures and side lengths are different things."""
 
 
+def polygon_points(vertices):
+    points = [graphs.point(vertex) for vertex in graphs.sequence(vertices, 32)]
+    if len(points) < 3:
+        raise ValueError("polygon needs at least three vertices")
+    # A common corrupt model output is a triangle with all three points on a line.
+    # Use cross products so a self-intersecting polygon with signed area zero can still draw.
+    origin = points[0]
+    edges = [(x - origin[0], y - origin[1]) for x, y in points[1:]]
+    direction = next(((dx, dy) for dx, dy in edges if dx or dy), (0, 0))
+    if all(direction[0] * dy == direction[1] * dx for dx, dy in edges):
+        raise ValueError("polygon vertices cannot all be collinear")
+    return points
+
+
 def polygon_labels(v, n):
     """Read old mixed angle labels without treating a measure as a vertex name."""
     angles = list(v.get("angle_labels") or [])[:n]
@@ -113,26 +127,33 @@ def _stated_domain(stem, visual):
     return None
 
 
-def with_stated_domain(question):
+def secondary_math_question(question):
+    """Add secondary print conventions and recover a missing domain on an old key."""
     visual = question.get("visual")
-    if not isinstance(visual, dict) or visual.get("type") not in ("coordinate_grid", "coordinate_plane"):
+    if not isinstance(visual, dict):
         return question
+    kind = str(visual.get("type") or "").lower().strip()
+    if kind in ("polygon", "shape") and isinstance(visual.get("vertices"), list):
+        return {**question, "visual": {"cartesian": True, **visual}}
+    if kind not in ("coordinate_grid", "coordinate_plane"):
+        return question
+    visual = {"show_axis_labels": True, **visual}
     interval = _stated_domain(str(question.get("question_text") or ""), visual)
     if interval and "domain" not in visual["answer_functions"][0]:
         function = {**visual["answer_functions"][0], "domain": list(interval)}
-        return {**question, "visual": {**visual, "answer_functions": [function]}}
-    return question
+        visual["answer_functions"] = [function]
+    return {**question, "visual": visual}
 
 
 def _grid_issues(v, stem, require_key):
     window = graphs.bounds(v)
     for key in ("points", "answer_points"):
-        for pt in graphs.sequence(v.get(key, []), 64):
-            x, y = graphs.point(pt)
+        for pt in graphs.sequence(v.get(key) or [], 64):
+            x, y = graphs.grid_point(pt) if key == "points" else graphs.point(pt)
             if key == "answer_points" and not (window[0] <= x <= window[1] and window[2] <= y <= window[3]):
                 raise ValueError("key point lies outside the grid")
     for key in ("lines", "answer_lines"):
-        for line in graphs.sequence(v.get(key, []), 32):
+        for line in graphs.sequence(v.get(key) or [], 32):
             if not isinstance(line, dict):
                 raise ValueError("line needs from and to endpoints")
             for end in ("from", "to"):
@@ -144,7 +165,7 @@ def _grid_issues(v, stem, require_key):
                         "key line endpoint lies outside the grid; use a function for an infinite line"
                     )
     for key in ("functions", "answer_functions"):
-        for spec in graphs.sequence(v.get(key, []), 8):
+        for spec in graphs.sequence(v.get(key) or [], 8):
             *_, domain = graphs.function_spec(spec)
             expected = _stated_domain(stem, v) if key == "answer_functions" else None
             if expected and domain != expected and (domain or window[:2]) != expected:
@@ -175,7 +196,7 @@ def math_visual_issues(content_output, *, require_geometry=False):
             elif kind == "geometry_figure":
                 render_figure(v)
             elif kind in ("polygon", "shape") and isinstance(v.get("vertices"), list):
-                errors = polygon_labels(v, len(graphs.sequence(v["vertices"], 32)))[3]
+                errors = polygon_labels(v, len(polygon_points(v["vertices"])))[3]
                 if errors:
                     raise ValueError(", ".join(errors))
             circle_task = _CIRCLE.search(stem) and not re.search(

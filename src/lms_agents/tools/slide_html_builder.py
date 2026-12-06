@@ -16,6 +16,7 @@ import html as _html
 import re
 
 from src.lms_agents.tools.template_renderer import THEMES
+from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
 from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice
 
@@ -325,7 +326,7 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     if task and not reveal and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") \
             and visual.get("labels"):
         visual = {**visual, "hide_labels": True}
-    if reveal and visual.get("blanks"):
+    if reveal and visual.get("blanks") and str(visual.get("type") or "").lower() in MERMAID_TYPES:
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     elif reveal:
         visual = for_answer_key(visual)       # ... and a clock's hands and time, a shape's name
