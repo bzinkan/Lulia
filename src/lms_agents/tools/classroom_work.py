@@ -99,8 +99,19 @@ def _context(teacher_id: str, class_id: str) -> dict:
         for row in cur.fetchall():
             if row["google_file_id"]:
                 files[row["google_file_id"]] = {**dict(row), "variant": "own", "own": True}
+        cur.execute("""SELECT r.assignment_id::text, r.class_id::text FROM assignment_reuses r
+                       JOIN assignments a USING (assignment_id) WHERE a.teacher_id=%s""", (teacher_id,))
+        reuses: dict[str, set] = {}
+        for row in cur.fetchall():
+            reuses.setdefault(row["assignment_id"], set()).add(row["class_id"])
     return {"class_name": cls["name"], "revision": classroom["revision"], "same_drive": same_drive,
-            "courses": courses, "linked": linked, "files": files}
+            "courses": courses, "linked": linked, "files": files, "reuses": reuses}
+
+
+def _shared_roster(ctx, sheet, course_id):
+    """Reused work on a shared Google course must be matched to this Lulia class's roster."""
+    linked = ctx["linked"].get(course_id, set())
+    return len(linked) > 1 and bool(linked & ctx["reuses"].get(sheet["assignment_id"], set()))
 
 
 def _ours(ctx: dict, class_id: str, course_id: str, work: dict) -> Optional[dict]:
@@ -111,8 +122,9 @@ def _ours(ctx: dict, class_id: str, course_id: str, work: dict) -> Optional[dict
         sheet = ctx["files"].get(str((drive.get("driveFile") or {}).get("id") or ""))
         if not sheet or drive.get("shareMode") != "STUDENT_COPY":
             continue
-        home = sheet["class_id"]
-        if home and home != class_id and home in ctx["linked"].get(course_id, set()):
+        uses = {sheet["class_id"]} | ctx["reuses"].get(sheet["assignment_id"], set())
+        destinations = uses & ctx["linked"].get(course_id, set())
+        if destinations and class_id not in destinations:
             continue
         return sheet
     return None
@@ -129,6 +141,10 @@ def _theirs(work: dict) -> Optional[dict]:
             return {"id": str(file["id"]), "title": " ".join(str(file.get("title") or "").split())[:200] or None,
                     "url": link if link.startswith("https://docs.google.com/") else None}
     return None
+
+
+def _available_to_set_up(ctx, course_id, work):
+    return _theirs(work) and not any(_ours(ctx, linked, course_id, work) for linked in ctx["linked"].get(course_id, ()))
 
 
 def _setup_state(sheet: Optional[dict]) -> Optional[str]:
@@ -190,42 +206,60 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
         for row in rows:
             if sheet := _ours(ctx, class_id, course_id, row):
                 found.append((course_id, row, sheet))
-            elif _theirs(row) and not any(_ours(ctx, other, course_id, row) for other in ctx["linked"].get(course_id, ())):
+            elif _available_to_set_up(ctx, course_id, row):
                 found.append((course_id, row, None))
     found.sort(key=lambda item: str(item[1].get("creationTime") or ""), reverse=True)
     found = found[:MAX_LISTED]
 
+    rosters = {}
+    shared = {course for course, _, sheet in found if sheet and _shared_roster(ctx, sheet, course)}
+    if shared:
+        from src.lms_agents.tools.google_connections import GoogleConnectionError
+        try:
+            roster_api = await _classroom(teacher_id, ctx, require_roster=True)
+        except GoogleConnectionError as exc:
+            if exc.code != "roster_required":
+                raise
+        else:
+            for course in shared:
+                people = await _people(roster_api, course)
+                rosters[course] = await asyncio.to_thread(_match, teacher_id, class_id, people)
+
     async def states(item):
         course_id, row, _ = item
         return await api.pages(_submissions_url(course_id, str(row["id"])), "studentSubmissions", {
-            "pageSize": 100, "fields": "nextPageToken,studentSubmissions(id,state)"})
+            "pageSize": 100, "fields": "nextPageToken,studentSubmissions(id,userId,state)"})
 
     counted = await _each(found, states)
-    graded = await asyncio.to_thread(_graded_counts, teacher_id)
+    graded = await asyncio.to_thread(_graded_counts, teacher_id, class_id)
     for (course_id, row, sheet), submissions in zip(found, counted):
         done = graded.get((course_id, str(row["id"])), {})
+        if sheet and _shared_roster(ctx, sheet, course_id):
+            roster = rosters.get(course_id)
+            submissions = [s for s in submissions if str(s.get("userId")) in roster or
+                           str(s.get("id")) in done.get("ids", [])] if roster is not None else None
         out["work"].append({
             "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": str(row["id"]),
             "title": str(row.get("title") or (sheet or {}).get("title") or "Student slides")[:300],
             "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row),
             "assignment_id": (sheet or {}).get("assignment_id"), "own": sheet is None or bool(sheet.get("own")),
-            "setup": _setup_state(sheet), "total": len(submissions),
+            "setup": _setup_state(sheet), "total": len(submissions) if submissions is not None else None,
             # The file a setup opens first, so one chooser can hold the slides of several (Phase 146).
             "file_id": (_theirs(row) or {}).get("id") if sheet is None else None,
-            "turned_in": sum(s.get("state") in TURNED_IN for s in submissions),
+            "turned_in": sum(s.get("state") in TURNED_IN for s in submissions) if submissions is not None else None,
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })
     return out
 
 
-def _graded_counts(teacher_id: str) -> dict:
+def _graded_counts(teacher_id: str, class_id: str) -> dict:
     with transaction() as cur:
         cur.execute(
-            """SELECT p.course_id, p.coursework_id, COUNT(*) AS graded,
+            """SELECT p.course_id, p.coursework_id, COUNT(*) AS graded, ARRAY_AGG(p.google_submission_id) AS ids,
                       COUNT(*) FILTER (WHERE s.approved_at IS NOT NULL) AS approved
                  FROM classroom_papers p JOIN submissions s ON s.submission_id = p.submission_id
-                WHERE p.teacher_id=%s GROUP BY p.course_id, p.coursework_id""",
-            (teacher_id,),
+                WHERE p.teacher_id=%s AND p.class_id=%s GROUP BY p.course_id, p.coursework_id""",
+            (teacher_id, class_id),
         )
         return {(row["course_id"], row["coursework_id"]): dict(row) for row in cur.fetchall()}
 
@@ -250,8 +284,8 @@ async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id:
     work = await api.json("GET", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}",
                           params={"fields": WORK_FIELDS})
     sheet = _ours(ctx, class_id, course_id, work)
-    if not sheet and not _theirs(work):
-        raise SyncError("not_ours", "This Classroom assignment does not give each student a copy of Google Slides.", 409)
+    if not sheet and not _available_to_set_up(ctx, course_id, work):
+        raise SyncError("not_ours", "This Classroom assignment has no student slides available for this class.", 409)
     if not setup and _setup_state(sheet):
         raise SyncError("setup_needed", NOT_SET_UP, 409)
     return ctx, api, work, sheet
@@ -340,7 +374,7 @@ async def opened_files(teacher_id: str, file_ids: list[str]) -> dict:
     return {"opened": [file_id for file_id, file in zip(ids, found) if file]}
 
 
-def _stored(teacher_id: str, course_id: str, coursework_id: str) -> dict[str, dict]:
+def _stored(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict[str, dict]:
     with transaction() as cur:
         cur.execute(
             """SELECT p.google_submission_id, p.file_modified, p.note, p.sent_grade, p.submission_id::text AS submission_id,
@@ -350,9 +384,9 @@ def _stored(teacher_id: str, course_id: str, coursework_id: str) -> dict[str, di
                  FROM classroom_papers p
                  JOIN submissions s ON s.submission_id = p.submission_id
                  LEFT JOIN grades g ON g.submission_id = s.submission_id
-                WHERE p.teacher_id=%s AND p.course_id=%s AND p.coursework_id=%s
+                WHERE p.teacher_id=%s AND p.class_id=%s AND p.course_id=%s AND p.coursework_id=%s
                 GROUP BY p.paper_id, s.submission_id""",
-            (teacher_id, course_id, coursework_id),
+            (teacher_id, class_id, course_id, coursework_id),
         )
         return {row["google_submission_id"]: dict(row) for row in cur.fetchall()}
 
@@ -394,7 +428,7 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         "pageSize": 100, "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
     matched, stored = await asyncio.gather(
         asyncio.to_thread(_match, teacher_id, class_id, people),
-        asyncio.to_thread(_stored, teacher_id, course_id, coursework_id),
+        asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id),
     )
     drive = await _drive(teacher_id)
     key_saved = ""
@@ -427,6 +461,8 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
             return {**out, "status": "graded" if paper["file_modified"] == newest else "changed"}
         return {**out, "status": "ready"}
 
+    if _shared_roster(ctx, sheet, course_id):
+        submissions = [s for s in submissions if str(s.get("userId")) in matched or str(s.get("id")) in stored]
     rows = await _each([s for s in submissions if s.get("id")], row)
     rows.sort(key=lambda r: r["name"].casefold())
     seen: dict[str, bool] = {}
@@ -461,12 +497,12 @@ def _claim(teacher_id: str, class_id: str, course_id: str, coursework_id: str, g
              person_key(teacher_id, user_id)),
         )
         cur.execute(
-            """UPDATE classroom_papers SET grading_until = NOW() + make_interval(secs => %s), class_id = %s::uuid,
+            """UPDATE classroom_papers SET grading_until = NOW() + make_interval(secs => %s),
                       assignment_id = %s::uuid
-                WHERE teacher_id=%s AND course_id=%s AND coursework_id=%s AND google_submission_id=%s
+                WHERE teacher_id=%s AND class_id=%s::uuid AND course_id=%s AND coursework_id=%s AND google_submission_id=%s
                   AND (grading_until IS NULL OR grading_until < NOW())
             RETURNING paper_id::text AS paper_id, submission_id::text AS submission_id, content_hash""",
-            (LEASE_SECONDS, class_id, sheet["assignment_id"], teacher_id, course_id, coursework_id, google_submission_id),
+            (LEASE_SECONDS, sheet["assignment_id"], teacher_id, class_id, course_id, coursework_id, google_submission_id),
         )
         row = cur.fetchone()
     if not row:
@@ -712,6 +748,8 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
     people = await _people(api, course_id)
     user_id = str(submission.get("userId") or "")
     match = (await asyncio.to_thread(_match, teacher_id, class_id, people)).get(user_id)
+    if _shared_roster(ctx, sheet, course_id) and not match:
+        raise SyncError("student_not_in_class", "This Classroom submission is outside this class roster.", 409)
     drive = await _drive(teacher_id)
     opened = [(copy, found) for copy in copies if (found := await _open_file(drive, copy["id"]))]
     if not opened:
@@ -751,7 +789,7 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
         raise
-    paper = (await asyncio.to_thread(_stored, teacher_id, course_id, coursework_id)).get(google_submission_id)
+    paper = (await asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id)).get(google_submission_id)
     return {**done, "id": google_submission_id, "paper": _paper_view(paper) if paper else None,
             "student_id": (paper or {}).get("student_id")}
 
@@ -759,8 +797,8 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
 # ---------------------------------------------------------------------------
 # Sending approved scores back
 # ---------------------------------------------------------------------------
-def _approved(teacher_id: str, course_id: str, coursework_id: str) -> list[dict]:
-    return [{**row, "google_submission_id": key} for key, row in _stored(teacher_id, course_id, coursework_id).items()
+def _approved(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> list[dict]:
+    return [{**row, "google_submission_id": key} for key, row in _stored(teacher_id, class_id, course_id, coursework_id).items()
             if row["approved_at"] and float(row["possible"] or 0) > 0]
 
 
@@ -800,7 +838,7 @@ async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework
     points = work.get("maxPoints")
     if type(points) not in (int, float) or points <= 0:
         raise SyncError("no_points", "This assignment is ungraded in Classroom. Give it points there, then send the scores.", 409)
-    papers = await asyncio.to_thread(_approved, teacher_id, course_id, coursework_id)
+    papers = await asyncio.to_thread(_approved, teacher_id, class_id, course_id, coursework_id)
     if not papers:
         raise SyncError("nothing_approved", "Approve the papers first. Only approved scores are sent.", 409)
     submissions = {str(s.get("id")): s for s in await api.pages(

@@ -22,6 +22,7 @@ from uuid import uuid4
 import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
+from src.lms_agents.tools.course_standards import load_course_catalog
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.generation_history import query_history, build_exclusion_prompt
 from src.lms_agents.tools.pedagogy_director import (
@@ -271,7 +272,6 @@ def run_planner(
         return {"error": "The school days changed. Review the available dates before building a preview.",
                 "pacing_conflict": True}
 
-    client = _get_client()
     # Get curriculum calendar for context
     calendar = _get_calendar_week(class_id, week_start)
     calendar_context = ""
@@ -287,6 +287,17 @@ def run_planner(
     if focus is None and not calendar and content_source in (None, "curriculum"):
         focus = week_focus.current_unit_focus(class_id)
 
+    # A dated lesson or a chosen unit supplies its own standards. A free week uses
+    # the course catalog as possible citations; a week need not teach the whole course.
+    default_week = focus is None and not standards_from_calendar and content_source in (None, "curriculum")
+    note_only = focus and not (focus.get("unit_id") or focus.get("pacing_days") or focus.get("standards"))
+    if class_info.get("course_id") and (default_week or note_only):
+        catalog = load_course_catalog(class_id)
+        if catalog is not None:
+            if not catalog["standards"] and not (note_only or calendar):
+                return {"error": catalog["note"]}
+            focus = {**(focus or {"unit_id": None, "unit_name": None, "summary": "", "standards": [], "note": ""}),
+                     "course_standards": [{"code": s["code"], "description": s["description"]} for s in catalog["standards"]]}
     paced = bool(focus and focus.get("pacing_days"))
     hidden_note = ""
     pacing_prompt = ""
@@ -337,11 +348,14 @@ def run_planner(
     # Handle content source — what should the planner teach?
     standards = []  # Initialize to empty list for all paths
     if focus:
-        standards = focus["standards"]
+        standards = focus.get("course_standards", focus["standards"])
         standards_from_calendar = [s["code"] for s in standards]
         standards_text = week_focus.standards_text(focus) or "No listed standards. Follow the teacher's choice below."
         if paced:
             calendar_context = "\nFollow the dated lesson selections below."
+        elif "course_standards" in focus:
+            if not calendar:
+                calendar_context = "\nPlan this week within the course's standards."
         else:
             calendar_context = (
                 f"\nThe teacher chose this week's unit: {focus['unit_name']}"
@@ -426,6 +440,7 @@ def run_planner(
         brief_topic = " / ".join(dict.fromkeys(day["title"] for day in focus["pacing_instruction"].values()))
 
     # Generate Pedagogy Brief for grade-band-appropriate lesson structure
+    client = _get_client()
     pedagogy_brief = generate_brief(
         work_order={
             "grade_level": grade,
@@ -500,6 +515,8 @@ def run_planner(
   standard on any day. Spiral/re-teach where it helps.
 - SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
   argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards."""
+    if focus and "course_standards" in focus:
+        assessment_instructions = "- Select only course standards taught this week. Cite each on the day it is taught."
     if paced:
         focus_prompt = pacing_prompt
         assessment_instructions = (
@@ -693,6 +710,10 @@ Respond with ONLY the JSON object."""
         # Measured before the hold, which gives a day with no valid standard all of them.
         plan_data["focus_missing"] = week_focus.missing_standards(daily_plans, focus)
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
+        if is_unit and "course_standards" in focus:
+            for week in plan_data.get("weeks") or []:
+                if isinstance(week, dict):
+                    week["daily_plans"] = week_focus.hold_days_to_focus(week.get("daily_plans"), focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0
     if expected_dates is not None:

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
 import PasswordSettings from '@/components/PasswordSettings';
 import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
@@ -64,6 +65,12 @@ export default function SettingsPage() {
           <div className="contents">
             <dt className="font-semibold text-gray-500">State</dt>
             <dd className="text-gray-800"><StateSetting /></dd>
+          </div>
+          <div className="contents">
+            <dt className="font-semibold text-gray-500">Workspace</dt>
+            <dd className="text-gray-800"><Link href="/studio" className="font-semibold underline underline-offset-2">
+              {teacher?.workspace_environment === 'high_school' ? 'High School Studio · Manage courses and periods' : 'Set up High School Studio'}
+            </Link></dd>
           </div>
         </dl>
       </section>

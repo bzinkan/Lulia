@@ -5,7 +5,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
-from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, charge_for
+from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, check_funds_for, publish_material
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import topic_deck
 
@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 @inngest_client.create_function(
     fn_id="topic-slides",
     trigger=inngest.TriggerEvent(event=topic_deck.EVENT),
+    idempotency="event.data.assignment_id",
     retries=1,
     concurrency=[inngest.Concurrency(limit=5)],
     on_failure=_on_assignment_failure,
@@ -24,10 +25,12 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
 
     @in_thread
     def _charge():
-        return charge_for(wo, aid)
+        return check_funds_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
-    if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
+    if charge.get("terminal_status"):
+        return {"assignment_id": aid, "status": charge["terminal_status"]}
+    if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
         @in_thread
         def _mark_broke():
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
@@ -78,7 +81,8 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.tools.slide_artwork import TEACHING_FIELD
 
         content = {**read["content"], TEACHING_FIELD: teaching_art} if teaching_art else read["content"]
-        return topic_deck.store(wo, content, read["report"], cover, aid)
+        return publish_material(aid, topic_deck.store, wo, content, read["report"], cover, aid)
 
-    await step.run("store", _store)
-    return {"assignment_id": aid, "status": "complete"}
+    published = await step.run("store", _store)
+    # Old memoized store steps returned only the id.
+    return published if isinstance(published, dict) else {"assignment_id": aid, "status": "complete"}

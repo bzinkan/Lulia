@@ -18,6 +18,16 @@ log = logging.getLogger(__name__)
 def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """The active class's saved work, or the teacher's work with no class yet."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT c.course_id, c.archived_at FROM teachers t
+                       LEFT JOIN classes c ON c.teacher_id = t.teacher_id AND c.class_id = %s::uuid
+                       WHERE t.teacher_id = %s AND t.workspace_environment = 'high_school'""",
+                    (str(class_id) if class_id else None, teacher_id))
+        studio = cur.fetchone()
+        if studio is not None:
+            if not class_id:
+                return {"items": []}
+            if not studio["course_id"] or studio["archived_at"]:
+                raise HTTPException(404, "Studio period not found.")
         if class_id:
             _class_or_404(cur, str(class_id), teacher_id)
         scope = {"teacher": teacher_id, "class": str(class_id) if class_id else None}
@@ -38,6 +48,8 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                  FROM assignments a
                 WHERE a.teacher_id = %(teacher)s::uuid AND a.status IN ('complete', 'ready')
                   AND (a.class_id IS NOT DISTINCT FROM %(class)s::uuid OR EXISTS (
+                      SELECT 1 FROM assignment_reuses r WHERE r.assignment_id = a.assignment_id
+                        AND r.class_id = %(class)s::uuid) OR EXISTS (
                       SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
                         AND sc.teacher_id = %(teacher)s::uuid AND sc.class_id = %(class)s::uuid))""",
             scope,

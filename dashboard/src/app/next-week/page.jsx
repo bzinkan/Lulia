@@ -1684,7 +1684,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <ClassroomBatchButton items={generatedAssignments} classroom={classroom} labelFor={templateLabel} />
+              <ClassroomBatchButton preferredClassId={activeClassId} items={generatedAssignments} classroom={classroom} labelFor={templateLabel} />
               {(() => {
                 const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
                   && SLIDE_SOURCES.has(item.template) && !['exit_ticket', 'warm_up'].includes(item.template) && !slides[item.assignment_id]?.deckId);
@@ -1755,7 +1755,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
                           <Presentation className="w-3.5 h-3.5" /> Show on the board
                         </button>
-                      ) : <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
+                      ) : <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"

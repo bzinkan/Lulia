@@ -129,7 +129,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
               </span>
               <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
-                <b style={heading}>{item.turned_in}</b> of {item.total} turned in
+                {item.total == null ? 'Open to see turn-ins' : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in</>}
                 <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
                   {workLine(item)}
                 </span>

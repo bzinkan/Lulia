@@ -175,13 +175,15 @@ def lessons(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers:
             continue
         delivery = inherited(row, "delivery")
         kind = kind_of(row.get("output_template_id"), delivery, inherited(row, "job"), bool(inherited(row, "game")))
-        key = (str(root(row)["assignment_id"]), row.get("output_template_id") or "", delivery == "student_slides")
+        reused = bool(row.get("reused_here"))
+        root_id = str(row["assignment_id"] if reused else root(row)["assignment_id"])
+        key = (root_id, row.get("output_template_id") or "", delivery == "student_slides", reused)
         families.setdefault(key, []).append({**row, "_kind": kind, "_delivery": delivery})
 
     materials: list[dict] = []
-    for (root_id, _template, _slides), members in families.items():
+    for (root_id, _template, _slides, reused), members in families.items():
         ids = [str(m["assignment_id"]) for m in members]
-        if not any(filed(m) == class_id for m in members) and not any(i in printed_here for i in ids):
+        if not reused and not any(filed(m) == class_id for m in members) and not any(i in printed_here for i in ids):
             continue
         newest = max(members, key=lambda m: (int(m.get("version") or 1), m.get("created_at") or datetime.min))
         marks = [printed[i] for i in ids if i in printed and printed[i] is not None]
@@ -195,8 +197,8 @@ def lessons(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers:
             "kind": kind, "label": label_of(kind, template),
             "output_template_id": template, "delivery": newest["_delivery"],
             "title": newest.get("title") or topic, "topic": topic,
-            "day": day(newest),
-            "class_id": filed(newest),
+            "day": _when(newest.get("reuse_date")) if reused else day(newest),
+            "class_id": class_id if reused else filed(newest),
             "version": int(newest.get("version") or 1), "versions": len(members),
             "made": _when(newest.get("created_at")),
             "edited": _when(newest.get("created_at")) if len(members) > 1 else None,
@@ -292,15 +294,8 @@ def calendar_titles(cur, teacher_id: str, class_id: str, days: list[str]) -> dic
 
 def for_class(cur, teacher_id: str, class_id: str) -> dict:
     """``{"lessons": [...], "roster": n}`` for one class of this teacher. ``cur`` returns dict rows."""
-    cur.execute(
-        """SELECT assignment_id::text, source_assignment_id::text, title, output_template_id, status,
-                  class_id::text, assigned_date, version, created_at,
-                  work_order->>'delivery' AS delivery, work_order->>'sheet_job' AS job,
-                  (work_order ? 'class_game_id') AS game, LEFT(work_order->>'topic', 400) AS topic
-           FROM assignments WHERE teacher_id = %s::uuid""",
-        (teacher_id,),
-    )
-    rows = [dict(r) for r in cur.fetchall()]
+    from src.lms_agents.tools.assignment_reuse import material_rows
+    rows = material_rows(cur, teacher_id, class_id)
     cur.execute(
         """SELECT assignment_id::text, class_id::text, MIN(created_at) AS first FROM sheet_codes
            WHERE teacher_id = %s::uuid AND (class_id = %s::uuid OR class_id IS NULL)
@@ -309,7 +304,10 @@ def for_class(cur, teacher_id: str, class_id: str) -> dict:
     )
     printed: dict[str, Any] = {}
     printed_here: set[str] = set()
+    reused_ids = {row["assignment_id"] for row in rows if row["reused_here"]}
     for r in cur.fetchall():
+        if r["class_id"] is None and r["assignment_id"] in reused_ids:
+            continue
         old = printed.get(r["assignment_id"])
         printed[r["assignment_id"]] = r["first"] if old is None or r["first"] < old else old
         if r["class_id"] == class_id:
@@ -324,6 +322,7 @@ def for_class(cur, teacher_id: str, class_id: str) -> dict:
     papers = {r["assignment_id"]: (int(r["n"]), int(r["approved"])) for r in cur.fetchall()}
     days = sorted({_when(r["assigned_date"]) for r in rows
                    if r.get("assigned_date") and str(r.get("class_id") or class_id) == class_id})
+    days.extend(_when(r["reuse_date"]) for r in rows if r.get("reuse_date"))
     calendar = calendar_titles(cur, teacher_id, class_id, days)
     cur.execute("SELECT COUNT(*) AS n FROM students WHERE class_id = %s::uuid AND active", (class_id,))
     roster = int(cur.fetchone()["n"])

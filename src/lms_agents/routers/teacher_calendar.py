@@ -196,7 +196,8 @@ async def calendar_days(
         from src.lms_agents.tools.plan_ahead import planned_days
         planned = planned_days(str(class_id), teacher_id, first, last, date.today())
 
-        # Materials dated to a day, plus what was made from them afterwards
+        # An explicit reuse keeps the version the teacher chose and its own section date.
+        # Source materials dated to a day, plus what was made from them afterwards
         # (a refined version, a slide deck): those rows carry no date of their
         # own. Of each sheet's versions in one format, only the newest shows.
         # Student slides made from a sheet are a material of their own, not a version of it (Phase 154): a row's
@@ -206,19 +207,20 @@ async def calendar_days(
         # so a sheet printed and then edited still reads as printed.
         cur.execute(
             """WITH RECURSIVE fam AS (
-                   SELECT a.assignment_id, a.assignment_id AS root_id, a.assigned_date AS day, 0 AS depth,
+                   SELECT a.assignment_id, a.assignment_id AS root_id, u.assigned_date AS day, 0 AS depth,
+                          (u.class_id IS DISTINCT FROM a.class_id) AS reused,
                           a.output_template_id AS template,
                           a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job
-                   FROM assignments a
-                   WHERE a.class_id = %s AND a.teacher_id = %s::uuid
-                     AND a.assigned_date BETWEEN %s AND %s
+                   FROM assignment_class_uses u JOIN assignments a USING (assignment_id)
+                   WHERE u.class_id = %s AND a.teacher_id = %s::uuid
+                     AND u.assigned_date BETWEEN %s AND %s
                  UNION ALL
-                   SELECT c.assignment_id, fam.root_id, fam.day, fam.depth + 1, c.output_template_id,
+                   SELECT c.assignment_id, fam.root_id, fam.day, fam.depth + 1, fam.reused, c.output_template_id,
                           COALESCE(c.work_order->>'delivery', CASE WHEN c.output_template_id = fam.template THEN fam.delivery END),
                           COALESCE(c.work_order->>'sheet_job', CASE WHEN c.output_template_id = fam.template THEN fam.job END)
                    FROM assignments c
                    JOIN fam ON c.source_assignment_id = fam.assignment_id
-                   WHERE c.teacher_id = %s::uuid AND c.assigned_date IS NULL AND fam.depth < 25
+                   WHERE c.teacher_id = %s::uuid AND c.assigned_date IS NULL AND fam.depth < 25 AND NOT fam.reused
                )
                SELECT DISTINCT ON (fam.root_id, a.output_template_id, COALESCE(fam.delivery, ''))
                       a.assignment_id, a.title, a.output_template_id, a.version,
@@ -228,7 +230,7 @@ async def calendar_days(
                LEFT JOIN LATERAL (
                    SELECT MIN(sc.created_at) AS first FROM sheet_codes sc
                    WHERE sc.assignment_id = a.assignment_id AND sc.teacher_id = %s::uuid
-                     AND (sc.class_id = %s OR sc.class_id IS NULL)
+                     AND (sc.class_id = %s OR (sc.class_id IS NULL AND NOT fam.reused))
                ) code ON TRUE
                WHERE a.status = 'complete'
                ORDER BY fam.root_id, a.output_template_id, COALESCE(fam.delivery, ''), COALESCE(a.version, 1) DESC, a.created_at DESC""",

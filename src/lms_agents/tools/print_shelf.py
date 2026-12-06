@@ -91,15 +91,16 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
 
     # The newest version of each sheet, in each of its kinds. What happened to any version of it is the sheet's:
     # a sheet printed and scanned, then edited, is still printed and scanned.
-    newest: dict[tuple[str, str], dict] = {}
-    versions: dict[tuple[str, str], int] = {}
-    first_print: dict[tuple[str, str], Any] = {}
-    handed_in: dict[tuple[str, str], tuple[int, int]] = {}
+    newest: dict[tuple[str, str, bool], dict] = {}
+    versions: dict[tuple[str, str, bool], int] = {}
+    first_print: dict[tuple[str, str, bool], Any] = {}
+    handed_in: dict[tuple[str, str, bool], tuple[int, int]] = {}
     for row in rows:
         kind = row.get("output_template_id") or ""
-        if kind not in PRINTABLE or row.get("status") not in ("complete", "ready") or not here(row):
+        if kind not in PRINTABLE or row.get("status") not in ("complete", "ready") or not (row.get("reused_here") or here(row)):
             continue
-        key = (str(root(row)["assignment_id"]), kind)
+        reused = bool(row.get("reused_here"))
+        key = (str(row["assignment_id"] if reused else root(row)["assignment_id"]), kind, reused)
         versions[key] = versions.get(key, 0) + 1
         mark = printed.get(str(row["assignment_id"]))
         if mark is not None and not isinstance(mark, dict) and (key not in first_print or mark < first_print[key]):
@@ -113,17 +114,17 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
             newest[key] = row
 
     lessons: dict[tuple, dict] = {}
-    for (root_id, kind), row in newest.items():
+    for (root_id, kind, reused), row in newest.items():
         aid = str(row["assignment_id"])
-        when = day(row)
+        when = _when(row.get("reuse_date")) if reused else day(row)
         topic = topic_of(by_id[root_id].get("title") if kind == by_id[root_id].get("output_template_id") else row.get("title"))
         lesson = lessons.setdefault((when, _same(topic)), {"title": topic, "day": when, "made": None, "sheets": []})
-        count, approved = handed_in.get((root_id, kind), (0, 0))
-        mark = first_print.get((root_id, kind))
+        count, approved = handed_in.get((root_id, kind, reused), (0, 0))
+        mark = first_print.get((root_id, kind, reused))
         lesson["sheets"].append({
             "assignment_id": aid, "kind": kind, "label": KIND[kind], "title": row.get("title") or topic,
-            "class_id": str(row["class_id"]) if row.get("class_id") else None,
-            "version": int(row.get("version") or 1), "versions": versions[(root_id, kind)],
+            "class_id": class_id if reused else row.get("class_id"),
+            "version": int(row.get("version") or 1), "versions": versions[(root_id, kind, reused)],
             "printed_at": _when(mark),
             "papers": count, "approved": approved,
         })
@@ -140,20 +141,18 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
 
 def for_class(cur, teacher_id: str, class_id: str) -> dict:
     """``{"lessons": [...], "roster": n}`` for one class of this teacher. ``cur`` returns dict rows."""
-    cur.execute(
-        """SELECT assignment_id::text, source_assignment_id::text, title, output_template_id, status,
-                  class_id::text, assigned_date, version, created_at
-           FROM assignments WHERE teacher_id = %s::uuid""",
-        (teacher_id,),
-    )
-    rows = [dict(r) for r in cur.fetchall()]
+    from src.lms_agents.tools.assignment_reuse import material_rows
+    rows = material_rows(cur, teacher_id, class_id)
     cur.execute(
         """SELECT assignment_id::text, class_id::text, MIN(created_at) AS first
            FROM sheet_codes WHERE teacher_id = %s::uuid GROUP BY assignment_id, class_id""",
         (teacher_id,),
     )
     printed: dict[str, Any] = {}
+    reused_ids = {row["assignment_id"] for row in rows if row["reused_here"]}
     for r in cur.fetchall():
+        if r["class_id"] is None and r["assignment_id"] in reused_ids:
+            continue
         if r["class_id"] in (class_id, None):
             old = printed.get(r["assignment_id"])
             printed[r["assignment_id"]] = r["first"] if not isinstance(old, datetime) or r["first"] < old else old

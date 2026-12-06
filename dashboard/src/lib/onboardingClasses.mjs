@@ -5,7 +5,6 @@ import { defaultClassName } from './classNames.mjs';
 export const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
 export const SUBJECTS = ['Mathematics', 'Science', 'English Language Arts', 'Social Studies',
   'History', 'Art', 'Music', 'PE', 'World Languages', 'CTE / Electives', 'Other'];
-export const MAX_CLASSES = 8;   // the same limit the API holds the step to
 
 let made = 0;
 

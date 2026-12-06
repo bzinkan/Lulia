@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Send, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
+  Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
   Copy,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import UseInClass from '@/components/UseInClass';
 import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
@@ -216,7 +217,6 @@ export default function ArtifactPane({
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [sendClass, setSendClass] = useState('');
   const [reporting, setReporting] = useState(false);
   const [reportText, setReportText] = useState('');
   const [reportQ, setReportQ] = useState('');
@@ -496,6 +496,7 @@ export default function ArtifactPane({
           </Link>
           {showSlides && (
             <ClassroomDraftButton key={artifactId} assignmentId={artifactId} title={artifact.title}
+              preferredClassId={artifact.used_class_ids?.includes(threadClassId) ? threadClassId : undefined}
               classroom={classroom} returnPath={classroomReturnPath} label="Send to Google Classroom"
               className={btn} style={btnStyle} disabled={sending} />
           )}
@@ -598,34 +599,12 @@ export default function ArtifactPane({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {artifact.class_id ? (
+          {artifact.class_id && (
             <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--sage)' }}>
-              <Check className="w-3.5 h-3.5" /> On {classes.find((c) => c.class_id === artifact.class_id)?.name || 'your class'}
+              <Check className="w-3.5 h-3.5" /> On {classes.find(c => c.class_id === artifact.class_id)?.name || 'your class'}
             </span>
-          ) : classes.length > 0 ? (
-            <>
-              <select
-                value={sendClass || threadClassId || ''}
-                onChange={(e) => setSendClass(e.target.value)}
-                className="rounded-lg px-2 py-1.5 text-[12px]"
-                style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
-              >
-                <option value="">Pick a class</option>
-                {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
-              </select>
-              <button
-                type="button"
-                disabled={sending || !(sendClass || threadClassId)}
-                onClick={() => onSend(sendClass || threadClassId)}
-                className={`action-primary ${btn}`}
-                style={{ border: 'none' }}
-              >
-                <Send className="w-3.5 h-3.5" /> Send to class
-              </button>
-            </>
-          ) : (
-            <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>Save a class to file this under it.</span>
           )}
+          <UseInClass key={artifact.assignment_id} material={artifact} preferredClassId={threadClassId} disabled={sending} onSend={onSend} />
           <button
             type="button"
             onClick={() => setReporting((v) => !v)}

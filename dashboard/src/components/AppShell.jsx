@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useClassContext } from './ClassContext';
 import { isStandaloneRoute, isClassOptionalRoute } from '@/lib/routeModes';
 import { keepsItsPlace } from '@/lib/classRoutes.mjs';
+import StudioSectionBar from './studio/StudioSectionBar';
 import ClassTabBar from './ClassTabBar';
 import ClassFormModal from './ClassFormModal';
 import Image from 'next/image';
@@ -23,7 +24,7 @@ function Arrival({ to, onArrive }) {
 }
 
 function AppShellInner({ children }) {
-  const { classes, activeClass, loading, createClass, updateClass, archiveClass, entering, arrived, visit } = useClassContext();
+  const { environment, classes, activeClass, loading, createClass, updateClass, archiveClass, entering, arrived, visit } = useClassContext();
   const pathname = usePathname() || '';
   const classOptional = isClassOptionalRoute(pathname);
   const [showModal, setShowModal] = useState(false);
@@ -60,7 +61,7 @@ function AppShellInner({ children }) {
 
       {/* Class Tab Bar */}
       {!loading && classes.length > 0 && pathname !== '/create' && (
-        <ClassTabBar
+        environment === 'high_school' ? <StudioSectionBar /> : <ClassTabBar
           onCreateClick={() => { setEditClass(null); setShowModal(true); }}
           onEditClick={handleEditClick}
         />

@@ -17,6 +17,7 @@ from src.lms_agents.tools.class_intelligence import (
     _taught_codes,
     get_current_curriculum_context,
 )
+from src.lms_agents.tools.course_standards import course_catalog
 from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units, standard_details
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.pacing_week import bind_pacing_day
@@ -35,7 +36,7 @@ def clean_note(note: Optional[str]) -> str:
 
 def _class_info(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
+        """SELECT c.teacher_id, c.course_id, c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
              FROM classes c
              LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
              LEFT JOIN class_intelligence ci ON ci.class_id = c.class_id
@@ -64,6 +65,7 @@ def focus_options(class_id: str) -> dict:
             )
             rows = [dict(r) for r in cur.fetchall()]
             taught = _taught_codes(cur, class_id)
+        catalog = course_catalog(cur, info["teacher_id"], class_id) if info.get("course_id") and not rows else None
     finally:
         cur.close()
         conn.close()
@@ -102,7 +104,7 @@ def focus_options(class_id: str) -> dict:
         }
 
     if state and grade and subject:
-        available = load_state_units(state, grade, subject)
+        available = catalog if catalog is not None else load_state_units(state, grade, subject)
         if available["units"]:
             return {
                 "source": "state",
@@ -123,7 +125,8 @@ def focus_options(class_id: str) -> dict:
                     for unit in available["units"]
                 ],
             }
-    return {"source": "none", "state_code": state, "note": None, "current_unit_id": None, "units": []}
+    return {"source": "none", "state_code": state, "note": catalog.get("note") if catalog else None,
+            "current_unit_id": None, "units": []}
 
 
 def resolve_focus(class_id: str, unit_id: Optional[str], codes: Optional[list[str]], note: Optional[str]) -> dict:
@@ -178,7 +181,7 @@ def current_unit_focus(class_id: str) -> Optional[dict]:
 
 def standards_text(focus: dict) -> str:
     return "\n".join(
-        f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus["standards"]
+        f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus.get("course_standards", focus["standards"])
     )
 
 
@@ -199,7 +202,10 @@ def prompt_section(focus: dict, hidden_note: str = "") -> str:
         lines.append(f"- About: {focus['summary']}")
     if hidden_note:
         lines.append(f"- The teacher's note, in their words: {hidden_note}")
-    if focus.get("standards"):
+    if "course_standards" in focus:
+        lines.append("- Choose a coherent week from the course standards above that fits the teacher's topic. "
+                     "Cite a code only when the lesson teaches it. Leave citations empty when none fits.")
+    elif focus.get("standards"):
         lines.append(
             "- Teach only the standards listed under STANDARDS TO COVER. Do not use content from another unit "
             "or standard, not even as a hook or a scenario."
@@ -259,7 +265,8 @@ def missing_standards(days: Any, focus: dict) -> list[str]:
 
 def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:
     """Every day cites only the chosen standards and carries a plain topic."""
-    allowed_order = [s["code"] for s in focus.get("standards") or []]
+    course_pool = "course_standards" in focus
+    allowed_order = [s["code"] for s in focus.get("course_standards", focus.get("standards")) or []]
     allowed = set(allowed_order)
     held = []
     for raw in days if isinstance(days, list) else []:
@@ -273,8 +280,8 @@ def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:
                 held.append(bind_pacing_day(day, pacing_days[day_key], focus["pacing_instruction"][day_key]))
             continue
         day["topic"] = clean_note(day.get("topic"))[:120] or clean_note(day.get("title"))[:120]
-        if allowed:
-            day_codes = _kept_codes(day.get("standards"), allowed, allowed_order)
+        if allowed or course_pool:
+            day_codes = _kept_codes(day.get("standards"), allowed, [] if course_pool else allowed_order)
             day["standards"] = day_codes
             for phase in day.get("procedures") or []:
                 if isinstance(phase, dict):

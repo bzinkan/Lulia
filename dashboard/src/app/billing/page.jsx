@@ -47,15 +47,14 @@ export default function BillingPage() {
   }
 
   const billing = data?.billing;
-  const monthly = billing?.credits_per_month;
-  const remaining = billing?.credit_balance;
+  const remaining = billing?.credits_remaining;
   const manageSubscription = billing?.tier !== 'free' && billing?.has_billing_account;
   const packPurchasesAvailable = data?.packs.some(pack => pack.checkout_available);
   return (
     <div className={styles.workspace}>
       <header className={styles.header}>
         <div className={styles.heading}><img src="/icons/calculator.png" alt="" /><div>
-          <h1 className={styles.title}>Billing &amp; Credits</h1><p className={styles.lead}>Check your monthly allowance or add a one-time credit pack.</p>
+          <h1 className={styles.title}>Billing &amp; Credits</h1><p className={styles.lead}>View your balance or add a one-time credit pack.</p>
         </div></div>
         {billing && <div className={styles.actions}>
           {billing.upgrade_tier && !manageSubscription && <button className={'action-primary ' + styles.button}
@@ -77,13 +76,9 @@ export default function BillingPage() {
               <p className={styles.planValue} style={{ textTransform: 'capitalize' }}>{billing.tier || 'Free'}</p>
             </div>
             <div className={styles.planBlock}>
-              <p className={styles.planLabel}>Monthly credits remaining</p>
-              <p className={styles.planValue}>{monthly < 0 ? 'Unlimited' : monthly === 0 && remaining > 0 ? quantity.format(remaining) : quantity.format(remaining) + ' of ' + quantity.format(monthly)}</p>
-              {monthly > 0 && <div className={styles.meter} aria-hidden="true">
-                <span style={{ width: Math.max(0, Math.min(100, 100 * remaining / monthly)) + '%' }} />
-              </div>}
-              {monthly === 0 && <p className={styles.hint}>This plan includes no monthly credit allowance.</p>}
-              <p className={styles.hint}>Purchased and earned credits remaining: <strong>{quantity.format(billing.credits_purchased)}</strong></p>
+              <p className={styles.planLabel}>Available credits</p>
+              <p className={styles.planValue}>{quantity.format(remaining)}</p>
+              <p className={styles.hint}>Shared across all your classes and periods.</p>
             </div>
           </section>
           <section className={styles.section}>

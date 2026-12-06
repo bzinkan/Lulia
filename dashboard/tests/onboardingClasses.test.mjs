@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_CLASSES, SUBJECTS, addLabel, classesPayload, nameList, newRow, nextRow, rowName, sameNames,
+  SUBJECTS, addLabel, classesPayload, nameList, newRow, nextRow, rowName, sameNames,
 } from '../src/lib/onboardingClasses.mjs';
 
 test('a class is named from its grade and subject until the teacher types a name', () => {
@@ -51,5 +51,4 @@ test('the button and the last step say how many classes', () => {
   assert.equal(nameList(['A']), 'A');
   assert.equal(nameList(['A', 'B']), 'A and B');
   assert.equal(nameList(['A', 'B', 'C']), 'A, B and C');
-  assert.equal(MAX_CLASSES, 8);
 });

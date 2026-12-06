@@ -89,6 +89,7 @@ async def billing_status(
 
     return {
         **dict(row),
+        "credits_remaining": row["credit_balance"] + row["credits_purchased"],
         "credits_per_month": tier_config["credits_per_month"],
         "max_classes": tier_config["max_classes"],
         "price_cents": tier_config["price_cents"],
@@ -106,8 +107,11 @@ async def credit_usage(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT reference_type, COUNT(*) as count, SUM(ABS(amount)) as credits_used
-           FROM credit_transactions_v2
+           FROM credit_transactions_v2 AS charge
            WHERE teacher_id = %s::uuid AND type = 'generation_charge'
+             AND NOT EXISTS (SELECT 1 FROM credit_transactions_v2 AS refund
+                             WHERE refund.teacher_id = charge.teacher_id AND refund.type = 'refund'
+                               AND refund.reference_id = charge.transaction_id::text)
              AND created_at > date_trunc('month', NOW())
            GROUP BY reference_type ORDER BY credits_used DESC""",
         (teacher_id,),

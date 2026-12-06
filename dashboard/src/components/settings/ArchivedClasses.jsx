@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import { studioGrade } from '@/lib/studio.mjs';
 import { gradeTitle } from '@/lib/classNames.mjs';
 import { useClassContext } from '@/components/ClassContext';
 
@@ -18,7 +19,7 @@ function archivedOn(iso) {
  * Settings had nowhere to do it. A restored class comes back with everything it had: archiving only hides it.
  */
 export default function ArchivedClasses() {
-  const { classes, unarchiveClass } = useClassContext();
+  const { classes, environment, unarchiveClass } = useClassContext();
   const [archived, setArchived] = useState(null);     // null until the list has been read
   const [failed, setFailed] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -29,11 +30,11 @@ export default function ArchivedClasses() {
     setFailed(false);
     try {
       const data = await apiFetch('/api/v1/classes/?include_archived=true');
-      setArchived((data?.classes || []).filter((c) => c.archived_at));
+      setArchived((data?.classes || []).filter(c => c.archived_at && (environment !== 'high_school' || c.course_id || studioGrade(c.grade_level))));
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [environment]);
 
   // The open classes changing (one archived from the tab bar, one restored here) is when this list changes.
   useEffect(() => { load(); }, [load, classes.length]);
@@ -73,7 +74,7 @@ export default function ArchivedClasses() {
           {archived.map((cls) => (
             <li key={cls.class_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-gray-900">{cls.name}</p>
+                <p className="truncate text-sm font-semibold text-gray-900">{cls.course_name ? `${cls.course_name} · ${cls.period}` : cls.name}</p>
                 <p className="text-xs text-gray-500">
                   {[gradeTitle(cls.grade_level), cls.subject, archivedOn(cls.archived_at) && `archived ${archivedOn(cls.archived_at)}`].filter(Boolean).join(' · ')}
                 </p>

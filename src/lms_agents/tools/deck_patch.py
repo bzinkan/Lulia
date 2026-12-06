@@ -204,9 +204,11 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
 # What the model is shown
 # ---------------------------------------------------------------------------
 def lesson_head(content: dict, work_order: dict) -> str:
+    from src.lms_agents.tools.create_catalog import teaching_direction
     return ("LESSON\n"
             f"- Grade: {work_order.get('grade_level') or '?'}  Subject: {work_order.get('subject') or '?'}\n"
-            f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}")
+            f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}\n"
+            f"{teaching_direction(work_order)}").rstrip()
 
 
 def indexed(content: dict, *, own_questions: bool) -> str:

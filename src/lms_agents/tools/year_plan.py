@@ -521,6 +521,7 @@ def _mine_codes(row: Optional[dict]) -> set[str]:
 
 def _groups(class_id: str, info: dict, source: str, skip: set[str]) -> list[dict]:
     """The topics (or the teacher's units) with their standards still to plan, in order, each code once."""
+    from src.lms_agents.tools.course_standards import load_course_catalog
     from src.lms_agents.tools.curriculum_units import load_state_units
     from src.lms_agents.tools.week_focus import focus_options
     if source == "curriculum":
@@ -530,7 +531,10 @@ def _groups(class_id: str, info: dict, source: str, skip: set[str]) -> list[dict
     else:
         if not (info.get("state_code") and info.get("grade_level") and info.get("subject")):
             return []
-        units = load_state_units(info["state_code"], info["grade_level"], info["subject"])["units"]
+        catalog = load_course_catalog(class_id, info["state_code"])
+        if catalog is None:
+            catalog = load_state_units(info["state_code"], info["grade_level"], info["subject"])
+        units = catalog["units"]
         raw = [(u["name"], [(s["code"], s.get("description") or "") for s in u["standards"]]) for u in units]
     out, used = [], set(skip)
     for name, standards in raw:

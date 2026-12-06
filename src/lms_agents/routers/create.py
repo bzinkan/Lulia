@@ -38,7 +38,7 @@ def get_db():
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
 TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard",
-                "from_lesson", "from_day")
+                "from_lesson", "from_day", "from_catalog")
 
 
 class TurnRequest(BaseModel):
@@ -57,6 +57,8 @@ class TurnRequest(BaseModel):
     parts: Optional[List[str]] = None       # diagram_activity: which of its parts (default: all)
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
+    catalog_standard_id: Optional[UUID] = None
+    catalog_grade: Optional[Literal["K", "1", "2", "3", "4", "5", "6", "7", "8"]] = None
     no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
     lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
@@ -67,9 +69,9 @@ class TurnRequest(BaseModel):
 
 
 class SendRequest(BaseModel):
-    assignment_id: str
-    class_id: Optional[str] = None
-    assigned_date: Optional[str] = None     # YYYY-MM-DD
+    assignment_id: UUID
+    class_id: Optional[UUID] = None
+    assigned_date: Optional[date] = None
 
 
 @router.get("/threads")
@@ -137,7 +139,8 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
-            lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
+            catalog_standard_id=str(req.catalog_standard_id) if req.catalog_standard_id else None,
+            catalog_grade=req.catalog_grade, lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
             plan_id=str(req.plan_id) if req.plan_id else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
             slide_image_style=req.slide_image_style,
@@ -207,7 +210,8 @@ async def send_to_class(
     """Put one of the thread's artifacts on a class (and a day)."""
     try:
         thread = orch.thread_detail(conn, teacher_id, str(thread_id))
-        return orch.send_artifact(conn, teacher_id, thread, req.assignment_id, req.class_id, req.assigned_date)
+        return orch.send_artifact(conn, teacher_id, thread, str(req.assignment_id),
+                                  str(req.class_id) if req.class_id else None, req.assigned_date)
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
         return JSONResponse({"error": str(exc)}, status_code=status)

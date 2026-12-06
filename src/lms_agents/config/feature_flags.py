@@ -72,10 +72,7 @@ def planning_only() -> bool:
 
 
 def billing_enabled() -> bool:
-    """Whether paid plans are active. DEFAULT OFF — the launch product is FREE for
-    now (no Pro upsell, no class/tier limits enforced). Flip LULIA_BILLING_ENABLED=1
-    to turn on the $4.99 Pro tier + tier limits. The billing infra stays fully built
-    either way (nothing removed)."""
+    """Whether the launch product offers paid billing. Defaults to off."""
     return (os.environ.get("LULIA_BILLING_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
 
 

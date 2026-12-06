@@ -286,9 +286,10 @@ def _ask(system: str, user: str, max_tokens: int, *, client=None) -> Any:
 
 
 def _head(work_order: dict) -> str:
+    from src.lms_agents.tools.create_catalog import teaching_direction
     from src.lms_agents.tools.slide_html_builder import shown_subject
     return (f"GRADE {work_order.get('grade_level')} {shown_subject(work_order.get('subject'))}. "
-            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.")
+            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}").rstrip()
 
 
 def judge(work_order: dict, content: dict, *, own_questions: bool = True, client=None) -> list[dict]:

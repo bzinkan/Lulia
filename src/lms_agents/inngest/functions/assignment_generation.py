@@ -38,27 +38,42 @@ def _usage(wo: dict, aid: str):
         browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
     )
 
-def charge_for(wo: dict, aid: str) -> dict:
-    """Reserve a material's credits (gated by CREDITS_ENFORCED, default off)."""
-    from src.lms_agents.tools.credit_manager import (
-        credits_enforced, charge_credits, estimate_cost,
-    )
-    # A teacher is never charged for a draft they did not ask for.
+def check_funds_for(wo: dict, aid: str) -> dict:
+    """Skip terminal replays and check the wallet before doing model work."""
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds, credits_enforced
+
     if not credits_enforced() or wo.get("prepared"):
-        return {"enforced": False, "charged": False}
-    teacher_id = wo.get("teacher_id")
-    cost = estimate_cost(
-        wo.get("output_template_id", "worksheet"),
-        len(wo.get("accommodation_versions") or []),
-    )
-    if not teacher_id or cost <= 0:
-        return {"enforced": True, "charged": False, "cost": cost}
-    res = charge_credits(
-        teacher_id, cost, reference_type="assignment", reference_id=aid,
-        description=f"Assignment generation ({wo.get('output_template_id', 'worksheet')})",
-    )
-    return {"enforced": True, "charged": bool(res.get("success")),
-            "cost": cost, "error": res.get("error")}
+        return {}
+    with transaction() as cur:
+        cur.execute("""SELECT status, EXISTS (
+                         SELECT 1 FROM credit_transactions_v2 WHERE teacher_id=%s AND reference_id=%s
+                         AND reference_type='assignment' AND type='generation_charge') AS reserved
+                       FROM assignments WHERE teacher_id=%s AND assignment_id=%s""",
+                    (wo["teacher_id"], aid, wo["teacher_id"], aid))
+        material = cur.fetchone()
+    if not material:
+        raise ValueError("Assignment not found")
+    if material["status"] != "generating":
+        return {"terminal_status": material["status"]}
+    if not material["reserved"]:
+        try:
+            check_generation_funds(wo)
+        except InsufficientCredits:
+            return {"insufficient": True}
+    return {}
+
+
+def publish_material(aid, store, *args, **kwargs):
+    """Another job can spend the last credits between the early check and publication."""
+    from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+    from src.lms_agents.tools.credit_manager import InsufficientCredits
+
+    try:
+        store(*args, **kwargs)
+    except InsufficientCredits as exc:
+        mark_assignment_failed(aid, str(exc))
+        return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
+    return {"assignment_id": aid, "status": "complete"}
 
 
 # Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
@@ -111,6 +126,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
 @inngest_client.create_function(
     fn_id="assignment-generation",
     trigger=inngest.TriggerEvent(event="assignment/generation.requested"),
+    idempotency="event.data.assignment_id",
     retries=1,
     # Cap parallelism: a week-plan fan-out can request 10-20 of these at once,
     # and each step opens DB connections — keep well under the B2ms pool (50).
@@ -122,17 +138,15 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     aid = ctx.event.data["assignment_id"]
     skip_format = ctx.event.data.get("skip_format", False)
 
-    # Phase 0: reserve credits (gated by CREDITS_ENFORCED, default OFF). This is
-    # the single choke point for BOTH the direct POST /assignments/generate path
-    # AND the plan fan-out — every material runs through here — so charging here
-    # covers both with no double-charge. If the teacher can't afford it, abort
-    # before doing any LLM work. Refunded by _on_assignment_failure on failure.
+    # Preserve the step name so in-flight runs retain their historical reservation.
     @in_thread
     def _charge():
-        return charge_for(wo, aid)
+        return check_funds_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
-    if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
+    if charge.get("terminal_status"):
+        return {"assignment_id": aid, "status": charge["terminal_status"]}
+    if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
         @in_thread
         def _mark_broke():
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
@@ -285,10 +299,10 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
         with _usage(wo, aid):
-            return finalize_assignment(
+            return publish_material(aid, finalize_assignment,
                 eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
                 pedagogy_brief=pedagogy_brief,
             )
 
-    await step.run("store", _finalize)
-    return {"assignment_id": aid, "status": "complete"}
+    published = await step.run("store", _finalize)
+    return published if isinstance(published, dict) and published.get("status") == "failed" else {"assignment_id": aid, "status": "complete"}

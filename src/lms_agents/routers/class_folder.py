@@ -243,7 +243,8 @@ def list_folders(today: Optional[date] = Query(None, description="The teacher's 
         """SELECT c.class_id::text, c.name, c.grade_level, c.subject, c.period,
                   (SELECT COUNT(*) FROM students st WHERE st.class_id = c.class_id AND st.active) AS students,
                   (SELECT COUNT(*) FROM assignments a WHERE a.status IN ('complete', 'ready') AND a.teacher_id = c.teacher_id
-                     AND (a.class_id = c.class_id OR EXISTS (SELECT 1 FROM sheet_codes sc
+                     AND (EXISTS (SELECT 1 FROM assignment_class_uses u WHERE u.assignment_id = a.assignment_id AND u.class_id = c.class_id)
+                          OR EXISTS (SELECT 1 FROM sheet_codes sc
                           WHERE sc.assignment_id = a.assignment_id AND sc.class_id = c.class_id))) AS materials,
                   (SELECT COUNT(*) FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
                      WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) AS waiting
@@ -332,8 +333,9 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
     try:
         _class_or_404(cur, cid, teacher_id)
         cur.execute(
-            """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at, a.assigned_date,
-                      a.source_assignment_id::text AS source_id, a.class_id::text AS filed_class,
+            """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
+                      CASE WHEN r.class_id IS NULL THEN a.assigned_date ELSE r.assigned_date END AS assigned_date,
+                      a.source_assignment_id::text AS source_id, COALESCE(r.class_id, a.class_id)::text AS filed_class,
                       a.work_order->>'delivery' AS delivery,
                       EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
                               AND sc.class_id = %s::uuid) AS printed,
@@ -342,11 +344,12 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
                       (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
                          AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.approved_at IS NULL) AS waiting
                FROM assignments a
+               LEFT JOIN assignment_reuses r ON r.assignment_id = a.assignment_id AND r.class_id = %s::uuid
                WHERE a.teacher_id = %s::uuid AND a.status IN ('complete', 'ready')
-                 AND (a.class_id = %s::uuid OR EXISTS (SELECT 1 FROM sheet_codes sc
+                 AND (a.class_id = %s::uuid OR r.class_id IS NOT NULL OR EXISTS (SELECT 1 FROM sheet_codes sc
                       WHERE sc.assignment_id = a.assignment_id AND sc.class_id = %s::uuid))
                ORDER BY a.created_at DESC LIMIT 400""",
-            (cid, cid, cid, teacher_id, cid, cid),
+            (cid, cid, cid, cid, teacher_id, cid, cid),
         )
         rows = [dict(r) for r in cur.fetchall()]
         set_delivery(rows)

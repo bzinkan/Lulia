@@ -500,6 +500,8 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if direction := crew.create_catalog.teaching_direction(work_order):
+        sections.append(direction)
     visual_guidance = crew.secondary_visual_guidance(grade, subject)
     if visual_guidance:
         system_blocks[-1]["text"] += "\n" + visual_guidance
@@ -668,6 +670,12 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
             restored["question_number"] = i + 1
             clean[i] = restored
     content["questions"] = clean
+    catalog = (work_order or {}).get("catalog_standards") or []
+    meanings = {row["code"]: row["description"] for row in catalog}
+    if (work_order or {}).get("standards_origin") == "catalog":
+        for question in clean:
+            if question.get("standard_code") not in meanings:
+                errors.append(f"Question {question['question_number']} must carry the selected catalog standard.")
 
     # Packets and study guides label every section with its standard in plain
     # language: complete the glossary (model > original sheet > standards table)
@@ -675,7 +683,7 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # vocabulary and worked examples, or it retries.
     if intent.template_id in GLOSSARY_TEMPLATES:
         content["standards_glossary"] = complete_glossary(
-            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")],
+            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")], meanings=meanings,
         )
         _normalize_study_scaffolds(content)
     if intent.switches_template and intent.target_template == "study_guide":
@@ -776,7 +784,7 @@ def _unique(seq) -> list[str]:
     return out
 
 
-def complete_glossary(new_content: dict, old_content: dict, codes: list[str]) -> dict:
+def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *, meanings: dict | None = None) -> dict:
     """{code: sentence} for every code used: the model's wording first, then the
     original sheet's glossary, then the standards table's description. Never
     raises: a section header without a sentence beats a failed refine."""
@@ -786,6 +794,8 @@ def complete_glossary(new_content: dict, old_content: dict, codes: list[str]) ->
     for code in codes:
         if code not in glossary and code in previous:
             glossary[code] = previous[code]
+    for code, wording in (meanings or {}).items():
+        glossary.setdefault(code, wording)
     missing = [c for c in codes if c not in glossary]
     if missing:
         try:
@@ -1064,6 +1074,8 @@ def refine_assignment(
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     constraints = pack_constraints(grade, subject)
+    work_order.pop("prepared", None)
+    work_order.pop("accommodation_versions", None)
     model = choose_model(intent, content)
     client = client or crew._get_client()
     version = int(source.get("version") or 1)
@@ -1176,8 +1188,13 @@ def refine_assignment(
         "template_switch": intent.target_template if intent.switches_template else None,
         "key_check": key_check,
     }
+    # Changing print size, rearranging existing questions or removing one is free.
+    # New prompts, explanations and vocabulary are newly generated work.
+    new_text = any(new_content.get(field) and new_content.get(field) != content.get(field)
+                   for field in ("title", "instructions", "word_bank", "passage", "scaffolds"))
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
+        generated=bool(set(diff.touched) - same_answer or new_text),
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     count = len(new_content["questions"])

@@ -47,6 +47,9 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
     router.replace('/login');
   }
 
+  const links = teacher?.workspace_environment === 'high_school'
+    ? [{ label: 'Courses and periods', href: '/studio', icon: 'classes.png' }, ...LINKS.filter(l => !['/classes', '/environments'].includes(l.href))]
+    : LINKS;
   const name = teacher?.name || 'Teacher';
   const sub = teacher?.tier
     ? `${teacher.tier.charAt(0).toUpperCase()}${teacher.tier.slice(1)} plan`
@@ -98,7 +101,7 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
           border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)',
           zIndex: 60, overflowY: 'auto',
         }}>
-          {LINKS.map(l => (
+          {links.map(l => (
             <Link key={l.href} href={l.href} onClick={closeForNavigation}
               className={rowClasses} style={{ color: 'var(--text-dark)' }}>
               <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />

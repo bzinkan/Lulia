@@ -486,10 +486,6 @@ async def add_source(teacher_id: str, provider: str, class_id: str, external_id:
         return source_row(cur.fetchone())
 
 
-MAX_COURSE_LINKS = 100
-MAX_CLASSES_PER_COURSE = 20
-
-
 async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
     """Set the Lulia classes of each listed Classroom course in one save.
 
@@ -500,16 +496,12 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
     """
     if not links:
         raise SyncError("no_courses", "Choose at least one course.", 400)
-    if len(links) > MAX_COURSE_LINKS:
-        raise SyncError("too_many_courses", "Link at most 100 courses at a time.", 400)
     wanted: dict[str, list[str]] = {}
     for link in links:
         course_id = str(link["course_id"])
         class_ids = list(dict.fromkeys(str(class_id) for class_id in link.get("class_ids") or []))
         if course_id in wanted:
             raise SyncError("duplicate_course", "Each course can appear once.", 400)
-        if len(class_ids) > MAX_CLASSES_PER_COURSE:
-            raise SyncError("too_many_classes", "Link a course to at most 20 classes.", 400)
         wanted[course_id] = class_ids
     every_class = sorted({class_id for class_ids in wanted.values() for class_id in class_ids})
 
@@ -1682,6 +1674,8 @@ def _load_material(cur, teacher_id, assignment_id):
     cur.execute(
         """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,a.title,a.output_template_id,a.content_json,
                   a.work_order,a.design_theme,a.answer_key,a.key_corrections,
+                  ARRAY(SELECT u.class_id::text FROM assignment_class_uses u
+                        WHERE u.assignment_id=a.assignment_id AND u.class_id IS NOT NULL) AS used_class_ids,
                   (SELECT ia.access_url FROM interactive_activities ia
                    WHERE ia.assignment_id=a.assignment_id AND ia.teacher_id=a.teacher_id
                      AND ia.is_active AND ia.status IN ('ready','active','live')
@@ -1767,7 +1761,15 @@ def _student_attachments(assignment, same_drive, question_text):
     return attachments
 
 
-def draft_attachments(teacher_id, assignment_id):
+def _review_class(assignment, class_id):
+    if not class_id or not assignment["class_id"]:
+        return assignment["class_id"]
+    if str(class_id) not in assignment["used_class_ids"]:
+        raise SyncError("material_not_in_class", "Add this material to the class before sending it to Classroom.", 409)
+    return class_id
+
+
+def draft_attachments(teacher_id, assignment_id, class_id=None):
     from src.lms_agents.config.feature_flags import browser_assistant_enabled
     from src.lms_agents.tools.google_connections import provider_enabled
 
@@ -1776,17 +1778,18 @@ def draft_attachments(teacher_id, assignment_id):
     with transaction() as cur:
         assignment = _load_material(cur, teacher_id, assignment_id)
         _, same_drive = _classroom_for_drafts(cur, teacher_id)
-        courses = _draft_courses(cur, teacher_id, assignment["class_id"])
+        class_id = _review_class(assignment, class_id)
+        courses = _draft_courses(cur, teacher_id, class_id)
     return {
         "attachments": _student_attachments(assignment, same_drive, browser_assistant_enabled(teacher_id)),
         "version": assignment["version"],
         "courses": courses, "course_ids": list(dict.fromkeys(course["id"] for course in courses)),
         # The class a course gets linked to from the draft window.
-        "class_id": str(assignment["class_id"]) if assignment.get("class_id") else None,
+        "class_id": str(class_id) if class_id else None,
     }
 
 
-def draft_choices(teacher_id, assignment_ids):
+def draft_choices(teacher_id, assignment_ids, target_class_id=None):
     """Several materials at once (Phase 125): what each can attach, and what Classroom already
     has of this version. Nothing is sent here; each draft is still made by `create_draft`."""
     from src.lms_agents.config.feature_flags import browser_assistant_enabled
@@ -1810,11 +1813,11 @@ def draft_choices(teacher_id, assignment_ids):
         for assignment_id in dict.fromkeys(map(str, assignment_ids)):
             try:
                 assignment = _load_material(cur, teacher_id, assignment_id)
+                class_id = _review_class(assignment, target_class_id)
             except SyncError as exc:
                 materials.append({"assignment_id": assignment_id, "attachments": [], "drafts": [],
                                   "problem": str(exc)})
                 continue
-            class_id = assignment["class_id"]
             if class_id not in class_ids:
                 class_ids.add(class_id)
                 linked = _draft_courses(cur, teacher_id, class_id)
@@ -1834,6 +1837,17 @@ def draft_choices(teacher_id, assignment_ids):
     }
 
 
+def _require_linked_course(cur, teacher_id, assignment_id, primary_class_id, course_id):
+    cur.execute("""
+        SELECT s.class_id FROM google_integration_sources s
+        WHERE s.teacher_id=%s AND s.provider='classroom' AND s.external_id=%s
+          AND (%s::uuid IS NULL OR EXISTS (SELECT 1 FROM assignment_class_uses u
+               WHERE u.assignment_id=%s AND u.class_id=s.class_id)) FOR SHARE OF s
+        """, (teacher_id, course_id, primary_class_id, assignment_id))
+    if not cur.fetchone():
+        raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+
+
 def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_version):
     with transaction() as cur:
         classroom = connection_state(cur, teacher_id, "classroom")
@@ -1845,13 +1859,7 @@ def _draft_context(teacher_id, assignment_id, course_id, attachment, expected_ve
             raise SyncError("slides_unavailable", "Choose a material with student slides.", 409)
         if expected_version is not None and assignment["version"] != expected_version:
             raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
-        cur.execute(
-            """SELECT 1 FROM google_integration_sources WHERE teacher_id=%s AND provider='classroom'
-               AND external_id=%s AND (%s::uuid IS NULL OR class_id=%s)""",
-            (teacher_id, course_id, assignment["class_id"], assignment["class_id"]),
-        )
-        if not cur.fetchone():
-            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+        _require_linked_course(cur, teacher_id, assignment_id, assignment["class_id"], course_id)
     return classroom, drive, assignment
 
 def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) -> dict | None:
@@ -1865,14 +1873,7 @@ def _reserve_draft(key, classroom, drive, attempt_id, title, attachment=None) ->
         material = cur.fetchone()
         if not material or material["version"] != version:
             raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
-        cur.execute(
-            """SELECT 1 FROM google_integration_sources
-               WHERE teacher_id=%s AND provider='classroom' AND external_id=%s
-                 AND (%s::uuid IS NULL OR class_id=%s) FOR SHARE""",
-            (teacher_id, course_id, material["class_id"], material["class_id"]),
-        )
-        if not cur.fetchone():
-            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+        _require_linked_course(cur, teacher_id, assignment_id, material["class_id"], course_id)
         cur.execute(
             """INSERT INTO google_classroom_draft_receipts
                (teacher_id,google_subject,course_id,assignment_id,version,status,attempt_id,title)
@@ -2209,14 +2210,7 @@ def _reconcile_draft_receipt(key, revision, receipt, draft=None):
         material = cur.fetchone()
         if not material:
             raise SyncError("material_changed", "The material changed. Review it before creating a draft.", 409)
-        cur.execute(
-            """SELECT 1 FROM google_integration_sources
-               WHERE teacher_id=%s AND provider='classroom' AND external_id=%s
-                 AND (%s::uuid IS NULL OR class_id=%s) FOR SHARE""",
-            (teacher_id, course_id, material["class_id"], material["class_id"]),
-        )
-        if not cur.fetchone():
-            raise SyncError("unlinked_course", "Link a destination course to this class in Settings.", 409)
+        _require_linked_course(cur, teacher_id, assignment_id, material["class_id"], course_id)
         if draft:
             google_id = str(draft["id"])
             url = _classroom_draft_url(draft, course_id)

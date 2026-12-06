@@ -4,7 +4,7 @@ Nine worksheets made on 2026-12-05 are the baseline for Brian's High School Stud
 
 ## The goal
 
-A high school teacher can ask Lulia for a sheet in Algebra 1, Geometry or Biology and hand it out without fixing it first. Everything else in this plan (courses, periods, grading) comes after that is true and a high school teacher has said so.
+A high school teacher can ask Lulia for a sheet in Algebra 1, Geometry or Biology and hand it out without fixing it first. Teachers will judge that goal from the printed pairs. On December 6, Brian authorized the Studio environment, courses, periods and standards work to proceed while those reviews are pending.
 
 Teachers choose their environment during onboarding. K–8 teachers enter the existing class workspace. High School Studio teachers enter a separate workspace organized by course and period. Both environments use Lulia’s standards catalog and material-generation services. A Studio teacher can choose an earlier-grade state standard for an assignment while teaching the same high-school section.
 
@@ -34,7 +34,7 @@ The sample set came through Create's own route at commit `dabc355`, using produc
 | Room to work | One line under a proof or a quadratic formula problem. Proofs print two across. |
 | Biology drawings | Word boxes with arrows. No cell drawings, no Punnett square on the Punnett square sheet. |
 | The course | Unknown to Lulia. The header says "Grade 9 · Math". Curriculum would offer the Algebra 1 class all 173 high school math standards in 21 units (vectors and matrices included), and the Biology class 214 standards in 35 units from seven science courses. |
-| One plan for several periods | Not there. Each period is a class with its own week. One sheet can already be printed for several classes, and a mixed scanned stack sorts itself (Phase 54). |
+| One plan for several periods | Not there. Each period is a class with its own week. Any finished sheet and key can be reused across periods for free. A mixed scanned stack sorts by class (Phase 54). |
 | Grading multi-step work | Part credit exists (full, partial, none; two-part questions in halves). Reading lines of handwritten algebra has never been measured. |
 
 Sizes below: **S** is part of one phase, **M** is one phase, **L** is several.
@@ -150,7 +150,7 @@ After Part 1 and Builds 1–3, generate fresh worksheets on all nine original to
 
 Invite the same math and Biology teachers where possible, with the same subject split and the same review questions. Have them mark the new pairs first. Then compare the two verdicts for each topic and record which edits disappeared, which are still needed, and which problems are new. A fresh question may differ from the original, so compare the teacher's work at the topic level.
 
-Stop here for Brian's decision on the regenerated pairs and when later implementation begins. Builds 5 and 6 now have a joint plan. The early teacher review and Gate A continue to use their respective worksheet and key packets.
+Gate A stays open for the math and Biology teachers’ verdicts on the regenerated pairs. Brian authorized Builds 5 and 6 to run alongside this review. The original nine pairs remain the early-review baseline.
 
 ### Build 4. Typeset math (L)
 
@@ -168,16 +168,34 @@ The size is in that list, not in the PDF.
 
 ### Builds 5 and 6 together — High School Studio
 
-**Product decision.** During onboarding the teacher chooses **K–8** or **High School Studio**. A Studio teacher lands on their courses and periods at sign-in. Opening a different period or choosing an earlier-grade skill in Create keeps them in Studio. Build 5 supplies course and section data. Build 6 uses that data for onboarding, navigation and Create. Deliver them as one teacher workflow after Brian’s Gate A decision.
+**Product decision.** During onboarding the teacher chooses **K–8** or **High School Studio**. A Studio teacher lands on their courses and periods at sign-in. Opening a different period or choosing an earlier-grade skill in Create keeps them in Studio. Build 5 supplies course and section data. Build 6 uses that data for onboarding, navigation and Create. Build and verify them as one teacher workflow while the regenerated worksheets are with reviewers.
+
+#### Studio implementation and review
+
+The Studio branch implements the joint workflow in phase 171. The authenticated profile stores the environment. A course groups existing class IDs by period and shares its standards across them. Choose **Curriculum → State Standards → Edit course standards** to change the catalog used for future work. Teachers can select their own scope for courses without a published preset. Ohio Algebra 1 and Geometry use the state’s course matrix, including its individual indicators. Ohio science uses named course strands. [Ohio mathematics standards by course](https://education.ohio.gov/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics)
+
+The December 6 disposable Ohio classroom produced an Algebra 1 equations unit with nine standards, a five-day preview covering A.REI.5 and A.REI.6.a, and a 13-unit year plan covering all 48 course defaults. A grade 9 Period 2 problem set assessed Ohio grade 7 standard 7.RP.2. Both two-page PDFs were reopened and checked. Period 4 had no assignment and kept the same Algebra 1 defaults.
+
+K–8 and High School Studio teachers can add as many classes, courses and periods as they teach, on every plan. Each teacher has one available credit balance across them all. Generating new work uses its listed credit cost once. A teacher can use that finished version and its key in another period, choose a date there, and print again for free, even with zero credits. A generated revision has its own cost. When Lulia prepares a draft automatically, the teacher spends credits only if they keep it or print it for the first time.
+
+In a billing-enabled Studio test, a teacher started with one credit and generated a four-question problem set for Period 2. Create and Billing both showed zero after the single charge. The teacher used the saved sheet in Period 4 for December 9 while Period 2 kept December 7. Both periods had the same assignment ID and answer key. Repeated saves and coded prints for both periods kept the balance at zero. A new generation request at zero created no assignment and no charge.
+
+#### Onboarding walkthrough
+
+On the welcome screen the teacher chooses a workspace and confirms their name and state. School name is optional.
+
+- **K–8.** Choose a grade, subject and name for each class, or skip class setup. After saving, a teacher who closes the browser can continue with the saved classes. Finish opens Today for a teacher with classes. Create opens with the selected class and uses the Worksheet label.
+- **High School Studio.** Name a course, choose its subject, and add the grade and period for each section. Save the courses, then open the Courses and periods hub. Selecting a period opens that section’s materials, Create and Grades. A teacher can select a K–8 standard in Create while keeping the high-school period.
+- **Returning teachers.** Signing in again opens the teacher’s chosen workspace. An unfinished account resumes setup, and password recovery follows the same routing rules as sign-in.
 
 #### Implementation order and acceptance checks
 
-- [ ] **1. Save the environment choice on the teacher account.** Present the choice before class setup, return it with the authenticated teacher profile, and use it to route sign-in and refresh. K–8 leads to its existing class setup. Studio asks “What courses do you teach?” and then “Which periods or sections?” Existing teachers can choose Studio and link their existing classes. Preserve their current entry flow until they choose. Test both onboarding paths, an interrupted setup, and a returning Studio teacher signing in on a second device.
-- [ ] **2. Create a course once and attach its periods.** A teacher-owned course has a stable ID, name and subject. Each section uses the existing class ID, grade and period and belongs to one of that teacher’s courses. Onboarding can add Algebra 1 once with Periods 2 and 4, or attach existing Algebra 1 classes to those periods. Save the course and sections together so retrying setup creates each once. Preserve existing roster, calendar, gradebook, print and Google Classroom links. Check that opening Period 2 shows only its own records and that another teacher cannot attach or open either section. Test setup with class limits enabled and report a limit before saving any periods. Resolve how periods count at launch using the billing question under Build 7.
-- [ ] **3. Open Studio on courses and periods.** The Studio home groups periods under each course. Selecting **Algebra 1 → Period 2** opens that section’s materials, planning and grades, with the course and period visible. Keep the selected section on Create and on return from a material. Use the quieter Retro Earth look and high-school terms such as Bell ringer and Problem set. Use Lab for an actual lab activity. Test switching between two periods of the same course and verify the K–8 home and material labels for a K–8 account. Shared assignment, printing and grading services continue to use the selected class.
-- [ ] **4. Scope planning to the course.** Give Curriculum, Next Week, the year plan and Create the teacher-reviewed course standards by default. Use Ohio’s course groups where the state supplies them. For math, provide a maintained, editable mapping and retain teacher-authored units and uploaded pacing guides. Generate the Ohio Algebra 1 equations unit again and verify its default omits the matrix standards previously observed. Then generate a week and a year from the same course. Show the course name on sheets and in the gradebook.
-- [ ] **5. Let Create browse K–8 standards for a single assignment.** Alongside the course default, offer **Browse all grades**. Use the teacher’s state and selected subject, let the teacher choose a grade from K through 8, and show each result’s code, description and grade. If the catalog has no match, let the teacher change the search. Resolve the selected state standard by its catalog ID and framework so a matching code in another framework cannot replace it. Carry that selection into generation, QA, the saved assignment and later edits. The skill determines what students practice. The section’s grade determines the audience, examples and print style. Starting a new assignment returns to the course defaults.
-- [ ] **6. Verify the complete teacher journey.** Onboard an Ohio teacher into Studio with grade 9 Algebra 1, Periods 2 and 4. In Period 2, select a grade 7 proportional-relationships standard, make a problem set, review its key, and assign it. Reopen and print both copies. Verify the task assesses the selected grade 7 standard, the published alignment identifies it accurately, and the presentation suits ninth graders. The assignment belongs to Period 2. Period 4’s materials and the Algebra 1 course plan are intact. Open Create again and confirm Algebra 1 standards appear first.
+- [x] **1. Save the environment choice on the teacher account.** Present the choice before class setup, return it with the authenticated teacher profile, and use it to route sign-in and refresh. K–8 leads to its existing class setup. Studio asks “What courses do you teach?” and then “Which periods or sections?” Existing teachers can choose Studio and link their existing classes. Preserve their current entry flow until they choose. Test both onboarding paths, an interrupted setup, and a returning Studio teacher signing in on a second device.
+- [x] **2. Create a course once and attach its periods.** A teacher-owned course has a stable ID, name and subject. Each section uses the existing class ID, grade and period and belongs to one of that teacher’s courses. Onboarding can add Algebra 1 once with Periods 2 and 4, or attach existing Algebra 1 classes to those periods. Save the course and sections together so retrying setup creates each once. Preserve existing roster, calendar, gradebook, print and Google Classroom links. Check that opening Period 2 shows only its own records and that another teacher cannot attach or open either section. With billing enabled and a zero balance, add more than eight K–8 classes or Studio periods. Verify that a retry keeps each class once.
+- [x] **3. Open Studio on courses and periods.** The Studio home groups periods under each course. Selecting **Algebra 1 → Period 2** opens that section’s materials, planning and grades, with the course and period visible. Keep the selected section on Create and on return from a material. Use the quieter Retro Earth look and high-school terms such as Bell ringer and Problem set. Use Lab for an actual lab activity. Test switching between two periods of the same course and verify the K–8 home and material labels for a K–8 account. Shared assignment, printing and grading services continue to use the selected class.
+- [x] **4. Scope planning to the course.** Give Curriculum, Next Week, the year plan and Create the teacher-reviewed course standards by default. Use Ohio’s course groups where the state supplies them. For math, provide a maintained, editable mapping and retain teacher-authored units and uploaded pacing guides. Generate the Ohio Algebra 1 equations unit again and verify its default omits the matrix standards previously observed. Then generate a week and a year from the same course. Show the course name on sheets and in the gradebook.
+- [x] **5. Let Create browse K–8 standards for a single assignment.** Alongside the course default, offer **Browse all grades**. Use the teacher’s state and selected subject, let the teacher choose a grade from K through 8, and show each result’s code, description and grade. If the catalog has no match, let the teacher change the search. Resolve the selected state standard by its catalog ID and framework so a matching code in another framework cannot replace it. Carry that selection into generation, QA, the saved assignment and later edits. The skill determines what students practice. The section’s grade determines the audience, examples and print style. Starting a new assignment returns to the course defaults.
+- [x] **6. Verify the complete teacher journey.** Onboard an Ohio teacher into Studio with grade 9 Algebra 1, Periods 2 and 4. In Period 2, select a grade 7 proportional-relationships standard, make a problem set, review its key, and assign it. Reopen and print both copies. Verify the task assesses the selected grade 7 standard, the published alignment identifies it accurately, and the presentation suits ninth graders. The assignment belongs to Period 2. Period 4’s materials and the Algebra 1 course plan are intact. Open Create again and confirm Algebra 1 standards appear first.
 
 #### Implementation references
 
@@ -199,7 +217,7 @@ The size is in that list, not in the PDF.
 - **Later, only if teachers ask:** classes that stay linked, so a change to the plan reaches every period.
 - **Acceptance case.** Copy an approved week to selected periods, then postpone Tuesday's lesson to Wednesday in one period after an assembly. Verify the other periods keep their dates, the Honors section gets its intended materials, and each class keeps its own prints, check-ins, and grades.
 - A sixth grade teacher with three math periods needs this as much as a high school teacher.
-- **Open:** with billing on, plans count classes (Free allows one). A teacher with five periods must not pay five times.
+- **Credit rule for Build 7.** Reusing an existing week’s finished materials in five periods draws no additional credits. Each period keeps its own schedule and gradebook. Generating new material for one period uses the teacher’s shared balance. Whole-week copying still awaits the Course Hub review.
 
 ### Build 8. Grading multi-step work (L, measured first)
 
@@ -239,7 +257,7 @@ Written so another agent or a person can start without the conversation this pla
 - Each phase gets tests in `tests/`, a row in `CLAUDE.md`'s phase table and an entry in `CHANGELOG.md`. Take the next free phase number from `CHANGELOG.md` when you start (167 was the newest on 2026-12-05).
 - Do not write to the main local database (`lulia-db-1`; it is at alembic 0018 and its API is stopped). Leave the other running stacks alone (`lulia-ci-plan-*`, `lulia-browser-preview-091-*`).
 - A change to the checker is measured before it is trusted: `scripts/rescore_stored_sheets.py`, normal and `--broken`.
-- Use the early teacher review to prioritize Builds 1–3. **Stop at Gate A** for Brian's decision on the regenerated pairs and the later builds.
+- Use the early teacher review to prioritize Builds 1–3. Keep **Gate A** open for Brian and the subject teachers to decide classroom readiness. Brian has separately authorized Builds 5 and 6.
 
 **Where the evidence is** (on Brian's machine; `review_set/` is not in git)
 
@@ -286,6 +304,6 @@ In the isolated stack, `load_shared_data.sh` reads shared standards and passages
 ## Questions for Brian
 
 1. Which high-school math and Biology teachers can mark the original pairs and return for Gate A?
-2. Does anything after Gate A wait for the K-8 pilot, or run beside it?
+2. When should Builds 4, 7 and 8 start relative to Gate A and the K–8 pilot?
 3. Once Studio has courses and periods, should Build 7 copy approved weeks on demand or keep later edits linked?
 4. Is Algebra 1, Geometry and Biology the right first three, or would you swap one?

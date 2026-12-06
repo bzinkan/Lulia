@@ -108,7 +108,8 @@ function LessonCard({ lesson, onOpen }) {
 // A sheet a student hands in prints from its day (Phase 153): its name opens it, Print opens the same window every
 // print uses, and the line under the name says once it has been printed for this class.
 function PrintableRow({ m, week, onPrint }) {
-  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+  const { environment } = useClassContext();
+  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job, environment);
   const printed = !!m.printed_at;
   return (
     <div className="cal-row rounded-[10px] px-2 py-1.5 mb-1.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
@@ -139,7 +140,8 @@ function PrintableRow({ m, week, onPrint }) {
 }
 
 function MaterialRow({ m, week, onPrint }) {
-  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+  const { environment } = useClassContext();
+  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job, environment);
   if (m.printable && onPrint) return <PrintableRow m={m} week={week} onPrint={onPrint} />;
   return (
     <Link href={`/assignments/${m.assignment_id}${fromCalendar(week)}`} title={`${label}: ${m.title || ''}`}

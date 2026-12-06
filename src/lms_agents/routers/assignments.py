@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import re
+from datetime import date
 from typing import Optional
 from uuid import UUID, uuid4
 
@@ -137,7 +138,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
         # The class's level and the textbook lesson it is for stay too (Phase 132).
         **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count",
-                                                      "no_standards", "slide_image_style", "google_quiz", "level", "textbook_lesson")
+                                                      "no_standards", "slide_image_style", "google_quiz", "level", "textbook_lesson",
+                                                      "catalog_standards", "standards_origin", "course_name", "class_name", "period")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),
@@ -182,40 +184,14 @@ async def generate_assignment(
     _assert_class_owner(payload.get("class_id"), teacher_id)
     normalize_topic(payload)
 
-    # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
-    # client gets immediate feedback; for the ASYNC path the actual reserve
-    # happens inside the durable assignment-generation function (which also
-    # covers the plan fan-out), so we only CHECK here, not charge.
-    from src.lms_agents.tools.credit_manager import (
-        credits_enforced, check_credits, charge_credits, estimate_cost,
-    )
-    cost = estimate_cost(
-        payload.get("output_template_id", "worksheet"),
-        len(payload.get("accommodation_versions") or []),
-    )
-    if credits_enforced():
-        bal = check_credits(teacher_id, cost)
-        if not bal["sufficient"]:
-            return JSONResponse(
-                {"error": "Insufficient credits", "cost": cost,
-                 "balance": bal["balance"], "needed": cost},
-                status_code=402,
-            )
-
-    if sync:
-        # Synchronous path does NOT run the durable function — charge on success here.
-        result = run_assignment_crew(payload)
-        if credits_enforced() and result.get("status") != "failed" and result.get("assignment_id"):
-            charge_credits(
-                teacher_id, cost, reference_type="assignment",
-                reference_id=result.get("assignment_id"),
-                description=f"Assignment generation ({payload.get('output_template_id', 'worksheet')})",
-            )
-        return result
-
+    from src.lms_agents.tools.credit_manager import InsufficientCredits
     from src.lms_agents.tools.launch_limits import DailyCapReached
     try:
+        if sync:
+            return run_assignment_crew(payload)
         assignment_id = await enqueue_generation(payload)
+    except InsufficientCredits as exc:
+        return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
     except DailyCapReached as exc:
         return JSONResponse({"error": str(exc), "cap": exc.cap, "used": exc.used}, status_code=429)
     return {"assignment_id": assignment_id, "status": "generating"}
@@ -229,6 +205,8 @@ async def enqueue_generation(payload: dict) -> str:
     now so the client's poll terminates cleanly. Shared by POST /generate and
     the Create page's "make" turn. Raises launch_limits.DailyCapReached when
     the free-launch cap on fresh drafts is used up (chat-first plan, decision 4)."""
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    check_generation_funds(payload)
     # A draft Lulia prepares has its own weekly cap and never uses up the teacher's day.
     if payload.get("teacher_id") and not payload.get("prepared"):
         from src.lms_agents.tools.launch_limits import check_fresh_cap
@@ -250,11 +228,11 @@ async def dispatch_generation(assignment_id: str, payload: dict):
     import inngest
     from src.lms_agents.inngest.client import inngest_client
     from src.lms_agents.tools.teacher_guide import event_name
-    event_id = {"id": f"browser-material-{assignment_id}"} if "browser_material" in payload else {}
+    prefix = "browser-material" if "browser_material" in payload else "material"
     await inngest_client.send(inngest.Event(
         name=event_name(payload),
         data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
-        **event_id,
+        id=f"{prefix}-{assignment_id}",
     ))
 
 
@@ -473,8 +451,10 @@ async def my_assignments(
         coded = "SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = assignments.assignment_id AND sc.class_id"
         wheres.append("status IN ('complete', 'ready')")
         wheres.append(f"(class_id = %s::uuid OR EXISTS ({coded} = %s::uuid) "
+                      "OR EXISTS (SELECT 1 FROM assignment_reuses r WHERE r.assignment_id = assignments.assignment_id "
+                      "AND r.class_id = %s::uuid) "
                       f"OR (class_id IS NULL AND NOT EXISTS ({coded} IS NOT NULL)))")
-        params.extend([str(class_id), str(class_id)])
+        params.extend([str(class_id)] * 3)
     cur.execute(
         f"""SELECT assignment_id, title, output_template_id, status, visibility,
                    class_id, created_at, use_count
@@ -513,6 +493,18 @@ def assignment_generation_status(
             **({"generation_started_at": row[3]} if row[3] else {})}
 
 
+class UseInClassRequest(BaseModel):
+    class_id: UUID
+    assigned_date: Optional[date] = None
+
+
+@router.post("/{assignment_id}/use-in-class")
+def use_assignment_in_class(assignment_id: UUID, req: UseInClassRequest,
+                            teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools.assignment_reuse import use_in_class
+    return use_in_class(conn, teacher_id, assignment_id, req.class_id, req.assigned_date)
+
+
 @router.get("/{assignment_id}")
 async def get_assignment(
     assignment_id: UUID,
@@ -543,6 +535,10 @@ async def get_assignment(
     from src.lms_agents.tools.fraction_worksheet import can_refresh
     d["can_refresh_fraction_layout"] = str(teacher_id) == str(row["teacher_id"]) and can_refresh(d)
     if str(teacher_id) == str(row["teacher_id"]):
+        with conn.cursor() as uses:
+            uses.execute("SELECT class_id::text FROM assignment_class_uses "
+                         "WHERE assignment_id = %s AND class_id IS NOT NULL", (str(assignment_id),))
+            d["used_class_ids"] = [r[0] for r in uses.fetchall()]
         from src.lms_agents.tools.sheet_editor import editor_view
         d["editor"] = editor_view(d)        # what clicking the sheet opens (Phase 112)
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
@@ -637,6 +633,9 @@ async def revise_assignment(
             return JSONResponse({"error": str(exc)}, status_code=409)
     else:
         work_order = build_revision_work_order(dict(source), action, req.notes)
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    work_order.pop("prepared", None)
+    check_generation_funds(work_order)
     new_assignment_id = create_pending_assignment(work_order)
     plan_replaced = False
 

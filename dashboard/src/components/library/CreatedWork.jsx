@@ -25,18 +25,19 @@ function workHref(item, classId) {
   return `/assignments/${item.id}?${new URLSearchParams({ from: 'library', ...(classId && { class: classId }) })}`;
 }
 
-export default function CreatedWork({ classId, className }) {
+export default function CreatedWork({ classId, className, allowUnfiled = true }) {
   const [unfiled, setUnfiled] = useState(false);
+  const scope = allowUnfiled && unfiled ? null : classId;
   return (
     <section aria-labelledby="created-work" className="mb-6 rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="created-work" className="font-serif text-xl text-[var(--text-dark)]">Created work</h2>
-        {classId && <label className="flex items-center gap-2 text-sm text-[var(--text-mid)]">
+        {classId && allowUnfiled && <label className="flex items-center gap-2 text-sm text-[var(--text-mid)]">
           <input type="checkbox" checked={unfiled} onChange={e => setUnfiled(e.target.checked)} />
           Show work without a class
         </label>}
       </div>
-      <WorkList key={unfiled ? 'unfiled' : classId || 'unfiled'} classId={unfiled ? null : classId} className={className} />
+      {(scope || allowUnfiled) && <WorkList key={scope || 'unfiled'} classId={scope} className={className} />}
     </section>
   );
 }

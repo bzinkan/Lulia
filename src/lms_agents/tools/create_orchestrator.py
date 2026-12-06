@@ -29,7 +29,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
-from src.lms_agents.tools import chat_pictures, create_slides, sheet_level, today_lesson, topic_standards
+from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
@@ -48,11 +48,12 @@ INTENT_MODEL = HAIKU
 # A warm-up (Phase 140) is the half page Next Week makes (Phase 117): from a lesson it reviews the lesson before.
 MAKE_TEMPLATES = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
 WARM_UP = "warm_up"
+STUDIO_FORMATS = {"worksheet": "Problem set", "warm_up": "Bell ringer"}
 # What a "make" can name: a sheet, slides to teach from, slides students fill in, or a teacher guide (Phase 132).
 GUIDE = "teacher_guide"
 MAKE_KINDS = (*MAKE_TEMPLATES, *create_slides.KINDS, GUIDE)
 # What makes something for a standard, an HMH lesson or a day's lesson (Phases 61, 132, 140), the kind chosen on the page.
-FROM_ACTIONS = ("from_standard", "from_lesson", "from_day")
+FROM_ACTIONS = ("from_catalog", "from_standard", "from_lesson", "from_day")
 # The file a teacher asked for, shown first once the material is ready. Google's are `GOOGLE_TARGETS`.
 FILE_TARGETS = ("pdf", "docx", "pptx")
 TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
@@ -455,9 +456,13 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
     if not class_id:
         return None
     cur.execute(
-        "SELECT class_id, name, grade_level, subject, template_prefs->>'print_look' AS print_look, template_prefs->>'level' AS level, "
-        "template_prefs->'question_counts' AS question_counts FROM classes "
-        "WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND archived_at IS NULL",
+        "SELECT c.class_id, c.name, c.grade_level, c.subject, c.course_id, t.workspace_environment, "
+        "co.name AS course_name, co.subject AS course_subject, c.period, c.template_prefs->>'print_look' AS print_look, "
+        "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
+        "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
+        "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "
+        "WHERE c.class_id = %s::uuid AND c.teacher_id = %s::uuid AND c.archived_at IS NULL "
+        "AND (t.workspace_environment IS DISTINCT FROM 'high_school' OR co.course_id IS NOT NULL)",
         (str(class_id), str(teacher_id)),
     )
     row = cur.fetchone()
@@ -472,10 +477,12 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
+    "ARRAY(SELECT u.class_id::text FROM assignment_class_uses u WHERE u.assignment_id = assignments.assignment_id "
+    "AND u.class_id IS NOT NULL) AS used_class_ids, "
     "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
     "work_order->'browser_material'->>'selected_at' AS generation_started_at, "
     "work_order->>'delivery' AS delivery, work_order->>'deck_from' AS deck_from, work_order->>'level' AS level, "
-    "content_json->'deck'->>'slide_count' AS slide_count, "
+    "work_order->>'course_name' AS course_name, content_json->'deck'->>'slide_count' AS slide_count, "
     "(content_json IS NOT NULL) AS has_content"
 )
 
@@ -503,6 +510,7 @@ def _artifact_summary(row: dict) -> dict:
     delivery = row.get("delivery")
     slides = delivery == "student_slides" or row.get("output_template_id") == create_slides.TEACH
     stage = row.get("stage") or ""
+    studio_label = STUDIO_FORMATS.get(row.get("output_template_id")) if row.get("course_name") and not delivery else None
     return {
         "assignment_id": str(row["assignment_id"]),
         "title": row.get("title"),
@@ -511,11 +519,12 @@ def _artifact_summary(row: dict) -> dict:
         "stage_label": (SLIDE_STAGE_LABELS.get(stage) if slides else None) or STAGE_LABELS.get(stage),
         "output_template_id": row.get("output_template_id"),
         "delivery": delivery,
-        "template_label": template_label(row.get("output_template_id"), delivery),
+        "template_label": studio_label or template_label(row.get("output_template_id"), delivery),
         "version": row.get("version") or 1,
         "level": sheet_level.clean(row.get("level")),
         "source_assignment_id": str(row["source_assignment_id"]) if row.get("source_assignment_id") else None,
         "class_id": str(row["class_id"]) if row.get("class_id") else None,
+        "used_class_ids": row.get("used_class_ids") or [],
         "assigned_date": row["assigned_date"].isoformat() if row.get("assigned_date") else None,
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
@@ -570,10 +579,19 @@ def _thread_from_row(row: dict) -> dict:
     return t
 
 
+# Unfiled threads and archived classes remain available in the traditional workspace.
+# In Studio a thread belongs to an active course period, including one linked after it was created.
+_THREAD_TABLES = ("FROM create_threads t JOIN teachers owner ON owner.teacher_id = t.teacher_id "
+                  "LEFT JOIN classes c ON c.class_id = t.class_id AND c.teacher_id = t.teacher_id ")
+_THREAD_WORKSPACE = ("(owner.workspace_environment IS DISTINCT FROM 'high_school' "
+                     "OR (c.course_id IS NOT NULL AND c.archived_at IS NULL))")
+
+
 def load_thread(cur, teacher_id: str, thread_id: str) -> dict:
     cur.execute(
-        "SELECT thread_id, teacher_id, class_id, title, messages, context, artifact_ids, created_at, updated_at "
-        "FROM create_threads WHERE thread_id = %s::uuid AND teacher_id = %s::uuid",
+        f"SELECT t.thread_id, t.teacher_id, t.class_id, t.title, t.messages, t.context, t.artifact_ids, "
+        f"t.created_at, t.updated_at {_THREAD_TABLES} "
+        f"WHERE t.thread_id = %s::uuid AND t.teacher_id = %s::uuid AND {_THREAD_WORKSPACE}",
         (str(thread_id), str(teacher_id)),
     )
     row = cur.fetchone()
@@ -614,7 +632,7 @@ def save_thread(conn, thread: dict) -> None:
 
 def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT, *, class_id=None,
                  title_query: str = "", before: tuple | None = None) -> list[dict]:
-    conditions = ["t.teacher_id = %s::uuid", "NOT (t.context ? 'prepared')"]
+    conditions = ["t.teacher_id = %s::uuid", _THREAD_WORKSPACE, "NOT (t.context ? 'prepared')"]
     params = [str(teacher_id)]
     if class_id == "none":
         conditions.append("t.class_id IS NULL")
@@ -629,8 +647,7 @@ def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT, *, class_id=No
         params.extend(before)
     cur.execute(
         "SELECT t.thread_id, t.title, t.class_id, c.name AS class_name, t.artifact_ids, t.updated_at "
-        "FROM create_threads t LEFT JOIN classes c ON c.class_id = t.class_id AND c.teacher_id = t.teacher_id "
-        "WHERE " + " AND ".join(conditions) + " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT %s",
+        f"{_THREAD_TABLES}WHERE " + " AND ".join(conditions) + " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT %s",
         (*params, limit),
     )
     out = []
@@ -659,7 +676,8 @@ def thread_detail(conn, teacher_id: str, thread_id: str) -> dict:
 def delete_thread(conn, teacher_id: str, thread_id: str) -> bool:
     cur = conn.cursor()
     try:
-        cur.execute("DELETE FROM create_threads WHERE thread_id = %s::uuid AND teacher_id = %s::uuid",
+        cur.execute(f"DELETE FROM create_threads WHERE thread_id IN (SELECT t.thread_id {_THREAD_TABLES} "
+                    f"WHERE t.thread_id = %s::uuid AND t.teacher_id = %s::uuid AND {_THREAD_WORKSPACE})",
                     (str(thread_id), str(teacher_id)))
         deleted = cur.rowcount > 0
         conn.commit()
@@ -679,6 +697,16 @@ def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_L
     ctx.pop("codes_note", None)
     if not (topic or "").strip():
         return []
+    if ctx.get("studio_course"):
+        from src.lms_agents.tools.course_standards import course_catalog
+
+        course = course_catalog(cur, teacher_id, ctx["class_id"])
+        result = topic_standards.match(topic, subject=ctx.get("subject"), grade=ctx.get("grade"),
+                                       state_code=ctx.get("state_code"), teacher_id=teacher_id,
+                                       candidates=(course or {}).get("standards", []))
+        if not result["matches"]:
+            ctx["codes_note"] = "No course standard matched this topic."
+        return [create_catalog.reference(row) for row in result["matches"][:limit]]
     result = None
     try:        # the state's own clean list (Phase 130); None when Lulia does not have it
         result = topic_standards.match(topic, subject=ctx.get("subject"), grade=ctx.get("grade"),
@@ -855,6 +883,8 @@ async def run_turn(
     prepared: bool = False,
     browser_material: dict | None = None,
     standard_code: str | None = None,
+    catalog_standard_id: str | None = None,
+    catalog_grade: str | None = None,
     lesson_key: str | None = None,
     day: str | None = None,
     plan_id: str | None = None,
@@ -880,14 +910,26 @@ async def run_turn(
 
         # 1. Context: the class (request wins, then the thread's), the teacher's state.
         cls = load_class(cur, teacher_id, class_id or thread.get("class_id"))
+        ctx["studio_course"] = bool(cls and cls.get("course_id") and cls.get("workspace_environment") == "high_school")
         if cls:
+            if thread.get("class_id") and str(cls["class_id"]) != thread["class_id"]:
+                if ctx["studio_course"]:
+                    raise CreateError("This thread belongs to a different period.")
+                ctx.pop("codes", None)
+                ctx.pop("codes_note", None)
             thread["class_id"] = str(cls["class_id"])
             ctx["class_id"] = str(cls["class_id"])
             ctx["grade"] = str(cls.get("grade_level") or "") or ctx.get("grade")
-            ctx["subject"] = cls.get("subject") or ctx.get("subject")
+            subject = cls.get("course_subject") if ctx["studio_course"] else None
+            ctx["subject"] = subject or cls.get("subject") or ctx.get("subject")
             ctx["class_name"] = cls.get("name")
-        elif class_id and not cls:
+        elif class_id:
             raise CreateError("Class not found")
+        else:
+            cur.execute("SELECT 1 FROM teachers WHERE teacher_id = %s::uuid AND workspace_environment = 'high_school'",
+                        (teacher_id,))
+            if cur.fetchone():
+                raise CreateError("Choose a Studio period first.")
         if not ctx.get("state_code"):
             ctx["state_code"] = load_state_code(cur, teacher_id)
         artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
@@ -1189,22 +1231,25 @@ async def run_turn(
                     thread["messages"].append(reply)
                     return _finish(conn, thread, ctx, reply, artifacts)
                 decided, template_id = "make", slides_kind
-        if decided == "from_standard":
+        if decided in ("from_standard", "from_catalog"):
             if not cls:
                 raise CreateError("Choose a class first.")
             from src.lms_agents.tools.class_standards import class_standard, topic_from_wording
             from src.lms_agents.tools.worksheet_library import normalize_standard_code
-            standard = class_standard(str(cls["class_id"]), (standard_code or "").strip())
-            if not standard:
-                raise CreateError("That standard is not in this class's curriculum.")
-            topic = topic_from_wording(standard["description"]) or standard["code"]
+            if decided == "from_catalog":
+                standard = create_catalog.selected_row(cur, teacher_id, ctx, catalog_standard_id, catalog_grade)
+                if not standard:
+                    raise CreateError("Choose an available standard from this course or its state catalog.")
+                pinned_codes = [{**create_catalog.reference(standard), "catalog_selected": True}]
+                topic = message or topic_from_wording(standard["description"]) or standard["code"]
+            else:
+                standard = class_standard(str(cls["class_id"]), (standard_code or "").strip())
+                if not standard:
+                    raise CreateError("That standard is not in this class's curriculum.")
+                pinned_codes = [{"code": standard["code"], "short": normalize_standard_code(standard["code"]) or standard["code"],
+                                 "description": standard["description"], "standard_id": None}]
+                topic = topic_from_wording(standard["description"]) or standard["code"]
             _set_no_standards(ctx, False)
-            pinned_codes = [{
-                "code": standard["code"],
-                "short": normalize_standard_code(standard["code"]) or standard["code"],
-                "description": standard["description"],
-                "standard_id": None,
-            }]
             ctx.pop("codes_note", None)
             ctx.pop("lesson", None)
             if not thread.get("title"):
@@ -1467,6 +1512,13 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if ctx.get("studio_course"):
+                payload["course_name"] = cls.get("course_name")
+                payload["period"] = cls.get("period")
+            if codes and all(c.get("framework_id") for c in codes):
+                payload["catalog_standards"] = codes
+                if any(c.get("catalog_selected") for c in codes):
+                    payload["standards_origin"] = "catalog"
             if plain:       # only the topic and the grade: no standards, subject, lesson plans or class context (Phase 130)
                 payload["no_standards"] = True
             if lesson:
@@ -1524,8 +1576,13 @@ async def run_turn(
             sheet_level.apply(payload, (cls or {}).get("level"))         # the class's own (Phase 132)
             from src.lms_agents.routers.assignments import enqueue_generation
             from src.lms_agents.tools.launch_limits import DailyCapReached
+            from src.lms_agents.tools.credit_manager import InsufficientCredits
             try:
                 new_id = await enqueue_generation(payload)
+            except InsufficientCredits as exc:
+                reply = _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             except DailyCapReached as exc:
                 cards = also.get("cards") or None       # nothing fresh today, but these are ready now
                 more = "" if not cards else f" {len(cards)} ready-made sheet{'s match' if len(cards) > 1 else ' matches'}."
@@ -1551,7 +1608,11 @@ async def run_turn(
                 what, size = f"Requested a teacher guide on {topic}", "."
             else:
                 said_topic = topic[0].lower() + topic[1:] if topic.startswith("Earlier skills") else topic
-                what, size = f"Requested a {_label(tid)} on {said_topic}", f", {int(count)} questions."
+                label = STUDIO_FORMATS.get(tid, "").lower() if ctx.get("studio_course") else None
+                what, size = f"Requested a {label or _label(tid)} on {said_topic}", f", {int(count)} questions."
+            if payload["standards_origin"] == "catalog":
+                picked = payload["catalog_standards"][0]
+                size += f" Selected standard: {picked['framework_name']}, grade {picked['grade_level']}."
             if on_day:
                 size += f" It goes on your Calendar for {_day_words(on_day['date'])}."
             reply = _message(
@@ -2054,6 +2115,12 @@ async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, 
             work_order["picture_notes"] = picture_notes
     except teacher_guide.GuideProblem as exc:
         return _message("lulia", str(exc), kind="info")
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds
+    work_order.pop("prepared", None)
+    try:
+        check_generation_funds(work_order)
+    except InsufficientCredits as exc:
+        return _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
     new_id = create_pending_assignment(work_order)
     try:
         await dispatch_generation(new_id, work_order)
@@ -2252,23 +2319,12 @@ def send_artifact(conn, teacher_id: str, thread: dict, assignment_id: str, class
     class's materials and calendar."""
     if assignment_id not in thread["artifact_ids"]:
         raise CreateError("That sheet is not part of this thread.")
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cls = load_class(cur, teacher_id, class_id or thread.get("class_id"))
-        if not cls:
-            raise CreateError("Pick a class first.")
-        cur.execute(
-            "UPDATE assignments SET class_id = %s::uuid, assigned_date = %s "
-            "WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid",
-            (str(cls["class_id"]), assigned_date, str(assignment_id), str(teacher_id)),
-        )
-        if cur.rowcount == 0:
-            raise CreateError("Assignment not found")
-        conn.commit()
-        record_event("send", assignment_id=assignment_id, teacher_id=teacher_id, conn=conn,
-                     class_id=str(cls["class_id"]), assigned_date=assigned_date)
-        summary = load_artifacts(cur, teacher_id, [assignment_id]).get(str(assignment_id))
-    finally:
-        cur.close()
-    return {"assignment_id": str(assignment_id), "class_id": str(cls["class_id"]), "class_name": cls.get("name"),
-            "assigned_date": assigned_date, "artifact": summary}
+    from src.lms_agents.tools.assignment_reuse import use_in_class
+
+    target = class_id or thread.get("class_id")
+    if not target:
+        raise CreateError("Pick a class first.")
+    result = use_in_class(conn, teacher_id, assignment_id, target, assigned_date)
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        result["artifact"] = load_artifacts(cur, teacher_id, [assignment_id]).get(str(assignment_id))
+    return result

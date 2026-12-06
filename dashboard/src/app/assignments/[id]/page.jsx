@@ -2,7 +2,9 @@
 
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useAuth } from '@/components/AuthContext';
-import { useItemClass } from '@/components/ClassContext';
+import { studioMaterialLabel } from '@/lib/studio.mjs';
+import { kindOf } from '@/lib/materialKinds.mjs';
+import { useClassContext, useItemClass } from '@/components/ClassContext';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -12,6 +14,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { backLink, isStudentSlides, shownTopic } from '@/lib/materialView.mjs';
+import UseInClass from '@/components/UseInClass';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
@@ -63,6 +66,11 @@ export default function AssignmentDetail() {
   const [slidesPreview, setSlidesPreview] = useState(null);   // { html } | { error } while open
   const [illustrating, setIllustrating] = useState(false);
   const slidesMaterial = isStudentSlides(assignment);
+  const template = assignment?.output_template_id;
+  const templateName = template?.replace(/_/g, ' ');
+  const materialLabel = teacher?.workspace_environment === 'high_school'
+    ? studioMaterialLabel(kindOf(template, null, assignment?.work_order?.job), templateName, template)
+    : templateName;
   useEffect(() => {
     if (slidesMaterial && assignment?.status === 'complete') setTab('slides');
   }, [slidesMaterial, assignment?.status]);
@@ -90,7 +98,9 @@ export default function AssignmentDetail() {
     }
   }
   // A sheet opens in its own class. One opened from a class folder stays in that class: it may be printed for two.
-  useItemClass(assignment && (back.classId || assignment.class_id));
+  const { activeClassId } = useClassContext();
+  const printClassId = back.classId || (assignment?.used_class_ids?.includes(activeClassId) ? activeClassId : assignment?.class_id);
+  useItemClass(printClassId);
   // A new version that is ready after the teacher went to another class or page must not pull them back to it.
   const onPage = useRef(true);
   useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
@@ -252,6 +262,7 @@ export default function AssignmentDetail() {
         <PrintDialog
           assignmentId={params.id}
           title={assignment.title}
+          defaultClassId={printClassId}
           download={printing.download}
           onClose={() => setPrinting(null)}
         />
@@ -265,7 +276,7 @@ export default function AssignmentDetail() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{assignment.title}</h1>
           <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-500">
-            <span className="capitalize">{slidesMaterial ? 'Student slides' : assignment.output_template_id?.replace(/_/g, ' ')}</span>
+            <span className="capitalize">{slidesMaterial ? 'Student slides' : materialLabel}</span>
             <span>·</span>
             <span>{isDeck && slideCount ? `${slideCount} slides` : `${questions.length} question${questions.length === 1 ? '' : 's'}`}</span>
             <span>·</span>
@@ -294,6 +305,7 @@ export default function AssignmentDetail() {
           <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
+          <UseInClass key={assignment.assignment_id} material={assignment} />
           {!ownSheet && <div className="flex rounded-lg overflow-hidden border border-gray-300">
             {slidesMaterial && assignment.status === 'complete' && (
               <button type="button" onClick={() => setTab('slides')} className={toggle(showingSlides)}>
@@ -313,7 +325,8 @@ export default function AssignmentDetail() {
             </button>
           )}
           {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
-            <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
+            <ClassroomDraftButton assignmentId={assignment.assignment_id}
+              preferredClassId={assignment.used_class_ids?.includes(printClassId) ? printClassId : undefined} classroom={classroom} title={assignment.title} />
           )}
           {!showingSlides && assignment.can_refresh_fraction_layout && (
             <button type="button" disabled={refining} onClick={() => refine('Refresh fraction layout', true)} className={btn}>
@@ -502,7 +515,7 @@ export default function AssignmentDetail() {
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
           <p className="text-sm font-medium text-gray-700 mb-1">Details</p>
           <div className="text-xs text-gray-500 space-y-1">
-            <p>Template: <span className="text-gray-700 capitalize">{assignment.output_template_id?.replace(/_/g, ' ')}</span></p>
+            <p>Template: <span className="text-gray-700 capitalize">{materialLabel}</span></p>
             <p>Format: <span className="text-gray-700">{assignment.output_format}</span></p>
             <p>Theme: <span className="text-gray-700 capitalize">{assignment.design_theme?.replace(/_/g, ' ')}</span></p>
             {assignment.renderer && <p>Rendered by: <span className="text-gray-700">{assignment.renderer}</span></p>}

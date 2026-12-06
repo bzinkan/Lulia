@@ -380,7 +380,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
 
     model_focus = {
         "unit_name": focus.get("unit_name"),
-        "standards": focus.get("standards"),
+        "standards": focus.get("course_standards", focus.get("standards")),
         "paced": bool(focus.get("pacing_days")),
     }
     system, user = _prompts(

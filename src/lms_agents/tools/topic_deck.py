@@ -18,7 +18,7 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import deck_check, deck_patch, grade_line, sheet_level
+from src.lms_agents.tools import create_catalog, deck_check, deck_patch, grade_line, sheet_level
 from src.lms_agents.tools.slide_artwork import TEACHING_IMAGE_RULE
 
 log = logging.getLogger(__name__)
@@ -249,9 +249,12 @@ def write(work_order: dict, *, client=None) -> dict:
     counts = plan(order.get("slide_count"), order.get("question_count") if order.get("count_asked") else None, plain=plain)
     constraints = pack_constraints(str(order.get("grade_level") or ""), str(order.get("subject") or ""))
     codes = [str(c) for c in order.get("standards_ids") or []]
-    meanings = lookup_standard_descriptions(None, codes) if codes else {}
+    meanings = {s["code"]: s["description"] for s in order.get("catalog_standards", [])}
+    if codes and not meanings:
+        meanings = lookup_standard_descriptions(None, codes)
     plans = [] if plain else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
     limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
+    limits += "\n" + create_catalog.teaching_direction(work_order)
     client = client or crew._get_client()
     best: Optional[tuple[dict, list[str]]] = None
     notes: Optional[list[str]] = None
@@ -301,7 +304,7 @@ def store(work_order: dict, content: dict, report: dict, cover: str, assignment_
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
     kept = {**work_order, "question_count": len(content["questions"]), "design_theme": theme}
     return crew._store_assignment(kept, content, rubric, report_of(report, slides), views_for(content, rubric, theme),
-                                  assignment_id=assignment_id, pack_id=constraints.get("pack_id"))
+                                  assignment_id=assignment_id, generated=True, pack_id=constraints.get("pack_id"))
 
 
 _COUNT = re.compile(r"\b(\d{1,2})[\s-]*(?:google\s+|power\s*point\s+|teaching\s+)?(?:slides?|pages?)\b", re.I)

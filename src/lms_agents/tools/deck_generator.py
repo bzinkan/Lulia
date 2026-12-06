@@ -339,6 +339,10 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     constraints = pack_constraints(grade, subject)
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    work_order.pop("prepared", None)
+    work_order.pop("accommodation_versions", None)
+    check_generation_funds({**work_order, "output_template_id": DECK_TEMPLATE})
     client = client or crew._get_client()
     version = int(source.get("version") or 1)
     tag = f"DECK-{source_id[:8]}-{uuid4().hex[:6]}"
@@ -417,7 +421,7 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     qa_report = report_of(report, student, attempts=2 if notes else 1)
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
-        version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
+        generated=True, version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     summary = (f"{len(student)} slides: {summary_of(counts)}. The teacher copy adds the answers and speaker notes. "
                f"{checked_words(report)}")
@@ -470,6 +474,10 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
     own_questions = work_order.get("deck_from") == "topic"
     source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    work_order.pop("prepared", None)
+    work_order.pop("accommodation_versions", None)
+    check_generation_funds({**work_order, "output_template_id": DECK_TEMPLATE})
     client = client or crew._get_client()
     tag = f"DECK-{source_id[:8]}-{uuid4().hex[:6]}"
     only = deck_patch.held_to(message, deck_check.slide_parts(content, work_order))
@@ -524,7 +532,7 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
         new_work_order["_assigned_date"] = str(source["assigned_date"])
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, report_of(report, student), views,
-        version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
+        generated=True, version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     summary = f"{deck_patch.what_changed(content, new_content, work_order)} {checked_words(report)}"
     log.info(f"[Deck] {source_id} -> {new_id} v{version + 1}: {summary}")
