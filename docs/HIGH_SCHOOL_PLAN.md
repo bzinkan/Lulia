@@ -1,12 +1,12 @@
 # High school: the plan
 
-Nine worksheets made on 2026-12-05 are the baseline for Brian's High School Academic Studio proposal. This roadmap was revised on 2026-12-06. Both teacher reviews are pending.
+Nine worksheets made on 2026-12-05 are the baseline for Brian's High School Studio proposal. This roadmap was revised on 2026-12-06. Both teacher reviews are pending.
 
 ## The goal
 
 A high school teacher can ask Lulia for a sheet in Algebra 1, Geometry or Biology and hand it out without fixing it first. Everything else in this plan (courses, periods, grading) comes after that is true and a high school teacher has said so.
 
-It stays one app. A class's grade already picks the sheet's look and its pedagogy pack; high school is the same switch carried further, never a second menu or a second product.
+Teachers choose their environment during onboarding. K–8 teachers enter the existing class workspace. High School Studio teachers enter a separate workspace organized by course and period. Both environments use Lulia’s standards catalog and material-generation services. A Studio teacher can choose an earlier-grade state standard for an assignment while teaching the same high-school section.
 
 Three rules for choosing work, the same as in `NEXT_STEPS_PLAN.md`:
 
@@ -17,6 +17,8 @@ Three rules for choosing work, the same as in `NEXT_STEPS_PLAN.md`:
 One more for this plan: **work that also helps grades 6 to 8 goes first.** Brian teaches 5th and 6th, so it can be tried in his room, and it is not a detour from proving K-8.
 
 ## Where things stand
+
+At the time of the worksheet review, onboarding collected grade, subject and class name and opened the standard dashboard. The separate Studio environment below is planned work.
 
 The sample set came through Create's own route at commit `dabc355`, using production's models and one message per sheet. Three sheets are for Algebra 1 (grade 9), three for Geometry and three for Biology (grade 10). They cost 61 cents in all and took 69 to 167 seconds each. The sample inventory is in `review_set/high_school/README.md` in Brian's original local checkout. The handoff below gives its absolute path.
 
@@ -98,7 +100,7 @@ All eight were inspected on December 6 in a disposable Ohio grade 9 Algebra 1 cl
 | Exit ticket | Four questions and one page per copy. For Q2, the student graphs two equations and the key shows their intersection at (1, 2). |
 | Teacher guide | The initial free-text request produced a worksheet. After correcting Create’s routing, the same wording produced a two-page teacher PDF. Page 1 gives the board sequence and page 2 covers a likely mistake and guided-practice answers. |
 | Next Week preview | Five dated lessons for December 7–11, progressing from graphing through substitution to a mixed-method assessment. With only the topic note supplied, the rationale explicitly calls the Common Core alignments inferred. |
-| Curriculum, one unit | In the unit picker, choose Ohio, **Reasoning With Equations And Inequalities**, then generate that unit. The saved six-week unit contains 13 standards, including (+)A.REI.8 and (+)A.REI.9, and explicitly teaches matrix methods. This reproduces the course selection problem in Build 5. |
+| Curriculum, one unit | In the unit picker, choose Ohio, **Reasoning With Equations And Inequalities**, then generate that unit. The saved six-week unit contains 13 standards, including (+)A.REI.8 and (+)A.REI.9, and explicitly teaches matrix methods. This reproduces the course selection problem addressed by the joint Builds 5 and 6 plan. |
 
 Seen on the nine sheets and not planned, because they are small: every question on the Punnett sheet opens with the same sentence; the cycle diagram on sheet 07 draws its return arrow oddly.
 
@@ -148,7 +150,7 @@ After Part 1 and Builds 1–3, generate fresh worksheets on all nine original to
 
 Invite the same math and Biology teachers where possible, with the same subject split and the same review questions. Have them mark the new pairs first. Then compare the two verdicts for each topic and record which edits disappeared, which are still needed, and which problems are new. A fresh question may differ from the original, so compare the teacher's work at the topic level.
 
-Stop here for Brian's decision. He uses the comparison to decide whether to revisit a fix, proceed to any of Builds 4–8, or wait for the K–8 pilot.
+Stop here for Brian's decision on the regenerated pairs and when later implementation begins. Builds 5 and 6 now have a joint plan. The early teacher review and Gate A continue to use their respective worksheet and key packets.
 
 ### Build 4. Typeset math (L)
 
@@ -161,21 +163,34 @@ Needed from Algebra 2 on: stacked fractions, a radical over an expression, ratio
 
 The size is in that list, not in the PDF.
 
-### Build 5. A course (M to L)
+<a id="build-5-a-course-m-to-l"></a>
+<a id="build-6-academic-studio-the-words-and-the-look-s-to-m"></a>
 
-A class gets a course ("Algebra 1"), and Curriculum, Next Week and the year plan use that course's standards and no others.
+### Builds 5 and 6 together — High School Studio
 
-- **What the data gives.** Ohio's high school math is one block of 2,656 rows, grouped by Common Core's categories. No row names a course; about a fifth of the standards carry Ohio's own course marks (A1, G, A2) in their wording. Ohio's science is partly grouped by course already: Biology's four topics, Physics, Physical Geology and Environmental Science are there to read.
-- **So:** science courses come from the state's own groups where they exist. Math courses need a list Lulia keeps (which standards are Algebra 1), shown to the teacher to change, never hidden. A teacher's own units (decision 48) and an uploaded pacing guide already work and stay the way to say "my course is different".
-- Some imported Ohio Biology standards contain only short headings. Compare the full state elaboration and the Biology teacher's judgment on sheet 07 before changing the matcher. Use a code when the questions assess its expectation. A prerequisite review may reasonably have no high-school match. Ohio introduces mitosis in grade 6. [Ohio science standards, 6.LS.2](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf#page=147)
-- The header, the sheet's footer and the gradebook say the course.
-- **Done when:** an Algebra 1 class opens Curriculum and sees Algebra 1, can build a full year, and the year plan (Phase 164) lays it out.
+**Product decision.** During onboarding the teacher chooses **K–8** or **High School Studio**. A Studio teacher lands on their courses and periods at sign-in. Opening a different period or choosing an earlier-grade skill in Create keeps them in Studio. Build 5 supplies course and section data. Build 6 uses that data for onboarding, navigation and Create. Deliver them as one teacher workflow after Brian’s Gate A decision.
 
-### Build 6. Academic Studio: the words and the look (S to M)
+#### Implementation order and acceptance checks
 
-When the open class is grades 9 to 12, Lulia says Bell ringer, Problem set and Lab where it says Warm-up and Worksheet (`lib/materialKinds.mjs` and `class_materials.kind_of` are the one place kinds are named), and the dashboard wears a quieter version of Retro Earth. Same menu, same pages.
+- [ ] **1. Save the environment choice on the teacher account.** Present the choice before class setup, return it with the authenticated teacher profile, and use it to route sign-in and refresh. K–8 leads to its existing class setup. Studio asks “What courses do you teach?” and then “Which periods or sections?” Existing teachers can choose Studio and link their existing classes. Preserve their current entry flow until they choose. Test both onboarding paths, an interrupted setup, and a returning Studio teacher signing in on a second device.
+- [ ] **2. Create a course once and attach its periods.** A teacher-owned course has a stable ID, name and subject. Each section uses the existing class ID, grade and period and belongs to one of that teacher’s courses. Onboarding can add Algebra 1 once with Periods 2 and 4, or attach existing Algebra 1 classes to those periods. Save the course and sections together so retrying setup creates each once. Preserve existing roster, calendar, gradebook, print and Google Classroom links. Check that opening Period 2 shows only its own records and that another teacher cannot attach or open either section. Test setup with class limits enabled and report a limit before saving any periods. Resolve how periods count at launch using the billing question under Build 7.
+- [ ] **3. Open Studio on courses and periods.** The Studio home groups periods under each course. Selecting **Algebra 1 → Period 2** opens that section’s materials, planning and grades, with the course and period visible. Keep the selected section on Create and on return from a material. Use the quieter Retro Earth look and high-school terms such as Bell ringer and Problem set. Use Lab for an actual lab activity. Test switching between two periods of the same course and verify the K–8 home and material labels for a K–8 account. Shared assignment, printing and grading services continue to use the selected class.
+- [ ] **4. Scope planning to the course.** Give Curriculum, Next Week, the year plan and Create the teacher-reviewed course standards by default. Use Ohio’s course groups where the state supplies them. For math, provide a maintained, editable mapping and retain teacher-authored units and uploaded pacing guides. Generate the Ohio Algebra 1 equations unit again and verify its default omits the matrix standards previously observed. Then generate a week and a year from the same course. Show the course name on sheets and in the gradebook.
+- [ ] **5. Let Create browse K–8 standards for a single assignment.** Alongside the course default, offer **Browse all grades**. Use the teacher’s state and selected subject, let the teacher choose a grade from K through 8, and show each result’s code, description and grade. If the catalog has no match, let the teacher change the search. Resolve the selected state standard by its catalog ID and framework so a matching code in another framework cannot replace it. Carry that selection into generation, QA, the saved assignment and later edits. The skill determines what students practice. The section’s grade determines the audience, examples and print style. Starting a new assignment returns to the course defaults.
+- [ ] **6. Verify the complete teacher journey.** Onboard an Ohio teacher into Studio with grade 9 Algebra 1, Periods 2 and 4. In Period 2, select a grade 7 proportional-relationships standard, make a problem set, review its key, and assign it. Reopen and print both copies. Verify the task assesses the selected grade 7 standard, the published alignment identifies it accurately, and the presentation suits ninth graders. The assignment belongs to Period 2. Period 4’s materials and the Algebra 1 course plan are intact. Open Create again and confirm Algebra 1 standards appear first.
 
-Gemini's STEM preview shows one hand-authored curve. Its SymPy and QA badges illustrate a proposed workflow. It also opens with On-Level selected while the Honors extension is visible. When section variants are offered, test the initial selection and a switch in both directions. The student sheet, key, and downloaded copies must all match the selected On-Level or Honors version.
+#### Implementation references
+
+| Area | Starting points |
+|---|---|
+| Teacher choice and section setup | `dashboard/src/app/onboarding/page.jsx`, `dashboard/src/lib/onboardingClasses.mjs`, `src/lms_agents/routers/onboarding.py`, `src/lms_agents/routers/classes.py`. Add an Alembic migration for the teacher choice, courses and section links. Extend `tests/test_onboarding_classes.py` for existing accounts, retries and multiple periods. |
+| Studio navigation | `dashboard/src/components/AuthContext.jsx` supplies the teacher profile. `dashboard/src/components/ClassContext.jsx` and `dashboard/src/lib/classRoutes.mjs` keep routes scoped to the open section. Reuse `dashboard/src/lib/materialKinds.mjs` and `src/lms_agents/tools/class_materials.py` for material names. Extend `tests/test_class_environments.py` for section isolation. |
+| Course planning | `src/lms_agents/tools/curriculum_units.py`, `src/lms_agents/routers/next_week.py`, `src/lms_agents/tools/year_plan.py`. Exercise the same mapping through the Curriculum unit picker, Next Week preview and year plan. |
+| Assignment standards | `dashboard/src/app/create/page.jsx`, `dashboard/src/components/StandardsPickerModal.jsx`, `src/lms_agents/routers/standards.py`, and `src/lms_agents/tools/create_orchestrator.py`. The existing typed-code path can pin a different grade. Keep Curriculum’s `from_standard` action scoped to the class and carry an explicit catalog selection through Create’s work order into `src/lms_agents/crews/assignment_crew.py`. |
+
+**Evidence for the course mapping.** The Ohio high-school math import has 2,656 rows grouped by category. About a fifth carry Ohio course marks such as A1, G and A2 in their wording. Ohio science includes course groups and some short Biology headings. Compare the state elaboration with the Biology teacher’s verdict on sheet 07 before assigning a high-school code. Mitosis is also a grade 6 expectation and may be a deliberate prerequisite choice in Studio. [Ohio science standards, 6.LS.2](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf#page=147)
+
+**Scope of the mockups.** Course and period setup belongs here. Copying an approved week across periods belongs to Build 7, and step-level rubric grading belongs to Build 8. Gemini’s STEM preview shows a hand-authored curve and illustrative SymPy and QA badges. Its On-Level view also exposes Honors content. When variants are introduced, verify the initially selected version and both switch directions in the student sheet, key and downloads.
 
 ### Build 7. One plan for several periods (L)
 
@@ -272,5 +287,5 @@ In the isolated stack, `load_shared_data.sh` reads shared standards and passages
 
 1. Which high-school math and Biology teachers can mark the original pairs and return for Gate A?
 2. Does anything after Gate A wait for the K-8 pilot, or run beside it?
-3. Periods: is "use this week for my other periods" enough to start, or do you want linked classes from the first day?
+3. Once Studio has courses and periods, should Build 7 copy approved weeks on demand or keep later edits linked?
 4. Is Algebra 1, Geometry and Biology the right first three, or would you swap one?
