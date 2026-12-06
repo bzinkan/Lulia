@@ -36,7 +36,7 @@ def days(monkeypatch):
         if first.isoformat() <= k <= last.isoformat()})
     monkeypatch.setattr(tl, "_pacing_map", lambda tid, cid: deepcopy(state["map"]))
 
-    def _days(tid, first, last):
+    def _days(tid, first, last, class_id=None):
         out, day = [], first
         while day <= last:
             if day.weekday() < 5 and day not in state["off"]:
@@ -44,7 +44,7 @@ def days(monkeypatch):
             day = date.fromordinal(day.toordinal() + 1)
         return out
     monkeypatch.setattr(tl, "_school_days", _days)
-    monkeypatch.setattr(school_calendar, "filter_school_days_for_planner", lambda tid, monday, wanted: (
+    monkeypatch.setattr(school_calendar, "filter_school_days_for_planner", lambda tid, monday, wanted, class_id=None: (
         [d for d in wanted if date.fromordinal(monday.toordinal() + WEEKDAYS.index(d)) not in state["off"]], []))
     monkeypatch.setattr(week_recap, "with_answers", lambda pacing_map, tid, cid, monday: pacing_map)
     import src.lms_agents.tools.roster_privacy as rp
