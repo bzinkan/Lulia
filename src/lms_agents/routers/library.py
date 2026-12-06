@@ -48,6 +48,8 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                  FROM assignments a
                 WHERE a.teacher_id = %(teacher)s::uuid AND a.status IN ('complete', 'ready')
                   AND (a.class_id IS NOT DISTINCT FROM %(class)s::uuid OR EXISTS (
+                      SELECT 1 FROM assignment_reuses r WHERE r.assignment_id = a.assignment_id
+                        AND r.class_id = %(class)s::uuid) OR EXISTS (
                       SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
                         AND sc.teacher_id = %(teacher)s::uuid AND sc.class_id = %(class)s::uuid))""",
             scope,

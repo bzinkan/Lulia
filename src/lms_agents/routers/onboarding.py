@@ -50,17 +50,14 @@ class OnboardingStepRequest(BaseModel):
 # The welcome steps add every class a teacher has on one screen (Phase 167; Brian, 2026-12-05: "adding the teachers
 # classes first is the way to go"). All of them are saved or none, and a class the teacher already has by that name is
 # kept as it is, so pressing the button twice or coming back to the step never makes a second copy.
-MAX_CLASSES = 8
 GRADES = {"K", *(str(n) for n in range(1, 13))}
 SCHOOL_YEAR = "2026-2027"
 
 
 def clean_classes(rows) -> list[dict]:
-    """The classes a teacher listed, checked: 1 to 8, each with a grade, a subject and its own name."""
+    """The classes a teacher listed, checked: each with a grade, a subject and its own name."""
     if not isinstance(rows, list) or not rows:
         raise HTTPException(status_code=400, detail="Add at least one class, or skip this step.")
-    if len(rows) > MAX_CLASSES:
-        raise HTTPException(status_code=400, detail=f"Add up to {MAX_CLASSES} classes here. You can add more later.")
     out, seen = [], set()
     for row in rows:
         row = row if isinstance(row, dict) else {}
@@ -78,32 +75,10 @@ def clean_classes(rows) -> list[dict]:
     return out
 
 
-def class_limit(cur, teacher_id: str) -> int | None:
-    """How many classes the teacher's plan allows, or None for no limit (always None while billing is off)."""
-    from src.lms_agents.config.feature_flags import billing_enabled
-    from src.lms_agents.config.pricing import TIERS
-
-    if not billing_enabled():
-        return None
-    cur.execute("SELECT COALESCE(tier, 'free') FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
-    row = cur.fetchone()
-    limit = (TIERS.get((row[0] if row else None) or "free") or TIERS["free"]).get("max_classes", 1)
-    return limit if isinstance(limit, int) and limit >= 0 else None
-
-
 def add_classes(cur, teacher_id: str, classes: list[dict]) -> dict:
     """Add the classes in the caller's transaction. Returns the ids made and the names already there."""
     cur.execute("SELECT lower(name) FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL", (teacher_id,))
-    active = cur.fetchall()
-    have = {r[0] for r in active}
-    # The plan's class limit, the same one POST /classes/ holds a teacher to once billing is on.
-    limit = class_limit(cur, teacher_id)
-    new = [c for c in classes if c["name"].lower() not in have]
-    if limit is not None and len(active) + len(new) > limit:
-        raise HTTPException(
-            status_code=402,
-            detail=f"Your plan includes {limit} {'class' if limit == 1 else 'classes'}. "
-                   f"Keep {limit} here; you can add more after you upgrade.")
+    have = {row[0] for row in cur.fetchall()}
     created, kept = [], []
     for cls in classes:
         if cls["name"].lower() in have:
@@ -138,7 +113,7 @@ async def save_step(
     if req.step in ("classes", "studio_courses"):
         cur = conn.cursor()
         try:
-            # Serialize setup retries and concurrent class-limit checks for the same teacher.
+            # A concurrent retry must see the classes and periods saved by the first request.
             cur.execute("SELECT workspace_environment FROM teachers WHERE teacher_id = %s FOR UPDATE", (teacher_id,))
             teacher = cur.fetchone()
             if not teacher:
@@ -148,7 +123,7 @@ async def save_step(
                     raise HTTPException(409, "Choose High School Studio first.")
                 start = school_year_start()
                 with distinct_period():
-                    save_courses(cur, teacher_id, req.data.get("courses"), f"{start}-{start + 1}", class_limit(cur, teacher_id))
+                    save_courses(cur, teacher_id, req.data.get("courses"), f"{start}-{start + 1}")
                 added = {}
             else:
                 added = add_classes(cur, teacher_id, clean_classes(req.data.get("classes")))

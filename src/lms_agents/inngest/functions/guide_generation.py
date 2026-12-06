@@ -8,7 +8,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
-from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, charge_for
+from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, check_funds_for, publish_material
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import teacher_guide
 
@@ -27,6 +27,7 @@ def _give_up(wo: dict, aid: str, message: str) -> None:
 @inngest_client.create_function(
     fn_id="teacher-guide",
     trigger=inngest.TriggerEvent(event=teacher_guide.EVENT),
+    idempotency="event.data.assignment_id",
     retries=1,
     concurrency=[inngest.Concurrency(limit=3)],     # each one draws up to four pictures at once
     on_failure=_on_assignment_failure,
@@ -36,10 +37,12 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
 
     @in_thread
     def _charge():
-        return charge_for(wo, aid)
+        return check_funds_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
-    if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
+    if charge.get("terminal_status"):
+        return {"assignment_id": aid, "status": charge["terminal_status"]}
+    if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
         @in_thread
         def _mark_broke():
             _give_up(wo, aid, "insufficient credits")
@@ -81,7 +84,8 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
 
     @in_thread
     def _store():
-        return teacher_guide.store(wo, guide, art, aid)
+        return publish_material(aid, teacher_guide.store, wo, guide, art, aid)
 
-    await step.run("store", _store)
-    return {"assignment_id": aid, "status": "complete"}
+    published = await step.run("store", _store)
+    # Old memoized store steps returned only the id.
+    return published if isinstance(published, dict) else {"assignment_id": aid, "status": "complete"}

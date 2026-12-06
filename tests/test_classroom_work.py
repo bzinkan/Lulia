@@ -425,6 +425,31 @@ def test_a_homeroom_course_shows_a_sheet_in_its_own_class_only(room):
     assert len(room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]) == 1
 
 
+def test_reused_slides_in_one_google_course_keep_period_rosters_and_scores_separate(room):
+    from tests.test_print_for_class import _roster
+    from tests.test_scan_batches import _new_class
+
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Dee Lane", _full())], points=10)
+    second = _new_class(room["teacher"])
+    _roster(room["teacher"], second, [(1, "Dee Lane")])
+    _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+            VALUES (gen_random_uuid(),%s,'classroom',%s,%s,'Homeroom','https://classroom.google.com/c/1')""",
+         room["teacher"]["teacher_id"], second, room["course"])
+    response = room["client"].post(f"/api/v1/assignments/{google.assignment_id}/use-in-class", json={"class_id": second})
+    assert response.status_code == 200, response.text
+    second_room = {**room, "class_id": second}
+    assert set(_papers(room)) == {"sub1"}
+    assert set(_papers(second_room)) == {"sub2"}
+    assert _grade(second_room, "sub1").json()["detail"]["code"] == "student_not_in_class"
+    _approve(room, "sub1")
+    _approve(second_room, "sub2")
+    sent = _send(second_room)
+    assert sent.status_code == 200, sent.text
+    assert [key for key, _, _ in google.patched] == ["sub2"]
+    assert _send(room).json()["sent"] == 1
+    assert [key for key, _, _ in google.patched] == ["sub2", "sub1"]
+
+
 def test_another_teacher_sees_nothing(room):
     from tests.test_scan_batches import _auth, _register
     _post_slides(room, [_kid(1, "Ava Stone", _full())])

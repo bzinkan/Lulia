@@ -4,7 +4,7 @@ import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/component
 import { useAuth } from '@/components/AuthContext';
 import { studioMaterialLabel } from '@/lib/studio.mjs';
 import { kindOf } from '@/lib/materialKinds.mjs';
-import { useItemClass } from '@/components/ClassContext';
+import { useClassContext, useItemClass } from '@/components/ClassContext';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -14,6 +14,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { backLink, isStudentSlides, shownTopic } from '@/lib/materialView.mjs';
+import UseInClass from '@/components/UseInClass';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
@@ -97,7 +98,9 @@ export default function AssignmentDetail() {
     }
   }
   // A sheet opens in its own class. One opened from a class folder stays in that class: it may be printed for two.
-  useItemClass(assignment && (back.classId || assignment.class_id));
+  const { activeClassId } = useClassContext();
+  const printClassId = back.classId || (assignment?.used_class_ids?.includes(activeClassId) ? activeClassId : assignment?.class_id);
+  useItemClass(printClassId);
   // A new version that is ready after the teacher went to another class or page must not pull them back to it.
   const onPage = useRef(true);
   useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
@@ -259,6 +262,7 @@ export default function AssignmentDetail() {
         <PrintDialog
           assignmentId={params.id}
           title={assignment.title}
+          defaultClassId={printClassId}
           download={printing.download}
           onClose={() => setPrinting(null)}
         />
@@ -301,6 +305,7 @@ export default function AssignmentDetail() {
           <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
+          <UseInClass key={assignment.assignment_id} material={assignment} />
           {!ownSheet && <div className="flex rounded-lg overflow-hidden border border-gray-300">
             {slidesMaterial && assignment.status === 'complete' && (
               <button type="button" onClick={() => setTab('slides')} className={toggle(showingSlides)}>
@@ -320,7 +325,8 @@ export default function AssignmentDetail() {
             </button>
           )}
           {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
-            <ClassroomDraftButton assignmentId={assignment.assignment_id} classroom={classroom} title={assignment.title} />
+            <ClassroomDraftButton assignmentId={assignment.assignment_id}
+              preferredClassId={assignment.used_class_ids?.includes(printClassId) ? printClassId : undefined} classroom={classroom} title={assignment.title} />
           )}
           {!showingSlides && assignment.can_refresh_fraction_layout && (
             <button type="button" disabled={refining} onClick={() => refine('Refresh fraction layout', true)} className={btn}>

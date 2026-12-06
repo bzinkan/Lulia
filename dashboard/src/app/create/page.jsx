@@ -33,6 +33,24 @@ import { canSend } from '@/lib/chatPictures.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
+function GenerationCost({ template, label }) {
+  const [quote, setQuote] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch('/api/v1/credits/check', {
+      method: 'POST', signal: controller.signal, body: JSON.stringify({ template_id: template }),
+    }).then(result => {
+      if (!controller.signal.aborted) setQuote({ template, ...result });
+    }).catch(() => { if (!controller.signal.aborted) setQuote(null); });
+    return () => controller.abort();
+  }, [template]);
+
+  if (!quote?.enforced || quote.template !== template) return null;
+  return <p className="text-sm" role="status">{label} · {quote.cost} {quote.cost === 1 ? 'credit' : 'credits'} to generate · {quote.balance} available.
+    {!quote.sufficient && <> <Link href="/billing" className="cw-link">Get more credits</Link></>}
+  </p>;
+}
+
 export default function CreatePage() {
   const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses, loading: classesLoading } = useClassContext();
   const { teacher, loading: authLoading } = useAuth();
@@ -433,18 +451,16 @@ export default function CreatePage() {
     openInNewTab(async () => (await downloadWorksheet(ws.activity_id, format)).url);
   }
 
-  async function onSend(classId) {
+  async function onSend(classId, assignedDate) {
     if (!threadId || !artifactId || opening || operationBusy.current) return;
     operationBusy.current = true;
     setSending(true); setError(null);
     try {
       const r = await apiFetch(`/api/v1/create/threads/${threadId}/send`, {
-        method: 'POST', body: JSON.stringify({ assignment_id: artifactId, class_id: classId }),
+        method: 'POST', body: JSON.stringify({ assignment_id: artifactId, class_id: classId, assigned_date: assignedDate }),
       });
       if (r?.artifact) setArtifacts((prev) => ({ ...prev, [artifactId]: { ...(prev[artifactId] || {}), ...r.artifact } }));
-      setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'lulia', kind: 'info', text: `Filed under ${r.class_name}.` }]);
-    } catch (e) {
-      setError(friendlyError(e, 'Could not send that to the class.'));
+      return r;
     } finally {
       operationBusy.current = false;
       setSending(false);
@@ -617,6 +633,8 @@ export default function CreatePage() {
               }}
               placeholder={fresh ? 'A topic, a standard code, or paste a picture of what you want'
                 : 'Ask a follow-up, say what to change, or paste a picture'} />
+            {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
+              label={moreItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">
               {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
               <AttachPicture pics={pics} disabled={busy} className="cw-attach" />

@@ -60,26 +60,6 @@ async def create_class(
 ):
     """Create a new class for a teacher."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    # Tier class-limit gate (Free = 1 class; Pro = unlimited via -1). Additive guard —
-    # the limit was defined in pricing.TIERS but never enforced.
-    cur.execute("SELECT COALESCE(tier, 'free') AS tier FROM teachers WHERE teacher_id = %s::uuid FOR UPDATE", (teacher_id,))
-    trow = cur.fetchone()
-    tier = (trow or {}).get("tier") or "free"
-    from src.lms_agents.config.pricing import TIERS
-    from src.lms_agents.config.feature_flags import billing_enabled
-    max_classes = (TIERS.get(tier) or TIERS["free"]).get("max_classes", 1)
-    if billing_enabled() and isinstance(max_classes, int) and max_classes >= 0:
-        cur.execute(
-            "SELECT COUNT(*) AS n FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL",
-            (teacher_id,),
-        )
-        if ((cur.fetchone() or {}).get("n") or 0) >= max_classes:
-            cur.close()
-            return JSONResponse(
-                {"error": f"Your plan allows {max_classes} class(es). Upgrade to Pro for unlimited classes.",
-                 "current_tier": tier, "max_classes": max_classes, "upgrade_to": "pro"},
-                status_code=402,
-            )
     class_id = str(uuid4())
     cur.execute(
         """INSERT INTO classes
@@ -106,7 +86,7 @@ async def list_classes(
     archive_filter = "" if include_archived else "AND c.archived_at IS NULL"
     cur.execute(
         f"""SELECT c.*, t.state_code, course.name AS course_name, course.subject AS course_subject,
-                (SELECT count(*) FROM assignments WHERE class_id = c.class_id) AS assignment_count,
+                (SELECT count(*) FROM assignment_class_uses WHERE class_id = c.class_id) AS assignment_count,
                 (SELECT count(*) FROM knowledge_sources WHERE class_id = c.class_id) AS upload_count,
                 (SELECT count(*) FROM videos WHERE class_id = c.class_id) AS video_count
             FROM classes c
@@ -131,7 +111,7 @@ async def get_class(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT c.*, t.state_code, course.name AS course_name, course.subject AS course_subject,
-                (SELECT count(*) FROM assignments WHERE class_id = c.class_id) AS assignment_count,
+                (SELECT count(*) FROM assignment_class_uses WHERE class_id = c.class_id) AS assignment_count,
                 (SELECT count(*) FROM knowledge_sources WHERE class_id = c.class_id) AS upload_count,
                 (SELECT count(*) FROM videos WHERE class_id = c.class_id) AS video_count
             FROM classes c

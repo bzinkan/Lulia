@@ -417,9 +417,8 @@ export default function GoogleSettings() {
                 subject: item.subject, school_year: schoolYear(),
               }),
             });
-          } catch (cause) {
-            const limit = /^API 402/.test(String(cause?.message)) ? ' Your plan does not allow another class.' : '';
-            throw new TeacherError(`Lulia could not make the class ${item.name.trim()}.${limit}${createdNames.length ? ` It made ${createdNames.join(', ')} first; open the course list again to finish.` : ''}`);
+          } catch {
+            throw new TeacherError(`Lulia could not make the class ${item.name.trim()}.${createdNames.length ? ` It made ${createdNames.join(', ')} first. Open the course list again to finish.` : ''}`);
           }
           if (!created?.class_id) throw new TeacherError(`Lulia could not make the class ${item.name.trim()}.`);
           for (const courseId of item.courseIds) createdIds.set(courseId, created.class_id);

@@ -1074,6 +1074,8 @@ def refine_assignment(
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     constraints = pack_constraints(grade, subject)
+    work_order.pop("prepared", None)
+    work_order.pop("accommodation_versions", None)
     model = choose_model(intent, content)
     client = client or crew._get_client()
     version = int(source.get("version") or 1)
@@ -1186,8 +1188,13 @@ def refine_assignment(
         "template_switch": intent.target_template if intent.switches_template else None,
         "key_check": key_check,
     }
+    # Changing print size, rearranging existing questions or removing one is free.
+    # New prompts, explanations and vocabulary are newly generated work.
+    new_text = any(new_content.get(field) and new_content.get(field) != content.get(field)
+                   for field in ("title", "instructions", "word_bank", "passage", "scaffolds"))
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
+        generated=bool(set(diff.touched) - same_answer or new_text),
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     count = len(new_content["questions"])

@@ -70,11 +70,9 @@ def _clean_courses(rows) -> list[dict]:
     return courses
 
 
-def save_courses(cur, teacher_id: str, rows, school_year: str, limit: int | None) -> None:
+def save_courses(cur, teacher_id: str, rows, school_year: str) -> None:
     """The caller locks the teacher row and commits the whole batch together."""
     courses = _clean_courses(rows)
-    cur.execute("SELECT COUNT(*) FROM classes WHERE teacher_id = %s AND archived_at IS NULL", (teacher_id,))
-    active_count = cur.fetchone()[0]
     for course in courses:
         cur.execute("""INSERT INTO teacher_courses (teacher_id, name, subject) VALUES (%s, %s, %s)
                        ON CONFLICT (teacher_id, lower(name)) DO NOTHING""",
@@ -109,9 +107,6 @@ def save_courses(cur, teacher_id: str, rows, school_year: str, limit: int | None
                 if grade_label(existing[0]) != grade:
                     raise HTTPException(409, f"{name}, {period} is already saved with a different grade.")
                 continue
-            if limit is not None and active_count >= limit:
-                raise HTTPException(402, f"Your plan includes {limit} active class(es). Each new period adds a class.")
             cur.execute("""INSERT INTO classes (teacher_id, course_id, name, subject, grade_level, period, school_year)
                            VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                         (teacher_id, course_id, f"{name} · {period}", subject, grade, period, school_year))
-            active_count += 1

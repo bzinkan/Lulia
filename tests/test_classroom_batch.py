@@ -49,6 +49,47 @@ def _setup(monkeypatch, *providers):
     return teacher, class_id, TestClient(app, headers=_auth(teacher))
 
 
+def test_same_material_can_be_drafted_and_published_in_a_reuse_destination(monkeypatch):
+    from src.lms_agents.tools import classroom_publication
+    from tests.test_scan_batches import _new_class
+
+    teacher, primary, client = _setup(monkeypatch)
+    tid = teacher["teacher_id"]
+    second, unrelated = _new_class(teacher), _new_class(teacher)
+    _link(teacher, second, "course-2", "Period 2")
+    _link(teacher, unrelated, "course-3", "Period 3")
+    aid = _sheet(teacher, primary, "Algebra", files={"activity_url": "https://lulia.test/activities/abc"})
+    response = client.post(f"/api/v1/assignments/{aid}/use-in-class", json={"class_id": second})
+    assert response.status_code == 200, response.text
+    route = f"{URL}/{aid}"
+    assert client.get(route).json()["course_ids"] == ["course-1"]
+    assert client.get(route, params={"class_id": second}).json()["course_ids"] == ["course-2"]
+    assert client.get(route, params={"class_id": unrelated}).status_code == 409
+    batch = client.get(URL, params={"assignment_id": aid, "class_id": second})
+    assert [c["id"] for c in batch.json()["courses"]] == ["course-2"]
+    posted = []
+
+    class Google:
+        async def json(self, method, url, **kwargs):
+            assert await self.check_current()
+            posted.append((method, url))
+            return {"id": "newdraft", "alternateLink": "https://classroom.google.com/c/course-2"}
+
+    async def api_for(*args, **kwargs):
+        return Google()
+
+    monkeypatch.setattr(sync, "api_for", api_for)
+    data = {"course_id": "course-2", "title": "Algebra", "attachment": "link", "version": 1}
+    assert client.post(route, json={**data, "course_id": "course-3"}).status_code == 409
+    for expected in ("created", "existing"):
+        result = client.post(route, json=data)
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == expected
+    assert posted == [("POST", f"{sync.CLASSROOM}/courses/course-2/courseWork")]
+    assert classroom_publication._context(tid, aid, "course-2", second, 1)["google_draft_id"] == "newdraft"
+    assert client.post(route + "/preview", json={"class_id": primary, "course_id": "course-2", "version": 1}).status_code in (403, 404)
+
+
 def _read(client, *ids):
     return client.get(URL, params=[("assignment_id", item) for item in ids])
 

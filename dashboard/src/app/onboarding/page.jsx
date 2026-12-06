@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { defaultClassName } from '@/lib/classNames.mjs';
 import {
-  GRADES, SUBJECTS, MAX_CLASSES, newRow, nextRow, rowName, sameNames, classesPayload, addLabel, nameList,
+  GRADES, SUBJECTS, newRow, nextRow, rowName, sameNames, classesPayload, addLabel, nameList,
 } from '@/lib/onboardingClasses.mjs';
 import { useAuth } from '@/components/AuthContext';
 import { US_STATES } from '@/lib/usStates';
@@ -229,14 +229,12 @@ export default function OnboardingPage() {
                 })}
               </ul>
 
-              <button type="button" onClick={() => setRows((now) => [...now, nextRow(now)])} disabled={rows.length >= MAX_CLASSES || busy}
+              <button type="button" onClick={() => setRows((now) => [...now, nextRow(now)])} disabled={busy}
                 className="ob-add mt-3">
                 <Plus className="w-4 h-4" aria-hidden="true" /> Add another class
               </button>
               <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-light, #A8A29E)' }}>
-                {rows.length >= MAX_CLASSES
-                  ? `That is ${MAX_CLASSES} classes. You can add more after setup.`
-                  : 'Lulia names each class for you. Type your own name if you like.'}
+                Lulia names each class for you. Type your own name if you like.
               </p>
 
               {error && <Err msg={error} />}

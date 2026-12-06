@@ -809,7 +809,7 @@ def store(work_order: dict, guide: dict, art: dict, assignment_id: str) -> str:
     qa = {"approved": bool(guide.get("checked")) and not guide.get("check_these"), "score": 100 if guide.get("checked") and not guide.get("check_these") else 80,
           "guide": {"checked": bool(guide.get("checked")), "check_these": guide.get("check_these") or []}}
     return _store_assignment(kept, content, {}, qa, {"student_html": "", "answer_key_html": render_guide(content, kept), "renderer": "python"},
-                             assignment_id=assignment_id)
+                             assignment_id=assignment_id, generated=True)
 
 
 def again(source: dict, *, change: str = "") -> dict:

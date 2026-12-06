@@ -15,6 +15,11 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 171 — Teacher credits and reuse across classes (2026-12-06)
+
+- Teachers on every plan can add all their K–8 classes or Studio periods, including when their balance is zero.
+- Each teacher sees one available credit balance. Generating a material uses its credit cost once. Teachers can use the same finished version and key in other periods for free, with separate dates, print records and grades.
+
 ## Phase 170 — High School Studio (2026-12-06)
 
 - Teachers can choose High School Studio during onboarding or opt in from Settings. Studio opens on courses and periods. Each period keeps its own class records, materials, planning and gradebook.

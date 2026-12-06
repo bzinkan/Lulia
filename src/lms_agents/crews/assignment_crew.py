@@ -2933,16 +2933,6 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     """Phase 4: persist + non-fatal post-hooks (class intel, generation history)
     + assemble the result dict (incl. accommodation versions). Mirrors the tail
     of run_assignment_crew."""
-    assignment_id = _store_assignment(
-        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
-        pedagogy_brief=pedagogy_brief,
-    )
-
-    # A draft Lulia prepared without being asked counts for nothing until it is kept.
-    if not work_order.get("prepared"):
-        record_made(work_order, assignment_id,
-                    [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")], content_output)
-
     result = {
         "assignment_id": assignment_id,
         "work_order_id": work_order.get("work_order_id"),
@@ -2963,9 +2953,10 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
         "accommodation_versions": [],
     }
 
-    # Accommodation versions (parity with run_assignment_crew) — only when the
-    # work order requests them; each becomes its own stored assignment row.
-    accommodation_profiles = work_order.get("accommodation_versions", [])
+    # Render variants before taking the wallet lock. The work and the price
+    # can then be published together, even when an accommodation fails to save.
+    variants = []
+    accommodation_profiles = work_order.get("accommodation_versions") or []
     if accommodation_profiles:
         from src.lms_agents.tools import slide_artwork, student_slide_lesson
         from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
@@ -2974,7 +2965,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
         theme = work_order.get("design_theme", "retro_earth")
         subject = work_order.get("subject", "")
         grade = work_order.get("grade_level", "")
-        for profile_id in accommodation_profiles:
+        for profile_id in dict.fromkeys(accommodation_profiles):
             # Pass teacher_id so teacher-custom accommodation profiles resolve
             # (get_profile only queries the custom DB table when teacher_id is given).
             profile = get_profile(profile_id, work_order.get("teacher_id"))
@@ -2994,21 +2985,38 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             version_rubric = rubric_output if keep_rubric else {}
             mod_student = render_python_view(template_id, modified, version_rubric, theme, False, work_order)
             mod_key = render_python_view(template_id, modified, version_rubric, theme, True, work_order)
-            mod_id = _store_assignment(
-                {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                modified, version_rubric, qa_output,
-                {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
-                pedagogy_brief=pedagogy_brief,
-            )
-            result["accommodation_versions"].append({
-                "profile_id": profile_id,
-                "profile_name": profile.get("name", profile_id),
-                "assignment_id": mod_id,
-                "question_count": len(modified.get("questions", [])),
-                "student_html": mod_student,
-                "answer_key_html": mod_key,
-            })
+            variants.append((profile_id, profile.get("name", profile_id), modified, version_rubric,
+                             {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"}))
 
+    if accommodation_profiles:
+        work_order = {**work_order, "accommodation_versions": [v[0] for v in variants]}
+    # A standalone material owns its transaction. A bundle shares one connection.
+    from contextlib import closing, nullcontext
+    with closing(get_connection()) if variants else nullcontext(None) as connection:
+        with connection if connection is not None else nullcontext():
+            if variants and assignment_id:
+                with connection.cursor() as cur:
+                    cur.execute("""SELECT status FROM assignments WHERE assignment_id=%s
+                                   AND teacher_id=%s FOR UPDATE""", (assignment_id, _require_teacher_id(work_order)))
+                    row = cur.fetchone()
+                    if row and row[0] in ("complete", "prepared"):
+                        return result
+            result["assignment_id"] = _store_assignment(
+                work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
+                pedagogy_brief=pedagogy_brief, generated=True, connection=connection,
+            )
+            for profile_id, name, modified, version_rubric, views in variants:
+                mod_id = _store_assignment(
+                    {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
+                    modified, version_rubric, qa_output, views, pedagogy_brief=pedagogy_brief, connection=connection,
+                )
+                result["accommodation_versions"].append({
+                    "profile_id": profile_id, "profile_name": name, "assignment_id": mod_id,
+                    "question_count": len(modified.get("questions", [])),
+                    "student_html": views["student_html"], "answer_key_html": views["answer_key_html"],
+                })
+    if not work_order.get("prepared"):
+        record_made(work_order, result["assignment_id"], result["standards_used"], content_output)
     return result
 
 
@@ -3187,79 +3195,10 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
             pedagogy_brief=brief_text,
         )
 
-    # Store in database. When assignment_id was passed (async path), this UPDATEs
-    # the pre-created 'generating' row to 'complete'; otherwise it INSERTs a new row.
-    assignment_id = _store_assignment(
-        work_order, content_output, rubric_output, qa_output, format_output, assignment_id=assignment_id,
-        pedagogy_brief=pedagogy_brief,
-    )
-
-    # A draft Lulia prepared without being asked counts for nothing until it is kept.
-    if not work_order.get("prepared"):
-        record_made(work_order, assignment_id,
-                    [s["code"] for s in curriculum_output.get("standards", []) if s.get("code")], content_output)
-
-    result = {
-        "assignment_id": assignment_id,
-        "work_order_id": work_order.get("work_order_id"),
-        "title": content_output.get("title", ""),
-        "template": work_order.get("output_template_id"),
-        "standards_used": [s["code"] for s in curriculum_output.get("standards", [])],
-        "question_count": len(content_output.get("questions", [])),
-        "qa_score": qa_output.get("score", 0),
-        "qa_approved": qa_output.get("approved", False),
-        "pedagogy_brief": pedagogy_brief,
-        "pedagogy_pack_id": (pedagogy_brief or {}).get("_pack_id"),
-        "content": content_output,
-        "rubric": rubric_output,
-        "qa_report": qa_output,
-        "student_html": format_output.get("student_html", ""),
-        "answer_key_html": format_output.get("answer_key_html", ""),
-        "status": "complete",
-        "accommodation_versions": [],
-    }
-
-    # Generate accommodation versions if requested
-    accommodation_profiles = work_order.get("accommodation_versions", [])
-    if accommodation_profiles:
-        from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
-
-        template_id = work_order.get("output_template_id", "worksheet")
-        theme = work_order.get("design_theme", "retro_earth")
-        subject = work_order.get("subject", "")
-        grade = work_order.get("grade_level", "")
-
-        for profile_id in accommodation_profiles:
-            # Pass teacher_id so teacher-custom accommodation profiles resolve
-            # (get_profile only queries the custom DB table when teacher_id is given).
-            profile = get_profile(profile_id, work_order.get("teacher_id"))
-            if not profile:
-                log.warning(f"[Accommodation] Profile not found: {profile_id}")
-                continue
-
-            log.info(f"[Accommodation] Generating {profile.get('name', profile_id)} version")
-            modified = apply_modifications(content_output, profile, subject, grade)
-            keep_rubric = modified.get("questions") == content_output.get("questions")
-            version_rubric = rubric_output if keep_rubric else {}
-            mod_student = render_python_view(template_id, modified, version_rubric, theme, False, work_order)
-            mod_key = render_python_view(template_id, modified, version_rubric, theme, True, work_order)
-
-            # Store as separate assignment
-            mod_id = _store_assignment(
-                {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                modified, version_rubric, qa_output,
-                {"student_html": mod_student, "answer_key_html": mod_key, "renderer": "python"},
-                pedagogy_brief=pedagogy_brief,
-            )
-            result["accommodation_versions"].append({
-                "profile_id": profile_id,
-                "profile_name": profile.get("name", profile_id),
-                "assignment_id": mod_id,
-                "question_count": len(modified.get("questions", [])),
-                "student_html": mod_student,
-                "answer_key_html": mod_key,
-            })
-
+    result = finalize_assignment(work_order, curriculum_output, content_output, rubric_output, qa_output,
+                                 format_output, assignment_id=assignment_id, pedagogy_brief=pedagogy_brief)
+    result["pedagogy_brief"] = pedagogy_brief
+    result["pedagogy_pack_id"] = (pedagogy_brief or {}).get("_pack_id")
     return result
 
 
@@ -3324,6 +3263,9 @@ def run_assignment_crew(work_order: dict, skip_format: bool = False, assignment_
     """Run the crew with llm_usage context attached (assignment_id when the async
     path pre-created the row, plus teacher and work_order ids) so every Claude
     call made for this artifact lands in `llm_usage` with its ids."""
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+
+    check_generation_funds(work_order)
     with usage_context(
         assignment_id=assignment_id,
         teacher_id=work_order.get("teacher_id"),
@@ -3387,20 +3329,18 @@ def create_pending_assignment(work_order: dict, *, assigned_date: str | None = N
 
 
 def mark_assignment_failed(assignment_id: str, error: str = "") -> None:
-    """Flip a pending assignment to 'failed' when the background crew raises,
-    so the polling client terminates instead of waiting out the timeout."""
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "UPDATE assignments SET status='failed', stage=NULL, file_paths=%s WHERE assignment_id=%s",
-            (Json({"error": (error or "")[:500]}), assignment_id),
-        )
-        conn.commit()
-        cur.close()
-        conn.close()
-    except Exception as e:
-        log.error(f"[Database] Could not mark assignment {assignment_id} failed: {e}")
+    """Fail a pending material and release any historical credit reservation together."""
+    from src.lms_agents.tools.credit_manager import refund_generation_charge
+    from src.lms_agents.tools.google_integration_sync import transaction
+
+    with transaction() as cur:
+        cur.execute("""UPDATE assignments SET status='failed', stage=NULL, file_paths=%s
+                       WHERE assignment_id=%s AND status='generating' RETURNING teacher_id""",
+                    (Json({"error": (error or "")[:500]}), assignment_id))
+        row = cur.fetchone()
+        if row:
+            refund_generation_charge(cur, str(row["teacher_id"]), assignment_id,
+                                     "assignment generation failed", reference_type="assignment")
 
 
 def _store_assignment(
@@ -3415,6 +3355,8 @@ def _store_assignment(
     source_assignment_id: str | None = None,
     pack_id: str | None = None,
     key_corrections: dict | None = None,
+    generated: bool = False,
+    connection=None,
 ) -> str:
     """Persist the completed assignment.
 
@@ -3435,7 +3377,7 @@ def _store_assignment(
         checked = ((qa_output.get("checks") or {}).get("video_evidence") or {}).get("pass")
         if _video_evidence_failed(qa_output) or (reference.get("sources") is not None and checked is not True):
             raise ValueError("The worksheet has a blocking issue with its video evidence or answers.")
-    conn = get_connection()
+    conn = connection if connection is not None else get_connection()
     cur = conn.cursor()
     is_update = assignment_id is not None
     if not is_update:
@@ -3454,7 +3396,19 @@ def _store_assignment(
     renderer = format_output.get("renderer") if isinstance(format_output, dict) else None
     source_assignment_id = source_assignment_id or work_order.get("source_assignment_id")
 
+    from src.lms_agents.tools.credit_manager import credits_enforced, debit_generated_material
+
     try:
+        if generated and credits_enforced() and not work_order.get("prepared"):
+            if is_update:
+                cur.execute("""SELECT status FROM assignments WHERE assignment_id=%s
+                               AND teacher_id=%s FOR UPDATE""", (assignment_id, _require_teacher_id(work_order)))
+                row = cur.fetchone()
+                if row and row[0] == "complete":
+                    return assignment_id
+                if not row or row[0] != "generating":
+                    raise ValueError("This material is no longer pending.")
+            debit_generated_material(cur, work_order, assignment_id)
         if is_update:
             cur.execute(
                 """UPDATE assignments
@@ -3519,13 +3473,17 @@ def _store_assignment(
                     source_assignment_id,
                 ),
             )
-        conn.commit()
+        if connection is None:
+            conn.commit()
         log.info(f"[Database] {'Updated' if is_update else 'Stored'} assignment {assignment_id}")
     except Exception as e:
-        conn.rollback()
+        if connection is None:
+            conn.rollback()
         log.error(f"[Database] Failed to store assignment: {e}")
+        raise
     finally:
         cur.close()
-        conn.close()
+        if connection is None:
+            conn.close()
 
     return assignment_id

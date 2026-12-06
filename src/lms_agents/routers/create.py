@@ -69,9 +69,9 @@ class TurnRequest(BaseModel):
 
 
 class SendRequest(BaseModel):
-    assignment_id: str
-    class_id: Optional[str] = None
-    assigned_date: Optional[str] = None     # YYYY-MM-DD
+    assignment_id: UUID
+    class_id: Optional[UUID] = None
+    assigned_date: Optional[date] = None
 
 
 @router.get("/threads")
@@ -210,7 +210,8 @@ async def send_to_class(
     """Put one of the thread's artifacts on a class (and a day)."""
     try:
         thread = orch.thread_detail(conn, teacher_id, str(thread_id))
-        return orch.send_artifact(conn, teacher_id, thread, req.assignment_id, req.class_id, req.assigned_date)
+        return orch.send_artifact(conn, teacher_id, thread, str(req.assignment_id),
+                                  str(req.class_id) if req.class_id else None, req.assigned_date)
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
         return JSONResponse({"error": str(exc)}, status_code=status)

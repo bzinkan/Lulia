@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from src.lms_agents.tools.credit_manager import InsufficientCredits
 from src.lms_agents.tools.db import check_database
 from src.lms_agents.tools.observability import (
     RequestIdMiddleware,
@@ -149,6 +150,12 @@ register_exception_handlers(app)
 # without importing `app` and creating a cycle.
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(InsufficientCredits)
+async def insufficient_credits(_request, exc: InsufficientCredits):
+    return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
+
 
 
 @app.get("/health")

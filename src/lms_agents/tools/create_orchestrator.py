@@ -477,6 +477,8 @@ def load_state_code(cur, teacher_id: str) -> str | None:
 
 ARTIFACT_COLUMNS = (
     "assignment_id, title, status, stage, output_template_id, version, source_assignment_id, "
+    "ARRAY(SELECT u.class_id::text FROM assignment_class_uses u WHERE u.assignment_id = assignments.assignment_id "
+    "AND u.class_id IS NOT NULL) AS used_class_ids, "
     "class_id, assigned_date, created_at, questions, file_paths, qa_report, design_theme, "
     "work_order->'browser_material'->>'selected_at' AS generation_started_at, "
     "work_order->>'delivery' AS delivery, work_order->>'deck_from' AS deck_from, work_order->>'level' AS level, "
@@ -522,6 +524,7 @@ def _artifact_summary(row: dict) -> dict:
         "level": sheet_level.clean(row.get("level")),
         "source_assignment_id": str(row["source_assignment_id"]) if row.get("source_assignment_id") else None,
         "class_id": str(row["class_id"]) if row.get("class_id") else None,
+        "used_class_ids": row.get("used_class_ids") or [],
         "assigned_date": row["assigned_date"].isoformat() if row.get("assigned_date") else None,
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
@@ -1573,8 +1576,13 @@ async def run_turn(
             sheet_level.apply(payload, (cls or {}).get("level"))         # the class's own (Phase 132)
             from src.lms_agents.routers.assignments import enqueue_generation
             from src.lms_agents.tools.launch_limits import DailyCapReached
+            from src.lms_agents.tools.credit_manager import InsufficientCredits
             try:
                 new_id = await enqueue_generation(payload)
+            except InsufficientCredits as exc:
+                reply = _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             except DailyCapReached as exc:
                 cards = also.get("cards") or None       # nothing fresh today, but these are ready now
                 more = "" if not cards else f" {len(cards)} ready-made sheet{'s match' if len(cards) > 1 else ' matches'}."
@@ -2107,6 +2115,12 @@ async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, 
             work_order["picture_notes"] = picture_notes
     except teacher_guide.GuideProblem as exc:
         return _message("lulia", str(exc), kind="info")
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds
+    work_order.pop("prepared", None)
+    try:
+        check_generation_funds(work_order)
+    except InsufficientCredits as exc:
+        return _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
     new_id = create_pending_assignment(work_order)
     try:
         await dispatch_generation(new_id, work_order)
@@ -2305,23 +2319,12 @@ def send_artifact(conn, teacher_id: str, thread: dict, assignment_id: str, class
     class's materials and calendar."""
     if assignment_id not in thread["artifact_ids"]:
         raise CreateError("That sheet is not part of this thread.")
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cls = load_class(cur, teacher_id, class_id or thread.get("class_id"))
-        if not cls:
-            raise CreateError("Pick a class first.")
-        cur.execute(
-            "UPDATE assignments SET class_id = %s::uuid, assigned_date = %s "
-            "WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid",
-            (str(cls["class_id"]), assigned_date, str(assignment_id), str(teacher_id)),
-        )
-        if cur.rowcount == 0:
-            raise CreateError("Assignment not found")
-        conn.commit()
-        record_event("send", assignment_id=assignment_id, teacher_id=teacher_id, conn=conn,
-                     class_id=str(cls["class_id"]), assigned_date=assigned_date)
-        summary = load_artifacts(cur, teacher_id, [assignment_id]).get(str(assignment_id))
-    finally:
-        cur.close()
-    return {"assignment_id": str(assignment_id), "class_id": str(cls["class_id"]), "class_name": cls.get("name"),
-            "assigned_date": assigned_date, "artifact": summary}
+    from src.lms_agents.tools.assignment_reuse import use_in_class
+
+    target = class_id or thread.get("class_id")
+    if not target:
+        raise CreateError("Pick a class first.")
+    result = use_in_class(conn, teacher_id, assignment_id, target, assigned_date)
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        result["artifact"] = load_artifacts(cur, teacher_id, [assignment_id]).get(str(assignment_id))
+    return result

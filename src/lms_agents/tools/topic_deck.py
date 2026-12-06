@@ -304,7 +304,7 @@ def store(work_order: dict, content: dict, report: dict, cover: str, assignment_
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
     kept = {**work_order, "question_count": len(content["questions"]), "design_theme": theme}
     return crew._store_assignment(kept, content, rubric, report_of(report, slides), views_for(content, rubric, theme),
-                                  assignment_id=assignment_id, pack_id=constraints.get("pack_id"))
+                                  assignment_id=assignment_id, generated=True, pack_id=constraints.get("pack_id"))
 
 
 _COUNT = re.compile(r"\b(\d{1,2})[\s-]*(?:google\s+|power\s*point\s+|teaching\s+)?(?:slides?|pages?)\b", re.I)

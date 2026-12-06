@@ -83,7 +83,6 @@ def test_names_are_tidied_and_the_grade_is_held_to_the_list():
     ([{"name": " ", "subject": "Science", "grade_level": "5"}], "needs a name"),
     ([{"name": "Science", "subject": "Science", "grade_level": "5"},
       {"name": "science", "subject": "Science", "grade_level": "6"}], "Two classes are named"),
-    ([{"name": f"Class {n}", "subject": "Science", "grade_level": "5"} for n in range(9)], "up to 8"),
 ])
 def test_a_list_that_cannot_be_saved_is_refused_in_plain_words(rows, words):
     with pytest.raises(HTTPException) as refused:
@@ -119,13 +118,20 @@ def test_a_list_with_one_bad_row_adds_nothing(client, teacher):
     assert _names(teacher["id"]) == []
 
 
-def test_the_plan_limit_holds_once_billing_is_on(client, teacher, monkeypatch):
-    monkeypatch.setattr(onboarding, "class_limit", lambda cur, teacher_id: 1)
-    res = _save(client, teacher, FOUR[:2])
-    assert res.status_code == 402
-    assert "includes 1 class" in res.json()["detail"]
-    assert _names(teacher["id"]) == []
-    assert _save(client, teacher, FOUR[:1]).status_code == 200
+def test_free_teacher_can_add_all_classes_with_billing_enabled(client, teacher, monkeypatch):
+    monkeypatch.setenv("LULIA_BILLING_ENABLED", "1")
+    _sql("UPDATE teachers SET tier='free', credit_balance=0, credits_purchased=0 WHERE teacher_id=%s", (teacher["id"],))
+    rows = [{"name": f"Class {n}", "subject": "Science", "grade_level": "5"} for n in range(10)]
+    res = _save(client, teacher, rows)
+    assert res.status_code == 200, res.text
+    assert len(res.json()["created"]) == 10
+    extra = client.post("/api/v1/classes/", headers=teacher["headers"], json={
+        **rows[0], "teacher_id": teacher["id"], "name": "After onboarding", "school_year": "2026-2027",
+    })
+    assert extra.status_code == 200, extra.text
+    assert len(_names(teacher["id"])) == 11
+    assert client.get("/api/v1/billing/me", headers=teacher["headers"]).json()["max_classes"] == -1
+    assert _sql("SELECT credit_balance, credits_purchased FROM teachers WHERE teacher_id=%s", (teacher["id"],)) == (0, 0)
 
 
 def test_one_teacher_never_adds_a_class_to_another(client, teacher):
@@ -208,16 +214,17 @@ def test_studio_retries_preserve_courses_periods_and_existing_class_ids(client, 
     assert client.get(f"/api/v1/classes/{class_id}", headers=teacher["headers"]).json()["course_name"] == "Algebra 1"
 
 
-def test_existing_course_and_period_count_once_against_the_limit(client, teacher, monkeypatch):
+def test_free_teacher_can_save_every_period_with_billing_enabled(client, teacher, monkeypatch):
+    monkeypatch.setenv("LULIA_BILLING_ENABLED", "1")
+    _sql("UPDATE teachers SET tier='free', credit_balance=0, credits_purchased=0 WHERE teacher_id=%s", (teacher["id"],))
     _studio(client, teacher)
-    monkeypatch.setattr(onboarding, "class_limit", lambda cur, tid: 1)
-    rejected = _step(client, teacher, "studio_courses", {"courses": [_course(P2, P4)]})
-    assert rejected.status_code == 402
-    assert _sql("SELECT count(*) FROM teacher_courses WHERE teacher_id=%s", (teacher["id"],)) == (0,)
-    assert _names(teacher["id"]) == []
+    periods = [{"period": f"Period {n}", "grade_level": "9"} for n in range(1, 10)]
     for _ in range(2):
-        assert _step(client, teacher, "studio_courses", {"courses": [_course(P2)]}).status_code == 200
-    assert len(_names(teacher["id"])) == 1
+        response = _step(client, teacher, "studio_courses", {"courses": [_course(*periods), _course(P4, name="Geometry")]})
+        assert response.status_code == 200, response.text
+    assert len(_names(teacher["id"])) == 10
+    assert _sql("SELECT count(*) FROM teacher_courses WHERE teacher_id=%s", (teacher["id"],)) == (2,)
+    assert _sql("SELECT credit_balance, credits_purchased FROM teachers WHERE teacher_id=%s", (teacher["id"],)) == (0, 0)
 
 
 def test_concurrent_studio_retries_do_not_duplicate_periods(client, teacher):
