@@ -1,0 +1,264 @@
+# High school: the plan
+
+Nine worksheets made on 2026-12-05 are the baseline for Brian's High School Academic Studio proposal. This roadmap was revised on 2026-12-06. Both teacher reviews are pending.
+
+## The goal
+
+A high school teacher can ask Lulia for a sheet in Algebra 1, Geometry or Biology and hand it out without fixing it first. Everything else in this plan (courses, periods, grading) comes after that is true and a high school teacher has said so.
+
+It stays one app. A class's grade already picks the sheet's look and its pedagogy pack; high school is the same switch carried further, never a second menu or a second product.
+
+Three rules for choosing work, the same as in `NEXT_STEPS_PLAN.md`:
+
+1. Does it remove a kind of work from a teacher's week?
+2. Could a chat app do it as well? Then it is table stakes, not a reason to pay.
+3. Is there a cheaper way to find out than building it? Do that first.
+
+One more for this plan: **work that also helps grades 6 to 8 goes first.** Brian teaches 5th and 6th, so it can be tried in his room, and it is not a detour from proving K-8.
+
+## Where things stand
+
+The sample set came through Create's own route at commit `dabc355`, using production's models and one message per sheet. Three sheets are for Algebra 1 (grade 9), three for Geometry and three for Biology (grade 10). They cost 61 cents in all and took 69 to 167 seconds each. The [sample inventory](../review_set/high_school/README.md) and linked packets are available in Brian's local checkout.
+
+| | State |
+|---|---|
+| Classes for grades 9 to 12 | Work today. Four 9-12 pedagogy packs, the field notes look for grades 7-9 and the academic look for 10-12 (Phase 87). |
+| Writing and keys | All nine passed automated QA on the first try. Claude reviewed 90 key answers and reported no wrong answers. The subject teachers will judge accuracy against the printed questions, grade level, and classroom readiness. |
+| Standards | All six math sheets and two of the three Biology sheets received Ohio codes. Sheet 07 on mitosis received none. Short imported headings such as “Cellular processes” are one possible explanation. The Biology review will identify which high-school expectation, if any, the sheet assesses. |
+| Math on the page | Typed, and two different ways: `y = 1/2(x + 1)^2 - 1` on one sheet, x² on another. The quadratic formula is one line of text. `6CO2 + 6H2O` has no subscripts. |
+| Line breaks | Lost. A system prints as `y = x + 1 y = -x + 5`; choices A, B, C run into the question. |
+| Graphs | Blank grids: no numbers, half the page wide, two to a page (6 pages for 10 questions). The key prints the same empty grid and never draws the graph. The grid can draw points and straight lines, not curves. |
+| Geometry | Ten proofs and ten circle problems with no figure. The trig sheet draws triangles; on one, the side labels contradict the key, and the checker called it minor. |
+| Room to work | One line under a proof or a quadratic formula problem. Proofs print two across. |
+| Biology drawings | Word boxes with arrows. No cell drawings, no Punnett square on the Punnett square sheet. |
+| The course | Unknown to Lulia. The header says "Grade 9 · Math". Curriculum would offer the Algebra 1 class all 173 high school math standards in 21 units (vectors and matrices included), and the Biology class 214 standards in 35 units from seven science courses. |
+| One plan for several periods | Not there. Each period is a class with its own week. One sheet can already be printed for several classes, and a mixed scanned stack sorts itself (Phase 54). |
+| Grading multi-step work | Part credit exists (full, partial, none; two-part questions in halves). Reading lines of handwritten algebra has never been measured. |
+
+Sizes below: **S** is part of one phase, **M** is one phase, **L** is several.
+
+## Early teacher review of the original nine sheets and keys
+
+Brian gives one high-school math teacher sheets 01–06 (Algebra 1 and Geometry) and one Biology teacher sheets 07–09. Give each teacher both the [student copies](../review_set/high_school/PRINT_student_copies.pdf) and the [matching answer keys](../review_set/high_school/PRINT_answer_keys.pdf). The sheet numbers appear on both packets. Have teachers mark the pages before showing them QA scores, proposed fixes, or mockups.
+
+Ask, **“Would you hand this out tomorrow as printed? What would you have to fix first?”** Record one row per sheet using the fields below. For Biology 07, also record the high-school expectation the questions assess, or the prerequisite the teacher would use them to review.
+
+| Sheet and topic | Would hand out as printed? | Course-level, prerequisite review, or unsuitable? | Is the key accurate for the printed questions? | First page or question to change | Edit the teacher would have to make |
+|---|---|---|---|---|---|
+| 01 · Graphing quadratics in vertex form | | | | | |
+| 02 · Systems of linear equations | | | | | |
+| 03 · Quadratic formula | | | | | |
+| 04 · Triangle congruence proofs | | | | | |
+| 05 · Right-triangle trigonometry | | | | | |
+| 06 · Inscribed angles and arcs | | | | | |
+| 07 · Mitosis and the cell cycle | | | | | |
+| 08 · Punnett squares | | | | | |
+| 09 · Photosynthesis and cellular respiration | | | | | |
+
+After the worksheet review, show the math teacher Gemini's Course Hub. Ask whether copying an approved week to selected periods would save enough prep, or whether later edits must also reach those periods. Record the answer under Build 7. The local mockup is `%USERPROFILE%\.gemini\antigravity\scratch\lulia-gemini-lab\ui_mockups\hs_1_course_hub.html`.
+
+Confirmed print fixes and the eight untried outputs can start while Brian lines up reviewers. Use their marked pages to prioritize the larger graph, geometry, and Biology builds. Keep this first set of nine verdicts for comparison at Gate A.
+
+## Part 1: small fixes
+
+Start with confirmed print defects that also cost grades 6–8 teaching time. Use stored sheets for rendering changes and fresh Create runs for fixes 6, 7, 9, 11 and 12. The checks below cover both.
+
+| # | Fix | Today | Where it changes | Helps 6-8 |
+|---|---|---|---|---|
+| 1 | Keep line breaks | Sheet 02 Q1 stores two equations on separate lines. The page runs them together. | Preserve authored breaks in stems and worked steps through the template and export text paths. Each equation gets its own line in the PDF and Word copy. | Yes |
+| 2 | Choices on their own lines | Some choices come from an options list. Sheet 06 Q1 already has A, B and C in the stem with no such list. | Lay out both forms with one choice per line. Preserve the structured options for interactive use, existing picture choices, and ordinary prose. | Yes |
+| 3 | Numbers on the grid | No tick numbers, no x or y. | `visual_renderer._render_coordinate_grid`. | Yes |
+| 4 | Grids that use the page | Ten grids take six pages. | Size graph-only items two across when the numbered grid supplies the workspace. Keep the axes legible at print size. | Yes |
+| 5 | Room to work without asking | Proofs and quadratic-formula problems got a single answer line. The fractions layout gave the Punnett sheet work boxes. | Use the content to select `layout.work_space` (decision 33). In grades 6–12, give a proof, multi-step calculation, or written justification a full-width work area, including when it follows a graph. A short response read from the grid can stay beside it. | Yes |
+| 6 | The key shows points and straight lines | The systems key repeats the student's empty grid. | Have the writer supply `answer_points` and `answer_lines` on a `coordinate_grid`. Draw them on the key through `reveal`. Include the fields in the schema, `printed_view`, and judge's checks. Build 1 supplies curves. | Yes |
+| 7 | One way to write math, for now | Carets on one sheet, x² on the next. | The writer is told: x², `(1/2)(x + 1)²`, subscripts in chemical formulas. Code tidies `^2` and `^3`, and a closed list of formulas (CO₂, H₂O, O₂, C₆H₁₂O₆). Never a blanket rule: "G1 phase" must stay G1. | Yes |
+| 8 | Triangle labels and orientation | Sheet 05 Q1 prints AC opposite A while the key says BC. The stored figure mixes vertex letters and an angle measure. The writer and page also use opposite y directions. | Keep vertex names distinct from angle annotations and numeric side lengths. Derive named edges from their endpoints and map y upward. For the old figure check that BC is printed opposite A, the right-angle mark is at the right vertex, and numeric lengths on Q2 survive. Flag inconsistent labels. | Yes |
+| 9 | A Punnett square | None. | A new `punnett_square` drawing: the parents' alleles on the edges, empty boxes for the student, filled on the key. Schema, `printed_view`, the judge's list, the refiner. Needs fresh sheets. | Grade 7-8 science |
+| 10 | Diagram labels that do not break mid-word | "Light-dependen / t reactions". | `mermaid_renderer`: Lulia breaks long labels at spaces and hyphens itself. | Yes |
+| 11 | Name the course, and sin, cos, tan | "Grade 9 · Math". The student copy writes "sine A"; the key writes sin. | `sheet_looks._eyebrow`: for grades 9 to 12 the class's name is the line over the title until Part 2's course field exists. Find why the student copy spells the ratios out, and let 9-12 abbreviate. | No |
+| 12 | Grade-level science reasoning and plausible data | Sheet 09 Q6 asks for 8 − 2. Q7 gives 3 mg CO₂ per mg of glucose, more than complete respiration of that glucose can yield (about 1.47 mg). QA flagged the error as minor and approved the sheet. Q8 already asks for a claim supported by values. | Give the science writer and checker two independent tests. The task should require reasoning appropriate to the course, and the numbers, units, and key should support a scientifically defensible conclusion. Use Q7 to test that a confirmed contradiction triggers revision. | No |
+
+### How to verify Part 1
+
+- **Stored student and key PDFs.** Render the nine saved assignments on the base and candidate revisions with identical inputs and original work orders. Compare the visible text and pages at print size. Check equation and choice breaks (1–2), numbered axes and the ten-question graphing sheet's three-page maximum (3–4), writing space for calculations and proofs (5), notation and triangle labels (7–8), and whole diagram labels (10). On sheet 02, compare an item solved on the grid with one requiring written substitution. Check sheet 09's chemical subscripts and that “G1 phase” stays intact.
+- **Fresh Create downloads.** Use the normal Create flow. For an ordinary worksheet, save the student PDF through the class print dialog and download the teacher key. For 6, graph a system on blank numbered student axes and check both lines and their intersection on the key. For 7 and 11, compare notation, trig abbreviations, and the course header across copies. For 9, check the parents' alleles, empty student cells, and filled key. For 12, check both the reasoning and the physical meaning of the data, then rescore the saved Q7 defect and a scientifically valid control. Inspect the returned QA verdict as well as the printed page.
+- **Exports.** Open a Word copy of sheet 02 Q1 and sheet 06 Q1. Each equation and each lettered choice should occupy its own line. Check the corresponding content in PowerPoint and the affected Google Docs and Slides exports. On a Google Form made from a quiz with structured options, each choice should appear once, with its original answer mapping. Include a picture-choice question and a quiz with choices beside a visual.
+- **K–5 baseline.** Compare the 24 stored printable sheet fixtures on both revisions, using identical content, template, theme, work order, and available rubric inputs. Check page count, visible text, and placement, including picture choices and numeric polygon labels. The four decks are separate fixtures. The old sheet JSON omits the separate rubric, which can also affect points on a student quiz. If matching rubric records are unavailable, report which historical key or point comparisons could not be verified.
+
+### Not tried yet
+
+Before Gate A, try these eight outputs for the Algebra 1 class through their normal teacher entry points. For each, record the input or action, what the teacher received, and the page, slide, or screen and steps that reproduce any defect. Mark an output checked only after inspecting it.
+
+- [ ] Quiz and its key
+- [ ] Teaching slides
+- [ ] Student slides
+- [ ] Study guide
+- [ ] Exit ticket
+- [ ] Teacher guide
+- [ ] Next Week preview
+- [ ] Curriculum generation for one unit
+
+Seen on the nine sheets and not planned, because they are small: every question on the Punnett sheet opens with the same sentence; the cycle diagram on sheet 07 draws its return arrow oddly.
+
+## Part 2: builds
+
+Builds 1–3 precede Gate A. Their numbers identify the work. Choose their order from the edits the math and Biology teachers say they would have to make.
+
+### Build 1. Graphs of functions (M)
+
+The grid learns curves. The writer never sends a formula for code to work out: it picks a family from a closed list and gives numbers (linear: slope and intercept; quadratic: a, h, k; then absolute value, exponential, square root), and code draws the curve, the vertex, the intercepts and the axis of symmetry it is asked to mark. A shaded side for inequalities. A "graph it yourself" question keeps an empty numbered grid for the student and the curve on the key only.
+
+- Same rules as every drawing (decision 21): structured JSON in, inline SVG out, restyled only through the look hooks, pictures in Word and PowerPoint for free.
+- Helps grade 8 (linear functions) at once.
+- **Print check.** Generate the topics of sheets 01 and 02 through Create and download both PDFs. For a graph-it-yourself quadratic such as `y = −2(x − 3)² + 8`, the student gets numbered axes with room to draw. The key plots the curve from the same parameters, with vertex (3, 8) and x-intercepts (1, 0) and (5, 0). Check these on the printed scale. On the systems sheet, check that the drawn intersection agrees with the worked solution.
+
+### Build 2. Geometry figures (L, in three pieces)
+
+1. **Triangles.** Sides and angles given as numbers; code works out the shape to scale. Tick marks for equal sides, arcs for equal angles, the right-angle box, two triangles side by side for congruence. Side names always come from the corners.
+2. **Circles.** Points placed by angle, chords, radii, a tangent, central and inscribed angles, the arc between two points.
+3. **Lines.** Two lines crossed by a third, segments that cross at a point.
+
+Then the checker learns that a geometry question which names a figure and prints none goes back (`_detect_missing_visuals`, a fixed rule). Not before: the writer cannot draw them yet.
+
+- **Done when:** sheets 04, 05 and 06 made again have a figure wherever a teacher would draw one, and no figure contradicts its key.
+
+### Build 3. Biology drawings (M, then ongoing)
+
+The diagram library grows the way it was built in Phase 48: drawn once, offline, looked at by a person, each part's anchor placed by hand, labels drawn by code. First six, chosen for the Biology sheets above: animal cell, the phases of mitosis as a strip, DNA, the cell membrane, a chloroplast, a mitochondrion. Phase 48 cost about 30 cents a drawing.
+
+Gemini's lab reports placing anchors automatically for two drawings. That is its own report, not checked. If it is tried, a person still looks at every anchor before a drawing is kept.
+
+- **Done when:** sheets 07 and 09 made again use a real drawing where they now print word boxes.
+
+### Gate A — teacher review of regenerated sheets and keys
+
+After Part 1 and Builds 1–3, generate fresh worksheets on all nine original topics through Create. Use the same class settings and request wording as the baseline. Download and print each student PDF and its matching key. Keep these nine pairs separate from the originals.
+
+Invite the same math and Biology teachers where possible, with the same subject split and the same review questions. Have them mark the new pairs first. Then compare the two verdicts for each topic and record which edits disappeared, which are still needed, and which problems are new. A fresh question may differ from the original, so compare the teacher's work at the topic level.
+
+Stop here for Brian's decision. He uses the comparison to decide whether to revisit a fix, proceed to any of Builds 4–8, or wait for the K–8 pilot.
+
+### Build 4. Typeset math (L)
+
+Needed from Algebra 2 on: stacked fractions, a radical over an expression, rational expressions. Algebra 1, Geometry and Biology can live on Part 1's fix 7 until then.
+
+- **How math is stored:** inside the question's words, between markers, in a small set of LaTeX. Everything else about the content JSON stays as it is (decision 27).
+- **One function turns it into what each place needs:** typeset for the page and the PDF, plain text (x², √) for a Google Form, a game read aloud and the grader, a picture for Word, PowerPoint and Slides, the way drawings already travel (`visual_images`).
+- **A short trial first** to choose the engine: KaTeX bundled and hash-checked in the Docker image the way Mermaid is, or MathML that the PDF's browser prints by itself. Judged on the printed page, on speed, and on whether one engine can also make the pictures. Look the current tools up then; do not trust memory.
+- **Everything it touches:** the writer's schema and the refine prompt, the sheet editor (how a teacher types math), `printed_view` for the checker, the grading key, Word, PowerPoint, Google Docs, Slides and Forms, student slides, teaching slides, the teacher guide's `equation_check`.
+
+The size is in that list, not in the PDF.
+
+### Build 5. A course (M to L)
+
+A class gets a course ("Algebra 1"), and Curriculum, Next Week and the year plan use that course's standards and no others.
+
+- **What the data gives.** Ohio's high school math is one block of 2,656 rows, grouped by Common Core's categories. No row names a course; about a fifth of the standards carry Ohio's own course marks (A1, G, A2) in their wording. Ohio's science is partly grouped by course already: Biology's four topics, Physics, Physical Geology and Environmental Science are there to read.
+- **So:** science courses come from the state's own groups where they exist. Math courses need a list Lulia keeps (which standards are Algebra 1), shown to the teacher to change, never hidden. A teacher's own units (decision 48) and an uploaded pacing guide already work and stay the way to say "my course is different".
+- Some imported Ohio Biology standards contain only short headings. Compare the full state elaboration and the Biology teacher's judgment on sheet 07 before changing the matcher. Use a code when the questions assess its expectation. A prerequisite review may reasonably have no high-school match. Ohio introduces mitosis in grade 6. [Ohio science standards, 6.LS.2](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf#page=147)
+- The header, the sheet's footer and the gradebook say the course.
+- **Done when:** an Algebra 1 class opens Curriculum and sees Algebra 1, can build a full year, and the year plan (Phase 164) lays it out.
+
+### Build 6. Academic Studio: the words and the look (S to M)
+
+When the open class is grades 9 to 12, Lulia says Bell ringer, Problem set and Lab where it says Warm-up and Worksheet (`lib/materialKinds.mjs` and `class_materials.kind_of` are the one place kinds are named), and the dashboard wears a quieter version of Retro Earth. Same menu, same pages.
+
+Gemini's STEM preview shows one hand-authored curve. Its SymPy and QA badges illustrate a proposed workflow. It also opens with On-Level selected while the Honors extension is visible. When section variants are offered, test the initial selection and a switch in both directions. The student sheet, key, and downloaded copies must all match the selected On-Level or Honors version.
+
+### Build 7. One plan for several periods (L)
+
+- **Early Course Hub feedback (pending).** Record the math teacher's answer about copying a week versus keeping later edits linked, plus one example from their own periods. The mockup's print and sync buttons illustrate the idea. Measure the value by the prep this teacher could reuse.
+- **First step (M):** "Use this week for my other periods". The approved week and its sheets are shared with the teacher's other classes of the same course. Each class keeps its own check-in, calendar, prints and gradebook, so a period that falls behind drifts by itself. Printing and scanning already cope: one sheet prints for several classes, and the code on each paper says whose it is.
+- **Later, only if teachers ask:** classes that stay linked, so a change to the plan reaches every period.
+- **Acceptance case.** Copy an approved week to selected periods, then postpone Tuesday's lesson to Wednesday in one period after an assembly. Verify the other periods keep their dates, the Honors section gets its intended materials, and each class keeps its own prints, check-ins, and grades.
+- A sixth grade teacher with three math periods needs this as much as a high school teacher.
+- **Open:** with billing on, plans count classes (Free allows one). A teacher with five periods must not pay five times.
+
+### Build 8. Grading multi-step work (L, measured first)
+
+1. **Measure before building anything.** Run `scripts/grader_bakeoff.py` on real handwritten algebra with marks supplied by a high-school teacher. Include valid alternative methods, partially correct work, and ambiguous handwriting. Count wrong grades that pass without a flag first (decision 38). Compare credit and flags against the teacher's marks. If the reader cannot read worked algebra reliably, stop here.
+2. **A question in rows.** The key gives a multi-step question its steps and their points. The judge marks each row full, partial or none; code adds them up. A model never picks a score (decision 38), and every paper is a draft until the teacher approves it (decision 40).
+3. **Review shows the rows** beside the scan and uses the existing teacher approval flow. Change a row's points, then verify that the displayed total, approval action, and saved grade all agree before moving to the next paper. Gemini's demo updates the total while its approval button still says 4.5/6. Its confidence percentages and “38 quizzes in four minutes” are illustrative. Measure review time on teacher-marked papers once the accuracy check passes.
+
+## Later, and not in this plan
+
+- Canvas and Schoology for grades out: each is a row in `school_gradebook.SYSTEMS` (decision 55), when a teacher who uses one asks.
+- Lab reports, document-based questions and essay rubrics. The old `lab_report` and `lab_activity` templates exist but Create does not offer them and they do not wear the grade looks.
+- High school English and social studies. They need real passages and primary sources, which is its own problem.
+- Chemistry structures, circuit diagrams, free-body diagrams: each its own library, after Biology.
+- Checking keys with SymPy. Claude's review of 90 answers and the mockup's verification badge do not establish the value of a symbolic checker. Revisit if teacher-marked examples show algebraic errors it could catch.
+- A Gemini model as the checker. Lulia's rule is to measure a judge on stored and broken sheets before moving it (decision 35), and a change of provider for one role is Brian's decision (decision 1).
+
+## What it costs to find out
+
+| Step | Cost |
+|---|---|
+| The sample set | 61 cents (done) |
+| Early teacher review and offline rerenders | Existing content and keys. No model charge. Allow time for printing and for both teachers to mark their subjects. |
+| Fresh sheets after each build | Estimated at about 7 cents a sheet from the original nine |
+| Eight untried outputs | Rough estimate of 50 cents. Record actual usage by output. |
+| Six Biology drawings | Estimated at about $2 using Phase 48's price |
+| Gate A | Estimated under $1 for the nine regenerated worksheets, plus printing and the teachers' second review |
+
+## For whoever builds this
+
+Written so another agent or a person can start without the conversation this plan came from.
+
+**Rules**
+
+- Read `CLAUDE.md` first. Decisions 21, 27, 28, 33, 34 and 35 bind every fix in Part 1: drawings are structured JSON drawn by code, a look reaches a drawing only through CSS, layout is a function of the content, a new field needs its schema line and its place in `printed_view` and the judge's list, and a mechanical defect is a fixed rule.
+- Work in a new worktree from `origin/main`. `C:\GitHub\lulia` is behind `origin/main` and holds other sessions' uncommitted files: do not switch its branch, pull into it or commit there. This plan was written there as an untracked file; copy it into your branch.
+- The repository is public. Open a pull request; never push to `main`. Brian starts every release himself.
+- Each phase gets tests in `tests/`, a row in `CLAUDE.md`'s phase table and an entry in `CHANGELOG.md`. Take the next free phase number from `CHANGELOG.md` when you start (167 was the newest on 2026-12-05).
+- Do not write to the main local database (`lulia-db-1`; it is at alembic 0018 and its API is stopped). Leave the other running stacks alone (`lulia-ci-plan-*`, `lulia-browser-preview-091-*`).
+- A change to the checker is measured before it is trusted: `scripts/rescore_stored_sheets.py`, normal and `--broken`.
+- Use the early teacher review to prioritize Builds 1–3. **Stop at Gate A** for Brian's decision on the regenerated pairs and the later builds.
+
+**Where the evidence is** (on Brian's machine; `review_set/` is not in git)
+
+`C:\GitHub\lulia\review_set\high_school\` holds the inventory, two original packets, individual sheets, page pictures, tools, and `data/NN_*.json`. Each data file holds the request and assignment, including the content, rubric in `answer_key`, work order, QA report, template ID, and stored HTML.
+
+Treat the original packets, JSON and tools as read-only inputs. Before a new run, verify the designated Toshiba D: volume's identity, availability, and health. Use the project's D: output directory, or a new dated run directory under `D:\Codex\Outputs\` for standalone artifacts. Put new packets, page pictures, review notes, logs and temporary staging there. If the drive is unavailable or unsuitable, pause the run.
+
+**Printing a stored sheet again (no model, no cost)**
+
+For each high-school assignment, call `assignment_crew.render_python_view` with its template, content, stored rubric, theme, and original work order (decision 34). Pass `False` for the student view and `True` for the key. Feed each resulting HTML string to `assignment_pdf.html_to_pdf_bytes`. Use PyMuPDF to count and inspect pages. Downloading an older assignment can return a cached PDF or convert its persisted HTML, so it cannot verify a renderer change. For K–5, use the matched-input checks above and the original PDFs in `review_set/sheets/` for visual reference.
+
+**Making fresh sheets (about 7 cents each)**
+
+The locally saved `review_set/high_school/tools/compose.hs.yml` recipe was assembled after the sample run. It has yet to be verified end to end in that form. Before generation, check its worktree mounts, port, isolated service names, and D: staging. Point host copies and packaging at the new run directory. The recipe's relative `./raw/` would otherwise write into the current directory.
+
+In the isolated stack, `load_shared_data.sh` reads shared standards and passages from the main database and writes to the disposable database. The worksheet driver (`hs_driver.py`, actions `start`, `status`, `collect`) creates a test teacher and three classes, submits the nine original worksheet requests through `POST /create/turns`, and collects their plain PDFs. Check that all nine completed and both variants were saved for each. Exercise the class print dialog separately for the student-facing check. Use the eight checklist items' own entry points for those outputs. Run `hs_package.py` from the D: run directory with its `raw/` inputs there, and give `hs_pages.py` a D: output directory.
+
+**The places in the code** (main at dabc355)
+
+| Fix | Place |
+|---|---|
+| 1 | `tools/template_renderer.py`, including `_q_block` and the worked example. For Word, inspect `_text` and question paragraphs in `tools/assignment_docx.py`. |
+| 2 | `crews/assignment_crew.py` folds structured choices in `fold_unprinted_options`. Also cover the stem rendering path for inline choices such as sheet 06 Q1. `tools/google_exports.py` strips the old folded suffix in `form_plan`. Extend the existing cases in `tests/test_qa_checker.py` and `tests/test_file_quiz.py`. |
+| 3, 6 | `tools/visual_renderer.py`: `_render_coordinate_grid` (1081), `KEY_REVEAL_TYPES` and `for_answer_key` (2961) |
+| 4, 5 | `tools/template_renderer.py`: `two_column` (814), `page_layout` and `WORK_SPACES` (722-760). The accidental work box is `tools/fraction_worksheet.py` `WORK_SPACE`, reached from `render_worksheet` |
+| 7 | A tidy step beside `fold_unprinted_options`; the writer's schema block in `run_content_agent` |
+| 8 | `tools/visual_renderer.py` draws labels in `_render_polygon`. Cover vertex identity and angle/length labels in its inputs, and check for contradictory named edges alongside the fixed rules in `crews/assignment_crew.py`. |
+| 9 | A new type in `visual_renderer`'s renderer table; `printed_view` (506); `assignment_refiner`'s schema and checks |
+| 10 | `tools/mermaid_renderer.py`: `_esc` and `_node_labels` |
+| 11 | `tools/sheet_looks.py`: `_eyebrow` (253); `config/pedagogy_packs/subjects/g912_math.yaml` lines 276-281 list "sine" and "cosine" |
+| 12 | `config/pedagogy_packs/subjects/g912_science.yaml` for the writer. For QA use the `false_statement` category, judge instructions, and severity handling in `crews/assignment_crew.py`. Rescore the Q7 case and a valid control to verify that a supported correction blocks approval without rejecting sound data. |
+| Build 2's rule | `assignment_crew.py`: `_detect_missing_visuals` (454) |
+
+**Examples to test against** (all in `data/`)
+
+- Sheet 02, question 1: the stored text is `Graph the system and write its solution as an ordered pair.\ny = x + 1\ny = -x + 5`.
+- Sheet 05, question 1: `{"type": "polygon", "vertices": [[0,0],[4,0],[0,3]], "side_labels": ["AB","BC","AC"], "angle_labels": ["90°","A","C"]}`. The second and third side labels are swapped, and the key's answer is BC.
+- Sheet 06 Q1 stores the choices about an inscribed angle directly in `question_text`, with no `options` array. On the printed page, A, B and C should each start on their own line with their original wording and order.
+- Sheet 01: every question is `{"type": "coordinate_grid", "x_min": -8, "x_max": 8, "y_min": -8, "y_max": 8}` with stems such as `Graph y = 1/2(x + 1)^2 - 1`.
+- Sheet 09, question 2: a `flow_chart` whose first box is "Light-dependent reactions".
+- Sheet 09 Q6, Q7 and Q8 are separate cases for subtraction, an implausible yield, and a claim supported by data. Keep the original Q7 checker verdict with the regression.
+- Sheet 08: no question has a drawing, and it printed work boxes; sheets 03 and 04 did not.
+
+## Questions for Brian
+
+1. Which high-school math and Biology teachers can mark the original pairs and return for Gate A?
+2. Does anything after Gate A wait for the K-8 pilot, or run beside it?
+3. Periods: is "use this week for my other periods" enough to start, or do you want linked classes from the first day?
+4. Is Algebra 1, Geometry and Biology the right first three, or would you swap one?
