@@ -11,6 +11,12 @@ export const DAY_TYPES = [
   { id: 'break',                    label: 'Break',      color: '#F97316' },
 ];
 export const DAY_TYPE_BY_ID = Object.fromEntries(DAY_TYPES.map(t => [t.id, t]));
+// A day the open class keeps for the teacher's own plans (Phase 169): this class only, never the whole Calendar.
+export const OWN_DAY = { id: 'own_day', label: 'My own plans', color: '#4E8C96' };
+export const OWN_DEFAULT_LABEL = 'Your own plans';
+export function ownLabel(ownDay) {
+  return ownDay?.label && ownDay.label !== OWN_DEFAULT_LABEL ? ownDay.label : OWN_DAY.label;
+}
 
 export const ITEM_KINDS = [
   { id: 'note',     label: 'Note',     color: '#E9C93F' },
