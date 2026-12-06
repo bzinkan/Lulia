@@ -26,6 +26,7 @@ class Picture:
     png: bytes
     width_in: float
     height_in: float
+    baseline_from_bottom_in: float | None = None
 
 
 def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
@@ -64,7 +65,7 @@ def _document(htmls: list[str], css: str, body_class: str, width_px: int) -> str
 
 
 def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int = DEFAULT_WIDTH_PX,
-         timeout_ms: int = 60_000) -> list[Picture | None]:
+         timeout_ms: int = 60_000, measure_baseline: bool = False) -> list[Picture | None]:
     """One picture per drawing, in order; None where the HTML is empty or the
     drawing could not be captured. A failure never stops the file: the caller
     leaves the picture out."""
@@ -73,7 +74,12 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
         return out
     from playwright.sync_api import sync_playwright
 
-    doc = _document([h if h and h.strip() else "" for h in htmls], css, body_class, width_px)
+    fragments = [h if h and h.strip() else "" for h in htmls]
+    if measure_baseline:
+        # An empty inline-block's bottom is on the surrounding text baseline. It adds no ink or width.
+        marker = '<span data-vx-baseline style="display:inline-block;width:0;height:0;vertical-align:baseline"></span>'
+        fragments = [h + marker if h else "" for h in fragments]
+    doc = _document(fragments, css, body_class, width_px)
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--no-sandbox"])
@@ -94,7 +100,12 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
                         if not box or box["width"] < 2 or box["height"] < 2:
                             continue
                         png = node.screenshot(type="png")
-                        out[i] = Picture(png, box["width"] / PX_PER_INCH, box["height"] / PX_PER_INCH)
+                        below = None
+                        if measure_baseline:
+                            depth_px = node.evaluate("""el => el.getBoundingClientRect().bottom -
+                                el.querySelector('[data-vx-baseline]').getBoundingClientRect().bottom""")
+                            below = max(0, min(depth_px, box["height"])) / PX_PER_INCH
+                        out[i] = Picture(png, box["width"] / PX_PER_INCH, box["height"] / PX_PER_INCH, below)
                     except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
                         log.warning(f"[visual_images] drawing {i} not captured: {exc}")
             finally:

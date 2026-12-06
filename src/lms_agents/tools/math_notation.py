@@ -98,7 +98,7 @@ def _chem(source: str) -> _Part:
     previous = ""
     counted_base = None
     count = None
-    opened = 0
+    group_starts = []
     at = 0
     while at < len(source):
         token = _CHEM_TOKEN.match(source, at)
@@ -128,18 +128,28 @@ def _chem(source: str) -> _Part:
         elif value.isdigit():
             parts.append(_leaf("mn", value))
             previous = "coefficient"
-        elif value in ("->", "<=>", "+", "(", ")"):
-            opened += (value == "(") - (value == ")")
-            if opened < 0:
+        elif value == "(":
+            if len(group_starts) >= _MAX_DEPTH:
+                raise ValueError("nesting")
+            group_starts.append(len(parts))
+            parts.append(_leaf("mo", value))
+            previous = "operator"
+        elif value == ")":
+            if not group_starts:
                 raise ValueError("unbalanced chemical group")
+            start = group_starts.pop()
+            parts.append(_leaf("mo", value))
+            parts[start:] = [_row(parts[start:])]
+            previous = "group"
+        elif value in ("->", "<=>", "+"):
             parts.append(_leaf("mo", {"->": "→", "<=>": "⇌"}.get(value, value)))
-            previous = "group" if value == ")" else "operator"
+            previous = "operator"
         elif value.isspace():
             parts.append(_Part('<mspace width="0.2em"/>', " "))
             previous = "space"
         else:
             raise ValueError("misplaced chemical charge")
-    if opened:
+    if group_starts:
         raise ValueError("unbalanced chemical group")
     return _row(parts)
 

@@ -146,3 +146,21 @@ def test_unknown_marked_arithmetic_never_checks_a_fragment_and_bare_ions_have_ch
     assert false_sentences(r"\(120=5!\). Then \(4+4=7\).") == ["4+4=7"]
     assert plain_math(r"\(\ce{NH4+ + Cl- -> NH4Cl}\)") == "NH₄⁺ + Cl⁻ → NH₄Cl"
     assert not has_math(r"\(\ce{Fe3+}\)")  # Fe^{3+} resolves a single-element count/charge ambiguity
+
+def test_chemical_count_attaches_to_the_whole_parenthesized_group():
+    from xml.etree import ElementTree as ET
+    from src.lms_agents.tools.math_notation import html_math, plain_math
+
+    ns = {"m": "http://www.w3.org/1998/Math/MathML"}
+    for formula, plain, expected_groups in (
+        ("Ca(OH)2", "Ca(OH)₂", ["(OH)"]),
+        ("K4(ON(SO3)2)2", "K₄(ON(SO₃)₂)₂", ["(ON(SO3)2)", "(SO3)"]),
+    ):
+        source = r"\(\ce{" + formula + r"}\)"
+        math = ET.fromstring(html_math(source))
+        bases = math.findall(".//m:msub/m:mrow", ns)
+        assert ["".join(base.itertext()) for base in bases] == expected_groups
+        for base in bases:
+            assert base[0].tag == base[-1].tag == "{http://www.w3.org/1998/Math/MathML}mo"
+            assert (base[0].text, base[-1].text) == ("(", ")")
+        assert plain_math(source) == plain

@@ -76,6 +76,26 @@ def test_word_image_fallback_preserves_editable_prose_and_key():
     assert "SO₄²⁻" in words("teacher") and KEY not in words("teacher")
 
 
+def test_word_equations_sit_on_the_text_baseline_at_each_font_size():
+    from docx.shared import Pt
+    from src.lms_agents.tools.math_docx import add_word_equations
+
+    doc = Document()
+    for size in (12, 24):
+        run = doc.add_paragraph().add_run(r"\(\frac{x}{y}\) equals \(x\) divided by \(y\).")
+        run.font.size = Pt(size)
+    add_word_equations(doc)
+    shifts = []
+    for line in doc.paragraphs:
+        pictures = [r for r in line.runs if r._r.xpath("w:drawing")]
+        assert len(pictures) == 3
+        shifts.append([int(r._r.xpath("w:rPr/w:position/@w:val")[0]) for r in pictures])
+        assert all(not r._r.xpath("w:rPr/w:position") for r in line.runs if r.text)
+    # A stacked fraction has more ink below the baseline than a single letter.
+    assert shifts[0][0] < shifts[0][1] < 0
+    assert all(abs(big - 2 * small) <= 1 for small, big in zip(*shifts))
+
+
 def test_word_equations_have_images_and_linear_alternatives(monkeypatch):
     from PIL import Image
     from src.lms_agents.tools import math_docx, visual_images
