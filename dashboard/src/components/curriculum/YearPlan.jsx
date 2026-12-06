@@ -11,10 +11,11 @@ import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { stateName } from '@/lib/usStates';
 import {
-  colourOf, daysOffSummary, daysText, fitLine, fixLabel, localToday, moveUnit, shortDate, spanText, stepUnit, stripWeeks,
-  unitDayRange, unitStatus, waitingUnits, weekdayDate,
+  colourOf, daysOffSummary, daysText, fitLine, fixLabel, localToday, moveUnit, namesText, shortDate, spanText, stepUnit,
+  stripWeeks, teachLabel, unitDayRange, unitStatus, waitingUnits, weekdayDate,
 } from '@/lib/yearPlan.mjs';
 import AlreadyTaught from './AlreadyTaught';
+import TeachNow from './TeachNow';
 
 const HATCH = 'repeating-linear-gradient(135deg, #E8DDD0 0 2px, #FBF3E8 2px 4px)';
 const SPARE = 'repeating-linear-gradient(0deg, #B9D7C8 0 3px, #fff 3px 5px)';
@@ -374,6 +375,7 @@ export default function YearPlan({ classId, onAddUnit }) {
   const [editing, setEditing] = useState(false);
   const [replanning, setReplanning] = useState(false);
   const [taughtOpen, setTaughtOpen] = useState('');
+  const [nowOpen, setNowOpen] = useState('');
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -431,7 +433,23 @@ export default function YearPlan({ classId, onAddUnit }) {
       stepLesson(last.lesson, -last.step, false);
     } else if (last.taughtKey) {
       putTaught(last.taughtKey, last.restore, {}, null);
+    } else if (last.nowKey) {
+      run('now', () => apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(last.nowKey)}/now`, {
+        method: 'PUT', body: JSON.stringify({ class_id: classId, now: false, today: localToday() }),
+      }));
     }
+  }
+
+  /** Teach it now (Phase 168): the unit's lessons go into the plan ahead of the written units nobody has started. */
+  function teachNow(unit, choice) {
+    const ahead = namesText([...(unit.teach?.passes || []), ...(unit.teach?.waiting || [])]);
+    run('now', () => apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(unit.key)}/now`, {
+      method: 'PUT', body: JSON.stringify({ class_id: classId, now: true, ...choice, today: localToday() }),
+    }), data => {
+      setNowOpen('');
+      const placed = (data?.units || []).find(item => item.written && item.key === unit.key);
+      if (placed) setOpenUnits(prev => ({ ...prev, [placed.id]: true }));
+    }, { message: ahead ? `${unit.name} comes before ${ahead} now.` : `${unit.name} is next now.`, nowKey: unit.key });
   }
 
   /** Already taught (Phase 166), or Put it back: the unit's standards marks and its place among the units still to come. */
@@ -523,6 +541,7 @@ export default function YearPlan({ classId, onAddUnit }) {
     const mine = !unit.written && (unit.lessons || []).length > 0;
     const range = unitDayRange(unit);
     const canMarkTaught = !unit.written && !unit.review_of && year.can_plan;
+    const canTeachNow = !unit.written && year.can_plan && Boolean(unit.teach?.can);
     const showLessons = (unit.written || mine) && (unit.state === 'now' || openUnits[unit.id]);
     const writing = busy === `write:${unit.key}`;
     return (
@@ -545,9 +564,16 @@ export default function YearPlan({ classId, onAddUnit }) {
                   {openUnits[unit.id] ? 'Hide its lessons' : 'Show its lessons'}
                 </button>
               )}
+              {canTeachNow && (
+                <button type="button" disabled={Boolean(busy)} aria-expanded={nowOpen === unit.key}
+                  onClick={() => { setTaughtOpen(''); setNowOpen(open => (open === unit.key ? '' : unit.key)); }}
+                  className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                  {teachLabel(unit)}
+                </button>
+              )}
               {canMarkTaught && (
                 <button type="button" disabled={Boolean(busy)} aria-expanded={taughtOpen === unit.key}
-                  onClick={() => setTaughtOpen(open => (open === unit.key ? '' : unit.key))}
+                  onClick={() => { setNowOpen(''); setTaughtOpen(open => (open === unit.key ? '' : unit.key)); }}
                   className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
                   Already taught
                 </button>
@@ -580,6 +606,11 @@ export default function YearPlan({ classId, onAddUnit }) {
               onStep={step => putUnits(stepUnit(waiting, unit.key, step), `${unit.name}: ${daysText(unit.days + step)}.`)} />
           )}
         </Row>
+        {canTeachNow && nowOpen === unit.key && (
+          <div className="pl-[22px]">
+            <TeachNow unit={unit} busy={busy === 'now'} onConfirm={choice => teachNow(unit, choice)} onCancel={() => setNowOpen('')} />
+          </div>
+        )}
         {canMarkTaught && taughtOpen === unit.key && (
           <div className="pl-[22px]">
             <AlreadyTaught unit={unit} units={year.units} hasTest={year.settings.finish > year.today} busy={busy === 'taught'}

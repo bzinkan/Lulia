@@ -326,11 +326,15 @@ def board(class_id: str, teacher_id: str, monday: date, weeks: Optional[int], to
         sheet_done = sheets_made_before(cur, teacher_id, class_id, mondays[0])
     include = _class_settings(cls)["materials"] or list(DEFAULT_INCLUDE)
     dates = [m + timedelta(days=i) for m in mondays for i in range(5) if school_day(m + timedelta(days=i))]
+    built_dates = {day for week in built.values() if week["state"] not in (None, "preview") for day in week["days"]}
+    if map_kind(lesson for _, lesson in _active(units)) == "ordered":
+        # A plan of lessons in order goes on from its next lesson, which nobody has taught yet: never on a past day no
+        # week was built for, where Next Week would not put it either (Phase 168).
+        dates = [d for d in dates if d >= today or d.isoformat() in built_dates]
     options = pacing_options({**stored, "units": units}, dates)
     lessons = {lesson["id"]: lesson for lesson in options["lessons"]}
     slot = {item["date"]: item["lesson_id"] for item in options["days"]}
     counters: dict[str, int] = {}
-    built_dates = {day for week in built.values() if week["state"] not in (None, "preview") for day in week["days"]}
     shown_weeks, seen = [], {}
     for m in mondays:
         week = built.get(m) or {"state": None, "plan_id": None, "days": {}}
