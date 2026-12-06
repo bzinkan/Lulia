@@ -173,7 +173,9 @@ def test_long_multiline_question_leaves_the_last_choice_visible():
     row["content_json"]["questions"][0]["question_text"] = question
     data, _ = assignment_pptx.build_editable_pptx_bytes(row, pictures=False)
     first_question = Presentation(io.BytesIO(data)).slides[2]
-    prompt = next(shape for shape in first_question.shapes if shape.has_text_frame and shape.text == question)
+    # python-pptx reads a native PowerPoint line break as a vertical tab.
+    prompt = next(shape for shape in first_question.shapes
+                  if shape.has_text_frame and shape.text.replace("\v", "\n") == question)
     assert prompt.text_frame.paragraphs[0].runs[0].font.size.pt <= 19
 
 
