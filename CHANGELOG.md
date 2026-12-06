@@ -15,6 +15,13 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 170 — High-school worksheet and answer-key review (2026-12-06)
+
+- Secondary worksheets preserve separate equations and lettered options across print and editable exports. Graphing items use numbered axes, and multi-step problems have room for written work. High-school class prints carry the course name.
+- Graphs draw five function families, feature points, domains and inequalities from structured data. Geometry figures support marked triangles, circle constructions and intersecting lines. The checker and refiner inspect the same drawing specifications used by the renderer.
+- Science worksheets can print a Punnett square and its completed key. The science writer and checker address evidence-based reasoning and plausible data. Six new Biology illustrations are staged for human anchor review.
+- Eight additional Algebra 1 outputs were checked through Create, Next Week and Curriculum. The draft roadmap records the results, the original worksheet review and Gate A for the regenerated pairs. [High-school plan](docs/HIGH_SCHOOL_PLAN.md)
+
 ## Phase 169 — Days of your own: days a class keeps for the teacher's plans, which Lulia plans round (2026-12-06)
 
 Brian, planning his 6th grade science week: "I want two days out of the week just me creating a project for the students", then "i dont need Lulias help with creating the project". He had asked Next Week's box to leave Dec 10 and 11 blank and move the Tissue Structure Investigation lessons to Dec 14 and 15, and Lulia said it could not: a change by message can rewrite a day's lesson, never leave a day empty or move lessons into another week.

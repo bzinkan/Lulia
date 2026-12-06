@@ -26,7 +26,10 @@ def _normalized(value: str) -> str:
 
 
 def _numbers(text: str) -> set[str]:
-    # A worked result can introduce another number. Compare the problem before its first relation.
+    # In a system, the numbers to the right of the equals signs are part of the problem.
+    if text.count("=") >= 2 and re.search(r"(?:\b|\d)[a-zA-Z]\b", text):
+        return set(_MATH_NUMBER.findall(text))
+    # In arithmetic, a worked result can introduce a number that was absent from the question.
     return set(_MATH_NUMBER.findall(re.split(r"[=<>≤≥]", text, maxsplit=1)[0]))
 
 

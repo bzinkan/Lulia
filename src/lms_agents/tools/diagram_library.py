@@ -164,6 +164,17 @@ def subjects() -> list[str]:
     return sorted(e.get("title", did) for did, e in entries.items())
 
 
+def labeling_guide() -> str:
+    """Supported subject titles and part names for the drawing prompt."""
+    entries, _ = _current()
+    rows = []
+    for entry in sorted(entries.values(), key=lambda item: item["title"]):
+        title = entry["title"]
+        if entry.get("parts") and plan(title, []):
+            rows.append(f'{title}: {", ".join(entry["parts"])}')
+    return "\n".join(rows)
+
+
 def find(subject) -> str | None:
     """The id of the library drawing a subject names, or None."""
     _, names = _current()

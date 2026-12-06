@@ -65,7 +65,7 @@ def _text(value) -> str:
         return ""
     if isinstance(value, (list, tuple)):
         return ", ".join(_text(v) for v in value if _text(v))
-    return " ".join(str(value).split())
+    return "\n".join(" ".join(line.split()) for line in str(value).strip().splitlines())
 
 
 def _box(title: str, *, lines=None, items=None, steps=None, answer=None, write_lines: int = 0) -> dict:
@@ -134,9 +134,10 @@ def uses_alternate_question_text(row: dict) -> bool:
                for q in questions)
 
 
-def _question(q: dict, key: dict, teacher: bool, show_points: bool) -> dict:
+def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=None, math_work: bool = False) -> dict:
     from src.lms_agents.tools.template_renderer import _visual_for, answers_on_picture
 
+    from src.lms_agents.tools.sheet_text import needs_written_work
     number = q.get("question_number")
     entry = key.get(str(number)) or {}
     visual = _visual_for(q, teacher) if isinstance(q.get("visual"), dict) else None
@@ -144,7 +145,7 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool) -> dict:
         "number": number,
         "text": _text(q.get("question_text")) or _text(q.get("text")),
         "visual": visual,
-        "write_lines": 0 if teacher or answers_on_picture(q) else 1,
+        "write_lines": 0 if teacher or answers_on_picture(q, grade=grade) else (4 if math_work and needs_written_work(q) else 1),
         "answer": (entry.get("correct_answer") or _text(q.get("answer"))) if teacher else "",
         "explanation": _text(q.get("explanation")) if teacher else "",
         "points": entry.get("points") if show_points else None,
@@ -167,6 +168,11 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     template = template_of(row)
     meta = looks.meta_from(_work_order(row))
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
+    from src.lms_agents.tools.sheet_text import display_content, math_course, notation, secondary
+    content = display_content(content, meta.get("grade"))
+    if secondary(meta.get("grade")):
+        key = {n: {**entry, "correct_answer": notation(str(entry.get("correct_answer") or ""), meta.get("grade"))}
+               for n, entry in key.items()}
     questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
 
     shown = content
@@ -203,7 +209,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
             note = "Mixed practice from this week." if night["review"] else \
                 " ".join(_text(glossary.get(c)) or _short(c) for c in night_codes)
             groups.append({"heading": night["label"], "note": note,
-                           "questions": [_question(q, key, teacher, False) for q in night["questions"]]})
+                           "questions": [_question(q, key, teacher, False, grade=meta.get("grade")) for q in night["questions"]]})
     elif template == "study_guide":
         examples = scaffolds.get("worked_examples") if isinstance(scaffolds.get("worked_examples"), list) else []
         vocab = scaffolds.get("vocabulary_box") if isinstance(scaffolds.get("vocabulary_box"), list) else []
@@ -224,9 +230,9 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
             heading = (f"{_short(code)}: {_text(glossary.get(code))}" if glossary.get(code) else _short(code)) if code \
                 else "More practice"
             groups.append({"heading": heading, "note": "Try it" if in_section else "", "boxes": boxes,
-                           "questions": [_question(q, key, teacher, False) for q in in_section]})
+                           "questions": [_question(q, key, teacher, False, grade=meta.get("grade")) for q in in_section]})
     else:
-        groups.append({"heading": "", "note": "", "questions": [_question(q, key, teacher, show_points) for q in questions]})
+        groups.append({"heading": "", "note": "", "questions": [_question(q, key, teacher, show_points, grade=meta.get("grade"), math_work=math_course(meta)) for q in questions]})
 
     title, source, paragraphs = passage_paragraphs(content.get("passage")) if content.get("passage") else ("", "", [])
     total = sum(float(key.get(str(q.get("question_number")), {}).get("points") or 1) for q in questions) if show_points else None
@@ -238,6 +244,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         "band": looks.look_band(meta.get("grade")),
         "grade": _text(meta.get("grade")),
         "subject": _text(meta.get("subject")),
+        "course": looks.course_label(meta),
         "instructions": _text(content.get("instructions")),
         "score_total": total if not teacher else None,
         "passage": {"title": _text(title), "source": _text(source), "paragraphs": paragraphs} if paragraphs else None,
@@ -440,7 +447,7 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     _run(kicker, f"LULIA LESSON LAB · {parts['kicker'].upper()}", size=9, bold=True, color=TEAL)
     title = doc.add_paragraph()
     _run(title, parts["title"] + (" - Answer Key" if teacher else ""), size=size + 10, bold=True)
-    chips = [b for b in (f"Grade {parts['grade']}" if parts["grade"] else "", parts["subject"],
+    chips = [b for b in (f"Grade {parts['grade']}" if parts["grade"] else "", parts["course"] or parts["subject"],
                          " · ".join(parts["standards"][:4])) if b]
     if chips:
         _run(doc.add_paragraph(), " · ".join(chips), size=9, color=GREY)
@@ -553,7 +560,9 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     fixes = row.get("key_corrections") if isinstance(row.get("key_corrections"), dict) else {}
     mark = "." + hashlib.sha1(json.dumps(fixes, sort_keys=True).encode()).hexdigest()[:8] if fixes else ""
     layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
-    return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{layout}{mark}.docx"
+    from src.lms_agents.tools.sheet_text import secondary
+    suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
+    return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{layout}{suffix}{mark}.docx"
 
 
 def ensure_docx(assignment_id: str, row: dict, variant: str = "student", *, download_name: str | None = None,
