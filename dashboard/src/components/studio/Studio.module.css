@@ -34,5 +34,6 @@
 .workspaceChoice { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; margin:.45rem 0 1.15rem; }
 .workspaceChoice label { display:flex; gap:.5rem; padding:.8rem .65rem; align-items:center; background:white; border:1px solid #c6d1c4; border-radius:.5rem; font-size:.9rem; font-weight:700; cursor:pointer; }
 .workspaceChoice label:has(:checked) { border-color:#315440; background:#eef4e9; }
+.workspaceChoice small { display:block; margin-top:.25rem; font-size:.8rem; line-height:1.4; font-weight:400; color:var(--text-mid); }
 .workspaceChoice input { accent-color:#315440; }
 @media(max-width:480px) { .workspaceChoice {grid-template-columns:1fr;} .home {margin-top:.25rem;} }

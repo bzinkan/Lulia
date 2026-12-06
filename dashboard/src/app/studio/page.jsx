@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, Pencil, Plus } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
@@ -12,6 +13,7 @@ import CourseSetup from '@/components/studio/CourseSetup';
 import styles from '@/components/studio/Studio.module.css';
 
 export default function StudioHome() {
+  const router = useRouter();
   const { teacher, refresh } = useAuth();
   const { classes, availableClasses, loadClasses, enterClass } = useClassContext();
   const [editing, setEditing] = useState(null);
@@ -20,14 +22,27 @@ export default function StudioHome() {
   const [error, setError] = useState('');
   const studio = teacher?.workspace_environment === 'high_school';
   const courses = studioCourses(classes);
+  const [canReturn, setCanReturn] = useState(false);
+  const emptyOptIn = studio && !courses.length && availableClasses.some(c => !c.course_id);
+  useEffect(() => {
+    setCanReturn(false);
+    if (!emptyOptIn) return;
+    const controller = new AbortController();
+    apiFetch('/api/v1/onboarding/status', { signal: controller.signal })
+      .then(status => { if (!controller.signal.aborted) setCanReturn(status.can_return_to_k8); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [emptyOptIn, teacher?.teacher_id]);
 
-  async function chooseStudio() {
+  async function changeWorkspace(returning = false) {
     setBusy(true); setError('');
     try {
       await apiFetch('/api/v1/onboarding/step', {
-        method: 'POST', body: JSON.stringify({ step: 'environment', data: { workspace_environment: 'high_school' } }),
+        method: 'POST', body: JSON.stringify(returning ? { step: 'return_to_k8', data: {} }
+          : { step: 'environment', data: { workspace_environment: 'high_school' } }),
       });
       if (!await refresh()) throw new Error('Your workspace could not be loaded. Please try again.');
+      if (returning) router.replace('/dashboard');
     } catch (e) { setError(plainError(e)); } finally { setBusy(false); }
   }
 
@@ -46,12 +61,15 @@ export default function StudioHome() {
       {!studio ? <section className={styles.course}>
         <h2>Teach by course and period</h2>
         <p>High School Studio opens to your courses at sign-in. Link an existing high school class to a period to bring its students and materials with it.</p>
-        <button type="button" disabled={busy} className={styles.primary} onClick={chooseStudio}>{busy ? 'Opening…' : 'Use High School Studio'}</button>
+        <button type="button" disabled={busy} className={styles.primary} onClick={() => changeWorkspace()}>{busy ? 'Opening…' : 'Use High School Studio'}</button>
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section> : editing ? <PeriodSettings section={editing} onClose={() => setEditing(null)} /> : adding || !courses.length ? <section className={styles.course}>
         <h2>{adding && adding !== 'new' ? `Add a period to ${adding.name}` : courses.length ? 'Add a course' : 'Add your first course'}</h2>
         <CourseSetup availableClasses={availableClasses} existingCourse={adding && adding !== 'new' ? adding : undefined}
           onCancel={courses.length ? () => setAdding(null) : undefined} onSaved={finishAdding} />
+        {emptyOptIn && canReturn && <button type="button" className={styles.secondary} disabled={busy}
+          onClick={() => changeWorkspace(true)}>Return to my K–8 classes</button>}
+        {error && <p role="alert" className={styles.error}>{error}</p>}
       </section> : <div className={styles.courseGrid}>
         {courses.map(course => (
           <article key={course.id} className={styles.course}>

@@ -22,6 +22,7 @@
 
 ## Phase 171 — High School Studio (2026-12-06)
 
+- Teachers can resume onboarding with their saved K–8 classes or Studio courses. A returning teacher who resets their password returns to their chosen workspace.
 - Teachers can choose High School Studio during onboarding or opt in from Settings. Studio opens on courses and periods. Each period keeps its own class records, materials, planning and gradebook.
 - A course shares its editable state standards across periods. Ohio Algebra 1 and Geometry use the state's course matrix. Ohio science courses use the catalog's named course groups. Teachers can select standards for other courses from the loaded state catalog.
 - In Create, a teacher can select a K–8 standard for a high-school problem set. The work order retains the standard and framework IDs, and the section grade controls the audience and print presentation.

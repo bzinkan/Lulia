@@ -176,6 +176,35 @@ P2 = {"period": "Period 2", "grade_level": "9"}
 P4 = {"period": "Period 4", "grade_level": "9"}
 
 
+def test_return_from_studio_setup_keeps_existing_classes_and_requires_no_courses(client, teacher):
+    def can_return():
+        status = client.get("/api/v1/onboarding/status", headers=teacher["headers"])
+        return status.json()["can_return_to_k8"]
+
+    def undo():
+        return _step(client, teacher, "return_to_k8", {})
+
+    _studio(client, teacher)
+    assert not can_return()
+    client.post("/api/v1/onboarding/complete", headers=teacher["headers"]).raise_for_status()
+    assert undo().status_code == 409
+    cid = _sql("""INSERT INTO classes (teacher_id, name, grade_level, subject, school_year)
+                   VALUES (%s, 'My class', '8', 'Math', '2026-2027') RETURNING class_id""", (teacher["id"],))[0]
+    assert can_return()
+    assert undo().status_code == 200
+    assert undo().status_code == 200
+    assert _sql("SELECT workspace_environment FROM teachers WHERE teacher_id=%s", (teacher["id"],)) == ("k8",)
+    assert _sql("SELECT name FROM classes WHERE class_id=%s", (cid,)) == ("My class",)
+    _studio(client, teacher)
+    assert _step(client, teacher, "studio_courses", {"courses": [_course(P2)]}).is_success
+    for archive in (False, True):
+        if archive:
+            _sql("UPDATE classes SET archived_at=NOW() WHERE teacher_id=%s AND course_id IS NOT NULL", (teacher["id"],))
+        assert not can_return()
+        assert undo().status_code == 409
+    assert _sql("SELECT workspace_environment FROM teachers WHERE teacher_id=%s", (teacher["id"],)) == ("high_school",)
+
+
 def test_environment_is_explicit_and_returned_by_auth_me(client, teacher):
     def profile():
         return client.get("/api/v1/auth/me", headers=teacher["headers"]).json()

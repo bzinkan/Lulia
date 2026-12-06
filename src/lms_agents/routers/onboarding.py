@@ -26,19 +26,27 @@ def get_db():
         conn.close()
 
 
+def has_classes_before_studio(cur, teacher_id: str) -> bool:
+    """A returning teacher can cancel first-course setup while their original classes are still active."""
+    cur.execute("""SELECT EXISTS (SELECT 1 FROM classes
+                                  WHERE teacher_id = %s AND archived_at IS NULL AND course_id IS NULL)
+                      AND NOT EXISTS (SELECT 1 FROM teacher_courses WHERE teacher_id = %s)""",
+                (teacher_id, teacher_id))
+    return cur.fetchone()[0]
+
+
 @router.get("/status")
 async def onboarding_status(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """Check if teacher needs onboarding."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT onboarding_complete FROM teachers WHERE teacher_id = %s", (teacher_id,))
-    row = cur.fetchone()
-    cur.close()
-    if not row:
-        return {"needs_onboarding": True}
-    return {"needs_onboarding": not row.get("onboarding_complete", False)}
+    with conn.cursor() as cur:
+        cur.execute("SELECT onboarding_complete, workspace_environment FROM teachers WHERE teacher_id = %s", (teacher_id,))
+        row = cur.fetchone()
+        complete = bool(row and row[0])
+        return {"needs_onboarding": not complete, "can_return_to_k8":
+                complete and row[1] == "high_school" and has_classes_before_studio(cur, teacher_id)}
 
 
 class OnboardingStepRequest(BaseModel):
@@ -110,15 +118,21 @@ async def save_step(
             cur.execute("UPDATE teachers SET workspace_environment = %s WHERE teacher_id = %s", (environment, teacher_id))
         conn.commit()
         return {"status": "saved", "step": req.step, "workspace_environment": environment}
-    if req.step in ("classes", "studio_courses"):
+    if req.step in ("classes", "studio_courses", "return_to_k8"):
         cur = conn.cursor()
         try:
             # A concurrent retry must see the classes and periods saved by the first request.
-            cur.execute("SELECT workspace_environment FROM teachers WHERE teacher_id = %s FOR UPDATE", (teacher_id,))
+            cur.execute("SELECT workspace_environment, onboarding_complete FROM teachers WHERE teacher_id = %s FOR UPDATE", (teacher_id,))
             teacher = cur.fetchone()
             if not teacher:
                 raise HTTPException(404, "Teacher not found.")
-            if req.step == "studio_courses":
+            if req.step == "return_to_k8":
+                if not teacher[1] or (teacher[0] != "k8" and
+                        (teacher[0] != "high_school" or not has_classes_before_studio(cur, teacher_id))):
+                    raise HTTPException(409, "Only an unfinished first-course setup can return to the previous workspace.")
+                cur.execute("UPDATE teachers SET workspace_environment = 'k8' WHERE teacher_id = %s", (teacher_id,))
+                added = {"workspace_environment": "k8"}
+            elif req.step == "studio_courses":
                 if teacher[0] != "high_school":
                     raise HTTPException(409, "Choose High School Studio first.")
                 start = school_year_start()

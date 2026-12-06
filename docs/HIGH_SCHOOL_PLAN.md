@@ -180,6 +180,14 @@ K–8 and High School Studio teachers can add as many classes, courses and perio
 
 In a billing-enabled Studio test, a teacher started with one credit and generated a four-question problem set for Period 2. Create and Billing both showed zero after the single charge. The teacher used the saved sheet in Period 4 for December 9 while Period 2 kept December 7. Both periods had the same assignment ID and answer key. Repeated saves and coded prints for both periods kept the balance at zero. A new generation request at zero created no assignment and no charge.
 
+#### Onboarding walkthrough
+
+On the welcome screen the teacher chooses a workspace and confirms their name and state. School name is optional.
+
+- **K–8.** Choose a grade, subject and name for each class, or skip class setup. After saving, a teacher who closes the browser can continue with the saved classes. Finish opens Today for a teacher with classes. Create opens with the selected class and uses the Worksheet label.
+- **High School Studio.** Name a course, choose its subject, and add the grade and period for each section. Save the courses, then open the Courses and periods hub. Selecting a period opens that section’s materials, Create and Grades. A teacher can select a K–8 standard in Create while keeping the high-school period.
+- **Returning teachers.** Signing in again opens the teacher’s chosen workspace. An unfinished account resumes setup, and password recovery follows the same routing rules as sign-in.
+
 #### Implementation order and acceptance checks
 
 - [x] **1. Save the environment choice on the teacher account.** Present the choice before class setup, return it with the authenticated teacher profile, and use it to route sign-in and refresh. K–8 leads to its existing class setup. Studio asks “What courses do you teach?” and then “Which periods or sections?” Existing teachers can choose Studio and link their existing classes. Preserve their current entry flow until they choose. Test both onboarding paths, an interrupted setup, and a returning Studio teacher signing in on a second device.
