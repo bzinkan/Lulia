@@ -158,7 +158,7 @@ function DatesForm({ settings, busy, onSave, onCancel, saveLabel = 'Save' }) {
 
 function Setup({ year, classId, courseName, onCourseStandards, busy, onPlanned, run }) {
   const setup = year.setup || {};
-  const sources = setup.sources || [];
+  const sources = (setup.sources || []).filter(item => !courseName || item.id !== 'state' || item.all_units?.length);
   const [source, setSource] = useState(sources.find(s => s.id === 'curriculum') ? 'curriculum' : 'state');
   const [finish, setFinish] = useState(year.settings.finish || '');
   const [last, setLast] = useState(year.settings.last_day || '');
@@ -167,7 +167,7 @@ function Setup({ year, classId, courseName, onCourseStandards, busy, onPlanned, 
   const off = daysOffSummary(setup.days_off, last);
   const state = setup.state_code ? stateName(setup.state_code) : 'Your state';
   const topicLabel = courseName ? `${courseName} topics` : `${state}'s topics`;
-  const noCourseStandards = courseName && !sources.find(item => item.id === 'state')?.all_units?.length;
+  const noCourseStandards = courseName && !sources.some(item => item.id === 'state');
   const own = year.kind === 'calendar' || year.kind === 'hmh';
 
   async function plan() {
@@ -199,13 +199,11 @@ function Setup({ year, classId, courseName, onCourseStandards, busy, onPlanned, 
             Choose standards to plan from {courseName} topics.{' '}
             <button type="button" className="font-bold underline" onClick={onCourseStandards}>Open course standards</button>
           </p>}
-          {chosen?.codes?.length ? (
+          {chosen ? (
             <p className="text-[13px] leading-7" style={{ color: 'var(--text-mid)' }}>
               {setup.taught?.length > 0 && <>Taught:<Codes codes={setup.taught} taught /> <br /></>}
               To plan:<Codes codes={chosen.codes} />
             </p>
-          ) : chosen && !noCourseStandards ? (
-            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>There are no remaining standards to plan from these topics.</p>
           ) : !courseName && (
             <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
               Lulia has no standards for this class&apos;s grade and subject yet. Add your own units on Curriculum first.

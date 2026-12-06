@@ -1249,8 +1249,11 @@ async def run_turn(
                 standard = class_standard(str(cls["class_id"]), (standard_code or "").strip())
                 if not standard:
                     raise CreateError("That standard is not in this class's curriculum.")
-                pinned_codes = [{"code": standard["code"], "short": normalize_standard_code(standard["code"]) or standard["code"],
-                                 "description": standard["description"], "standard_id": None}]
+                if standard.get("framework_id"):
+                    pinned_codes = [{**standard, "catalog_selected": True}]
+                else:
+                    pinned_codes = [{"code": standard["code"], "short": normalize_standard_code(standard["code"]) or standard["code"],
+                                     "description": standard["description"], "standard_id": None}]
                 topic = topic_from_wording(standard["description"]) or standard["code"]
             _set_no_standards(ctx, False)
             ctx.pop("codes_note", None)

@@ -121,12 +121,20 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     else:
         note = (f"Lulia has no high school {subject} standards for {state} or a national list for this subject. "
                 "You can still plan from your own curriculum.")
+    units = group_units(selected)
+    for unit in units:
+        if not unit["unit_id"]:
+            # Imported rows without a domain still need a selectable topic in Curriculum and Next Week.
+            unit["unit_id"] = f"course-{course['course_id']}"
+            unit["name"] = unit["name"] or course["name"]
+            for standard in unit["standards"]:
+                standard["unit_id"] = unit["unit_id"]
     result = {
         "course_id": str(course["course_id"]), "course_name": course["name"], "source": source,
         "state_code": state, "grade_level": course["grade_level"], "subject": subject,
         "framework_name": framework, "is_fallback": fallback, "available_tier": available_tier, "note": note,
         "full_year_available": 0 < len(selected) <= MAX_FULL_YEAR_STANDARDS,
-        "standards": selected, "units": group_units(selected),
+        "standards": selected, "units": units,
     }
     if include_available:
         result["available_standards"] = available

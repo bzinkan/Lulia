@@ -81,7 +81,7 @@ def test_edit_course_for_both_periods_and_keep_it_private(catalog):
 def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists, monkeypatch):
     from src.lms_agents.crews import assignment_crew, planning_crew
     from src.lms_agents.routers import assignments
-    from src.lms_agents.tools import class_standards, create_orchestrator, curriculum_generator, week_focus, year_plan
+    from src.lms_agents.tools import class_standards, create_orchestrator, curriculum_generator, plan_ahead, week_focus, year_plan
     from tests.test_week_focus import FakeModel, _day
 
     client, (owner, _), (p2, p4), (_, _, grade7) = catalog
@@ -91,8 +91,8 @@ def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists,
     # Deliberately use a test state code with no local high school math catalog.
     _sql("UPDATE teachers SET state_code='ZZ' WHERE teacher_id=%s", owner)
     code = 'CCSS.Math.Content.HSA.REI.B.3'
-    lists('national', [(code, "Solve a linear equation.", '9-12', 'Math', 'Algebra'),
-                       ('CCSS.Math.Content.HSG.CO.A.2', 'Model transformations.', '9-12', 'Math', 'Geometry'),
+    lists('national', [(code, "Solve a linear equation.", 'High School', 'Math', ''),
+                       ('CCSS.Math.Content.HSG.CO.A.2', 'Model transformations.', '11–12', 'Math', 'Geometry'),
                        ('7.ONLY', 'A middle school skill.', '7', 'Math', 'Algebra'),
                        ('CHEM.ONLY', 'A chemistry skill.', '9-12', 'Science', 'Chemistry')], name='National math')
     catalog_options = client.get(path, params={'include_available': True}, headers=headers).json()
@@ -112,6 +112,7 @@ def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists,
     assert chosen['is_fallback'] and chosen['source'] == 'teacher'
     assert chosen['standards'][0]['standard_id'] == selected['standard_id']
     assert chosen['standards'][0]['state_code'] is None
+    assert chosen['units'][0]['unit_id'] and chosen['units'][0]['name'] == 'Algebra I'
     picker = curriculum_generator.units_for_class(p2, '9', 'Math', 'ZZ')
     assert picker['is_fallback'] and picker['framework_name'] == selected['framework_name']
     info = {'teacher_id': owner, 'state_code': 'ZZ', 'grade_level': '9', 'subject': 'Math'}
@@ -136,6 +137,20 @@ def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists,
     })
     assert turn.status_code == 200, turn.text
     assert posted[0]['catalog_standards'][0]['framework_id'] == selected['framework_id']
+    shelf_turn = client.post('/api/v1/create/turns', headers=headers, json={
+        'action': 'from_standard', 'class_id': p4, 'template_id': 'worksheet', 'standard_code': code,
+    })
+    assert shelf_turn.status_code == 200, shelf_turn.text
+    assert posted[-1]['catalog_standards'][0]['framework_id'] == selected['framework_id']
+    assert len(posted) == 2
+    lesson_codes = []
+    def capture_lesson(info, name, chosen, *args, **kwargs):
+        lesson_codes.extend(chosen)
+        return [{"days": 1, "title": "Equations"}]
+    monkeypatch.setattr(plan_ahead, 'write_lessons', capture_lesson)
+    year_plan._lulia_lessons({**info, 'class_id': p4, 'course_id': chosen['course_id']}, owner,
+                             {'name': 'Algebra'}, [code], 1)
+    assert lesson_codes == [{'code': code, 'description': selected['description']}]
     model = FakeModel({'daily_plans': [_day('mon', 'Linear equations', (code,))]})
     monkeypatch.setattr(planning_crew, '_get_client', lambda: model)
     monkeypatch.setattr(planning_crew, 'generate_brief', lambda **kw: None)
