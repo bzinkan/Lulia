@@ -15,23 +15,55 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
-## Phase 171 — Teacher credits and reuse across classes (2026-12-06)
+## Phase 172 — Teacher credits and reuse across classes (2026-12-06)
 
 - Teachers on every plan can add all their K–8 classes or Studio periods, including when their balance is zero.
 - Each teacher sees one available credit balance. Generating a material uses its credit cost once. Teachers can use the same finished version and key in other periods for free, with separate dates, print records and grades.
 
-## Phase 170 — High School Studio (2026-12-06)
+## Phase 171 — High School Studio (2026-12-06)
 
 - Teachers can choose High School Studio during onboarding or opt in from Settings. Studio opens on courses and periods. Each period keeps its own class records, materials, planning and gradebook.
 - A course shares its editable state standards across periods. Ohio Algebra 1 and Geometry use the state's course matrix. Ohio science courses use the catalog's named course groups. Teachers can select standards for other courses from the loaded state catalog.
 - In Create, a teacher can select a K–8 standard for a high-school problem set. The work order retains the standard and framework IDs, and the section grade controls the audience and print presentation.
 
-## Phase 169 — High-school worksheet and answer-key review (2026-12-06)
+## Phase 170 — High-school worksheet and answer-key review (2026-12-06)
 
 - Secondary worksheets preserve separate equations and lettered options across print and editable exports. Graphing items use numbered axes, and multi-step problems have room for written work. High-school class prints carry the course name.
 - Graphs draw five function families, feature points, domains and inequalities from structured data. Geometry figures support marked triangles, circle constructions and intersecting lines. The checker and refiner inspect the same drawing specifications used by the renderer.
 - Science worksheets can print a Punnett square and its completed key. The science writer and checker address evidence-based reasoning and plausible data. Six new Biology illustrations are staged for human anchor review.
 - Eight additional Algebra 1 outputs were checked through Create, Next Week and Curriculum. The draft roadmap records the results, the original worksheet review and Gate A for the regenerated pairs. [High-school plan](docs/HIGH_SCHOOL_PLAN.md)
+
+## Phase 169 — Days of your own: days a class keeps for the teacher's plans, which Lulia plans round (2026-12-06)
+
+Brian, planning his 6th grade science week: "I want two days out of the week just me creating a project for the students", then "i dont need Lulias help with creating the project". He had asked Next Week's box to leave Dec 10 and 11 blank and move the Tissue Structure Investigation lessons to Dec 14 and 15, and Lulia said it could not: a change by message can rewrite a day's lesson, never leave a day empty or move lessons into another week.
+
+- **Tell Lulia to leave days blank.** "Leave Thursday and Friday blank", "no lessons on 12-10 and 12-11", "I'm doing my own project on Thursday and Friday" and the like are read on the page with no model call (`lib/ownDays.mjs`). A less plain message goes to Lulia, which lists the days apart from any other change and changes nothing on them. Either way a card asks first: "Keep Thursday, Dec 10 and Friday, Dec 11 as your own?", with an optional name for them ("Tissue project"). After Keep, Build the preview again plans the other days, and Undo gives them back. A preview built before the days were kept cannot be approved until it is built again.
+- **The lessons go round them.** A kept day belongs to this class only: Lulia plans no lesson or sheet on it, and the class's lessons go round it the way they go round a day off, in Next Week, Plan ahead, the year (its school days count two fewer) and Create's Today card. A plan of Lulia's or HMH's lessons goes on from the next school day. A calendar that dates its lessons moves each lesson on a kept day to the next school day, and the lessons after it move with it; a dated event keeps its day. The teacher's other classes keep the days.
+- **On the Calendar** a kept day shows its name in teal and "Yours. Lulia plans no lesson or sheet for this class today", with Give it back to Lulia. Mark days off has My own plans beside No school and the rest, for the class that is open.
+- **A later week on the Calendar goes on from the lessons before it.** The week view laid a plan of lessons from the week on screen, so the week after next began again at the plan's first lesson. It is laid from this week now, as the month view already was.
+
+What a reviewer should know:
+
+- `tools/own_days.py` keeps the days in `classes.template_prefs.own_days` as `[{date, label}]`. No migration, because Codex's open branch takes alembic 0066 and 0067. `keep` refuses a weekend, a past day, a day more than 400 days away and a day a built week holds (409: "Start that week over on Next Week first"). `give_back` returns days to Lulia's plan. The routes are `GET` / `PUT /own-days`, where `own: false` gives days back; the page's `today` is used only within a day of the server's.
+- Two doors leave the days out of a class's teaching days:
+  - `week_recap.school_day_check`, used by the year, Plan ahead, the Calendar's planned lessons and the overlay;
+  - `school_calendar.get_school_days(class_id=)`, where a kept day is `day_type = 'own_day'`; used by Next Week's `_school_dates`, the planner's day filter and `today_lesson`.
+- `week_recap.overlay(own=)` runs `_off_own_days` on a dated map after the check-ins. `_redate` is the old tail of `_overlay_daily`.
+- The reviser's prompt has `own_days`. `own_days_asked` holds them to the days the message names, any change the model made to those days is dropped, and the sentence about them is code's.
+- `approve_next_week` refuses a preview with a lesson on a kept day (`own_days.planned_on`). `plan_ahead.planned_days` lays the board from this week (`CALENDAR_WEEKS`, 40).
+- A label is the teacher's words for the Calendar and never reaches a model.
+
+Checked in a browser on the local stack with the dev models, on the made-up 6th Grade Science class with Lulia's year:
+- Brian's own message was read with no model call, and Keep worked with a name.
+- The old preview was refused, and Build the preview again planned Monday to Wednesday.
+- The Calendar's week and month showed the two kept days, and Dec 14 started with Thursday's lesson.
+- The year counted 123 school days in place of 125.
+- Give it back and Mark days off worked.
+- A less plain message about Wednesday was read by Lulia and asked about first.
+
+The throwaway database had no standards, so three Ohio grade 6 rows were added for the check and removed after. Not checked: Brian's real class, a dated Drive calendar in the browser (tests only), and Plan ahead making a week by itself after a check-in.
+
+Tests: `tests/test_own_days.py` (10), `dashboard/tests/ownDays.test.mjs` (6).
 
 ## Phase 168 — Teach it now: a unit still to come, ahead of written lessons nobody has started (2026-12-05)
 

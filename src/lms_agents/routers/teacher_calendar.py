@@ -159,11 +159,13 @@ async def calendar_days(
     if (last - first).days >= MAX_RANGE_DAYS:
         raise HTTPException(status_code=400, detail=f"Range is limited to {MAX_RANGE_DAYS} days")
 
+    from src.lms_agents.tools.own_days import shown as own_label
     cur = conn.cursor(cursor_factory=RealDictCursor)
     lessons: dict[str, dict] = {}
     materials: dict[str, list[dict]] = {}
     classroom: dict[str, list[dict]] = {}
     planned: dict[str, dict] = {}
+    own: dict[str, str] = {}
 
     if class_id:
         cur.execute("SELECT teacher_id FROM classes WHERE class_id = %s", (str(class_id),))
@@ -187,6 +189,9 @@ async def calendar_days(
             (str(class_id), teacher_id, list(PLAN_STATUSES), last, first - timedelta(days=366)),
         )
         lessons = lessons_by_date([dict(r) for r in cur.fetchall()], first, last)
+        # The days the class keeps for the teacher's own plans (Phase 169): Lulia plans nothing on them.
+        from src.lms_agents.tools.own_days import days_for
+        own = days_for(cur, str(class_id))
         # The lessons the class's plan puts on the days not built yet, from this week on (Phase 145). No model call.
         from src.lms_agents.tools.plan_ahead import planned_days
         planned = planned_days(str(class_id), teacher_id, first, last, date.today())
@@ -301,6 +306,7 @@ async def calendar_days(
             "materials": materials.get(key, []),
             "items": items.get(key, []),
             "classroom": classroom.get(key, []),
+            "own_day": ({"label": own_label(own[key])} if key in own else None),
         })
         d += timedelta(days=1)
 

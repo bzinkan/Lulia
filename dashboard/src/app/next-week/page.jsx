@@ -24,7 +24,9 @@ import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOv
 import ChangeBox from '@/components/next-week/ChangeBox';
 import MakeForLesson from '@/components/next-week/MakeForLesson';
 import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
+import OwnDaysCard from '@/components/next-week/OwnDaysCard';
 import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
+import { ownDaysRequest, remainingDates } from '@/lib/ownDays.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
 import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
 import YearDue from '@/components/next-week/YearDue';
@@ -249,6 +251,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [openDay, setOpenDay] = useState(null);
   const [revising, setRevising] = useState(false);
   const [scheduleFeedback, setScheduleFeedback] = useState(null);
+  // Days the teacher keeps for their own plans (Phase 169): asked, kept, then the preview is built without them.
+  const [ownCard, setOwnCard] = useState(null);
   const [changedDays, setChangedDays] = useState([]);
   // Changing a pack that is already built (Phase 118)
   const [packBusy, setPackBusy] = useState(false);
@@ -285,6 +289,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (activeClassId) loadDna();
     return () => { classIsOpen.current = false; };
   }, [activeClassId]);
+
+  useEffect(() => { setOwnCard(null); }, [activeClassId, weekDate]);
 
   useEffect(() => {
     if (!activeClassId) return;
@@ -616,6 +622,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   async function reviseWeek(message, pictures) {
     if (!canRevise || planningBusy) return false;
     const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
+    // "Leave Thursday and Friday blank" (Phase 169): asked here with no model, kept only on Keep.
+    const own = ownDaysRequest(message, { weekDate, dates: previousDates });
+    if (own) {
+      setScheduleFeedback(null);
+      setOwnCard(own.reason ? { stage: own.reason } : { stage: 'ask', dates: own.dates, rest: own.rest });
+      return pictures?.length ? 'words' : true;
+    }
+    setOwnCard(null);
     const reply = scheduleRequest(message, {
       weekDate, firstDay: previousDates[0] || startDate, teachingDays: dailyPlans.length,
       dates: draftUsesPacing ? pacingDates : schoolDates,
@@ -642,6 +656,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         body: JSON.stringify(pictures?.length ? { message, pictures } : { message }),
       });
       applyRevision(result);
+      // Lulia read days to keep for the teacher in a less plain message; the teacher still presses Keep.
+      if (result.own_days?.length) setOwnCard({ stage: 'ask', dates: result.own_days });
       return true;
     } catch (e) {
       setError(plainError(e));
@@ -649,6 +665,51 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     } finally {
       setRevising(false);
     }
+  }
+
+  async function keepOwnDays(dates, label) {
+    if (!activeClassId || !dates?.length) return;
+    const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
+    setOwnCard(card => ({ ...card, busy: true, error: null }));
+    try {
+      await apiFetch('/api/v1/own-days', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: activeClassId, dates, label, today: iso(new Date()) }),
+      });
+      if (!classIsOpen.current) return;
+      setOwnCard({ stage: 'kept', dates, previousDates, remaining: remainingDates(previousDates, dates) });
+      setFocusRefresh(value => value + 1);        // the week's teaching days leave out the teacher's days now
+    } catch (e) {
+      if (classIsOpen.current) setOwnCard(card => ({ ...card, busy: false, error: plainError(e) }));
+    }
+  }
+
+  async function giveBackOwnDays() {
+    const card = ownCard;
+    if (!activeClassId || !card?.dates?.length) return;
+    setOwnCard({ ...card, busy: true, error: null });
+    try {
+      await apiFetch('/api/v1/own-days', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: activeClassId, dates: card.dates, own: false, today: iso(new Date()) }),
+      });
+      if (!classIsOpen.current) return;
+      setOwnCard(null);
+      setFocusRefresh(value => value + 1);
+    } catch (e) {
+      if (classIsOpen.current) setOwnCard({ ...card, busy: false, error: plainError(e) });
+    }
+  }
+
+  function rebuildWithoutOwnDays() {
+    const remaining = ownCard?.remaining || [];
+    if (!remaining.length) return;
+    const change = {
+      proposal: { firstDay: remaining[0], teachingDays: remaining.length, dates: remaining },
+      previousDates: ownCard.previousDates,
+    };
+    setOwnCard(null);
+    preview(null, change);
   }
 
   // A built pack changes by message too (Phase 118): its sheets, never the lessons. New sheets are watched until made.
@@ -1482,9 +1543,18 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               disabled={busy}
               placeholder='Try "start Wednesday and plan three days" or "make it more hands-on"'
               hint="Schedule requests show dates for you to confirm. Approve the preview when you’re ready to build materials."
-              feedback={scheduleFeedback && (
-                <ScheduleFeedback feedback={scheduleFeedback} applying={busy} disabled={planningBusy}
-                  paced={pacedPreview} onApply={() => preview(null, scheduleFeedback)} onCancel={() => setScheduleFeedback(null)} />
+              feedback={(scheduleFeedback || ownCard) && (
+                <>
+                  {scheduleFeedback && (
+                    <ScheduleFeedback feedback={scheduleFeedback} applying={busy} disabled={planningBusy}
+                      paced={pacedPreview} onApply={() => preview(null, scheduleFeedback)} onCancel={() => setScheduleFeedback(null)} />
+                  )}
+                  {ownCard && (
+                    <OwnDaysCard card={ownCard} disabled={planningBusy || !focus || Boolean(focus?.failed)}
+                      onKeep={keepOwnDays} onRebuild={rebuildWithoutOwnDays} onGiveBack={giveBackOwnDays}
+                      onCancel={() => setOwnCard(null)} />
+                  )}
+                </>
               )} />
           )}
         </section>

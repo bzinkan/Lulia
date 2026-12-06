@@ -232,7 +232,7 @@ from src.lms_agents.routers import (
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
-    class_games, library, year_plan, course_standards,
+    class_games, library, year_plan, own_days, course_standards,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -302,6 +302,7 @@ app.include_router(class_intelligence.router, prefix="/api/v1")
 app.include_router(teacher_dna.router, prefix="/api/v1")
 app.include_router(next_week.router, prefix="/api/v1")
 app.include_router(year_plan.router, prefix="/api/v1")  # Phase 164: the rest of a class's year
+app.include_router(own_days.router, prefix="/api/v1")  # Phase 169: days a class keeps for the teacher's own plans
 app.include_router(quality.router, prefix="/api/v1")
 app.include_router(google_generate.router, prefix="/api/v1")
 app.include_router(canva.router, prefix="/api/v1")
