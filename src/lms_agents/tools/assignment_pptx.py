@@ -127,8 +127,11 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
-    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     grade = str(work_order.get("grade_level") or meta.get("grade") or "")
+    from src.lms_agents.tools.sheet_text import display_content
+    content = display_content(content, grade)
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
     subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
     for q in questions:
@@ -242,12 +245,15 @@ def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
         p = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
         p.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER}[align]
         p.space_after = Pt(size * 0.35)
-        run = p.add_run()
-        run.text = text
-        run.font.size = Pt(size)
-        run.font.bold = bold
-        run.font.name = "Arial"
-        run.font.color.rgb = RGBColor.from_string(color)
+        for line_number, line in enumerate(str(text).split("\n")):
+            if line_number:
+                p.add_line_break()
+            run = p.add_run()
+            run.text = line
+            run.font.size = Pt(size)
+            run.font.bold = bold
+            run.font.name = "Arial"
+            run.font.color.rgb = RGBColor.from_string(color)
     return shape
 
 
@@ -527,6 +533,9 @@ def ensure_pptx(
     key = pptx_key(assignment_id, version, variant)
     if slides_export_variant(row, variant) != variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"
+    from src.lms_agents.tools.sheet_text import secondary
+    if secondary(deck_work_order(row).get("grade_level")):
+        key = key.removesuffix(".pptx") + ".secondary.pptx"
     if editable:
         key = key[: -len(".pptx")] + f".edit{EDITABLE_LAYOUT}.pptx"
     bucket = bucket_name()

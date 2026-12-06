@@ -43,7 +43,9 @@ import math
 import re
 from typing import Any
 
-from src.lms_agents.tools import picture_library
+from src.lms_agents.tools import function_graphs, math_figures, picture_library
+from src.lms_agents.tools.geometry_figures import render_figure
+from src.lms_agents.tools.punnett_square import render_punnett_square
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,10 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+class _AnswerKeyVisual(dict):
+    """A key view created by the renderer. Serialized author input is always a student view."""
+
 
 def render_visual(visual: Any) -> str:
     """
@@ -62,10 +68,12 @@ def render_visual(visual: Any) -> str:
     if not visual or not isinstance(visual, dict):
         return ""
 
-    vtype = visual.get("type", "").strip().lower()
+    vtype = str(visual.get("type") or "").strip().lower()
     if not vtype:
         return ""
 
+    if vtype in KEY_REVEAL_TYPES and visual.get("reveal") and not isinstance(visual, _AnswerKeyVisual):
+        visual = {**visual, "reveal": False}
     handler = VISUAL_HANDLERS.get(vtype, _render_placeholder)
     try:
         body = _sized(handler(visual), visual)
@@ -1064,8 +1072,9 @@ def off_grid(visual) -> list[str]:
         return []
     if x_max <= x_min or y_max <= y_min:
         return []
-    spots = list(visual.get("points") or [])
-    for line in visual.get("lines") or []:
+    points, lines = visual.get("points"), visual.get("lines")
+    spots = list(points[:64]) if isinstance(points, list) else []
+    for line in lines[:32] if isinstance(lines, list) else []:
         if isinstance(line, dict):
             spots += [line.get("from"), line.get("to")]
     out: list[str] = []
@@ -1086,15 +1095,17 @@ def _render_coordinate_grid(v: dict) -> str:
               lines (list of {from: [x,y], to: [x,y]}),
               size ("large" or "full": a bigger drawing; see GRID_SIDES).
     """
-    x_min = int(v.get("x_min", -10))
-    x_max = int(v.get("x_max", 10))
-    y_min = int(v.get("y_min", -10))
-    y_max = int(v.get("y_max", 10))
-    points = v.get("points") or []
-    lines = v.get("lines") or []
-
-    if x_max <= x_min or y_max <= y_min:
+    try:
+        x_min, x_max, y_min, y_max = function_graphs.bounds(v)
+    except ValueError:
         return _render_placeholder({"type": "coordinate_grid", "label": "(bad range)"})
+    points = list(function_graphs.sequence(v.get("points") or [], 64))
+    lines = list(function_graphs.sequence(v.get("lines") or [], 32))
+    functions = list(function_graphs.sequence(v.get("functions") or [], 8))
+    if v.get("reveal"):
+        points.extend(function_graphs.sequence(v.get("answer_points") or [], 64))
+        lines.extend(function_graphs.sequence(v.get("answer_lines") or [], 32))
+        functions.extend(function_graphs.sequence(v.get("answer_functions") or [], 8))
 
     size = drawing_size(v)
     margin = 18
@@ -1124,22 +1135,18 @@ def _render_coordinate_grid(v: dict) -> str:
 
     pieces = []
     # Light grid lines
-    x = x_min
-    while x <= x_max:
+    for x in function_graphs.ticks(x_min, x_max, 40):
         sx, _ = to_px(x, 0)
         pieces.append(
             f'<line x1="{sx:.1f}" y1="{margin}" x2="{sx:.1f}" y2="{height - margin}" '
             f'stroke="{BORDER}" stroke-width="1"/>'
         )
-        x += 1
-    y = y_min
-    while y <= y_max:
+    for y in function_graphs.ticks(y_min, y_max, 40):
         _, sy = to_px(0, y)
         pieces.append(
             f'<line x1="{margin}" y1="{sy:.1f}" x2="{width - margin}" y2="{sy:.1f}" '
             f'stroke="{BORDER}" stroke-width="1"/>'
         )
-        y += 1
 
     # Axes
     if x_min <= 0 <= x_max:
@@ -1155,13 +1162,29 @@ def _render_coordinate_grid(v: dict) -> str:
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
 
+    if v.get("show_axis_labels", any(k in v for k in ("functions", "answer_functions", "answer_points", "answer_lines"))):
+        axis_x, axis_y = to_px(min(x_max, max(x_min, 0)), min(y_max, max(y_min, 0)))
+        label_y = min(height - 3, axis_y + 13)
+        label_x = max(3, axis_x - 4)
+        for x in function_graphs.ticks(x_min, x_max, max(1, plot_w // 32)):
+            sx, _ = to_px(x, 0)
+            pieces.append(f'<text x="{sx:.1f}" y="{label_y:.1f}" text-anchor="middle" font-size="10" fill="{TEXT}">{x}</text>')
+        for y in function_graphs.ticks(y_min, y_max, max(1, plot_h // 25)):
+            if y != 0:
+                _, sy = to_px(0, y)
+                pieces.append(f'<text x="{label_x:.1f}" y="{sy+3:.1f}" text-anchor="end" font-size="10" fill="{TEXT}">{y}</text>')
+        pieces.append(f'<text x="{width-4}" y="{max(12,axis_y-3):.1f}" text-anchor="end" font-size="12" fill="{TEXT}">x</text>')
+        pieces.append(f'<text x="{min(width-12,axis_x+4):.1f}" y="12" font-size="12" fill="{TEXT}">y</text>')
+    for spec in functions:
+        pieces.append(function_graphs.draw_function(spec, (x_min, x_max, y_min, y_max), to_px))
+
     # Lines
     for line in lines:
         try:
             f_pt = line.get("from")
             t_pt = line.get("to")
-            x1, y1 = to_px(float(f_pt[0]), float(f_pt[1]))
-            x2, y2 = to_px(float(t_pt[0]), float(t_pt[1]))
+            x1, y1 = to_px(*function_graphs.point(f_pt))
+            x2, y2 = to_px(*function_graphs.point(t_pt))
             pieces.append(
                 f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
                 f'stroke="{PRIMARY}" stroke-width="2.5"/>'
@@ -1172,14 +1195,8 @@ def _render_coordinate_grid(v: dict) -> str:
     # Points
     for pt in points:
         try:
-            if isinstance(pt, dict):
-                px = float(pt.get("x", 0))
-                py = float(pt.get("y", 0))
-                label = pt.get("label", "")
-            else:
-                px = float(pt[0])
-                py = float(pt[1])
-                label = ""
+            px, py = function_graphs.point(pt)
+            label = pt.get("label", "") if isinstance(pt, dict) else ""
             sx, sy = to_px(px, py)
             pieces.append(
                 f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{dot:g}" '
@@ -2587,16 +2604,20 @@ def _render_polygon(v: dict) -> str:
     sides = int(v.get("sides") or 0)
     vertices = v.get("vertices")
     if vertices and isinstance(vertices, list) and len(vertices) >= 3:
-        # Normalize user-provided vertices to the view box
-        xs = [float(p[0]) for p in vertices]
-        ys = [float(p[1]) for p in vertices]
+        # Older elementary measurement figures used page coordinates. Named
+        # geometry and its angle-marked predecessors use Cartesian coordinates.
+        up = bool(v.get("cartesian") or v.get("vertex_labels") or any(
+            isinstance(label, str) and re.fullmatch("[A-Z]", label) for label in v.get("angle_labels") or ()
+        ))
+        coords = [function_graphs.point(p) for p in function_graphs.sequence(vertices, 32)]
+        xs, ys = zip(*coords)
         min_x, max_x = min(xs), max(xs)
         min_y, max_y = min(ys), max(ys)
         span = max(max_x - min_x, max_y - min_y) or 1
         pts = []
         for x, y in zip(xs, ys):
             nx = ((x - min_x) / span) * (size * 0.82) + size * 0.09
-            ny = ((y - min_y) / span) * (size * 0.82) + size * 0.09
+            ny = ((max_y - y if up else y - min_y) / span) * (size * 0.82) + size * 0.09
             pts.append((nx, ny))
     elif 3 <= sides <= 12:
         # Regular polygon inscribed in a circle. Start at top (angle -pi/2).
@@ -2607,10 +2628,9 @@ def _render_polygon(v: dict) -> str:
     else:
         return _render_placeholder({"type": "polygon", "label": "(invalid polygon spec)"})
 
-    side_labels = v.get("side_labels") or []
-    angle_labels = v.get("angle_labels") or []
-    highlighted = v.get("highlighted_side")
     n = len(pts)
+    vertex_labels, side_labels, angle_labels, _ = math_figures.polygon_labels(v, n)
+    highlighted = v.get("highlighted_side")
     # Labels go outward from the shape's own centre, not the canvas's: a wide
     # rectangle sits in the top of the canvas, and measured from the canvas
     # centre its bottom label landed inside it.
@@ -2660,11 +2680,30 @@ def _render_polygon(v: dict) -> str:
         else:
             pieces.append(text(mx + ux * 12, my + uy * 12 + 4, "middle", 11, label, 'fill="var(--t-text, #1C1917)"'))
 
+    for i, label in enumerate(vertex_labels):
+        if label:
+            x, y = pts[i]
+            dx, dy = x - gx, y - gy
+            norm = math.hypot(dx, dy) or 1
+            pieces.append(text(x + 12*dx/norm, y + 12*dy/norm + 3, "middle", 11, label,
+                               'fill="var(--t-text, #1C1917)" font-weight="600"'))
+
     # Angle labels at each vertex, offset slightly inward
     for i, label in enumerate(angle_labels[:n]):
         if not label:
             continue
         a = pts[i]
+        if (v.get("cartesian") or any(vertex_labels)) and str(label).strip() in {"90°", "90"}:
+            prev, nxt = pts[i-1], pts[(i+1) % n]
+            lengths = math.dist(a, prev), math.dist(a, nxt)
+            if min(lengths) > 0:
+                u, w = [(p[0]-a[0], p[1]-a[1]) for p in (prev,nxt)]
+                ux, uy = u[0]/lengths[0], u[1]/lengths[0]
+                wx, wy = w[0]/lengths[1], w[1]/lengths[1]
+                if abs(ux*wx + uy*wy) < .015:
+                    mark = " ".join(f"{a[0]+8*x:.1f},{a[1]+8*y:.1f}" for x,y in ((ux,uy),(ux+wx,uy+wy),(wx,wy)))
+                    pieces.append(f'<polyline points="{mark}" fill="none" stroke="{TEXT}" stroke-width="1.2"/>')
+                    continue
         dx, dy = gx - a[0], gy - a[1]
         norm = (dx * dx + dy * dy) ** 0.5 or 1
         pieces.append(text(a[0] + dx / norm * 16, a[1] + dy / norm * 16 + 3, "middle", 10, label,
@@ -2930,8 +2969,10 @@ VISUAL_HANDLERS = {
     "polygon": _render_polygon_or_shapes,
     "shape": _render_polygon_or_shapes,           # alias (a named shape draws through `shapes`)
     "angle": _render_angle,
+    "geometry_figure": render_figure,
     # Science
     "data_table": _render_data_table,
+    "punnett_square": render_punnett_square,
     "labeled_diagram": _render_labeled_diagram,
     "diagram": _render_labeled_diagram,           # alias
     "hotspot_diagram": _render_hotspot_diagram,   # AI-generated image + coords
@@ -2958,7 +2999,7 @@ VISUAL_HANDLERS = {
 
 # Types whose answer-key view differs from the student copy: the key draws a
 # clock's missing hands and prints its time, and names each drawn shape.
-KEY_REVEAL_TYPES = _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | _PICTURE_TYPES | {"shape", "polygon"}
+KEY_REVEAL_TYPES = {"punnett_square"} | _GRID_TYPES | _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | _PICTURE_TYPES | {"shape", "polygon"}
 
 
 def for_answer_key(visual):
@@ -2966,7 +3007,7 @@ def for_answer_key(visual):
     copy carrying `reveal` for the types in KEY_REVEAL_TYPES and the visual
     itself otherwise; the stored content is never mutated."""
     if isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in KEY_REVEAL_TYPES:
-        return {**visual, "reveal": True}
+        return _AnswerKeyVisual(visual, reveal=True)
     return visual
 
 
@@ -3046,7 +3087,7 @@ def supported_visual_types() -> list[str]:
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes", "pictures",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
-        "data_table", "labeled_diagram",
+        "geometry_figure", "punnett_square", "data_table", "labeled_diagram",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",
         "cycle_diagram", "flow_chart", "timeline", "concept_map",
     ]

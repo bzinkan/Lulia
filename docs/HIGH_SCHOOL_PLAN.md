@@ -18,7 +18,7 @@ One more for this plan: **work that also helps grades 6 to 8 goes first.** Brian
 
 ## Where things stand
 
-The sample set came through Create's own route at commit `dabc355`, using production's models and one message per sheet. Three sheets are for Algebra 1 (grade 9), three for Geometry and three for Biology (grade 10). They cost 61 cents in all and took 69 to 167 seconds each. The [sample inventory](../review_set/high_school/README.md) and linked packets are available in Brian's local checkout.
+The sample set came through Create's own route at commit `dabc355`, using production's models and one message per sheet. Three sheets are for Algebra 1 (grade 9), three for Geometry and three for Biology (grade 10). They cost 61 cents in all and took 69 to 167 seconds each. The sample inventory is in `review_set/high_school/README.md` in Brian's original local checkout. The handoff below gives its absolute path.
 
 | | State |
 |---|---|
@@ -39,7 +39,7 @@ Sizes below: **S** is part of one phase, **M** is one phase, **L** is several.
 
 ## Early teacher review of the original nine sheets and keys
 
-Brian gives one high-school math teacher sheets 01–06 (Algebra 1 and Geometry) and one Biology teacher sheets 07–09. Give each teacher both the [student copies](../review_set/high_school/PRINT_student_copies.pdf) and the [matching answer keys](../review_set/high_school/PRINT_answer_keys.pdf). The sheet numbers appear on both packets. Have teachers mark the pages before showing them QA scores, proposed fixes, or mockups.
+Brian gives one high-school math teacher sheets 01–06 (Algebra 1 and Geometry) and one Biology teacher sheets 07–09. Give each teacher both `PRINT_student_copies.pdf` and `PRINT_answer_keys.pdf` in the original checkout’s `review_set/high_school/` directory. The sheet numbers appear on both packets. Have teachers mark the pages before showing them QA scores, proposed fixes, or mockups.
 
 Ask, **“Would you hand this out tomorrow as printed? What would you have to fix first?”** Record one row per sheet using the fields below. For Biology 07, also record the high-school expectation the questions assess, or the prerequisite the teacher would use them to review.
 
@@ -85,20 +85,32 @@ Start with confirmed print defects that also cost grades 6–8 teaching time. Us
 - **Exports.** Open a Word copy of sheet 02 Q1 and sheet 06 Q1. Each equation and each lettered choice should occupy its own line. Check the corresponding content in PowerPoint and the affected Google Docs and Slides exports. On a Google Form made from a quiz with structured options, each choice should appear once, with its original answer mapping. Include a picture-choice question and a quiz with choices beside a visual.
 - **K–5 baseline.** Compare the 24 stored printable sheet fixtures on both revisions, using identical content, template, theme, work order, and available rubric inputs. Check page count, visible text, and placement, including picture choices and numeric polygon labels. The four decks are separate fixtures. The old sheet JSON omits the separate rubric, which can also affect points on a student quiz. If matching rubric records are unavailable, report which historical key or point comparisons could not be verified.
 
-### Not tried yet
+### Eight additional Algebra 1 outputs
 
-Before Gate A, try these eight outputs for the Algebra 1 class through their normal teacher entry points. For each, record the input or action, what the teacher received, and the page, slide, or screen and steps that reproduce any defect. Mark an output checked only after inspecting it.
+All eight were inspected on December 6 in a disposable Ohio grade 9 Algebra 1 class. The Create request in each case named the format and asked for “solving systems of two linear equations by graphing and substitution.” The print checks used the class master and teacher key. Both PowerPoints were opened and rendered. The planning checks inspected the responses used by the teacher screens.
 
-- [ ] Quiz and its key
-- [ ] Teaching slides
-- [ ] Student slides
-- [ ] Study guide
-- [ ] Exit ticket
-- [ ] Teacher guide
-- [ ] Next Week preview
-- [ ] Curriculum generation for one unit
+| Output | What the teacher received and what the check found |
+|---|---|
+| Quiz and key | Fifteen questions, five student pages and four key pages. On student page 1, Q3 has blank axes. The key draws both lines and their intersection at (1, 2). Q5 originally ran A, B and C together after a system. Reprinting the same questions after the fix put each choice on its own line on both copies. |
+| Teaching slides | Eleven slides. Slide 3 plots the worked intersection, slide 7 checks (3, 7) in both equations, and slides 8–11 provide practice and a closing check. |
+| Student slides | Nineteen editable slides with eight worked-example/practice pairs. Slide 4 shows the system on separate lines with space for the student’s work and final answer. The first generation failed its tutorial check. A fresh request produced this complete deck. A regression also covers the case where distinct systems share the first coefficient. |
+| Study guide | Four pages each for students and teachers, with vocabulary, a worked example, ten questions and a self-check. The stored Q3 on page 2 reproduced the quiz’s inline-choice defect. The reprint separates A, B and C. |
+| Exit ticket | Four questions and one page per copy. For Q2, the student graphs two equations and the key shows their intersection at (1, 2). |
+| Teacher guide | The initial free-text request produced a worksheet. After correcting Create’s routing, the same wording produced a two-page teacher PDF. Page 1 gives the board sequence and page 2 covers a likely mistake and guided-practice answers. |
+| Next Week preview | Five dated lessons for December 7–11, progressing from graphing through substitution to a mixed-method assessment. With only the topic note supplied, the rationale explicitly calls the Common Core alignments inferred. |
+| Curriculum, one unit | In the unit picker, choose Ohio, **Reasoning With Equations And Inequalities**, then generate that unit. The saved six-week unit contains 13 standards, including (+)A.REI.8 and (+)A.REI.9, and explicitly teaches matrix methods. This reproduces the course selection problem in Build 5. |
 
 Seen on the nine sheets and not planned, because they are small: every question on the Punnett sheet opens with the same sentence; the cycle diagram on sheet 07 draws its return arrow oddly.
+
+### Implementation and review evidence
+
+The graph, geometry and print changes were exercised on a branch from `dabc355`. With identical stored inputs the ten-grid quadratic worksheet fell from six student pages to three, and its reprinted key also fit three pages. The class-coded, freshly written worksheets have different questions and page counts. On fresh sheet 01 Q10 the plotted projectile now stops at both stated endpoints. On sheet 02 the answer key shows both lines and the intersection. The geometry prints include congruence marks (04 Q1), the correct side opposite A (05 Q1), and the named intercepted arc (06 Q1).
+
+The biology review used a candidate-only catalog in the disposable stack. Sheet 07 Q2 uses a mitosis drawing, sheet 08 prints four Punnett squares with blank student cells and filled keys, and sheet 09 Q4 uses a chloroplast drawing. Q7–8 on the regenerated 09 require students to interpret oxygen data. The original respiration Q7 was rejected on rescore and the corrected 1.4 mg/mg control passed. Two additional intact worksheets passed the stored-sheet checker, which rejected all five damaged variants. The six new illustrations and their proposed callouts still need a person to approve the anchors before catalog activation.
+
+All 24 K–5 fixtures were compared as both student and key, using the same available inputs on each revision. Their historical separate rubrics were unavailable, so this comparison cannot establish the historical quiz points. Saved sheets 02 and 06 were also checked in native Word and PowerPoint files and in recorded Google Docs, Slides and Forms requests. The Google service itself was outside this offline export check.
+
+The run directory on Brian’s workstation is `D:\Codex\Staging\Lulia\high-school-20261206`. It contains `render-base/` and `render-candidate/` for identical inputs, `eight-candidate/` and `quality-review/` for the additional outputs, `office-check/` for exports, `biology-art/anchor-review.png` for checking the proposed anchors, and `gate-a/` for the regenerated worksheet and key packets. The original packets remain the inputs to the early review.
 
 ## Part 2: builds
 

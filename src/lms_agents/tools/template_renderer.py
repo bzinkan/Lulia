@@ -803,22 +803,32 @@ def _drawn_width(visual) -> float | None:
     return measure(visual) if callable(measure) else None
 
 
-def answers_on_picture(q) -> bool:
-    """A question the child answers on its own drawing gets no write-on line
-    under it: pictures to circle, or a clock with its own answer box, choices
-    or a hand to draw (`visual_renderer.answered_on_drawing`)."""
+def answers_on_picture(q, *, grade=None) -> bool:
+    """Whether the drawing has room for the entire student response."""
     from src.lms_agents.tools import visual_renderer
-    return visual_renderer.answered_on_drawing(q.get("visual") if isinstance(q, dict) else None)
+    from src.lms_agents.tools.sheet_text import secondary
+    if not isinstance(q, dict):
+        return False
+    # Numbered callouts accommodate labels, but not evidence or comparisons.
+    if (_visual_type(q) in {"labeled_diagram", "diagram"}
+            and secondary(grade if grade is not None else looks.meta().get("grade"))
+            and re.search(r"\b(?:compare|contrast|explain|justify|describe|evidence|"
+                          r"supports? (?:your|the) (?:answer|claim))\b", str(q.get("question_text") or ""), re.I)):
+        return False
+    return visual_renderer.answered_on_drawing(q.get("visual"))
 
 
-def two_column(questions) -> bool:
+def two_column(questions, *, secondary_math=False) -> bool:
     """Whether a worksheet prints its questions two across: at least six of
     them, every stem short, every visual one that reads at half the page
     width. Reading questions, tables and diagrams keep the full width."""
     qs = [q for q in (questions or []) if isinstance(q, dict)]
     if len(qs) < TWO_COLUMN_MIN_QUESTIONS:
         return False
+    from src.lms_agents.tools.sheet_text import needs_written_work
     for q in qs:
+        if secondary_math and (_visual_type(q) == "coordinate_grid" or needs_written_work(q)):
+            continue  # graph space fits half a page; written solutions get their own full row below
         if len(str(q.get("question_text") or "")) > looks.stem_limit(TWO_COLUMN_MAX_STEM):
             return False
         vtype = _visual_type(q)
@@ -1306,7 +1316,9 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     questions = content.get("questions", [])
     standards = list({q.get("standard_code", "") for q in questions if q.get("standard_code")})
     word_bank_items = content.get("word_bank", [])
-    fraction_layout = fractions.uses_fraction_layout(content)
+    from src.lms_agents.tools.sheet_text import math_course, needs_written_work, secondary
+    secondary_math = math_course(looks.meta())
+    fraction_layout = (secondary_math or not secondary(looks.meta().get("grade"))) and fractions.uses_fraction_layout(content)
     image_request = worksheet_image_request(content)
     art = encoded_art(content, WORKSHEET_FIELD) if image_request else ""
     shown = content
@@ -1335,6 +1347,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     for q in questions:
         num = q.get("question_number", "")
         text = q.get("question_text", "")
+        written = secondary_math and needs_written_work(q)
+        grid = secondary_math and _visual_type(q) == "coordinate_grid"
         if fraction_layout:
             text = fractions.fraction_text(text)
         diff = q.get("difficulty", "")
@@ -1353,20 +1367,24 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                 ans = fractions.fraction_text(ans)
             answer_html = f'<div style="margin-top:4px;margin-left:20px;"><span class="answer-key-answer">{ans}</span></div>'
         else:
-            if not answers_on_picture(q):
+            if written:
+                answer_html = '<div class="math-work-space"></div>'
+            elif not answers_on_picture(q) and (not grid or not re.match(r"\s*(?:graph|plot|draw)\b", text, re.I)
+                    or re.search(r"\b(?:write|find|state|choose|identify)\b", text, re.I)):
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
 
+        graph_class = " graph-item" if grid and not (q.get("visual") or {}).get("size") else ""
         blocks.append(f"""
-        <div class="question">
+        <div class="question{graph_class}">
           <div><span class="qnum">{num}</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
           {visual_html}
           {answer_html}
         </div>""")
 
-    if two_column(questions):
+    if two_column(questions, secondary_math=secondary_math):
         rows, pair = [], []
         for q, block in zip(questions, blocks):
-            if own_row(q):                      # a drawing made bigger than a cell: the full width, on its own
+            if own_row(q) or (secondary_math and not answer_key and needs_written_work(q)):
                 if pair:
                     rows.append(f'<div class="q-row">{"".join(pair)}</div>')
                     pair = []
@@ -1397,6 +1415,19 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
+    if secondary_math:
+        room = WORK_SPACES.get(page_layout(content).get("work_space"), WORK_SPACES["medium"])
+        grid_height = 184 if answer_key else 198
+        css += f"""<style id="secondary-work">
+        .sheet .math-work-space {{ min-height: {room}; margin: 6px 0; border-bottom: 1px solid var(--t-border); }}
+        .sheet .q-row > .question.graph-item {{ padding: 4px 0 !important; margin: 2px 0 !important; }}
+        .sheet .graph-item > .question-visual {{ padding: 0 !important; margin: 2px 0 !important; }}
+        .sheet .graph-item > .question-visual > svg {{ width: auto; max-width: 100%; height: auto; max-height: {grid_height}px; }}
+        .sheet .graph-item:has(.math-work-space) {{ display: flow-root; }}
+        .sheet .graph-item:has(.math-work-space) > .question-visual {{ float: left; margin: 4px 16px 0 0 !important; }}
+        .sheet .graph-item > .math-work-space {{ overflow: hidden; }}
+        .sheet .graph-item .answer-key-answer {{ font-weight: 500; line-height: 1.1; }}
+        </style>"""
     # A bigger drawing on the first question shares page one with the boxes before it: in print it is held to the
     # height that is left (`first_drawing_cap`). Never under a passage or the fractions example, which take the page.
     first = questions[0] if questions and isinstance(questions[0], dict) else {}
@@ -2577,6 +2608,10 @@ def render_template(
     # Draw every Mermaid diagram of the sheet in one browser session up front
     # (cached afterwards, so a re-render needs no browser).
     from src.lms_agents.tools.mermaid_renderer import warm
+    from src.lms_agents.tools.sheet_text import display_content, has_print_lines, secondary
+    grade = (meta or {}).get("grade")
+    if template_id in SHEET_FAMILY:
+        content = display_content(content, grade)
     warm(content, theme)
     token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
     try:
@@ -2584,6 +2619,9 @@ def render_template(
     finally:
         looks.deactivate(token)
     if template_id in SHEET_FAMILY:
+        if secondary(grade) and has_print_lines(content):
+            text_css = "<style>.question-text, .answer-key-answer, .scaffold > div, .scaffold ol li, .study-box.example > div, .study-box ol li, .fraction-example-problem, .fraction-example ol li { white-space: pre-line; }</style>"
+            doc = doc.replace("</head>", text_css + "</head>", 1)
         doc = apply_page_layout(doc, content, template_id)
         if not answer_key:
             doc = _apply_accommodation_layout(doc, content)

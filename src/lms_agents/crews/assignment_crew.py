@@ -25,7 +25,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_overlap_named
+from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_sql, grade_overlap_named
 from src.lms_agents.tools.standards_match import match_topic, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
@@ -36,6 +36,9 @@ from src.lms_agents.tools.pedagogy_director import (
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
 from src.lms_agents.tools import chat_pictures, grade_line, picture_library, sheet_level, textbook_sheets
+from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
+from src.lms_agents.tools.punnett_square import valid_parents
+from src.lms_agents.tools import diagram_library
 from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_picture_options
 
 log = logging.getLogger(__name__)
@@ -79,7 +82,7 @@ QA_BLOCKING_KINDS = frozenset({
 # Checks decided by fixed rules after the judge has answered. A failure of any
 # of them sends the sheet back whatever the judge said.
 QA_FIXED_CHECKS = frozenset({
-    "implied_visual_missing", "visual_format", "topic_range",
+    "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
@@ -174,6 +177,9 @@ def normalize_defects(raw, key_answers: dict | None = None) -> list[dict]:
             if not right or (key_answers is not None and _same_answer(right, key_answers.get(q))):
                 blocking = False
         fix = str(d.get("fix") or "").strip()
+        if (kind == "false_statement" and re.match(r"no (?:change|correction) (?:is )?needed\b", fix, re.I)
+                and re.search(r"\bso it is (?:fine|valid|possible|correct)\b", what, re.I)):
+            blocking = False
         if kind == "wrong_answer" and right and right.lower() not in fix.lower():
             fix = (fix + " " if fix else "") + f"The key should read: {right}"
         out.append({"question": q, "kind": kind, "severity": "blocking" if blocking else "minor",
@@ -503,6 +509,36 @@ _PRINTED_SCAFFOLDS = ("worked_example", "worked_examples", "vocabulary_box", "gr
 _GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
 
 
+def structured_visual_issues(content: dict, work_order: dict | None = None) -> list[str]:
+    work = work_order or {}
+    grade = grade_to_int(grade_label(work.get("grade_level"))) or 0
+    issues = math_visual_issues(content, require_geometry=grade >= 9 and standards_subject(work.get("subject")) == "Math")
+    for q in content.get("questions") or []:
+        visual = q.get("visual") if isinstance(q, dict) else None
+        if isinstance(visual, dict) and visual.get("type") == "punnett_square":
+            if not valid_parents(visual) or visual.get("reveal"):
+                issues.append(f"Q{q.get('question_number', '?')}: supply two diploid parents of the same gene "
+                              "and leave the student cells empty.")
+    return issues
+
+
+def secondary_visual_guidance(grade, subject) -> str:
+    if (grade_to_int(grade_label(grade)) or 0) < 6:
+        return ""
+    subject = standards_subject(subject)
+    if subject == "Math":
+        return MATH_VISUAL_GUIDE + "\nUse ² or ³ for powers and conventional sin, cos and tan in secondary trigonometry."
+    if subject == "Science":
+        return ("Use a punnett_square with parents such as [\"Aa\", \"aa\"] for a single-locus cross the learner "
+                "models. Write chemical formula subscripts (CO₂, H₂O), keeping identifiers such as G1 unchanged. "
+                "When a lesson teaches mitosis stages or organelle structure and a matching drawing is available, "
+                "include at least one labeled_diagram question that uses it. Ask the learner to use a visible "
+                "feature of the drawing as evidence. Use only listed drawing and part names. Use process charts "
+                "for relationships. In high school, pair any simple arithmetic in a data question with an "
+                "interpretation of the result in that same question.\n" + diagram_library.labeling_guide())
+    return ""
+
+
 def printed_view(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> dict:
     """The student copy and the answer key as the templates print them: the key
     answer is the rubric's (as in render_python_view), paragraphs carry the
@@ -522,6 +558,11 @@ def printed_view(content_output: dict, rubric_output: dict | None, template_id: 
         row = {"question_number": q.get("question_number"), "question_text": q.get("question_text", "")}
         if q.get("visual"):
             row["visual"] = q["visual"]
+            visual = q["visual"]
+            if isinstance(visual, dict) and visual.get("type") in ("labeled_diagram", "diagram"):
+                labels = visual.get("labels") or []
+                row["library_picture_prints"] = isinstance(labels, list) and bool(
+                    diagram_library.plan(visual.get("subject"), labels))
         row["key_answer"] = item.get("correct_answer", q.get("answer", ""))
         if q.get("explanation"):
             row["key_explanation"] = q["explanation"]
@@ -1144,8 +1185,10 @@ Geometry (3-12):
 Science (any grade):
   data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
   labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
-                    A labeling task for a diagram the TEACHER supplies: it prints the subject, a word bank and
-                    numbered lines, and draws no picture. Never use it to describe a clock, a shape, a map or a scene.
+                    A supported library subject and its named parts print a drawing. Set hide_labels true
+                    when learners must supply the labels. Other subjects use a teacher-supplied picture.
+  punnett_square:   {"type": "punnett_square", "parents": ["Aa", "aa"]}
+                    One gene, two alleles per parent. Parents label the edges; only the key fills the four cells.
 
 ELA (K-2 heavy):
   letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}
@@ -1772,6 +1815,9 @@ Respond with ONLY the JSON object."""
     # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
     # HS questions need headroom, or later questions truncate (and get silently
     # dropped by the fallback).
+    visual_guidance = secondary_visual_guidance(grade, subject)
+    if visual_guidance:
+        system += "\n" + visual_guidance
     system_blocks = [
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": system},
@@ -2016,6 +2062,18 @@ def run_qa_agent(
         scope_text = format_brief_for_prompt(pedagogy_brief, audience="judge")
         scope_section = f"\n{scope_text}\n" if scope_text else ""
     scope_section += grade_line.judge_block(curriculum_output.get("grade_line")) + sheet_level.judge_line(work_order)
+    if (grade_to_int(grade_label(grade)) or 0) >= 6:
+        if standards_subject(subject) == "Math":
+            scope_section += "\n" + MATH_QA_GUIDE
+        elif standards_subject(subject) == "Science":
+            scope_section += ("\nCheck that the data table, units and key describe a physically possible result. "
+                              "A measured yield exceeding a stated mass or elemental balance is a blocking "
+                              "false_statement when the given quantities prove it, even if the key divides correctly. "
+                              "Calculate a bound before reporting a defect: an observed value at or below a "
+                              "theoretical maximum can be valid. Omit the defect if the calculation supports "
+                              "the page. Allow rounding and variation in observations. A Punnett square shows "
+                              "parental alleles; only the key fills offspring cells. Check possible genotypes "
+                              "and probabilities against those parents.")
     material = work_order.get("browser_material") or {}
     if material.get("video"):
         scope_section += (
@@ -2094,9 +2152,8 @@ HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask f
   prints as words in boxes to circle, which is also how a multiple-choice question prints
   its choices; `pictures` draws library pictures and names them only on the key. Diagrams
   (cycle_diagram, flow_chart, timeline, concept_map) hide the nodes listed in `blanks` on
-  the student copy. A labeled_diagram prints its subject, a word bank and numbered lines,
-  and no picture: the teacher supplies one to label. It cannot carry a question whose
-  answer is IN the picture ("How many houses are on the map?").
+  the student copy. A labeled_diagram has a real drawing when library_picture_prints is true.
+  Otherwise it uses a teacher-supplied picture and cannot answer a question about something only in that picture.
 - Reading a drawing is the task, not a leak: "Which one is the producer?" under a food chain
   that names its organisms, or a count the child makes from objects drawn in K-2.
 
@@ -2238,6 +2295,10 @@ At most 6 minor defects; list every blocking one."""
     # Post-check 2: questions whose text implies a visual ("look at the fraction
     # model", "count the dots", etc.) but has no visual field attached. The
     # student would see a broken question with a dangling reference.
+    structured_issues = structured_visual_issues(content_output, work_order)
+    if structured_issues:
+        _fail_fixed_check(result, "structured_visual", "The printed figure does not support the question.",
+                          structured_issues, "Correct the figure and its key: " + "; ".join(structured_issues))
     missing_visual_violations = _detect_missing_visuals(content_output)
     if missing_visual_violations:
         _fail_fixed_check(

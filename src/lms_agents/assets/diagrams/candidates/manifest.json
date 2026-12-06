@@ -1,0 +1,331 @@
+{
+ "diagrams": {
+  "animal_cell": {
+   "title": "animal cell",
+   "file": "animal_cell.png",
+   "width": 900,
+   "height": 827,
+   "sha256": "9757ef1e6c03af3c54d56fa3d3172a83340a8e17b315e3fd1543139ce116063e",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1536x1024",
+    "cost_usd": 0.0352,
+    "date": "2026-12-06",
+    "draft": "animal_cell__sunburst_medium__20261206-151743_0.png"
+   },
+   "aliases": [
+    "parts of an animal cell",
+    "animal cell organelles"
+   ],
+   "parts": {
+    "cell membrane": {
+     "anchor": [872, 435],
+     "side": "right",
+     "aliases": [
+      "plasma membrane"
+     ]
+    },
+    "nucleus": {
+     "anchor": [327, 429],
+     "side": "left"
+    },
+    "nucleolus": {
+     "anchor": [437, 427],
+     "side": "left"
+    },
+    "cytoplasm": {
+     "anchor": [621, 443],
+     "side": "right"
+    },
+    "Golgi apparatus": {
+     "anchor": [641, 607],
+     "side": "right",
+     "aliases": [
+      "Golgi body"
+     ]
+    },
+    "mitochondrion": {
+     "anchor": [686, 280],
+     "side": "right",
+     "aliases": [
+      "mitochondria"
+     ]
+    },
+    "rough endoplasmic reticulum": {
+     "anchor": [239, 218],
+     "side": "left",
+     "aliases": [
+      "rough ER"
+     ]
+    }
+   },
+   "box": [
+    370,
+    310
+   ]
+  },
+  "mitosis": {
+   "title": "phases of mitosis",
+   "file": "mitosis.png",
+   "width": 900,
+   "height": 295,
+   "sha256": "6b140acd72084c6b9ddcb778a71ec8daaa9206066048e827f15f6fdc31bf4b15",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1536x1024",
+    "cost_usd": 0.0353,
+    "date": "2026-12-06",
+    "draft": "mitosis__sunburst_medium__20261206-151807_0.png"
+   },
+   "aliases": [
+    "mitosis",
+    "mitotic phases",
+    "stages of mitosis"
+   ],
+   "parts": {
+    "prophase": {
+     "anchor": [99, 130],
+     "side": "left"
+    },
+    "metaphase": {
+     "anchor": [343, 145],
+     "side": "left"
+    },
+    "anaphase": {
+     "anchor": [579, 119],
+     "side": "right"
+    },
+    "telophase": {
+     "anchor": [787, 202],
+     "side": "right"
+    }
+   },
+   "box": [
+    460,
+    300
+   ]
+  },
+  "dna": {
+   "title": "DNA double helix",
+   "file": "dna.png",
+   "width": 521,
+   "height": 900,
+   "sha256": "23789653d681914940968cb3ba1dc8016f82687aec1ca7e1e984312e66eb9ea2",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1024x1536",
+    "cost_usd": 0.0352,
+    "date": "2026-12-06",
+    "draft": "dna__sunburst_medium__20261206-151832_0.png"
+   },
+   "aliases": [
+    "DNA",
+    "DNA molecule",
+    "structure of DNA"
+   ],
+   "parts": {
+    "phosphate group": {
+     "anchor": [65, 543],
+     "side": "left",
+     "aliases": [
+      "phosphate"
+     ]
+    },
+    "deoxyribose": {
+     "anchor": [69, 472],
+     "side": "left",
+     "aliases": [
+      "deoxyribose sugar",
+      "sugar"
+     ]
+    },
+    "nitrogenous base": {
+     "anchor": [165, 470],
+     "side": "right",
+     "aliases": [
+      "base"
+     ]
+    },
+    "hydrogen bonds": {
+     "anchor": [260, 470],
+     "side": "right",
+     "aliases": [
+      "hydrogen bond"
+     ]
+    }
+   },
+   "box": [
+    370,
+    310
+   ]
+  },
+  "cell_membrane": {
+   "title": "cell membrane",
+   "file": "cell_membrane.png",
+   "width": 900,
+   "height": 515,
+   "sha256": "8725d917e4d8002dfc64cf73affff8fa13017e2baee1293c8aab3cccbefa6178",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1536x1024",
+    "cost_usd": 0.0352,
+    "date": "2026-12-06",
+    "draft": "cell_membrane__sunburst_medium__20261206-151856_0.png"
+   },
+   "aliases": [
+    "plasma membrane",
+    "phospholipid bilayer"
+   ],
+   "parts": {
+    "hydrophilic head": {
+     "anchor": [41, 241],
+     "side": "left",
+     "aliases": [
+      "phospholipid head",
+      "phosphate head"
+     ]
+    },
+    "hydrophobic tails": {
+     "anchor": [132, 320],
+     "side": "left",
+     "aliases": [
+      "fatty acid tails",
+      "phospholipid tails"
+     ]
+    },
+    "channel protein": {
+     "anchor": [240, 323],
+     "side": "left",
+     "aliases": [
+      "membrane channel"
+     ]
+    },
+    "carbohydrate chain": {
+     "anchor": [640, 135],
+     "side": "right",
+     "aliases": [
+      "carbohydrate"
+     ]
+    },
+    "glycoprotein": {
+     "anchor": [646, 314],
+     "side": "right"
+    }
+   },
+   "box": [
+    370,
+    310
+   ]
+  },
+  "chloroplast": {
+   "title": "chloroplast",
+   "file": "chloroplast.png",
+   "width": 900,
+   "height": 552,
+   "sha256": "6256f5e93b27c682b9d6fa4a7d31676335f3e633e40d46e8b34246d21bd6293f",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1536x1024",
+    "cost_usd": 0.0352,
+    "date": "2026-12-06",
+    "draft": "chloroplast__sunburst_medium__20261206-151921_0.png"
+   },
+   "aliases": [
+    "chloroplast structure"
+   ],
+   "parts": {
+    "granum": {
+     "anchor": [225, 304],
+     "side": "left",
+     "aliases": [
+      "grana",
+      "stack of thylakoids"
+     ]
+    },
+    "thylakoid": {
+     "anchor": [456, 422],
+     "side": "right",
+     "aliases": [
+      "thylakoid disc"
+     ]
+    },
+    "stroma": {
+     "anchor": [360, 349],
+     "side": "left"
+    },
+    "stroma lamella": {
+     "anchor": [487, 313],
+     "side": "right",
+     "aliases": [
+      "stroma lamellae",
+      "lamella"
+     ]
+    }
+   },
+   "box": [
+    370,
+    310
+   ]
+  },
+  "mitochondrion": {
+   "title": "mitochondrion",
+   "file": "mitochondrion.png",
+   "width": 900,
+   "height": 474,
+   "sha256": "dd6ae05555e13fa66b0cc702748ff0b536aa44e2f1299ad1fb4c0c087739f045",
+   "made_with": {
+    "model": "gpt-image-2.6-sunburst",
+    "quality": "medium",
+    "size": "1536x1024",
+    "cost_usd": 0.0351,
+    "date": "2026-12-06",
+    "draft": "mitochondrion__sunburst_medium__20261206-151946_0.png"
+   },
+   "aliases": [
+    "mitochondria",
+    "mitochondrial structure"
+   ],
+   "parts": {
+    "crista": {
+     "anchor": [302, 196],
+     "side": "left",
+     "aliases": [
+      "cristae",
+      "fold of inner membrane"
+     ]
+    },
+    "matrix": {
+     "anchor": [501, 222],
+     "side": "right",
+     "aliases": [
+      "mitochondrial matrix"
+     ]
+    },
+    "inner membrane": {
+     "anchor": [286, 78],
+     "side": "left",
+     "aliases": [
+      "inner mitochondrial membrane"
+     ]
+    },
+    "outer membrane": {
+     "anchor": [461, 17],
+     "side": "right",
+     "aliases": [
+      "outer mitochondrial membrane"
+     ]
+    }
+   },
+   "box": [
+    370,
+    310
+   ]
+  }
+ },
+ "review_status": "Proposed drawings and anchors awaiting human inspection. Use the active sibling manifest for released worksheets."
+}

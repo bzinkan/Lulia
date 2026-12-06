@@ -488,6 +488,10 @@ safety_rules:
 # Assessment Mode Overrides
 # ---------------------------------------------------------------------------
 assessment_overrides:
+  quantitative_data_tasks:
+    - "Use measured units, a clear comparison, and plausible values. Check each row against the process and mass or energy budget described."
+    - "Ask students to interpret a rate, explain a trend, or defend a claim with numerical evidence. If a calculation is a one-step difference, ask in that same item what it means for the phenomenon."
+    - "A correct division of impossible numbers still teaches false science. For complete respiration of glucose, one mole can yield at most six moles of CO2 from that glucose."
   preferred:
     - "formal_lab_report_with_error_analysis"
     - "claim_evidence_reasoning_response_full"

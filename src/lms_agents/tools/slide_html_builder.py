@@ -138,7 +138,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .body.stack{{flex-direction:column;gap:30px;}}
     .body.stack .qcol{{flex:0 0 auto;justify-content:flex-start;}}
     .body.stack .vcol{{flex:1 1 0;width:100%;}}
-    .prompt{{font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
+    .prompt{{white-space:pre-line;font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
     .prompt.full{{font-size:{q_full}px;}}
     .prompt.split{{font-size:{q_split}px;}}
     .cards{{display:flex;gap:34px;justify-content:center;flex-wrap:wrap;margin-top:46px;}}
@@ -175,6 +175,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .vocab span{{font-size:{bullet - 6}px;font-weight:800;color:var(--t-primary-darkest);background:var(--t-primary-lightest);
       border:3px solid var(--t-primary-lighter);border-radius:40px;padding:10px 30px;}}
     .steps{{margin:0;padding:0 0 0 70px;display:flex;flex-direction:column;gap:18px;font-size:{bullet - 4}px;font-weight:700;line-height:1.3;}}
+    .problem, .steps li, .result, .bullets li{{white-space:pre-line;}}
     .steps li::marker{{color:var(--t-primary);font-weight:800;}}
     .problem{{font-size:{q_split}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;margin-bottom:26px;}}
     .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
@@ -427,8 +428,11 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     notes on every slide, and answer-key slides at the end."""
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
-    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     grade = str(work_order.get("grade_level") or meta.get("grade") or "")
+    from src.lms_agents.tools.sheet_text import display_content
+    content = display_content(content, grade)
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
     subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
     for q in questions:

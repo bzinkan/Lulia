@@ -500,6 +500,9 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    visual_guidance = crew.secondary_visual_guidance(grade, subject)
+    if visual_guidance:
+        system_blocks[-1]["text"] += "\n" + visual_guidance
     if picture_notes:
         # A picture pasted with the request (Phase 144), in words. It is never part of the message: the message is
         # what code reads for the questions named and the count asked for.
@@ -585,7 +588,7 @@ def diff_questions(old: list[dict], new: list[dict]) -> Diff:
     return diff
 
 
-def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Diff, list[str]]:
+def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dict | None = None) -> tuple[dict, Diff, list[str]]:
     """Deterministic post-checks (no LLM). Fixes what is safe to fix (numbering,
     difficulty case, a missing standard code) and reports what is not."""
     errors: list[str] = []
@@ -685,8 +688,9 @@ def normalize_and_check(old: dict, new, intent: RefineIntent) -> tuple[dict, Dif
 
     diff = diff_questions(old_questions, clean)
     touched = set(diff.touched)
-    for violation in _detect_missing_visuals({"questions": [q for q in clean if q["question_number"] in touched]}):
-        errors.append(violation)
+    changed_content = {"questions": [q for q in clean if q["question_number"] in touched]}
+    errors.extend(_detect_missing_visuals(changed_content))
+    errors.extend(crew.structured_visual_issues(changed_content, work_order))
     # A grid moved to "all four quadrants" must still hold what it draws: a point outside the range is not drawn.
     for q in clean:
         outside = off_grid(q.get("visual")) if q["question_number"] in touched else []
@@ -1085,7 +1089,7 @@ def refine_assignment(
             except Exception as exc:  # noqa: BLE001
                 raise RefineFailed(f"the model call failed: {exc}") from exc
             candidate = _extract_json(text)
-            new_content, diff, errors = normalize_and_check(content, candidate, intent)
+            new_content, diff, errors = normalize_and_check(content, candidate, intent, work_order=work_order)
             if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
                 # instead of getting a second copy of the same sheet called "Done".
