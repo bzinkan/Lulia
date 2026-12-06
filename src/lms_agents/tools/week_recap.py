@@ -125,9 +125,10 @@ def _active(units: list[dict]) -> list[tuple[dict, dict]]:
 
 
 def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], bool],
-            lengths: Optional[list[dict]] = None) -> list[dict]:
-    """The map's units as the teacher's answers leave them, then with the lengths the teacher gave lessons when planning
-    ahead (Phase 145, ``plan_ahead.apply_lengths``). The units given are not changed."""
+            lengths: Optional[list[dict]] = None, own: Iterable[str] = ()) -> list[dict]:
+    """The map's units as the teacher's answers leave them, then off the days the class keeps for the teacher's own plans
+    (Phase 169, ``own``: iso dates, which ``school_day`` already counts as off), then with the lengths the teacher gave
+    lessons when planning ahead (Phase 145, ``plan_ahead.apply_lengths``). The units given are not changed."""
     units = deepcopy(units)
     pairs = _active(units)
     lessons = {lesson["id"]: lesson for _, lesson in pairs}
@@ -143,6 +144,8 @@ def overlay(units: list[dict], recaps: list[dict], school_day: Callable[[date], 
 
     if kind == "daily":
         _overlay_daily(lessons, recaps, lesson_of, school_day)
+        if own:
+            _off_own_days(lessons, own, school_day)
     else:
         _overlay_ordered(recaps, lesson_of, school_day, weekly=kind == "weekly")
     if lengths:
@@ -190,6 +193,11 @@ def _overlay_daily(lessons: dict[str, dict], recaps: list[dict], lesson_of, scho
             for key in dates:
                 dates[key] = sorted({*(day for day in dates[key] if day < after),
                                      *(day for day, owner in moved.items() if owner == key)})
+    _redate(lessons, calendar, dates)
+
+
+def _redate(lessons: dict[str, dict], calendar: dict[str, list[str]], dates: dict[str, list[str]]) -> None:
+    """Write the dates each lesson ends up with, where they changed from ``calendar``."""
     for key, lesson in lessons.items():
         if dates[key] == calendar[key]:
             continue
@@ -199,6 +207,28 @@ def _overlay_daily(lessons: dict[str, dict], recaps: list[dict], lesson_of, scho
             lesson.update(planned_date=dates[key][0], planned_dates=dates[key], periods=len(dates[key]))
             if lesson.get("objective"):
                 lesson["objective"] = redated(lesson["objective"], calendar[key], dates[key])
+
+
+def _off_own_days(lessons: dict[str, dict], own: Iterable[str], school_day: Callable[[date], bool]) -> None:
+    """A dated calendar's lesson on a day the class keeps for the teacher's own plans moves to the next school day, and
+    the lessons after it move with it until a free school day takes up the move, the way a lesson given another day
+    moves them (Phase 169). A dated event keeps its day. Changes ``lessons`` in place."""
+    calendar = {key: lesson_dates(lesson) for key, lesson in lessons.items()}
+    stays = {key for key, lesson in lessons.items() if is_event(lesson.get("title"))}
+    by_day: dict[str, str] = {}
+    for key, days in calendar.items():
+        for day in days:
+            by_day.setdefault(day, key)
+    for _ in range(MAX_PUSH_DAYS):
+        first = next((day for day in sorted(own) if by_day.get(day) is not None and by_day[day] not in stays), None)
+        if first is None:
+            break
+        carried = [by_day.pop(first)]
+        by_day = push(by_day, carried, date.fromisoformat(first), school_day, stays)
+    dates = {key: [] for key in lessons}
+    for day, key in sorted(by_day.items()):
+        dates[key].append(day)
+    _redate(lessons, calendar, dates)
 
 
 def _overlay_ordered(recaps: list[dict], lesson_of, school_day, *, weekly: bool) -> None:
@@ -371,6 +401,8 @@ def school_day_check(cur, teacher_id: str, class_id: str) -> Callable[[date], bo
             off.discard(key)
         else:
             off.add(key)
+    from src.lms_agents.tools.own_days import days_for
+    off.update(days_for(cur, class_id))          # the days the class keeps for the teacher's own plans (Phase 169)
     return lambda day: day.weekday() < 5 and day.isoformat() not in off
 
 
@@ -379,10 +411,12 @@ def with_answers(pacing_map: dict, teacher_id: str, class_id: str, week_start: d
     from src.lms_agents.tools.class_pacing import _cursor
     from src.lms_agents.tools.plan_ahead import lengths_for
     with _cursor() as cur:
+        from src.lms_agents.tools.own_days import days_for
         recaps = recaps_for(cur, class_id, week_start)
         lengths = lengths_for(cur, class_id)
-        school_day = school_day_check(cur, teacher_id, class_id) if recaps or lengths else (lambda day: True)
-    return {**pacing_map, "units": overlay(pacing_map["units"], recaps, school_day, lengths)}
+        own = sorted(days_for(cur, class_id))
+        school_day = school_day_check(cur, teacher_id, class_id) if recaps or lengths or own else (lambda day: True)
+    return {**pacing_map, "units": overlay(pacing_map["units"], recaps, school_day, lengths, own)}
 
 
 def _built_days(cur, teacher_id: str, class_id: str, monday: date) -> Optional[dict[str, str]]:
@@ -462,7 +496,8 @@ def _week(cur, teacher_id: str, class_id: str, monday: date, stored: dict) -> di
         lesson["periods_taught"] = before.get(lesson["id"], lesson.get("periods_taught", 0))
     from src.lms_agents.tools.plan_ahead import lengths_for
     lengths = lengths_for(cur, class_id)
-    units = overlay(units, earlier, school_day, lengths)
+    from src.lms_agents.tools.own_days import days_for
+    units = overlay(units, earlier, school_day, lengths, sorted(days_for(cur, class_id)))
     lessons = week_lessons(units, monday, _built_days(cur, teacher_id, class_id, monday), school_day)
     return {"monday": monday, "lessons": lessons, "units": units, "earlier": earlier, "saved": saved,
             "school_day": school_day, "lengths": lengths}

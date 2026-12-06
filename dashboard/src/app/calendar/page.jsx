@@ -22,8 +22,9 @@ import SchoolCalendarPreviewModal from '@/components/SchoolCalendarPreviewModal'
 import { ItemModal, DayTypeModal, LessonModal } from '@/components/calendar/CalendarModals';
 import {
   DAY_TYPE_BY_ID, ITEM_KIND_BY_ID, materialKind, iso, fromIso, addDays, mondayOf,
-  currentSchoolWeek, time12,
+  currentSchoolWeek, time12, OWN_DAY, ownLabel,
 } from '@/components/calendar/calendarShared';
+import { plainError } from '@/lib/plainError.mjs';
 
 const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const HATCH = 'repeating-linear-gradient(45deg, var(--cream), var(--cream) 7px, #F2E8D9 7px, #F2E8D9 14px)';
@@ -37,8 +38,17 @@ function weekLabel(monday) {
   return `${left} – ${right}, ${fri.getFullYear()}`;
 }
 
-function DayTypeChip({ school, onClick }) {
+function DayTypeChip({ school, ownDay, onClick }) {
   const t = school && school.day_type !== 'school_day' ? DAY_TYPE_BY_ID[school.day_type] : null;
+  if (!t && ownDay) {
+    return (
+      <button onClick={onClick} title="Lulia plans no lesson or sheet for this class on this day. Change it here."
+        className="self-start text-left text-[10px] font-extrabold px-2 py-[3px] rounded-full"
+        style={{ color: OWN_DAY.color, background: 'white', border: `1px solid ${OWN_DAY.color}`, cursor: 'pointer' }}>
+        {ownLabel(ownDay)}
+      </button>
+    );
+  }
   if (!t) {
     return (
       <button onClick={onClick} title="Mark this day as no school, a holiday, a half day, a PD day or a break"
@@ -173,9 +183,10 @@ function OwnItem({ item, onClick }) {
   );
 }
 
-function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPrint }) {
+function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPrint, onGiveBack }) {
   const d = fromIso(day.date);
   const off = day.school && !day.school.is_school_day;
+  const own = !off && day.own_day;
   return (
     <section aria-label={d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
       className="flex flex-col gap-2.5 rounded-[18px] p-3 md:min-h-[430px] min-w-0"
@@ -189,10 +200,23 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPri
           {d.getDate()}
         </span>
       </div>
-      <DayTypeChip school={day.school} onClick={onDayType} />
+      <DayTypeChip school={day.school} ownDay={day.own_day} onClick={onDayType} />
 
       {off ? (
         <div className="font-serif text-[18px] text-center my-4" style={{ color: 'var(--text-mid)' }}>No school</div>
+      ) : own && !day.lesson ? (
+        // A day the class keeps for the teacher's own plans (Phase 169): Lulia plans nothing here.
+        <div className="rounded-xl px-2.5 py-2" style={{ background: 'white', border: `1px solid ${OWN_DAY.color}` }}>
+          <span className="block font-serif text-[15px] leading-tight" style={{ color: 'var(--text-dark)' }}>{ownLabel(day.own_day)}</span>
+          <span className="block text-[11.5px] mt-1" style={{ color: 'var(--text-mid)' }}>
+            Yours. Lulia plans no lesson or sheet for this class today.
+          </span>
+          {day.date >= iso(new Date()) && (
+            <button type="button" onClick={onGiveBack} className="mt-1 text-[11.5px] font-bold underline" style={{ color: OWN_DAY.color }}>
+              Give it back to Lulia
+            </button>
+          )}
+        </div>
       ) : (
         <div>
           <div className={LABEL} style={{ color: 'var(--text-light)' }}>Lesson</div>
@@ -258,6 +282,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
   const d = fromIso(day.date);
   const off = day.school && !day.school.is_school_day;
   const t = day.school && day.school.day_type !== 'school_day' ? DAY_TYPE_BY_ID[day.school.day_type] : null;
+  const own = !off && day.own_day;
   const counts = [
     day.materials.length ? `${day.materials.length} made` : null,
     day.items.length ? `${day.items.length} mine` : null,
@@ -273,6 +298,7 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
       <div className="flex items-center gap-1.5 min-w-0">
         <b className="text-[12px]" style={{ color: isToday ? 'var(--coral)' : 'var(--text-dark)' }}>{d.getDate()}</b>
         {t && <span className="text-[9px] font-extrabold truncate" style={{ color: t.color }}>{t.label}</span>}
+        {!t && own && <span className="text-[9px] font-extrabold truncate" style={{ color: OWN_DAY.color }}>{ownLabel(day.own_day)}</span>}
       </div>
       {day.lesson && !off && (
         <div className="text-[10px] font-bold leading-tight mt-1 line-clamp-2" style={{ color: 'var(--text-dark)' }}>
@@ -350,6 +376,19 @@ function TeacherCalendar() {
   }, [teacherId, activeClassId, startIso, endIso]);
 
   useEffect(() => { load(); }, [load]);
+
+  // A day the class kept for the teacher's own plans goes back to Lulia's plan (Phase 169).
+  async function giveBack(day) {
+    if (!activeClassId) return;
+    try {
+      await apiFetch('/api/v1/own-days', {
+        method: 'PUT', body: JSON.stringify({ class_id: activeClassId, dates: [day.date], own: false, today: todayIso }),
+      });
+      load();
+    } catch (e) {
+      setError(plainError(e, 'That day could not be given back. Try again in a moment.'));
+    }
+  }
 
   const shownIso = iso(view === 'week' ? monday : midMonth(month));
   useEffect(() => {
@@ -563,7 +602,8 @@ function TeacherCalendar() {
               onEditItem={item => setModal({ type: 'item', day, item })}
               onDayType={() => setModal({ type: 'day', day })}
               onLesson={() => setModal({ type: 'lesson', day })}
-              onPrint={setPrinting} />
+              onPrint={setPrinting}
+              onGiveBack={() => giveBack(day)} />
           ))}
         </div>
       ) : (
@@ -596,10 +636,11 @@ function TeacherCalendar() {
         <ItemModal date={modal.day.date} item={modal.item} onDone={load} onClose={() => setModal(null)} />
       )}
       {modal?.type === 'day' && (
-        <DayTypeModal date={modal.day.date} school={modal.day.school} onDone={load} onClose={() => setModal(null)} />
+        <DayTypeModal date={modal.day.date} school={modal.day.school} onDone={load} onClose={() => setModal(null)}
+          classId={activeClassId} className={activeClass?.name} ownDay={modal.day.own_day} />
       )}
       {modal?.type === 'daysoff' && (
-        <DayTypeModal pickDates onDone={load} onClose={() => setModal(null)}
+        <DayTypeModal pickDates onDone={load} onClose={() => setModal(null)} classId={activeClassId} className={activeClass?.name}
           date={view === 'week' ? (startIso <= todayIso && todayIso <= endIso ? todayIso : startIso)
             : (month.getMonth() === new Date().getMonth() && month.getFullYear() === new Date().getFullYear() ? todayIso : iso(month))} />
       )}
