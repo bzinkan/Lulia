@@ -205,7 +205,21 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     eff_wo = best.get("work_order") or wo
     if wo.get("prepared"):
         eff_wo = {**eff_wo, "prepared": True}
-    from src.lms_agents.tools import slide_artwork
+    from src.lms_agents.tools import science_drawings, slide_artwork
+
+    # Science pictures the checked sheet asks for, painted by Sunburst before anything is drawn (Phase 173).
+    if science_drawings.wanted(best["content"]):
+        @in_thread
+        def _draw():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                drawn, report = science_drawings.draw_sheet(best["content"], eff_wo)
+            return {"content": drawn, "report": report}
+
+        painted = await step.run("draw-pictures", _draw)
+        best["content"] = painted["content"]
+        best["qa"] = {**(best.get("qa") or {}), "drawings": painted["report"]}
 
     student_slides = wo.get("delivery") == "student_slides"
     slide_lesson = {}

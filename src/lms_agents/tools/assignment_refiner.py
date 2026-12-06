@@ -1168,6 +1168,13 @@ def refine_assignment(
         student_slide_lesson.refresh(content, new_content, work_order, client=client)
     except ValueError as exc:
         raise RefineUnavailable(str(exc)) from exc
+    # A science picture whose words did not change is kept; a new or changed one is painted now (Phase 173).
+    from src.lms_agents.tools import science_drawings
+    asked = science_drawings.changed(content, new_content)
+    new_content = science_drawings.carry(content, new_content)
+    with usage_context(agent="refine", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
+        new_content, drawing_report = science_drawings.draw_sheet(new_content, {**work_order, "teacher_id": teacher_id},
+                                                                   only=asked)
     views = render_views(template_id, new_content, rubric, theme, work_order=work_order)
 
     new_work_order = dict(work_order)
@@ -1192,6 +1199,8 @@ def refine_assignment(
     # New prompts, explanations and vocabulary are newly generated work.
     new_text = any(new_content.get(field) and new_content.get(field) != content.get(field)
                    for field in ("title", "instructions", "word_bank", "passage", "scaffolds"))
+    if drawing_report:
+        qa_report["drawings"] = drawing_report
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
         generated=bool(set(diff.touched) - same_answer or new_text),
@@ -1201,6 +1210,8 @@ def refine_assignment(
     summary = _summary(intent, diff, template_id, count,
                        _layout_bits(content, new_content, template_id, current_template),
                        _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer)
+    if science_drawings.missing_note(drawing_report):
+        summary = f"{summary} {science_drawings.missing_note(drawing_report)}"
     log.info(f"[Refine] {source_id} -> {new_id} v{version + 1} ({used_model}): {summary}")
     return {
         "applied": True,

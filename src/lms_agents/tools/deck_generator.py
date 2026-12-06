@@ -94,6 +94,9 @@ RULES
 def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision_notes: list[str] | None = None) -> tuple[list[dict], str]:
     """(system blocks, user message). The visual schema block is the Content
     Agent's cached block; the deck rules ride behind it."""
+    from src.lms_agents.tools import science_drawings
+
+    content = science_drawings.for_model(content)
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     system_blocks = [
@@ -373,7 +376,7 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
                 "model": DECK_MODEL,
             }
 
-        from src.lms_agents.tools import slide_artwork
+        from src.lms_agents.tools import science_drawings, slide_artwork
 
         codes = []
         for q in content.get("questions") or []:
@@ -394,8 +397,14 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         deck = new_content["deck"]
         if cover:
             new_content[slide_artwork.FIELD] = cover
-        if teaching_art := slide_artwork.make_teaching_art(work_order, new_content):
+        # Science pictures a slide asks for, painted while the teaching art is made (Phase 173).
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            drawing = pool.submit(science_drawings.draw_sheet, new_content, {**work_order, "teacher_id": str(teacher_id)})
+            teaching_art = slide_artwork.make_teaching_art(work_order, new_content)
+            new_content, drawings = drawing.result()
+        if teaching_art:
             new_content[slide_artwork.TEACHING_FIELD] = teaching_art
+        deck = new_content["deck"]
 
     from src.lms_agents.tools.sheet_looks import base_theme   # a deck made from an ink saver sheet is a normal deck
     from src.lms_agents.tools.slide_html_builder import deck_slides
@@ -419,12 +428,16 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     })
     counts = _summary(student)
     qa_report = report_of(report, student, attempts=2 if notes else 1)
+    if drawings:
+        qa_report["drawings"] = drawings
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
         generated=True, version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     summary = (f"{len(student)} slides: {summary_of(counts)}. The teacher copy adds the answers and speaker notes. "
                f"{checked_words(report)}")
+    if missing := science_drawings.missing_note(drawings):
+        summary = f"{summary} {missing}"
     log.info(f"[Deck] {source_id} -> {new_id} v{version + 1}: {summary}")
     return {
         "applied": True,
@@ -513,6 +526,11 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
         if new_content == content:
             return unchanged("Nothing on the slides changed. Say which slide, and what it should say.")
         new_content, report = deck_check.checked(work_order, new_content, None, own_questions=own_questions, client=client)
+        # A picture whose request did not change stays; a new one is painted (Phase 173).
+        from src.lms_agents.tools import science_drawings
+        asked = science_drawings.changed(content, new_content)
+        new_content, drawings = science_drawings.draw_sheet(science_drawings.carry(content, new_content),
+                                                            {**work_order, "teacher_id": str(teacher_id)}, only=asked)
 
     from src.lms_agents.tools.sheet_looks import base_theme
     from src.lms_agents.tools.slide_html_builder import deck_slides
@@ -530,11 +548,16 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
                       "question_count": len(new_content.get("questions") or []), "source_assignment_id": source_id}
     if source.get("assigned_date"):
         new_work_order["_assigned_date"] = str(source["assigned_date"])
+    qa_report = report_of(report, student)
+    if drawings:
+        qa_report["drawings"] = drawings
     new_id = crew._store_assignment(
-        new_work_order, new_content, rubric, report_of(report, student), views,
+        new_work_order, new_content, rubric, qa_report, views,
         generated=True, version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id") or constraints.get("pack_id"),
     )
     summary = f"{deck_patch.what_changed(content, new_content, work_order)} {checked_words(report)}"
+    if missing := science_drawings.missing_note(drawings):
+        summary = f"{summary} {missing}"
     log.info(f"[Deck] {source_id} -> {new_id} v{version + 1}: {summary}")
     return {"applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
             "template": DECK_TEMPLATE, "title": new_content["title"], "slide_count": len(student), "summary": summary,

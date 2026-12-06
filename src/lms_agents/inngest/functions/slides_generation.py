@@ -58,6 +58,21 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
 
     read = await step.run("check", _check)
 
+    from src.lms_agents.tools import science_drawings
+
+    if science_drawings.wanted(read["content"]):
+        @in_thread
+        def _draw():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                drawn, report = science_drawings.draw_sheet(read["content"], wo)
+            return {"content": drawn, "report": report}
+
+        # Science pictures the slides ask for, painted by Sunburst once the words are checked (Phase 173).
+        painted = await step.run("draw-pictures", _draw)
+        read = {**read, "content": painted["content"], "drawings": painted["report"]}
+
     @in_thread
     def _illustrate():
         from src.lms_agents.crews.assignment_crew import set_stage
@@ -81,7 +96,8 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.tools.slide_artwork import TEACHING_FIELD
 
         content = {**read["content"], TEACHING_FIELD: teaching_art} if teaching_art else read["content"]
-        return publish_material(aid, topic_deck.store, wo, content, read["report"], cover, aid)
+        return publish_material(aid, topic_deck.store, wo, content, read["report"], cover, aid,
+                                drawings=read.get("drawings"))
 
     published = await step.run("store", _store)
     # Old memoized store steps returned only the id.

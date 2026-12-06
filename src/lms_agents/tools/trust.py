@@ -77,6 +77,9 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
         label = "From the Worksheet Library" + ("" if has_content else " · fixed copy")
     else:
         label = "Key not checked yet"
+    from src.lms_agents.tools.science_drawings import missing_note
+    if pictures := missing_note(qa.get("drawings")):        # a science picture Sunburst could not paint (Phase 173)
+        look_at = [*look_at, {"slide": None, "what": pictures}]
     return {
         "qa_score": score_int,
         "key_checked": checked,

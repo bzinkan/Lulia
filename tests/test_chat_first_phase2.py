@@ -191,7 +191,7 @@ def test_readers():
     assert orch.strip_request_words("make me a 4th grade worksheet on comparing fractions") == "comparing fractions"
     assert orch.school_year_label(dt.date(2026, 11, 8)) == "2026-2027"
     assert orch.school_year_label(dt.date(2027, 3, 1)) == "2026-2027"
-    assert list(orch.STAGES) == ["brief", "writing", "checking", "rendering"]
+    assert list(orch.STAGES) == ["brief", "writing", "checking", "drawing", "rendering"]
 
 
 def test_standards_subject_uses_the_table_vocabulary():

@@ -84,6 +84,7 @@ QA_BLOCKING_KINDS = frozenset({
 QA_FIXED_CHECKS = frozenset({
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
+    "science_drawing",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
 # assignment page and the stored report show).
@@ -559,10 +560,14 @@ def printed_view(content_output: dict, rubric_output: dict | None, template_id: 
         if q.get("visual"):
             row["visual"] = q["visual"]
             visual = q["visual"]
+            if isinstance(visual, dict) and "drawn" in visual:     # a painted picture's storage key
+                visual = row["visual"] = {k: v for k, v in visual.items() if k != "drawn"}
             if isinstance(visual, dict) and visual.get("type") in ("labeled_diagram", "diagram"):
+                from src.lms_agents.tools import science_drawings
                 labels = visual.get("labels") or []
+                # A real drawing prints: the library's, or one painted for the sheet (Phase 173).
                 row["library_picture_prints"] = isinstance(labels, list) and bool(
-                    diagram_library.plan(visual.get("subject"), labels))
+                    diagram_library.plan(visual.get("subject"), labels) or science_drawings.request(visual))
         row["key_answer"] = item.get("correct_answer", q.get("answer", ""))
         if q.get("explanation"):
             row["key_explanation"] = q["explanation"]
@@ -714,6 +719,32 @@ _NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w]|\.\d)")
 
 def _numbers(text) -> list[float]:
     return [float(n) for n in _NUMBER_RE.findall(str(text or ""))]
+
+
+_SHAPE_STAND_INS = frozenset({"shapes", "shape_row", "shapes_2d", "shape_2d", "flat_shapes", "solid_shapes"})
+
+
+def _detect_stand_in_drawings(work_order: dict, content_output: dict) -> list[str]:
+    """Pictures a science teacher would send back (Phase 173): a math shape standing in for a real thing (a teal
+    rectangle captioned "Cell model"), and more different painted drawings than one sheet may have. Only a Science
+    sheet's shapes are questioned: shapes are the drawing a K-2 math or geometry sheet asks about."""
+    from src.lms_agents.tools import science_drawings
+    from src.lms_agents.tools.class_fit import subject_kind
+
+    found = []
+    if subject_kind(work_order.get("subject")) == "science":
+        for i, q in enumerate((content_output.get("questions") or []) if isinstance(content_output, dict) else [], 1):
+            visual = q.get("visual") if isinstance(q, dict) else None
+            vtype = str(visual.get("type") or "").strip().lower() if isinstance(visual, dict) else ""
+            bare_polygon = vtype in ("polygon", "shape") and not (visual.get("side_labels") or visual.get("angle_labels"))
+            if vtype in _SHAPE_STAND_INS or bare_polygon:
+                found.append(f"question {q.get('question_number') or i} draws a {vtype.replace('_', ' ')} for a real "
+                             "thing; paint the thing itself with a science_drawing (subject and show), or use no visual")
+    painted = science_drawings.count_different(content_output)
+    if painted > science_drawings.MAX_PER_SHEET:
+        found.append(f"the sheet asks for {painted} different science drawings; use at most "
+                     f"{science_drawings.MAX_PER_SHEET} (give questions about the same picture the same subject and show)")
+    return found
 
 
 def _detect_result_drawn(content_output: dict) -> list[str]:
@@ -1205,11 +1236,31 @@ Geometry (3-12):
 Science (any grade):
   data_table:       {"type": "data_table", "headers": ["Trial", "Mass"], "rows": [[1, "10g"], [2, "15g"]]}
   labeled_diagram:  {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
-                    A supported library subject and its named parts print a drawing. Set hide_labels true
-                    when learners must supply the labels. An unsupported subject or part draws no picture and needs
-                    a teacher-supplied image. Use clock for telling time, never a description of a clock here.
+                    For a plant cell, a flowering plant, the water cycle or the layers of the Earth with their named
+                    parts: the library's checked drawing prints. Set hide_labels true when learners must supply the
+                    labels. Any other picture of a real thing is a science_drawing. Use clock for telling time, never
+                    a description of a clock here.
   punnett_square:   {"type": "punnett_square", "parents": ["Aa", "aa"]}
                     One gene, two alleles per parent. Parents label the edges; only the key fills the four cells.
+  science_drawing:  {"type": "science_drawing", "subject": "nerve cell",
+                     "show": "one nerve cell: a rounded cell body with a nucleus, many short branching dendrites, and one long axon ending in small branches"}
+                    A real picture of a real thing, painted for this sheet by an artist who reads only "show": a cell
+                    or a group of cells, a tissue, an organ, a body system, a plant or animal, a fossil, rock layers,
+                    a landform, a volcano, the Moon's phases, lab equipment, a simple machine, a circuit, a cross-section.
+                    "show" (10-60 words) says exactly what is drawn: the thing, the view, and every part that must be
+                    visible. The picture has NO words, numbers, arrows or labels in it, so never ask it for a graph,
+                    a map, a measurement, a scale or anything with writing (use data_table, coordinate_grid,
+                    flow_chart, cycle_diagram for those). Neither "show" nor "subject" is printed: the student sees
+                    only the picture, so "What kind of cell is this?" under a drawn nerve cell is fair.
+                    LABELING: add "labels": ["cell body", "dendrite", "axon"] (2-8 parts, each one named in "show"):
+                    code puts a numbered dot on each part and prints a word bank and a line for each number; only the
+                    key prints the names. Ask "Label the parts of the nerve cell." Never name a part by its number in
+                    a question: code decides the numbers. The same picture on several questions: give each the same
+                    "subject", "show" and "labels"; it is painted once. At most 4 different drawings on one sheet.
+                    A plant cell, a flowering plant, the water cycle and the layers of the Earth come from a checked
+                    library drawing: for those use labeled_diagram with only "subject" and "labels".
+                    NEVER let shapes, polygon, bar_model, array or a box stand in for a real thing: a rectangle is not
+                    a cell. Draw the thing with science_drawing, or give the question no visual.
 
 ELA (K-2 heavy):
   letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}
@@ -1291,7 +1342,10 @@ students a grounded representation to reason from:
 
 For SCIENCE questions with data or named structures:
   - Experimental results / observations         → data_table
-  - Anatomy, cell parts, planet/ecosystem parts → labeled_diagram
+  - What a cell, tissue, organ, organism,       → science_drawing (what the student looks at)
+    landform or apparatus looks like or does
+  - Anatomy, cell parts, planet/ecosystem parts → science_drawing with "labels"
+    to name
   - A cycle (water, life, rock, moon phases)     → cycle_diagram
   - A process, sequence or food chain            → flow_chart (a food web: flow_chart with edges)
 
@@ -1318,7 +1372,8 @@ probably does. Err on the side of including one.
 A visual must show exactly what its question describes and must not give
 the answer away (leave an unknown part unshaded or labelled "?").
 Every word you put in a visual is PRINTED on the student copy: its "label"
-caption, a labeled_diagram's "subject", an option's text. None of them may
+caption, a labeled_diagram's "subject", an option's text (a science_drawing's "show" and "subject" are
+not printed). None of them may
 state or hint at the answer. Never caption a clock with its time ("Clock
 showing 3:00") or a shape with its name when the question asks for it; a
 caption may hold the choices ("Choose: 10:00   10:30   6:10") or be left out.
@@ -2185,6 +2240,12 @@ HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask f
   (cycle_diagram, flow_chart, timeline, concept_map) hide the nodes listed in `blanks` on
   the student copy. A labeled_diagram has a real drawing when library_picture_prints is true.
   Otherwise it uses a teacher-supplied picture and cannot answer a question about something only in that picture.
+  A science_drawing is a picture painted for this sheet of exactly what its `show` describes, with no
+  writing in it; the student sees the picture and never the words of `show` or `subject`, so a question
+  may ask what the picture shows. With `labels`, code puts a numbered dot on each part and prints a word
+  bank and numbered lines; the key prints the names. Judge it as that picture: report picture_mismatch
+  only when `show` itself is wrong for the question (it shows the wrong thing, or not the part the
+  question needs), never because you cannot see the picture.
 - Reading a drawing is the task, not a leak: "Which one is the producer?" under a food chain
   that names its organisms, or a count the child makes from objects drawn in K-2.
 
@@ -2425,6 +2486,17 @@ At most 6 minor defects; list every blocking one."""
             + "; ".join(drawn[:6]) + (f" (and {len(drawn) - 6} more)" if len(drawn) > 6 else ""),
         )
         log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(drawn)} drawing(s) show the answer")
+
+    # Post-check: a box standing in for a cell, or more pictures than a sheet is painted (Phase 173).
+    stand_ins = _detect_stand_in_drawings(work_order, content_output)
+    if stand_ins:
+        _fail_fixed_check(
+            result, "science_drawing",
+            f"{len(stand_ins)} picture problem(s) on a science sheet",
+            [f"Picture: {s}" for s in stand_ins],
+            "Fix these pictures: " + "; ".join(stand_ins[:6]),
+        )
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(stand_ins)} science picture problem(s)")
 
     # The stored flag is the ship rule's decision, not the model's own word: it
     # said false whenever it listed anything, so a sheet that shipped on the
@@ -2958,7 +3030,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
     variants = []
     accommodation_profiles = work_order.get("accommodation_versions") or []
     if accommodation_profiles:
-        from src.lms_agents.tools import slide_artwork, student_slide_lesson
+        from src.lms_agents.tools import science_drawings, slide_artwork, student_slide_lesson
         from src.lms_agents.tools.accommodation_engine import get_profile, apply_modifications
 
         template_id = work_order.get("output_template_id", "worksheet")
@@ -2974,6 +3046,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 continue
             modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade)
             slide_artwork.carry_worksheet_artwork(content_output, modified)
+            modified = science_drawings.carry(content_output, modified)
             if work_order.get("delivery") == "student_slides":
                 if cover := slide_artwork.encoded_art(content_output):
                     modified[slide_artwork.FIELD] = cover
@@ -3179,6 +3252,15 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         content_output = best["content"]
         rubric_output = best["rubric"]
         qa_output = best["qa"]
+
+    # Science pictures the checked sheet asks for, painted before it is drawn (Phase 173). An interactive or game
+    # caller that builds its own page asked for no drawing.
+    if not skip_format and isinstance(content_output, dict):
+        from src.lms_agents.tools import science_drawings
+        if science_drawings.wanted(content_output):
+            set_stage(assignment_id, "drawing")
+            content_output, drawing_report = science_drawings.draw_sheet(content_output, work_order)
+            qa_output = {**(qa_output or {}), "drawings": drawing_report}
 
     # Agent 5: Format — pass the pedagogy brief so the renderer (Gemini or
     # Python) can honor developmental visual constraints (font size, whitespace,

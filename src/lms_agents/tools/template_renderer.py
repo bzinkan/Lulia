@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks
 
 log = logging.getLogger(__name__)
@@ -1144,7 +1144,7 @@ def _visual_for(q: dict, answer_key: bool):
     """The question's visual; a labeled diagram becomes a labeling task (numbered
     lines + word bank) on the student copy and shows its labels on the key."""
     v = q.get("visual") if isinstance(q, dict) else None
-    if isinstance(v, dict) and str(v.get("type") or "").lower() in ("labeled_diagram", "diagram") and v.get("labels") and not answer_key:
+    if isinstance(v, dict) and str(v.get("type") or "").lower() in LABEL_TASK_TYPES and v.get("labels") and not answer_key:
         return {**v, "hide_labels": True}
     # Mermaid diagrams hide their `blanks` by default (student-safe everywhere);
     # the key shows them.

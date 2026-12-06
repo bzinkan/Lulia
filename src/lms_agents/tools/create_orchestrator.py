@@ -92,10 +92,12 @@ STAGE_LABELS = {
     "brief": "Reading the standards and planning",
     "writing": "Writing the questions",
     "checking": "Checking the answer key",
+    "drawing": "Drawing the pictures",           # science pictures painted by Sunburst (Phase 173); only when asked for
     "rendering": "Laying out the sheet",
 }
 STAGES = tuple(STAGE_LABELS)
-SLIDE_STAGE_LABELS = {"writing": "Writing the slides", "checking": "Checking the slides", "rendering": "Laying out the slides"}
+SLIDE_STAGE_LABELS = {"writing": "Writing the slides", "checking": "Checking the slides", "drawing": "Drawing the pictures",
+                      "rendering": "Laying out the slides"}
 
 _GRADE_RE = re.compile(
     r"\b(?:(k|kindergarten|kinder)|(?:grade\s*(\d{1,2}))|(?:(\d{1,2})(?:st|nd|rd|th)?[\s-]*grade(?:rs)?))\b",

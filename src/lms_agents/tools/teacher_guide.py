@@ -43,7 +43,8 @@ _BASE64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 PROBLEM_KINDS = ("wrong_answer", "false_statement", "picture_mismatch", "off_topic", "above_grade", "unsafe")
 PRINTED_KINDS = ("wrong_answer", "false_statement", "picture_mismatch", "unsafe")     # what a teacher has to know before teaching
 # Drawings that mean the same on a guide as on a sheet. A picture a student answers on is not one of them.
-DRAWINGS = frozenset(supported_visual_types()) - {"handwriting_lines", "picture_choice"} | {"polygon", "angle"}
+# A science drawing is painted for a sheet when the sheet is made (Phase 173); a guide has its own pictures.
+DRAWINGS = frozenset(supported_visual_types()) - {"handwriting_lines", "picture_choice", "science_drawing"} | {"polygon", "angle"}
 
 _TEACHES = re.compile(
     r"direct instruction|explicit|mini[\s-]?lesson|\bteach|\bmodel(?:s|ing|ed)?\b|\bi do\b|\binstruction\b|\bintroduc|"

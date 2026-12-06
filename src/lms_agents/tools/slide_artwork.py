@@ -80,10 +80,11 @@ def make_teaching_art(work_order: dict, content: dict) -> dict:
 
 
 def text_model_content(content: dict) -> dict:
+    from src.lms_agents.tools import science_drawings
     from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
 
     media = {FIELD, WORKSHEET_FIELD, QUESTION_FIELD, TUTORIAL_FIELD, TEACHING_FIELD, LESSON_FIELD}
-    return {key: value for key, value in content.items() if key not in media}
+    return science_drawings.for_model({key: value for key, value in content.items() if key not in media})
 
 
 def carry_worksheet_artwork(original: dict, revised: dict) -> None:

@@ -17,7 +17,7 @@ import re
 
 from src.lms_agents.tools.template_renderer import THEMES
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, choices_are_drawn, for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice
 
 
@@ -53,7 +53,7 @@ _BIG_VISUALS = {
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
     "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
-    "clock", "shapes", "pictures",
+    "clock", "shapes", "pictures", "science_drawing",
 }
 _CHOICE_VISUALS = {"picture_choice", "picture_options"}
 _WRITING_VISUALS = {"handwriting_lines"}
@@ -323,9 +323,8 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     deck reveals answers; a teach slide shows its labels."""
     if not isinstance(visual, dict) or not visual.get("type"):
         return ""
-    if task and not reveal and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") \
-            and visual.get("labels"):
-        visual = {**visual, "hide_labels": True}
+    if str(visual.get("type") or "").strip().lower() in LABEL_TASK_TYPES and visual.get("labels"):
+        visual = {**visual, "hide_labels": bool(task and not reveal)}   # a teach slide names the parts
     if reveal and visual.get("blanks") and str(visual.get("type") or "").lower() in MERMAID_TYPES:
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     elif reveal:
