@@ -14,6 +14,7 @@ import LessonPanel from '@/components/curriculum/LessonPanel';
 import StandardPanel from '@/components/curriculum/StandardPanel';
 import OwnStandards from '@/components/curriculum/OwnStandards';
 import StateStandards from '@/components/curriculum/StateStandards';
+import CourseStandards from '@/components/curriculum/CourseStandards';
 import PacingMap from '@/components/curriculum/PacingMap';
 import YearPlan from '@/components/curriculum/YearPlan';
 import { latestFor } from '@/lib/latestFor.mjs';
@@ -205,7 +206,7 @@ function Curriculum() {
     return () => {
       stale = true;
     };
-  }, [showGenerate, genState, activeClassId]);
+  }, [showGenerate, genState, activeClassId, marks]);
 
   async function loadData({ quiet = false } = {}) {
     const mine = latest.current.start(activeClassId);
@@ -410,6 +411,10 @@ function Curriculum() {
       </div>
 
       <div id="curriculum-panel-state" role="tabpanel" aria-labelledby="curriculum-tab-state" hidden={tab !== 'state'}>
+        {tab === 'state' && shownState && activeClass?.course_id && teacher?.workspace_environment === 'high_school' && (
+          <CourseStandards key={`${activeClassId}-${shownState}`} classId={activeClassId} courseName={activeClass.course_name}
+            state={shownState} onSaved={() => { setMarks(n => n + 1); setPlanVersion(n => n + 1); }} />
+        )}
         {tab === 'state' && (
           <StateStandards key={activeClassId} classId={activeClassId} className={activeClass?.name} state={shownState} onState={pickState}
             version={marks} onOpen={openPanel} onMark={setStandardTaught} marking={markingCode} />

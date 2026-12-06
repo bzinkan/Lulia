@@ -12,6 +12,7 @@ from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools import textbook_match, textbook_standards
 from src.lms_agents.tools.class_intelligence import _extract_standard_codes
+from src.lms_agents.tools.course_standards import course_catalog
 from src.lms_agents.tools.curriculum_units import _natural_key, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
@@ -22,7 +23,7 @@ MAX_OWN = 1500
 
 def _class_row(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.teacher_id, c.name, c.grade_level, c.subject, t.state_code
+        """SELECT c.teacher_id, c.course_id, c.name, c.grade_level, c.subject, t.state_code
              FROM classes c LEFT JOIN teachers t ON t.teacher_id = c.teacher_id WHERE c.class_id = %s::uuid""",
         (class_id,),
     )
@@ -99,7 +100,9 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
                 "framework_name": None, "note": None, "units": [], "totals": _totals([])}
         if not state or not grade or not subject:
             return base
-        loaded = load_state_units(state, grade, subject)
+        loaded = course_catalog(cur, info["teacher_id"], class_id, state) if info.get("course_id") else None
+        if loaded is None:
+            loaded = load_state_units(state, grade, subject)
         standards = [s for unit in loaded["units"] for s in unit["standards"]]
         cover = coverage(cur, class_id, str(info["teacher_id"]), [s["code"] for s in standards]) if standards else {}
     finally:

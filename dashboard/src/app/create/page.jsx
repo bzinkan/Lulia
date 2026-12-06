@@ -2,6 +2,9 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Send, Loader2, Plus, FileText, FileUp, Upload, CalendarCheck, Presentation, LayoutGrid, ChevronDown } from 'lucide-react';
+import StudioStandardPicker from '@/components/create/StudioStandardPicker';
+import { studioMaterialLabel } from '@/lib/studio.mjs';
+import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, worksheetCopyForClass } from '@/lib/worksheetLibrary';
@@ -32,6 +35,11 @@ const LAST_THREAD_KEY = 'lulia.create.thread';
 
 export default function CreatePage() {
   const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses } = useClassContext();
+  const { teacher, loading: authLoading } = useAuth();
+  const studio = teacher?.workspace_environment === 'high_school';
+  const materialLabel = (kind, label) => studio ? studioMaterialLabel(kind, label, kind) : label;
+  const problemSet = materialLabel('worksheet', 'Worksheet');
+  const [selectedStandard, setSelectedStandard] = useState(null);
   const classMenu = useContext(ClassMenuActions);
   const classroom = useClassroomDraftAvailability();
   const [revision, setRevision] = useState(0);
@@ -94,7 +102,7 @@ export default function CreatePage() {
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
     setError(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
-    setChoice({ kind: 'worksheet' }); setMoreOpen(false); setUsingDay(null);
+    setChoice({ kind: 'worksheet' }); setMoreOpen(false); setUsingDay(null); setSelectedStandard(null);
     clearPictures();
     try { window.localStorage.removeItem(LAST_THREAD_KEY); } catch { /* ignore */ }
   }, [clearPictures]);
@@ -111,7 +119,7 @@ export default function CreatePage() {
       if (!savedClass || classes.some(c => c.class_id === savedClass)) syncClass(savedClass);
       setThreadId(t.thread_id); setThreadTitle(t.title); setThreadClassId(savedClass);
       setMessages(t.messages || []); setContext(t.context || {}); setArtifacts(t.artifacts || {});
-      setNoStandards(!!t.context?.no_standards);
+      setNoStandards(!!t.context?.no_standards); setSelectedStandard(null);
       const ids = t.artifact_ids || [];
       const openedPreview = ids.includes(previewId) ? previewId : null;
       setArtifactId(openedPreview || t.context?.artifact_id || ids[ids.length - 1] || null);
@@ -137,7 +145,7 @@ export default function CreatePage() {
   }, [activeClassId, resetThread]);
 
   useEffect(() => {
-    if (initialized.current) return;
+    if (authLoading || initialized.current) return;
     initialized.current = true;
     const query = new URLSearchParams(window.location.search);
     if (query.get('upload')) {
@@ -164,8 +172,8 @@ export default function CreatePage() {
     }
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
-    if (last) openThread(last, { restoring: true });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (last && !studio) openThread(last, { restoring: true });
+  }, [authLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let live = true;
@@ -315,7 +323,8 @@ export default function CreatePage() {
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim();
-    if (!canSend(text, pics.pictures) || operationBusy.current || opening || (fresh && !firstTurn)) return;
+    const standard = fresh && selectedStandard;
+    if ((!standard && !canSend(text, pics.pictures)) || operationBusy.current || opening || (fresh && !firstTurn)) return;
     setInput('');
     const onDay = fresh ? dayTurn(usingDay, text) : null;
     setUsingDay(null);
@@ -324,7 +333,9 @@ export default function CreatePage() {
     const token = selection.current;
     const said = taken.ids.length ? { message: text, pictures: taken.ids } : { message: text };
     // The first turn carries the choice; a day's lesson always names its kind, a worksheet included.
-    sendTurn(!fresh ? said : onDay ? { ...said, template_id: 'worksheet', ...firstTurn, ...onDay } : { ...said, ...firstTurn })
+    const catalogTurn = standard && { ...said, ...firstTurn, action: 'from_catalog',
+      catalog_standard_id: standard.row.standard_id, catalog_grade: standard.grade, no_standards: false };
+    sendTurn(catalogTurn || (!fresh ? said : onDay ? { ...said, template_id: 'worksheet', ...firstTurn, ...onDay } : { ...said, ...firstTurn }))
       .then((r) => { if (r || token !== selection.current) pics.done(taken); else pics.putBack(taken); });
   }
 
@@ -335,6 +346,7 @@ export default function CreatePage() {
 
   function putLessonInBox() {
     if (!card) return;
+    setSelectedStandard(null);
     setInput(today.lesson.title);
     setUsingDay({ date: today.lesson.date, title: today.lesson.title, dayName: card.dayName });
     requestAnimationFrame(() => composer.current?.focus());
@@ -469,10 +481,12 @@ export default function CreatePage() {
         <label htmlFor="cw-class">Create</label>
         <select id="cw-class" aria-label="Current class" value={scope} disabled={busy} onChange={e => selectClass(e.target.value)}>
           {scope === 'none' && <option value="none">No class</option>}
-          {classes.map(c => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+          {classes.map(c => <option key={c.class_id} value={c.class_id}>
+            {studio ? [c.course_name, c.period || c.name].filter(Boolean).join(' · ') : c.name}
+          </option>)}
           {scope !== 'none' && !classes.some(c => c.class_id === scope) && <option value={scope}>{context.class_name || 'Archived class'}</option>}
-          <option value="add">Add a class…</option>
-          {scope === activeClassId && activeClass && <optgroup label="Current class"><option value="edit">Edit class details…</option><option value="archive">Archive class…</option></optgroup>}
+          {!studio && <option value="add">Add a class…</option>}
+          {!studio && scope === activeClassId && activeClass && <optgroup label="Current class"><option value="edit">Edit class details…</option><option value="archive">Archive class…</option></optgroup>}
         </select>
         {scope !== 'none' && scope === activeClassId && activeClass && (
           <select aria-label="Level for this class" title={LEVELS.find(l => l.id === level)?.hint} value={level} disabled={busy || savingLevel} onChange={e => saveLevel(e.target.value)}>
@@ -493,7 +507,7 @@ export default function CreatePage() {
               <span>Plan the day and its sheets on Next Week</span>
             </Link>
             <button type="button" className="cw-kind" aria-pressed={choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
-              <FileText size={22} aria-hidden="true" /><strong>Worksheet</strong><span>A sheet to print, with its answer key</span>
+              <FileText size={22} aria-hidden="true" /><strong>{problemSet}</strong><span>A sheet to print, with its answer key</span>
             </button>
             <button type="button" className="cw-kind" aria-pressed={choice.kind === 'slides'} disabled={busy} onClick={() => chooseKind('slides')}>
               <Presentation size={22} aria-hidden="true" /><strong>{driveOn ? 'Google Slides' : 'Slides'}</strong>
@@ -502,15 +516,15 @@ export default function CreatePage() {
             <button type="button" className={`cw-kind${moreItem ? ' cw-on' : ''}`} aria-expanded={moreOpen} aria-controls="cw-more" disabled={busy}
               onClick={() => setMoreOpen(open => !open)}>
               <LayoutGrid size={22} aria-hidden="true" />
-              <strong>{moreItem ? moreItem.label : 'More'} <ChevronDown size={13} aria-hidden="true" /></strong>
-              <span>{moreItem ? `${moreItem.hint}. More to choose from` : 'Exit ticket, quiz, warm-up, packet and more'}</span>
+              <strong>{moreItem ? materialLabel(moreItem.id, moreItem.label) : 'More'} <ChevronDown size={13} aria-hidden="true" /></strong>
+              <span>{moreItem ? `${moreItem.hint}. More to choose from` : studio ? 'Exit ticket, quiz, bell ringer, packet and more' : 'Exit ticket, quiz, warm-up, packet and more'}</span>
             </button>
           </div>}
           {fresh && moreOpen && <div id="cw-more" className="cw-more" role="group" aria-label="More to make">
             {moreItems(driveOn).map(item => (
               <button type="button" key={item.id} aria-pressed={choice.kind === item.id} disabled={busy}
                 onClick={() => { chooseKind(item.id); composer.current?.focus(); }}>
-                <strong>{item.label}</strong><span>{item.hint}</span>
+                <strong>{materialLabel(item.id, item.label)}</strong><span>{item.hint}</span>
               </button>
             ))}
           </div>}
@@ -535,6 +549,9 @@ export default function CreatePage() {
               </label>
             ))}</div>
           </fieldset>}
+          {fresh && studio && activeClass?.course_id && <StudioStandardPicker key={activeClassId}
+            section={activeClass} stateCode={teacher.state_code} selected={selectedStandard}
+            onSelect={value => { setSelectedStandard(value); setNoStandards(false); setUsingDay(null); }} />}
           {card && <section className="cw-today" aria-labelledby="cw-today-title">
             <p className="cw-today-when">{card.heading}</p>
             <h2 id="cw-today-title">{today.lesson.title}</h2>
@@ -586,12 +603,12 @@ export default function CreatePage() {
               placeholder={fresh ? 'A topic, a standard code, or paste a picture of what you want'
                 : 'Ask a follow-up, say what to change, or paste a picture'} />
             <div className="cw-composer-foot">
-              {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null })}</span>}
+              {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
               <AttachPicture pics={pics} disabled={busy} className="cw-attach" />
               <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
                 title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
-                onClick={() => { setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
-              <button type="submit" className="action-primary cw-submit" disabled={busy || !canSend(input, pics.pictures) || (fresh && !firstTurn)}>
+                onClick={() => { setSelectedStandard(null); setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
+              <button type="submit" className="action-primary cw-submit" disabled={busy || (!(fresh && selectedStandard) && !canSend(input, pics.pictures)) || (fresh && !firstTurn)}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                 {fresh ? 'Create' : 'Send'}
               </button>
@@ -615,7 +632,7 @@ export default function CreatePage() {
           <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : 'Worksheet'} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'Nothing has been made in this thread yet.'

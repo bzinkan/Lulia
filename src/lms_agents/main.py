@@ -225,7 +225,7 @@ from src.lms_agents.routers import (
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
-    class_games, library, year_plan,
+    class_games, library, year_plan, course_standards,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -288,6 +288,7 @@ app.include_router(stripe_webhooks.router)  # No prefix — webhook path is hard
 app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
 app.include_router(classes.router, prefix="/api/v1")
+app.include_router(course_standards.router, prefix="/api/v1")
 app.include_router(class_pacing.router, prefix="/api/v1")
 app.include_router(textbook.router, prefix="/api/v1")  # Phase 106: textbook lessons from the teacher's HMH pages
 app.include_router(class_intelligence.router, prefix="/api/v1")

@@ -15,6 +15,12 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 170 — High School Studio (2026-12-06)
+
+- Teachers can choose High School Studio during onboarding or opt in from Settings. Studio opens on courses and periods. Each period keeps its own class records, materials, planning and gradebook.
+- A course shares its editable state standards across periods. Ohio Algebra 1 and Geometry use the state's course matrix. Ohio science courses use the catalog's named course groups. Teachers can select standards for other courses from the loaded state catalog.
+- In Create, a teacher can select a K–8 standard for a high-school problem set. The work order retains the standard and framework IDs, and the section grade controls the audience and print presentation.
+
 ## Phase 169 — High-school worksheet and answer-key review (2026-12-06)
 
 - Secondary worksheets preserve separate equations and lettered options across print and editable exports. Graphing items use numbered axes, and multi-step problems have room for written work. High-school class prints carry the course name.

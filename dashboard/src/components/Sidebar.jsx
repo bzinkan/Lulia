@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
+import { useClassContext } from './ClassContext';
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
@@ -41,6 +42,8 @@ const navItems = [
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const { environment, activeClassId } = useClassContext();
+  const studio = environment === 'high_school';
   const [open, setOpen] = useState(false);
   const mode = useProductMode();
   const worksheetLibraryOn = useWorksheetLibraryEnabled();
@@ -52,7 +55,10 @@ export default function Sidebar() {
 
   // In launch mode, hide experimental/non-core surfaces (kept, just not linked).
   const items = (isFullProduct(mode) ? navItems : navItems.filter((it) => !it.full))
-    .filter((it) => !it.flag || (it.flag === 'worksheet_library' && worksheetLibraryOn));
+    .filter((it) => !it.flag || (it.flag === 'worksheet_library' && worksheetLibraryOn))
+    .map(item => studio && item.href === '/classes'
+      ? { ...item, label: 'Section folder', href: `/classes/${activeClassId}?tab=materials`, match: ['/classes'] }
+      : item);
   // Longest matching href wins, so /library stays inactive on /library/worksheets.
   const activeHref = items
     .flatMap((it) => it.match || [it.href])
@@ -66,10 +72,10 @@ export default function Sidebar() {
         className="md:hidden fixed top-0 left-0 right-0 h-14 flex items-center justify-between px-4 z-30"
         style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
       >
-        <Link href="/dashboard" className="flex items-center gap-2">
+        <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-2">
           <Image src="/icon.svg" alt="" width={32} height={32} />
           <span className="font-serif text-lg" style={{ color: 'var(--text-dark)' }}>
-            Lulia
+            {studio ? 'High School Studio' : 'Lulia'}
           </span>
         </Link>
         <button type="button" onClick={() => setOpen(!open)} aria-label={open ? 'Close navigation' : 'Open navigation'}
@@ -98,14 +104,14 @@ export default function Sidebar() {
       >
         {/* Logo */}
         <div className="px-5 pt-6 pb-5">
-          <Link href="/dashboard" className="flex items-center gap-3">
+          <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-3">
             <Image src="/icon.svg" alt="" width={42} height={42} />
             <div>
               <span className="font-serif text-[26px] leading-none" style={{ color: 'var(--text-dark)' }}>
-                Lulia
+                {studio ? 'High School Studio' : 'Lulia'}
               </span>
               <div className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: 'var(--text-light)', marginTop: '-2px' }}>
-                Lesson Lab
+                {studio ? 'Lulia Lesson Lab' : 'Lesson Lab'}
               </div>
             </div>
           </Link>
@@ -114,14 +120,14 @@ export default function Sidebar() {
         {/* Navigation */}
         <nav className="px-3 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 130px - 80px)' }}>
           <Link
-            href="/environments"
+            href={studio ? '/studio' : '/environments'}
             onClick={() => setOpen(false)}
             className="flex items-center gap-2 px-3 py-2 mb-1 rounded-xl text-[13px] font-semibold"
             style={{ color: 'var(--text-light)' }}
             onMouseEnter={e => e.currentTarget.style.color = 'var(--coral)'}
             onMouseLeave={e => e.currentTarget.style.color = 'var(--text-light)'}
           >
-            <ChevronLeft className="w-4 h-4" /> Switch class
+            <ChevronLeft className="w-4 h-4" /> {studio ? 'Courses and periods' : 'Switch class'}
           </Link>
           <div className="space-y-1">
             {items.map((item) => {

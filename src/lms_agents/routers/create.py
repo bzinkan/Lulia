@@ -38,7 +38,7 @@ def get_db():
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
 TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard",
-                "from_lesson", "from_day")
+                "from_lesson", "from_day", "from_catalog")
 
 
 class TurnRequest(BaseModel):
@@ -57,6 +57,8 @@ class TurnRequest(BaseModel):
     parts: Optional[List[str]] = None       # diagram_activity: which of its parts (default: all)
     look: Optional[str] = None              # look: one of sheet_looks.TEACHER_LOOKS ("retro_earth" = colour, "ink_saver")
     standard_code: Optional[str] = Field(default=None, max_length=120)  # from_standard: a standard in the class's curriculum
+    catalog_standard_id: Optional[UUID] = None
+    catalog_grade: Optional[Literal["K", "1", "2", "3", "4", "5", "6", "7", "8"]] = None
     no_standards: Optional[bool] = None     # make it without standards, subject or lesson plans (Phase 130); None keeps the thread's choice
     lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
@@ -137,7 +139,8 @@ async def post_turn(
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,
-            lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
+            catalog_standard_id=str(req.catalog_standard_id) if req.catalog_standard_id else None,
+            catalog_grade=req.catalog_grade, lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
             plan_id=str(req.plan_id) if req.plan_id else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
             slide_image_style=req.slide_image_style,

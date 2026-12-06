@@ -175,7 +175,8 @@ def meta_from(work_order) -> dict:
     subject = get("subject")
     return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
             "topic": get("topic") or get("original_prompt"),
-            **({"class_name": get("class_name")} if get("class_name") else {})}
+            **({"class_name": get("course_name") or get("class_name")} if get("class_name") or get("course_name") else {}),
+            **({"catalog_standards": get("catalog_standards")} if get("standards_origin") == "catalog" else {})}
 
 
 def look_for(meta: dict | None, theme) -> str | None:
@@ -289,6 +290,10 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         grade, subject = _grade_label(m.get("grade")), _subject_label(m.get("subject"))
         tab = f'<div class="lk-tab"><b>{html.escape(grade)}</b><span>{html.escape(subject)}</span></div>' if grade else ""
     eyebrow = _eyebrow(m) if look in EYEBROW_LOOKS and not slim and cover else ""
+    if answer_key and not slim and cover and m.get("catalog_standards"):
+        selected = m["catalog_standards"][0]
+        detail = " · ".join(filter(None, (detail, selected["framework_name"],
+                                          f"Grade {selected['grade_level']} standard {selected['code']}")))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
     title_html = f'<div class="lk-title {size}">{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'

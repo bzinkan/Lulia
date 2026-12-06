@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { fromClassFolder } from '@/lib/materialView.mjs';
+import { studioGrade } from '@/lib/studio.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import ClassListEditor from '@/components/classes/ClassListEditor';
@@ -57,6 +58,7 @@ function useTabData(url) {
 }
 
 function Week({ classId }) {
+  const { environment } = useClassContext();
   const start = useMemo(() => currentSchoolWeek(), []);
   const { data, error } = useTabData(`/api/v1/teacher-calendar/days?class_id=${classId}&start=${iso(start)}&end=${iso(addDays(start, 4))}`);
   if (error) return <p className="text-[13px]" style={{ color: 'var(--red)' }}>{error}</p>;
@@ -82,7 +84,7 @@ function Week({ classId }) {
                   : <p className="text-[12px] mb-1.5" style={{ color: 'var(--text-light)' }}>No lesson planned</p>}
                 <ul className="space-y-1">
                   {inLessonOrder(day.materials).map((m) => {
-                    const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+                    const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job, environment);
                     return (
                       <li key={m.assignment_id}>
                         <Link href={`/assignments/${m.assignment_id}${fromClassFolder(classId, 'week')}`} title={m.title}
@@ -189,8 +191,10 @@ export default function ClassFolder() {
 function Folder({id}) {
   const router = useRouter();
   const params=useSearchParams(), receipt=params.get('receipt'), wanted=params.get('tab');
-  const { classes, activeClassId, setActiveClassId, loading } = useClassContext();
+  const { classes, activeClassId, setActiveClassId, environment, loading } = useClassContext();
   const config = useReportShareConfig();
+  const studio = environment === 'high_school';
+  const section = classes.find(c => c.class_id === id);
   const reportFolders = enabledReportFolders(config);
   const reportsEnabled = reportFolders.length > 0;
   const [tab, setTabState] = useState(TABS.some((t) => t.id === wanted) ? wanted : 'week');
@@ -231,7 +235,7 @@ function Folder({id}) {
     return (
       <div className="max-w-[1100px] mx-auto py-10 text-center">
         <p className="text-[14px] mb-2" style={{ color: 'var(--red)' }}>{error}</p>
-        <Link href="/classes" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }}>Back to Classes</Link>
+        <Link href={studio ? '/studio' : '/classes'} className="text-[13px] font-bold" style={{ color: 'var(--coral)' }}>{studio ? 'Back to courses and periods' : 'Back to Classes'}</Link>
       </div>
     );
   }
@@ -239,14 +243,14 @@ function Folder({id}) {
 
   return (
     <div className="max-w-[1100px] mx-auto">
-      <Link href="/classes" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
-        <ArrowLeft className="w-4 h-4" /> Classes
+      <Link href={studio ? '/studio' : '/classes'} className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
+        <ArrowLeft className="w-4 h-4" /> {studio ? 'Courses and periods' : 'Classes'}
       </Link>
       <header className="flex flex-wrap items-center gap-3 mb-4">
         <div className="flex-1 min-w-[220px]">
-          <h1 className="font-serif text-[28px] leading-tight" style={{ color: 'var(--text-dark)' }}>{folder.name}</h1>
+          <h1 className="font-serif text-[28px] leading-tight" style={{ color: 'var(--text-dark)' }}>{studio && section ? `${section.course_name} · ${section.period}` : folder.name}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-            Grade {folder.grade_level} · {folder.subject}{folder.period ? ` · Period ${folder.period}` : ''} · {folder.students} {folder.students === 1 ? 'student' : 'students'}
+            Grade {studio ? studioGrade(folder.grade_level) : folder.grade_level} · {folder.subject}{!studio && folder.period ? ` · Period ${folder.period}` : ''} · {folder.students} {folder.students === 1 ? 'student' : 'students'}
           </p>
         </div>
         {folder.waiting > 0 && (
