@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from uuid import UUID
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -17,12 +17,13 @@ import psycopg2
 import psycopg2.extras
 import os
 
+from src.lms_agents.tools.create_catalog import grade_filter
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
-from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
+from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL, standards_subject
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["Standards"])
@@ -80,6 +81,8 @@ async def query_standards(
     framework_id: Optional[str] = Query(None, description="Filter by specific framework"),
     state_code: Optional[str] = Query(None, description="Filter by state code (OH, CA, etc.)"),
     code: Optional[str] = Query(None, description="Search by standard code (partial match)"),
+    tier: Optional[Literal["state", "custom", "national"]] = None,
+    search: Optional[str] = Query(None, max_length=160),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     teacher_id: str = Depends(require_teacher),
@@ -99,11 +102,18 @@ async def query_standards(
 
     if subject:
         conditions.append("s.subject ILIKE %s")
-        params.append(f"%{subject}%")
+        params.append(standards_subject(subject) if tier == "state" else f"%{subject}%")
     if grade:
-        gsql, gparams = grade_overlap_sql("s.grade_level", grade)
+        gsql, gparams = grade_filter(grade) if tier == "state" else grade_overlap_sql("s.grade_level", grade)
         conditions.append(gsql)
         params.extend(gparams)
+    if tier:
+        conditions.append("f.tier = %s")
+        params.append(tier)
+    if search and search.strip():
+        conditions.append("(s.code ILIKE %s OR s.description ILIKE %s)")
+        term = like_param(search.strip())
+        params.extend([term, term])
     if framework_id:
         conditions.append("s.framework_id = %s::uuid")
         params.append(framework_id)
@@ -125,7 +135,7 @@ async def query_standards(
             FROM standards s
             JOIN standards_frameworks f ON s.framework_id = f.framework_id
             WHERE {where}
-            ORDER BY f.priority ASC, s.code ASC
+            ORDER BY f.priority ASC, s.code ASC, f.framework_id, s.standard_id
             LIMIT %s OFFSET %s""",
         params,
     )

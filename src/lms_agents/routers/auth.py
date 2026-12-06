@@ -68,6 +68,7 @@ class MeResponse(BaseModel):
     tier: str | None = None
     state_code: str | None = None
     onboarding_complete: bool | None = None
+    workspace_environment: str | None = None
     is_super_admin: bool = False
     browser_assistant_enabled: bool = False
     browser_assistant_extension_ids: list[str] = Field(default_factory=list)
@@ -270,7 +271,7 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT teacher_id, email, name, tier, state_code, onboarding_complete,
+            """SELECT teacher_id, email, name, tier, state_code, onboarding_complete, workspace_environment,
                       google_sub, google_hd, password_hash IS NOT NULL AS has_password
                FROM teachers WHERE teacher_id = %s::uuid""",
             (teacher_id,),
@@ -291,6 +292,7 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
         tier=row.get("tier"),
         state_code=row.get("state_code"),
         onboarding_complete=row.get("onboarding_complete"),
+        workspace_environment=row.get("workspace_environment"),
         is_super_admin=can_administer(row["email"], row.get("google_sub"), row.get("google_hd")),
         browser_assistant_enabled=entitled,
         browser_assistant_extension_ids=report_share_extension_ids(pilot_teacher=True) if entitled else [],

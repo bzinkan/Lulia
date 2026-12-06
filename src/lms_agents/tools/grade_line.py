@@ -90,6 +90,9 @@ def safe_build(**kwargs) -> Optional[dict]:
 
 def of_work_order(work_order: dict, meanings: Optional[dict] = None) -> Optional[dict]:
     """The line for a material that has no curriculum step of its own (slides, a guide)."""
+    if rows := work_order.get("catalog_standards"):
+        grade = rows[0]["grade_level"] if work_order.get("standards_origin") == "catalog" else work_order.get("grade_level")
+        return safe_build(grade=grade, subject=work_order.get("subject"), state=rows[0]["state_code"], standards=rows)
     codes = [str(c) for c in work_order.get("standards_ids") or []]
     grade, subject, teacher = work_order.get("grade_level"), work_order.get("subject"), work_order.get("teacher_id")
     try:

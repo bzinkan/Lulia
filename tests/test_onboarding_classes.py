@@ -151,3 +151,113 @@ def test_the_one_class_step_older_pages_send_still_works(client, teacher):
                       json={"step": "first_class", "data": {"name": "4th Grade Art", "subject": "Art", "grade_level": "4"}})
     assert res.status_code == 200, res.text
     assert _names(teacher["id"]) == ["4th Grade Art"]
+
+
+def _step(client, teacher, name, data):
+    return client.post("/api/v1/onboarding/step", headers=teacher["headers"], json={"step": name, "data": data})
+
+
+def _studio(client, teacher):
+    response = _step(client, teacher, "environment", {"workspace_environment": "high_school"})
+    assert response.status_code == 200, response.text
+
+
+def _course(*sections, name="Algebra 1"):
+    return {"name": name, "subject": "Mathematics", "sections": list(sections)}
+
+
+P2 = {"period": "Period 2", "grade_level": "9"}
+P4 = {"period": "Period 4", "grade_level": "9"}
+
+
+def test_environment_is_explicit_and_returned_by_auth_me(client, teacher):
+    def profile():
+        return client.get("/api/v1/auth/me", headers=teacher["headers"]).json()
+    assert profile()["workspace_environment"] is None
+    invalid = _step(client, teacher, "environment", {"workspace_environment": "Grade 9"})
+    assert invalid.status_code == 400
+    assert _step(client, teacher, "environment", {"workspace_environment": "k8"}).status_code == 200
+    assert profile()["workspace_environment"] == "k8"
+    refused = _step(client, teacher, "studio_courses", {"courses": [_course(P2)]})
+    assert refused.status_code == 409
+    assert _names(teacher["id"]) == []
+    _studio(client, teacher)
+    assert client.post("/api/v1/onboarding/complete", headers=teacher["headers"]).status_code == 200
+    assert profile()["workspace_environment"] == "high_school"
+    assert profile()["onboarding_complete"]
+
+
+def test_studio_retries_preserve_courses_periods_and_existing_class_ids(client, teacher):
+    existing = _save(client, teacher, [{"name": "My existing class", "subject": "Mathematics", "grade_level": "9"}])
+    class_id = existing.json()["created"][0]
+    _studio(client, teacher)
+    data = {"courses": [_course(dict(P2, class_id=class_id), P4)]}
+    for _ in range(2):
+        response = _step(client, teacher, "studio_courses", data)
+        assert response.status_code == 200, response.text
+    classes = client.get("/api/v1/classes/", headers=teacher["headers"]).json()["classes"]
+    assert len(classes) == 2
+    periods = {cls["period"]: cls for cls in classes}
+    linked = periods["Period 2"]
+    assert linked["class_id"] == class_id and linked["name"] == "My existing class"
+    assert linked["course_subject"] == "Mathematics"
+    assert linked["course_id"] == periods["Period 4"]["course_id"] and linked["course_name"] == "Algebra 1"
+    assert periods["Period 4"]["class_id"] != class_id
+    assert client.get(f"/api/v1/classes/{class_id}", headers=teacher["headers"]).json()["course_name"] == "Algebra 1"
+
+
+def test_existing_course_and_period_count_once_against_the_limit(client, teacher, monkeypatch):
+    _studio(client, teacher)
+    monkeypatch.setattr(onboarding, "class_limit", lambda cur, tid: 1)
+    rejected = _step(client, teacher, "studio_courses", {"courses": [_course(P2, P4)]})
+    assert rejected.status_code == 402
+    assert _sql("SELECT count(*) FROM teacher_courses WHERE teacher_id=%s", (teacher["id"],)) == (0,)
+    assert _names(teacher["id"]) == []
+    for _ in range(2):
+        assert _step(client, teacher, "studio_courses", {"courses": [_course(P2)]}).status_code == 200
+    assert len(_names(teacher["id"])) == 1
+
+
+def test_concurrent_studio_retries_do_not_duplicate_periods(client, teacher):
+    from concurrent.futures import ThreadPoolExecutor
+    _studio(client, teacher)
+    data = {"courses": [_course(P2, P4)]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: _step(client, teacher, "studio_courses", data), range(2)))
+    assert [response.status_code for response in responses] == [200, 200]
+    assert len(_names(teacher["id"])) == 2
+    assert _sql("SELECT count(*) FROM teacher_courses WHERE teacher_id=%s", (teacher["id"],)) == (1,)
+
+
+def test_foreign_section_rolls_back_other_periods_and_courses(client, teacher):
+    other_id, email = str(uuid4()), f"studio-{uuid4().hex}@example.com"
+    _sql("INSERT INTO teachers (teacher_id, email, name) VALUES (%s, %s, 'Other')", (other_id, email))
+    try:
+        other_class = _sql("""INSERT INTO classes (teacher_id, name, subject, grade_level, school_year)
+                              VALUES (%s, 'Other Algebra', 'Mathematics', '9', '2026-2027') RETURNING class_id""",
+                           (other_id,))[0]
+        _studio(client, teacher)
+        data = {"courses": [_course(P2), _course(dict(P4, class_id=str(other_class)), name="Geometry")]}
+        refused = _step(client, teacher, "studio_courses", data)
+        assert refused.status_code == 404
+        assert _names(teacher["id"]) == []
+        assert _sql("SELECT count(*) FROM teacher_courses WHERE teacher_id=%s", (teacher["id"],)) == (0,)
+        assert _sql("SELECT course_id FROM classes WHERE class_id=%s", (other_class,)) == (None,)
+    finally:
+        _sql("DELETE FROM classes WHERE teacher_id=%s", (other_id,))
+        _sql("DELETE FROM teachers WHERE teacher_id=%s", (other_id,))
+
+
+def test_edit_and_restore_cannot_duplicate_an_active_course_period(client, teacher):
+    _studio(client, teacher)
+    setup = {"courses": [_course(P2, P4)]}
+    assert _step(client, teacher, "studio_courses", setup).status_code == 200
+    by_period = {cls["period"]: cls for cls in client.get("/api/v1/classes/", headers=teacher["headers"]).json()["classes"]}
+    route = "/api/v1/classes/" + by_period["Period 4"]["class_id"]
+    assert client.put(route, headers=teacher["headers"], json={"period": "Period 2"}).status_code == 409
+    assert client.put(route, headers=teacher["headers"], json={"subject": "Science"}).status_code == 400
+    assert client.put(route, headers=teacher["headers"], json={"grade_level": "5"}).status_code == 400
+    assert client.post(route + "/archive", headers=teacher["headers"]).status_code == 200
+    assert _step(client, teacher, "studio_courses", setup).status_code == 200
+    assert client.post(route + "/unarchive", headers=teacher["headers"]).status_code == 409
+    assert len(_names(teacher["id"])) == 2

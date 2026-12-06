@@ -172,7 +172,7 @@ def _pick(topic: str, standards: list[dict], *, grade: str, subject: str, teache
 
     if client is None and not llm_api_key():
         return None
-    memo = (topic.casefold(), grade, subject, tuple(s["code"] for s in standards))
+    memo = (topic.casefold(), grade, subject, tuple((s["code"], s.get("standard_id")) for s in standards))
     if memo in _MEMO:
         return list(_MEMO[memo])
     listing = "\n".join(
@@ -218,17 +218,22 @@ Return ONLY a JSON object: {{"codes": ["CODE"]}}"""
 
 
 def match(topic: str, *, state_code: Optional[str], subject: Optional[str], grade: Optional[str],
-          teacher_id: Optional[str], client=None) -> Optional[dict]:
+          teacher_id: Optional[str], client=None, candidates: Optional[list[dict]] = None) -> Optional[dict]:
     """{"matches": [...], "fallback": None | {...}} in `match_topic`'s shape, or None when Lulia does not have the
     state's list (the caller then uses `match_topic`)."""
     from src.lms_agents.tools.lesson_standards import keyword_codes
 
-    standards = catalog(state_code=state_code, subject=subject, grade=grade, teacher_id=teacher_id)
-    if not standards:
+    if candidates is None:
+        standards = catalog(state_code=state_code, subject=subject, grade=grade, teacher_id=teacher_id)
+    else:
+        standards = [{**s, "grade": s["grade_level"], "domain": s.get("domain") or s.get("strand") or "",
+                      "full": " ".join(filter(None, (s.get("topic"), s["description"]))), "other_grade": False}
+                     for s in candidates]
+    if not standards and candidates is None:
         return None
     by_code = {s["code"]: s for s in standards}
     picks: Optional[list[str]] = keyword_codes(topic, standards)
-    if not picks:
+    if standards and not picks:
         picks = _pick(topic, standards, grade=str(grade), subject=str(subject), teacher_id=teacher_id, client=client)
         if picks is None:           # no model: the words alone, over the class's own grade
             stems = match_stems(topic)
@@ -242,7 +247,9 @@ def match(topic: str, *, state_code: Optional[str], subject: Optional[str], grad
     if chosen and not own:
         note.update(used="adjacent_grade", used_grade=by_code[chosen[0]]["grade"])
     return {
-        "matches": [{"code": c, "description": by_code[c]["description"], "standard_id": None} for c in chosen[:MOST]],
+        "matches": [by_code[c] if candidates is not None else
+                    {"code": c, "description": by_code[c]["description"], "standard_id": None}
+                    for c in chosen[:MOST]],
         "method": "catalog", "fallback": None if own else note,
     }
 

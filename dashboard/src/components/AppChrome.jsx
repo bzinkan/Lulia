@@ -48,7 +48,7 @@ function ClassesFailed({ onRetry }) {
 export default function AppChrome({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
-  const { activeClass, loading, classesFailed, loadClasses } = useClassContext();
+  const { activeClass, classes, environment, loading, classesFailed, loadClasses } = useClassContext();
 
   const scoped = isClassScopedRoute(pathname);
   const admin = isAdminRoute(pathname);
@@ -56,8 +56,12 @@ export default function AppChrome({ children }) {
   // a class; the page itself handles the class-less case.
   const optional = isClassOptionalRoute(pathname);
   // Pages that are about the teacher's classes cannot be drawn without the list (Phase 141). Settings and Billing can.
-  const failed = classesFailed && !admin && (scoped || optional || pathname === PICKER_ROUTE);
-  const needsEnv = scoped && !admin && !optional && !activeClass && !failed;
+  const studio = environment === 'high_school';
+  const failed = classesFailed && !admin && (scoped || optional || pathname === PICKER_ROUTE || pathname === '/studio');
+  const folderId = pathname.startsWith('/classes/') ? pathname.split('/')[2] : null;
+  const needsStudio = studio && (pathname === PICKER_ROUTE || pathname === '/classes'
+    || (folderId && !classes.some(c => c.class_id === folderId)) || (!activeClass && (optional || scoped)));
+  const needsEnv = !failed && (needsStudio || (scoped && !admin && !optional && !activeClass));
 
   // Class-scoped route with no active environment → send to the picker. Gate on
   // !loading so we don't bounce a valid deep link before the stored class restores.
@@ -65,9 +69,9 @@ export default function AppChrome({ children }) {
     if (loading) return;
     if (needsEnv) {
       if (pathname === '/dashboard') rememberBrowserReturn(window.location.search);
-      router.replace(PICKER_ROUTE);
+      router.replace(studio ? '/studio' : PICKER_ROUTE);
     }
-  }, [loading, needsEnv, pathname, router]);
+  }, [loading, needsEnv, pathname, router, studio]);
 
   if (admin) return <>{children}</>;
 

@@ -28,7 +28,7 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.lms_agents.tools import diagram_library, equation_check, grade_line, sheet_level, slide_artwork
+from src.lms_agents.tools import create_catalog, diagram_library, equation_check, grade_line, sheet_level, slide_artwork
 from src.lms_agents.tools.visual_renderer import supported_visual_types
 
 log = logging.getLogger(__name__)
@@ -531,6 +531,7 @@ def judge(work_order: dict, guide: dict, *, client=None) -> list[dict]:
     user = (f"GRADE {work_order.get('grade_level')} {work_order.get('subject')}. LESSON: {lesson.get('title')}. TOPIC: "
             f"{work_order.get('topic') or lesson.get('topic')}. {lesson.get('minutes')} minutes of {lesson.get('phase')}.\n\n"
             f"THE GUIDE:\n{json.dumps({k: v for k, v in plain(guide).items() if k not in ('art', 'have_ready')}, ensure_ascii=False)}")
+    user += "\n" + create_catalog.teaching_direction(work_order)
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(QA_MODEL, _JUDGE, user, 4096, client=client, agent="teacher_guide_check")
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
@@ -613,7 +614,10 @@ def write(work_order: dict, *, client=None) -> dict:
     work_order = _hidden(work_order)
     work_order["limits"] = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     lesson, before = work_order["lesson"], work_order.get("guide_before")
-    meanings = lookup_standard_descriptions(None, lesson["standards"]) if lesson["standards"] else {}
+    work_order["limits"] += "\n" + create_catalog.teaching_direction(work_order)
+    meanings = {s["code"]: s["description"] for s in work_order.get("catalog_standards", [])}
+    if lesson["standards"] and not meanings:
+        meanings = lookup_standard_descriptions(None, lesson["standards"])
     change = _text(work_order.get("guide_change"), 600)
     editing = bool(before and change)
     user = _prompt(work_order, lesson, meanings, before if editing else None, change, _text(work_order.get("guide_avoid"), 300))

@@ -1,4 +1,5 @@
 // Shared constants and date helpers for the teacher calendar (Phase 50).
+import { studioMaterialLabel } from '@/lib/studio.mjs';
 import { kindColour, kindLabel, kindOf } from '@/lib/materialKinds.mjs';
 
 export const DAY_TYPES = [
@@ -22,9 +23,10 @@ export const ITEM_KIND_BY_ID = Object.fromEntries(ITEM_KINDS.map(k => [k.id, k])
 
 // A material's [kind, colour, label] (Phase 154: a kind in words with its own icon, components/MaterialBadge.jsx,
 // in place of a letter). `job` is a worksheet's own job: a reteach, challenge or fluency sheet (decision 63).
-export function materialKind(templateId, delivery, job) {
+export function materialKind(templateId, delivery, job, environment) {
   const kind = kindOf(templateId, delivery, job);
-  return [kind, kindColour(kind), kindLabel(kind, templateId)];
+  const label = kindLabel(kind, templateId);
+  return [kind, kindColour(kind), environment === 'high_school' ? studioMaterialLabel(kind, label, templateId) : label];
 }
 
 // Local-date helpers, shared with Next Week.

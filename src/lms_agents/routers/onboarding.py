@@ -10,6 +10,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.studio_courses import distinct_period, save_courses
 
 router = APIRouter(prefix="/onboarding", tags=["Onboarding"])
 
@@ -92,11 +93,12 @@ def class_limit(cur, teacher_id: str) -> int | None:
 def add_classes(cur, teacher_id: str, classes: list[dict]) -> dict:
     """Add the classes in the caller's transaction. Returns the ids made and the names already there."""
     cur.execute("SELECT lower(name) FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL", (teacher_id,))
-    have = {r[0] for r in cur.fetchall()}
+    active = cur.fetchall()
+    have = {r[0] for r in active}
     # The plan's class limit, the same one POST /classes/ holds a teacher to once billing is on.
     limit = class_limit(cur, teacher_id)
     new = [c for c in classes if c["name"].lower() not in have]
-    if limit is not None and len(have) + len(new) > limit:
+    if limit is not None and len(active) + len(new) > limit:
         raise HTTPException(
             status_code=402,
             detail=f"Your plan includes {limit} {'class' if limit == 1 else 'classes'}. "
@@ -124,11 +126,30 @@ async def save_step(
 ):
     """Save progress for an onboarding step."""
     req.teacher_id = teacher_id
-    if req.step == "classes":
-        classes = clean_classes(req.data.get("classes"))
+    if req.step == "environment":
+        environment = req.data.get("workspace_environment")
+        if environment not in ("k8", "high_school"):
+            raise HTTPException(400, "Choose K–8 or High School Studio.")
+        with conn.cursor() as cur:
+            cur.execute("UPDATE teachers SET workspace_environment = %s WHERE teacher_id = %s", (environment, teacher_id))
+        conn.commit()
+        return {"status": "saved", "step": req.step, "workspace_environment": environment}
+    if req.step in ("classes", "studio_courses"):
         cur = conn.cursor()
         try:
-            added = add_classes(cur, teacher_id, classes)
+            # Serialize setup retries and concurrent class-limit checks for the same teacher.
+            cur.execute("SELECT workspace_environment FROM teachers WHERE teacher_id = %s FOR UPDATE", (teacher_id,))
+            teacher = cur.fetchone()
+            if not teacher:
+                raise HTTPException(404, "Teacher not found.")
+            if req.step == "studio_courses":
+                if teacher[0] != "high_school":
+                    raise HTTPException(409, "Choose High School Studio first.")
+                with distinct_period():
+                    save_courses(cur, teacher_id, req.data.get("courses"), SCHOOL_YEAR, class_limit(cur, teacher_id))
+                added = {}
+            else:
+                added = add_classes(cur, teacher_id, clean_classes(req.data.get("classes")))
             conn.commit()
         except Exception:
             conn.rollback()

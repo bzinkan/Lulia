@@ -22,7 +22,8 @@ const CARD = { background: 'var(--warm-card)', border: '1px solid var(--border)'
 const LABEL = 'text-[11px] font-extrabold uppercase tracking-wider';
 
 function Material({ m, first, onPrint }) {
-  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job);
+  const { environment } = useClassContext();
+  const [kind, , label] = materialKind(m.output_template_id, m.delivery, m.job, environment);
   const printed = !!m.printed_at;
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-3 py-2.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
@@ -60,8 +61,9 @@ function Material({ m, first, onPrint }) {
 
 /** A class with nothing planned: what to do first, in place of an empty card. */
 function FirstSteps({ className, when }) {
+  const { environment } = useClassContext();
   const steps = [
-    { href: '/create', Icon: PenLine, title: 'Make something now', body: 'A worksheet, slides or a quiz from a topic, in about a minute.' },
+    { href: '/create', Icon: PenLine, title: 'Make something now', body: environment === 'high_school' ? 'Make a problem set, slides or a quiz for this period.' : 'A worksheet, slides or a quiz from a topic, in about a minute.' },
     { href: '/next-week', Icon: CalendarDays, title: 'Plan a week', body: 'Choose what the week covers. Lulia drafts each day’s lesson and its sheets.' },
     { href: '/curriculum', Icon: BookOpen, title: 'Set up what you teach from', body: 'Your pacing guide, your textbook or your state’s standards.' },
   ];

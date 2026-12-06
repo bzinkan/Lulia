@@ -35,7 +35,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import chat_pictures, grade_line, picture_library, sheet_level, textbook_sheets
+from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, picture_library, sheet_level, textbook_sheets
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -947,7 +947,26 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     # the topic like the crew's own match does, and an empty list there means
     # "no standard fits this topic at this grade", not "pull the grade's list".
     matched_upstream = work_order.get("standards_origin") == "matched"
-    if standards_ids:
+    if work_order.get("catalog_standards"):
+        try:
+            for ref in work_order["catalog_standards"]:
+                cur.execute(
+                    f"SELECT {_COLS}, s.standard_id::text, f.framework_id::text FROM standards s "
+                    f"JOIN standards_frameworks f USING (framework_id) WHERE f.is_active AND {_SCOPE} "
+                    "AND s.standard_id = %(sid)s::uuid AND f.framework_id = %(fid)s::uuid",
+                    {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
+                )
+                row = cur.fetchone()
+                if not row or row["code"] != ref["code"]:
+                    raise ValueError("The selected catalog standard is no longer available.")
+                standards.append(dict(row))
+        except Exception:
+            cur.close()
+            conn.close()
+            raise
+        if matched_upstream:
+            standards_source = "topic_match:create"
+    elif standards_ids:
         for code in standards_ids:
             standards.extend(_resolve_code(code))
         if matched_upstream:
@@ -1029,7 +1048,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     }
     # Where this grade ends, from the state's own list (Phase 132). A video worksheet is enrichment at its own grade.
     if not (work_order.get("browser_material") or {}).get("video"):
-        line = grade_line.safe_build(grade=grade, subject=subject, state=teacher_state, standards=unique)
+        skill_grade = unique[0]["grade_level"] if unique and work_order.get("standards_origin") == "catalog" else grade
+        line = grade_line.safe_build(grade=skill_grade, subject=subject, state=teacher_state, standards=unique)
         if line:
             result["grade_line"] = line
     log.info(f"[Curriculum Agent] Found {len(unique)} standards ({standards_source})")
@@ -1763,6 +1783,7 @@ DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {standards_label}
 {standards_text}
 {grade_line.writer_block(curriculum_output.get("grade_line"))}
+{create_catalog.teaching_direction(work_order)}
 {kb_context}
 {brief_section}
 {style_section}
@@ -1842,6 +1863,13 @@ Respond with ONLY the JSON object."""
         result = carry_through(prior_content, result, revision_targets(prior_qa))
     if not interactive_template_id and (extra := hold_question_count(result, question_count)):
         log.info(f"[Content Agent] {extra} questions past the {question_count} asked for were left out")
+    if work_order.get("standards_origin") == "catalog" and len(curriculum_output.get("standards", [])) == 1:
+        # The teacher chose this skill. Keep its exact code on the questions used for grading.
+        # QA separately judges whether the content actually assesses the selected wording.
+        selected_code = curriculum_output["standards"][0]["code"]
+        for q in result.get("questions") or []:
+            if isinstance(q, dict):
+                q["standard_code"] = selected_code
     _attach_standards_glossary(result, curriculum_output)
     if not interactive_template_id:
         for change in fold_unprinted_options(result):
@@ -2062,6 +2090,8 @@ def run_qa_agent(
     if pedagogy_brief and not (work_order.get("browser_material") or {}).get("video"):
         scope_text = format_brief_for_prompt(pedagogy_brief, audience="judge")
         scope_section = f"\n{scope_text}\n" if scope_text else ""
+    if direction := create_catalog.teaching_direction(work_order):
+        scope_section += "\n" + direction
     scope_section += grade_line.judge_block(curriculum_output.get("grade_line")) + sheet_level.judge_line(work_order)
     if (grade_to_int(grade_label(grade)) or 0) >= 6:
         if standards_subject(subject) == "Math":
@@ -2266,6 +2296,14 @@ At most 6 minor defects; list every blocking one."""
     except (TypeError, ValueError):
         wanted = 0
     have = len([q for q in content_output.get("questions") or [] if isinstance(q, dict)])
+    if work_order.get("standards_origin") == "catalog":
+        allowed = {s["code"] for s in curriculum_output.get("standards", [])}
+        missing = [str(q.get("question_number")) for q in content_output.get("questions") or []
+                   if isinstance(q, dict) and q.get("standard_code") not in allowed]
+        if missing:
+            _fail_fixed_check(result, "standards_alignment", "Questions must carry the selected standard.",
+                              ["Check question " + number for number in missing],
+                              "Use the selected catalog standard on every question.")
     if isinstance(result.get("defects"), list) and wanted and have != wanted:
         _fail_fixed_check(
             result, "question_count", f"The sheet has {have} questions; {wanted} were asked for",

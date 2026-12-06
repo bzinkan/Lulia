@@ -1,7 +1,4 @@
 'use client';
-// The welcome steps (Phase 167): who you are and your state, then every class you teach on one screen, then Lulia.
-// A class is what the rest of Lulia hangs on (its standards, plans, materials and grades), so the classes come first
-// and nothing else is asked here. The step can be skipped, quietly: Create works without a class.
 
 import { useState, useEffect } from 'react';
 import { School, GraduationCap, CheckCircle, ArrowRight, Loader2, Plus, X } from 'lucide-react';
@@ -15,12 +12,16 @@ import { useAuth } from '@/components/AuthContext';
 import { US_STATES } from '@/lib/usStates';
 import StateStandardsNote from '@/components/StateStandardsNote';
 
-const STEPS = ['About you', 'Your classes', 'Done'];
+import StudioOnboarding from '@/components/studio/StudioOnboarding';
+import styles from '@/components/studio/Studio.module.css';
 
 export default function OnboardingPage() {
   const { teacher, refresh } = useAuth();
 
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(teacher?.workspace_environment ? 1 : 0);
+  const [workspace, setWorkspace] = useState(teacher?.workspace_environment || '');
+  const studio = workspace === 'high_school';
+  const steps = ['About you', studio ? 'Courses and periods' : 'Your classes', 'Done'];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -35,6 +36,7 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (teacher) {
+      setSchoolName(teacher.school_name || '');
       setName(teacher.name || '');
       setStateCode(teacher.state_code || '');
     }
@@ -49,6 +51,9 @@ export default function OnboardingPage() {
           step: 'about_you',
           data: { name: name.trim(), state_code: stateCode || null, school_name: schoolName.trim() || null },
         }),
+      });
+      await apiFetch('/api/v1/onboarding/step', {
+        method: 'POST', body: JSON.stringify({ step: 'environment', data: { workspace_environment: workspace } }),
       });
       await refresh();
       setStep(1);
@@ -92,7 +97,7 @@ export default function OnboardingPage() {
       <div className="w-full max-w-xl">
         {/* Progress */}
         <ol className="flex items-center justify-center gap-2 mb-6" aria-label="Setup steps">
-          {STEPS.map((label, i) => (
+          {steps.map((label, i) => (
             <li key={label} className="flex items-center gap-2" aria-current={i === step ? 'step' : undefined}>
               <span className="w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold"
                 style={{
@@ -103,7 +108,7 @@ export default function OnboardingPage() {
                 {i + 1}
               </span>
               <span className="text-[12px] font-bold" style={{ color: i === step ? 'var(--text-dark)' : 'var(--text-light)' }}>{label}</span>
-              {i < STEPS.length - 1 && (
+              {i < steps.length - 1 && (
                 <span aria-hidden="true" className="w-6 h-0.5" style={{ background: i < step ? 'var(--coral, #D86C52)' : 'var(--border, #E7E5E4)' }} />
               )}
             </li>
@@ -124,7 +129,7 @@ export default function OnboardingPage() {
                 </h1>
               </div>
               <p className="text-[14px] mb-5 leading-relaxed" style={{ color: 'var(--text-mid, #78716C)' }}>
-                Two quick steps: confirm your state, then add the classes you teach.
+                Choose your teaching workspace and the state whose standards you use.
               </p>
 
               <label className="block mb-3">
@@ -147,10 +152,19 @@ export default function OnboardingPage() {
                 </select>
               </label>
               <StateStandardsNote stateCode={stateCode} />
+              <fieldset className="mt-4">
+                <legend className="lbl">Teaching workspace</legend>
+                <div className={styles.workspaceChoice}>
+                  {[['k8', 'K–8'], ['high_school', 'High School Studio']].map(([value, label]) => (
+                    <label key={value}><input type="radio" name="workspace" value={value} checked={workspace === value}
+                      onChange={() => setWorkspace(value)} />{label}</label>
+                  ))}
+                </div>
+              </fieldset>
 
               {error && <Err msg={error} />}
               <div className="flex justify-end mt-6">
-                <button onClick={saveSchoolInfo} disabled={busy || !name.trim() || !stateCode} className="action-primary btn-primary">
+                <button onClick={saveSchoolInfo} disabled={busy || !workspace || !name.trim() || !stateCode} className="action-primary btn-primary">
                   {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Continue <ArrowRight className="w-4 h-4" /></>}
                 </button>
               </div>
@@ -158,7 +172,9 @@ export default function OnboardingPage() {
           )}
 
           {/* Step 2: Your classes, all of them on one screen */}
-          {step === 1 && (
+          {step === 1 && studio && <StudioOnboarding teacherId={teacher.teacher_id}
+            onBack={() => setStep(0)} onSaved={names => { setAdded(names); setStep(2); }} />}
+          {step === 1 && !studio && (
             <div>
               <div className="flex items-center gap-2 mb-1">
                 <GraduationCap className="w-5 h-5" style={{ color: 'var(--coral, #D86C52)' }} aria-hidden="true" />
@@ -181,7 +197,7 @@ export default function OnboardingPage() {
                           <label className="block w-[38%] min-w-[112px]">
                             <span className="lbl">Grade</span>
                             <select className="ob-input" value={row.grade} onChange={e => change(row.id, { grade: e.target.value })}>
-                              {GRADES.map(g => <option key={g} value={g}>{g === 'K' ? 'Kindergarten' : `Grade ${g}`}</option>)}
+                              {GRADES.filter(g => g === 'K' || Number(g) <= 8).map(g => <option key={g} value={g}>{g === 'K' ? 'Kindergarten' : `Grade ${g}`}</option>)}
                             </select>
                           </label>
                           <label className="block flex-1 min-w-0">
@@ -248,9 +264,9 @@ export default function OnboardingPage() {
               </h1>
               {added.length > 0 ? (
                 <p className="text-[15px] mb-6 leading-relaxed" style={{ color: 'var(--text-mid, #78716C)' }}>
-                  {added.length === 1 ? 'Your class is ready: ' : 'Your classes are ready: '}
+                  {studio ? 'Ready in High School Studio — ' : added.length === 1 ? 'Your class is ready: ' : 'Your classes are ready: '}
                   <strong style={{ color: 'var(--text-dark)' }}>{nameList(added)}</strong>.
-                  {added.length > 1 ? ' The tabs along the top switch between them.' : ''}
+                  {!studio && added.length > 1 ? ' The tabs along the top switch between them.' : ''}
                 </p>
               ) : (
                 <p className="text-[15px] mb-6 leading-relaxed" style={{ color: 'var(--text-mid, #78716C)' }}>
@@ -259,7 +275,7 @@ export default function OnboardingPage() {
               )}
               {error && <Err msg={error} />}
               <button onClick={finish} disabled={busy} className="action-primary btn-primary mx-auto">
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Start using Lulia <ArrowRight className="w-4 h-4" /></>}
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <>{studio ? 'Open High School Studio' : 'Start using Lulia'} <ArrowRight className="w-4 h-4" /></>}
               </button>
             </div>
           )}

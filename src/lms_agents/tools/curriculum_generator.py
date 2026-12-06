@@ -25,6 +25,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.class_intelligence import _extract_standard_codes, mark_has_curriculum
+from src.lms_agents.tools.course_standards import load_course_catalog
 from src.lms_agents.tools.curriculum_units import load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
@@ -40,6 +41,11 @@ MAX_UNIT_WEEKS = 18
 
 def _get_client() -> anthropic.Anthropic:
     return get_client(api_key=llm_api_key())
+
+
+def _available_units(class_id: str | None, state_code: str, grade_level: str, subject: str) -> dict:
+    catalog = load_course_catalog(class_id, state_code) if class_id else None
+    return catalog if catalog is not None else load_state_units(state_code, grade_level, subject)
 
 
 def _fetch_state_standards(
@@ -267,10 +273,10 @@ def generate_curriculum_from_standards(
         f"[CurrGen] Generating {scope} curriculum: "
         f"grade={grade_level} subject={subject} state={state_code} unit={unit_id}"
     )
-    available = load_state_units(state_code, grade_level, subject)
+    available = _available_units(class_id, state_code, grade_level, subject)
     if not available["standards"]:
         return {
-            "error": f"Lulia doesn't have {state_code} {subject} standards for grade {grade_level} yet.",
+            "error": available.get("note") or f"Lulia doesn't have {state_code} {subject} standards for grade {grade_level} yet.",
             "units": [],
         }
     framework_name = available["framework_name"]
@@ -316,7 +322,7 @@ def generate_curriculum_from_standards(
 
 def units_for_class(class_id: str, grade_level: str, subject: str, state_code: str) -> dict:
     """The unit picker: the state's topics and which are already in this class's curriculum."""
-    available = load_state_units(state_code, grade_level, subject)
+    available = _available_units(class_id, state_code, grade_level, subject)
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
