@@ -91,7 +91,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False) -> list[dict]:
+def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False, preferred_ids: set[str] | None = None) -> list[dict]:
     """One row per real standard, each with its strand and, where the state names one, its topic."""
     rows = [dict(r) for r in rows]
     by_id = {str(r["standard_id"]): r for r in rows}
@@ -146,7 +146,7 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
                     break
 
         has_ladder = any(is_support(c) for c in children.get(str(row["standard_id"]), []))
-        rank = (bool(topic), not has_ladder)
+        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder)
         if code not in best or rank > best[code][0]:
             best[code] = (rank, {
                 "code": code,
@@ -209,7 +209,7 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
         # Any section of this course sees the same grade 9–12 catalog.
         grade_sql = f"({grade_sql} OR s.grade_level ~ '^(10|11|12)($|-)')"
     canonical = standards_subject(subject) or subject
-    if canonical in STANDARDS_SUBJECTS.values():
+    if high_school or canonical in STANDARDS_SUBJECTS.values():
         subject_sql, subject_param = "s.subject = %s", canonical
     else:
         subject_sql, subject_param = "s.subject ILIKE %s", f"%{subject}%"

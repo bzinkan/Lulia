@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from src.lms_agents.main import app
 from src.lms_agents.tools.auth import make_token
 from src.lms_agents.tools.db import get_connection
+from tests.test_curriculum_tabs import lists  # noqa: F401 - shared fixture
+from tests.test_print_for_class import _sql
 
 
 @pytest.fixture
@@ -34,6 +36,9 @@ def catalog():
         conn.rollback()
         with conn.cursor() as cur:
             cur.execute("DELETE FROM standards_frameworks WHERE framework_id=%s", (frame,))
+            cur.execute("DELETE FROM lesson_plans WHERE teacher_id=%s", (teacher,))
+            cur.execute("DELETE FROM create_threads WHERE teacher_id=%s", (teacher,))
+            cur.execute("DELETE FROM assignments WHERE teacher_id=%s", (teacher,))
             cur.execute("DELETE FROM classes WHERE teacher_id=%s", (teacher,))
             cur.execute("DELETE FROM teachers WHERE teacher_id IN (%s,%s)", (teacher, other))
         conn.commit()
@@ -71,3 +76,104 @@ def test_edit_course_for_both_periods_and_keep_it_private(catalog):
     assert get(p4)["source"] == "teacher"
     assert put([]).status_code == 200
     assert get(p4)["standards"] == []  # saving an empty selection does not reinstate state defaults
+
+
+def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists, monkeypatch):
+    from src.lms_agents.crews import assignment_crew, planning_crew
+    from src.lms_agents.routers import assignments
+    from src.lms_agents.tools import class_standards, create_orchestrator, curriculum_generator, week_focus, year_plan
+    from tests.test_week_focus import FakeModel, _day
+
+    client, (owner, _), (p2, p4), (_, _, grade7) = catalog
+    headers = {"Authorization": "Bearer " + make_token(owner, owner+'@example.com')}
+    path = f"/api/v1/classes/{p2}/course-standards"
+    other_period = f"/api/v1/classes/{p4}/course-standards"
+    # Deliberately use a test state code with no local high school math catalog.
+    _sql("UPDATE teachers SET state_code='ZZ' WHERE teacher_id=%s", owner)
+    code = 'CCSS.Math.Content.HSA.REI.B.3'
+    lists('national', [(code, "Solve a linear equation.", '9-12', 'Math', 'Algebra'),
+                       ('CCSS.Math.Content.HSG.CO.A.2', 'Model transformations.', '9-12', 'Math', 'Geometry'),
+                       ('7.ONLY', 'A middle school skill.', '7', 'Math', 'Algebra'),
+                       ('CHEM.ONLY', 'A chemistry skill.', '9-12', 'Science', 'Chemistry')], name='National math')
+    catalog_options = client.get(path, params={'include_available': True}, headers=headers).json()
+    assert catalog_options['source'] == 'unmapped' and catalog_options['standards'] == []
+    assert catalog_options['available_tier'] == 'national' and not catalog_options['is_fallback']
+    options = {s['code']: s for s in catalog_options['available_standards']}
+    assert '7.ONLY' not in options and 'CHEM.ONLY' not in options
+    selected = options[code]
+    assert selected['standard_id'] in catalog_options['suggested_standard_ids']
+    assert options['CCSS.Math.Content.HSG.CO.A.2']['standard_id'] not in catalog_options['suggested_standard_ids']
+    def put(ids, **extra):
+        return client.put(path, headers=headers, json={'standard_ids': ids, **extra})
+    assert put([selected['standard_id']]).status_code == 422
+    assert put([grade7], tier='national').status_code == 422
+    assert put([selected['standard_id']], tier='national').status_code == 200
+    chosen = client.get(other_period, headers=headers).json()
+    assert chosen['is_fallback'] and chosen['source'] == 'teacher'
+    assert chosen['standards'][0]['standard_id'] == selected['standard_id']
+    assert chosen['standards'][0]['state_code'] is None
+    picker = curriculum_generator.units_for_class(p2, '9', 'Math', 'ZZ')
+    assert picker['is_fallback'] and picker['framework_name'] == selected['framework_name']
+    info = {'teacher_id': owner, 'state_code': 'ZZ', 'grade_level': '9', 'subject': 'Math'}
+    assert [group['codes'] for group in year_plan._groups(p2, info, 'state', set())] == [[code]]
+    week = week_focus.focus_options(p2)
+    assert week['source'] == 'national' and week['framework_name'] == selected['framework_name']
+
+    # Loading a state edition bearing the same printed code does not rewrite this course's choice.
+    state_frame = lists('state', [(code, 'Different state wording.', '9-12', 'Math', 'Algebra')], state='ZZ')
+    current = client.get(path, params={'include_available': True}, headers=headers).json()
+    assert current['available_tier'] == 'state' and current['is_fallback']
+    assert current['standards'][0]['framework_id'] == selected['framework_id']
+    detail = class_standards.standard_detail(p4, code)
+    assert detail['framework_name'] == selected['framework_name'] and detail['description'] == selected['description']
+    posted = []
+    async def capture(_, work_order):
+        posted.append(work_order)
+    monkeypatch.setattr(assignments, 'dispatch_generation', capture)
+    monkeypatch.setattr(create_orchestrator, 'shelf_cards', lambda *args: [])
+    turn = client.post('/api/v1/create/turns', headers=headers, json={
+        'action': 'from_catalog', 'class_id': p4, 'template_id': 'worksheet', 'catalog_standard_id': selected['standard_id'],
+    })
+    assert turn.status_code == 200, turn.text
+    assert posted[0]['catalog_standards'][0]['framework_id'] == selected['framework_id']
+    model = FakeModel({'daily_plans': [_day('mon', 'Linear equations', (code,))]})
+    monkeypatch.setattr(planning_crew, '_get_client', lambda: model)
+    monkeypatch.setattr(planning_crew, 'generate_brief', lambda **kw: None)
+    plan = planning_crew.run_planner(p2, owner, selected_days=['mon'])
+    assert selected['framework_name'] in model.sent[-1]['messages'][0]['content']
+    order = planning_crew._build_plan_work_orders('testplan', plan, p2, owner, 'Math', '9')[0]['work_order']
+    assert order['catalog_standards'][0]['standard_id'] == selected['standard_id']
+    assert assignment_crew.run_curriculum_agent(None, order)['standards'][0]['framework_id'] == selected['framework_id']
+
+    assert put([selected['standard_id']], tier='national').status_code == 422
+    assert put([current['available_standards'][0]['standard_id']]).status_code == 200
+    changed = client.get(other_period, headers=headers).json()
+    assert not changed['is_fallback'] and changed['standards'][0]['framework_id'] == state_frame
+
+
+@pytest.mark.parametrize("name,subject,match,other", [
+    ("Algebra II", "Math", "CCSS.Math.Content.HSA.APR.B.3", "CCSS.Math.Content.HSA.REI.B.3"),
+    ("English 9", "ELA", "CCSS.ELA-Literacy.RL.9-10.2", "CCSS.ELA-Literacy.RL.11-12.2"),
+    ("English 12", "ELA", "CCSS.ELA-Literacy.W.11-12.1", "CCSS.ELA-Literacy.RH.11-12.2"),
+    ("Honors Biology", "Science", "HS-LS2-3", "HS-PS1-3"),
+    ("Chemistry", "Science", "HS-PS1-2", "HS-LS1-2"),
+    ("Physics", "Science", "HS-PS2-1", "HS-PS1-2"),
+    ("US History", "Social Studies", "LOCAL.1", "LOCAL.2"),
+])
+def test_starters_follow_loaded_codes_or_the_catalogs_course_heading(name, subject, match, other):
+    from src.lms_agents.tools.course_standards import _starter_ids
+    rows = [
+        {"code": match, "strand": name if subject == "Social Studies" else "", "standard_id": "wanted"},
+        {"code": other, "strand": "", "standard_id": "other"},
+    ]
+    assert _starter_ids(name, subject, rows) == ["wanted"]
+
+
+def test_empty_catalog_keeps_an_unknown_subject_empty(catalog, lists):
+    client, (owner, _), (p2, _), _ = catalog
+    _sql("UPDATE teacher_courses SET subject=%s WHERE teacher_id=%s", "%", owner)
+    lists("national", [("HS-LS1-3", "Life science.", "9-12", "Science", "Biology")])
+    headers = {"Authorization": "Bearer " + make_token(owner, owner+'@example.com')}
+    result = client.get(f"/api/v1/classes/{p2}/course-standards", headers=headers, params={"include_available": True}).json()
+    assert result["available_tier"] is None and result["available_standards"] == result["suggested_standard_ids"] == []
+    assert not result["standards"] and "own curriculum" in result["note"]

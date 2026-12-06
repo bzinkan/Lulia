@@ -8,6 +8,7 @@ import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { studioCourses, studioGrade } from '@/lib/studio.mjs';
+import CourseStandards from '@/components/curriculum/CourseStandards';
 import PeriodSettings from '@/components/studio/PeriodSettings';
 import CourseSetup from '@/components/studio/CourseSetup';
 import styles from '@/components/studio/Studio.module.css';
@@ -88,6 +89,7 @@ export default function StudioHome() {
                 <button type="button" className={styles.iconButton} onClick={() => setEditing(section)}
                   aria-label={`Edit ${course.name}, ${section.period}`} title="Edit period"><Pencil size={15} /></button>
               </li>))}</ul>
+            <CourseStandards classId={course.sections[0].class_id} courseName={course.name} state={teacher.state_code} />
             <button type="button" className={styles.secondary} onClick={() => setAdding(course)}><Plus size={15} /> Add period</button>
           </article>
         ))}

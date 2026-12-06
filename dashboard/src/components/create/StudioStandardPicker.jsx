@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { standardMatches } from '@/lib/courseStandards.mjs';
+import CourseStandards from '@/components/curriculum/CourseStandards';
 
 const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
 const PAGE = 8;
@@ -42,8 +45,8 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
 
   const response = result?.path === path ? result : null;
   const rows = response?.data?.standards || [];
-  const term = query.trim().toLowerCase();
-  const filtered = course ? rows.filter(row => `${row.code} ${row.description}`.toLowerCase().includes(term)) : rows;
+  const courseEmpty = course && response?.data && !rows.length;
+  const filtered = course ? rows.filter(row => standardMatches(row, query)) : rows;
   const visible = course ? filtered.slice(offset, offset + PAGE) : rows;
   const total = course ? filtered.length : response?.data?.total || 0;
 
@@ -65,15 +68,24 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
         {!course && <label>Grade<select value={grade} onChange={e => { setGrade(e.target.value); setOffset(0); }}>
           {GRADES.map(value => <option key={value} value={value}>{value === 'K' ? 'Kindergarten' : `Grade ${value}`}</option>)}
         </select></label>}
-        <label>Find a standard<input type="search" value={query} maxLength={160} placeholder="Code or wording"
-          onChange={e => { setQuery(e.target.value); setOffset(0); }} /></label>
+        {!courseEmpty && <label>Find a standard<input type="search" value={query} maxLength={160} placeholder="Code or wording"
+          onChange={e => { setQuery(e.target.value); setOffset(0); }} /></label>}
         <button type="button" className="cw-button" onClick={() => setExpanded(false)}>Close list</button>
       </div>
-      {!available ? <p role="status">Choose a state in Settings to browse state standards.</p>
+      {course && response?.data?.is_fallback && <p>{response.data.note}</p>}
+      {!available ? <p role="status">Choose a state in <Link href="/settings" className="underline">Settings</Link> to browse K–8 state standards.</p>
         : !response ? <p role="status">Loading standards…</p>
         : response.error ? <p role="alert">Couldn’t load standards. <button type="button" className="cw-button"
             onClick={() => { setResult(null); setExpanded(false); }}>Close and try again</button></p>
-        : !visible.length ? <p role="status">No matching standards. Try a different {course ? 'search' : 'grade or search'}.</p>
+        : courseEmpty ? <>
+          <p role="status">{response.data.note || 'This course has no selected standards yet.'}</p>
+          <CourseStandards classId={section.class_id} courseName={section.course_name} state={stateCode}
+            label="Choose course standards" onSaved={data => {
+              setQuery(''); setOffset(0); setResult({ path, data });
+              if (selected && !selected.grade && !data.standards.some(row => row.standard_id === selected.row.standard_id)) onSelect(null);
+            }} />
+        </>
+        : !visible.length ? <p role="status">{query.trim() ? 'No standards match this search.' : `No grade ${grade} state standards are loaded for ${subject}.`}</p>
         : <><ul className="cw-catalog-list">{visible.map(row => <li key={row.standard_id}>
           <button type="button" onClick={() => { onSelect({ row, grade: course ? null : grade }); setExpanded(false); }}>
             <strong>{row.code}</strong> · Grade {row.grade_level} · {row.framework_name}<span>{row.description}</span>

@@ -23,6 +23,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.course_standards import load_course_catalog
+from src.lms_agents.tools.create_catalog import reference
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.generation_history import query_history, build_exclusion_prompt
 from src.lms_agents.tools.pedagogy_director import (
@@ -297,7 +298,7 @@ def run_planner(
             if not catalog["standards"] and not (note_only or calendar):
                 return {"error": catalog["note"]}
             focus = {**(focus or {"unit_id": None, "unit_name": None, "summary": "", "standards": [], "note": ""}),
-                     "course_standards": [{"code": s["code"], "description": s["description"]} for s in catalog["standards"]]}
+                     "course_standards": [reference(s) for s in catalog["standards"]]}
     paced = bool(focus and focus.get("pacing_days"))
     hidden_note = ""
     pacing_prompt = ""
@@ -1067,7 +1068,11 @@ def _build_plan_work_orders(
     accommodation_versions is mapped to engine profile ids so the durable
     finalize step regenerates accommodation copies."""
     materials = []
-    teacher_note = bool((plan_data.get("focus") or {}).get("note"))
+    focus = plan_data.get("focus") or {}
+    teacher_note = bool(focus.get("note"))
+    # The printed code may also exist in a different framework. Keep the selected edition for generation.
+    catalog_refs = {s["code"]: s for s in focus.get("course_standards", focus.get("standards", []))
+                    if s.get("standard_id") and s.get("framework_id")}
     # The week's print look (Phase 86: standard, full colour or ink saver). A sheet always
     # renders in the default theme underneath, so the grade look applies (decision 34);
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
@@ -1114,6 +1119,10 @@ def _build_plan_work_orders(
             }
             # A focused plan's material is written from that day's topic, and what the teacher
             # asked for by name is made fresh instead of being swapped for a shelf sheet.
+            if "course_standards" in focus or catalog_refs:
+                refs = [catalog_refs[c] for c in work_order["standards_ids"] if c in catalog_refs]
+                if len(refs) == len(work_order["standards_ids"]):
+                    work_order.update(standards_origin="matched", catalog_standards=refs)
             if dp.get("topic"):
                 work_order["topic"] = dp["topic"]
             if paced:

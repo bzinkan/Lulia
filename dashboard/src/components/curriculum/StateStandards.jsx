@@ -9,7 +9,7 @@ import { stateName } from '@/lib/usStates';
 import StandardsList, { LoadState } from './StandardsList';
 
 /** `state` is the one to show; `onState` picks another, `version` changes after a taught mark anywhere. */
-export default function StateStandards({ classId, className, state, onState, version, onOpen, onMark, marking }) {
+export default function StateStandards({ classId, className, courseName, state, onState, version, onOpen, onMark, marking }) {
   const [kept, setKept] = useState({ state: undefined, data: null, error: false });
   const latest = useRef(null);
   if (!latest.current) latest.current = latestFor();
@@ -38,7 +38,7 @@ export default function StateStandards({ classId, className, state, onState, ver
     <div className="space-y-4">
       <div className="rounded-card p-5 flex flex-wrap items-start justify-between gap-4" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{totalsLine(data.totals) || `No standards for ${className || 'this class'}`}</p>
+          <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{totalsLine(data.totals) || `No standards for ${courseName || className || 'this class'}`}</p>
           <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
             {[data.framework_name, data.subject && `${data.subject} ${data.class_grade}`].filter(Boolean).join(' · ')}
           </p>
@@ -66,7 +66,7 @@ export default function StateStandards({ classId, className, state, onState, ver
         : (
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
             {!data.state_code ? <>Add your state in <Link href="/settings" className="font-bold underline underline-offset-2">Settings</Link> to see its standards here.</>
-              : `Lulia has no ${stateName(data.state_code)} standards for ${data.subject || 'this subject'}${data.class_grade ? `, grade ${data.class_grade}` : ''}. They are listed by the class’s subject and grade.`}
+              : courseName ? `Choose course standards above to see coverage for ${courseName}.` : `Lulia has no ${stateName(data.state_code)} standards for ${data.subject || 'this subject'}${data.class_grade ? `, grade ${data.class_grade}` : ''}. They are listed by the class’s subject and grade.`}
           </p>
         )}
     </div>

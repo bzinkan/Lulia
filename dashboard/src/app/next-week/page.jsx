@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import CourseStandards from '@/components/curriculum/CourseStandards';
 import QualityScorecard from '@/components/QualityScorecard';
 import { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingLessonReference from '@/components/PacingLessonReference';
@@ -193,12 +194,12 @@ function NextWeek() {
     if (url.href !== window.location.href) window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   }, [weekStart, params]);
 
-  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
+  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} studio={teacher?.workspace_environment === 'high_school'} activeClassId={activeClassId} activeClass={activeClass}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
     days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -1113,7 +1114,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             ? 'Each day starts on the lesson your calendar dates for it. Change any day, or choose the same lesson again for a lesson that takes longer.'
             : 'Choose a lesson for each day you want to plan. For multi-day lessons, choose the same lesson again.'}`}
           {!usePacing && focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
-          {!usePacing && focus?.source === 'state' && (pacing
+          {!usePacing && (focus?.source === 'national' || (studio && activeClass?.course_id && focus?.source === 'state')) &&
+            `Choose a unit from the standards for ${activeClass?.course_name || 'this course'}.`}
+          {!usePacing && focus?.source === 'state' && !(studio && activeClass?.course_id) && (pacing
             ? `Choose from ${focus.state_code}'s units for this class.`
             : `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`)}
           {!usePacing && focus?.source === 'none' && !focus.failed && 'Tell Lulia what you are teaching this week.'}
@@ -1132,6 +1135,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             {focus.note}
           </p>
         )}
+        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed &&
+          <CourseStandards classId={activeClassId} courseName={activeClass.course_name} state={focus.state_code}
+            label="Choose course standards" onSaved={() => setFocusRefresh(n => n + 1)} />}
         <DrivePacingOffer offer={focus?.drive_pacing} disabled={planningBusy} onUsed={() => setFocusRefresh(n => n + 1)} />
         <YearDue classId={activeClassId} due={focus?.year_due} disabled={planningBusy} onWritten={() => setFocusRefresh(n => n + 1)} />
 

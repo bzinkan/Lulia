@@ -5,7 +5,7 @@ from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.curriculum_units import MAX_FULL_YEAR_STANDARDS, _fetch_rows, clean_standards, group_units
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.standards_match import standards_subject
+from src.lms_agents.tools.standards_match import code_key, standards_subject
 
 # Ohio's High School Mathematics Standards by Course, A1 and G columns.
 # https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics/High-School-Mathematics-Standards-by-Course.xlsx.aspx
@@ -26,10 +26,14 @@ OH_GEOMETRY = frozenset("""
 """.split())
 
 
+def _course_name(name):
+    return " ".join(re.sub(r"\b(honors|on[- ]level)\b", "", name.casefold()).split())
+
+
 def _recommended(name, subject, state, standards):
     if state != "OH":
         return []
-    name = " ".join(re.sub(r"\b(honors|on[- ]level)\b", "", name.casefold()).split())
+    name = _course_name(name)
     if subject == "Math":
         course_codes = {"algebra 1": OH_ALGEBRA_1, "algebra i": OH_ALGEBRA_1, "geometry": OH_GEOMETRY}
         codes = course_codes.get(name, ())
@@ -37,6 +41,33 @@ def _recommended(name, subject, state, standards):
     if subject == "Science":
         return [s for s in standards if s["strand"].casefold() == name]
     return []
+
+
+# Starter topics for teacher review. These identify published strands, not a complete course sequence.
+# https://www.thecorestandards.org/Math/Content/HSA/ and https://www.nextgenscience.org/overview-dci
+_STARTER_CODES = {
+    "Math": {
+        "algebra 1": r"(?:HSA\.CED\.[A-Z]\.\d+|HSA\.REI\.(?:A\.1|B\.3|C\.[56]))",
+        "algebra 2": r"(?:HSA\.APR\.[BCD]\.\d+|HSN\.CN\.[ABC]\.\d+)",
+        "geometry": r"HSG\.[A-Z]+\.[A-Z]\.\d+",
+        "statistics": r"HSS\.(?:ID|IC)\.[A-Z]\.\d+",
+    },
+    "Science": {
+        "biology": r"HS-LS[1-4]-\d+", "chemistry": r"HS-PS1-\d+",
+        "physics": r"HS-PS[234]-\d+", "earth science": r"HS-ESS[1-3]-\d+",
+    },
+}
+
+
+def _starter_ids(name, subject, available):
+    name = _course_name(name)
+    name = {"algebra i": "algebra 1", "algebra ii": "algebra 2"}.get(name, name)
+    pattern = _STARTER_CODES.get(subject, {}).get(name)
+    if subject == "ELA" and (match := re.fullmatch(r"(?:english|ela|english language arts) (9|10|11|12)", name)):
+        band = "9-10" if int(match[1]) <= 10 else "11-12"
+        pattern = rf"(?:RL|RI|W|SL|L)\.{band}\.\d+[A-Z]?"
+    return [row["standard_id"] for row in available
+            if _course_name(row["strand"]) == name or (pattern and re.fullmatch(pattern, code_key(row["code"])))]
 
 
 def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_available=False):
@@ -52,28 +83,56 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         return None
     state = (state_code or course["state_code"] or "").upper()
     subject = standards_subject(course["subject"]) or course["subject"]
-    rows = _fetch_rows(cur, "9", subject, "f.tier = 'state' AND f.state_code = %s", (state,), high_school=True)
-    available = clean_standards(rows, subject, include_parts=True)
     cur.execute("SELECT standard_ids::text[] AS ids FROM course_standard_selections WHERE course_id = %s AND state_code = %s",
                 (course["course_id"], state))
     saved = cur.fetchone()
+    ids = set(saved["ids"]) if saved else set()
+
+    def options(where, params):
+        rows = _fetch_rows(cur, "9", subject, where, params, high_school=True)
+        return clean_standards(rows, subject, include_parts=True, preferred_ids=ids)
+
+    state_rows = options("f.tier = 'state' AND f.state_code = %s", (state,)) if state else []
+    national_rows = []
+    if state and (not state_rows or ids.difference(s["standard_id"] for s in state_rows)):
+        national_rows = options("f.tier = 'national'", ())
+    available = state_rows or national_rows
+    available_tier = available[0]["tier"] if available else None
     if saved:
-        ids = set(saved["ids"])
-        selected = [s for s in available if s["standard_id"] in ids]
+        # Keep an explicit national choice when the state imports a new edition later.
+        selected = [s for s in state_rows + national_rows if s["standard_id"] in ids]
         source = "teacher"
     else:
-        selected = _recommended(course["name"], subject, state, available)
+        selected = _recommended(course["name"], subject, state, state_rows)
         source = "recommended" if selected else "unmapped"
+    fallback = bool(selected and selected[0]["tier"] == "national")
+    framework = ", ".join(dict.fromkeys(s["framework_name"] for s in selected)) or None
+    if fallback:
+        note = f"This course uses national standards from {framework}."
+    elif selected:
+        note = None
+    elif not state:
+        note = "Choose your state in Settings before setting up this course’s standards."
+    elif available_tier == "state":
+        note = f"Choose the {state} standards you teach in Curriculum under Course standards."
+    elif available_tier == "national":
+        note = (f"Lulia has no high school {subject} standards for {state}. "
+                "You can choose national standards for this course in Curriculum.")
+    else:
+        note = (f"Lulia has no high school {subject} standards for {state} or a national list for this subject. "
+                "You can still plan from your own curriculum.")
     result = {
         "course_id": str(course["course_id"]), "course_name": course["name"], "source": source,
         "state_code": state, "grade_level": course["grade_level"], "subject": subject,
-        "framework_name": selected[0]["framework_name"] if selected else None, "is_fallback": False,
-        "note": None if selected else "Choose this course’s standards in Curriculum under State Standards.",
+        "framework_name": framework, "is_fallback": fallback, "available_tier": available_tier, "note": note,
         "full_year_available": 0 < len(selected) <= MAX_FULL_YEAR_STANDARDS,
         "standards": selected, "units": group_units(selected),
     }
     if include_available:
         result["available_standards"] = available
+        preset = _recommended(course["name"], subject, state, state_rows)
+        result["suggested_standard_ids"] = ([s["standard_id"] for s in preset] if preset else
+                                            _starter_ids(course["name"], subject, available))
     return result
 
 
