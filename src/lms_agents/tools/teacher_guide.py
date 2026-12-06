@@ -305,9 +305,9 @@ def clean_picture(raw: Any) -> Optional[dict]:
         labels = [str(t) for t in raw.get("labels") or []] if isinstance(raw.get("labels"), list) else []
         if not diagram_library.plan(raw.get("subject"), labels):
             return None
-    from src.lms_agents.tools.visual_renderer import render_visual
+    from src.lms_agents.tools.visual_renderer import for_answer_key, render_visual
     drawing = {k: v for k, v in raw.items() if k not in ("blanks", "reveal", "hands", "answer_box", "choices", "hide_labels")} | {"type": kind}
-    html = render_visual({**drawing, "reveal": True})
+    html = render_visual(for_answer_key(drawing))
     return drawing if html and "visual-placeholder" not in html else None
 
 

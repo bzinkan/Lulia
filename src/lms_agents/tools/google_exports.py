@@ -226,6 +226,7 @@ def form_plan(row: dict) -> dict:
     from src.lms_agents.tools.answer_rules import grading_key
     from src.lms_agents.tools.assignment_docx import check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
+    from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
     from src.lms_agents.tools.template_renderer import passage_paragraphs
 
     content = check_exportable(row)
@@ -259,13 +260,12 @@ def form_plan(row: dict) -> dict:
         if answer.lower() in NO_ANSWER:
             answer = ""
         points = _points(entry.get("points", 1))
-        stem = " ".join(str(q.get("question_text") or q.get("text") or "").split())
+        stem = str(q.get("question_text") or q.get("text") or "").strip()
         kind = str(q.get("question_type") or "")
         options = _choices(q)
-        if options:      # choices a sheet printed inside the question's own words are the Form's choices, once
-            folded = " Choose one: " + " | ".join(" ".join(o.split()) for o in options)
-            if stem.endswith(folded):
-                stem = stem[:-len(folded)].rstrip()
+        stem = question_lines(stem, options, form=True)
+        if secondary(work_order.get("grade_level")):
+            stem = notation(stem, work_order.get("grade_level"))
         item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
         right = _choice_answer(options, answer) if options else None
         if options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key

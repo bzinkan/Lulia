@@ -15,6 +15,13 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 169 — High-school worksheet and answer-key review (2026-12-06)
+
+- Secondary worksheets preserve separate equations and lettered options across print and editable exports. Graphing items use numbered axes, and multi-step problems have room for written work. High-school class prints carry the course name.
+- Graphs draw five function families, feature points, domains and inequalities from structured data. Geometry figures support marked triangles, circle constructions and intersecting lines. The checker and refiner inspect the same drawing specifications used by the renderer.
+- Science worksheets can print a Punnett square and its completed key. The science writer and checker address evidence-based reasoning and plausible data. Six new Biology illustrations are staged for human anchor review.
+- Eight additional Algebra 1 outputs were checked through Create, Next Week and Curriculum. The draft roadmap records the results, the original worksheet review and Gate A for the regenerated pairs. [High-school plan](docs/HIGH_SCHOOL_PLAN.md)
+
 ## Phase 168 — Teach it now: a unit still to come, ahead of written lessons nobody has started (2026-12-05)
 
 Brian, the day Already taught went live: "im currently teaching cellular to multi cellular, on the last lesson and need to finsh. Then I will go to Matter and Motion. But i dont know how to change it". The year had written Matter and Motion's 15 lessons first, and the year always teaches written lessons first: its arrows move only units not written yet. It had also put Matter and Motion's first lesson on the past days of a week nobody built, so it said the class was on its lesson 2.

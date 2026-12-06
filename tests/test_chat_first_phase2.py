@@ -289,6 +289,15 @@ def test_asking_for_ready_made_sheets_returns_codes_and_cards(world):
     assert out["artifact"] is None and out["class_id"] == CLASS_ID
 
 
+def test_named_teacher_guide_overrides_a_worksheet_classification(world):
+    world["intent"].append({"action": "find", "topic": "solving systems", "template_id": "worksheet", "confidence": 1})
+    out = turn(message="Make a teacher guide on solving systems", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "make"
+    order = world["enqueued"][0][1]
+    assert order["output_template_id"] == "teacher_guide"
+    assert order["class_name"] == world["cls"]["name"]
+
+
 def test_format_in_the_message_is_the_format_made(world):
     out = turn(message="make me an exit ticket on comparing fractions", class_id=CLASS_ID)
     assert out["message"]["kind"] == "make" and world["enqueued"][0][1]["output_template_id"] == "exit_ticket"

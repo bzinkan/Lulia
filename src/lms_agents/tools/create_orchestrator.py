@@ -61,6 +61,7 @@ TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
     "quiz_test": ("quiz", "test"),
     "task_cards": ("task cards", "task card"),
     "homework_packet": ("homework packet", "packet"),
+    GUIDE: ("teacher guide", "teacher's guide", "teacher’s guide", "teaching guide"),
     "study_guide": ("study guide", "review guide"),
     "worksheet": ("worksheet", "work sheet", "practice sheet"),
 }
@@ -1264,6 +1265,9 @@ async def run_turn(
                 thread["title"] = _title_for(found["shown"]["title"])
             decided, intent = "find", {"topic": topic, "template_id": kind}
 
+        # The intent classifier sometimes calls an explicitly requested teaching guide a worksheet.
+        if sheet_named == GUIDE and not template_id:
+            template_id = GUIDE
         reply: dict
         # 3. Grade and subject are needed before standards mean anything; without standards the grade is enough.
         typed_one = bool(decided == "find" and topic_standards.typed_codes(said))
@@ -1274,7 +1278,7 @@ async def run_turn(
                 topic = ctx.get("topic") or topic
             ctx["pending"] = "grade_subject"
             ctx["pending_topic"] = topic
-            ctx["pending_template"] = template_id or intent.get("template_id") or template_from_text(message)
+            ctx["pending_template"] = template_id or intent.get("template_id") or sheet_named
             ask = "What grade is this for? (For example: 4th grade.)" if ctx.get("no_standards") and not typed_one and not shelf_asked \
                 else "What grade and subject is this for? (For example: 4th grade math.)"
             reply = _message("lulia", f"Happy to help with {topic}. {ask}", kind="clarify", pending="grade_subject")
@@ -1331,7 +1335,7 @@ async def run_turn(
                 pinned_codes = ctx["codes"]             # typed before Lulia asked the grade and subject
             if not answered_pending:
                 ctx.pop("slides_sheet", None)
-            named = template_id or intent.get("template_id") or template_from_text(message)
+            named = template_id or intent.get("template_id") or sheet_named
             if not named and ctx.get("google") == "form":
                 named = "quiz_test"
             if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
@@ -1405,7 +1409,7 @@ async def run_turn(
             topic = ctx.get("topic") or (intent.get("topic") if intent else None) or strip_request_words(message)
             if not topic:
                 raise CreateError("Tell me the topic first.")
-            tid = template_id or intent.get("template_id") or template_from_text(message) or ctx.get("template_id") or "worksheet"
+            tid = template_id or intent.get("template_id") or sheet_named or ctx.get("template_id") or "worksheet"
             slides = tid if tid in create_slides.KINDS else None
             guide = tid == GUIDE
             lesson = ctx.get("lesson") if (ctx.get("lesson") or {}).get("topic") == topic else None
@@ -1442,6 +1446,7 @@ async def run_turn(
             payload = {
                 "work_order_id": f"CREATE-{thread['thread_id'][:8]}-{uuid4().hex[:6]}",
                 "class_id": thread.get("class_id"),
+                **({"class_name": cls["name"]} if cls and cls.get("name") else {}),
                 "teacher_id": teacher_id,
                 "output_template_id": (ctx.get("slides_sheet") or "worksheet") if slides == create_slides.STUDENT else tid,
                 "output_format": "html",

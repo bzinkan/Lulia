@@ -123,6 +123,9 @@ def _video_url(row: dict) -> str | None:
 def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+    from src.lms_agents.tools.sheet_text import secondary
+    if secondary((row.get("work_order") or {}).get("grade_level")):
+        layout += 1000
     content = row.get("content_json") or {}
     if content.get(LESSON_FIELD):
         layout += LESSON_LAYOUT_OFFSET
@@ -278,7 +281,7 @@ def _html_box(x, y, w, h, inner: str, cls: str = "", style: str = "") -> str:
 def _html_text(paragraphs) -> str:
     from html import escape
     return "".join(
-        f'<p style="font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{colour}">{escape(str(text))}</p>'
+        f'<p style="white-space:pre-line;font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{colour}">{escape(str(text))}</p>'
         for text, size, bold, colour in paragraphs
     )
 

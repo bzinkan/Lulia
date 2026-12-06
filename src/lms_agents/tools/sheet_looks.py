@@ -174,7 +174,8 @@ def meta_from(work_order) -> dict:
         return {}
     subject = get("subject")
     return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
-            "topic": get("topic") or get("original_prompt")}
+            "topic": get("topic") or get("original_prompt"),
+            **({"class_name": get("class_name")} if get("class_name") else {})}
 
 
 def look_for(meta: dict | None, theme) -> str | None:
@@ -185,7 +186,7 @@ def look_for(meta: dict | None, theme) -> str | None:
 
 def activate(meta: dict | None, theme):
     look = look_for(meta, theme)
-    return _ACTIVE.set({"look": look, "meta": dict(meta or {})} if look else None)
+    return _ACTIVE.set({"look": look, "meta": dict(meta or {})} if look or meta else None)
 
 
 def deactivate(token) -> None:
@@ -250,11 +251,17 @@ _SUBJECT_NAMES = {"math": "Math", "mathematics": "Math", "ela": "English", "engl
                   "social studies": "Social Studies", "social": "Social Studies"}
 
 
+def course_label(m: dict) -> str:
+    n = _grade_number(m.get("grade")) or 0
+    return " ".join(str(m.get("class_name") or "").split()) if 9 <= n <= 12 else ""
+
+
 def _eyebrow(m: dict) -> str:
     """The "Grade 8 · Science" line over a secondary sheet's title."""
     n = _grade_number(m.get("grade"))
     raw = " ".join(str(m.get("subject") or "").split())
     subject = _SUBJECT_NAMES.get(raw.lower(), raw[:40])
+    subject = course_label(m) or subject
     text = " · ".join(p for p in (f"Grade {n}" if n else "", subject) if p)
     return f'<div class="lk-eyebrow">{html.escape(text)}</div>' if text else ""
 

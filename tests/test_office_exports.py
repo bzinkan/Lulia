@@ -56,7 +56,7 @@ def _text_of(data: bytes) -> str:
 def test_the_word_file_holds_the_sheet_and_the_key_only_on_the_key():
     student = sheet_parts(_row(), "student")
     questions = student["groups"][0]["questions"]
-    assert [q["write_lines"] for q in questions] == [1, 0, 1, 1]        # nothing to write under pictures to circle
+    assert [q["write_lines"] for q in questions] == [1, 0, 4, 1]        # pictures to circle, then a written explanation
     assert all(q["answer"] == "" for q in questions)
     key = sheet_parts(_row(), "teacher")
     answers = [q["answer"] for q in key["groups"][0]["questions"]]

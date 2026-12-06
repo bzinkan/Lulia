@@ -147,6 +147,17 @@ def test_a_false_equation_in_a_worked_example_is_rejected():
     assert _lesson(raw, {"1": "What is the sum of 3 and 4?"}, math=True, need_reading=False) == {}
 
 
+def test_distinct_linear_systems_can_share_their_first_coefficient():
+    from src.lms_agents.tools.student_slide_lesson import _lesson
+
+    prompt = {"1": "Solve 2x + y = 5 and x - y = 1."}
+    example = ["Solve 2x + y = 7 and x - y = 2.", "Add the equations, then substitute."]
+    raw = {"tutorial": ["Add the equations to eliminate a variable."], "examples": {"1": example}}
+    assert _lesson(raw, prompt, math=True, need_reading=False) == raw
+    raw["examples"]["1"][0] = "Try this system: x - y = 1 and 2x + y = 5."
+    assert _lesson(raw, prompt, math=True, need_reading=False) == {}
+
+
 def test_decimals_without_a_standard_still_get_math_slides():
     from src.lms_agents.tools.slide_practice import uses_math_work
 
