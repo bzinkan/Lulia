@@ -606,7 +606,7 @@ function Curriculum() {
               </p>
             )}
 
-            {unitOptions && unitChoices.length === 0 && studioCourse && (
+            {unitOptions?.available_tier && unitChoices.length === 0 && studioCourse && (
               <CourseStandards key={`${activeClassId}-${genState}`} classId={activeClassId} courseName={activeClass.course_name}
                 state={genState} label="Choose course standards" onSaved={() => { setMarks(n => n + 1); setPlanVersion(n => n + 1); }} />
             )}

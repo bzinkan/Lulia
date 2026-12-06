@@ -192,3 +192,5 @@ def test_empty_catalog_keeps_an_unknown_subject_empty(catalog, lists):
     result = client.get(f"/api/v1/classes/{p2}/course-standards", headers=headers, params={"include_available": True}).json()
     assert result["available_tier"] is None and result["available_standards"] == result["suggested_standard_ids"] == []
     assert not result["standards"] and "own curriculum" in result["note"]
+    from src.lms_agents.tools.week_focus import focus_options
+    assert focus_options(p2)["available_tier"] is None

@@ -1135,7 +1135,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
             {focus.note}
           </p>
         )}
-        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed &&
+        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed && !focus.state_code &&
+          <Link href="/settings" className="font-bold underline">Choose a state in Settings</Link>}
+        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed && focus.available_tier &&
           <CourseStandards classId={activeClassId} courseName={activeClass.course_name} state={focus.state_code}
             label="Choose course standards" onSaved={() => setFocusRefresh(n => n + 1)} />}
         <DrivePacingOffer offer={focus?.drive_pacing} disabled={planningBusy} onUsed={() => setFocusRefresh(n => n + 1)} />

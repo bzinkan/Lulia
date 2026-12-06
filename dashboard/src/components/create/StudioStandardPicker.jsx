@@ -65,7 +65,7 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
     </div>}
     {expanded && <>
       <div className="cw-catalog-filters">
-        {!course && <label>Grade<select value={grade} onChange={e => { setGrade(e.target.value); setOffset(0); }}>
+        {!course && <label>Grade<select aria-label="Grade" value={grade} onChange={e => { setGrade(e.target.value); setOffset(0); }}>
           {GRADES.map(value => <option key={value} value={value}>{value === 'K' ? 'Kindergarten' : `Grade ${value}`}</option>)}
         </select></label>}
         {!courseEmpty && <label>Find a standard<input type="search" value={query} maxLength={160} placeholder="Code or wording"
@@ -79,11 +79,12 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
             onClick={() => { setResult(null); setExpanded(false); }}>Close and try again</button></p>
         : courseEmpty ? <>
           <p role="status">{response.data.note || 'This course has no selected standards yet.'}</p>
-          <CourseStandards classId={section.class_id} courseName={section.course_name} state={stateCode}
+          {!stateCode && <Link href="/settings" className="cw-button">Choose a state in Settings</Link>}
+          {response.data.available_tier && stateCode && <CourseStandards classId={section.class_id} courseName={section.course_name} state={stateCode}
             label="Choose course standards" onSaved={data => {
               setQuery(''); setOffset(0); setResult({ path, data });
               if (selected && !selected.grade && !data.standards.some(row => row.standard_id === selected.row.standard_id)) onSelect(null);
-            }} />
+            }} />}
         </>
         : !visible.length ? <p role="status">{query.trim() ? 'No standards match this search.' : `No grade ${grade} state standards are loaded for ${subject}.`}</p>
         : <><ul className="cw-catalog-list">{visible.map(row => <li key={row.standard_id}>

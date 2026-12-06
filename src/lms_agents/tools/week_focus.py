@@ -132,6 +132,7 @@ def focus_options(class_id: str) -> dict:
                 ],
             }
     return {"source": "none", "state_code": state, "note": catalog.get("note") if catalog else None,
+            "available_tier": catalog.get("available_tier") if catalog else None,
             "current_unit_id": None, "units": []}
 
 
