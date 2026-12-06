@@ -207,6 +207,38 @@ def test_the_daily_limit_stops_painting(store, monkeypatch):
     assert "Ask again tomorrow" in sd.missing_note(report)
 
 
+class Refusing(Painter):
+    """Sunburst refusing the first ``times`` requests (a one-off 400 it then paints on asking again)."""
+    def __init__(self, times):
+        super().__init__()
+        self.times = times
+
+    def generate(self, **kwargs):
+        if self.times:
+            self.times -= 1
+            self.prompts.append(kwargs["prompt"])
+            raise RuntimeError("400 bad request")
+        return super().generate(**kwargs)
+
+
+def test_a_refused_painting_is_asked_for_once_more(store):
+    painter = Refusing(1)
+    content, report = draw(sheet(SKIN), Checker(), painter)
+    assert report == {"wanted": 1, "drawn": 1, "missed": {}} and len(painter.prompts) == 2
+
+    painter = Refusing(5)
+    content, report = draw(sheet({**SKIN, "show": SKIN["show"] + " seen from the side"}), Checker(), painter)
+    assert report["missed"] == {"failed": 1} and len(painter.prompts) == 2, "two tries, never more"
+
+
+def test_the_painting_prompt_reads_as_one_sentence():
+    text = sd.prompt(sd.request({"type": "science_drawing", "subject": "two cells",
+                                 "show": "Two separate cells side by side."}), "g68")
+    assert text.startswith("Draw two separate cells side by side. ") and ".." not in text
+    assert sd.prompt(sd.request({"type": "science_drawing", "subject": "DNA",
+                                 "show": "DNA as a twisted ladder"}), "g68").startswith("Draw DNA as a twisted ladder.")
+
+
 def test_no_painter_means_no_pictures(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(sd, "in_library", lambda subject, labels: False)
@@ -312,7 +344,7 @@ def test_a_caption_that_names_the_answer_is_left_off_the_student_copy(store):
     content, _ = draw(sheet({**SKIN, "label": "Skin cells"}), Checker())
     visual = content["questions"][0]["visual"]
     assert "Skin cells" not in vr.render_visual(visual)
-    assert "Skin cells" in vr.render_visual({**visual, "reveal": True})
+    assert "Skin cells" in vr.render_visual(vr.for_answer_key(visual))
     assert "Figure 1" in vr.render_visual({**visual, "label": "Figure 1"})
 
 
@@ -391,3 +423,11 @@ def test_the_same_thing_without_labels_is_the_same_painting(store):
     quiet = SimpleNamespace(images=SimpleNamespace(generate=lambda **_: pytest.fail("painted again")))
     again, report = sd.draw_sheet(later, {}, client=Checker(), image_client=quiet)
     assert again["questions"][1]["visual"]["drawn"]["key"] == labelled["key"] and report["drawn"] == 1
+
+
+def test_a_half_page_with_a_drawing_prints_one_copy_a_page():
+    from src.lms_agents.tools.template_renderer import ticket_fits_twice
+
+    words = [{"question_number": i, "question_text": "Why?"} for i in range(1, 5)]
+    assert ticket_fits_twice(words)
+    assert not ticket_fits_twice(words[:3] + [{**words[3], "visual": dict(SKIN)}]), "a 3 inch picture does not fit twice"

@@ -1261,6 +1261,8 @@ Science (any grade):
                     library drawing: for those use labeled_diagram with only "subject" and "labels".
                     NEVER let shapes, polygon, bar_model, array or a box stand in for a real thing: a rectangle is not
                     a cell. Draw the thing with science_drawing, or give the question no visual.
+                    When a question is about what a real thing looks like (its shape, its parts, how it is built),
+                    show it with a science_drawing and ask about the picture, rather than describing it in words.
 
 ELA (K-2 heavy):
   letter_box:       {"type": "letter_box", "letter": "B", "case": "both"}

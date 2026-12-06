@@ -328,7 +328,10 @@ def prompt(req: dict, band: str) -> str:
     if req["labels"]:
         parts = (" Every one of these parts must be drawn clearly and separately, where it really is: "
                  + ", ".join(req["labels"]) + ".")
-    return f"Draw {req['show']}.{parts}{STYLE}{_BANDS.get(band, '')}"
+    show = req["show"].strip().rstrip(".")
+    if len(show) > 1 and show[0].isupper() and show[1].islower():
+        show = show[0].lower() + show[1:]            # "Draw two cells", never "Draw Two cells"
+    return f"Draw {show}.{parts}{STYLE}{_BANDS.get(band, '')}"
 
 
 def store_key(text: str) -> str:
@@ -552,8 +555,12 @@ def make(req: dict, band: str, *, client, image_client, may_paint) -> tuple[Opti
                 return None, "limit"
             try:
                 image, w, h = trim(_paint(image_client, text))
-            except Exception as exc:  # noqa: BLE001
-                log.warning("[ScienceDrawing] Sunburst could not paint (%s)", type(exc).__name__)
+            except Exception as exc:  # noqa: BLE001 - one refusal of a request it then paints is common
+                log.warning("[ScienceDrawing] Sunburst could not paint (%s %s %s); %s", type(exc).__name__,
+                            getattr(exc, "status_code", ""), getattr(exc, "code", ""),
+                            "asking again" if attempt == 0 else "giving up")
+                if attempt == 0:
+                    continue
                 return None, "failed"
             try:
                 if req["labels"]:

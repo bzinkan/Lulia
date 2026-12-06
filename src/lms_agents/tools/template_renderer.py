@@ -1499,8 +1499,19 @@ def ticket_fits_twice(questions, has_passage: bool = False) -> bool:
     instead of clipping or spilling."""
     if has_passage:
         return False
-    est = 1.25 + sum(0.58 + (0.65 if isinstance(q, dict) and q.get("visual") else 0.0) for q in questions or [])
+    est = 1.25 + sum(0.58 + _visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions or [])
     return est * 2 + 0.35 <= 9.8
+
+
+# A drawing printed in the diagram box (a library diagram, a painted science picture, Phase 173) is about 3 inches tall.
+_DRAWING_TYPES = ("science_drawing", "labeled_diagram", "diagram")
+
+
+def _visual_inches(visual) -> float:
+    if not visual:
+        return 0.0
+    kind = str(visual.get("type") or "").strip().lower() if isinstance(visual, dict) else ""
+    return 3.3 if kind in _DRAWING_TYPES else 0.65
 
 
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:

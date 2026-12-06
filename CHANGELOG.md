@@ -15,6 +15,23 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 173 — Science pictures painted by Sunburst (2026-12-06)
+
+Brian, under a grade 6 warm-up on specialized cells whose pictures were teal rectangles captioned "Cell model": "This is absolutely unacceptable. i need science diagrams to be created properly with sunburst". Lulia had no way to draw a real science picture outside the four library drawings, so the writer used math shapes.
+
+- **A real picture of a real thing.** A science question can now ask for a picture in words: a nerve cell, a muscle cell, skin cells, a frog, a volcano, a circuit. Sunburst paints it once for the sheet, with no words in it, and the same picture is used by every question that asks for it.
+- **Labels that sit on their parts.** For "Label the parts", Lulia puts a dot on each part, moves a dot that landed on the paper beside a part onto it, and has a second model of the other family say which part each number is on. The numbers print only when every one is read back right. Otherwise the student draws a line from each word to its part. Every number and word is drawn by Lulia, never by the painter, and only the answer key prints the names.
+- **On paper and on slides.** Sheets print a grey copy that a copier keeps; slides show the colour picture. Slides made from a sheet or a topic, and slides changed by message, get their pictures the same way.
+- **Never a box for a cell.** On a science sheet the checker sends back a rectangle or other math shape that stands in for a real thing. A picture that could not be made prints "Picture not drawn" and the sheet says so for the teacher.
+
+What a reviewer should know:
+
+- `tools/science_drawings.py` owns it. A visual keeps `drawn` (storage key, size, mode, proved dots); the picture is in the generated bucket under `drawings/<hash>.jpg` with a JSON note beside it, read back as a data URI by the renderer. No migration.
+- Painting happens after the checker passes the sheet (Inngest step `draw-pictures`, stage `drawing`; the sync crew path, the refiner, `deck_generator.make_deck` / `change_deck` and the topic-slides job do the same). Text models never see `drawn` (`for_model` in `slide_artwork.text_model_content`, `printed_view`, the deck prompts).
+- A painting Sunburst refuses, or one that fails its check, is asked for once more; after that the question prints "Picture not drawn".
+- Limits: 4 different paintings a sheet (a fixed QA rule), `SCIENCE_ART_DAILY_LIMIT` (40) a teacher a day through `lulia_usage`. Each painting is about 30 s and one Sunburst image; placing and reading back are two to four vision calls.
+- Measured with the dev models (Terra places, Claude Sonnet reads): a grade 6 worksheet on labelling a nerve cell and a muscle cell: 5 pictures from 2 paintings, every number read back on its part on the student copy and the key, 93 s, quality 94. A grade 6 warm-up that looks at models of a nerve, muscle and skin cell: 4 pictures from 3 paintings, 107 s, quality 98; in the run before, Sunburst refused one request and painted the same words when asked again, which is why a refusal is now asked once more. A warm-up whose topic only describes cells chose no pictures in three runs.
+
 ## Phase 172 — Teacher credits and reuse across classes (2026-12-06)
 
 - Teachers on every plan can add all their K–8 classes or Studio periods, including when their balance is zero.
