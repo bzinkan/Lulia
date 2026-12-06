@@ -1,18 +1,20 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, Pencil, Plus } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { studioCourses, studioGrade } from '@/lib/studio.mjs';
+import PeriodSettings from '@/components/studio/PeriodSettings';
 import CourseSetup from '@/components/studio/CourseSetup';
 import styles from '@/components/studio/Studio.module.css';
 
 export default function StudioHome() {
   const { teacher, refresh } = useAuth();
   const { classes, availableClasses, loadClasses, enterClass } = useClassContext();
+  const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -38,7 +40,7 @@ export default function StudioHome() {
     <section className={styles.home}>
       <header className={styles.heading}>
         <h1>{studio ? 'Courses and periods' : 'High School Studio'}</h1>
-        {studio && courses.length > 0 && !adding && <button type="button" className={styles.primary} onClick={() => setAdding('new')}>
+        {studio && courses.length > 0 && !adding && !editing && <button type="button" className={styles.primary} onClick={() => setAdding('new')}>
           <Plus size={17} /> Add course</button>}
       </header>
       {!studio ? <section className={styles.course}>
@@ -46,7 +48,7 @@ export default function StudioHome() {
         <p>High School Studio opens to your courses at sign-in. Link an existing high school class to a period to bring its students and materials with it.</p>
         <button type="button" disabled={busy} className={styles.primary} onClick={chooseStudio}>{busy ? 'Opening…' : 'Use High School Studio'}</button>
         {error && <p role="alert" className={styles.error}>{error}</p>}
-      </section> : adding || !courses.length ? <section className={styles.course}>
+      </section> : editing ? <PeriodSettings section={editing} onClose={() => setEditing(null)} /> : adding || !courses.length ? <section className={styles.course}>
         <h2>{adding && adding !== 'new' ? `Add a period to ${adding.name}` : courses.length ? 'Add a course' : 'Add your first course'}</h2>
         <CourseSetup availableClasses={availableClasses} existingCourse={adding && adding !== 'new' ? adding : undefined}
           onCancel={courses.length ? () => setAdding(null) : undefined} onSaved={finishAdding} />
@@ -56,7 +58,7 @@ export default function StudioHome() {
             <p className={styles.subject}>{course.subject}</p>
             <h2>{course.name}</h2>
             <ul>{course.sections.map(section => (
-              <li key={section.class_id}>
+              <li key={section.class_id} className={styles.periodRow}>
                 <Link className={styles.period} href={`/classes/${encodeURIComponent(section.class_id)}?tab=materials`}
                   aria-label={`${course.name}, ${section.period}, materials`}
                   onClick={event => {
@@ -65,6 +67,8 @@ export default function StudioHome() {
                   }}>
                   <span>{section.period}</span><span className={styles.periodInfo}>Grade {studioGrade(section.grade_level)} <ArrowRight size={16} /></span>
                 </Link>
+                <button type="button" className={styles.iconButton} onClick={() => setEditing(section)}
+                  aria-label={`Edit ${course.name}, ${section.period}`} title="Edit period"><Pencil size={15} /></button>
               </li>))}</ul>
             <button type="button" className={styles.secondary} onClick={() => setAdding(course)}><Plus size={15} /> Add period</button>
           </article>

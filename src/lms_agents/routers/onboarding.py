@@ -10,6 +10,7 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.class_pacing import school_year_start
 from src.lms_agents.tools.studio_courses import distinct_period, save_courses
 
 router = APIRouter(prefix="/onboarding", tags=["Onboarding"])
@@ -145,8 +146,9 @@ async def save_step(
             if req.step == "studio_courses":
                 if teacher[0] != "high_school":
                     raise HTTPException(409, "Choose High School Studio first.")
+                start = school_year_start()
                 with distinct_period():
-                    save_courses(cur, teacher_id, req.data.get("courses"), SCHOOL_YEAR, class_limit(cur, teacher_id))
+                    save_courses(cur, teacher_id, req.data.get("courses"), f"{start}-{start + 1}", class_limit(cur, teacher_id))
                 added = {}
             else:
                 added = add_classes(cur, teacher_id, clean_classes(req.data.get("classes")))

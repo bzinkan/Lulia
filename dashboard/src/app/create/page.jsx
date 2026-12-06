@@ -34,7 +34,7 @@ import { canSend } from '@/lib/chatPictures.mjs';
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
 export default function CreatePage() {
-  const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses } = useClassContext();
+  const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses, loading: classesLoading } = useClassContext();
   const { teacher, loading: authLoading } = useAuth();
   const studio = teacher?.workspace_environment === 'high_school';
   const materialLabel = (kind, label) => studio ? studioMaterialLabel(kind, label, kind) : label;
@@ -115,6 +115,10 @@ export default function CreatePage() {
       if (token !== selection.current) return;
       if (restoring && (t.class_id || null) !== activeClassId) return;
       const savedClass = t.class_id || null;
+      if (studio && !classes.some(c => c.class_id === savedClass)) {
+        setError('This thread is unavailable in your Studio periods.');
+        return;
+      }
       // Archived class threads remain available without activating an archived environment.
       if (!savedClass || classes.some(c => c.class_id === savedClass)) syncClass(savedClass);
       setThreadId(t.thread_id); setThreadTitle(t.title); setThreadClassId(savedClass);
@@ -145,7 +149,7 @@ export default function CreatePage() {
   }, [activeClassId, resetThread]);
 
   useEffect(() => {
-    if (authLoading || initialized.current) return;
+    if (authLoading || (studio && classesLoading) || initialized.current) return;
     initialized.current = true;
     const query = new URLSearchParams(window.location.search);
     if (query.get('upload')) {
@@ -166,6 +170,10 @@ export default function CreatePage() {
     if (asked) {
       window.history.replaceState(null, '', '/create');
       resetThread();
+      if (studio && !classes.some(c => c.class_id === asked.class_id)) {
+        setError('Choose one of your Studio periods to create this material.');
+        return;
+      }
       syncClass(asked.class_id);
       sendTurn({ ...asked, no_standards: false });
       return;
@@ -173,7 +181,7 @@ export default function CreatePage() {
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
     if (last && !studio) openThread(last, { restoring: true });
-  }, [authLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authLoading, classesLoading, studio]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let live = true;
@@ -475,6 +483,13 @@ export default function CreatePage() {
     syncClass(value === 'none' ? null : value);
   }
 
+  if (studio && !activeClass?.course_id) return (
+    <section className="cw-workspace cw-chat">
+      <h1>Create</h1>
+      {classesLoading ? <p role="status">Loading periods…</p> : <Link className="cw-button" href="/studio">Choose a Studio period</Link>}
+    </section>
+  );
+
   return (
     <div className="cw-workspace">
       <header className="cw-toolbar">
@@ -629,7 +644,7 @@ export default function CreatePage() {
           </div>}
         </section>
         <aside className="cw-side" aria-label="Threads and worksheet">
-          <ThreadRail scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
+          <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
               <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { SUBJECTS } from '@/lib/onboardingClasses.mjs';
+import { subjectFrom } from '@/lib/courseLinks';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { courseSetupPayload, setupProblem, studioGrade } from '@/lib/studio.mjs';
@@ -15,7 +16,7 @@ const newCourse = existing => ({
 });
 const grades = ['9', '10', '11', '12'];
 
-export default function CourseSetup({ availableClasses, existingCourse, onSaved, onCancel }) {
+export default function CourseSetup({ availableClasses, existingCourse, onSaved, onCancel, cancelLabel = 'Cancel' }) {
   const [courses, setCourses] = useState(() => [newCourse(existingCourse)]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -47,7 +48,8 @@ export default function CourseSetup({ availableClasses, existingCourse, onSaved,
     <form onSubmit={save} className={styles.setup}>
       <fieldset disabled={busy} className={styles.fieldset}>
         {courses.map((course, i) => {
-          const existing = linkable.filter(c => c.subject === course.subject);
+          const subject = subjectFrom(course.subject) || course.subject;
+          const existing = linkable.filter(c => c.subject === course.subject || (subjectFrom(c.subject) || c.subject) === subject);
           return (
             <section key={course.key} className={styles.courseFields} aria-label={`Course ${i + 1}`}>
               <div className={styles.courseFieldsRow}>
@@ -97,7 +99,7 @@ export default function CourseSetup({ availableClasses, existingCourse, onSaved,
           onClick={() => setCourses(current => [...current, newCourse()])}><Plus size={15} /> Add another course</button>}
         {error && <p role="alert" className={styles.error}>{error}</p>}
         <div className={styles.actions}>
-          {onCancel && <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>}
+          {onCancel && <button type="button" className={styles.secondary} onClick={onCancel}>{cancelLabel}</button>}
           <button type="submit" className={styles.primary}>{busy ? 'Saving…' : existingCourse ? 'Save periods' : 'Save courses'}</button>
         </div>
       </fieldset>

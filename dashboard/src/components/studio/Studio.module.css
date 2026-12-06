@@ -6,7 +6,9 @@
 .course { background:#fffdf8; padding:1.25rem; border:1px solid #d0d9cc; border-radius:.75rem; }
 .course h2 { font-size:1.65rem; line-height:1.2; margin:.2rem 0 .85rem; }
 .subject { color:#526456; font-size:.85rem; font-weight:600; }
-.period { width:100%; display:flex; justify-content:space-between; align-items:center; gap:.75rem; text-align:left; padding:.85rem .1rem; border-bottom:1px solid #dce1d6; color:#293f33; font-weight:700; }
+.periodRow { display:flex; align-items:center; gap:.7rem; border-bottom:1px solid #dce1d6; }
+.periodRow > button { min-height:2rem; border:0; }
+.period { flex:1; display:flex; justify-content:space-between; align-items:center; gap:.75rem; text-align:left; padding:.85rem .1rem; color:#293f33; font-weight:700; }
 .period:hover, .period:focus-visible { color:#155842; text-decoration:underline; }
 .periodInfo { display:flex; align-items:center; gap:.65rem; font-size:.8rem; font-weight:500; }
 .course > button:last-child { margin-top:.9rem; }

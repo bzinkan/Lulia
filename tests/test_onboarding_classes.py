@@ -174,6 +174,8 @@ def test_environment_is_explicit_and_returned_by_auth_me(client, teacher):
     def profile():
         return client.get("/api/v1/auth/me", headers=teacher["headers"]).json()
     assert profile()["workspace_environment"] is None
+    assert _step(client, teacher, "about_you", {"name": "Pat", "state_code": "OH", "school_name": "West High"}).is_success
+    assert profile()["school_name"] == "West High"
     invalid = _step(client, teacher, "environment", {"workspace_environment": "Grade 9"})
     assert invalid.status_code == 400
     assert _step(client, teacher, "environment", {"workspace_environment": "k8"}).status_code == 200

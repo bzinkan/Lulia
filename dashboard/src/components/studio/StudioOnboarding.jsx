@@ -26,8 +26,8 @@ export default function StudioOnboarding({ teacherId, onSaved, onBack }) {
         : !classes ? <p role="status" className="mt-4">Loading your courses…</p>
         : savedCourses.length ? <div className="mt-4"><ul>{savedCourses.map(c => <li key={c.id}><strong>{c.name}</strong> · {c.sections.map(s => s.period).join(', ')}</li>)}</ul>
           <button type="button" className={styles.primary + ' mt-4'} onClick={() => onSaved(savedCourses.map(c => c.name))}>Continue with saved courses</button></div>
-        : <CourseSetup availableClasses={classes} onSaved={courses => onSaved(courses.map(c => c.name))} />}
-      <button type="button" className={styles.secondary + ' mt-4'} onClick={onBack}>Back</button>
+        : <CourseSetup availableClasses={classes} onCancel={onBack} cancelLabel="Back" onSaved={courses => onSaved(courses.map(c => c.name))} />}
+      {(!classes || savedCourses.length > 0) && <button type="button" className={styles.secondary + ' mt-4'} onClick={onBack}>Back</button>}
     </div>
   );
 }

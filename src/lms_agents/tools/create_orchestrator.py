@@ -461,7 +461,8 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "
-        "WHERE c.class_id = %s::uuid AND c.teacher_id = %s::uuid AND c.archived_at IS NULL",
+        "WHERE c.class_id = %s::uuid AND c.teacher_id = %s::uuid AND c.archived_at IS NULL "
+        "AND (t.workspace_environment IS DISTINCT FROM 'high_school' OR co.course_id IS NOT NULL)",
         (str(class_id), str(teacher_id)),
     )
     row = cur.fetchone()
@@ -575,10 +576,19 @@ def _thread_from_row(row: dict) -> dict:
     return t
 
 
+# Unfiled threads and archived classes remain available in the traditional workspace.
+# In Studio a thread belongs to an active course period, including one linked after it was created.
+_THREAD_TABLES = ("FROM create_threads t JOIN teachers owner ON owner.teacher_id = t.teacher_id "
+                  "LEFT JOIN classes c ON c.class_id = t.class_id AND c.teacher_id = t.teacher_id ")
+_THREAD_WORKSPACE = ("(owner.workspace_environment IS DISTINCT FROM 'high_school' "
+                     "OR (c.course_id IS NOT NULL AND c.archived_at IS NULL))")
+
+
 def load_thread(cur, teacher_id: str, thread_id: str) -> dict:
     cur.execute(
-        "SELECT thread_id, teacher_id, class_id, title, messages, context, artifact_ids, created_at, updated_at "
-        "FROM create_threads WHERE thread_id = %s::uuid AND teacher_id = %s::uuid",
+        f"SELECT t.thread_id, t.teacher_id, t.class_id, t.title, t.messages, t.context, t.artifact_ids, "
+        f"t.created_at, t.updated_at {_THREAD_TABLES} "
+        f"WHERE t.thread_id = %s::uuid AND t.teacher_id = %s::uuid AND {_THREAD_WORKSPACE}",
         (str(thread_id), str(teacher_id)),
     )
     row = cur.fetchone()
@@ -619,7 +629,7 @@ def save_thread(conn, thread: dict) -> None:
 
 def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT, *, class_id=None,
                  title_query: str = "", before: tuple | None = None) -> list[dict]:
-    conditions = ["t.teacher_id = %s::uuid", "NOT (t.context ? 'prepared')"]
+    conditions = ["t.teacher_id = %s::uuid", _THREAD_WORKSPACE, "NOT (t.context ? 'prepared')"]
     params = [str(teacher_id)]
     if class_id == "none":
         conditions.append("t.class_id IS NULL")
@@ -634,8 +644,7 @@ def list_threads(cur, teacher_id: str, limit: int = THREAD_LIMIT, *, class_id=No
         params.extend(before)
     cur.execute(
         "SELECT t.thread_id, t.title, t.class_id, c.name AS class_name, t.artifact_ids, t.updated_at "
-        "FROM create_threads t LEFT JOIN classes c ON c.class_id = t.class_id AND c.teacher_id = t.teacher_id "
-        "WHERE " + " AND ".join(conditions) + " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT %s",
+        f"{_THREAD_TABLES}WHERE " + " AND ".join(conditions) + " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT %s",
         (*params, limit),
     )
     out = []
@@ -664,7 +673,8 @@ def thread_detail(conn, teacher_id: str, thread_id: str) -> dict:
 def delete_thread(conn, teacher_id: str, thread_id: str) -> bool:
     cur = conn.cursor()
     try:
-        cur.execute("DELETE FROM create_threads WHERE thread_id = %s::uuid AND teacher_id = %s::uuid",
+        cur.execute(f"DELETE FROM create_threads WHERE thread_id IN (SELECT t.thread_id {_THREAD_TABLES} "
+                    f"WHERE t.thread_id = %s::uuid AND t.teacher_id = %s::uuid AND {_THREAD_WORKSPACE})",
                     (str(thread_id), str(teacher_id)))
         deleted = cur.rowcount > 0
         conn.commit()
@@ -900,6 +910,8 @@ async def run_turn(
         ctx["studio_course"] = bool(cls and cls.get("course_id") and cls.get("workspace_environment") == "high_school")
         if cls:
             if thread.get("class_id") and str(cls["class_id"]) != thread["class_id"]:
+                if ctx["studio_course"]:
+                    raise CreateError("This thread belongs to a different period.")
                 ctx.pop("codes", None)
                 ctx.pop("codes_note", None)
             thread["class_id"] = str(cls["class_id"])
@@ -908,8 +920,13 @@ async def run_turn(
             subject = cls.get("course_subject") if ctx["studio_course"] else None
             ctx["subject"] = subject or cls.get("subject") or ctx.get("subject")
             ctx["class_name"] = cls.get("name")
-        elif class_id and not cls:
+        elif class_id:
             raise CreateError("Class not found")
+        else:
+            cur.execute("SELECT 1 FROM teachers WHERE teacher_id = %s::uuid AND workspace_environment = 'high_school'",
+                        (teacher_id,))
+            if cur.fetchone():
+                raise CreateError("Choose a Studio period first.")
         if not ctx.get("state_code"):
             ctx["state_code"] = load_state_code(cur, teacher_id)
         artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])

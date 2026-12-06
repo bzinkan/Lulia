@@ -89,3 +89,31 @@ def test_unmapped_course_waits_for_a_choice_and_keeps_the_teachers_pacing(studio
     assert options["source"] == "curriculum"
     assert {s["code"] for s in week_focus.current_unit_focus(class_id)["standards"]} == {matrices}
     assert [g["codes"] for g in year_plan._groups(class_id, info, "curriculum", set())] == [[matrices]]
+
+
+def test_pacing_suggests_course_codes_and_keeps_the_teachers_choice(studio):
+    from psycopg2.extras import Json
+    from src.lms_agents.tools import custom_units, lesson_standards
+    from tests.test_lesson_standards import _Model, _answer, _lesson
+
+    class_id, owner, equations, _, matrices = studio
+    lesson = _lesson("Solving equations", status="pending", periods_taught=0)
+    unit = {"id": str(uuid4()), "name": "Algebra", "lessons": [lesson]}
+    _sql("INSERT INTO class_pacing_maps (class_id, revision, map_data) VALUES (%s,1,%s)",
+         class_id, Json({"units": [unit]}))
+
+    # A suggestion saved before the teacher linked this class to Algebra must be reviewed again.
+    _sql("""INSERT INTO class_lesson_standards (class_id, teacher_id, lesson_key, unit_name, title, codes, source)
+            VALUES (%s,%s,%s,%s,%s,%s,'lulia')""", class_id, owner,
+         lesson_standards.lesson_key(unit["name"], lesson["title"]), unit["name"], lesson["title"], Json([matrices]))
+    model = _Model(_answer({lesson["title"]: [equations, matrices]}))
+    answer = lesson_standards.match_lessons(class_id, owner, [lesson["id"]], client=model)
+    assert len(model.prompts) == 1 and matrices not in model.prompts[0]
+    assert answer["lessons"][lesson["id"]]["target_standards"] == [equations]
+    picker = custom_units.unit_catalog(class_id)
+    assert matrices in {s["code"] for s in picker["standards"]}
+    assert matrices not in {code for u in picker["state_units"] for code in u["codes"]}
+    chosen = lesson_standards.save_choice(class_id, owner, lesson["id"], [matrices])
+    assert chosen["lessons"][lesson["id"]]["standards_from"] == "teacher"
+    answer = lesson_standards.match_lessons(class_id, owner, [lesson["id"]], client=model)
+    assert len(model.prompts) == 1 and answer["lessons"][lesson["id"]]["target_standards"] == [matrices]

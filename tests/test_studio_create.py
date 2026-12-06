@@ -128,3 +128,45 @@ def test_new_topic_only_ranks_the_course_catalog(monkeypatch):
     assert orch.match_codes(None, "matrix multiplication", ctx, "teacher") == []
     rows.clear()
     assert orch.match_codes(None, "solve linear equations", ctx, "teacher") == []
+
+
+def test_history_and_direct_turns_follow_the_linked_periods(studio):
+    client, owner, period2, period4, _, _ = studio
+    saved, old_class, unfiled = (str(uuid4()) for _ in range(3))
+    _sql("INSERT INTO classes (class_id, teacher_id, name, grade_level, subject, school_year) "
+         "VALUES (%s, %s, 'Earlier class', '5', 'Math', '2026-2027')", (old_class, owner))
+    _sql("INSERT INTO create_threads(thread_id,teacher_id,class_id,title) VALUES (%s,%s,%s,'Earlier class thread')",
+         (saved, owner, old_class))
+    _sql("INSERT INTO create_threads(thread_id,teacher_id,title) VALUES (%s,%s,'Unfiled thread')", (unfiled, owner))
+    visible = {}
+    for period in (period2, period4):
+        thread = str(uuid4())
+        _sql("INSERT INTO create_threads(thread_id,teacher_id,class_id,title) VALUES (%s,%s,%s,'Studio thread')",
+             (thread, owner, period))
+        visible[period] = thread
+    library = "/api/v1/library/work"
+    assert client.get(library, params={"class_id": old_class}).status_code == 404
+    assert client.get(library, params={"class_id": period2}).status_code == 200
+    assert client.get(library).json() == {"items": []}
+    path = "/api/v1/create/threads"
+    assert {t["thread_id"] for t in client.get(path).json()["threads"]} == set(visible.values())
+    assert [t["thread_id"] for t in client.get(path, params={"class_id": period2}).json()["threads"]] == [visible[period2]]
+    for cid in ("none", old_class):
+        assert client.get(path, params={"class_id": cid}).json()["threads"] == []
+    for hidden in (unfiled, saved):
+        assert client.get(f"{path}/{hidden}").status_code == 404
+        assert client.delete(f"{path}/{hidden}").status_code == 404
+        assert client.post("/api/v1/create/turns", json={"thread_id": hidden, "class_id": period2,
+                           "action": "refine", "message": "Change the title"}).status_code == 404
+        assert client.post(f"{path}/{hidden}/send", json={"assignment_id": str(uuid4()),
+                           "class_id": period2}).status_code == 404
+    assert client.get(f"{path}/{visible[period2]}").json()["class_id"] == period2
+    assert client.post("/api/v1/create/turns", json={"thread_id": visible[period2], "class_id": period4}).status_code == 400
+    assert client.post("/api/v1/create/turns", json={"class_id": old_class, "message": "Make a sheet"}).status_code == 404
+    assert client.post("/api/v1/create/turns", json={"message": "Make a sheet"}).status_code == 400
+    _sql("UPDATE classes SET archived_at=NOW() WHERE class_id=%s", (period4,))
+    assert client.get(f"{path}/{visible[period4]}").status_code == 404
+
+    _sql("UPDATE teachers SET workspace_environment='k8' WHERE teacher_id=%s", (owner,))
+    assert client.get(f"{path}/{saved}").json()["class_id"] == old_class
+    assert [t["thread_id"] for t in client.get(path, params={"class_id": "none"}).json()["threads"]] == [unfiled]
