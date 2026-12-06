@@ -1,6 +1,8 @@
 """Several materials to Google Classroom at once: what each can send and what is there already (Phase 125)."""
 import uuid
 
+import pytest
+
 from fastapi.testclient import TestClient
 from psycopg2.extras import Json
 
@@ -87,7 +89,11 @@ def test_same_material_can_be_drafted_and_published_in_a_reuse_destination(monke
         assert result.json()["status"] == expected
     assert posted == [("POST", f"{sync.CLASSROOM}/courses/course-2/courseWork")]
     assert classroom_publication._context(tid, aid, "course-2", second, 1)["google_draft_id"] == "newdraft"
-    assert client.post(route + "/preview", json={"class_id": primary, "course_id": "course-2", "version": 1}).status_code in (403, 404)
+    _link(teacher, unrelated, "course-2", "Shared Google course")
+    for cid in (primary, unrelated):
+        with pytest.raises(sync.SyncError) as exc:
+            classroom_publication._context(tid, aid, "course-2", cid, 1)
+        assert exc.value.code == "draft_not_found"
 
 
 def _read(client, *ids):

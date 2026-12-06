@@ -450,6 +450,44 @@ def test_reused_slides_in_one_google_course_keep_period_rosters_and_scores_separ
     assert [key for key, _, _ in google.patched] == ["sub2", "sub1"]
 
 
+def test_shared_google_course_only_exposes_work_to_its_explicit_reuse_period(room):
+    from tests.test_print_for_class import _roster
+    from tests.test_scan_batches import _new_class
+
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Dee Lane", _full())])
+    # Real Google slide attachments also look like teacher-owned slides to the setup route.
+    coursework = google.coursework
+    def with_slides_url():
+        row = coursework()
+        row["materials"][0]["driveFile"]["driveFile"]["alternateLink"] = f"https://docs.google.com/presentation/d/{google.material}/edit"
+        return row
+    room["monkeypatch"].setattr(google, "coursework", with_slides_url)
+    second, third = (_new_class(room["teacher"]) for _ in range(2))
+    second_room = {**room, "class_id": second, "course": "secondary-course"}
+    third_room = {**second_room, "class_id": third}
+    for cid, name in ((second, "Dee Lane"), (third, "Ava Stone")):
+        _roster(room["teacher"], cid, [(1, name)])
+        _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+                VALUES (gen_random_uuid(),%s,'classroom',%s,'secondary-course','Secondary','https://classroom.google.com/c/2')""",
+             room["teacher"]["teacher_id"], cid)
+    response = room["client"].post(f"/api/v1/assignments/{google.assignment_id}/use-in-class", json={"class_id": second})
+    assert response.status_code == 200, response.text
+    assert set(_papers(second_room)) == {"sub2"}
+    assert _grade(second_room, "sub1").json()["detail"]["code"] == "student_not_in_class"
+    _approve(second_room, "sub2")
+    second_item, = room["client"].get(BASE, params={"class_id": second}).json()["work"]
+    assert (second_item["total"], second_item["turned_in"], second_item["approved"]) == (1, 1, 1)
+    room["no_roster"] = True
+    without_roster, = room["client"].get(BASE, params={"class_id": second}).json()["work"]
+    assert without_roster["total"] is None and without_roster["turned_in"] is None
+    room["no_roster"] = False
+    assert room["client"].get(BASE, params={"class_id": third}).json()["work"] == []
+    assert _grade(third_room, "sub2").json()["detail"]["code"] == "not_ours"
+    assert _send(third_room).json()["detail"]["code"] == "not_ours"
+    own = room["client"].get(f"{BASE}/secondary-course/work1/own", params={"class_id": third})
+    assert own.json()["detail"]["code"] == "not_ours"
+
+
 def test_another_teacher_sees_nothing(room):
     from tests.test_scan_batches import _auth, _register
     _post_slides(room, [_kid(1, "Ava Stone", _full())])
