@@ -284,8 +284,9 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     return merged
 
 
-def _school_dates(teacher_id: str, week_start: date) -> list[date]:
-    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+def _school_dates(teacher_id: str, week_start: date, class_id: str | None = None) -> list[date]:
+    # The class's own days are not its teaching days (Phase 169).
+    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS, class_id=class_id)
     return [week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible]
 
 
@@ -303,7 +304,7 @@ def _pacing_options(
             and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     if school_dates is None:
-        school_dates = _school_dates(teacher_id, week_start)
+        school_dates = _school_dates(teacher_id, week_start, class_id)
     # The dates as the weeks before went, not only as the calendar has them (Phase 131).
     pacing_map = week_recap.with_answers(pacing_map, teacher_id, class_id, week_start)
     result = pacing_week.pacing_options(pacing_map, school_dates)
@@ -465,7 +466,7 @@ def next_week_focus(
     cls = _class_for_teacher(str(class_id), teacher_id)
     options = focus_options(str(class_id))
     options["class_settings"] = _class_settings(cls)
-    school_dates = _school_dates(teacher_id, week_start) if week_start and week_start.weekday() == 0 else None
+    school_dates = _school_dates(teacher_id, week_start, str(class_id)) if week_start and week_start.weekday() == 0 else None
     if school_dates is not None:
         options["school_dates"] = [day.isoformat() for day in school_dates]
     pacing = _pacing_options(str(class_id), teacher_id, week_start, school_dates)
@@ -1095,6 +1096,13 @@ async def approve_next_week(
     conn = get_connection()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
+        # A preview made before the teacher kept some of its days for their own plans (Phase 169) is built again first.
+        from src.lms_agents.tools import own_days
+        if week_start and class_id and (mine := own_days.planned_on(cur, str(class_id), week_start,
+                                                                    plan.get("plan_data") or {})):
+            them = "it" if len(mine) == 1 else "them"
+            return JSONResponse({"error": f"{own_days.names(mine)} {'is' if len(mine) == 1 else 'are'} yours now. "
+                                          f"Build the preview again so Lulia plans round {them}."}, status_code=409)
         if week_start and class_id and plan.get("duration_type") == "week":
             starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
             week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))

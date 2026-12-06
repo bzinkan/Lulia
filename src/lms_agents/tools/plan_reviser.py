@@ -220,12 +220,14 @@ def _save(plan_id: str, teacher_id: str, seen_revision: int, updates: dict) -> N
         raise PlanProblem("This preview just changed. Check it and try again.")
 
 
-def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[str]) -> dict:
+def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[str],
+            own_days: list[str] | None = None) -> dict:
     return {
         "plan_id": plan_id,
         "applied": applied,
         "reply": reply,
         "changed_days": changed,
+        "own_days": own_days or [],
         "daily_plans": data.get("daily_plans") or [],
         "revision": int(data.get("revision") or 0),
         "can_undo": bool(data.get("undo")),
@@ -288,11 +290,15 @@ same skill), fluency (quick practice), student_slides, exit_ticket and quiz_test
 {pacing_rule}
 If the request needs a different unit or standard, change nothing and say they can choose it under "What are we covering?".
 If it is only a question, answer it and change nothing.
+When the teacher wants days with no lesson from Lulia (left blank or open, kept for their own project or plans, run by
+themselves), list those days under "own_days" and put nothing about them in "days" or "materials": code asks the
+teacher before it keeps them, and the lessons planned for them move on to the next school days.
 
 Return a JSON object:
 {{
   "reply": "one or two plain sentences about what you changed in the lessons; say nothing about sheets, code reports those; empty when only sheets change",
   "materials": [{{"day": "wed", "kind": "warm_up", "do": "add or drop or count or format", "questions": 4, "format": "only for do=format"}}],{picture_field}
+  "own_days": ["thu"],
   "days": [
     {{
       "day": "wed",
@@ -407,6 +413,10 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
         return _result(plan_id, {**data, **updates}, False, TROUBLE, [])
 
     changes = reply_data.get("days")
+    # Days the teacher keeps for their own plans (Phase 169) are only asked about here: nothing on them changes.
+    own = own_days_asked(reply_data.get("own_days"), days, allowed_days)
+    if own and isinstance(changes, list):
+        changes = [c for c in changes if not (isinstance(c, dict) and _day_key(c.get("day")) in own)]
     if "materials" in reply_data and isinstance(changes, list):
         # Sheets come under "materials" alone: a day's own list once put a warm-up's 4 questions on the worksheet.
         changes = [{k: v for k, v in c.items() if k != "work_orders"} if isinstance(c, dict) else c for c in changes]
@@ -414,6 +424,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
                                       count_asked=sheet_counts.asks_about_count(message))
     asked = week_materials.clean_changes(reply_data.get("materials"), message, days,
                                          week_materials.days_meant(message, allowed_days))
+    asked = [change for change in asked or [] if change.get("day") not in own]
     if asked:
         new_days = week_materials.apply(new_days, asked)
         changed = [key for key in (_day_key(d.get("day")) for d in days)
@@ -444,6 +455,13 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
     about_lessons = roster.restore(clean_note(reply_data.get("reply"))[:500])
     if changes and not changed:
         about_lessons = TROUBLE        # it said what it would change, and code kept the week as it was
+    if own:
+        # Code's words, never the model's: nothing is kept until the teacher presses Keep.
+        said = [DAY_NAMES[key] for key in own]
+        about_lessons = " ".join(part for part in (
+            ("Keep " + (said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1])
+             + " as your own? Lulia will plan no lesson or sheet on " + ("it" if len(said) == 1 else "them") + "."),
+            about_lessons if changed else "") if part)
     sheets = " ".join(part for part in (week_materials.described(days, new_days),
                                         week_materials.described_pictures(shown_for)) if part)
     question = message.rstrip().endswith("?") and not asked and not changes
@@ -461,7 +479,24 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
         updates["undo"] = [*(data.get("undo") or []), days][-MAX_UNDO:]
         updates["focus_missing"] = missing_standards(new_days, focus)
     _save(plan_id, teacher_id, revision, updates)
-    return _result(plan_id, {**data, **updates}, bool(changed), reply, changed)
+    return _result(plan_id, {**data, **updates}, bool(changed), reply, changed, own_dates(own, days))
+
+
+def own_days_asked(raw: Any, days: list[dict], allowed_days: set[str]) -> list[str]:
+    """The week's days, in order, the model says the teacher wants kept for their own plans. A day the message did
+    not name is never one of them when it named days."""
+    asked = {_day_key(item) for item in raw if isinstance(item, str)} if isinstance(raw, list) else set()
+    keys = [_day_key(day.get("day")) for day in days]
+    return [key for key in keys if key in asked and key in DAY_NAMES and (not allowed_days or key in allowed_days)]
+
+
+def own_dates(keys: list[str], days: list[dict]) -> list[str]:
+    """The dates of those days, as the preview has them."""
+    out = []
+    for day in days:
+        if _day_key(day.get("day")) in keys and (on := str(day.get("date") or "")[:10]):
+            out.append(on)
+    return out
 
 
 def set_day_standards(plan_id: str, teacher_id: str, day: str, codes: list[str]) -> dict:

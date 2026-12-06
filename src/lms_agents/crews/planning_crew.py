@@ -243,7 +243,7 @@ def run_planner(
     try:
         from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
         filtered_days, non_school = filter_school_days_for_planner(
-            teacher_id, week_start, days
+            teacher_id, week_start, days, class_id=class_id
         )
         if non_school:
             non_school_info = non_school
@@ -722,7 +722,7 @@ Respond with ONLY the JSON object."""
 
     if expected_dates is not None:
         try:
-            current_days, _ = filter_school_days_for_planner(teacher_id, week_start, requested_days)
+            current_days, _ = filter_school_days_for_planner(teacher_id, week_start, requested_days, class_id=class_id)
         except Exception as e:
             log.warning(f"[Planner] Could not recheck the confirmed school days: {e}")
             return schedule_conflict

@@ -72,7 +72,7 @@ def _map_source(pacing_map: dict) -> str:
 def _pacing_week(pacing_map: dict, teacher_id: str, class_id: str, monday: date) -> Optional[tuple[dict, dict[str, dict]]]:
     """(options, {iso date: day ref}) for one week, as Next Week would offer it. None when the map places nothing."""
     from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
-    eligible, _ = filter_school_days_for_planner(teacher_id, monday, list(pacing_week.WEEKDAYS))
+    eligible, _ = filter_school_days_for_planner(teacher_id, monday, list(pacing_week.WEEKDAYS), class_id=class_id)
     dates = [monday + timedelta(days=pacing_week.WEEKDAYS.index(day)) for day in eligible]
     if not dates:
         return None
@@ -87,9 +87,10 @@ def _pacing_week(pacing_map: dict, teacher_id: str, class_id: str, monday: date)
     return options, {ref["date"]: ref for ref in refs.values()}
 
 
-def _school_days(teacher_id: str, first: date, last: date) -> list[date]:
+def _school_days(teacher_id: str, first: date, last: date, class_id: Optional[str] = None) -> list[date]:
     from src.lms_agents.tools.school_calendar import get_school_days
-    return [date.fromisoformat(str(day["date"])[:10]) for day in get_school_days(teacher_id, first, last) if day.get("is_school_day")]
+    return [date.fromisoformat(str(day["date"])[:10])
+            for day in get_school_days(teacher_id, first, last, class_id=class_id) if day.get("is_school_day")]
 
 
 class _Lessons:
@@ -159,7 +160,7 @@ def next_lesson(cur, teacher_id: str, class_id: str, start: date) -> Optional[di
     lessons = _Lessons(cur, teacher_id, class_id, start, last)
     if lessons.empty:
         return None
-    for day in _school_days(str(teacher_id), start, last):
+    for day in _school_days(str(teacher_id), start, last, str(class_id)):
         found = lessons.on(day)
         if found:
             return shown(found)
